@@ -1,12 +1,16 @@
 //! Checks for a newer version. The source code is free to build; official
-//! ready-made builds are offered on Ko-fi. The app reads the version tags of
-//! the source repository and points to Ko-fi (and to the source for people
-//! who build it themselves). It never downloads or installs anything.
+//! ready-made builds are offered on Ko-fi. The app reads the published
+//! releases of the source repository and points to Ko-fi (and to the source
+//! for people who build it themselves). It never downloads or installs
+//! anything.
 
 use serde::{Deserialize, Serialize};
 
-pub const TAGS_API: &str =
-    "https://api.github.com/repos/VoxDroid/PawchiveDownloader/tags?per_page=50";
+/// Published releases only: a version is tagged before its builds are made
+/// and its release is published, and the app must not announce it before
+/// there is something to get.
+pub const RELEASES_API: &str =
+    "https://api.github.com/repos/VoxDroid/PawchiveDownloader/releases?per_page=30";
 pub const SOURCE_PAGE: &str = "https://github.com/VoxDroid/PawchiveDownloader";
 pub const KOFI_PAGE: &str = "https://ko-fi.com/izeno";
 
@@ -33,8 +37,12 @@ pub struct UpdateInfo {
 }
 
 #[derive(Debug, Deserialize)]
-struct Tag {
-    name: String,
+struct Release {
+    tag_name: String,
+    #[serde(default)]
+    draft: bool,
+    #[serde(default)]
+    prerelease: bool,
 }
 
 fn parse_version(tag: &str) -> Option<semver::Version> {
@@ -55,11 +63,12 @@ fn base(current: &str) -> UpdateInfo {
 /// Picks the newest stable version from a tag listing and compares it.
 pub fn evaluate(current: &str, body: &str) -> UpdateInfo {
     let mut info = base(current);
-    match serde_json::from_str::<Vec<Tag>>(body) {
-        Ok(tags) => {
-            let latest = tags
+    match serde_json::from_str::<Vec<Release>>(body) {
+        Ok(releases) => {
+            let latest = releases
                 .iter()
-                .filter_map(|t| parse_version(&t.name))
+                .filter(|r| !r.draft && !r.prerelease)
+                .filter_map(|r| parse_version(&r.tag_name))
                 .filter(|v| v.pre.is_empty())
                 .max();
             match latest {
@@ -78,7 +87,7 @@ pub fn evaluate(current: &str, body: &str) -> UpdateInfo {
 pub async fn check(http: &reqwest::Client) -> UpdateInfo {
     let current = env!("CARGO_PKG_VERSION");
     let response = http
-        .get(TAGS_API)
+        .get(RELEASES_API)
         .header("Accept", "application/vnd.github+json")
         .header("X-GitHub-Api-Version", "2022-11-28")
         .send()
@@ -104,9 +113,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn picks_the_newest_stable_tag() {
-        let tags =
-            r#"[{"name":"v1.2.0"},{"name":"v1.10.0"},{"name":"v2.0.0-beta.1"},{"name":"notes"}]"#;
+    fn picks_the_newest_published_release() {
+        let tags = r#"[{"tag_name":"v1.2.0"},{"tag_name":"v1.10.0"},
+            {"tag_name":"v2.0.0-beta.1"},{"tag_name":"notes"},
+            {"tag_name":"v3.0.0","draft":true},{"tag_name":"v4.0.0","prerelease":true}]"#;
         let newer = evaluate("1.2.0", tags);
         assert!(newer.available);
         assert_eq!(newer.latest.as_deref(), Some("1.10.0"));

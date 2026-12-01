@@ -44,7 +44,7 @@ Your downloads go to the folder you choose.
 - **The clipboard** is read only if you turn on copied links, and only on
   this computer.
 - **GitHub** (`api.github.com`): only if "Check for updates" is on, once at
-  start, to read the newest version number of the source repository.
+  start, to read the newest published release of the source repository.
 - **Ko-fi and GitHub pages** open in your browser only when you click a link
   to them.
 

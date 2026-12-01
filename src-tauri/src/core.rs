@@ -276,9 +276,20 @@ impl Core {
         self.queue_changed();
     }
 
+    /// Stops a running countdown but keeps the action: it starts again once
+    /// the queue is empty again.
+    fn postpone_countdown(&self) {
+        if let Some((_, token)) = self.countdown.lock().take() {
+            token.cancel();
+            self.log
+                .info("New downloads started; the action after the downloads waits for them");
+            self.queue_changed();
+        }
+    }
+
     fn start_countdown(self: &Arc<Self>, action: WhenDone) {
         let delay = if self.fast_timing {
-            50
+            300
         } else {
             WHEN_DONE_DELAY_MS
         };
@@ -294,6 +305,12 @@ impl Core {
             tokio::select! {
                 _ = tokio::time::sleep(Duration::from_millis(delay as u64)) => {}
                 _ = token.cancelled() => return,
+            }
+            // Downloads queued since the last look at the queue: they come
+            // first; the countdown starts again when they are done.
+            if core.engine.has_unfinished() {
+                core.postpone_countdown();
+                return;
             }
             core.countdown.lock().take();
             *core.when_done.lock() = WhenDone::Nothing;
@@ -408,6 +425,11 @@ impl Core {
                 if action != WhenDone::Nothing && self.countdown.lock().is_none() {
                     self.start_countdown(action);
                 }
+            } else if busy {
+                // New downloads during the countdown (queued by hand, by the
+                // watchlist or from the browser): the action waits for them
+                // instead of cutting them off, and stays chosen.
+                self.postpone_countdown();
             }
             was_busy = busy;
             let status = self.queue_status();

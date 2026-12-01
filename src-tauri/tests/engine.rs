@@ -1202,6 +1202,72 @@ async fn runs_the_when_done_action_after_the_queue_empties() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn waits_with_the_when_done_action_for_downloads_queued_meanwhile() {
+    use pawchive_downloader_lib::power::WhenDone;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let env = env().await;
+    let a = Fixture::new("a.png", 300, 92);
+    let b = Fixture::new("b.png", 300, 93);
+    env.mount_creator(vec![post("511", "One", &[&a]), post("512", "Two", &[&b])])
+        .await;
+    env.serve(&a).await;
+    // The second download is slow: it is still running when the countdown
+    // of the first would have ended.
+    Mock::given(method("GET"))
+        .and(path(b.data_path()))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_bytes(b.bytes.clone())
+                .set_delay(Duration::from_millis(1200)),
+        )
+        .mount(&env.server)
+        .await;
+    let quit = Arc::new(AtomicBool::new(false));
+    let flag = Arc::clone(&quit);
+    env.core
+        .set_on_quit(Arc::new(move || flag.store(true, Ordering::SeqCst)));
+    env.core.set_when_done(WhenDone::Quit);
+    let first = env.core.engine.create(refs_request("511", no_text()));
+    assert_eq!(env.wait(&first).await.status, JobStatus::Done);
+    // The countdown runs: another download is queued, as the watchlist or
+    // the browser would.
+    for _ in 0..100 {
+        if env.core.queue_status().action_at.is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert!(
+        env.core.queue_status().action_at.is_some(),
+        "countdown started"
+    );
+    let second = env.core.engine.create(refs_request("512", no_text()));
+    // Long past the countdown, the app is still running and downloading.
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    assert!(
+        !quit.load(Ordering::SeqCst),
+        "quit in the middle of a download"
+    );
+    assert_eq!(
+        env.core.queue_status().when_done,
+        WhenDone::Quit,
+        "still chosen"
+    );
+    // Once that one is done too, the action runs.
+    assert_eq!(env.wait(&second).await.status, JobStatus::Done);
+    for _ in 0..300 {
+        if quit.load(Ordering::SeqCst) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(
+        quit.load(Ordering::SeqCst),
+        "the app was asked to quit at the end"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn finds_and_restores_deleted_files() {
     use pawchive_downloader_lib::library;
     let env = env().await;

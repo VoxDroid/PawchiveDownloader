@@ -39,6 +39,25 @@ All notable changes to Pawchive Downloader. The format follows
   "HTTP 509".
 - The log names each outside link's files and host, so a report shows what
   was downloaded from where.
+- **Sleep or shut down after the downloads waits for new ones**: downloads
+  queued during the minute before the computer slept or shut down (by hand,
+  by the watchlist or from the browser) were cut off by it. The countdown now
+  waits for them and starts again when they are done, with the action still
+  chosen.
+- **Japanese file names in archives**: ZIP archives made on Japanese Windows
+  store names in Shift-JIS without saying so, and they were unpacked under
+  garbled names (`âCâëâXâg`). They now keep their real names.
+- **Archives with names Windows cannot hold unpack**: a name such as `a:b`
+  or `CON` made the whole archive fail; such names are now cleaned like any
+  other file name.
+- **The size limit of unpacking counts real bytes**: it trusted the sizes an
+  archive declares, which a crafted archive can understate to fill the disk.
+- **MediaFire files keep their names**: they were saved with `+` for every
+  space (`C.+Valley+1.1.zip`); the name MediaFire gives with the file is now
+  used, as for Dropbox folders.
+- **The update check only announces published releases**: it read version
+  tags, which come before the release is built and published, so it could
+  point to a version that could not be had yet.
 
 ## [2.1.1] - 2026-11-25
 

@@ -318,6 +318,7 @@ pub async fn resolve(
                 folder: String::new(),
                 headers: vec![],
                 mega: Some(FileKey::new(aes_key, iv, mac)),
+                guessed_name: false,
             }])
         }
         MegaLink::Folder { id, key, file } => {
@@ -381,6 +382,7 @@ pub async fn resolve(
                     size,
                     headers: vec![],
                     mega: Some(key),
+                    guessed_name: false,
                 });
                 if out.len() >= 2000 {
                     break;
