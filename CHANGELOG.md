@@ -6,6 +6,19 @@ All notable changes to Pawchive Downloader. The format follows
 
 ## [Unreleased]
 
+## [2.1.2] - 2026-12-01
+
+Mega folders download real, working files under their real names and every
+Mega file is checked (issue #27), "sleep or shut down when done" waits for
+downloads queued in the meantime, and archives from Japanese Windows unpack
+with their real names.
+
+### Changed
+
+- **The update check only announces published releases**, so it never
+  points to a version that cannot be had yet.
+- Updated components: Tauri 2.12.7, Svelte 5.59.2, Vite 8.4.0 and others.
+
 ### Fixed
 
 - **Mega folders download real, working files**
@@ -55,9 +68,6 @@ All notable changes to Pawchive Downloader. The format follows
 - **MediaFire files keep their names**: they were saved with `+` for every
   space (`C.+Valley+1.1.zip`); the name MediaFire gives with the file is now
   used, as for Dropbox folders.
-- **The update check only announces published releases**: it read version
-  tags, which come before the release is built and published, so it could
-  point to a version that could not be had yet.
 
 ## [2.1.1] - 2026-11-25
 
@@ -460,7 +470,8 @@ The first version of the desktop app, a private test build.
   and component tests, Playwright interface tests; CI on Windows, macOS and
   Linux.
 
-[Unreleased]: https://github.com/VoxDroid/PawchiveDownloader/compare/v2.1.1...HEAD
+[Unreleased]: https://github.com/VoxDroid/PawchiveDownloader/compare/v2.1.2...HEAD
+[2.1.2]: https://github.com/VoxDroid/PawchiveDownloader/compare/v2.1.1...v2.1.2
 [2.1.1]: https://github.com/VoxDroid/PawchiveDownloader/compare/v2.1.0...v2.1.1
 [2.1.0]: https://github.com/VoxDroid/PawchiveDownloader/compare/v2.0.0...v2.1.0
 [2.0.0]: https://github.com/VoxDroid/PawchiveDownloader/compare/v1.1.1...v2.0.0
