@@ -2,7 +2,7 @@
 //! passwords found in the post when an archive is encrypted.
 
 use std::fs;
-use std::io;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
 /// Stops archives that unpack to absurd sizes (zip bombs).
@@ -24,6 +24,37 @@ pub fn folder_for(archive: &Path) -> PathBuf {
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_else(|| "archive".into());
     archive.with_file_name(stem)
+}
+
+/// An entry's path as the archive's maker meant it. Names not marked UTF-8
+/// are often Shift-JIS (Japanese Windows writes them so); read as the old
+/// DOS code page they turn into noise ("âCâëâXâg"). UTF-8 when the bytes are
+/// UTF-8, else Shift-JIS when they read as Shift-JIS without a fault, else
+/// what the ZIP library made of them.
+fn entry_name(raw: &[u8], decoded: Option<&str>) -> String {
+    if let Ok(text) = std::str::from_utf8(raw) {
+        return text.to_string();
+    }
+    let (text, _, faults) = encoding_rs::SHIFT_JIS.decode(raw);
+    if !faults {
+        return text.into_owned();
+    }
+    decoded.map_or_else(|| String::from_utf8_lossy(raw).into_owned(), str::to_string)
+}
+
+/// Where an entry goes inside the folder, or None when it would leave it.
+/// Every part is cleaned like any file name, so a name Windows cannot hold
+/// (`a:b`, `CON`) is saved under a valid one instead of failing the archive.
+fn entry_path(name: &str) -> Option<PathBuf> {
+    let mut out = PathBuf::new();
+    for part in name.split(['/', '\\']) {
+        match part.trim() {
+            "" | "." => continue,
+            ".." => return None,
+            p => out.push(crate::naming::sanitize::sanitize_segment(p, "_")),
+        }
+    }
+    (!out.as_os_str().is_empty()).then_some(out)
 }
 
 fn open_entry<'a>(
@@ -67,26 +98,33 @@ pub fn extract_zip(archive: &Path, passwords: &[String]) -> io::Result<Extracted
     let mut total = 0u64;
     for i in 0..zip.len() {
         let mut entry = open_entry(&mut zip, i, password.as_deref()).map_err(io::Error::other)?;
-        let Some(relative) = entry.enclosed_name() else {
+        let name = entry_name(entry.name_raw(), entry.name().ok().as_deref());
+        let Some(relative) = entry_path(&name) else {
             continue;
         };
         let out = target.join(relative);
         if !out.starts_with(&target) {
             continue;
         }
-        if entry.is_dir() {
+        if entry.is_dir() || name.ends_with('/') || name.ends_with('\\') {
             fs::create_dir_all(&out)?;
             continue;
-        }
-        total = total.saturating_add(entry.size());
-        if total > MAX_TOTAL {
-            return Err(io::Error::other("the archive unpacks to too much"));
         }
         if let Some(parent) = out.parent() {
             fs::create_dir_all(parent)?;
         }
+        // The bytes actually unpacked count, not the size the archive
+        // claims: a crafted archive can claim little and unpack to a full
+        // disk.
+        let room = MAX_TOTAL - total;
         let mut writer = fs::File::create(&out)?;
-        io::copy(&mut entry, &mut writer)?;
+        let written = io::copy(&mut (&mut entry).take(room + 1), &mut writer)?;
+        total += written;
+        if written > room {
+            drop(writer);
+            let _ = fs::remove_file(&out);
+            return Err(io::Error::other("the archive unpacks to too much"));
+        }
     }
     Ok(Extracted::Done(target))
 }
@@ -108,6 +146,57 @@ mod tests {
         w.start_file("../evil.txt", opts).unwrap();
         w.write_all(b"nope").unwrap();
         w.finish().unwrap();
+    }
+
+    /// A ZIP as Japanese Windows makes it: Shift-JIS names, not marked
+    /// UTF-8 ("イラスト/表紙.txt" holding "cover", "差分 01.txt" holding "diff").
+    const SJIS_ZIP: &str = "UEsDBBQAAAAAALhFgV3FhgiNBQAAAAUAAAARAAAAg0ODiYNYg2cvlVyOhi50eHRjb3ZlclBLAwQUAAAAAAC4RYFdq0dwRQQAAAAEAAAACwAAAI23laogMDEudHh0ZGlmZlBLAQIUABQAAAAAALhFgV3FhgiNBQAAAAUAAAARAAAAAAAAAAAAAACAAQAAAACDQ4OJg1iDZy+VXI6GLnR4dFBLAQIUABQAAAAAALhFgV2rR3BFBAAAAAQAAAALAAAAAAAAAAAAAACAATQAAACNt5WqIDAxLnR4dFBLBQYAAAAAAgACAHgAAABhAAAAAAA=";
+
+    #[test]
+    fn reads_japanese_names_and_cleans_every_name() {
+        use base64::Engine;
+        let dir = tempfile::tempdir().unwrap();
+        let archive = dir.path().join("set.zip");
+        fs::write(
+            &archive,
+            base64::engine::general_purpose::STANDARD
+                .decode(SJIS_ZIP)
+                .unwrap(),
+        )
+        .unwrap();
+        extract_zip(&archive, &[]).unwrap();
+        assert_eq!(
+            fs::read(dir.path().join("set/イラスト/表紙.txt")).unwrap(),
+            b"cover"
+        );
+        assert_eq!(
+            fs::read(dir.path().join("set/差分 01.txt")).unwrap(),
+            b"diff"
+        );
+
+        // UTF-8 names stay as they are; names Windows cannot hold are
+        // cleaned instead of failing the whole archive.
+        let other = dir.path().join("odd.zip");
+        let mut w = zip::ZipWriter::new(fs::File::create(&other).unwrap());
+        for name in ["日本語/ok.txt", "a:b?.txt", "CON.txt", "sub/../../up.txt"] {
+            w.start_file(name, SimpleFileOptions::default()).unwrap();
+            w.write_all(b"x").unwrap();
+        }
+        w.finish().unwrap();
+        extract_zip(&other, &[]).unwrap();
+        assert!(dir.path().join("odd/日本語/ok.txt").exists());
+        assert!(dir.path().join("odd/a_b_.txt").exists());
+        assert!(dir.path().join("odd/_CON.txt").exists());
+        assert!(!dir.path().join("up.txt").exists());
+        assert!(!dir.path().join("odd/up.txt").exists());
+
+        assert_eq!(entry_name(b"plain.txt", Some("plain.txt")), "plain.txt");
+        assert_eq!(
+            entry_path("a//./b/c.txt"),
+            Some(PathBuf::from("a").join("b").join("c.txt"))
+        );
+        assert_eq!(entry_path("../x"), None);
+        assert_eq!(entry_path("/"), None);
     }
 
     #[test]
