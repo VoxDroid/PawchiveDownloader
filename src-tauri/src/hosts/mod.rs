@@ -58,6 +58,10 @@ pub struct HostFile {
     /// Mega's file key and nonce, to decrypt the download.
     #[serde(default)]
     pub mega: Option<mega::FileKey>,
+    /// The name is only guessed from the link: the name the server gives
+    /// with the file (Content-Disposition) is used when there is one.
+    #[serde(default)]
+    pub guessed_name: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
@@ -250,6 +254,7 @@ pub async fn resolve(
             folder: String::new(),
             headers: vec![],
             mega: None,
+            guessed_name: false,
         }]),
     }
 }
@@ -273,9 +278,9 @@ fn dropbox(url: &Url) -> HostFile {
     let is_folder = url.path().contains("/fo/") || url.path().starts_with("/sh/");
     // A folder link ends in an id, not a name ("/scl/fo/x/ANWbAG8R..."):
     // the folder's zip is named from Dropbox's answer instead
-    // ("Process Videos.zip").
+    // ("Process Videos.zip"), with the id only when there is none.
     let name = if is_folder {
-        String::new()
+        format!("{}.zip", last_segment(url))
     } else {
         last_segment(url)
     };
@@ -286,6 +291,7 @@ fn dropbox(url: &Url) -> HostFile {
         folder: String::new(),
         headers: vec![],
         mega: None,
+        guessed_name: is_folder,
     }
 }
 
@@ -302,6 +308,7 @@ async fn pixeldrain(
         folder: String::new(),
         headers: vec![],
         mega: None,
+        guessed_name: false,
     };
     if is_list {
         let v = json(
@@ -386,6 +393,7 @@ fn drive_file(id: &str, name: Option<String>, folder: &str) -> HostFile {
         folder: folder.to_string(),
         headers: vec![],
         mega: None,
+        guessed_name: false,
     }
 }
 
@@ -494,6 +502,7 @@ fn children_push(out: &mut Vec<HostFile>, f: &serde_json::Value, path: &str, tok
             folder: path.to_string(),
             headers: vec![("Cookie".into(), format!("accountToken={token}"))],
             mega: None,
+            guessed_name: false,
         });
     }
 }
@@ -515,8 +524,10 @@ async fn mediafire(
         .or_else(|| BUTTON_RE2.captures(&html))
         .map(|c| html_unescape(&c[1]))
         .ok_or(HostError::NotFound)?;
+    // The download address writes spaces as '+' ("C.+Valley+1.1.zip"): a
+    // guess only, the name MediaFire gives with the file comes first.
     let name = Url::parse(&link)
-        .map(|u| last_segment(&u))
+        .map(|u| last_segment(&u).replace('+', " "))
         .unwrap_or_else(|_| "download".into());
     Ok(vec![HostFile {
         name,
@@ -525,6 +536,7 @@ async fn mediafire(
         folder: String::new(),
         headers: vec![],
         mega: None,
+        guessed_name: true,
     }])
 }
 
@@ -593,7 +605,9 @@ mod tests {
             &Url::parse("https://www.dropbox.com/scl/fo/3b4l2/ANWbAG8RyBLPwlfB2xh4LA0?rlkey=k")
                 .unwrap(),
         );
-        assert_eq!(folder.name, "");
+        assert_eq!(folder.name, "ANWbAG8RyBLPwlfB2xh4LA0.zip");
+        assert!(folder.guessed_name);
+        assert!(!f.guessed_name);
     }
 
     #[test]

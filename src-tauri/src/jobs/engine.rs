@@ -1629,9 +1629,10 @@ impl Engine {
                     ),
                     other => other,
                 })?;
-            // Google Drive only says the name when the download starts.
-            if f.name.is_empty() {
-                if let Some(real) = offered {
+            // Google Drive only says the name when the download starts, and
+            // some hosts' links only let the name be guessed.
+            if f.name.is_empty() || f.guessed_name {
+                if let Some(real) = offered.filter(|r| !r.trim().is_empty()) {
                     target = target.with_file_name(sanitize_segment(&real, "file"));
                 }
             }
