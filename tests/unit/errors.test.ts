@@ -10,6 +10,15 @@ describe('describeError', () => {
     expect(describeError('no connection')).toMatch(/waiting for the network/);
     expect(describeError('got a web page instead of the file')).toMatch(/web page/);
     expect(describeError('the file does not match its checksum')).toMatch(/checksum/);
+    // The exact texts of the Rust side (HostError::WrongKey, the 509 message).
+    expect(describeError('the key in the Mega link does not open its files')).toMatch(
+      /key in this Mega link/,
+    );
+    expect(
+      describeError(
+        "Mega's free transfer quota is used up for now; the download goes on when it resets, within a few hours",
+      ),
+    ).toMatch(/transfer limit/);
     expect(describeError('internal error (task 7 panicked)')).toMatch(/report it/);
     expect(describeError('timed out')).toMatch(/too long/);
   });

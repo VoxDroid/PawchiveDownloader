@@ -49,6 +49,10 @@ pub enum FetchError {
     /// thumbnails can be had for now.
     #[error("the site's media servers are not answering ({0})")]
     ServerDown(String),
+    /// A link that cannot work as it is (a Mega link with a wrong key):
+    /// reported at once, never retried.
+    #[error("{0}")]
+    Unusable(String),
 }
 
 /// How long a site's media servers are skipped after they stop answering.
@@ -64,6 +68,7 @@ impl FetchError {
             FetchError::Cancelled
             | FetchError::Disk(_)
             | FetchError::Internal(_)
+            | FetchError::Unusable(_)
             | FetchError::ServerDown(_) => false,
             FetchError::Status(s) => is_transient_status(*s),
             _ => true,

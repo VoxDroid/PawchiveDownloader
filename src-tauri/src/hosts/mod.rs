@@ -68,6 +68,10 @@ pub enum HostError {
     NotFound,
     #[error("the host refused: {0}")]
     Refused(String),
+    /// A Mega link whose key does not open its files (wrong or cut short):
+    /// trying again cannot help.
+    #[error("the key in the Mega link does not open its files")]
+    WrongKey,
     #[error("{0}")]
     Network(String),
     #[error("cancelled")]
@@ -267,8 +271,11 @@ fn dropbox(url: &Url) -> HostFile {
         q.append_pair("dl", "1");
     }
     let is_folder = url.path().contains("/fo/") || url.path().starts_with("/sh/");
+    // A folder link ends in an id, not a name ("/scl/fo/x/ANWbAG8R..."):
+    // the folder's zip is named from Dropbox's answer instead
+    // ("Process Videos.zip").
     let name = if is_folder {
-        format!("{}.zip", last_segment(url))
+        String::new()
     } else {
         last_segment(url)
     };
@@ -581,9 +588,12 @@ mod tests {
             "https://www.dropbox.com/scl/fi/abc/pack.zip?rlkey=k&dl=1"
         );
         assert_eq!(f.name, "pack.zip");
-        let folder =
-            dropbox(&Url::parse("https://www.dropbox.com/scl/fo/abc/set?rlkey=k").unwrap());
-        assert_eq!(folder.name, "set.zip");
+        // Named from the server's answer, not the id the link ends in.
+        let folder = dropbox(
+            &Url::parse("https://www.dropbox.com/scl/fo/3b4l2/ANWbAG8RyBLPwlfB2xh4LA0?rlkey=k")
+                .unwrap(),
+        );
+        assert_eq!(folder.name, "");
     }
 
     #[test]

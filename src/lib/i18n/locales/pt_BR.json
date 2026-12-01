@@ -657,6 +657,8 @@
   "error.http429": "O servidor pediu para ir mais devagar (HTTP {status})",
   "error.http5xx": "O servidor teve um problema (HTTP {status})",
   "error.http": "O servidor respondeu HTTP {status}",
+  "error.megaKey": "A chave deste link do Mega não abre os arquivos. Confira o link no post.",
+  "error.megaQuota": "O limite de transferência gratuito do Mega acabou por enquanto. O download continua quando ele for renovado, em algumas horas.",
   "filter.title": "Filtros",
   "filter.button": "Filtros",
   "filter.removeTerm": "Remover {term}",

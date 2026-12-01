@@ -383,6 +383,19 @@ async fn create_job(
     // Files from the browser go to the folder in Settings only: a caller
     // must not be able to write into any folder (such as Startup).
     request.options_mut().download_dir = None;
+    // Posts the extension read itself: their outside links and passwords are
+    // read again from the post's text here, so the app's reading applies
+    // (Mega keys written after the link, for one) whatever the extension's
+    // version found.
+    if let JobRequest::Posts { posts, .. } = &mut request {
+        for selected in posts.iter_mut() {
+            let post = &mut selected.post;
+            if !post.content_html.is_empty() {
+                post.links = crate::pawchive::links::file_host_links(&post.content_html);
+                post.passwords = crate::pawchive::links::passwords(&post.content_html);
+            }
+        }
+    }
     let (job_id, duplicate) = ctx.core.engine.create_checked(request);
     Json(serde_json::json!({ "jobId": job_id, "duplicate": duplicate })).into_response()
 }

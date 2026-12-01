@@ -1556,6 +1556,7 @@ impl Engine {
             Err(HostError::Cancelled) => return Err(FetchError::Cancelled),
             Err(HostError::NotFound) => return Err(FetchError::Status(404)),
             Err(HostError::Unsupported) => return Ok(Outcome::Skipped(SkipReason::Empty)),
+            Err(e @ HostError::WrongKey) => return Err(FetchError::Unusable(e.to_string())),
             Err(HostError::Refused(m)) | Err(HostError::Network(m)) => {
                 return Err(FetchError::Network(m))
             }
@@ -1563,9 +1564,25 @@ impl Engine {
         if files.is_empty() {
             return Ok(Outcome::Skipped(SkipReason::Empty));
         }
+        let host = crate::hosts::detect(link).map_or("an outside host", |h| h.name());
+        self.log.info(format!(
+            "{} with {} files from {host}: {}",
+            item.label,
+            files.len(),
+            files
+                .iter()
+                .take(5)
+                .map(|f| f.name.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
         let folder = Path::new(&options.download_dir).join(&item.path);
         let total: u64 = files.iter().filter_map(|f| f.size).sum();
         let mut done = 0u64;
+        // Two files of a shared folder can have the same name: the second is
+        // numbered instead of replacing the first. The same order every
+        // time, so a retry finds each file under the same name.
+        let mut used = std::collections::HashSet::new();
         for (i, f) in files.iter().enumerate() {
             if cancel.is_cancelled() {
                 return Err(FetchError::Cancelled);
@@ -1580,6 +1597,10 @@ impl Engine {
             } else {
                 sanitize_path(&format!("{}/{name}", f.folder))
             };
+            let relative = (0..10_000)
+                .map(|n| super::transfer::numbered(Path::new(&relative), n))
+                .find(|p| used.insert(fold(p)))
+                .unwrap_or_else(|| PathBuf::from(&relative));
             let mut target = folder.join(&relative);
             if let Ok(meta) = tokio::fs::metadata(&target).await {
                 if f.size.is_none_or(|s| s == meta.len()) {
@@ -1597,21 +1618,52 @@ impl Engine {
             let (bytes, offered) = self
                 .fetcher
                 .fetch_with(&f.url, &part, &name, &f.headers, progress, cancel)
-                .await?;
-            if let Some(key) = f.mega.clone() {
-                let path = part.clone();
-                tokio::task::spawn_blocking(move || crate::hosts::mega::decrypt_file(&path, &key))
-                    .await
-                    .map_err(|e| FetchError::Internal(e.to_string()))?
-                    .map_err(|e| FetchError::Disk(e.to_string()))?;
-            }
+                .await
+                .map_err(|e| match e {
+                    // Mega's free transfer quota is used up (per connection,
+                    // reset within hours); the part is kept and resumed.
+                    FetchError::Status(509) if f.mega.is_some() => FetchError::Network(
+                        "Mega's free transfer quota is used up for now; the download goes on \
+                         when it resets, within a few hours"
+                            .into(),
+                    ),
+                    other => other,
+                })?;
             // Google Drive only says the name when the download starts.
             if f.name.is_empty() {
                 if let Some(real) = offered {
                     target = target.with_file_name(sanitize_segment(&real, "file"));
                 }
             }
-            finish(&part, &target).await?;
+            if let Some(key) = f.mega.clone() {
+                // Decrypted into a file of its own, never in place: the
+                // encrypted download stays as it was until the decrypted file
+                // is complete and checked, so a decryption cut short (the app
+                // closed) is simply done again instead of scrambling the file.
+                use crate::hosts::mega::{decrypt_file, DecryptError};
+                let plain = mega_plain_path(&target);
+                let (src, dest) = (part.clone(), plain.clone());
+                let decrypted =
+                    tokio::task::spawn_blocking(move || decrypt_file(&src, &dest, &key))
+                        .await
+                        .map_err(|e| FetchError::Internal(e.to_string()))?;
+                match decrypted {
+                    Ok(()) => {
+                        finish(&plain, &target).await?;
+                        let _ = tokio::fs::remove_file(&part).await;
+                        self.log
+                            .debug(format!("Decrypted and checked {}", target.display()));
+                    }
+                    // Damaged on the way: fetched again from the start.
+                    Err(DecryptError::Mismatch) => {
+                        let _ = tokio::fs::remove_file(&part).await;
+                        return Err(FetchError::Checksum);
+                    }
+                    Err(e) => return Err(FetchError::Disk(e.to_string())),
+                }
+            } else {
+                finish(&part, &target).await?;
+            }
             self.maybe_extract(&target, item, options).await;
             done += bytes;
         }
@@ -2341,6 +2393,16 @@ fn stop_active(state: &mut State, job_id: &str, how: Stop) {
 }
 
 /// Deletes what an unfinished item left on disk.
+/// Where a Mega file is decrypted to before it takes its real name.
+fn mega_plain_path(target: &Path) -> PathBuf {
+    let mut name = target
+        .file_name()
+        .map(|n| n.to_os_string())
+        .unwrap_or_default();
+    name.push(".decrypting.part");
+    target.with_file_name(name)
+}
+
 fn remove_partial(options: &JobOptions, job_id: &str, item: &Item) {
     if let Some(t) = &item.target {
         let _ = std::fs::remove_file(part_path(Path::new(t)));

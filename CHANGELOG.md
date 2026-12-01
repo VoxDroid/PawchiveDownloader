@@ -6,6 +6,40 @@ All notable changes to Pawchive Downloader. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- **Mega folders download real, working files**
+  ([#27](https://github.com/VoxDroid/PawchiveDownloader/issues/27)): a Mega
+  folder shared inside other shared folders gives each file one key per
+  share, and the app took the first instead of the one the link opens. Its
+  files were saved under their Mega handle (`CxclUJwQ`), without an
+  extension and still encrypted. The key is now the one the file's name
+  decrypts with, so it can never be taken by mistake.
+- **Every Mega file is checked**: the decrypted file is compared with the
+  check Mega keeps in its key (its MAC), so a damaged download is fetched
+  again instead of being kept, and a link whose key does not open its files
+  stops with that reason instead of saving noise.
+- **A Mega file cut short while decrypting is not damaged**: files were
+  decrypted in place, so a decryption interrupted by closing the app was
+  done a second time over the half that was already decrypted. They are now
+  decrypted into a new file, and the download stays as it was until that
+  file is complete and checked.
+- **Mega links with the key written after them work**: posts often give the
+  key apart (`mega.nz/file/ID #KEY`, or "Key: KEY" next to the link). It is
+  now joined to the link, also for posts the browser extension sends.
+- **Several links of one host in a post get a folder each** (`Links/Mega/1`,
+  `Links/Mega/2`): two shares with a file of the same name wrote into one
+  file, at the same time when they downloaded side by side.
+- **Two files of one shared folder with the same name are both kept**: the
+  second is numbered instead of replacing the first.
+- **Dropbox folders are named after the folder** (`Process Videos.zip`)
+  instead of the id their link ends in.
+- **Mega's transfer limit says so**: when Mega's free transfer quota is used
+  up the download says it goes on when the quota resets, instead of
+  "HTTP 509".
+- The log names each outside link's files and host, so a report shows what
+  was downloaded from where.
+
 ## [2.1.1] - 2026-11-25
 
 Security and reliability fixes from a full audit: the browser bridge can no

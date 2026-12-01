@@ -614,6 +614,8 @@
   "error.http429": "サーバーから速度を落とすよう求められました（HTTP {status}）",
   "error.http5xx": "サーバーで問題が発生しました（HTTP {status}）",
   "error.http": "サーバーの応答: HTTP {status}",
+  "error.megaKey": "この Mega リンクのキーではファイルを開けません。投稿のリンクを確認してください。",
+  "error.megaQuota": "Mega の無料転送量の上限に達しました。数時間以内にリセットされるとダウンロードが再開します。",
   "filter.title": "フィルター",
   "filter.button": "フィルター",
   "filter.removeTerm": "{term} を削除",

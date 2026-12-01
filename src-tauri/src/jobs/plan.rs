@@ -1,6 +1,6 @@
 //! Turns posts into download items.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use crate::naming::template::{
     build_archive_path, build_file_path, build_folder_path, NameContext,
@@ -397,15 +397,29 @@ pub fn plan_post(
         } else {
             in_folder("Links")
         };
+        let hosts: Vec<Option<crate::hosts::Host>> =
+            post.links.iter().map(|l| crate::hosts::detect(l)).collect();
+        let mut seen: HashMap<&str, usize> = HashMap::new();
         for (n, link) in post.links.iter().enumerate() {
-            let Some(host) = crate::hosts::detect(link) else {
+            let Some(host) = hosts[n] else {
                 continue;
+            };
+            // Several links of one host each get a folder of their own: two
+            // shares with a file of the same name would otherwise write into
+            // one file (at the same time, as links download side by side).
+            let of_host = hosts.iter().filter(|h| **h == Some(host)).count();
+            let k = seen.entry(host.name()).or_default();
+            *k += 1;
+            let folder = if of_host > 1 {
+                format!("{base}/{}/{k}", host.name())
+            } else {
+                format!("{base}/{}", host.name())
             };
             let mut item = base_item(
                 post,
                 format!("{}:link:{n}", post.id),
                 format!("{}: {}", host.name(), short_link(link)),
-                format!("{base}/{}", host.name()),
+                folder,
                 ItemKind::External {
                     url: link.clone(),
                     host,
@@ -794,6 +808,28 @@ mod tests {
         let off = options(|s| s.save_links = false);
         let items = plan_post(&p, None, &off, None, &HashSet::new(), 0);
         assert!(items.iter().all(|i| i.label != "links.txt"));
+    }
+
+    #[test]
+    fn gives_several_links_of_one_host_a_folder_each() {
+        let mut p = post();
+        p.links = vec![
+            "https://mega.nz/folder/a#k".into(),
+            "https://mega.nz/folder/b#k".into(),
+            "https://pixeldrain.com/u/abc".into(),
+        ];
+        let opts = options(|s| s.download_outside_links = true);
+        let items = plan_post(&p, None, &opts, None, &HashSet::new(), 0);
+        let links: Vec<_> = items
+            .iter()
+            .filter(|i| matches!(i.kind, ItemKind::External { .. }))
+            .map(|i| i.path.as_str())
+            .collect();
+        assert_eq!(links.len(), 3);
+        assert!(links[0].ends_with("/Links/Mega/1"), "{links:?}");
+        assert!(links[1].ends_with("/Links/Mega/2"), "{links:?}");
+        // A host with one link keeps its folder.
+        assert!(links[2].ends_with("/Links/Pixeldrain"), "{links:?}");
     }
 
     #[test]

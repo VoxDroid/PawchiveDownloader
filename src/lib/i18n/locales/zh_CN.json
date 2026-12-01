@@ -614,6 +614,8 @@
   "error.http429": "服务器要求降低速度（HTTP {status}）",
   "error.http5xx": "服务器出现问题（HTTP {status}）",
   "error.http": "服务器返回 HTTP {status}",
+  "error.megaKey": "此 Mega 链接中的密钥无法打开其文件。请检查帖子中的链接。",
+  "error.megaQuota": "Mega 的免费传输额度暂时用完了。额度会在几小时内重置，届时下载将继续。",
   "filter.title": "筛选",
   "filter.button": "筛选",
   "filter.removeTerm": "删除 {term}",

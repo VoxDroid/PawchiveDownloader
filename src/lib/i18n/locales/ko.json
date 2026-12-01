@@ -614,6 +614,8 @@
   "error.http429": "서버가 속도를 줄이라고 요청했습니다 (HTTP {status})",
   "error.http5xx": "서버에 문제가 있습니다 (HTTP {status})",
   "error.http": "서버 응답: HTTP {status}",
+  "error.megaKey": "이 Mega 링크의 키로는 파일을 열 수 없습니다. 게시물의 링크를 확인하세요.",
+  "error.megaQuota": "Mega의 무료 전송 한도를 지금은 다 썼습니다. 몇 시간 안에 초기화되면 다운로드가 이어집니다.",
   "filter.title": "필터",
   "filter.button": "필터",
   "filter.removeTerm": "{term} 삭제",

@@ -660,6 +660,8 @@
   "error.http429": "The server asked to slow down (HTTP {status})",
   "error.http5xx": "The server had a problem (HTTP {status})",
   "error.http": "The server answered HTTP {status}",
+  "error.megaKey": "The key in this Mega link does not open its files. Check the link in the post.",
+  "error.megaQuota": "Mega’s free transfer limit is used up for now. The download goes on when it resets, within a few hours.",
   "filter.title": "Filters",
   "filter.button": "Filters",
   "filter.removeTerm": "Remove {term}",
