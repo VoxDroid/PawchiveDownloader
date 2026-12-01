@@ -112,3 +112,84 @@ async fn live_kemono_and_coomer() {
         assert!(recent[0].service.ends_with(&format!("@{}", site.id())));
     }
 }
+
+/// Issue 27: a Mega folder shared inside other shared folders, whose files
+/// came out named by their handle and still encrypted. Every file must get
+/// its real name, and a real file must decrypt and pass Mega's MAC check.
+#[tokio::test]
+#[ignore]
+async fn live_mega_folder_inside_other_shares() {
+    use pawchive_downloader_lib::hosts::{self, mega};
+    let http = build_client(&Default::default()).unwrap();
+    let cancel = CancellationToken::new();
+    let files = hosts::resolve(
+        &http,
+        "https://mega.nz/folder/KotgSDaY#9ELgROMHalKV81hwrtjixg",
+        &cancel,
+    )
+    .await
+    .unwrap();
+    for f in &files {
+        println!("{:>11} {}/{}", f.size.unwrap_or(0), f.folder, f.name);
+    }
+    assert_eq!(files.len(), 9);
+    assert!(
+        files.iter().all(|f| f.name.contains('.')),
+        "every name decrypted"
+    );
+    for handle in ["CxclUJwQ", "Og8XjChR"] {
+        assert!(files.iter().all(|f| f.name != handle));
+    }
+    // The smallest file: downloaded, decrypted, checked.
+    let small = files
+        .iter()
+        .min_by_key(|f| f.size.unwrap_or(u64::MAX))
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (src, dest) = (dir.path().join("f.part"), dir.path().join("f"));
+    let bytes = http
+        .get(&small.url)
+        .send()
+        .await
+        .unwrap()
+        .bytes()
+        .await
+        .unwrap();
+    assert_eq!(Some(bytes.len() as u64), small.size);
+    std::fs::write(&src, &bytes).unwrap();
+    mega::decrypt_file(&src, &dest, small.mega.as_ref().unwrap()).unwrap();
+    let head = std::fs::read(&dest).unwrap();
+    println!("{} starts with {:02x?}", small.name, &head[..8]);
+
+    // A file link of the same creator.
+    let single = hosts::resolve(
+        &http,
+        "https://mega.nz/file/38tEEaKB#gbAX3Z-M6WL9nnPWhblnQ4n90hFSZz9hgsYOxljNfkQ",
+        &cancel,
+    )
+    .await
+    .unwrap();
+    println!("file link: {} ({:?} bytes)", single[0].name, single[0].size);
+    assert!(single[0].name.contains('.'));
+
+    // The same creator writes the key after the link, past a space: read
+    // from the post's text, the link gets its key and the file opens.
+    let text = "<p>trailer :  https://mega.nz/file/C59iTDIT #n9uLn5UMPxKP_3ve9LCwQ-IOnc5_OfUBsBlfjvfa04Q    Hello guys</p>";
+    let links = pawchive_downloader_lib::pawchive::links::file_host_links(text);
+    assert_eq!(links.len(), 1);
+    let trailer = hosts::resolve(&http, &links[0], &cancel).await.unwrap();
+    println!(
+        "key after the link: {} ({:?} bytes)",
+        trailer[0].name, trailer[0].size
+    );
+    assert!(trailer[0].name.contains('.'));
+    // A wrong key is refused instead of saving noise.
+    let wrong = hosts::resolve(
+        &http,
+        "https://mega.nz/file/C59iTDIT#AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        &cancel,
+    )
+    .await;
+    println!("wrong key: {wrong:?}");
+    assert_eq!(wrong, Err(hosts::HostError::WrongKey));
+}

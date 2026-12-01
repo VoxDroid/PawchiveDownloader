@@ -657,6 +657,8 @@
   "error.http429": "El servidor pidió ir más despacio (HTTP {status})",
   "error.http5xx": "El servidor tuvo un problema (HTTP {status})",
   "error.http": "El servidor respondió HTTP {status}",
+  "error.megaKey": "La clave de este enlace de Mega no abre sus archivos. Revisa el enlace en la publicación.",
+  "error.megaQuota": "El límite de transferencia gratuito de Mega se ha agotado por ahora. La descarga sigue cuando se restablezca, en unas horas.",
   "filter.title": "Filtros",
   "filter.button": "Filtros",
   "filter.removeTerm": "Quitar {term}",

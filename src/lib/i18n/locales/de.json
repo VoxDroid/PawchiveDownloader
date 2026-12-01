@@ -660,6 +660,8 @@
   "error.http429": "Der Server bittet um langsamere Anfragen (HTTP {status})",
   "error.http5xx": "Fehler auf dem Server (HTTP {status})",
   "error.http": "Der Server antwortete mit HTTP {status}",
+  "error.megaKey": "Der Schlüssel in diesem Mega-Link öffnet seine Dateien nicht. Prüfen Sie den Link im Beitrag.",
+  "error.megaQuota": "Das kostenlose Übertragungslimit von Mega ist vorerst aufgebraucht. Der Download geht weiter, sobald es sich zurücksetzt, innerhalb weniger Stunden.",
   "filter.title": "Filter",
   "filter.button": "Filter",
   "filter.removeTerm": "{term} entfernen",

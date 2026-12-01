@@ -104,28 +104,66 @@ fn clean(raw: &str) -> Option<Url> {
     matches!(url.scheme(), "http" | "https").then_some(url)
 }
 
+/// A Mega link written without its key, followed by the key: posts often
+/// put it after a space ("mega.nz/file/ID #KEY") or label it ("Key: KEY").
+/// Returns the key (22 characters for a folder, 43 for a file).
+static MEGA_KEY_AFTER_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?i)^[\s:：]*(?:(?:decryption\s+)?key|キー|復号キー|密钥|密鑰|키)?[\s:：=]*[#!]?([A-Za-z0-9_-]{43}|[A-Za-z0-9_-]{22})(?:[^A-Za-z0-9_-]|$)",
+    )
+    .unwrap()
+});
+
+fn is_mega(url: &Url) -> bool {
+    url.host_str().is_some_and(|h| {
+        let h = h.trim_start_matches("www.").to_ascii_lowercase();
+        h == "mega.nz" || h == "mega.co.nz" || h == "mega.io"
+    })
+}
+
 /// File-host links in a post's HTML, in order, without duplicates.
 pub fn file_host_links(content_html: &str) -> Vec<String> {
     let text = html_to_text(content_html);
-    let candidates = HREF_RE
+    let hrefs = HREF_RE
         .captures_iter(content_html)
-        .filter_map(|c| c.get(1).map(|m| m.as_str().to_string()))
-        .chain(URL_RE.find_iter(&text).map(|m| m.as_str().to_string()));
-    let mut out: Vec<String> = Vec::new();
-    for raw in candidates {
+        .filter_map(|c| c.get(1).map(|m| m.as_str().to_string()));
+    // Links in the text, with a Mega key that follows the link attached.
+    let written = URL_RE.find_iter(&text).map(|m| {
+        let raw = m.as_str().to_string();
+        let lacks_key = !raw.contains('#') && clean(&raw).is_some_and(|u| is_mega(&u));
+        match MEGA_KEY_AFTER_RE.captures(&text[m.end()..]) {
+            Some(c) if lacks_key => format!("{raw}#{}", &c[1]),
+            _ => raw,
+        }
+    });
+    let mut out: Vec<Url> = Vec::new();
+    for raw in hrefs.chain(written) {
         let Some(url) = clean(&raw) else { continue };
         if !is_file_host(&url) {
             continue;
         }
-        let s = url.to_string();
-        if !out.contains(&s) {
-            out.push(s);
+        if !out.contains(&url) {
+            out.push(url);
         }
         if out.len() >= 200 {
             break;
         }
     }
-    out
+    // A Mega link without its key cannot be opened: drop it when the same
+    // link with its key is there too.
+    let keyed: Vec<Url> = out
+        .iter()
+        .filter(|u| is_mega(u) && u.fragment().is_some_and(|f| !f.is_empty()))
+        .map(|u| {
+            let mut bare = u.clone();
+            bare.set_fragment(None);
+            bare
+        })
+        .collect();
+    out.into_iter()
+        .filter(|u| !(is_mega(u) && u.fragment().is_none() && keyed.contains(u)))
+        .map(|u| u.to_string())
+        .collect()
 }
 
 /// Passwords written next to "password", "pass", "パスワード" and the like.
@@ -198,6 +236,35 @@ mod tests {
                 "https://bunkr.si/a/zz",
                 "https://docs.google.com/file/d/2",
             ]
+        );
+    }
+
+    #[test]
+    fn joins_a_mega_key_written_after_the_link() {
+        // As real posts write them: the key after a space, the link itself
+        // a hyperlink without it.
+        let html = r#"<p><a href="https://mega.nz/file/T4cm1IRK">https://mega.nz/file/T4cm1IRK</a> #cO7-iSoezOPlHu1ABmdziM-wHPUQeXimksZY7g3rJ5o</p>
+            <p>trailer : https://mega.nz/file/C59iTDIT #n9uLn5UMPxKP_3ve9LCwQ-IOnc5_OfUBsBlfjvfa04Q Hello guys</p>
+            <p>https://mega.nz/folder/AbCdEfGh</p><p>Decryption key: 9ELgROMHalKV81hwrtjixg</p>
+            <p>https://mega.nz/folder/ZzZzZzZz キー：GsrlRIZXgNCaDsKm5uGGcw</p>
+            <p>https://mega.nz/file/NoKey123 Password: hunter2</p>"#;
+        assert_eq!(
+            file_host_links(html),
+            [
+                "https://mega.nz/file/T4cm1IRK#cO7-iSoezOPlHu1ABmdziM-wHPUQeXimksZY7g3rJ5o",
+                "https://mega.nz/file/C59iTDIT#n9uLn5UMPxKP_3ve9LCwQ-IOnc5_OfUBsBlfjvfa04Q",
+                "https://mega.nz/folder/AbCdEfGh#9ELgROMHalKV81hwrtjixg",
+                "https://mega.nz/folder/ZzZzZzZz#GsrlRIZXgNCaDsKm5uGGcw",
+                // No key to be found: kept as it is, a password is no key.
+                "https://mega.nz/file/NoKey123",
+            ]
+        );
+        // A link with its key keeps it; text after it is not taken.
+        assert_eq!(
+            file_host_links(
+                "<p>https://mega.nz/file/A#key1 #cO7-iSoezOPlHu1ABmdziM-wHPUQeXimksZY7g3rJ5o</p>"
+            ),
+            ["https://mega.nz/file/A#key1"]
         );
     }
 

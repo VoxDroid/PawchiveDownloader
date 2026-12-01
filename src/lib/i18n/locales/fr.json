@@ -657,6 +657,8 @@
   "error.http429": "Le serveur demande de ralentir (HTTP {status})",
   "error.http5xx": "Le serveur a rencontré un problème (HTTP {status})",
   "error.http": "Le serveur a répondu HTTP {status}",
+  "error.megaKey": "La clé de ce lien Mega n’ouvre pas ses fichiers. Vérifiez le lien dans la publication.",
+  "error.megaQuota": "La limite de transfert gratuite de Mega est épuisée pour le moment. Le téléchargement reprend quand elle se réinitialise, d’ici quelques heures.",
   "filter.title": "Filtres",
   "filter.button": "Filtres",
   "filter.removeTerm": "Retirer {term}",

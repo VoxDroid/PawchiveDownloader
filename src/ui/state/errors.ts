@@ -12,6 +12,8 @@ export function describeError(error: unknown): string {
   if (raw === 'no connection') return t('error.offline');
   if (raw === 'got a web page instead of the file') return t('error.notAFile');
   if (raw === 'the file does not match its checksum') return t('error.checksum');
+  if (raw === 'the key in the Mega link does not open its files') return t('error.megaKey');
+  if (raw.startsWith("Mega's free transfer quota is used up")) return t('error.megaQuota');
   if (raw.startsWith('internal error')) return t('error.internal');
   if (raw === 'timed out') return t('error.timeout');
   if (raw === 'could not connect' || raw === 'connection dropped') return t('error.connection');
