@@ -517,7 +517,6 @@
   "setup.required": "Erforderlich",
   "setup.recommended": "Empfohlen",
   "setup.optional": "Optional",
-  "setup.folder": "Downloads landen in {folder}.",
   "setup.continue": "Weiter",
   "setup.later": "Nicht jetzt",
   "setup.needsFiles": "Erlaube den Zugriff auf Dateien, um fortzufahren. Ohne ihn kann nichts gespeichert werden.",

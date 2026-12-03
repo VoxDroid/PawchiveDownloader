@@ -511,7 +511,6 @@
   "setup.required": "Obrigatório",
   "setup.recommended": "Recomendado",
   "setup.optional": "Opcional",
-  "setup.folder": "Os downloads vão para {folder}.",
   "setup.continue": "Continuar",
   "setup.later": "Agora não",
   "setup.needsFiles": "Permita o acesso aos arquivos para continuar. Sem ele, nada pode ser salvo.",

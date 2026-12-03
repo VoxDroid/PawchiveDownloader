@@ -891,7 +891,6 @@
   "setup.required": "必需",
   "setup.recommended": "推荐",
   "setup.optional": "可选",
-  "setup.folder": "下载内容保存到 {folder}。",
   "setup.continue": "继续",
   "setup.later": "以后再说",
   "setup.needsFiles": "允许访问文件后才能继续。没有此权限，什么都无法保存。",

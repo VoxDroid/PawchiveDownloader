@@ -508,7 +508,6 @@
   "setup.required": "Required",
   "setup.recommended": "Recommended",
   "setup.optional": "Optional",
-  "setup.folder": "Downloads go to {folder}.",
   "setup.continue": "Continue",
   "setup.later": "Not now",
   "setup.needsFiles": "Allow access to files to continue. Without it, nothing can be saved.",

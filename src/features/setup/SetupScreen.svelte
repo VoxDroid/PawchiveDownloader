@@ -62,6 +62,8 @@
     need: Need;
     title: string;
     body: string;
+    /** A folder shown under the text. */
+    folder?: string;
     granted: boolean;
     action: string;
     run: () => Promise<unknown>;
@@ -73,7 +75,8 @@
       icon: 'harddisk',
       need: 'required',
       title: t('settings.fileAccess'),
-      body: `${t('settings.fileAccessHint')} ${t('setup.folder', { folder: app.settings.downloadDir })}`,
+      body: t('settings.fileAccessHint'),
+      folder: app.settings.downloadDir,
       granted: device.storage,
       action: t('settings.allow'),
       run: async () => {
@@ -192,6 +195,9 @@
                 <span class="need {step.need}">{t(`setup.${step.need}`)}</span>
               </div>
               <span class="body">{step.body}</span>
+              {#if step.folder}
+                <span class="where"><Icon name="folder" /><span>{step.folder}</span></span>
+              {/if}
             </div>
             <div class="action">
               {#if step.granted}
@@ -413,6 +419,19 @@
   .need.required {
     border-color: color-mix(in srgb, var(--accent) 60%, transparent);
     color: var(--accent);
+  }
+  .where {
+    display: flex;
+    align-items: flex-start;
+    gap: 6px;
+    font-size: var(--fs-xs);
+    color: var(--text);
+    overflow-wrap: anywhere;
+  }
+  .where > :global(.icon) {
+    flex: none;
+    margin-top: 2px;
+    color: var(--text-dim);
   }
   .body {
     font-size: var(--fs-sm);

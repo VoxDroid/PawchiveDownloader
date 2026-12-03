@@ -114,7 +114,7 @@ pub async fn open_link_settings(app: &AppHandle) -> Result<(), String> {
 }
 
 /// Whether links of the supported sites open the app (always before
-/// Android 12; since then only once the user added the sites).
+/// Android 12; since then once the user added at least one of the sites).
 pub async fn links_granted(app: &AppHandle) -> Result<bool, String> {
     Ok(call::<Granted>(app, "linkStatus", ()).await?.granted)
 }

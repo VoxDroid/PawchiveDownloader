@@ -493,7 +493,6 @@
   "setup.required": "必須",
   "setup.recommended": "推奨",
   "setup.optional": "任意",
-  "setup.folder": "ダウンロードは {folder} に保存されます。",
   "setup.continue": "続ける",
   "setup.later": "あとで",
   "setup.needsFiles": "続けるにはファイルへのアクセスを許可してください。許可がないと何も保存できません。",

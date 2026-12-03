@@ -304,7 +304,8 @@ class ShellPlugin(private val activity: Activity) : Plugin(activity) {
 
   /**
    * Whether links of the supported sites open this app. Before Android 12
-   * they always offer it; since then every site must be added by the user.
+   * they always offer it; since then the user adds the sites, and any one
+   * of them counts (few people use all fourteen addresses).
    */
   @Command
   fun linkStatus(invoke: Invoke) {
@@ -323,8 +324,7 @@ class ShellPlugin(private val activity: Activity) : Plugin(activity) {
     } ?: return false
     if (!state.isLinkHandlingAllowed) return false
     val hosts = state.hostToStateMap
-    return hosts.isNotEmpty() &&
-      hosts.values.all { it != DomainVerificationUserState.DOMAIN_STATE_NONE }
+    return hosts.values.any { it != DomainVerificationUserState.DOMAIN_STATE_NONE }
   }
 
   /**

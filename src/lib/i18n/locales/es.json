@@ -1011,7 +1011,6 @@
   "setup.required": "Obligatorio",
   "setup.recommended": "Recomendado",
   "setup.optional": "Opcional",
-  "setup.folder": "Las descargas se guardan en {folder}.",
   "setup.continue": "Continuar",
   "setup.later": "Ahora no",
   "setup.needsFiles": "Permite el acceso a los archivos para continuar. Sin él no se puede guardar nada.",

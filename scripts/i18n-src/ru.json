@@ -553,7 +553,6 @@
   "setup.required": "Обязательно",
   "setup.recommended": "Рекомендуется",
   "setup.optional": "Необязательно",
-  "setup.folder": "Загрузки сохраняются в {folder}.",
   "setup.continue": "Продолжить",
   "setup.later": "Не сейчас",
   "setup.needsFiles": "Чтобы продолжить, разрешите доступ к файлам. Без него ничего нельзя сохранить.",

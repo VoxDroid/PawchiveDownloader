@@ -493,7 +493,6 @@
   "setup.required": "필수",
   "setup.recommended": "권장",
   "setup.optional": "선택",
-  "setup.folder": "다운로드는 {folder}에 저장됩니다.",
   "setup.continue": "계속",
   "setup.later": "나중에",
   "setup.needsFiles": "계속하려면 파일 접근을 허용하세요. 허용하지 않으면 아무것도 저장할 수 없습니다.",

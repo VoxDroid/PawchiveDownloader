@@ -514,7 +514,6 @@
   "setup.required": "Obligatoire",
   "setup.recommended": "Recommandé",
   "setup.optional": "Facultatif",
-  "setup.folder": "Les téléchargements vont dans {folder}.",
   "setup.continue": "Continuer",
   "setup.later": "Plus tard",
   "setup.needsFiles": "Autorisez l'accès aux fichiers pour continuer. Sans lui, rien ne peut être enregistré.",

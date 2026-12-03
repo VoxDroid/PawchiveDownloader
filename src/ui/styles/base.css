@@ -77,6 +77,10 @@ html.android .pdl-root,
 html.android .pdl-root * {
   scrollbar-width: none;
 }
+/* Android's WebView ignores scrollbar-width but draws the styled bar. */
+html.android .pdl-root ::-webkit-scrollbar {
+  display: none;
+}
 
 .icon {
   font-family: var(--icon-font);
