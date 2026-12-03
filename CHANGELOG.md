@@ -6,6 +6,8 @@ All notable changes to Pawchive Downloader. The format follows
 
 ## [Unreleased]
 
+## [2.2.0] - 2026-12-04
+
 The app now runs on Android phones and tablets, from the same code as the
 desktop app, and a fresh install starts with a short setup.
 
@@ -562,7 +564,8 @@ The first version of the desktop app, a private test build.
   and component tests, Playwright interface tests; CI on Windows, macOS and
   Linux.
 
-[Unreleased]: https://github.com/VoxDroid/PawchiveDownloader/compare/v2.1.2...HEAD
+[Unreleased]: https://github.com/VoxDroid/PawchiveDownloader/compare/v2.2.0...HEAD
+[2.2.0]: https://github.com/VoxDroid/PawchiveDownloader/compare/v2.1.2...v2.2.0
 [2.1.2]: https://github.com/VoxDroid/PawchiveDownloader/compare/v2.1.1...v2.1.2
 [2.1.1]: https://github.com/VoxDroid/PawchiveDownloader/compare/v2.1.0...v2.1.1
 [2.1.0]: https://github.com/VoxDroid/PawchiveDownloader/compare/v2.0.0...v2.1.0
