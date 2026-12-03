@@ -1,6 +1,6 @@
 <script lang="ts">
   import { api, openUrl } from '../../lib/api';
-  import { app, t } from '../../ui/state/app.svelte';
+  import { app, isAndroid, t } from '../../ui/state/app.svelte';
   import { go } from '../../ui/state/router.svelte';
   import type { IconName } from '../../ui/icons.generated';
   import Button from '../../ui/components/Button.svelte';
@@ -11,9 +11,12 @@
 
   const version = $derived(app.info?.version ?? '');
   const platform = $derived(
-    ({ windows: 'Windows', macos: 'macOS', linux: 'Linux' } as Record<string, string>)[
-      app.info?.platform ?? ''
-    ] ?? app.info?.platform,
+    (
+      { windows: 'Windows', macos: 'macOS', linux: 'Linux', android: 'Android' } as Record<
+        string,
+        string
+      >
+    )[app.info?.platform ?? ''] ?? app.info?.platform,
   );
   let checking = $state(false);
 
@@ -109,7 +112,9 @@
   <div class="features">
     {#each FEATURES as [icon, key] (key)}
       <div class="feature">
-        <span class="icon-box"><Icon name={icon} /></span><span>{t(key)}</span>
+        <span class="icon-box">
+          <Icon name={isAndroid() && icon === 'tray' ? 'bell' : icon} />
+        </span><span>{t(key)}</span>
       </div>
     {/each}
   </div>
@@ -308,5 +313,27 @@
   }
   .credits {
     font-size: var(--fs-xs);
+  }
+  /* Phones: the logo above the name, the check button under the text. */
+  @media (max-width: 760px) {
+    .hero {
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 14px;
+      padding: 20px;
+    }
+    .hero > div {
+      min-width: 0;
+    }
+    .meta {
+      flex-wrap: wrap;
+    }
+    .update {
+      flex-wrap: wrap;
+      padding: 14px;
+    }
+    .update div {
+      flex: 1 1 calc(100% - 52px);
+    }
   }
 </style>

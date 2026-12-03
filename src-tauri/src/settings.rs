@@ -179,7 +179,12 @@ pub fn usable_download_dir(path: &str) -> bool {
         return false;
     }
     if cfg!(target_os = "android") {
-        return p.starts_with("/storage") || p.starts_with("/sdcard");
+        // Within shared storage, and staying there.
+        let inside = p.starts_with("/storage") || p.starts_with("/sdcard");
+        let climbs = p
+            .components()
+            .any(|c| matches!(c, std::path::Component::ParentDir));
+        return inside && !climbs;
     }
     true
 }

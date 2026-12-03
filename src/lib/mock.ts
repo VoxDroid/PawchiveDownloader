@@ -35,6 +35,12 @@ const ORIGIN = 'https://pawchive.pw';
 /** The demo shows the app's real version (screenshots, the About page). */
 const VERSION = pkg.version;
 const HUES = [258, 205, 152, 32, 340, 188, 280, 12];
+/** `?platform=android` shows the phone layout in a browser. */
+const PLATFORM =
+  typeof location !== 'undefined' &&
+  new URLSearchParams(location.search).get('platform') === 'android'
+    ? 'android'
+    : 'windows';
 
 function art(seed: number, label = ''): string {
   const h = HUES[seed % HUES.length] as number;
@@ -279,9 +285,14 @@ function demoGallery(): Gallery {
 }
 
 export function createMockBackend(): Backend {
+  // On "Android" the demo starts without access, to show the banner.
+  let storageAllowed = PLATFORM !== 'android';
   let settings: Settings = {
     ...DEFAULT_SETTINGS,
-    downloadDir: 'C:\\Users\\you\\Downloads\\Pawchive',
+    downloadDir:
+      PLATFORM === 'android'
+        ? '/storage/emulated/0/Download/Pawchive'
+        : 'C:\\Users\\you\\Downloads\\Pawchive',
     onboarded: true,
   };
   const listeners = new Map<string, Set<(payload: unknown) => void>>();
@@ -566,7 +577,7 @@ export function createMockBackend(): Backend {
   const handlers: Record<string, Handler> = {
     app_info: () => ({
       version: VERSION,
-      platform: 'windows',
+      platform: PLATFORM,
       arch: 'x86_64',
       dataDir: 'C:\\Users\\you\\AppData\\Roaming\\io.github.voxdroid.pawchivedownloader',
       logFile: null,
@@ -971,6 +982,12 @@ export function createMockBackend(): Backend {
     read_text_file: () => '',
     write_text_file: () => undefined,
     ack_crash: () => undefined,
+    take_opened_links: () => [],
+    storage_access: () => storageAllowed,
+    request_storage_access: () => (storageAllowed = true),
+    open_link_settings: () => undefined,
+    open_notification_settings: () => undefined,
+    set_system_bars: () => undefined,
     check_updates: () => ({
       current: VERSION,
       latest: VERSION,

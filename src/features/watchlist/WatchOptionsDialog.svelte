@@ -6,7 +6,7 @@
     type PostFilter,
     type WatchEntry,
   } from '../../lib/types';
-  import { app, t } from '../../ui/state/app.svelte';
+  import { app, isAndroid, t } from '../../ui/state/app.svelte';
   import { toast } from '../../ui/state/toasts.svelte';
   import { describeError } from '../../ui/state/errors';
   import Button from '../../ui/components/Button.svelte';
@@ -79,20 +79,30 @@
   }}
 >
   <p class="note">{t('watch.optionsHint')}</p>
-  <div class="row">
-    <span class="label">{t('settings.downloadDir')}</span>
-    <div class="folder">
-      <button type="button" class="pick" onclick={chooseFolder} title={folder ?? ''}>
-        <Icon name="folder" />
-        <span class="truncate">{folder ?? t('watch.sameFolder')}</span>
-      </button>
-      {#if folder}
-        <Button size="sm" variant="ghost" onclick={() => (folder = null)}>
-          {t('watch.useDefault')}
-        </Button>
-      {/if}
+  <!-- Android has no folder picker: only a folder set elsewhere (a restored
+       backup) shows, so it can be dropped. -->
+  {#if !isAndroid() || folder}
+    <div class="row">
+      <span class="label">{t('settings.downloadDir')}</span>
+      <div class="folder">
+        <button
+          type="button"
+          class="pick"
+          onclick={chooseFolder}
+          disabled={isAndroid()}
+          title={folder ?? ''}
+        >
+          <Icon name="folder" />
+          <span class="truncate">{folder ?? t('watch.sameFolder')}</span>
+        </button>
+        {#if folder}
+          <Button size="sm" variant="ghost" onclick={() => (folder = null)}>
+            {t('watch.useDefault')}
+          </Button>
+        {/if}
+      </div>
     </div>
-  </div>
+  {/if}
   <div class="row">
     <span class="label">{t('options.mode')}</span>
     <Segmented

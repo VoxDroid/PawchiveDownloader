@@ -300,6 +300,34 @@ class ShellPlugin(private val activity: Activity) : Plugin(activity) {
     invoke.resolve()
   }
 
+  /**
+   * The notification settings of the app: once the permission prompt was
+   * declined twice, Android no longer shows it.
+   */
+  @Command
+  fun openNotificationSettings(invoke: Invoke) {
+    val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+      Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+        .putExtra(Settings.EXTRA_APP_PACKAGE, activity.packageName)
+    } else {
+      Intent(
+        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+        Uri.parse("package:${activity.packageName}")
+      )
+    }
+    try {
+      activity.startActivity(intent)
+    } catch (e: ActivityNotFoundException) {
+      activity.startActivity(
+        Intent(
+          Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+          Uri.parse("package:${activity.packageName}")
+        )
+      )
+    }
+    invoke.resolve()
+  }
+
   /** The color behind the system bars and the brightness of their icons. */
   @Command
   fun setBars(invoke: Invoke) {

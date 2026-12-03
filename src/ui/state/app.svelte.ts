@@ -5,6 +5,7 @@ import {
   formatDuration as fmtDuration,
   formatNumber as fmtNumber,
   formatRelative as fmtRelative,
+  hasMessage,
   translate,
   type MessageKey,
   type Params,
@@ -92,6 +93,17 @@ export function startApp(): Promise<void> {
       }),
     ]);
     app.ready = true;
+    if (info.platform === 'android') {
+      document.documentElement.classList.add('android');
+      // Links shared to the app or opened with it before the page listened.
+      void api
+        .takeOpenedLinks()
+        .then((links) => {
+          if (!links.length) return;
+          for (const listener of linkListeners) listener(links.join('\n'));
+        })
+        .catch(() => undefined);
+    }
     if (settings.checkUpdates) {
       // Quietly, a little after start; failures only show on the About page.
       setTimeout(() => {
@@ -123,8 +135,15 @@ export function replaceSettings(settings: Settings): void {
   applySettings(settings);
 }
 
-/** Translation bound to the current UI language; reactive in templates. */
+/**
+ * Translation bound to the current UI language; reactive in templates. On
+ * Android a `<key>.android` message, where there is one, replaces text that
+ * speaks of the tray, the window, the keyboard or the computer.
+ */
 export function t(key: MessageKey | (string & {}), params?: Params): string {
+  if (isAndroid() && hasMessage(`${key}.android`)) {
+    return translate(app.locale, `${key}.android`, params);
+  }
   return translate(app.locale, key, params);
 }
 
@@ -159,7 +178,19 @@ export function themeDocument(): void {
       el.style.setProperty('--accent', app.settings.accent);
     }
     document.documentElement.lang = BCP47[app.locale];
+    // Android draws the status and navigation bars over the page's color.
+    if (isAndroid()) {
+      const color = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim();
+      if (/^#[0-9a-f]{6}$/i.test(color)) {
+        void api.setSystemBars(attrs.theme !== 'light', color).catch(() => undefined);
+      }
+    }
   });
+}
+
+/** Running on Android (a phone or a tablet). */
+export function isAndroid(): boolean {
+  return app.info?.platform === 'android';
 }
 
 export function onLog(listener: (entry: LogEntry) => void): () => void {

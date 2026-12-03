@@ -7,7 +7,7 @@
     type JobOverrides,
     type PostFilter,
   } from '../../lib/types';
-  import { app, t } from '../../ui/state/app.svelte';
+  import { app, isAndroid, t } from '../../ui/state/app.svelte';
   import Button from '../../ui/components/Button.svelte';
   import Checkbox from '../../ui/components/Checkbox.svelte';
   import Icon from '../../ui/components/Icon.svelte';
@@ -38,6 +38,7 @@
 
   let filter = $state<PostFilter>(structuredClone($state.snapshot(app.settings.filter)));
   let filterOpen = $state(false);
+  let optionsOpen = $state(false);
   const activeRules = $derived(
     filter.keywords.length +
       filter.skipWords.length +
@@ -106,7 +107,17 @@
   }
 </script>
 
-<footer class="bar">
+<footer class="bar" class:open={optionsOpen}>
+  <!-- Phones: the options fold away behind this, leaving one row. -->
+  <button
+    type="button"
+    class="toggle"
+    aria-expanded={optionsOpen}
+    onclick={() => (optionsOpen = !optionsOpen)}
+  >
+    <Icon name={optionsOpen ? 'chevronDown' : 'settings'} />
+    <span>{t('watch.options')}</span>
+  </button>
   <div class="options">
     <Segmented
       label={t('options.mode')}
@@ -133,15 +144,18 @@
         {#if activeRules}<span class="count mono-num">{activeRules}</span>{/if}
       </button>
     {/if}
-    <button
-      type="button"
-      class="folder"
-      onclick={chooseFolder}
-      data-tip={t('browse.changeFolder')}
-      title={destination}
-    >
-      <Icon name="folder" /><span class="truncate">{shortDestination}</span>
-    </button>
+    <!-- Android has no folder picker: downloads go to the folder in Settings. -->
+    {#if !isAndroid()}
+      <button
+        type="button"
+        class="folder"
+        onclick={chooseFolder}
+        data-tip={t('browse.changeFolder')}
+        title={destination}
+      >
+        <Icon name="folder" /><span class="truncate">{shortDestination}</span>
+      </button>
+    {/if}
   </div>
   <div class="go">
     {#if summary}<span class="summary mono-num">{summary}</span>{/if}
@@ -248,5 +262,58 @@
     margin-top: 12px;
     display: flex;
     justify-content: flex-end;
+  }
+  .toggle {
+    display: none;
+  }
+  @media (max-width: 760px) {
+    .bar {
+      display: grid;
+      grid-template-columns: auto minmax(0, 1fr);
+      margin: 12px -14px 0;
+      padding: 10px 14px 12px;
+      gap: 10px;
+    }
+    .toggle {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 10px;
+      border-radius: 99px;
+      border: 1px solid var(--border-strong);
+      background: transparent;
+      color: var(--text-dim);
+      font-size: var(--fs-sm);
+      font-weight: 600;
+    }
+    .open .toggle {
+      color: var(--text);
+      border-color: var(--accent);
+    }
+    .options {
+      display: none;
+      order: 3;
+      grid-column: 1 / -1;
+      gap: 10px 14px;
+    }
+    .open .options {
+      display: flex;
+    }
+    .go {
+      min-width: 0;
+      margin-left: 0;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+      gap: 6px 10px;
+    }
+    .go :global(.btn) {
+      min-width: 0;
+      flex-shrink: 1;
+    }
+    .go :global(.btn .label) {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
   }
 </style>

@@ -481,4 +481,26 @@
     justify-content: center;
     margin-top: 16px;
   }
+  @media (hover: none) {
+    .actions {
+      opacity: 1;
+    }
+  }
+  /* Phones: the time and the buttons on a line of their own. */
+  @media (max-width: 760px) {
+    .row {
+      flex-wrap: wrap;
+      gap: 6px 12px;
+      padding: 12px;
+    }
+    .main {
+      flex: 1 1 calc(100% - 40px);
+    }
+    .time {
+      margin-left: 32px;
+    }
+    .actions {
+      margin-left: auto;
+    }
+  }
 </style>

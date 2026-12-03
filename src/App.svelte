@@ -1,9 +1,10 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { fly } from 'svelte/transition';
+  import { fade, fly } from 'svelte/transition';
   import { cubicOut } from 'svelte/easing';
   import {
     app,
+    isAndroid,
     onOpenLinks,
     overallProgress,
     startApp,
@@ -17,6 +18,8 @@
   import Toaster from './ui/components/Toaster.svelte';
   import SupportCard from './ui/components/SupportCard.svelte';
   import QueueBanner from './ui/components/QueueBanner.svelte';
+  import StorageBanner from './ui/components/StorageBanner.svelte';
+  import { startDevice } from './ui/state/device.svelte';
   import { mentionsSite } from './lib/urls';
   import Tooltip from './ui/components/Tooltip.svelte';
   import MediaDownDialog from './ui/components/MediaDownDialog.svelte';
@@ -47,6 +50,7 @@
   onMount(() => {
     startApp()
       .then(() => {
+        startDevice();
         const links = app.info?.args.filter((a) => mentionsSite(a)) ?? [];
         if (links.length === 1) openLink(links[0] as string);
         else if (links.length > 1) batch.show(links.join('\n'));
@@ -190,9 +194,62 @@
       // Not saved; it still works for this session.
     }
   }
+
+  // Phones: a bar at the bottom with the four pages used most and More for
+  // the rest. Tablets and wide windows keep the sidebar.
+  const narrowQuery = matchMedia('(max-width: 760px)');
+  let narrow = $state(narrowQuery.matches);
+  $effect(() => {
+    const update = (e: MediaQueryListEvent) => (narrow = e.matches);
+    narrowQuery.addEventListener('change', update);
+    return () => narrowQuery.removeEventListener('change', update);
+  });
+  const phone = $derived(isAndroid() && narrow);
+  const TABS: Route[] = ['browse', 'downloads', 'library', 'watchlist'];
+  const MORE = ROUTES.filter((r) => !TABS.includes(r.id));
+  const onMore = $derived(!TABS.includes(router.route));
+  let moreOpen = $state(false);
+
+  // The open sheet has a history entry of its own, so Android's back closes
+  // it instead of leaving the page; a page picked in it replaces the entry.
+  const sheetEntry = () => (history.state as { sheet?: boolean } | null)?.sheet === true;
+
+  function openMore() {
+    history.pushState({ sheet: true }, '', location.hash);
+    moreOpen = true;
+  }
+
+  function closeMore() {
+    if (sheetEntry()) history.back();
+    else moreOpen = false;
+  }
+
+  function pick(route: Route) {
+    if (route === router.route) closeMore();
+    else go(route, '', sheetEntry());
+  }
+
+  function onpopstate() {
+    if (moreOpen && !sheetEntry()) moreOpen = false;
+  }
+
+  // Any change of page closes the sheet.
+  $effect(() => {
+    void router.route;
+    moreOpen = false;
+  });
+
+  function onwindowkeydown(event: KeyboardEvent) {
+    if (moreOpen && event.key === 'Escape') {
+      event.preventDefault();
+      closeMore();
+      return;
+    }
+    onkeydown(event);
+  }
 </script>
 
-<svelte:window {onkeydown} />
+<svelte:window onkeydown={onwindowkeydown} {onpopstate} />
 
 {#if failedToStart}
   <div class="boot">
@@ -204,7 +261,8 @@
 {:else}
   <div
     class="layout"
-    class:collapsed
+    class:collapsed={collapsed && !phone}
+    class:phone
     role="application"
     {ondragover}
     ondragleave={(e) => {
@@ -212,80 +270,82 @@
     }}
     {ondrop}
   >
-    <nav aria-label={t('app.name')}>
-      <div class="brand">
-        <Logo size={34} />
-        <div>
-          <strong>{t('app.name')}</strong>
-          <span class="faint mono-num">v{app.info?.version}</span>
+    {#if !phone}
+      <nav aria-label={t('app.name')}>
+        <div class="brand">
+          <Logo size={34} />
+          <div>
+            <strong>{t('app.name')}</strong>
+            <span class="faint mono-num">v{app.info?.version}</span>
+          </div>
         </div>
-      </div>
-      {#each GROUPS as group (group)}
-        <ul>
-          {#each ROUTES.filter((r) => r.group === group) as item, i (item.id)}
-            <li>
-              <a
-                href="#{item.id}"
-                class:active={router.route === item.id}
-                aria-current={router.route === item.id ? 'page' : undefined}
-                title={collapsed
-                  ? undefined
-                  : `${label(item.id)} (Ctrl+${ROUTES.indexOf(item) + 1})`}
-                aria-label={collapsed ? label(item.id) : undefined}
-                data-tip={collapsed
-                  ? `${label(item.id)} (Ctrl+${ROUTES.indexOf(item) + 1})`
-                  : undefined}
-                onclick={(e) => {
-                  e.preventDefault();
-                  go(item.id);
-                }}
-                data-index={i}
-              >
-                <Icon name={item.icon} />
-                <span class="label">{label(item.id)}</span>
-                {#if item.id === 'downloads' && progress.active > 0}
-                  <span class="badge mono-num">{progress.active}</span>
-                {:else if item.id === 'watchlist' && app.watchNew > 0}
-                  <span class="badge ok mono-num">{app.watchNew}</span>
-                {:else if item.id === 'about' && app.update?.available}
-                  <span class="badge ok"><Icon name="update" /></span>
-                {/if}
-              </a>
-            </li>
-          {/each}
-        </ul>
-      {/each}
-      <div class="nav-foot">
-        {#if progress.active > 0}
+        {#each GROUPS as group (group)}
+          <ul>
+            {#each ROUTES.filter((r) => r.group === group) as item, i (item.id)}
+              <li>
+                <a
+                  href="#{item.id}"
+                  class:active={router.route === item.id}
+                  aria-current={router.route === item.id ? 'page' : undefined}
+                  title={collapsed
+                    ? undefined
+                    : `${label(item.id)} (Ctrl+${ROUTES.indexOf(item) + 1})`}
+                  aria-label={collapsed ? label(item.id) : undefined}
+                  data-tip={collapsed
+                    ? `${label(item.id)} (Ctrl+${ROUTES.indexOf(item) + 1})`
+                    : undefined}
+                  onclick={(e) => {
+                    e.preventDefault();
+                    go(item.id);
+                  }}
+                  data-index={i}
+                >
+                  <Icon name={item.icon} />
+                  <span class="label">{label(item.id)}</span>
+                  {#if item.id === 'downloads' && progress.active > 0}
+                    <span class="badge mono-num">{progress.active}</span>
+                  {:else if item.id === 'watchlist' && app.watchNew > 0}
+                    <span class="badge ok mono-num">{app.watchNew}</span>
+                  {:else if item.id === 'about' && app.update?.available}
+                    <span class="badge ok"><Icon name="update" /></span>
+                  {/if}
+                </a>
+              </li>
+            {/each}
+          </ul>
+        {/each}
+        <div class="nav-foot">
+          {#if progress.active > 0}
+            <button
+              class="mini-progress"
+              style="--p:{progress.ratio}"
+              onclick={() => go('downloads')}
+              data-tip={collapsed
+                ? `${t('nav.activeJobs', { count: progress.active })}, ${Math.round(progress.ratio * 100)}%`
+                : undefined}
+            >
+              <span class="row">
+                <span>{t('nav.activeJobs', { count: progress.active })}</span>
+                <span class="mono-num">{Math.round(progress.ratio * 100)}%</span>
+              </span>
+              <span class="bar"><span></span></span>
+            </button>
+          {/if}
+          <SupportCard variant={collapsed ? 'icon' : 'compact'} />
           <button
-            class="mini-progress"
-            style="--p:{progress.ratio}"
-            onclick={() => go('downloads')}
-            data-tip={collapsed
-              ? `${t('nav.activeJobs', { count: progress.active })}, ${Math.round(progress.ratio * 100)}%`
-              : undefined}
+            class="collapse"
+            onclick={toggleSidebar}
+            aria-expanded={!collapsed}
+            aria-label={collapsed ? t('nav.expand') : t('nav.collapse')}
+            data-tip={collapsed ? `${t('nav.expand')} (Ctrl+B)` : undefined}
+            title={collapsed ? undefined : `${t('nav.collapse')} (Ctrl+B)`}
           >
-            <span class="row">
-              <span>{t('nav.activeJobs', { count: progress.active })}</span>
-              <span class="mono-num">{Math.round(progress.ratio * 100)}%</span>
-            </span>
-            <span class="bar"><span></span></span>
+            <Icon name={collapsed ? 'chevronRight' : 'chevronLeft'} />
+            <span class="label">{t('nav.collapse')}</span>
           </button>
-        {/if}
-        <SupportCard variant={collapsed ? 'icon' : 'compact'} />
-        <button
-          class="collapse"
-          onclick={toggleSidebar}
-          aria-expanded={!collapsed}
-          aria-label={collapsed ? t('nav.expand') : t('nav.collapse')}
-          data-tip={collapsed ? `${t('nav.expand')} (Ctrl+B)` : undefined}
-          title={collapsed ? undefined : `${t('nav.collapse')} (Ctrl+B)`}
-        >
-          <Icon name={collapsed ? 'chevronRight' : 'chevronLeft'} />
-          <span class="label">{t('nav.collapse')}</span>
-        </button>
-      </div>
-    </nav>
+        </div>
+      </nav>
+    {/if}
 
     <main
       bind:this={scroller}
@@ -293,6 +353,7 @@
       class:flush={onBrowse}
       style:--page-width={onBrowse ? '1240px' : '1040px'}
     >
+      <StorageBanner />
       <QueueBanner />
       {#if browseSeen}
         <div class="page wide" bind:this={browsePage} hidden={!onBrowse}>
@@ -327,6 +388,88 @@
         {/if}
       {/key}
     </main>
+
+    {#if phone}
+      <nav class="tabs" aria-label={t('app.name')}>
+        {#each TABS as id (id)}
+          {@const item = ROUTES.find((r) => r.id === id)}
+          <a
+            href="#{id}"
+            class:active={router.route === id && !moreOpen}
+            aria-current={router.route === id ? 'page' : undefined}
+            onclick={(e) => {
+              e.preventDefault();
+              if (moreOpen) pick(id);
+              else go(id);
+            }}
+          >
+            <span class="pill">
+              <Icon name={item?.icon ?? 'compass'} />
+              {#if id === 'downloads' && progress.active > 0}
+                <span class="badge mono-num">{progress.active}</span>
+              {:else if id === 'watchlist' && app.watchNew > 0}
+                <span class="badge ok mono-num">{app.watchNew}</span>
+              {/if}
+            </span>
+            <span class="tab-label">{label(id)}</span>
+          </a>
+        {/each}
+        <button
+          class:active={onMore || moreOpen}
+          aria-expanded={moreOpen}
+          aria-haspopup="dialog"
+          onclick={() => (moreOpen ? closeMore() : openMore())}
+        >
+          <span class="pill">
+            <Icon name="more" />
+            {#if app.update?.available}
+              <span class="badge ok dot"></span>
+            {/if}
+          </span>
+          <span class="tab-label">{t('nav.more')}</span>
+        </button>
+      </nav>
+
+      {#if moreOpen}
+        <button
+          class="scrim"
+          aria-label={t('common.close')}
+          tabindex="-1"
+          onclick={closeMore}
+          transition:fade={{ duration: 160 }}
+        ></button>
+        <div
+          class="sheet"
+          role="dialog"
+          aria-modal="true"
+          aria-label={t('nav.more')}
+          transition:fly={{ y: 24, duration: 200, easing: cubicOut }}
+        >
+          <ul>
+            {#each MORE as item (item.id)}
+              <li>
+                <a
+                  href="#{item.id}"
+                  class:active={router.route === item.id}
+                  aria-current={router.route === item.id ? 'page' : undefined}
+                  onclick={(e) => {
+                    e.preventDefault();
+                    pick(item.id);
+                  }}
+                >
+                  <Icon name={item.icon} />
+                  <span class="label">{label(item.id)}</span>
+                  {#if item.id === 'about' && app.update?.available}
+                    <span class="badge ok"><Icon name="update" /></span>
+                  {/if}
+                </a>
+              </li>
+            {/each}
+          </ul>
+          <SupportCard variant="compact" />
+        </div>
+      {/if}
+    {/if}
 
     {#if dragging}
       <div class="drop" aria-hidden="true">
@@ -566,6 +709,134 @@
   }
   .page.wide {
     max-width: 1240px;
+  }
+  /* Phones: the page above a bar of tabs. */
+  .layout.phone {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) auto;
+  }
+  .phone main {
+    padding: 16px 14px 28px;
+    scrollbar-gutter: auto;
+    /* A touch screen pans sideways at the slightest overflow. */
+    overflow-x: hidden;
+  }
+  .phone main.flush {
+    padding-bottom: 0;
+  }
+  nav.tabs {
+    position: relative;
+    flex-direction: row;
+    gap: 0;
+    padding: 6px 4px 8px;
+    border-right: 0;
+    border-top: 1px solid var(--border);
+    background: var(--bg);
+    overflow: visible;
+    z-index: 31;
+  }
+  .tabs a,
+  .tabs button {
+    flex: 1 1 0;
+    min-width: 0;
+    display: grid;
+    justify-items: center;
+    gap: 4px;
+    padding: 0 2px;
+    border: 0;
+    border-radius: 0;
+    background: none;
+    color: var(--text-dim);
+    font: inherit;
+    font-size: 11.5px;
+    font-weight: 600;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .tabs a:hover,
+  .tabs button:hover {
+    background: none;
+  }
+  .tabs a.active::before {
+    display: none;
+  }
+  .tabs .pill {
+    position: relative;
+    display: grid;
+    place-items: center;
+    width: 56px;
+    height: 30px;
+    border-radius: 99px;
+    transition: background-color var(--dur-fast) var(--ease);
+  }
+  .tabs .active {
+    color: var(--text);
+  }
+  .tabs .active .pill {
+    background: var(--accent-soft);
+  }
+  .tabs .active .pill :global(.icon) {
+    color: var(--accent-strong);
+  }
+  .tab-label {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .tabs .badge {
+    position: absolute;
+    top: -3px;
+    left: 32px;
+    min-width: 18px;
+    padding: 0 5px;
+    line-height: 17px;
+    font-size: 10.5px;
+    box-shadow: 0 0 0 2px var(--bg);
+  }
+  .tabs .badge.dot {
+    min-width: 0;
+    width: 8px;
+    height: 8px;
+    padding: 0;
+    top: 2px;
+    left: 36px;
+  }
+  .scrim {
+    position: fixed;
+    inset: 0;
+    border: 0;
+    padding: 0;
+    background: var(--scrim);
+    z-index: 29;
+  }
+  .sheet {
+    position: fixed;
+    left: 8px;
+    right: 8px;
+    /* Above the tabs (about 66px high). */
+    bottom: 74px;
+    display: grid;
+    gap: 12px;
+    max-height: calc(100% - 90px);
+    overflow-y: auto;
+    padding: 12px;
+    border-radius: var(--radius-xl);
+    border: 1px solid var(--border);
+    background: var(--bg-elev);
+    box-shadow: var(--shadow-lg);
+    z-index: 30;
+  }
+  .sheet ul {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 4px;
+    padding: 0;
+    border: 0;
+  }
+  .sheet a {
+    padding: 12px;
+  }
+  .sheet a.active::before {
+    display: none;
   }
   .drop {
     position: fixed;

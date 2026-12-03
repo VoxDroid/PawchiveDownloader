@@ -751,4 +751,61 @@
     align-items: center;
     font-size: var(--fs-xs);
   }
+  /* Phones: the link bar keeps the field wide (the buttons show icons, their
+     names stay for screen readers) and the welcome cards go two by two. */
+  @media (max-width: 760px) {
+    .browse {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 16px;
+    }
+    .linkbar {
+      gap: 4px;
+      padding: 6px 6px 6px 8px;
+      margin: -8px 0 0;
+    }
+    .linkbar .lead {
+      width: 22px;
+    }
+    .linkbar :global(.btn:not([type='submit']) .label) {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+    }
+    .linkbar .divider {
+      display: none;
+    }
+    .hello {
+      gap: 14px;
+      padding: 4px 0 0;
+    }
+    .hello :global(.logo) {
+      width: 52px;
+      height: 52px;
+      flex: none;
+    }
+    h1 {
+      font-size: var(--fs-xl);
+    }
+    .cards {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px;
+    }
+    .card {
+      padding: 12px;
+    }
+    .fast {
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+    ul {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+  /* Keyboard and drag tips mean nothing on a touch screen. */
+  :global(html.android) .tips {
+    display: none;
+  }
 </style>

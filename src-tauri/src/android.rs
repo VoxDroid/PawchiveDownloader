@@ -113,6 +113,13 @@ pub async fn open_link_settings(app: &AppHandle) -> Result<(), String> {
         .map(|_| ())
 }
 
+/// The notification settings of the app.
+pub async fn open_notification_settings(app: &AppHandle) -> Result<(), String> {
+    call::<serde_json::Value>(app, "openNotificationSettings", ())
+        .await
+        .map(|_| ())
+}
+
 #[derive(Serialize)]
 struct BarArgs<'a> {
     dark: bool,

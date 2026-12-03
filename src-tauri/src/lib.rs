@@ -283,6 +283,7 @@ pub fn run() {
             commands::storage_access,
             commands::request_storage_access,
             commands::open_link_settings,
+            commands::open_notification_settings,
             commands::set_system_bars,
             ui_ready,
             quit_app,

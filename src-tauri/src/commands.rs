@@ -1285,6 +1285,17 @@ async fn open_folder(app: &AppHandle, path: &str) -> R<()> {
 #[tauri::command]
 pub async fn reveal_path(app: AppHandle, path: String) -> R<bool> {
     let p = PathBuf::from(&path);
+    // The app's own files on Android (a crash report) are out of reach of
+    // any file manager: a text file opens by itself instead.
+    #[cfg(target_os = "android")]
+    if p.is_file() && !crate::settings::usable_download_dir(&path) {
+        let name = p.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+        if !(name.starts_with("crash-") && name.ends_with(".txt")) {
+            return Err("not-in-storage".into());
+        }
+        crate::android::open_file(&app, &path).await?;
+        return Ok(true);
+    }
     if p.exists() && !cfg!(target_os = "android") {
         return app
             .opener()
@@ -1435,6 +1446,19 @@ pub async fn request_storage_access(app: AppHandle) -> R<bool> {
 pub async fn open_link_settings(app: AppHandle) -> R<()> {
     #[cfg(target_os = "android")]
     return crate::android::open_link_settings(&app).await;
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = app;
+        Err("not-supported".into())
+    }
+}
+
+/// Android's notification settings of the app, for when the permission
+/// prompt was declined too often to be shown again.
+#[tauri::command]
+pub async fn open_notification_settings(app: AppHandle) -> R<()> {
+    #[cfg(target_os = "android")]
+    return crate::android::open_notification_settings(&app).await;
     #[cfg(not(target_os = "android"))]
     {
         let _ = app;

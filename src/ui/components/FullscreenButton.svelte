@@ -2,7 +2,7 @@
   /** Full screen on and off for a viewer; F does the same. Leaves it on close. */
   import { onDestroy } from 'svelte';
   import { isFullscreen, setFullscreen } from '../../lib/fullscreen';
-  import { t } from '../state/app.svelte';
+  import { isAndroid, t } from '../state/app.svelte';
 
   let on = $state(false);
   let entered = false;
@@ -15,6 +15,7 @@
   }
 
   function onkeydown(e: KeyboardEvent) {
+    if (isAndroid()) return;
     if (e.key !== 'f' && e.key !== 'F') return;
     if (e.altKey || e.ctrlKey || e.metaKey) return;
     const target = e.target;
@@ -30,21 +31,24 @@
 
 <svelte:window {onkeydown} />
 
-<button
-  class="fs"
-  aria-label={on ? t('viewer.exitFullscreen') : t('viewer.fullscreen')}
-  data-tip={on ? t('viewer.exitFullscreen') : t('viewer.fullscreen')}
-  data-tip-side="bottom"
-  onclick={toggle}
->
-  <svg viewBox="0 0 24 24" aria-hidden="true">
-    {#if on}
-      <path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5" />
-    {:else}
-      <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />
-    {/if}
-  </svg>
-</button>
+<!-- Android's window is full size already. -->
+{#if !isAndroid()}
+  <button
+    class="fs"
+    aria-label={on ? t('viewer.exitFullscreen') : t('viewer.fullscreen')}
+    data-tip={on ? t('viewer.exitFullscreen') : t('viewer.fullscreen')}
+    data-tip-side="bottom"
+    onclick={toggle}
+  >
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      {#if on}
+        <path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5" />
+      {:else}
+        <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />
+      {/if}
+    </svg>
+  </button>
+{/if}
 
 <style>
   .fs {

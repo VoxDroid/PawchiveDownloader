@@ -57,4 +57,21 @@
     display: grid;
     gap: 10px;
   }
+  /* Phones: a control too wide to sit beside its text goes below it. */
+  @media (max-width: 760px) {
+    .row {
+      flex-wrap: wrap;
+      gap: 10px 16px;
+      padding: 12px 14px;
+    }
+    .text {
+      flex: 1 1 180px;
+    }
+    .control {
+      flex: 0 1 auto;
+      flex-wrap: wrap;
+      min-width: 0;
+      max-width: 100%;
+    }
+  }
 </style>

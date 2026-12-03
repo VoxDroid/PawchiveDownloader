@@ -429,4 +429,17 @@
     border-color: var(--accent);
     box-shadow: var(--focus-ring);
   }
+  /* Phones: the buttons on a line of their own, under the title. */
+  @media (max-width: 760px) {
+    .row {
+      flex-wrap: wrap;
+      gap: 8px 12px;
+    }
+    .main {
+      flex: 1 1 calc(100% - 96px);
+    }
+    .actions {
+      margin-left: auto;
+    }
+  }
 </style>

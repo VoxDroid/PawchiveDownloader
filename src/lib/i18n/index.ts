@@ -63,6 +63,11 @@ export const BCP47: Record<Locale, string> = {
   fr: 'fr',
 };
 
+/** Whether English has the message (a plain one or its plural forms). */
+export function hasMessage(key: string): boolean {
+  return key in en || `${key}_other` in en;
+}
+
 const pluralRules = new Map<Locale, Intl.PluralRules>();
 
 function pluralOf(locale: Locale, count: number): PluralSuffix {

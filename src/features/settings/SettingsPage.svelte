@@ -23,7 +23,20 @@
     type ProxyMode,
     type Settings,
   } from '../../lib/types';
-  import { app, fmt, replaceSettings, t, updateSettings } from '../../ui/state/app.svelte';
+  import {
+    app,
+    fmt,
+    isAndroid,
+    replaceSettings,
+    t,
+    updateSettings,
+  } from '../../ui/state/app.svelte';
+  import {
+    allowNotifications,
+    allowStorage,
+    device,
+    refreshDevice,
+  } from '../../ui/state/device.svelte';
   import { router } from '../../ui/state/router.svelte';
   import { toast } from '../../ui/state/toasts.svelte';
   import Button from '../../ui/components/Button.svelte';
@@ -80,6 +93,7 @@
 
   onMount(() => {
     void api.counts().then((c) => (counts = c));
+    void refreshDevice();
     if (router.section) {
       requestAnimationFrame(() =>
         document.getElementById(`s-${router.section}`)?.scrollIntoView({ behavior: 'smooth' }),
@@ -94,8 +108,50 @@
   }
 
   async function chooseFolder() {
+    if (android) {
+      folderInput = s.downloadDir;
+      folderError = null;
+      folderOpen = true;
+      return;
+    }
     const picked = await pickFolder(t('settings.downloadDir'), s.downloadDir);
     if (picked) set('downloadDir', picked);
+  }
+
+  // Android has no folder picker: the path is typed, and must be in the
+  // device storage (/storage/emulated/0/... or a memory card), as the Rust
+  // side requires.
+  const android = $derived(isAndroid());
+  let folderOpen = $state(false);
+  let folderInput = $state('');
+  let folderError = $state<string | null>(null);
+  let folderBusy = $state(false);
+
+  async function saveFolder() {
+    const path = folderInput.trim().replace(/\/+$/, '');
+    if (!/^\/(storage|sdcard)(\/|$)/.test(path) || path.split('/').includes('..')) {
+      folderError = t('settings.folderInvalid');
+      return;
+    }
+    folderBusy = true;
+    try {
+      await api.ensureDir(path);
+      await updateSettings({ downloadDir: path });
+      folderOpen = false;
+      toast(t('settings.saved'), 'success', { duration: 1400 });
+    } catch (e) {
+      folderError = describeError(e);
+    } finally {
+      folderBusy = false;
+    }
+  }
+
+  async function askStorage() {
+    try {
+      await allowStorage();
+    } catch (e) {
+      toast(describeError(e), 'error');
+    }
   }
 
   async function setProxyMode(mode: ProxyMode) {
@@ -180,7 +236,7 @@
     toast(t('settings.forgotten'), 'success');
   }
 
-  const sections = [
+  const ALL_SECTIONS = [
     ['appearance', 'palette'],
     ['downloads', 'download'],
     ['naming', 'rename'],
@@ -192,6 +248,12 @@
     ['shortcuts', 'keyboard'],
     ['data', 'database'],
   ] as const;
+  // No browser extension or keyboard shortcuts on Android.
+  const sections = $derived(
+    ALL_SECTIONS.filter(([id]) => !(android && (id === 'bridge' || id === 'shortcuts'))).map(
+      ([id, icon]) => [id, android && id === 'background' ? 'bell' : icon] as const,
+    ),
+  );
 
   // Search: every setting whose text matches stays; a matching section title
   // keeps its whole section. Works on the page itself, so new settings are
@@ -731,36 +793,68 @@
   </SettingRow>
 </SettingSection>
 
-<SettingSection id="s-background" icon="tray" title={t('settings.background')}>
-  <SettingRow label={t('settings.closeToTray')} description={t('settings.closeToTrayHint')}>
-    <Switch
-      label={t('settings.closeToTray')}
-      checked={s.closeToTray}
-      onchange={(v) => set('closeToTray', v)}
-    />
-  </SettingRow>
-  <SettingRow label={t('settings.launchAtLogin')} description={t('settings.launchAtLoginHint')}>
-    <Switch
-      label={t('settings.launchAtLogin')}
-      checked={s.launchAtLogin}
-      disabled={!inTauri}
-      onchange={(v) => set('launchAtLogin', v)}
-    />
-  </SettingRow>
-  <SettingRow label={t('settings.startMinimized')} description={t('settings.startMinimizedHint')}>
-    <Switch
-      label={t('settings.startMinimized')}
-      checked={s.startMinimized}
-      onchange={(v) => set('startMinimized', v)}
-    />
-  </SettingRow>
-  <SettingRow label={t('settings.watchClipboard')} description={t('settings.watchClipboardHint')}>
-    <Switch
-      label={t('settings.watchClipboard')}
-      checked={s.watchClipboard}
-      onchange={(v) => set('watchClipboard', v)}
-    />
-  </SettingRow>
+<SettingSection id="s-background" icon={android ? 'bell' : 'tray'} title={t('settings.background')}>
+  {#if android}
+    <!-- What Android allows the app, and where to change it. -->
+    <SettingRow label={t('settings.fileAccess')} description={t('settings.fileAccessHint')}>
+      {#if device.storage}
+        <span class="granted"><Icon name="checkCircle" />{t('settings.allowed')}</span>
+      {:else}
+        <Button size="sm" variant="primary" onclick={askStorage}>{t('settings.allow')}</Button>
+      {/if}
+    </SettingRow>
+    <SettingRow
+      label={t('settings.notifyPermission')}
+      description={t('settings.notifyPermissionHint')}
+    >
+      {#if device.notifications}
+        <span class="granted"><Icon name="checkCircle" />{t('settings.allowed')}</span>
+      {:else}
+        <Button size="sm" variant="primary" onclick={() => void allowNotifications()}>
+          {t('settings.allow')}
+        </Button>
+      {/if}
+    </SettingRow>
+    <SettingRow label={t('settings.siteLinks')} description={t('settings.siteLinksHint')}>
+      <Button
+        size="sm"
+        icon="external"
+        onclick={() => api.openLinkSettings().catch((e) => toast(describeError(e), 'error'))}
+      >
+        {t('settings.openSystemSettings')}
+      </Button>
+    </SettingRow>
+  {:else}
+    <SettingRow label={t('settings.closeToTray')} description={t('settings.closeToTrayHint')}>
+      <Switch
+        label={t('settings.closeToTray')}
+        checked={s.closeToTray}
+        onchange={(v) => set('closeToTray', v)}
+      />
+    </SettingRow>
+    <SettingRow label={t('settings.launchAtLogin')} description={t('settings.launchAtLoginHint')}>
+      <Switch
+        label={t('settings.launchAtLogin')}
+        checked={s.launchAtLogin}
+        disabled={!inTauri}
+        onchange={(v) => set('launchAtLogin', v)}
+      />
+    </SettingRow>
+    <SettingRow label={t('settings.startMinimized')} description={t('settings.startMinimizedHint')}>
+      <Switch
+        label={t('settings.startMinimized')}
+        checked={s.startMinimized}
+        onchange={(v) => set('startMinimized', v)}
+      />
+    </SettingRow>
+    <SettingRow label={t('settings.watchClipboard')} description={t('settings.watchClipboardHint')}>
+      <Switch
+        label={t('settings.watchClipboard')}
+        checked={s.watchClipboard}
+        onchange={(v) => set('watchClipboard', v)}
+      />
+    </SettingRow>
+  {/if}
   <SettingRow
     label={t('settings.privateNotifications')}
     description={t('settings.privateNotificationsHint')}
@@ -821,29 +915,31 @@
   </SettingRow>
 </SettingSection>
 
-<SettingSection
-  id="s-shortcuts"
-  icon="keyboard"
-  title={t('settings.shortcuts')}
-  description={t('settings.shortcutsHint')}
->
-  {#each SHORTCUTS as [keys, label] (label)}
-    <SettingRow label={t(label)}>
-      <span class="keys">
-        {#each keys.split('+') as key, i (i)}<kbd>{key}</kbd>{/each}
-      </span>
-    </SettingRow>
-  {/each}
-</SettingSection>
+{#if !android}
+  <SettingSection
+    id="s-shortcuts"
+    icon="keyboard"
+    title={t('settings.shortcuts')}
+    description={t('settings.shortcutsHint')}
+  >
+    {#each SHORTCUTS as [keys, label] (label)}
+      <SettingRow label={t(label)}>
+        <span class="keys">
+          {#each keys.split('+') as key, i (i)}<kbd>{key}</kbd>{/each}
+        </span>
+      </SettingRow>
+    {/each}
+  </SettingSection>
 
-<SettingSection
-  id="s-bridge"
-  icon="web"
-  title={t('settings.bridge')}
-  description={t('settings.bridgeHint')}
->
-  <BridgeSettings />
-</SettingSection>
+  <SettingSection
+    id="s-bridge"
+    icon="web"
+    title={t('settings.bridge')}
+    description={t('settings.bridgeHint')}
+  >
+    <BridgeSettings />
+  </SettingSection>
+{/if}
 
 <SettingSection id="s-data" icon="database" title={t('settings.data')}>
   <SettingRow label={t('settings.exportSettings')} description={t('settings.exportHint')}>
@@ -854,16 +950,19 @@
     <Button size="sm" icon="export" onclick={exportBackup}>{t('settings.backupSave')}</Button>
     <Button size="sm" icon="import" onclick={restoreBackup}>{t('settings.backupRestore')}</Button>
   </SettingRow>
-  <SettingRow label={t('settings.dataFolder')} description={t('settings.dataFolderHint')}>
-    <Button
-      size="sm"
-      icon="openFolder"
-      disabled={!app.info}
-      onclick={() => app.info && api.openPath(app.info.dataDir)}
-    >
-      {t('settings.open')}
-    </Button>
-  </SettingRow>
+  <!-- On Android the app's own folder is out of reach of file managers. -->
+  {#if !android}
+    <SettingRow label={t('settings.dataFolder')} description={t('settings.dataFolderHint')}>
+      <Button
+        size="sm"
+        icon="openFolder"
+        disabled={!app.info}
+        onclick={() => app.info && api.openPath(app.info.dataDir)}
+      >
+        {t('settings.open')}
+      </Button>
+    </SettingRow>
+  {/if}
   <SettingRow
     label={t('settings.knownFiles')}
     description={t('settings.knownFilesHint', {
@@ -910,7 +1009,46 @@
   <p>{t('settings.forgetBody')}</p>
 </Dialog>
 
+<Dialog
+  open={folderOpen}
+  title={t('settings.downloadDir')}
+  confirmLabel={t('common.save')}
+  busy={folderBusy}
+  onconfirm={saveFolder}
+  oncancel={() => (folderOpen = false)}
+>
+  <form
+    class="folder-form"
+    onsubmit={(e) => {
+      e.preventDefault();
+      void saveFolder();
+    }}
+  >
+    <TextInput
+      label={t('settings.folderPath')}
+      mono
+      placeholder="/storage/emulated/0/Download/Pawchive"
+      bind:value={folderInput}
+      invalid={folderError !== null}
+      oninput={() => (folderError = null)}
+    />
+    {#if folderError}<span class="error">{folderError}</span>{/if}
+  </form>
+</Dialog>
+
 <style>
+  .granted {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--success);
+    font-size: var(--fs-sm);
+    font-weight: 600;
+  }
+  .folder-form {
+    display: grid;
+    gap: 8px;
+  }
   .clock {
     display: inline-flex;
     align-items: center;
@@ -927,6 +1065,20 @@
     align-items: center;
     gap: 8px;
     max-width: 560px;
+  }
+  /* Phones: the path on its own line, the buttons below it. */
+  @media (max-width: 760px) {
+    .folder-row {
+      flex-wrap: wrap;
+      min-width: 0;
+      max-width: 100%;
+    }
+    .folder-row .path {
+      flex: 1 1 100%;
+      max-width: 100%;
+      white-space: normal;
+      overflow-wrap: anywhere;
+    }
   }
   .path,
   .ua {
@@ -1007,6 +1159,20 @@
   .jump a:hover {
     color: var(--text);
     border-color: var(--border-strong);
+  }
+  /* Phones: one row that scrolls sideways instead of four. */
+  @media (max-width: 760px) {
+    .jump {
+      flex-wrap: nowrap;
+      overflow-x: auto;
+      scrollbar-width: none;
+      margin: -12px -14px 8px;
+      padding: 8px 14px 12px;
+    }
+    .jump a {
+      flex: none;
+      white-space: nowrap;
+    }
   }
   .themes {
     display: grid;

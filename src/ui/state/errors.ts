@@ -9,6 +9,9 @@ export function describeError(error: unknown): string {
   const raw = errorText(error).trim();
   if (raw === 'not-found') return t('error.notFound');
   if (raw.startsWith('folder-unwritable')) return t('error.folderUnwritable');
+  // Android: no access to shared storage yet; nothing can open a file.
+  if (raw === 'storage-access') return t('error.storageAccess');
+  if (raw === 'no-app') return t('error.noApp');
   if (raw === 'no connection') return t('error.offline');
   if (raw === 'got a web page instead of the file') return t('error.notAFile');
   if (raw === 'the file does not match its checksum') return t('error.checksum');

@@ -10,7 +10,7 @@
   import { saveTextFile, stamp } from '../../lib/files';
   import { pageUrls } from '../../lib/urls';
   import type { IconName } from '../../ui/icons.generated';
-  import { app, fmt, overallProgress, t } from '../../ui/state/app.svelte';
+  import { app, fmt, isAndroid, overallProgress, t } from '../../ui/state/app.svelte';
   import { go } from '../../ui/state/router.svelte';
   import { toast } from '../../ui/state/toasts.svelte';
   import Button from '../../ui/components/Button.svelte';
@@ -237,21 +237,24 @@
       { value: 'finished', label: t('downloads.filterFinished') },
     ]}
   />
-  <label class="when-done">
-    <Icon name="power" />
-    <span class="faint">{t('whenDone.label')}</span>
-    <Select
-      label={t('whenDone.label')}
-      value={app.queue.whenDone}
-      onchange={whenDone}
-      options={[
-        { value: 'nothing', label: t('whenDone.nothing') },
-        { value: 'quit', label: t('whenDone.quit') },
-        { value: 'sleep', label: t('whenDone.sleep') },
-        { value: 'shutdown', label: t('whenDone.shutdown') },
-      ]}
-    />
-  </label>
+  <!-- Quitting, sleeping or shutting down afterwards is for computers. -->
+  {#if !isAndroid()}
+    <label class="when-done">
+      <Icon name="power" />
+      <span class="faint">{t('whenDone.label')}</span>
+      <Select
+        label={t('whenDone.label')}
+        value={app.queue.whenDone}
+        onchange={whenDone}
+        options={[
+          { value: 'nothing', label: t('whenDone.nothing') },
+          { value: 'quit', label: t('whenDone.quit') },
+          { value: 'sleep', label: t('whenDone.sleep') },
+          { value: 'shutdown', label: t('whenDone.shutdown') },
+        ]}
+      />
+    </label>
+  {/if}
 </div>
 
 {#if jobs.length === 0}
