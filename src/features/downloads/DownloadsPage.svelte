@@ -201,8 +201,10 @@
   {/snippet}
 </PageHeader>
 
+<!-- Above the downloads on wide screens; under them on phones, where it
+     would otherwise fill the first screen. -->
 {#if showSupport}
-  <div class="support"><SupportCard ondismiss={dismissSupport} /></div>
+  <div class="support top"><SupportCard ondismiss={dismissSupport} /></div>
 {/if}
 
 <div class="stats">
@@ -403,6 +405,10 @@
   </div>
 {/if}
 
+{#if showSupport}
+  <div class="support bottom"><SupportCard ondismiss={dismissSupport} /></div>
+{/if}
+
 <style>
   .when-done {
     display: inline-flex;
@@ -413,6 +419,18 @@
   }
   .support {
     margin-bottom: 20px;
+  }
+  .support.bottom {
+    display: none;
+    margin: 20px 0 0;
+  }
+  @media (max-width: 760px) {
+    .support.top {
+      display: none;
+    }
+    .support.bottom {
+      display: block;
+    }
   }
   .stats {
     display: grid;

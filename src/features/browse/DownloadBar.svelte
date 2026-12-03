@@ -300,11 +300,17 @@
   }
   @media (max-width: 760px) {
     .bar {
+      margin: 12px -14px 0;
+      padding: 10px 14px 12px;
+    }
+  }
+  /* Phones, and short screens such as a phone held sideways: the options
+     fold behind one button, so the bar takes a single row. */
+  @media (max-width: 760px), (max-height: 500px) {
+    .bar {
       display: grid;
       grid-template-columns: auto minmax(0, 1fr);
       align-items: end;
-      margin: 12px -14px 0;
-      padding: 10px 14px 12px;
       gap: 10px;
     }
     .toggle {
