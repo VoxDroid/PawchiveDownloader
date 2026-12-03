@@ -81,7 +81,12 @@ pending and resumes from its part file.
 
 **`store/`** is one SQLite database, `library.db`: settings, the queue, the
 history, the hashes of downloaded files and posts, the watchlist and
-favorites.
+favorites. It runs in WAL mode, so a crash or a killed process leaves it
+whole. A file SQLite cannot read at all (`NotADatabase` or `DatabaseCorrupt`
+on opening) is renamed `library.db.damaged-<time>` and a new library is
+started, with the setup screen and a notice in the window; any other error
+when opening stops the app as before, so a locked library is never set
+aside.
 
 **`gallery.rs`** is the Library: it groups the recorded files that are still
 on disk into posts and creators (names from the history, else from the folder

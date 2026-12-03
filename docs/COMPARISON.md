@@ -8,7 +8,8 @@ what it deliberately leaves out.
 The tools:
 
 - **Pawchive Downloader** (this app, 2.1.2): desktop app for Windows, macOS
-  and Linux.
+  and Linux. The next release adds an Android app built from the same code
+  (see the changelog); the tables below describe 2.1.2.
 - **[Pawchive-Downloader](https://github.com/whyamihere773/Pawchive-Downloader)**
   by whyamihere773: Python desktop app for Pawchive, Kemono, Coomer and
   similar sites, with Mega, Google Drive, Dropbox and GoFile downloads.

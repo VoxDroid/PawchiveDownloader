@@ -3,7 +3,7 @@
 Pawchive Downloader has no accounts, no analytics, no tracking and no
 advertising. It does not send anything about you anywhere.
 
-## What stays on your computer
+## What stays on your device
 
 Everything the app remembers is stored in its data folder (Settings > Data >
 App data folder):
@@ -21,9 +21,16 @@ App data folder):
 | Creator lists of each site          | `creators*.json`                                  | Creator search; fetched at most once a day      |
 | Browser extension pairings          | `library.db` (only a hash of each token)          | The browser extension bridge; can be removed    |
 | Library thumbnails                  | `thumbs` folder                                   | The Library page; safe to delete, made again    |
+| A library that could not be read    | `library.db.damaged-<time>`                       | Kept in case it can be repaired; safe to delete |
 
-The Library looks through your download folders on this computer for images
-and videos; nothing about them leaves the computer.
+The Library looks through your download folders on this device for images
+and videos; nothing about them leaves the device.
+
+On Android the app's data folder is private to the app, and downloads go to
+`Download/Pawchive` in the device's storage unless you choose another folder.
+The notification shown while downloads run has only how far they are and
+their speed; the ones for finished downloads name them unless private
+notifications are on (Settings > Background and permissions).
 
 Your downloads go to the folder you choose.
 

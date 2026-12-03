@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <strong>The complete desktop downloader for <a href="https://pawchive.pw">Pawchive</a>, <a href="https://kemono.cr">Kemono</a> and <a href="https://coomer.st">Coomer</a>.</strong><br />
+  <strong>The complete downloader for <a href="https://pawchive.pw">Pawchive</a>, <a href="https://kemono.cr">Kemono</a> and <a href="https://coomer.st">Coomer</a>.</strong><br />
   Posts, attachments, whole creators, and the Mega, Google Drive and Dropbox links they share, on Windows, macOS, Linux and Android.
 </p>
 
@@ -47,11 +47,12 @@ It is the successor of [KemonoDownloader](#coming-from-kemonodownloader), and it
 | **3 sites**             | Pawchive, Kemono and Coomer, with old kemono.su and coomer.su links still opening                          |
 | **7 outside hosts**     | Mega (decrypted locally), Google Drive, Dropbox, Pixeldrain, GoFile, MediaFire, direct links               |
 | **5.6 MB**              | the Windows installer download (7 MB portable); native installers for Windows, macOS (universal) and Linux |
+| **Android too**         | the same app on phones and tablets, with a phone layout and downloads that go on in the background         |
 | **Every file verified** | SHA-256 checked against the site's own hash, resumed after any interruption                                |
 | **Never stuck**         | dead media servers detected in seconds, thumbnails as a fallback, failed files retried later               |
 | **An offline Library**  | everything in your download folders by creator and post, with zoom, full screen and videos                 |
 | **9 languages**         | English, Japanese, Korean, Chinese, Spanish, Portuguese, Russian, German, French                           |
-| **About 190 tests**     | Rust engine, interface and end-to-end, run on Windows, macOS and Linux for every change                    |
+| **About 200 tests**     | Rust engine, interface and end-to-end, run on Windows, macOS and Linux for every change                    |
 
 How it compares with every other Pawchive, Kemono and Coomer downloader: [docs/COMPARISON.md](docs/COMPARISON.md).
 
@@ -148,7 +149,7 @@ Pair the two once: in the app, open **Settings > Browser extension**, turn it on
 | Download window     | Start downloads only at chosen times (for example at night); the computer is kept awake while they run.                                                                                                                                                                                 |
 | Disk space guard    | New downloads wait instead of failing when the drive is nearly full, and go on by themselves.                                                                                                                                                                                           |
 | When done           | Quit, sleep or shut down after the queue finishes, with a cancellable countdown.                                                                                                                                                                                                        |
-| Crash-safe          | The queue is saved continuously to a local SQLite library and picks up where it stopped.                                                                                                                                                                                                |
+| Crash-safe          | The queue is saved continuously to a local SQLite library and picks up where it stopped. A library that can no longer be read is kept aside and a new one started, so the app always opens.                                                                                             |
 | Library             | An offline gallery of everything in your download folders, by creator and post, including files saved by another install, the browser extension or before the history was cleared: search, images or videos, slideshow, zoom, full screen, video playback with seeking. Nothing online. |
 | History             | Every finished download with its files, size, duration and errors. Show it in the folder, download it again, export CSV or JSON.                                                                                                                                                        |
 | Watchlist           | Follow creators on any site. They are checked on a schedule; new posts raise a badge and a notification and can be downloaded automatically, each with its own options.                                                                                                                 |
@@ -185,7 +186,13 @@ Pair the two once: in the app, open **Settings > Browser extension**, turn it on
 | ![Watchlist](docs/screenshots/watchlist.png)                  | ![Statistics](docs/screenshots/statistics.png)                         |
 | ![Favorites](docs/screenshots/favorites.png)                  | ![History](docs/screenshots/history.png)                               |
 | ![Settings](docs/screenshots/settings.png)                    | ![Pairing with the browser extension](docs/screenshots/pairing.png)    |
-| ![Batch queue, light theme](docs/screenshots/batch-light.png) |                                                                        |
+| ![Batch queue, light theme](docs/screenshots/batch-light.png) | ![The welcome screen of a first start](docs/screenshots/setup.png)     |
+
+On Android phones:
+
+| ![Start page](docs/screenshots/android-browse.png)   | ![A creator's posts](docs/screenshots/android-creator.png) | ![Downloads](docs/screenshots/android-downloads.png)                               | ![The Library](docs/screenshots/android-library.png) |
+| ---------------------------------------------------- | ---------------------------------------------------------- | ---------------------------------------------------------------------------------- | ---------------------------------------------------- |
+| ![The More sheet](docs/screenshots/android-more.png) | ![Settings](docs/screenshots/android-settings.png)         | ![What Android must allow, at the first start](docs/screenshots/android-setup.png) |                                                      |
 
 The screenshots use the app's demo data.
 
@@ -215,10 +222,10 @@ The same app runs on Android 7.0 and newer, on phones and tablets. Phones get a 
 
 The first time it starts, the app asks for its language and the download folder (on Android, for the access it needs instead).
 
-1. Copy a link from pawchive.pw, kemono.cr or coomer.st and paste it into the bar at the top of **Browse** (or press Ctrl+L, or drag the link onto the window). Or type a creator's name to search.
+1. Copy a link from pawchive.pw, kemono.cr or coomer.st and paste it into the bar at the top of **Browse** (or press Ctrl+L, or drag the link onto the window; on Android, share it to the app). Or type a creator's name to search.
 2. A post opens with its files, a creator with their posts. Pick what you want and filter by type, title or date.
 3. In the bar at the bottom choose **Separate files**, **ZIP archive** or **Thumbnails**, whether to save the post text, skip files you have and follow outside links, and where to save. Press **Download**.
-4. Follow it in **Downloads**, or close the window: the app keeps working in the tray and tells you when it is done.
+4. Follow it in **Downloads**, or close the window: the app keeps working in the tray and tells you when it is done. On Android it keeps working in the background, with its progress in a notification.
 
 To queue many links at once, open **Batch** (Ctrl+Shift+B). To follow a creator, press **Watch** on their page.
 
@@ -253,7 +260,7 @@ Every value is cleaned so names are valid on Windows, macOS and Linux, cannot hi
 
 ## Privacy and politeness
 
-No accounts, analytics or tracking. Settings, history, the watchlist, favorites and logs stay in the app's folder on your computer (`library.db`). The app connects only to the sites you use, to the file hosts of links you choose to download, and, if you leave the update check on, to GitHub. Mega keys are used on your computer and never sent anywhere. The browser bridge listens on 127.0.0.1 only and only for a paired extension. See [PRIVACY.md](PRIVACY.md).
+No accounts, analytics or tracking. Settings, history, the watchlist, favorites and logs stay in the app's folder on your device (`library.db`). The app connects only to the sites you use, to the file hosts of links you choose to download, and, if you leave the update check on, to GitHub. Mega keys are used on your device and never sent anywhere. The browser bridge listens on 127.0.0.1 only and only for a paired extension. See [PRIVACY.md](PRIVACY.md).
 
 Each site asks clients for at most five downloads at once and one new request per second. The app enforces both per site, identifies itself with its own user agent and a contact address, and when a site answers 429 (or 503 with Retry-After) every request to it waits as long as the site says.
 
@@ -300,7 +307,7 @@ pnpm dev            # only the interface, in a browser, on demo data
 pnpm check          # lint, format, types, translations, interface tests
 pnpm test:rust      # Rust unit and integration tests
 pnpm test:e2e       # interface tests in a browser (Playwright)
-pnpm screenshots    # README screenshots from the demo data
+pnpm screenshots    # README screenshots from the demo data (SHOTS=android: phone only)
 pnpm icons          # render the icon with Blender
 ```
 
