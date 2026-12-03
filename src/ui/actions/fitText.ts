@@ -1,0 +1,62 @@
+/**
+ * Shrinks the one-line labels inside a bar (tabs, a segmented control) until
+ * they all fit, so a long translation or a large system text size (which
+ * Android's WebView applies to every font size) still shows whole words. All
+ * labels of the bar share one size, so they stay even. When even the smallest
+ * size does not fit, the labels switch to the narrower system font. Pass
+ * something that changes with the labels' text (the language) so they fit
+ * again.
+ */
+export function fitText(node: HTMLElement, _key?: unknown) {
+  const SELECTOR = '[data-fit]';
+  // Never below about half the size the labels would have had.
+  const FLOOR = 0.55;
+  let frame = 0;
+
+  // Measured to the fraction of a pixel: scrollWidth is rounded, and a word
+  // a third of a pixel too wide still loses its end.
+  const range = document.createRange();
+  const overflows = (labels: HTMLElement[]) =>
+    labels.some((l) => {
+      range.selectNodeContents(l);
+      return range.getBoundingClientRect().width > l.getBoundingClientRect().width + 0.01;
+    });
+
+  const shrink = (labels: HTMLElement[]) => {
+    // em steps rather than px: a px size would be scaled by the text zoom
+    // again, an em one only follows the box it sits in.
+    for (let scale = 1; scale >= FLOOR; scale -= 0.05) {
+      for (const l of labels) l.style.fontSize = scale === 1 ? '' : `${scale.toFixed(2)}em`;
+      if (!overflows(labels)) return true;
+    }
+    return false;
+  };
+
+  const fit = () => {
+    const labels = [...node.querySelectorAll<HTMLElement>(SELECTOR)].filter(
+      (l) => l.clientWidth > 0,
+    );
+    delete node.dataset.narrow;
+    for (const l of labels) l.style.fontSize = '';
+    if (!overflows(labels) || shrink(labels)) return;
+    node.dataset.narrow = '';
+    shrink(labels);
+  };
+
+  const schedule = () => {
+    cancelAnimationFrame(frame);
+    frame = requestAnimationFrame(fit);
+  };
+  // The bar changes size with the window and with the text zoom. (Every
+  // web view the app runs in has ResizeObserver; tests may not.)
+  const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(schedule);
+  observer?.observe(node);
+  schedule();
+  return {
+    update: schedule,
+    destroy() {
+      cancelAnimationFrame(frame);
+      observer?.disconnect();
+    },
+  };
+}

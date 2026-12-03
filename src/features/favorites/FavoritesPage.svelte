@@ -311,14 +311,16 @@
 </Dialog>
 
 <style>
+  /* The button drops below the field when the field would get too narrow. */
   .add {
     display: flex;
+    flex-wrap: wrap;
     gap: 8px;
     align-items: center;
     margin-bottom: 18px;
   }
   .add :global(> :first-child) {
-    flex: 1;
+    flex: 1 1 180px;
   }
   .toolbar {
     display: flex;
@@ -444,6 +446,9 @@
     /* The details wrap instead of losing their end. */
     .sub {
       white-space: normal;
+    }
+    .toolbar :global(.segmented) {
+      width: 100%;
     }
     .toolbar :global(> :nth-child(2)) {
       width: 100%;

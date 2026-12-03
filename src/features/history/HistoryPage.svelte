@@ -488,6 +488,16 @@
   }
   /* Phones: the time and the buttons on a line of their own. */
   @media (max-width: 760px) {
+    /* The search gets the whole width, the status filter its own line. */
+    .toolbar {
+      flex-wrap: wrap;
+    }
+    .toolbar > :global(.field) {
+      flex-basis: 100%;
+    }
+    .toolbar > :global(.segmented) {
+      width: 100%;
+    }
     .row {
       flex-wrap: wrap;
       gap: 6px 12px;

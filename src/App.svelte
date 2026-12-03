@@ -22,6 +22,7 @@
   import { needsSetup, setup, startSetup } from './ui/state/setup.svelte';
   import { mentionsSite } from './lib/urls';
   import Tooltip from './ui/components/Tooltip.svelte';
+  import { fitText } from './ui/actions/fitText';
   import MediaDownDialog from './ui/components/MediaDownDialog.svelte';
   import StatsPage from './features/stats/StatsPage.svelte';
   import BrowsePage from './features/browse/BrowsePage.svelte';
@@ -214,6 +215,37 @@
   const phone = $derived(isAndroid() && narrow);
   /** The bottom tabs' height, for what sits above them (--tabs-h). */
   let tabsHeight = $state(66);
+
+  // The keyboard takes much of a phone's height: the tabs step aside while
+  // it is up, as in other Android apps. It is up when a text field has the
+  // focus and the page is clearly lower than it has been at this width.
+  let typing = $state(false);
+  $effect(() => {
+    if (!phone) return;
+    let width = 0;
+    let tallest = 0;
+    const update = () => {
+      if (innerWidth !== width) {
+        width = innerWidth;
+        tallest = innerHeight;
+      }
+      tallest = Math.max(tallest, innerHeight);
+      const field = document.activeElement?.matches(
+        'textarea, [contenteditable], input:not([type=checkbox], [type=radio], [type=range], [type=color], [type=button], [type=submit])',
+      );
+      typing = !!field && innerHeight < tallest - 150;
+    };
+    update();
+    addEventListener('resize', update);
+    document.addEventListener('focusin', update);
+    document.addEventListener('focusout', update);
+    return () => {
+      typing = false;
+      removeEventListener('resize', update);
+      document.removeEventListener('focusin', update);
+      document.removeEventListener('focusout', update);
+    };
+  });
   const TABS: Route[] = ['browse', 'downloads', 'library', 'watchlist'];
   const MORE = ROUTES.filter((r) => !TABS.includes(r.id));
   const onMore = $derived(!TABS.includes(router.route));
@@ -274,7 +306,7 @@
     class="layout"
     class:collapsed={collapsed && !phone}
     class:phone
-    style:--tabs-h={phone ? `${tabsHeight}px` : null}
+    style:--tabs-h={phone ? `${typing ? 0 : tabsHeight}px` : null}
     role="application"
     {ondragover}
     ondragleave={(e) => {
@@ -401,7 +433,13 @@
     </main>
 
     {#if phone}
-      <nav class="tabs" aria-label={t('app.name')} bind:offsetHeight={tabsHeight}>
+      <nav
+        class="tabs"
+        class:away={typing}
+        aria-label={t('app.name')}
+        bind:offsetHeight={tabsHeight}
+        use:fitText={app.locale}
+      >
         {#each TABS as id (id)}
           {@const item = ROUTES.find((r) => r.id === id)}
           <a
@@ -422,7 +460,7 @@
                 <span class="badge ok mono-num">{app.watchNew}</span>
               {/if}
             </span>
-            <span class="tab-label">{label(id)}</span>
+            <span class="tab-label" data-fit>{label(id)}</span>
           </a>
         {/each}
         <button
@@ -437,7 +475,7 @@
               <span class="badge ok dot"></span>
             {/if}
           </span>
-          <span class="tab-label">{t('nav.more')}</span>
+          <span class="tab-label" data-fit>{t('nav.more')}</span>
         </button>
       </nav>
 
@@ -753,7 +791,7 @@
     display: grid;
     justify-items: center;
     gap: 4px;
-    padding: 0 2px;
+    padding: 0 1px;
     border: 0;
     border-radius: 0;
     background: none;
@@ -787,6 +825,9 @@
   }
   .tabs .active .pill :global(.icon) {
     color: var(--accent-strong);
+  }
+  nav.tabs.away {
+    display: none;
   }
   .tab-label {
     max-width: 100%;

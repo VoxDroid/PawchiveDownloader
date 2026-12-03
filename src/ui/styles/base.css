@@ -116,6 +116,12 @@ html.android .pdl-root ::-webkit-scrollbar {
   min-width: 0;
 }
 
+/* Labels that did not fit even at their smallest size (see fitText). */
+[data-narrow] [data-fit] {
+  font-family: system-ui, sans-serif;
+  letter-spacing: -0.01em;
+}
+
 .sr-only {
   position: absolute;
   width: 1px;

@@ -467,6 +467,11 @@
   .toolbar :global(.segmented) {
     width: 320px;
   }
+  @media (max-width: 760px) {
+    .toolbar :global(.segmented) {
+      width: 100%;
+    }
+  }
   .list {
     display: grid;
     gap: 10px;
