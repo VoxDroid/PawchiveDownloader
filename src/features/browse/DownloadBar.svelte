@@ -39,6 +39,8 @@
   let filter = $state<PostFilter>(structuredClone($state.snapshot(app.settings.filter)));
   let filterOpen = $state(false);
   let optionsOpen = $state(false);
+  /** The bar's height, kept free under the page on phones (see .space). */
+  let barHeight = $state(0);
   const activeRules = $derived(
     filter.keywords.length +
       filter.skipWords.length +
@@ -107,16 +109,18 @@
   }
 </script>
 
-<footer class="bar" class:open={optionsOpen}>
+<footer class="bar" class:open={optionsOpen} bind:offsetHeight={barHeight}>
   <!-- Phones: the options fold away behind this, leaving one row. -->
   <button
     type="button"
     class="toggle"
     aria-expanded={optionsOpen}
+    aria-label={t('watch.options')}
+    data-tip={t('watch.options')}
     onclick={() => (optionsOpen = !optionsOpen)}
   >
     <Icon name={optionsOpen ? 'chevronDown' : 'settings'} />
-    <span>{t('watch.options')}</span>
+    <span class="toggle-label">{t('watch.options')}</span>
   </button>
   <div class="options">
     <Segmented
@@ -165,6 +169,9 @@
     </Button>
   </div>
 </footer>
+<!-- Phones: the bar is pinned above the tabs; this keeps the end of the
+     page from staying under it. -->
+<div class="space" style:height="{barHeight}px" aria-hidden="true"></div>
 
 {#if filters}
   <Dialog
@@ -266,10 +273,36 @@
   .toggle {
     display: none;
   }
+  .space {
+    display: none;
+  }
+  /* Phones: always at the bottom, just above the tabs, however short the
+     page is. */
+  :global(.phone) .bar {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: var(--tabs-h, 66px);
+    margin: 0;
+    padding: 12px 14px;
+  }
+  :global(.phone) .space {
+    display: block;
+  }
+  /* Narrow phones: the gear alone, so the download button keeps its words. */
+  @media (max-width: 399px) {
+    .bar .toggle {
+      padding: 8px;
+    }
+    .toggle-label {
+      display: none;
+    }
+  }
   @media (max-width: 760px) {
     .bar {
       display: grid;
       grid-template-columns: auto minmax(0, 1fr);
+      align-items: end;
       margin: 12px -14px 0;
       padding: 10px 14px 12px;
       gap: 10px;
@@ -299,12 +332,20 @@
     .open .options {
       display: flex;
     }
+    /* The count goes above the button rather than beside it, so the
+       button keeps its words. */
     .go {
       min-width: 0;
       margin-left: 0;
-      flex-wrap: wrap;
-      justify-content: flex-end;
-      gap: 6px 10px;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 4px;
+    }
+    .summary {
+      font-size: var(--fs-xs);
+    }
+    .go :global(.btn) {
+      max-width: 100%;
     }
     .go :global(.btn) {
       min-width: 0;

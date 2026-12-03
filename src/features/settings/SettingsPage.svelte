@@ -1135,7 +1135,9 @@
   }
   .jump {
     position: sticky;
-    top: 0;
+    /* Flush with the top of the scrolling page, above its padding (28px,
+       16px on phones): rows no longer show through a strip above the bar. */
+    top: -28px;
     z-index: 5;
     display: flex;
     flex-wrap: wrap;
@@ -1167,6 +1169,7 @@
   /* Phones: one row that scrolls sideways instead of four. */
   @media (max-width: 760px) {
     .jump {
+      top: -16px;
       flex-wrap: nowrap;
       overflow-x: auto;
       scrollbar-width: none;
@@ -1182,6 +1185,13 @@
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(118px, 1fr));
     gap: 10px;
+  }
+  /* Phones: a set number of columns. With auto-fill the row was sized for
+     one column, and the cards sat in the middle of a large empty space. */
+  @media (max-width: 760px) {
+    .themes {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
   }
   .theme-swatch {
     display: grid;

@@ -373,4 +373,10 @@
     background: var(--bg-elev-3);
     border-color: color-mix(in srgb, var(--accent) 50%, var(--border-strong));
   }
+  /* Phones: the status and creator wrap instead of losing their end. */
+  @media (max-width: 760px) {
+    .sub {
+      white-space: normal;
+    }
+  }
 </style>

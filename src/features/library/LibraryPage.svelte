@@ -289,7 +289,7 @@
           <header>
             <div class="title">
               <h3 class="truncate selectable">{post.title}</h3>
-              <span class="faint truncate">
+              <span class="faint truncate details">
                 {[
                   creator === 'all' ? post.creatorName : '',
                   siteName(post.site),
@@ -594,5 +594,11 @@
     display: grid;
     place-items: center;
     padding: 10px 0 30px;
+  }
+  /* Phones: a post's details wrap instead of losing their end. */
+  @media (max-width: 760px) {
+    .details {
+      white-space: normal;
+    }
   }
 </style>

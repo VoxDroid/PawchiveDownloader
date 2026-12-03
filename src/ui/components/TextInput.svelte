@@ -51,6 +51,9 @@
     onchange={() => onchange?.(value)}
     {onkeydown}
   />
+  {#if (type === 'date' || type === 'time') && !value}
+    <span class="ghost" aria-hidden="true">{placeholder ?? label}</span>
+  {/if}
   {#if clearable && value}
     <button
       type="button"
@@ -128,6 +131,25 @@
   }
   .has-icon input {
     padding-left: 34px;
+  }
+  /* Android draws an empty date or time field blank, without a format to
+     tell what it is for: the field names itself instead. */
+  .ghost {
+    display: none;
+  }
+  :global(html.android) .ghost {
+    display: block;
+    position: absolute;
+    left: 12px;
+    right: 12px;
+    color: var(--text-faint);
+    pointer-events: none;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  :global(html.android) .has-icon .ghost {
+    left: 34px;
   }
   .mono input {
     font-variant-ligatures: none;

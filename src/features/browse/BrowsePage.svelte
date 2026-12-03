@@ -506,7 +506,11 @@
     border: 1px solid var(--border-strong);
     background: color-mix(in srgb, var(--bg-elev) 92%, transparent);
     backdrop-filter: blur(10px);
-    box-shadow: var(--shadow-sm);
+    /* The second shadow is the page's colour around the bar, its top and
+       sides: rows scrolling under it stay out of its rounded corners. */
+    box-shadow:
+      var(--shadow-sm),
+      0 -16px 0 16px var(--bg);
     transition:
       border-color var(--dur-fast) var(--ease),
       box-shadow var(--dur-fast) var(--ease);

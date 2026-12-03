@@ -64,10 +64,11 @@
       gap: 10px 16px;
       padding: 12px 14px;
     }
-    .text {
+    /* Side by side only: in a stacked row the basis would be a height. */
+    .row:not(.stacked) .text {
       flex: 1 1 180px;
     }
-    .control {
+    .row:not(.stacked) .control {
       flex: 0 1 auto;
       flex-wrap: wrap;
       min-width: 0;

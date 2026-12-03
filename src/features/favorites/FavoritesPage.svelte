@@ -441,5 +441,12 @@
     .actions {
       margin-left: auto;
     }
+    /* The details wrap instead of losing their end. */
+    .sub {
+      white-space: normal;
+    }
+    .toolbar :global(> :nth-child(2)) {
+      width: 100%;
+    }
   }
 </style>

@@ -349,22 +349,25 @@
         />
       {/if}
       <span class="spacer"></span>
-      <span class="mono-num faint count">
-        {t('creator.loaded', { shown: shown.length, total: posts.length })}
+      <!-- Together, so a narrow window wraps them as one. -->
+      <span class="tally">
+        <span class="mono-num faint count">
+          {t('creator.loaded', { shown: shown.length, total: posts.length })}
+        </span>
+        <IconButton
+          size="sm"
+          icon="selectAll"
+          label={t('common.selectAll')}
+          onclick={() => selectShown(true)}
+        />
+        <IconButton
+          size="sm"
+          icon="selectNone"
+          label={t('common.selectNone')}
+          tipSide="left"
+          onclick={() => selectShown(false)}
+        />
       </span>
-      <IconButton
-        size="sm"
-        icon="selectAll"
-        label={t('common.selectAll')}
-        onclick={() => selectShown(true)}
-      />
-      <IconButton
-        size="sm"
-        icon="selectNone"
-        label={t('common.selectNone')}
-        tipSide="left"
-        onclick={() => selectShown(false)}
-      />
     </div>
 
     <PostList
@@ -545,9 +548,58 @@
   .spacer {
     flex: 1;
   }
+  .tally {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+  }
   .count {
     font-size: var(--fs-sm);
     margin-right: 4px;
+  }
+  /* Phones: the picture and the buttons on one line, the name and details
+     below at full width; search, dates and filter each take a line. */
+  @media (max-width: 760px) {
+    .banner {
+      height: 110px;
+    }
+    .hero-row {
+      flex-wrap: wrap;
+      gap: 4px 12px;
+      padding: 0 14px 14px;
+    }
+    .avatar {
+      margin-top: -36px;
+    }
+    .hero-actions {
+      margin-left: auto;
+    }
+    .who {
+      order: 1;
+      flex-basis: 100%;
+      padding-top: 0;
+    }
+    .who h2 {
+      overflow-wrap: anywhere;
+    }
+    .search {
+      flex-basis: 100%;
+      min-width: 0;
+      max-width: none;
+    }
+    .range {
+      flex: 1 1 100%;
+    }
+    .range :global(> :not(.faint)) {
+      flex: 1;
+      min-width: 0;
+    }
+    .filters :global(> :first-child) {
+      width: 100%;
+    }
+    .tally {
+      margin-left: auto;
+    }
   }
   .more {
     display: flex;

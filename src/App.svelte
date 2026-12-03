@@ -205,6 +205,8 @@
     return () => narrowQuery.removeEventListener('change', update);
   });
   const phone = $derived(isAndroid() && narrow);
+  /** The bottom tabs' height, for what sits above them (--tabs-h). */
+  let tabsHeight = $state(66);
   const TABS: Route[] = ['browse', 'downloads', 'library', 'watchlist'];
   const MORE = ROUTES.filter((r) => !TABS.includes(r.id));
   const onMore = $derived(!TABS.includes(router.route));
@@ -265,6 +267,7 @@
     class="layout"
     class:collapsed={collapsed && !phone}
     class:phone
+    style:--tabs-h={phone ? `${tabsHeight}px` : null}
     role="application"
     {ondragover}
     ondragleave={(e) => {
@@ -391,7 +394,7 @@
     </main>
 
     {#if phone}
-      <nav class="tabs" aria-label={t('app.name')}>
+      <nav class="tabs" aria-label={t('app.name')} bind:offsetHeight={tabsHeight}>
         {#each TABS as id (id)}
           {@const item = ROUTES.find((r) => r.id === id)}
           <a
@@ -814,8 +817,8 @@
     position: fixed;
     left: 8px;
     right: 8px;
-    /* Above the tabs (about 66px high). */
-    bottom: 74px;
+    /* Above the tabs, whose height follows the font size. */
+    bottom: calc(var(--tabs-h, 66px) + 8px);
     display: grid;
     gap: 12px;
     max-height: calc(100% - 90px);
