@@ -7,11 +7,13 @@
 </script>
 
 <script lang="ts">
+  import { untrack } from 'svelte';
   import { fade } from 'svelte/transition';
   import { api } from '../../lib/api';
   import { mediaSrc } from '../../lib/media';
   import { pageUrls } from '../../lib/urls';
   import { fmt, t } from '../../ui/state/app.svelte';
+  import { closeOnBack } from '../../ui/state/back';
   import { describeError } from '../../ui/state/errors';
   import { openLink } from '../../ui/state/router.svelte';
   import { toast } from '../../ui/state/toasts.svelte';
@@ -57,6 +59,12 @@
     playing = false;
     onindex(null);
   };
+
+  // Back closes the viewer, not the Library under it.
+  const shown = $derived(index !== null);
+  $effect(() => {
+    if (shown) return untrack(() => closeOnBack(close));
+  });
 
   // The images on both sides are fetched and decoded ahead, so moving on is
   // instant either way.
@@ -176,6 +184,7 @@
               loading = false;
               failed = true;
             }}
+            onswipe={step}
           />
         {:else}
           <!-- svelte-ignore a11y_media_has_caption -->
@@ -394,5 +403,11 @@
     padding: 8px 14px 12px;
     text-align: center;
     font-size: var(--fs-xs);
+  }
+  /* The keys mean nothing on a touch screen. */
+  @media (hover: none) {
+    footer {
+      display: none;
+    }
   }
 </style>

@@ -1,9 +1,10 @@
 <script lang="ts">
-  import type { Snippet } from 'svelte';
+  import { untrack, type Snippet } from 'svelte';
   import { fade, scale } from 'svelte/transition';
   import { cubicOut } from 'svelte/easing';
   import Button from './Button.svelte';
   import { t } from '../state/app.svelte';
+  import { closeOnBack } from '../state/back';
 
   interface Props {
     open: boolean;
@@ -39,6 +40,11 @@
 
   $effect(() => {
     if (open) dialog?.querySelector<HTMLElement>('button.primary, button.danger, button')?.focus();
+  });
+
+  // Back closes the dialog, not the page under it.
+  $effect(() => {
+    if (open) return untrack(() => closeOnBack(() => oncancel()));
   });
 </script>
 

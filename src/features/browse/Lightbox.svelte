@@ -1,8 +1,10 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import { fade } from 'svelte/transition';
   import { openUrl } from '../../lib/api';
   import type { PostFile } from '../../lib/types';
   import { t } from '../../ui/state/app.svelte';
+  import { closeOnBack } from '../../ui/state/back';
   import Icon from '../../ui/components/Icon.svelte';
   import IconButton from '../../ui/components/IconButton.svelte';
   import Spinner from '../../ui/components/Spinner.svelte';
@@ -22,6 +24,12 @@
   let { files, index, selected, onindex, ontoggle }: Props = $props();
 
   const file = $derived(index === null ? null : (files[index] ?? null));
+
+  // Back closes the viewer, not the post under it.
+  const shown = $derived(index !== null);
+  $effect(() => {
+    if (shown) return untrack(() => closeOnBack(() => onindex(null)));
+  });
   // The full image when the site has it. The thumbnail shows at once and
   // the full image replaces it once it arrives; when the media server is
   // down the thumbnail simply stays, with a note saying so.
@@ -145,13 +153,19 @@
             />
           {/if}
           {#if showFull && full}
-            <ZoomImage src={full} alt={file.name} onerror={() => (fullState = 'failed')} />
+            <ZoomImage
+              src={full}
+              alt={file.name}
+              onerror={() => (fullState = 'failed')}
+              onswipe={step}
+            />
           {:else if thumb && thumbState !== 'failed'}
             <ZoomImage
               src={thumb}
               alt={file.name}
               onload={() => (thumbState = 'ready')}
               onerror={() => (thumbState = 'failed')}
+              onswipe={step}
             />
           {/if}
         {/if}
@@ -303,5 +317,11 @@
     text-align: center;
     font-size: var(--fs-xs);
     color: rgb(255 255 255 / 0.6);
+  }
+  /* The keys mean nothing on a touch screen. */
+  @media (hover: none) {
+    footer {
+      display: none;
+    }
   }
 </style>
