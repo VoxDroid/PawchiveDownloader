@@ -1,12 +1,17 @@
 package io.github.voxdroid.pawchivedownloader
 
+import android.content.res.Configuration
 import android.os.Bundle
 import android.view.View
+import android.webkit.WebView
 import androidx.activity.enableEdgeToEdge
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import kotlin.math.roundToInt
 
 class MainActivity : TauriActivity() {
+  private var webView: WebView? = null
+
   override fun onCreate(savedInstanceState: Bundle?) {
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
@@ -23,6 +28,19 @@ class MainActivity : TauriActivity() {
       view.setPadding(bars.left, bars.top, bars.right, maxOf(bars.bottom, ime.bottom))
       WindowInsetsCompat.CONSUMED
     }
+  }
+
+  override fun onWebViewCreate(webView: WebView) {
+    this.webView = webView
+  }
+
+  /**
+   * The activity stays when the system's text size changes (see the
+   * manifest), so the page follows it here, as a new web view would.
+   */
+  override fun onConfigurationChanged(newConfig: Configuration) {
+    super.onConfigurationChanged(newConfig)
+    webView?.settings?.textZoom = (newConfig.fontScale * 100).roundToInt()
   }
 
   /**

@@ -32,8 +32,13 @@
         android:theme="@style/Theme.pawchive_downloader"
         android:requestLegacyExternalStorage="true"
         android:usesCleartextTraffic="${usesCleartextTraffic}">
+        <!-- The activity is never rebuilt for a change of the system's text
+             size, display size or the like: a rebuilt one keeps the old web
+             view, but the app's own calls (the colors of the system bars)
+             would still go to the old activity. The page follows such changes
+             by itself. -->
         <activity
-            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode|fontScale|density|fontWeightAdjustment|layoutDirection|navigation|touchscreen|colorMode|mcc|mnc"
             android:launchMode="singleTask"
             android:label="@string/main_activity_title"
             android:name=".MainActivity"
