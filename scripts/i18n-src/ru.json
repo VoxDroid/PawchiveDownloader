@@ -164,7 +164,7 @@
   "settings.dataFolder": "Папка данных приложения",
   "settings.dataFolderHint": "Здесь библиотека (история, отслеживание, избранное, очередь) и файл журнала.",
   "settings.knownFiles": "Запомненные файлы",
-  "settings.knownFilesHint": "Файлов: {files}, публикаций: {posts} считаются уже скачанными.",
+  "settings.knownFilesHint": "{files} и {posts} считаются уже скачанными.",
   "settings.forget": "Забыть",
   "settings.forgetTitle": "Забыть скачанные файлы?",
   "settings.forgetBody": "Файлы больше не будут пропускаться и отмечаться как сохранённые. Файлы на диске и история не затрагиваются.",

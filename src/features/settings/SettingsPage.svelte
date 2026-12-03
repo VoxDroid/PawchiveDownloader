@@ -970,8 +970,8 @@
   <SettingRow
     label={t('settings.knownFiles')}
     description={t('settings.knownFilesHint', {
-      files: counts?.files ?? 0,
-      posts: counts?.posts ?? 0,
+      files: t('library.files', { count: counts?.files ?? 0 }),
+      posts: t('library.posts', { count: counts?.posts ?? 0 }),
     })}
   >
     <Button

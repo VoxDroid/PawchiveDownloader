@@ -158,7 +158,12 @@
 
   <div class="meta mono-num">
     {#if job.status === 'resolving' && job.scan && s.total === 0}
-      <span>{t('jobs.scanning', { pages: job.scan.pages, posts: job.scan.posts })}</span>
+      <span>
+        {t('jobs.scanning', {
+          pages: job.scan.pages,
+          posts: t('library.posts', { count: job.scan.posts }),
+        })}
+      </span>
     {:else}
       <span>{t('jobs.progress', { done: s.done, total: s.total })}</span>
       {#if job.status === 'resolving' && job.scan}<span class="scan">

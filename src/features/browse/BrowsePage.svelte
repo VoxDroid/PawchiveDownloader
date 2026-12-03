@@ -166,7 +166,7 @@
     const ref = links[0]?.ref;
     if (!ref || ref.kind === 'other') {
       // Plain words search creators by name; other web addresses are wrong.
-      if (/^(https?:\/\/|www\.)|\.[a-z]{2,}\//i.test(value) || value.length > 120) {
+      if (/^([a-z][a-z\d+.-]*:\/\/|www\.)|\.[a-z]{2,}\//i.test(value) || value.length > 120) {
         invalid = true;
         toast(t('browse.invalid'), 'warning');
         return;

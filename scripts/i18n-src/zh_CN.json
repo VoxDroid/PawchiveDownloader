@@ -136,7 +136,7 @@
   "settings.dataFolder": "应用数据文件夹",
   "settings.dataFolderHint": "存放资料库（历史记录、关注列表、收藏、队列）和日志文件。",
   "settings.knownFiles": "已记住的文件",
-  "settings.knownFilesHint": "有 {files} 个文件和 {posts} 个帖子被识别为已下载。",
+  "settings.knownFilesHint": "{files}和{posts}被识别为已下载。",
   "settings.forget": "忘记",
   "settings.forgetTitle": "忘记已下载的文件？",
   "settings.forgetBody": "这些文件将不再被跳过或标记为已保存。磁盘上的文件和历史记录不受影响。",

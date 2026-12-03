@@ -201,7 +201,7 @@
         <p class="warn">
           <Icon name="warning" />{t('library.missing', {
             count: report.missingFiles,
-            posts: report.posts.length,
+            posts: t('library.posts', { count: report.posts.length }),
           })}
         </p>
         <ul class="missing">

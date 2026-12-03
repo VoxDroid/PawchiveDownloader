@@ -778,11 +778,16 @@ pub async fn get_recent_posts(
 
 /// Makes sure a download folder exists and can be written, so a bad folder
 /// fails once with a clear message instead of once per file. On Android a
-/// refusal means the app has no access to shared storage yet.
+/// refusal means the app has no access to shared storage yet, unless the
+/// shared Download folder can be written: then only this folder is closed
+/// to apps (`Android/data`, `/storage` itself).
 fn check_folder(dir: &str) -> R<()> {
     let path = Path::new(dir);
     let fail = |e: std::io::Error| {
-        if cfg!(target_os = "android") && e.kind() == std::io::ErrorKind::PermissionDenied {
+        if cfg!(target_os = "android")
+            && e.kind() == std::io::ErrorKind::PermissionDenied
+            && !shared_storage_writable()
+        {
             "storage-access".to_string()
         } else {
             format!("folder-unwritable: {e}")
@@ -793,6 +798,17 @@ fn check_folder(dir: &str) -> R<()> {
     std::fs::write(&probe, b"").map_err(fail)?;
     let _ = std::fs::remove_file(probe);
     Ok(())
+}
+
+/// Whether a file can be written in the system's download folder.
+fn shared_storage_writable() -> bool {
+    let Some(root) = crate::settings::download_root() else {
+        return false;
+    };
+    let probe = root.join(format!(".pawchive-write-test-{}", std::process::id()));
+    let ok = std::fs::write(&probe, b"").is_ok();
+    let _ = std::fs::remove_file(probe);
+    ok
 }
 
 /// The folder a request will save to.
@@ -1328,7 +1344,9 @@ pub fn path_exists(path: String) -> bool {
 
 #[tauri::command(async)]
 pub fn ensure_dir(path: String) -> R<()> {
-    std::fs::create_dir_all(path).map_err(|e| e.to_string())
+    // Also writable: a folder typed on Android may exist and still be
+    // closed to apps.
+    check_folder(&path)
 }
 
 #[tauri::command(async)]

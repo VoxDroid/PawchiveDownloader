@@ -136,7 +136,7 @@
   "settings.dataFolder": "앱 데이터 폴더",
   "settings.dataFolderHint": "라이브러리(기록, 관심 목록, 즐겨찾기, 대기열)와 로그 파일이 들어 있습니다.",
   "settings.knownFiles": "기억된 파일",
-  "settings.knownFilesHint": "파일 {files}개와 게시물 {posts}개를 이미 다운로드한 것으로 인식합니다.",
+  "settings.knownFilesHint": "{files}과 {posts}을 이미 다운로드한 것으로 인식합니다.",
   "settings.forget": "잊기",
   "settings.forgetTitle": "다운로드한 파일을 잊을까요?",
   "settings.forgetBody": "파일이 더 이상 건너뛰어지거나 저장됨으로 표시되지 않습니다. 디스크의 파일과 기록은 그대로입니다.",

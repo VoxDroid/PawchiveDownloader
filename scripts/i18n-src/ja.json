@@ -136,7 +136,7 @@
   "settings.dataFolder": "アプリのデータフォルダー",
   "settings.dataFolderHint": "ライブラリ (履歴、ウォッチリスト、お気に入り、キュー) とログファイルがあります。",
   "settings.knownFiles": "記憶しているファイル",
-  "settings.knownFilesHint": "{files} 個のファイルと {posts} 件の投稿をダウンロード済みとして認識しています。",
+  "settings.knownFilesHint": "{files}と{posts}をダウンロード済みとして認識しています。",
   "settings.forget": "忘れる",
   "settings.forgetTitle": "ダウンロード済みファイルを忘れますか?",
   "settings.forgetBody": "ファイルはスキップされず、保存済みの印も付かなくなります。ディスク上のファイルと履歴はそのままです。",

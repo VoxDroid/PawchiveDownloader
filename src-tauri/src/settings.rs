@@ -160,6 +160,11 @@ pub fn set_download_root(dir: std::path::PathBuf) {
     let _ = DOWNLOAD_ROOT.set(dir);
 }
 
+/// The system's download folder, where the app shell set one.
+pub fn download_root() -> Option<std::path::PathBuf> {
+    DOWNLOAD_ROOT.get().cloned()
+}
+
 pub fn default_download_dir() -> String {
     DOWNLOAD_ROOT
         .get()
