@@ -115,7 +115,16 @@
       return;
     }
     const picked = await pickFolder(t('settings.downloadDir'), s.downloadDir);
-    if (picked) set('downloadDir', picked);
+    if (!picked) return;
+    // Said now rather than at the first download: a folder such as
+    // Program Files can be picked but not written to.
+    try {
+      await api.ensureDir(picked);
+    } catch (e) {
+      toast(describeError(e), 'error');
+      return;
+    }
+    set('downloadDir', picked);
   }
 
   // Android has no folder picker: the path is typed, and must be in the

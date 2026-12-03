@@ -180,7 +180,8 @@ pub fn default_download_dir() -> String {
 /// name a folder that does not exist there).
 pub fn usable_download_dir(path: &str) -> bool {
     let p = std::path::Path::new(path);
-    if !p.is_absolute() {
+    // A file of that name (a backup from another computer) is no folder.
+    if !p.is_absolute() || p.is_file() {
         return false;
     }
     if cfg!(target_os = "android") {
@@ -482,6 +483,16 @@ impl Settings {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    #[cfg(not(target_os = "android"))]
+    fn a_file_is_not_a_download_folder() {
+        let exe = std::env::current_exe().unwrap();
+        assert!(!usable_download_dir(exe.to_str().unwrap()));
+        let dir = exe.parent().unwrap();
+        assert!(usable_download_dir(dir.to_str().unwrap()));
+        assert!(!usable_download_dir("relative/folder"));
+    }
 
     #[test]
     fn defaults_round_trip() {

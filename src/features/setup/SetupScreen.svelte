@@ -47,6 +47,7 @@
     const picked = await pickFolder(t('settings.downloadDir'), app.settings.downloadDir);
     if (!picked) return;
     try {
+      await api.ensureDir(picked);
       await updateSettings({ downloadDir: picked });
     } catch (e) {
       toast(describeError(e), 'error');
