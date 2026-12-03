@@ -129,7 +129,7 @@
 </script>
 
 <div class="setup">
-  <div class="inner">
+  <div class="inner" class:wide={page === 'language'}>
     {#if setup.pages.length > 1}
       <div
         class="dots"
@@ -252,6 +252,10 @@
     flex-direction: column;
     gap: 24px;
   }
+  /* Room for three languages a row, so the list stays short. */
+  .inner.wide {
+    max-width: 680px;
+  }
   .dots {
     display: flex;
     justify-content: center;
@@ -299,7 +303,7 @@
   /* Language */
   .choices {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
     gap: 6px;
   }
   /* "Same as the system" first, on a row of its own. */
@@ -458,10 +462,45 @@
     display: grid;
     gap: 10px;
   }
+  /* On a computer the page sits in the middle of the window, the button
+     under the choices; phones keep it at the bottom, under the thumb. */
+  :global(html:not(.android)) .inner {
+    justify-content: center;
+  }
+  :global(html:not(.android)) footer {
+    margin-top: 8px;
+  }
   .hint {
     margin: 0;
     text-align: center;
     font-size: var(--fs-sm);
     color: var(--text-dim);
+  }
+
+  /* Short windows: everything closer together, so the button stays in view. */
+  @media (max-height: 720px) {
+    .inner {
+      padding-top: 20px;
+      padding-bottom: 16px;
+      gap: 16px;
+    }
+    header {
+      gap: 6px;
+    }
+    header :global(.logo),
+    .badge {
+      width: 44px;
+      height: 44px;
+    }
+    .badge {
+      font-size: 22px;
+    }
+    h1 {
+      margin: 0;
+      font-size: var(--fs-lg);
+    }
+    .choice {
+      padding: 9px 12px;
+    }
   }
 </style>

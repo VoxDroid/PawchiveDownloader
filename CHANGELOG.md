@@ -47,6 +47,12 @@ desktop app, and a fresh install starts with a short setup.
   remembered files, missing files, creator scan and restored backup messages.
 - Addresses such as `file://` or `ftp://` in Browse are refused instead of
   being searched as a creator's name.
+- **A proxy that cannot be used no longer lets the app connect directly**:
+  when the proxy address in Settings was not valid, the app went on without
+  it and connected straight to the sites. It now connects to nothing and says
+  why until the proxy is fixed or turned off.
+- The welcome screen fits small windows: the languages are three to a row
+  and the page sits in the middle, so the button is never pushed out of view.
 
 ## [2.1.2] - 2026-12-01
 
