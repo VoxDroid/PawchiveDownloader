@@ -68,6 +68,8 @@ pub struct QueueStatus {
 pub const WHEN_DONE_DELAY_MS: i64 = 60_000;
 /// Set once the old default for existing files (Uniquify) moved to Skip.
 const SKIP_DEFAULT_KEY: &str = "migrated.conflictSkip";
+/// Set on a fresh install, until the first-run setup screen is finished.
+const SETUP_KEY: &str = "setupPending";
 
 /// When the download window opens next (epoch ms), or None while it is open.
 /// The window may cross midnight; equal start and end mean always open.
@@ -116,11 +118,18 @@ pub struct CoreOptions {
 
 impl Core {
     pub fn new(options: CoreOptions) -> Result<Arc<Self>, String> {
+        let db = options.data_dir.join("library.db");
+        // No library yet: a fresh install, which starts with the setup screen.
+        // Updates from versions without that screen never show it.
+        let fresh = !options.in_memory && !db.exists();
         let store = Arc::new(if options.in_memory {
             Store::in_memory()
         } else {
-            Store::open(&options.data_dir.join("library.db"))?
+            Store::open(&db)?
         });
+        if fresh {
+            let _ = store.set(SETUP_KEY, &true);
+        }
         let stored = store.get_raw("settings").unwrap_or(serde_json::Value::Null);
         let mut settings = settings::coerce(&stored);
         // 2.1 made Skip the default for files that already exist; settings
@@ -460,6 +469,16 @@ impl Core {
 
     pub fn settings(&self) -> Settings {
         self.settings.read().clone()
+    }
+
+    /// A fresh install whose setup screen was not finished yet.
+    pub fn setup_pending(&self) -> bool {
+        self.store.get::<bool>(SETUP_KEY).unwrap_or(false)
+    }
+
+    /// The setup screen was finished: it does not show again.
+    pub fn finish_setup(&self) -> Result<(), String> {
+        self.store.set(SETUP_KEY, &false).map_err(|e| e.to_string())
     }
 
     /// Saves new settings and applies the parts that affect running services.

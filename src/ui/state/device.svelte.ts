@@ -3,17 +3,17 @@ import { isAndroid } from './app.svelte';
 
 /**
  * What Android allows the app (always everything elsewhere). Checked again
- * whenever the app comes back to the front, since both are changed in the
- * system settings.
+ * whenever the app comes back to the front, since all of it is changed in
+ * the system settings.
  */
 export const device = $state({
   /** May write to shared storage, where downloads go. */
   storage: true,
   /** May show notifications (Android 13 and later ask). */
   notifications: true,
+  /** Links of the supported sites open the app (Android 12 and later ask). */
+  links: true,
 });
-
-const NOTIFY_ASKED = 'pdl.notifyAsked';
 
 async function notificationsGranted(): Promise<boolean> {
   if (!inTauri) return true;
@@ -23,12 +23,14 @@ async function notificationsGranted(): Promise<boolean> {
 
 export async function refreshDevice(): Promise<void> {
   if (!isAndroid()) return;
-  const [storage, notifications] = await Promise.all([
+  const [storage, notifications, links] = await Promise.all([
     api.storageAccess().catch(() => true),
     notificationsGranted().catch(() => true),
+    api.linkAccess().catch(() => true),
   ]);
   device.storage = storage;
   device.notifications = notifications;
+  device.links = links;
 }
 
 /** Android's "All files access" page (or its permission prompt before 11). */
@@ -54,27 +56,10 @@ export async function allowNotifications(): Promise<boolean> {
   return device.notifications;
 }
 
-/**
- * Once, on the first start on Android: the notification prompt, so the
- * progress of downloads in the background can be seen.
- */
-export function startDevice(): void {
+/** Reads what Android allows, then keeps it current. */
+export async function startDevice(): Promise<void> {
   if (!isAndroid()) return;
-  void refreshDevice().then(() => {
-    let asked = true;
-    try {
-      asked = localStorage.getItem(NOTIFY_ASKED) === '1';
-      localStorage.setItem(NOTIFY_ASKED, '1');
-    } catch {
-      // Not remembered: asking again next time is harmless.
-    }
-    if (!asked && !device.notifications && inTauri) {
-      void import('@tauri-apps/plugin-notification')
-        .then(({ requestPermission }) => requestPermission())
-        .then((answer) => (device.notifications = answer === 'granted'))
-        .catch(() => undefined);
-    }
-  });
+  await refreshDevice();
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') void refreshDevice();
   });

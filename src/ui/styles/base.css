@@ -72,6 +72,12 @@
   background: transparent;
 }
 
+/* Android: touch scrolling needs no bar, and a styled one stays on screen. */
+html.android .pdl-root,
+html.android .pdl-root * {
+  scrollbar-width: none;
+}
+
 .icon {
   font-family: var(--icon-font);
   font-style: normal;

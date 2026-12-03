@@ -53,6 +53,8 @@ pub struct AppInfo {
     last_crash: Option<String>,
     /// Data is kept next to the program (portable mode).
     portable: bool,
+    /// A fresh install: the setup screen comes first.
+    setup_pending: bool,
 }
 
 #[tauri::command(async)]
@@ -63,6 +65,7 @@ pub fn app_info(core: State<'_, Core_>) -> AppInfo {
         arch: std::env::consts::ARCH.into(),
         data_dir: core.data_dir.to_string_lossy().into_owned(),
         portable: crate::portable_dir().is_some(),
+        setup_pending: core.setup_pending(),
         log_file: core
             .log
             .file_path()
@@ -1416,6 +1419,12 @@ pub fn take_opened_links(app: AppHandle) -> Vec<String> {
     Vec::new()
 }
 
+/// The first-run setup screen was finished.
+#[tauri::command(async)]
+pub fn finish_setup(core: State<'_, Core_>) -> R<()> {
+    core.finish_setup()
+}
+
 /// Whether downloads may be written to shared storage (always on desktop).
 #[tauri::command]
 pub async fn storage_access(app: AppHandle) -> R<bool> {
@@ -1433,6 +1442,19 @@ pub async fn storage_access(app: AppHandle) -> R<bool> {
 pub async fn request_storage_access(app: AppHandle) -> R<bool> {
     #[cfg(target_os = "android")]
     return crate::android::request_storage(&app).await;
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = app;
+        Ok(true)
+    }
+}
+
+/// Whether links of the supported sites open the app (always on desktop,
+/// where the links are not handled).
+#[tauri::command]
+pub async fn link_access(app: AppHandle) -> R<bool> {
+    #[cfg(target_os = "android")]
+    return crate::android::links_granted(&app).await;
     #[cfg(not(target_os = "android"))]
     {
         let _ = app;

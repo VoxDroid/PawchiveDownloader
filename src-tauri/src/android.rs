@@ -113,6 +113,12 @@ pub async fn open_link_settings(app: &AppHandle) -> Result<(), String> {
         .map(|_| ())
 }
 
+/// Whether links of the supported sites open the app (always before
+/// Android 12; since then only once the user added the sites).
+pub async fn links_granted(app: &AppHandle) -> Result<bool, String> {
+    Ok(call::<Granted>(app, "linkStatus", ()).await?.granted)
+}
+
 /// The notification settings of the app.
 pub async fn open_notification_settings(app: &AppHandle) -> Result<(), String> {
     call::<serde_json::Value>(app, "openNotificationSettings", ())

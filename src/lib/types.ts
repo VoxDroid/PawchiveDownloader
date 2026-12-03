@@ -641,6 +641,8 @@ export interface AppInfo {
   lastCrash: string | null;
   /** Data is kept next to the program. */
   portable?: boolean;
+  /** A fresh install: the setup screen comes first. */
+  setupPending?: boolean;
 }
 
 export interface TemplatePreview {

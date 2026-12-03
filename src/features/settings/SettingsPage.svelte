@@ -816,13 +816,17 @@
       {/if}
     </SettingRow>
     <SettingRow label={t('settings.siteLinks')} description={t('settings.siteLinksHint')}>
-      <Button
-        size="sm"
-        icon="external"
-        onclick={() => api.openLinkSettings().catch((e) => toast(describeError(e), 'error'))}
-      >
-        {t('settings.openSystemSettings')}
-      </Button>
+      {#if device.links}
+        <span class="granted"><Icon name="checkCircle" />{t('settings.allowed')}</span>
+      {:else}
+        <Button
+          size="sm"
+          icon="external"
+          onclick={() => api.openLinkSettings().catch((e) => toast(describeError(e), 'error'))}
+        >
+          {t('settings.openSystemSettings')}
+        </Button>
+      {/if}
     </SettingRow>
   {:else}
     <SettingRow label={t('settings.closeToTray')} description={t('settings.closeToTrayHint')}>

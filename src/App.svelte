@@ -18,8 +18,8 @@
   import Toaster from './ui/components/Toaster.svelte';
   import SupportCard from './ui/components/SupportCard.svelte';
   import QueueBanner from './ui/components/QueueBanner.svelte';
-  import StorageBanner from './ui/components/StorageBanner.svelte';
-  import { startDevice } from './ui/state/device.svelte';
+  import SetupScreen from './features/setup/SetupScreen.svelte';
+  import { needsSetup, setup, startSetup } from './ui/state/setup.svelte';
   import { mentionsSite } from './lib/urls';
   import Tooltip from './ui/components/Tooltip.svelte';
   import MediaDownDialog from './ui/components/MediaDownDialog.svelte';
@@ -49,8 +49,8 @@
 
   onMount(() => {
     startApp()
-      .then(() => {
-        startDevice();
+      .then(async () => {
+        await startSetup();
         const links = app.info?.args.filter((a) => mentionsSite(a)) ?? [];
         if (links.length === 1) openLink(links[0] as string);
         else if (links.length > 1) batch.show(links.join('\n'));
@@ -256,8 +256,10 @@
     <Logo size={56} />
     <p>{failedToStart}</p>
   </div>
-{:else if !app.ready}
+{:else if !app.ready || !setup.ready}
   <div class="boot"><Logo size={56} /><Spinner size={20} /></div>
+{:else if needsSetup()}
+  <SetupScreen />
 {:else}
   <div
     class="layout"
@@ -353,7 +355,6 @@
       class:flush={onBrowse}
       style:--page-width={onBrowse ? '1240px' : '1040px'}
     >
-      <StorageBanner />
       <QueueBanner />
       {#if browseSeen}
         <div class="page wide" bind:this={browsePage} hidden={!onBrowse}>

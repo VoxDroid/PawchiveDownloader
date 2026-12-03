@@ -285,8 +285,12 @@ function demoGallery(): Gallery {
 }
 
 export function createMockBackend(): Backend {
-  // On "Android" the demo starts without access, to show the banner.
+  // On "Android" the demo starts without access, to show the setup screen.
   let storageAllowed = PLATFORM !== 'android';
+  let linksAllowed = PLATFORM !== 'android';
+  // ?setup=1 starts the demo as a fresh install, with the setup screen.
+  let setupPending =
+    typeof location !== 'undefined' && new URLSearchParams(location.search).get('setup') === '1';
   let settings: Settings = {
     ...DEFAULT_SETTINGS,
     downloadDir:
@@ -585,7 +589,11 @@ export function createMockBackend(): Backend {
       args: [],
       channel: 'official',
       lastCrash: null,
+      setupPending,
     }),
+    finish_setup: () => {
+      setupPending = false;
+    },
     ui_ready: () => undefined,
     quit_app: () => undefined,
     get_settings: () => settings,
@@ -985,7 +993,8 @@ export function createMockBackend(): Backend {
     take_opened_links: () => [],
     storage_access: () => storageAllowed,
     request_storage_access: () => (storageAllowed = true),
-    open_link_settings: () => undefined,
+    link_access: () => linksAllowed,
+    open_link_settings: () => (linksAllowed = true),
     open_notification_settings: () => undefined,
     set_system_bars: () => undefined,
     check_updates: () => ({

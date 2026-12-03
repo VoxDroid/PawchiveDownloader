@@ -5,6 +5,8 @@ import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.pm.verify.domain.DomainVerificationManager
+import android.content.pm.verify.domain.DomainVerificationUserState
 import android.graphics.Color
 import android.net.Uri
 import android.os.Build
@@ -298,6 +300,31 @@ class ShellPlugin(private val activity: Activity) : Plugin(activity) {
       activity.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, packageUri))
     }
     invoke.resolve()
+  }
+
+  /**
+   * Whether links of the supported sites open this app. Before Android 12
+   * they always offer it; since then every site must be added by the user.
+   */
+  @Command
+  fun linkStatus(invoke: Invoke) {
+    val ret = JSObject()
+    ret.put("granted", linksOpenHere())
+    invoke.resolve(ret)
+  }
+
+  private fun linksOpenHere(): Boolean {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return true
+    val manager = activity.getSystemService(DomainVerificationManager::class.java) ?: return false
+    val state = try {
+      manager.getDomainVerificationUserState(activity.packageName)
+    } catch (e: PackageManager.NameNotFoundException) {
+      null
+    } ?: return false
+    if (!state.isLinkHandlingAllowed) return false
+    val hosts = state.hostToStateMap
+    return hosts.isNotEmpty() &&
+      hosts.values.all { it != DomainVerificationUserState.DOMAIN_STATE_NONE }
   }
 
   /**
