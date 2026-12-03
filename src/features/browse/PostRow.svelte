@@ -64,15 +64,19 @@
       {post.title || t('common.untitled')}
     </span>
     <span class="sub truncate mono-num">
-      {#if showCreator}{post.creatorId}<span class="sep">/</span>{/if}
+      {#if showCreator}<span class="creator">{post.creatorId}<span class="sep">/</span></span>{/if}
       {post.published ? fmt.date(post.published) : '-'}
       <span class="sep">/</span>{t('post.files', { count: post.files.length })}
-      {#each kinds as kind (kind)}<Icon name={CATEGORY_ICON[kind]} />{/each}
+      {#each kinds as kind (kind)}<span class="kind">
+          <Icon name={CATEGORY_ICON[kind]} />
+        </span>{/each}
     </span>
   </div>
   <div class="badges">
     {#if downloaded}
-      <span class="badge ok"><Icon name="check" />{t('file.downloaded')}</span>
+      <span class="badge ok" data-tip={t('file.downloaded')}>
+        <Icon name="check" /><span class="badge-label">{t('file.downloaded')}</span>
+      </span>
     {/if}
     {#if previews}
       <span class="badge warn" data-tip={t('file.previewHint')}>
@@ -194,5 +198,30 @@
   .warn {
     color: var(--warning);
     background: color-mix(in srgb, var(--warning) 14%, transparent);
+  }
+  .kind {
+    display: contents;
+  }
+  /* Phones: the date and file count come first. The creator's number,
+     the file kinds (the picture shows them) and the badge words give way. */
+  @media (max-width: 760px) {
+    .row {
+      gap: 8px;
+      padding: 0 4px 0 8px;
+    }
+    .creator,
+    .kind,
+    .badge-label {
+      display: none;
+    }
+    .sep {
+      margin: 0 1px;
+    }
+    .badges {
+      gap: 4px;
+    }
+    .badge {
+      padding: 2px 6px;
+    }
   }
 </style>

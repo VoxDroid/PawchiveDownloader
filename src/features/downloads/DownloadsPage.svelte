@@ -10,7 +10,7 @@
   import { saveTextFile, stamp } from '../../lib/files';
   import { pageUrls } from '../../lib/urls';
   import type { IconName } from '../../ui/icons.generated';
-  import { app, fmt, overallProgress, t } from '../../ui/state/app.svelte';
+  import { app, fmt, isAndroid, overallProgress, t } from '../../ui/state/app.svelte';
   import { go } from '../../ui/state/router.svelte';
   import { toast } from '../../ui/state/toasts.svelte';
   import Button from '../../ui/components/Button.svelte';
@@ -201,8 +201,10 @@
   {/snippet}
 </PageHeader>
 
+<!-- Above the downloads on wide screens; under them on phones, where it
+     would otherwise fill the first screen. -->
 {#if showSupport}
-  <div class="support"><SupportCard ondismiss={dismissSupport} /></div>
+  <div class="support top"><SupportCard ondismiss={dismissSupport} /></div>
 {/if}
 
 <div class="stats">
@@ -237,21 +239,24 @@
       { value: 'finished', label: t('downloads.filterFinished') },
     ]}
   />
-  <label class="when-done">
-    <Icon name="power" />
-    <span class="faint">{t('whenDone.label')}</span>
-    <Select
-      label={t('whenDone.label')}
-      value={app.queue.whenDone}
-      onchange={whenDone}
-      options={[
-        { value: 'nothing', label: t('whenDone.nothing') },
-        { value: 'quit', label: t('whenDone.quit') },
-        { value: 'sleep', label: t('whenDone.sleep') },
-        { value: 'shutdown', label: t('whenDone.shutdown') },
-      ]}
-    />
-  </label>
+  <!-- Quitting, sleeping or shutting down afterwards is for computers. -->
+  {#if !isAndroid()}
+    <label class="when-done">
+      <Icon name="power" />
+      <span class="faint">{t('whenDone.label')}</span>
+      <Select
+        label={t('whenDone.label')}
+        value={app.queue.whenDone}
+        onchange={whenDone}
+        options={[
+          { value: 'nothing', label: t('whenDone.nothing') },
+          { value: 'quit', label: t('whenDone.quit') },
+          { value: 'sleep', label: t('whenDone.sleep') },
+          { value: 'shutdown', label: t('whenDone.shutdown') },
+        ]}
+      />
+    </label>
+  {/if}
 </div>
 
 {#if jobs.length === 0}
@@ -400,6 +405,10 @@
   </div>
 {/if}
 
+{#if showSupport}
+  <div class="support bottom"><SupportCard ondismiss={dismissSupport} /></div>
+{/if}
+
 <style>
   .when-done {
     display: inline-flex;
@@ -410,6 +419,18 @@
   }
   .support {
     margin-bottom: 20px;
+  }
+  .support.bottom {
+    display: none;
+    margin: 20px 0 0;
+  }
+  @media (max-width: 760px) {
+    .support.top {
+      display: none;
+    }
+    .support.bottom {
+      display: block;
+    }
   }
   .stats {
     display: grid;
@@ -445,6 +466,11 @@
   }
   .toolbar :global(.segmented) {
     width: 320px;
+  }
+  @media (max-width: 760px) {
+    .toolbar :global(.segmented) {
+      width: 100%;
+    }
   }
   .list {
     display: grid;

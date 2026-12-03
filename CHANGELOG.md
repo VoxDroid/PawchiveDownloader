@@ -6,6 +6,100 @@ All notable changes to Pawchive Downloader. The format follows
 
 ## [Unreleased]
 
+## [2.2.0] - 2026-12-04
+
+The app now runs on Android phones and tablets, from the same code as the
+desktop app, and a fresh install starts with a short setup.
+
+### Added
+
+- **Android** (7.0 and newer): the whole app, with the same download engine.
+  - Phones get a bar at the bottom with Browse, Downloads, Library and
+    Watchlist, and More for the other pages; tablets keep the sidebar.
+    Every page fits a phone's width, and the download bar stays at the
+    bottom, just above that bar. A creator's filters fold behind one
+    Filters button, with the number in use, so the posts start higher, and
+    the Ko-fi card in Downloads sits under the downloads.
+  - Held sideways, a phone gets the download options behind one button and
+    a lower creator banner, so the posts keep most of the screen.
+  - Downloads keep going in the background, with their progress in a
+    notification and a notification when they finish. Back on the first page
+    leaves the app running; swiped away from the recent apps, it stops, and
+    the queue resumes when it is opened again.
+  - Share a link to the app from any app, even inside a longer text, or open
+    Pawchive, Kemono and Coomer links with it.
+  - Downloads go to `Download/Pawchive`, where gallery and file apps see
+    them. Downloaded files and folders open in other apps, and settings,
+    backups, history and favorites export and import through Android's file
+    dialogs.
+  - The status and navigation bars follow the theme, also after the
+    system's text or display size changed while the app was open.
+  - Large system text sizes are followed, also when changed while the app is
+    open: the labels of the bottom bar and of filter buttons shrink to fit
+    (or take a second line) instead of being cut off, and the search, filters
+    and buttons of History, Downloads, Favorites and Statistics take lines of
+    their own.
+  - Back closes an open dialog or image viewer, as it does the More sheet,
+    instead of leaving the page under it.
+  - The bottom bar steps aside while the keyboard is up, so the page keeps
+    more of the screen.
+  - The image viewers take a pinch to zoom, a double tap for the actual size
+    and a swipe for the next or previous file, and leave out the list of
+    keyboard keys.
+  - Text that speaks of the tray, the window or the keyboard has an Android
+    wording in all nine languages.
+  - Official builds include a signed APK for 64-bit and 32-bit ARM phones
+    and tablets, on Ko-fi next to the desktop installers.
+  - Not on Android: the tray, start at sign-in, the browser extension,
+    watching copied links, sleep or shut down when done, a folder chosen per
+    download, full screen and keyboard shortcuts.
+- **A first-run setup**: a fresh install asks for the language, then for the
+  download folder, or on Android for what the system has to allow (access to
+  files, notifications, opening site links), each with its state and a button
+  to allow it. Updates from earlier versions never see it.
+
+### Fixed
+
+- Rows no longer show through above the bar of Settings sections when it is
+  pinned at the top.
+- Rows scrolling under the address bar of Browse no longer show in its
+  rounded corners.
+- Counts no longer read "1 posts", "1 pages" or "1 watched creators" in the
+  remembered files, missing files, creator scan and restored backup messages.
+- Addresses such as `file://` or `ftp://` in Browse are refused instead of
+  being searched as a creator's name.
+- **A proxy that cannot be used no longer lets the app connect directly**:
+  when the proxy address in Settings was not valid, the app went on without
+  it and connected straight to the sites. It now connects to nothing and says
+  why until the proxy is fixed or turned off.
+- The welcome screen fits small windows: the languages are three to a row
+  and the page sits in the middle, so the button is never pushed out of view.
+
+- Settings and favorites files bigger than 8 MB are refused with a message,
+  as backups already were, instead of being read whole into memory.
+- The browser extension can only add a real creator to the watchlist: empty
+  or overlong names and ids are refused, and the bridge accepts only a
+  numeric port after `127.0.0.1` or `localhost`.
+
+- **A damaged library no longer stops the app from opening**: when its
+  database file could not be read, the app closed at once without a word. It
+  is now kept aside, renamed with the time, a new library is started, and the
+  app says so with a button to show the old file.
+- Settings whose control would squeeze their text (on a tablet, or in a
+  narrow window) put the control under the text.
+- Opening a file that is not text (in the batch queue or favorites import)
+  says so in words instead of showing a system message.
+- A download folder picked in Settings or the setup screen is checked at
+  once, so a folder that cannot be written to (such as Program Files) is
+  refused with a message instead of failing at the first download. A backup
+  or settings file whose download folder cannot be used on this device keeps
+  the folder in use.
+- The free-space and schedule banner above Browse is no longer partly hidden
+  under the address bar.
+- Actual size in the image viewers (the 1:1 button, the 1 key and a double
+  click) shows one image pixel per screen pixel on high-resolution displays
+  too, as its tip says, instead of zooming in further.
+
 ## [2.1.2] - 2026-12-01
 
 Mega folders download real, working files under their real names and every
@@ -470,7 +564,8 @@ The first version of the desktop app, a private test build.
   and component tests, Playwright interface tests; CI on Windows, macOS and
   Linux.
 
-[Unreleased]: https://github.com/VoxDroid/PawchiveDownloader/compare/v2.1.2...HEAD
+[Unreleased]: https://github.com/VoxDroid/PawchiveDownloader/compare/v2.2.0...HEAD
+[2.2.0]: https://github.com/VoxDroid/PawchiveDownloader/compare/v2.1.2...v2.2.0
 [2.1.2]: https://github.com/VoxDroid/PawchiveDownloader/compare/v2.1.1...v2.1.2
 [2.1.1]: https://github.com/VoxDroid/PawchiveDownloader/compare/v2.1.0...v2.1.1
 [2.1.0]: https://github.com/VoxDroid/PawchiveDownloader/compare/v2.0.0...v2.1.0

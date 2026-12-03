@@ -14,6 +14,14 @@ for new languages and for improvements.
 - The tray menu and notifications are translated in Rust, in the `words`
   function of `src-tauri/src/app.rs`.
 
+## Android wording
+
+A message can have an Android variant under the same key with `.android`
+added (`settings.keepAwake.android`). On Android the app shows the variant
+where there is one, for text that would be wrong there (the tray, the
+computer, a folder picker). Variants follow the same rules as other messages
+and need a translation in every language.
+
 ## Plural forms
 
 In a source file, a message with a count is written once:

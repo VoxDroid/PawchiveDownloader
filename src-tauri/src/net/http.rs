@@ -51,14 +51,28 @@ pub fn validate_proxy_url(url: &str) -> Result<(), String> {
     Ok(())
 }
 
-pub fn build_client(proxy: &ProxySettings) -> Result<reqwest::Client, String> {
-    let mut builder = reqwest::Client::builder()
+/// The client while the proxy settings cannot be used: every request goes to
+/// a proxy that cannot exist (port 0) and fails at once, so nothing is sent
+/// past the proxy the user chose.
+pub fn blocked_client() -> reqwest::Client {
+    base_builder()
+        .proxy(reqwest::Proxy::all("http://127.0.0.1:0").expect("a valid proxy address"))
+        .build()
+        .expect("a client without settings to fail on")
+}
+
+fn base_builder() -> reqwest::ClientBuilder {
+    reqwest::Client::builder()
         .user_agent(user_agent())
         .connect_timeout(Duration::from_secs(20))
         .read_timeout(Duration::from_secs(90))
         .pool_idle_timeout(Duration::from_secs(60))
         .redirect(reqwest::redirect::Policy::limited(8))
-        .https_only(false);
+        .https_only(false)
+}
+
+pub fn build_client(proxy: &ProxySettings) -> Result<reqwest::Client, String> {
+    let mut builder = base_builder();
     match proxy.mode {
         ProxyMode::System => {}
         ProxyMode::None => builder = builder.no_proxy(),
@@ -77,6 +91,15 @@ pub fn build_client(proxy: &ProxySettings) -> Result<reqwest::Client, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_blocked_client_sends_nothing() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        assert!(blocked_client().get(&url).send().await.is_err());
+        assert!(listener.accept().is_err(), "the request reached the server");
+    }
 
     #[test]
     fn identifies_itself() {

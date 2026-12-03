@@ -10,7 +10,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::jobs::engine::{now_ms, Engine, Hold};
 use crate::logs::{Level, Logger};
-use crate::net::http::build_client;
+use crate::net::http::{blocked_client, build_client};
 use crate::net::limiter::{RateLimitPolicy, SiteLimiter};
 use crate::net::throttle::Throttle;
 use crate::pawchive::client::PawchiveClient;
@@ -33,6 +33,9 @@ pub struct Core {
     /// The local server a browser extension can talk to.
     pub bridge: Arc<crate::bridge::Bridge>,
     pub data_dir: PathBuf,
+    /// Where a library that could not be read was moved this run (see
+    /// Store::open_or_set_aside); the window says so.
+    pub damaged_library: Option<PathBuf>,
     /// Files the last Library scan found in the download folders, by the id
     /// the window asks for them with.
     pub media_index: parking_lot::RwLock<std::collections::HashMap<String, PathBuf>>,
@@ -68,6 +71,8 @@ pub struct QueueStatus {
 pub const WHEN_DONE_DELAY_MS: i64 = 60_000;
 /// Set once the old default for existing files (Uniquify) moved to Skip.
 const SKIP_DEFAULT_KEY: &str = "migrated.conflictSkip";
+/// Set on a fresh install, until the first-run setup screen is finished.
+const SETUP_KEY: &str = "setupPending";
 
 /// When the download window opens next (epoch ms), or None while it is open.
 /// The window may cross midnight; equal start and end mean always open.
@@ -116,11 +121,21 @@ pub struct CoreOptions {
 
 impl Core {
     pub fn new(options: CoreOptions) -> Result<Arc<Self>, String> {
-        let store = Arc::new(if options.in_memory {
-            Store::in_memory()
+        let db = options.data_dir.join("library.db");
+        // No library yet: a fresh install, which starts with the setup screen.
+        // Updates from versions without that screen never show it.
+        let mut fresh = !options.in_memory && !db.exists();
+        let (store, damaged_library) = if options.in_memory {
+            (Store::in_memory(), None)
         } else {
-            Store::open(&options.data_dir.join("library.db"))?
-        });
+            Store::open_or_set_aside(&db)?
+        };
+        // Its settings went with it: the setup screen asks again.
+        fresh |= damaged_library.is_some();
+        let store = Arc::new(store);
+        if fresh {
+            let _ = store.set(SETUP_KEY, &true);
+        }
         let stored = store.get_raw("settings").unwrap_or(serde_json::Value::Null);
         let mut settings = settings::coerce(&stored);
         // 2.1 made Skip the default for files that already exist; settings
@@ -137,13 +152,21 @@ impl Core {
             log.set_file(file);
         }
         log.set_level(Level::parse(&settings.log_level));
-        let http = build_client(&settings.proxy).or_else(|e| {
+        if let Some(aside) = &damaged_library {
             log.error(
-                "The proxy settings are not usable; connecting directly",
+                "The library could not be read, so a new one was started",
+                Some(format!("The damaged file was kept as {}", aside.display())),
+            );
+        }
+        // Never around the proxy: with settings that cannot be used nothing
+        // connects until they are fixed.
+        let http = build_client(&settings.proxy).unwrap_or_else(|e| {
+            log.error(
+                "The proxy settings are not usable; nothing connects until they are fixed",
                 Some(e),
             );
-            build_client(&Default::default())
-        })?;
+            blocked_client()
+        });
         let interval = if options.fast_timing {
             Duration::ZERO
         } else {
@@ -210,6 +233,7 @@ impl Core {
                 .map(|s| Arc::new(Directory::for_site(options.data_dir.clone(), *s)))
                 .collect(),
             data_dir: options.data_dir,
+            damaged_library,
             media_index: Default::default(),
             cancel: CancellationToken::new(),
             fast_timing: options.fast_timing,
@@ -350,9 +374,12 @@ impl Core {
                 _ = self.cancel.cancelled() => break,
             }
             let s = self.settings();
-            // The browser bridge follows its setting.
+            // The browser bridge follows its setting, on computers only: no
+            // extension reaches Android, whose Settings do not show the switch
+            // (a backup from a computer may still have it on).
             let bridge = Arc::clone(&self.bridge);
-            bridge.apply(Arc::clone(&self), s.bridge_enabled).await;
+            let wanted = s.bridge_enabled && !cfg!(target_os = "android");
+            bridge.apply(Arc::clone(&self), wanted).await;
             let folders = self.engine.pending_folders();
             let mut hold = None;
             if s.schedule_enabled {
@@ -462,6 +489,16 @@ impl Core {
         self.settings.read().clone()
     }
 
+    /// A fresh install whose setup screen was not finished yet.
+    pub fn setup_pending(&self) -> bool {
+        self.store.get::<bool>(SETUP_KEY).unwrap_or(false)
+    }
+
+    /// The setup screen was finished: it does not show again.
+    pub fn finish_setup(&self) -> Result<(), String> {
+        self.store.set(SETUP_KEY, &false).map_err(|e| e.to_string())
+    }
+
     /// Saves new settings and applies the parts that affect running services.
     pub fn apply_settings(&self, next: Settings) -> Result<Settings, String> {
         let previous = self.settings();
@@ -485,7 +522,13 @@ impl Core {
                     self.client.set_http(http);
                     self.log.info("Network settings changed");
                 }
-                Err(e) => self.log.error("The proxy settings are not usable", Some(e)),
+                Err(e) => {
+                    self.client.set_http(blocked_client());
+                    self.log.error(
+                        "The proxy settings are not usable; nothing connects until they are fixed",
+                        Some(e),
+                    );
+                }
             }
         }
         Ok(next)

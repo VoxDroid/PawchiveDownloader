@@ -1,0 +1,102 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Notifications: finished downloads, new posts, the download service. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Downloads keep running in the background (DownloadService). -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- Downloads are written to shared storage (Download/Pawchive by default)
+         with ordinary file paths: "All files access" on Android 11 and later,
+         the storage permissions before. -->
+    <uses-permission
+        android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
+        tools:ignore="ScopedStorage" />
+    <uses-permission
+        android:name="android.permission.READ_EXTERNAL_STORAGE"
+        android:maxSdkVersion="32" />
+    <uses-permission
+        android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+        android:maxSdkVersion="29"
+        tools:ignore="ScopedStorage" />
+
+    <!-- AndroidTV support -->
+    <uses-feature android:name="android.software.leanback" android:required="false" />
+
+    <application
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:label="@string/app_name"
+        android:theme="@style/Theme.pawchive_downloader"
+        android:requestLegacyExternalStorage="true"
+        android:usesCleartextTraffic="${usesCleartextTraffic}">
+        <!-- The activity is never rebuilt for a change of the system's text
+             size, display size or the like: a rebuilt one keeps the old web
+             view, but the app's own calls (the colors of the system bars)
+             would still go to the old activity. The page follows such changes
+             by itself. -->
+        <activity
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode|fontScale|density|fontWeightAdjustment|layoutDirection|navigation|touchscreen|colorMode|mcc|mnc"
+            android:launchMode="singleTask"
+            android:label="@string/main_activity_title"
+            android:name=".MainActivity"
+            android:windowSoftInputMode="adjustResize"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+                <!-- AndroidTV support -->
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+            </intent-filter>
+            <!-- Links shared from a browser or another app. -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+            <!-- Post, creator and search pages of the three sites. The sites
+                 have not verified the app, so since Android 12 the user turns
+                 these on in the app's "Open by default" settings. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" />
+                <data android:host="pawchive.pw" />
+                <data android:host="www.pawchive.pw" />
+                <data android:host="kemono.cr" />
+                <data android:host="www.kemono.cr" />
+                <data android:host="kemono.su" />
+                <data android:host="www.kemono.su" />
+                <data android:host="kemono.party" />
+                <data android:host="www.kemono.party" />
+                <data android:host="coomer.st" />
+                <data android:host="www.coomer.st" />
+                <data android:host="coomer.su" />
+                <data android:host="www.coomer.su" />
+                <data android:host="coomer.party" />
+                <data android:host="www.coomer.party" />
+                <data android:pathPattern="/.*/user/.*" />
+                <data android:pathPrefix="/posts" />
+            </intent-filter>
+        </activity>
+
+        <service
+            android:name=".DownloadService"
+            android:exported="false"
+            android:stopWithTask="true"
+            android:foregroundServiceType="dataSync" />
+
+        <provider
+          android:name="androidx.core.content.FileProvider"
+          android:authorities="${applicationId}.fileprovider"
+          android:exported="false"
+          android:grantUriPermissions="true">
+          <meta-data
+            android:name="android.support.FILE_PROVIDER_PATHS"
+            android:resource="@xml/file_paths" />
+        </provider>
+    </application>
+</manifest>

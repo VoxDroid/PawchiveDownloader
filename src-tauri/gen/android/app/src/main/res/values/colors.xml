@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The background of the default theme (Midnight), shown before the
+         interface paints and behind the system bars until it sets its own. -->
+    <color name="app_background">#FF0C0E13</color>
+</resources>

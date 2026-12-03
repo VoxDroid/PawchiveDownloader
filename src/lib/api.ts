@@ -205,6 +205,18 @@ export const api = {
   ensureDir: (path: string) => call<void>('ensure_dir', { path }),
   readTextFile: (path: string) => call<string>('read_text_file', { path }),
 
+  // Android: links shared to the app, access to shared storage, the "Open
+  // by default" settings and the colors of the system bars. Harmless
+  // elsewhere (storage is always allowed, the bars do not exist).
+  takeOpenedLinks: () => call<string[]>('take_opened_links'),
+  finishSetup: () => call<void>('finish_setup'),
+  storageAccess: () => call<boolean>('storage_access'),
+  requestStorageAccess: () => call<boolean>('request_storage_access'),
+  linkAccess: () => call<boolean>('link_access'),
+  openLinkSettings: () => call<void>('open_link_settings'),
+  openNotificationSettings: () => call<void>('open_notification_settings'),
+  setSystemBars: (dark: boolean, color: string) => call<void>('set_system_bars', { dark, color }),
+
   checkUpdates: () => call<UpdateInfo>('check_updates'),
   ackCrash: () => call<void>('ack_crash'),
 };

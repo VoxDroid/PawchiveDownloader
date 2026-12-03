@@ -201,7 +201,7 @@
         <p class="warn">
           <Icon name="warning" />{t('library.missing', {
             count: report.missingFiles,
-            posts: report.posts.length,
+            posts: t('library.posts', { count: report.posts.length }),
           })}
         </p>
         <ul class="missing">
@@ -410,11 +410,16 @@
     margin: 12px 0 0;
     font-size: var(--fs-xs);
   }
+  /* The button drops below the text when there is no room beside it. */
   .check-head {
     display: flex;
+    flex-wrap: wrap;
     align-items: flex-start;
     justify-content: space-between;
-    gap: 16px;
+    gap: 12px 16px;
+  }
+  .check-head > div {
+    flex: 1 1 240px;
   }
   .check-head p {
     margin: -6px 0 0;

@@ -481,4 +481,36 @@
     justify-content: center;
     margin-top: 16px;
   }
+  @media (hover: none) {
+    .actions {
+      opacity: 1;
+    }
+  }
+  /* Phones: the time and the buttons on a line of their own. */
+  @media (max-width: 760px) {
+    /* The search gets the whole width, the status filter its own line. */
+    .toolbar {
+      flex-wrap: wrap;
+    }
+    .toolbar > :global(.field) {
+      flex-basis: 100%;
+    }
+    .toolbar > :global(.segmented) {
+      width: 100%;
+    }
+    .row {
+      flex-wrap: wrap;
+      gap: 6px 12px;
+      padding: 12px;
+    }
+    .main {
+      flex: 1 1 calc(100% - 40px);
+    }
+    .time {
+      margin-left: 32px;
+    }
+    .actions {
+      margin-left: auto;
+    }
+  }
 </style>

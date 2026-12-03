@@ -162,6 +162,7 @@
   }
   .chips {
     display: flex;
+    flex-wrap: wrap;
     gap: 6px;
   }
   .toolbar > :global(.field) {

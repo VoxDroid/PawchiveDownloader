@@ -66,11 +66,12 @@ impl Hooks for NoHooks {
 const OFFLINE_RETRY_MS: i64 = 15_000;
 const OFFLINE_WAITS: u32 = 240;
 
-/// Targets compare like the file system does: case-insensitively on Windows
-/// and macOS, where `A.png` and `a.png` are the same file.
+/// Targets compare like the file system does: case-insensitively on Windows,
+/// macOS and Android's shared storage, where `A.png` and `a.png` are the same
+/// file.
 fn fold(path: &Path) -> String {
     let text = path.to_string_lossy();
-    if cfg!(any(windows, target_os = "macos")) {
+    if cfg!(any(windows, target_os = "macos", target_os = "android")) {
         text.to_lowercase()
     } else {
         text.into_owned()

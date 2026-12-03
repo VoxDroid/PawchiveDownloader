@@ -74,8 +74,14 @@ download folder in Settings, so a caller cannot write into another folder
   stopped by the core to follow the setting, calling the same `Engine` and
   `Watcher` methods as the Tauri commands.
 - Besides the Origin check, the server requires a `Host` of `127.0.0.1` or
-  `localhost` (against DNS rebinding) and answers CORS preflights for
-  extension origins only. A pairing code works once.
+  `localhost`, with a numeric port if any (against DNS rebinding), and
+  answers CORS preflights for extension origins only. A pairing code works
+  once, and is withdrawn after five wrong tries.
+- Bodies over 2 MB are refused (`413`). `POST /v1/watch` takes a `service`
+  and `creatorId` of 1 to 100 characters (else `400 bad-creator`) and cuts
+  `name` at 200.
+- The bridge is a desktop feature: the Android app never starts it, even
+  with the setting on from a computer's backup.
 - Tested end to end in `src-tauri/tests/engine.rs`
   (`a_paired_browser_extension_can_queue_downloads`).
 - Rate limits are unaffected: jobs from the extension join the same queue and

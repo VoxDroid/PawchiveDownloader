@@ -291,6 +291,13 @@
     opacity: 1;
     transform: none;
   }
+  /* Touch screens have no pointer to reveal it with. */
+  @media (hover: none) {
+    .toolbar {
+      opacity: 1;
+      transform: none;
+    }
+  }
   .tool {
     display: grid;
     place-items: center;

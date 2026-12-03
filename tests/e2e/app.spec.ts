@@ -296,3 +296,25 @@ test('settings can be searched', async ({ page }) => {
   await search.fill('');
   await expect(page.getByRole('heading', { name: 'Appearance' })).toBeVisible();
 });
+
+test('a fresh install starts with the language and the download folder', async ({ page }) => {
+  await page.goto('/?setup=1');
+  await expect(page.getByRole('heading', { name: 'Welcome to Pawchive Downloader' })).toBeVisible();
+  await page.getByRole('radio', { name: 'Deutsch' }).click();
+  await expect(page.getByRole('radio', { name: 'Deutsch' })).toHaveAttribute(
+    'aria-checked',
+    'true',
+  );
+  await expect(page.locator('html')).toHaveAttribute('lang', 'de');
+  await page.getByRole('button', { name: 'Weiter' }).click();
+  await expect(
+    page.getByRole('heading', { name: 'Wohin sollen Downloads gespeichert werden?' }),
+  ).toBeVisible();
+  await page.getByRole('button', { name: 'Zurück' }).click();
+  await expect(page.getByRole('radio', { name: 'Deutsch' })).toBeVisible();
+  await page.getByRole('button', { name: 'Weiter' }).click();
+  await page.getByRole('button', { name: 'Weiter' }).click();
+  await expect(
+    page.getByRole('navigation').getByRole('link', { name: 'Durchsuchen' }),
+  ).toBeVisible();
+});

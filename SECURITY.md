@@ -44,7 +44,8 @@ week, and credit in the changelog if you want it.
 
 ## Scope
 
-In scope: the desktop app and its build files in this repository. Out of
+In scope: the app (desktop and Android) and its build files in this
+repository. Out of
 scope: Pawchive itself, the browser extension (report those in
 [its repository](https://github.com/VoxDroid/PawchiveDownloader-BrowserExtension/security)), and issues that need an already
 compromised computer. Problems with the bridge between the two belong here.

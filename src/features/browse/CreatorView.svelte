@@ -70,6 +70,11 @@
   const filtered = $derived(
     Boolean(from || to || onlyFiles || hideDownloaded || titleFilter.trim()),
   );
+  /** Phones: the filters fold behind one button, so posts start higher. */
+  let filtersOpen = $state(false);
+  const activeFilters = $derived(
+    [from || to, onlyFiles, hideDownloaded, titleFilter.trim()].filter(Boolean).length,
+  );
 
   async function loadCreator() {
     error = null;
@@ -318,7 +323,7 @@
         />
         <Button size="sm" type="submit">{t('common.search')}</Button>
       </form>
-      <div class="range">
+      <div class="range wide">
         <TextInput label={t('creator.from')} type="date" bind:value={from} />
         <span class="faint">-</span>
         <TextInput label={t('creator.to')} type="date" bind:value={to} />
@@ -326,45 +331,68 @@
     </div>
 
     <div class="filters">
-      <TextInput
-        label={t('creator.search')}
-        placeholder={t('creator.search')}
-        icon="filter"
-        bind:value={titleFilter}
-        clearable
-      />
-      <Chip
-        icon="file"
-        label={t('creator.onlyFiles')}
-        active={onlyFiles}
-        onclick={() => (onlyFiles = !onlyFiles)}
-      />
-      {#if downloaded.size}
+      <span class="fold-toggle">
         <Chip
-          icon="eyeOff"
-          label={t('creator.hideDownloaded')}
-          count={downloaded.size}
-          active={hideDownloaded}
-          onclick={() => (hideDownloaded = !hideDownloaded)}
+          icon="filter"
+          label={t('creator.filters')}
+          count={activeFilters || undefined}
+          active={filtersOpen}
+          onclick={() => (filtersOpen = !filtersOpen)}
         />
-      {/if}
-      <span class="spacer"></span>
-      <span class="mono-num faint count">
-        {t('creator.loaded', { shown: shown.length, total: posts.length })}
       </span>
-      <IconButton
-        size="sm"
-        icon="selectAll"
-        label={t('common.selectAll')}
-        onclick={() => selectShown(true)}
-      />
-      <IconButton
-        size="sm"
-        icon="selectNone"
-        label={t('common.selectNone')}
-        tipSide="left"
-        onclick={() => selectShown(false)}
-      />
+      <!-- On computers its contents sit in this row (display: contents); on
+           phones it opens under the button, with the dates. -->
+      <div class="fold" class:open={filtersOpen}>
+        <div class="range narrow">
+          <TextInput label={t('creator.from')} type="date" bind:value={from} />
+          <span class="faint">-</span>
+          <TextInput label={t('creator.to')} type="date" bind:value={to} />
+        </div>
+        <div class="title-filter">
+          <TextInput
+            label={t('creator.search')}
+            placeholder={t('creator.search')}
+            icon="filter"
+            bind:value={titleFilter}
+            clearable
+          />
+        </div>
+        <Chip
+          icon="file"
+          label={t('creator.onlyFiles')}
+          active={onlyFiles}
+          onclick={() => (onlyFiles = !onlyFiles)}
+        />
+        {#if downloaded.size}
+          <Chip
+            icon="eyeOff"
+            label={t('creator.hideDownloaded')}
+            count={downloaded.size}
+            active={hideDownloaded}
+            onclick={() => (hideDownloaded = !hideDownloaded)}
+          />
+        {/if}
+      </div>
+      <span class="spacer"></span>
+      <!-- Together, so a narrow window wraps them as one. -->
+      <span class="tally">
+        <span class="mono-num faint count">
+          {t('creator.loaded', { shown: shown.length, total: posts.length })}
+        </span>
+        <IconButton
+          size="sm"
+          icon="selectAll"
+          label={t('common.selectAll')}
+          onclick={() => selectShown(true)}
+        />
+        <IconButton
+          size="sm"
+          icon="selectNone"
+          label={t('common.selectNone')}
+          tipSide="left"
+          onclick={() => selectShown(false)}
+        />
+      </span>
     </div>
 
     <PostList
@@ -539,15 +567,95 @@
     align-items: center;
     flex-wrap: wrap;
   }
-  .filters :global(> :first-child) {
+  .fold {
+    display: contents;
+  }
+  .fold-toggle,
+  .range.narrow {
+    display: none;
+  }
+  .title-filter {
     width: 240px;
   }
   .spacer {
     flex: 1;
   }
+  .tally {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+  }
   .count {
     font-size: var(--fs-sm);
     margin-right: 4px;
+  }
+  /* Short screens (a phone held sideways): a lower banner leaves room for
+     the posts. */
+  @media (max-height: 500px) {
+    .banner {
+      height: 80px;
+    }
+  }
+  /* Phones: the picture and the buttons on one line, the name and details
+     below at full width; search, dates and filter each take a line. */
+  @media (max-width: 760px) {
+    .banner {
+      height: 110px;
+    }
+    .hero-row {
+      flex-wrap: wrap;
+      gap: 4px 12px;
+      padding: 0 14px 14px;
+    }
+    .avatar {
+      margin-top: -36px;
+    }
+    .hero-actions {
+      margin-left: auto;
+    }
+    .who {
+      order: 1;
+      flex-basis: 100%;
+      padding-top: 0;
+    }
+    .who h2 {
+      overflow-wrap: anywhere;
+    }
+    .search {
+      flex-basis: 100%;
+      min-width: 0;
+      max-width: none;
+    }
+    .range.wide {
+      display: none;
+    }
+    .fold-toggle {
+      display: inline-flex;
+    }
+    .fold {
+      display: none;
+    }
+    .fold.open {
+      order: 1;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      flex-basis: 100%;
+    }
+    .range.narrow {
+      display: flex;
+      flex: 1 1 100%;
+    }
+    .range :global(> :not(.faint)) {
+      flex: 1;
+      min-width: 0;
+    }
+    .title-filter {
+      width: 100%;
+    }
+    .tally {
+      margin-left: auto;
+    }
   }
   .more {
     display: flex;

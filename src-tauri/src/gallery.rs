@@ -199,12 +199,12 @@ pub fn scan(roots: &[PathBuf]) -> Vec<Found> {
 }
 
 /// A path as a comparable string: one kind of slash, and any case where the
-/// file system ignores case (Windows, macOS). On Linux `Art` and `art` are
-/// two folders, and both are scanned.
+/// file system ignores case (Windows, macOS, Android's shared storage). On
+/// Linux `Art` and `art` are two folders, and both are scanned.
 pub fn fold_path(path: &Path) -> String {
     let text = path.to_string_lossy().replace('\\', "/");
     let text = text.trim_end_matches('/');
-    if cfg!(any(windows, target_os = "macos")) {
+    if cfg!(any(windows, target_os = "macos", target_os = "android")) {
         text.to_lowercase()
     } else {
         text.to_string()

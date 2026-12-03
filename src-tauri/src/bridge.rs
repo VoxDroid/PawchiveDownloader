@@ -119,8 +119,10 @@ fn is_extension_origin(origin: &str) -> bool {
 }
 
 fn is_loopback_host(host: &str) -> bool {
-    let name = host.rsplit_once(':').map(|(h, _)| h).unwrap_or(host);
+    let (name, port) = host.rsplit_once(':').unwrap_or((host, "0"));
     matches!(name, "127.0.0.1" | "localhost")
+        && !port.is_empty()
+        && port.bytes().all(|b| b.is_ascii_digit())
 }
 
 impl Bridge {
@@ -437,12 +439,21 @@ async fn watch(
     if !Bridge::check_token(&ctx.core, &headers) {
         return error(StatusCode::UNAUTHORIZED, "not-paired");
     }
-    let name = if body.name.is_empty() {
-        body.creator_id.clone()
+    // A creator is a short site name and id; anything else is not one, and
+    // would only sit in the watchlist unable to be checked.
+    let service = body.service.trim();
+    let creator_id = body.creator_id.trim();
+    let fits = |s: &str| !s.is_empty() && s.chars().count() <= 100;
+    if !fits(service) || !fits(creator_id) {
+        return error(StatusCode::BAD_REQUEST, "bad-creator");
+    }
+    let name: String = body.name.trim().chars().take(200).collect();
+    let name = if name.is_empty() {
+        creator_id.to_string()
     } else {
-        body.name
+        name
     };
-    match ctx.core.watcher.add(&body.service, &body.creator_id, &name) {
+    match ctx.core.watcher.add(service, creator_id, &name) {
         Ok(added) => Json(serde_json::json!({ "added": added })).into_response(),
         Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, &e),
     }
@@ -461,6 +472,9 @@ mod tests {
         assert!(is_loopback_host("127.0.0.1:49517"));
         assert!(is_loopback_host("localhost:49517"));
         assert!(!is_loopback_host("evil.example:49517"));
+        assert!(!is_loopback_host("localhost:80@evil.example"));
+        assert!(!is_loopback_host("localhost:"));
+        assert!(is_loopback_host("localhost"));
         assert_ne!(hash("a"), hash("b"));
     }
 

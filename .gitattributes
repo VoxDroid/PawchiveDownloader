@@ -3,3 +3,5 @@
 *.ico binary
 *.icns binary
 *.woff2 binary
+*.bat text eol=crlf
+*.jar binary

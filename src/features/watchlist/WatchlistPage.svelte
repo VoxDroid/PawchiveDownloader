@@ -200,7 +200,7 @@
             >
               {entry.name}
             </a>
-            <span class="faint truncate">
+            <span class="faint truncate checked">
               {serviceLabel(entry.service)}<span class="sep">/</span>{entry.lastCheckedAt
                 ? t('watch.checked', { time: fmt.relative(entry.lastCheckedAt) })
                 : t('watch.neverChecked')}
@@ -446,5 +446,11 @@
     flex: none;
     gap: 2px;
     margin-left: auto;
+  }
+  /* Phones: the details wrap instead of losing their end. */
+  @media (max-width: 760px) {
+    .checked {
+      white-space: normal;
+    }
   }
 </style>

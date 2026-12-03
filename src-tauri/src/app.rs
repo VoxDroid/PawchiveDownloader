@@ -1,15 +1,23 @@
-//! The desktop shell: window, tray icon, notifications, live updates to the
-//! interface, start at login and the single-instance handoff.
+//! The shell: window, tray icon, notifications, live updates to the
+//! interface, start at login and the single-instance handoff. The tray,
+//! start at login, close to tray and the clipboard watcher are desktop only;
+//! Android has its own part in `android.rs`.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
 use serde::Serialize;
+#[cfg(desktop)]
 use tauri::menu::{Menu, MenuBuilder, MenuItemBuilder, PredefinedMenuItem};
+#[cfg(desktop)]
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+#[cfg(desktop)]
 use tauri::window::{ProgressBarState, ProgressBarStatus};
-use tauri::{AppHandle, Emitter, Manager, Runtime, WindowEvent};
+use tauri::{AppHandle, Emitter, Manager};
+#[cfg(desktop)]
+use tauri::{Runtime, WindowEvent};
+#[cfg(desktop)]
 use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_notification::NotificationExt;
 
@@ -19,6 +27,7 @@ use crate::jobs::model::{Job, JobStatus};
 use crate::store::records::HistoryEntry;
 
 pub const TRAY_ID: &str = "main";
+#[cfg(desktop)]
 static TRAY_HINT_SHOWN: AtomicBool = AtomicBool::new(false);
 static QUITTING: AtomicBool = AtomicBool::new(false);
 
@@ -27,6 +36,7 @@ pub fn emit<S: Serialize + Clone>(app: &AppHandle, event: &str, payload: &S) {
 }
 
 /// The few strings the native side shows (tray menu, notifications).
+#[cfg_attr(mobile, allow(dead_code))]
 struct Words {
     show: &'static str,
     pause: &'static str,
@@ -193,6 +203,39 @@ fn words(lang: &str) -> Words {
     }
 }
 
+/// The download service's notification on Android.
+pub struct ServiceWords {
+    pub downloading: &'static str,
+    /// The notification channel, as listed in the system settings.
+    pub channel: &'static str,
+}
+
+pub fn service_words(lang: &str) -> ServiceWords {
+    let (downloading, channel) = match lang {
+        "ja" => ("ダウンロード中", "ダウンロード"),
+        "ko" => ("다운로드 중", "다운로드"),
+        "zh_CN" => ("正在下载", "下载"),
+        "es" => ("Descargando", "Descargas"),
+        "pt_BR" => ("Baixando", "Downloads"),
+        "ru" => ("Идёт загрузка", "Загрузки"),
+        "de" => ("Wird heruntergeladen", "Downloads"),
+        "fr" => ("Téléchargement en cours", "Téléchargements"),
+        _ => ("Downloading", "Downloads"),
+    };
+    ServiceWords {
+        downloading,
+        channel,
+    }
+}
+
+/// The system language where the environment does not tell it (Android
+/// apps get no `LANG`): set once by the shell at start.
+static SYSTEM_LOCALE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+pub fn set_system_locale(locale: String) {
+    let _ = SYSTEM_LOCALE.set(locale);
+}
+
 /// The UI language from settings, resolving "auto" from the system locale.
 pub fn language(core: &Core) -> String {
     let lang = core.settings().language;
@@ -215,6 +258,9 @@ pub fn language(core: &Core) -> String {
 }
 
 fn sys_locale() -> String {
+    if let Some(locale) = SYSTEM_LOCALE.get() {
+        return locale.clone();
+    }
     for var in ["LC_ALL", "LC_MESSAGES", "LANG"] {
         if let Ok(v) = std::env::var(var) {
             if !v.is_empty() {
@@ -242,6 +288,7 @@ pub fn notify(app: &AppHandle, title: &str, body: &str) {
     let _ = app.notification().builder().title(title).body(body).show();
 }
 
+#[cfg(desktop)]
 pub fn show_main(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.unminimize();
@@ -250,6 +297,7 @@ pub fn show_main(app: &AppHandle) {
     }
 }
 
+#[cfg(desktop)]
 pub fn set_autostart(app: &AppHandle, on: bool) {
     let launcher = app.autolaunch();
     let _ = if on {
@@ -267,6 +315,7 @@ pub fn quit(app: &AppHandle) {
     app.exit(0);
 }
 
+#[cfg(desktop)]
 fn tray_menu<R: Runtime>(app: &AppHandle<R>, lang: &str) -> tauri::Result<Menu<R>> {
     let w = words(lang);
     MenuBuilder::new(app)
@@ -281,6 +330,7 @@ fn tray_menu<R: Runtime>(app: &AppHandle<R>, lang: &str) -> tauri::Result<Menu<R
         .build()
 }
 
+#[cfg(desktop)]
 pub fn refresh_tray_menu(app: &AppHandle) {
     let Some(core) = app.try_state::<Arc<Core>>() else {
         return;
@@ -290,6 +340,7 @@ pub fn refresh_tray_menu(app: &AppHandle) {
     }
 }
 
+#[cfg(desktop)]
 pub fn build_tray(app: &AppHandle, core: &Arc<Core>) -> tauri::Result<()> {
     let menu = tray_menu(app, &language(core))?;
     let mut builder = TrayIconBuilder::with_id(TRAY_ID)
@@ -339,6 +390,7 @@ pub fn build_tray(app: &AppHandle, core: &Arc<Core>) -> tauri::Result<()> {
 }
 
 /// Keeps the window open in the tray when the user closes it, if asked to.
+#[cfg(desktop)]
 pub fn on_window_event(window: &tauri::Window, event: &WindowEvent) {
     if let WindowEvent::CloseRequested { api, .. } = event {
         if QUITTING.load(Ordering::Relaxed) {
@@ -461,52 +513,59 @@ pub fn spawn_live_updates(app: AppHandle, core: Arc<Core>) {
             last = version;
             was_busy = busy;
             let jobs = core.engine.summaries();
-            let (mut done, mut total, mut speed, mut running) = (0.0, 0.0, 0.0, 0);
-            for j in jobs.iter().filter(|j| {
-                matches!(
-                    j.status,
-                    JobStatus::Running | JobStatus::Queued | JobStatus::Resolving
-                )
-            }) {
-                running += 1;
-                done +=
-                    f64::from(j.stats.done + j.stats.failed + j.stats.skipped) + j.stats.partial;
-                total += f64::from(j.stats.total);
-                speed += j.speed;
-            }
             emit(&app, "jobs", &jobs);
-            if let Some(tray) = app.tray_by_id(TRAY_ID) {
-                let tip = if running > 0 {
-                    format!(
-                        "Pawchive Downloader\n{running} running, {:.0}%, {}/s",
-                        if total > 0.0 {
-                            done / total * 100.0
-                        } else {
-                            0.0
-                        },
-                        human_bytes(speed)
-                    )
-                } else {
-                    "Pawchive Downloader".to_string()
-                };
-                let _ = tray.set_tooltip(Some(tip));
-            }
-            if let Some(window) = app.get_webview_window("main") {
-                let state = if running > 0 && total > 0.0 {
-                    ProgressBarState {
-                        status: Some(ProgressBarStatus::Normal),
-                        progress: Some(((done / total) * 100.0).round() as u64),
-                    }
-                } else {
-                    ProgressBarState {
-                        status: Some(ProgressBarStatus::None),
-                        progress: None,
-                    }
-                };
-                let _ = window.set_progress_bar(state);
-            }
+            #[cfg(desktop)]
+            show_progress(&app, &jobs);
         }
     });
+}
+
+/// Overall progress on the tray tooltip and the taskbar button.
+#[cfg(desktop)]
+fn show_progress(app: &AppHandle, jobs: &[crate::jobs::model::JobSummary]) {
+    let (mut done, mut total, mut speed, mut running) = (0.0, 0.0, 0.0, 0);
+    for j in jobs.iter().filter(|j| {
+        matches!(
+            j.status,
+            JobStatus::Running | JobStatus::Queued | JobStatus::Resolving
+        )
+    }) {
+        running += 1;
+        done += f64::from(j.stats.done + j.stats.failed + j.stats.skipped) + j.stats.partial;
+        total += f64::from(j.stats.total);
+        speed += j.speed;
+    }
+    if let Some(tray) = app.tray_by_id(TRAY_ID) {
+        let tip = if running > 0 {
+            format!(
+                "Pawchive Downloader
+{running} running, {:.0}%, {}/s",
+                if total > 0.0 {
+                    done / total * 100.0
+                } else {
+                    0.0
+                },
+                human_bytes(speed)
+            )
+        } else {
+            "Pawchive Downloader".to_string()
+        };
+        let _ = tray.set_tooltip(Some(tip));
+    }
+    if let Some(window) = app.get_webview_window("main") {
+        let state = if running > 0 && total > 0.0 {
+            ProgressBarState {
+                status: Some(ProgressBarStatus::Normal),
+                progress: Some(((done / total) * 100.0).round() as u64),
+            }
+        } else {
+            ProgressBarState {
+                status: Some(ProgressBarStatus::None),
+                progress: None,
+            }
+        };
+        let _ = window.set_progress_bar(state);
+    }
 }
 
 pub fn human_bytes(n: f64) -> String {
@@ -550,7 +609,9 @@ pub fn new_posts_text(core: &Core, count: usize, names: &str) -> (String, String
 
 /// Watches the clipboard while the setting is on and tells the window about
 /// newly copied links to a supported site. Only the text is read, every 1.5 s,
-/// and nothing leaves the computer.
+/// and nothing leaves the computer. Desktop only: Android shows a notice for
+/// every read and offers sharing a link to the app instead.
+#[cfg(desktop)]
 pub fn spawn_clipboard_watch(app: AppHandle, core: Arc<Core>) {
     use tauri_plugin_clipboard_manager::ClipboardExt;
     tauri::async_runtime::spawn(async move {

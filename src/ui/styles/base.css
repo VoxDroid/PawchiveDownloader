@@ -72,6 +72,16 @@
   background: transparent;
 }
 
+/* Android: touch scrolling needs no bar, and a styled one stays on screen. */
+html.android .pdl-root,
+html.android .pdl-root * {
+  scrollbar-width: none;
+}
+/* Android's WebView ignores scrollbar-width but draws the styled bar. */
+html.android .pdl-root ::-webkit-scrollbar {
+  display: none;
+}
+
 .icon {
   font-family: var(--icon-font);
   font-style: normal;
@@ -104,6 +114,12 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   min-width: 0;
+}
+
+/* Labels that did not fit even at their smallest size (see fitText). */
+[data-narrow] [data-fit] {
+  font-family: system-ui, sans-serif;
+  letter-spacing: -0.01em;
 }
 
 .sr-only {

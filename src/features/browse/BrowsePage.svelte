@@ -166,7 +166,7 @@
     const ref = links[0]?.ref;
     if (!ref || ref.kind === 'other') {
       // Plain words search creators by name; other web addresses are wrong.
-      if (/^(https?:\/\/|www\.)|\.[a-z]{2,}\//i.test(value) || value.length > 120) {
+      if (/^([a-z][a-z\d+.-]*:\/\/|www\.)|\.[a-z]{2,}\//i.test(value) || value.length > 120) {
         invalid = true;
         toast(t('browse.invalid'), 'warning');
         return;
@@ -506,7 +506,11 @@
     border: 1px solid var(--border-strong);
     background: color-mix(in srgb, var(--bg-elev) 92%, transparent);
     backdrop-filter: blur(10px);
-    box-shadow: var(--shadow-sm);
+    /* The second shadow is the page's colour around the bar, its top and
+       sides: rows scrolling under it stay out of its rounded corners. */
+    box-shadow:
+      var(--shadow-sm),
+      0 -16px 0 16px var(--bg);
     transition:
       border-color var(--dur-fast) var(--ease),
       box-shadow var(--dur-fast) var(--ease);
@@ -750,5 +754,62 @@
     gap: 8px;
     align-items: center;
     font-size: var(--fs-xs);
+  }
+  /* Phones: the link bar keeps the field wide (the buttons show icons, their
+     names stay for screen readers) and the welcome cards go two by two. */
+  @media (max-width: 760px) {
+    .browse {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 16px;
+    }
+    .linkbar {
+      gap: 4px;
+      padding: 6px 6px 6px 8px;
+      margin: -8px 0 0;
+    }
+    .linkbar .lead {
+      width: 22px;
+    }
+    .linkbar :global(.btn:not([type='submit']) .label) {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+    }
+    .linkbar .divider {
+      display: none;
+    }
+    .hello {
+      gap: 14px;
+      padding: 4px 0 0;
+    }
+    .hello :global(.logo) {
+      width: 52px;
+      height: 52px;
+      flex: none;
+    }
+    h1 {
+      font-size: var(--fs-xl);
+    }
+    .cards {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px;
+    }
+    .card {
+      padding: 12px;
+    }
+    .fast {
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+    ul {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+  /* Keyboard and drag tips mean nothing on a touch screen. */
+  :global(html.android) .tips {
+    display: none;
   }
 </style>

@@ -5,21 +5,22 @@
 </p>
 
 <p align="center">
-  <strong>The complete desktop downloader for <a href="https://pawchive.pw">Pawchive</a>, <a href="https://kemono.cr">Kemono</a> and <a href="https://coomer.st">Coomer</a>.</strong><br />
-  Posts, attachments, whole creators, and the Mega, Google Drive and Dropbox links they share, on Windows, macOS and Linux.
+  <strong>The complete downloader for <a href="https://pawchive.pw">Pawchive</a>, <a href="https://kemono.cr">Kemono</a> and <a href="https://coomer.st">Coomer</a>.</strong><br />
+  Posts, attachments, whole creators, and the Mega, Google Drive and Dropbox links they share, on Windows, macOS, Linux and Android.
 </p>
 
 <p align="center">
   <a href="https://github.com/VoxDroid/PawchiveDownloader/actions/workflows/ci.yml"><img src="https://github.com/VoxDroid/PawchiveDownloader/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License" /></a>
   <img src="https://img.shields.io/badge/Windows%20%7C%20macOS%20%7C%20Linux-desktop-5aa9ff" alt="Platforms" />
+  <img src="https://img.shields.io/badge/Android-7.0%2B-3ccf91" alt="Android 7.0 and newer" />
   <img src="https://img.shields.io/badge/Tauri%202%20%2B%20Rust%20%2B%20Svelte%205-8b7cf6" alt="Stack" />
   <img src="https://img.shields.io/badge/sites-Pawchive%20%7C%20Kemono%20%7C%20Coomer-f5a524" alt="Sites" />
   <img src="https://img.shields.io/badge/languages-9-3ccf91" alt="Languages" />
 </p>
 
 <p align="center">
-  <a href="https://ko-fi.com/izeno/shop/pawchivedownloader"><img src="assets/download-button.svg" alt="Download Pawchive Downloader for Windows, macOS and Linux" width="314" /></a>
+  <a href="https://ko-fi.com/izeno/shop/pawchivedownloader"><img src="assets/download-button.svg" alt="Download Pawchive Downloader for Windows, macOS, Linux and Android" width="314" /></a>
   <a href="https://ko-fi.com/izeno/shop/pawchivedownloader"><img src="assets/extension-download-button.svg" alt="Get the Pawchive Downloader browser extension for Chrome, Edge and Firefox" width="314" /></a>
 </p>
 
@@ -37,7 +38,7 @@ Paste a link, or just type a creator's name. Pick exactly what you want, and a p
 
 It is the successor of [KemonoDownloader](#coming-from-kemonodownloader), and it has a [browser extension](#the-browser-extension) that downloads right on the sites and hands bigger jobs to the app.
 
-**Free to build, official builds on Ko-fi.** The source code is free and MIT licensed: anyone can [build the app](#building-it-yourself). Ready-made, tested installers for Windows, macOS and Linux are offered on [Ko-fi](https://ko-fi.com/izeno); buying one is the easiest way to get the app and keeps the project going.
+**Free to build, official builds on Ko-fi.** The source code is free and MIT licensed: anyone can [build the app](#building-it-yourself). Ready-made, tested installers for Windows, macOS, Linux and Android are offered on [Ko-fi](https://ko-fi.com/izeno); buying one is the easiest way to get the app and keeps the project going.
 
 ## At a glance
 
@@ -46,11 +47,12 @@ It is the successor of [KemonoDownloader](#coming-from-kemonodownloader), and it
 | **3 sites**             | Pawchive, Kemono and Coomer, with old kemono.su and coomer.su links still opening                          |
 | **7 outside hosts**     | Mega (decrypted locally), Google Drive, Dropbox, Pixeldrain, GoFile, MediaFire, direct links               |
 | **5.6 MB**              | the Windows installer download (7 MB portable); native installers for Windows, macOS (universal) and Linux |
+| **Android too**         | the same app on phones and tablets, with a phone layout and downloads that go on in the background         |
 | **Every file verified** | SHA-256 checked against the site's own hash, resumed after any interruption                                |
 | **Never stuck**         | dead media servers detected in seconds, thumbnails as a fallback, failed files retried later               |
 | **An offline Library**  | everything in your download folders by creator and post, with zoom, full screen and videos                 |
 | **9 languages**         | English, Japanese, Korean, Chinese, Spanish, Portuguese, Russian, German, French                           |
-| **About 190 tests**     | Rust engine, interface and end-to-end, run on Windows, macOS and Linux for every change                    |
+| **About 200 tests**     | Rust engine, interface and end-to-end, run on Windows, macOS and Linux for every change                    |
 
 How it compares with every other Pawchive, Kemono and Coomer downloader: [docs/COMPARISON.md](docs/COMPARISON.md).
 
@@ -91,6 +93,7 @@ Pair the two once: in the app, open **Settings > Browser extension**, turn it on
 - [Features](#features)
 - [Screenshots](#screenshots)
 - [Getting the app](#getting-the-app)
+- [On Android](#on-android)
 - [Using it](#using-it)
 - [File names and folders](#file-names-and-folders)
 - [Settings](#settings)
@@ -146,7 +149,7 @@ Pair the two once: in the app, open **Settings > Browser extension**, turn it on
 | Download window     | Start downloads only at chosen times (for example at night); the computer is kept awake while they run.                                                                                                                                                                                 |
 | Disk space guard    | New downloads wait instead of failing when the drive is nearly full, and go on by themselves.                                                                                                                                                                                           |
 | When done           | Quit, sleep or shut down after the queue finishes, with a cancellable countdown.                                                                                                                                                                                                        |
-| Crash-safe          | The queue is saved continuously to a local SQLite library and picks up where it stopped.                                                                                                                                                                                                |
+| Crash-safe          | The queue is saved continuously to a local SQLite library and picks up where it stopped. A library that can no longer be read is kept aside and a new one started, so the app always opens.                                                                                             |
 | Library             | An offline gallery of everything in your download folders, by creator and post, including files saved by another install, the browser extension or before the history was cleared: search, images or videos, slideshow, zoom, full screen, video playback with seeking. Nothing online. |
 | History             | Every finished download with its files, size, duration and errors. Show it in the folder, download it again, export CSV or JSON.                                                                                                                                                        |
 | Watchlist           | Follow creators on any site. They are checked on a schedule; new posts raise a badge and a notification and can be downloaded automatically, each with its own options.                                                                                                                 |
@@ -183,25 +186,47 @@ Pair the two once: in the app, open **Settings > Browser extension**, turn it on
 | ![Watchlist](docs/screenshots/watchlist.png)                  | ![Statistics](docs/screenshots/statistics.png)                         |
 | ![Favorites](docs/screenshots/favorites.png)                  | ![History](docs/screenshots/history.png)                               |
 | ![Settings](docs/screenshots/settings.png)                    | ![Pairing with the browser extension](docs/screenshots/pairing.png)    |
-| ![Batch queue, light theme](docs/screenshots/batch-light.png) |                                                                        |
+| ![Batch queue, light theme](docs/screenshots/batch-light.png) | ![The welcome screen of a first start](docs/screenshots/setup.png)     |
+
+On Android phones:
+
+| ![Start page](docs/screenshots/android-browse.png)   | ![A creator's posts](docs/screenshots/android-creator.png) | ![Downloads](docs/screenshots/android-downloads.png)                               | ![The Library](docs/screenshots/android-library.png) |
+| ---------------------------------------------------- | ---------------------------------------------------------- | ---------------------------------------------------------------------------------- | ---------------------------------------------------- |
+| ![The More sheet](docs/screenshots/android-more.png) | ![Settings](docs/screenshots/android-settings.png)         | ![What Android must allow, at the first start](docs/screenshots/android-setup.png) |                                                      |
 
 The screenshots use the app's demo data.
 
 ## Getting the app
 
-- **Official build:** installers for Windows (setup, MSI and portable), macOS (universal DMG for Apple Silicon and Intel) and Linux (AppImage, deb, rpm) are on [Ko-fi](https://ko-fi.com/izeno).
-- **Build it yourself:** free, see [below](#building-it-yourself).
+- **Official build:** installers for Windows (setup, MSI and portable), macOS (universal DMG for Apple Silicon and Intel), Linux (AppImage, deb, rpm) and Android (APK for 64-bit and 32-bit ARM phones and tablets) are on [Ko-fi](https://ko-fi.com/izeno).
+- **Build it yourself:** free, see [below](#building-it-yourself) (and [Android](#android) for the APK).
 
-The installers are not code-signed yet: Windows SmartScreen and macOS Gatekeeper ask for confirmation the first time. On Windows choose **More info > Run anyway**; on macOS right-click the app and choose **Open**.
+The desktop installers are not code-signed yet: Windows SmartScreen and macOS Gatekeeper ask for confirmation the first time. On Windows choose **More info > Run anyway**; on macOS right-click the app and choose **Open**.
+
+On Android, open the APK on the phone or tablet. The first time, Android asks to allow installing apps from the browser or file app that opened it; Google Play Protect may also ask to confirm an app it has not seen before. A newer official APK installs over the old one and keeps everything. An APK built from source is signed with a different key, so Android will not install one over the other: uninstall first (that removes the app's data; export a backup in Settings before).
 
 On Windows the app uses the Microsoft Edge WebView2 Runtime, which Windows 10 and 11 already include. On Linux it needs WebKitGTK 4.1, which the packages pull in.
 
+## On Android
+
+The same app runs on Android 7.0 and newer, on phones and tablets. Phones get a bar at the bottom (Browse, Downloads, Library, Watchlist, and More for the other pages); tablets keep the sidebar.
+
+- **Downloads keep going in the background**, with their progress in a notification. Back on the first page leaves the app running. Swiping it away from the recent apps ends it, and its downloads with it; they resume when the app is opened again.
+- **Share a link to the app** from the browser or any other app, even inside a longer text, or open Pawchive, Kemono and Coomer links with it.
+- **The first start** asks for the language, then for what Android has to allow:
+  - **All files access** (required): downloads go to `Download/Pawchive` in the device's storage, where gallery and file apps see them. The folder can be changed in Settings.
+  - **Notifications** (recommended): download progress and finished downloads.
+  - **Opening site links** (optional): from Android 12 on, links to the sites open in the browser until the app is allowed to open them, under _Open by default_ in its system settings. The setup screen and Settings open that page.
+- **Not on Android:** the tray, start at sign-in, the browser extension, watching copied links, sleep or shut down when done, a folder chosen per download (downloads go to the folder from Settings), full screen and keyboard shortcuts.
+
 ## Using it
 
-1. Copy a link from pawchive.pw, kemono.cr or coomer.st and paste it into the bar at the top of **Browse** (or press Ctrl+L, or drag the link onto the window). Or type a creator's name to search.
+The first time it starts, the app asks for its language and the download folder (on Android, for the access it needs instead).
+
+1. Copy a link from pawchive.pw, kemono.cr or coomer.st and paste it into the bar at the top of **Browse** (or press Ctrl+L, or drag the link onto the window; on Android, share it to the app). Or type a creator's name to search.
 2. A post opens with its files, a creator with their posts. Pick what you want and filter by type, title or date.
 3. In the bar at the bottom choose **Separate files**, **ZIP archive** or **Thumbnails**, whether to save the post text, skip files you have and follow outside links, and where to save. Press **Download**.
-4. Follow it in **Downloads**, or close the window: the app keeps working in the tray and tells you when it is done.
+4. Follow it in **Downloads**, or close the window: the app keeps working in the tray and tells you when it is done. On Android it keeps working in the background, with its progress in a notification.
 
 To queue many links at once, open **Batch** (Ctrl+Shift+B). To follow a creator, press **Watch** on their page.
 
@@ -236,7 +261,7 @@ Every value is cleaned so names are valid on Windows, macOS and Linux, cannot hi
 
 ## Privacy and politeness
 
-No accounts, analytics or tracking. Settings, history, the watchlist, favorites and logs stay in the app's folder on your computer (`library.db`). The app connects only to the sites you use, to the file hosts of links you choose to download, and, if you leave the update check on, to GitHub. Mega keys are used on your computer and never sent anywhere. The browser bridge listens on 127.0.0.1 only and only for a paired extension. See [PRIVACY.md](PRIVACY.md).
+No accounts, analytics or tracking. Settings, history, the watchlist, favorites and logs stay in the app's folder on your device (`library.db`). The app connects only to the sites you use, to the file hosts of links you choose to download, and, if you leave the update check on, to GitHub. Mega keys are used on your device and never sent anywhere. The browser bridge listens on 127.0.0.1 only and only for a paired extension. See [PRIVACY.md](PRIVACY.md).
 
 Each site asks clients for at most five downloads at once and one new request per second. The app enforces both per site, identifies itself with its own user agent and a contact address, and when a site answers 429 (or 503 with Retry-After) every request to it waits as long as the site says.
 
@@ -253,6 +278,27 @@ pnpm tauri build
 
 The installers land in `src-tauri/target/release/bundle/`, the program itself in `src-tauri/target/release/`. Builds made from source call themselves **Built from source** on the About page.
 
+### Android
+
+You also need [Android Studio](https://developer.android.com/studio) (or the command-line tools) with the SDK platform for API level 37, the NDK, and Java 17 or newer (Android Studio's own will do). Set `ANDROID_HOME`, `NDK_HOME` and `JAVA_HOME`, add the Rust targets, and build:
+
+```bash
+rustup target add aarch64-linux-android armv7-linux-androideabi i686-linux-android x86_64-linux-android
+pnpm tauri android build --apk                    # every processor type
+pnpm tauri android build --apk --target aarch64   # only 64-bit ARM, what nearly every phone has
+pnpm tauri android dev                            # run on a device or an emulator, with hot reload
+```
+
+The APKs land in `src-tauri/gen/android/app/build/outputs/apk/`. A release APK is unsigned unless `src-tauri/gen/android/keystore.properties` names a signing key (it is never committed):
+
+```properties
+storeFile=/path/to/release.jks
+password=...
+keyAlias=...
+```
+
+On Windows the build links the app's library into the Android project with a symbolic link, which Windows allows only with **Developer Mode** on (Settings > System > For developers) or from an administrator terminal.
+
 ## Development
 
 ```bash
@@ -262,7 +308,7 @@ pnpm dev            # only the interface, in a browser, on demo data
 pnpm check          # lint, format, types, translations, interface tests
 pnpm test:rust      # Rust unit and integration tests
 pnpm test:e2e       # interface tests in a browser (Playwright)
-pnpm screenshots    # README screenshots from the demo data
+pnpm screenshots    # README screenshots from the demo data (SHOTS=android: phone only)
 pnpm icons          # render the icon with Blender
 ```
 
@@ -284,6 +330,8 @@ src-tauri/            Rust: the app and its download engine
   src/power.rs        keep-awake, free space, sleep and shut down
   src/watch.rs        scheduled watchlist checks
   src/app.rs          window, tray, notifications, clipboard, live updates
+  src/android.rs      Android: file access, the download service, opening files, shared links
+  gen/android/        the Android project (Kotlin: the activity, ShellPlugin, DownloadService)
   src/commands.rs     what the interface can call
   tests/              integration tests against a mock site, and live checks
 src/                  Svelte 5 interface

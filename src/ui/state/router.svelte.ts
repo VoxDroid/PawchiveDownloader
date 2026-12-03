@@ -34,9 +34,11 @@ function fromHash(): Route {
 
 export const router = $state({ route: fromHash() as Route, section: '' });
 
-export function go(route: Route, section = ''): void {
+/** `replace` takes the place of the current history entry (an open sheet). */
+export function go(route: Route, section = '', replace = false): void {
   const hash = section ? `#${route}/${section}` : `#${route}`;
-  if (location.hash !== hash) history.pushState(null, '', hash);
+  if (replace) history.replaceState(null, '', hash);
+  else if (location.hash !== hash) history.pushState(null, '', hash);
   router.route = route;
   router.section = section;
 }

@@ -3,7 +3,7 @@
   import { openUrl } from '../../lib/api';
   import { LINKS } from '../../lib/links';
   import type { IconName } from '../../ui/icons.generated';
-  import { t } from '../../ui/state/app.svelte';
+  import { isAndroid, t } from '../../ui/state/app.svelte';
   import { go } from '../../ui/state/router.svelte';
   import Button from '../../ui/components/Button.svelte';
   import Empty from '../../ui/components/Empty.svelte';
@@ -39,11 +39,19 @@
     { id: 'privacy', icon: 'shieldLock', group: 'help' },
   ];
 
+  // The portable folder and the browser extension are desktop features.
+  const DESKTOP_ONLY = new Set(['portable', 'bridge']);
+  const topics = $derived(
+    TOPICS.filter((topic) => !(isAndroid() && DESKTOP_ONLY.has(topic.id))).map((topic) =>
+      isAndroid() && topic.id === 'tray' ? { ...topic, icon: 'bell' as IconName } : topic,
+    ),
+  );
+
   let query = $state('');
   let open = $state<Set<string>>(new Set(['start']));
 
   const shown = $derived(
-    TOPICS.filter((topic) => {
+    topics.filter((topic) => {
       const q = query.trim().toLowerCase();
       if (!q) return true;
       return `${t(`help.${topic.id}.title`)} ${t(`help.${topic.id}.body`)}`

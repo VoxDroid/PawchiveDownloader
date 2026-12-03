@@ -1,0 +1,381 @@
+package io.github.voxdroid.pawchivedownloader
+
+import android.Manifest
+import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.pm.verify.domain.DomainVerificationManager
+import android.content.pm.verify.domain.DomainVerificationUserState
+import android.graphics.Color
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.DocumentsContract
+import android.provider.Settings
+import android.webkit.MimeTypeMap
+import androidx.activity.result.ActivityResult
+import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
+import androidx.core.view.WindowCompat
+import app.tauri.annotation.ActivityCallback
+import app.tauri.annotation.Command
+import app.tauri.annotation.InvokeArg
+import app.tauri.annotation.Permission
+import app.tauri.annotation.PermissionCallback
+import app.tauri.annotation.TauriPlugin
+import app.tauri.plugin.Invoke
+import app.tauri.plugin.JSObject
+import app.tauri.plugin.Plugin
+import java.io.File
+import java.util.Locale
+
+@InvokeArg
+class PathArgs {
+  lateinit var path: String
+}
+
+@InvokeArg
+class UriArgs {
+  lateinit var uri: String
+  var text: String? = null
+}
+
+@InvokeArg
+class BarArgs {
+  var dark: Boolean = true
+  var color: String = "#0c0e13"
+}
+
+@InvokeArg
+class ServiceArgs {
+  var active: Boolean = false
+  var title: String = ""
+  var text: String = ""
+  var progress: Int = -1
+  var wakeLock: Boolean = false
+  var channel: String = "Downloads"
+}
+
+/**
+ * The Android half of the app shell (the Rust half is `src/android.rs`).
+ * Every command is called from Rust, never from the page.
+ */
+@TauriPlugin(
+  permissions = [
+    Permission(
+      strings = [
+        Manifest.permission.READ_EXTERNAL_STORAGE,
+        Manifest.permission.WRITE_EXTERNAL_STORAGE
+      ],
+      alias = "storage"
+    )
+  ]
+)
+class ShellPlugin(private val activity: Activity) : Plugin(activity) {
+
+  // ------------------------------------------------------------- storage
+
+  /** Whether the app may write anywhere in shared storage. */
+  private fun hasStorage(): Boolean =
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+      Environment.isExternalStorageManager()
+    } else {
+      ContextCompat.checkSelfPermission(
+        activity, Manifest.permission.WRITE_EXTERNAL_STORAGE
+      ) == PackageManager.PERMISSION_GRANTED
+    }
+
+  private fun resolveStorage(invoke: Invoke) {
+    val ret = JSObject()
+    ret.put("granted", hasStorage())
+    invoke.resolve(ret)
+  }
+
+  @Command
+  fun storageStatus(invoke: Invoke) = resolveStorage(invoke)
+
+  /**
+   * Android 11 and later: the "All files access" page of this app, answered
+   * when the user comes back. Older versions: the storage permission.
+   */
+  @Command
+  fun requestStorage(invoke: Invoke) {
+    if (hasStorage()) {
+      resolveStorage(invoke)
+      return
+    }
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+      val forApp = Intent(
+        Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+        Uri.parse("package:${activity.packageName}")
+      )
+      try {
+        startActivityForResult(invoke, forApp, "storageResult")
+      } catch (e: ActivityNotFoundException) {
+        // Some systems only have the list of all apps.
+        startActivityForResult(
+          invoke, Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION), "storageResult"
+        )
+      }
+    } else {
+      requestPermissionForAlias("storage", invoke, "storagePermissionResult")
+    }
+  }
+
+  @ActivityCallback
+  fun storageResult(invoke: Invoke, result: ActivityResult) = resolveStorage(invoke)
+
+  @PermissionCallback
+  fun storagePermissionResult(invoke: Invoke) = resolveStorage(invoke)
+
+  // -------------------------------------------------------- download service
+
+  @Command
+  fun updateService(invoke: Invoke) {
+    val args = invoke.parseArgs(ServiceArgs::class.java)
+    DownloadService.update(activity.applicationContext, args)
+    invoke.resolve()
+  }
+
+  // ------------------------------------------------------ files and folders
+
+  /** Opens a downloaded file in the app Android picks for its type. */
+  @Command
+  fun openFile(invoke: Invoke) {
+    val args = invoke.parseArgs(PathArgs::class.java)
+    val file = File(args.path)
+    if (!file.isFile) {
+      invoke.reject("missing")
+      return
+    }
+    Thread {
+      try {
+        val uri = shareableUri(file)
+        val intent = Intent(Intent.ACTION_VIEW)
+          .setDataAndType(uri, mimeOf(file))
+          .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        activity.runOnUiThread {
+          try {
+            activity.startActivity(intent)
+            invoke.resolve()
+          } catch (e: ActivityNotFoundException) {
+            invoke.reject("no-app")
+          }
+        }
+      } catch (e: Exception) {
+        invoke.reject(e.message ?: e.toString())
+      }
+    }.start()
+  }
+
+  /**
+   * A content address another app may read. Files in shared storage are
+   * handed out as they are; others (the app's own files, such as a crash
+   * report) are copied to the cache first.
+   */
+  private fun shareableUri(file: File): Uri {
+    val authority = "${activity.packageName}.fileprovider"
+    val storage = Environment.getExternalStorageDirectory().canonicalFile
+    val canonical = file.canonicalFile
+    if (canonical.path.startsWith(storage.path + File.separator)) {
+      return FileProvider.getUriForFile(activity, authority, canonical)
+    }
+    val dir = File(activity.cacheDir, "open")
+    dir.mkdirs()
+    dir.listFiles()?.forEach { it.delete() }
+    val copy = File(dir, canonical.name)
+    canonical.copyTo(copy, overwrite = true)
+    return FileProvider.getUriForFile(activity, authority, copy)
+  }
+
+  private fun mimeOf(file: File): String =
+    MimeTypeMap.getSingleton()
+      .getMimeTypeFromExtension(file.extension.lowercase(Locale.ROOT))
+      ?: "*/*"
+
+  /**
+   * Opens a folder of shared storage in the system's file manager. Android
+   * has no common way to do that; the documents app ("Files") answers this
+   * one on most phones.
+   */
+  @Command
+  fun openFolder(invoke: Invoke) {
+    val args = invoke.parseArgs(PathArgs::class.java)
+    val storage = Environment.getExternalStorageDirectory().canonicalFile
+    val folder = File(args.path).canonicalFile
+    val relative = when {
+      folder == storage -> ""
+      folder.path.startsWith(storage.path + File.separator) ->
+        folder.path.substring(storage.path.length + 1)
+      else -> {
+        invoke.reject("not-in-storage")
+        return
+      }
+    }
+    val uri = DocumentsContract.buildDocumentUri(
+      "com.android.externalstorage.documents", "primary:$relative"
+    )
+    val intent = Intent(Intent.ACTION_VIEW)
+      .setDataAndType(uri, DocumentsContract.Document.MIME_TYPE_DIR)
+      .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+    try {
+      activity.startActivity(intent)
+      invoke.resolve()
+    } catch (e: ActivityNotFoundException) {
+      invoke.reject("no-app")
+    }
+  }
+
+  /** Reads a text file the system file picker handed out. */
+  @Command
+  fun readUri(invoke: Invoke) {
+    val args = invoke.parseArgs(UriArgs::class.java)
+    Thread {
+      try {
+        val resolver = activity.contentResolver
+        val bytes = resolver.openInputStream(Uri.parse(args.uri))?.use { input ->
+          val out = java.io.ByteArrayOutputStream()
+          val buffer = ByteArray(64 * 1024)
+          var total = 0
+          while (true) {
+            val n = input.read(buffer)
+            if (n < 0) break
+            total += n
+            if (total > MAX_TEXT_FILE) throw IllegalStateException("too-large")
+            out.write(buffer, 0, n)
+          }
+          out.toByteArray()
+        } ?: throw IllegalStateException("missing")
+        val ret = JSObject()
+        ret.put("text", String(bytes, Charsets.UTF_8))
+        invoke.resolve(ret)
+      } catch (e: Exception) {
+        invoke.reject(e.message ?: e.toString())
+      }
+    }.start()
+  }
+
+  /** Writes a text file to where the save dialog pointed. */
+  @Command
+  fun writeUri(invoke: Invoke) {
+    val args = invoke.parseArgs(UriArgs::class.java)
+    Thread {
+      try {
+        // "wt" empties a file that is being replaced.
+        activity.contentResolver.openOutputStream(Uri.parse(args.uri), "wt")?.use {
+          it.write((args.text ?: "").toByteArray(Charsets.UTF_8))
+        } ?: throw IllegalStateException("missing")
+        invoke.resolve()
+      } catch (e: Exception) {
+        invoke.reject(e.message ?: e.toString())
+      }
+    }.start()
+  }
+
+  // ----------------------------------------------------------------- system
+
+  @Command
+  fun locale(invoke: Invoke) {
+    val ret = JSObject()
+    ret.put("locale", Locale.getDefault().toLanguageTag())
+    invoke.resolve(ret)
+  }
+
+  /**
+   * Since Android 12 links of a site that has not verified the app open in
+   * the browser unless the user adds them on this page of the app.
+   */
+  @Command
+  fun openLinkSettings(invoke: Invoke) {
+    val packageUri = Uri.parse("package:${activity.packageName}")
+    val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+      Intent(Settings.ACTION_APP_OPEN_BY_DEFAULT_SETTINGS, packageUri)
+    } else {
+      Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, packageUri)
+    }
+    try {
+      activity.startActivity(intent)
+    } catch (e: ActivityNotFoundException) {
+      activity.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, packageUri))
+    }
+    invoke.resolve()
+  }
+
+  /**
+   * Whether links of the supported sites open this app. Before Android 12
+   * they always offer it; since then the user adds the sites, and any one
+   * of them counts (few people use all fourteen addresses).
+   */
+  @Command
+  fun linkStatus(invoke: Invoke) {
+    val ret = JSObject()
+    ret.put("granted", linksOpenHere())
+    invoke.resolve(ret)
+  }
+
+  private fun linksOpenHere(): Boolean {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return true
+    val manager = activity.getSystemService(DomainVerificationManager::class.java) ?: return false
+    val state = try {
+      manager.getDomainVerificationUserState(activity.packageName)
+    } catch (e: PackageManager.NameNotFoundException) {
+      null
+    } ?: return false
+    if (!state.isLinkHandlingAllowed) return false
+    val hosts = state.hostToStateMap
+    return hosts.values.any { it != DomainVerificationUserState.DOMAIN_STATE_NONE }
+  }
+
+  /**
+   * The notification settings of the app: once the permission prompt was
+   * declined twice, Android no longer shows it.
+   */
+  @Command
+  fun openNotificationSettings(invoke: Invoke) {
+    val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+      Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+        .putExtra(Settings.EXTRA_APP_PACKAGE, activity.packageName)
+    } else {
+      Intent(
+        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+        Uri.parse("package:${activity.packageName}")
+      )
+    }
+    try {
+      activity.startActivity(intent)
+    } catch (e: ActivityNotFoundException) {
+      activity.startActivity(
+        Intent(
+          Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+          Uri.parse("package:${activity.packageName}")
+        )
+      )
+    }
+    invoke.resolve()
+  }
+
+  /** The color behind the system bars and the brightness of their icons. */
+  @Command
+  fun setBars(invoke: Invoke) {
+    val args = invoke.parseArgs(BarArgs::class.java)
+    val color = try {
+      Color.parseColor(args.color)
+    } catch (e: IllegalArgumentException) {
+      invoke.reject("invalid-color")
+      return
+    }
+    activity.runOnUiThread {
+      val window = activity.window
+      window.decorView.setBackgroundColor(color)
+      val controller = WindowCompat.getInsetsController(window, window.decorView)
+      controller.isAppearanceLightStatusBars = !args.dark
+      controller.isAppearanceLightNavigationBars = !args.dark
+      invoke.resolve()
+    }
+  }
+
+  companion object {
+    const val MAX_TEXT_FILE = 8 * 1024 * 1024
+  }
+}

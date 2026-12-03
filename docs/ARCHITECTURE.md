@@ -3,7 +3,7 @@
 Pawchive Downloader is a [Tauri 2](https://tauri.app) app. A Rust core does
 everything that touches the network or the disk; a Svelte 5 interface runs in
 the system webview (WebView2 on Windows, WKWebView on macOS, WebKitGTK on
-Linux) and talks to the core through typed commands and events.
+Linux, Android System WebView on Android) and talks to the core through typed commands and events.
 
 ```
  Svelte interface (src/)                   Rust core (src-tauri/src/)
@@ -25,6 +25,7 @@ Linux) and talks to the core through typed commands and events.
                                              |-- bridge.rs        the browser extension's local server
                                              |-- power.rs         keep awake, free space, sleep, shut down
                                              |-- watch.rs         watchlist scheduler
+                                             |-- android.rs       Android shell (with Kotlin in gen/android/)
                                              `-- updates.rs       version check
 ```
 
@@ -80,7 +81,12 @@ pending and resumes from its part file.
 
 **`store/`** is one SQLite database, `library.db`: settings, the queue, the
 history, the hashes of downloaded files and posts, the watchlist and
-favorites.
+favorites. It runs in WAL mode, so a crash or a killed process leaves it
+whole. A file SQLite cannot read at all (`NotADatabase` or `DatabaseCorrupt`
+on opening) is renamed `library.db.damaged-<time>` and a new library is
+started, with the setup screen and a notice in the window; any other error
+when opening stops the app as before, so a locked library is never set
+aside.
 
 **`gallery.rs`** is the Library: it groups the recorded files that are still
 on disk into posts and creators (names from the history, else from the folder
@@ -113,6 +119,26 @@ and downloads always into the folder from Settings. See [BRIDGE.md](BRIDGE.md).
 loop that pushes job summaries to the interface about four times a second
 while anything changes.
 
+**`android.rs`** is the Android shell, with its Kotlin half in
+`src-tauri/gen/android/app/src/main/java/.../`: `ShellPlugin` (a Tauri plugin
+the Rust side calls) and `DownloadService`. The engine is the same as on the
+desktop and writes with ordinary file paths, so the app asks for "All files
+access" and saves to `Download/Pawchive`. While downloads run, a foreground
+service shows their progress and keeps Android from stopping the app; the Rust
+side drives it about once a second at most, only when something changed.
+Files and folders open in other apps through a `FileProvider`, and the
+system's file picker hands out `content://` addresses, which the export and
+import commands read and write through the plugin. Shared links and opened
+site links arrive as `RunEvent::Opened` and wait in `OpenedLinks` until the
+interface asks for them.
+
+Tauri ends the app when its window goes, which on Android is when the
+activity is destroyed. So Back on the first page moves the app to the
+background instead of finishing the activity, and the download service stops
+with the task when the app is swiped away (the queue resumes on the next
+start). The tray, the browser bridge, the clipboard watch and the power
+actions are desktop only.
+
 ## The interface
 
 `src/lib/api.ts` is the only place that talks to Rust. In a plain browser it
@@ -125,6 +151,16 @@ tokens, components and the icons: SVG outlines taken from the Nerd Font
 in badges at any size, which the font glyphs did not.
 `src/features/` holds one folder per page. State lives in small rune stores in
 `src/ui/state/`.
+
+On Android, `html.android` is set and phones (narrower than 760 px) get the
+`.phone` layout: a bottom bar with a More sheet instead of the sidebar, and
+page styles in `max-width: 760px` media queries (the desktop window is never
+that narrow). `device.svelte.ts` keeps what Android allows (files,
+notifications, site links), refreshed when the app comes back to the front.
+`setup.svelte.ts` decides whether the setup screen shows first: on a fresh
+install (the core marks a new `library.db` as `setupPending`) it asks for the
+language and then the download folder, or on Android the permissions; on
+Android it also comes back while access to files is missing.
 
 Translations are runtime dictionaries in `src/lib/i18n/locales/`, generated
 from compact sources in `scripts/i18n-src/` (see
@@ -146,7 +182,7 @@ pause, resume and cancel, and the watchlist.
 ## Builds and releases
 
 CI (`.github/workflows/ci.yml`) lints, type-checks and tests on Windows, macOS
-and Linux. Installers are built in a separate private repository that checks
-out a version tag of this one; those official builds are offered on Ko-fi and
+and Linux, and checks and builds the Android app. Installers and the Android APK are built in a separate private repository
+that checks out a version tag of this one; those official builds are offered on Ko-fi and
 report themselves as official (`PAWCHIVE_BUILD_CHANNEL=official` at build
 time). Anyone can build the app from this repository.

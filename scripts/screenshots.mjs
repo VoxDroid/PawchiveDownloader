@@ -2,7 +2,8 @@
 // backend (sample data and drawn thumbnails, no real site content).
 //
 // Usage: pnpm screenshots   (starts `pnpm dev` itself if it is not running)
-// Set PW_CHANNEL=msedge to use an installed Edge.
+// Set PW_CHANNEL=msedge to use an installed Edge, SHOTS=android for the
+// phone screenshots only (the Android layout, from `?platform=android`).
 import { spawn } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import { chromium } from '@playwright/test';
@@ -28,6 +29,96 @@ if (!(await up())) {
 const browser = await chromium.launch(
   process.env.PW_CHANNEL ? { channel: process.env.PW_CHANNEL } : {},
 );
+/** The Android app's layout on a phone (412 x 892, as a Pixel 7). */
+async function phoneShots() {
+  const phone = await browser.newPage({
+    viewport: { width: 412, height: 892 },
+    deviceScaleFactor: 2.625,
+    isMobile: true,
+    hasTouch: true,
+  });
+  const snap = async (name) => {
+    await phone.waitForTimeout(700);
+    await phone.screenshot({ path: `${OUT}/${name}.png` });
+    console.log(`${OUT}/${name}.png`);
+  };
+  // The bottom bar; a count badge comes before a tab's name.
+  const tab = (id) => phone.locator(`nav.tabs a[href="#${id}"]`).click();
+
+  // Android's web view leaves an empty date field blank (the app writes
+  // its name over it); desktop Chromium would show mm/dd/yyyy there.
+  await phone.addInitScript(() => {
+    addEventListener('DOMContentLoaded', () => {
+      const style = document.createElement('style');
+      style.textContent = 'input[type="date"]::-webkit-datetime-edit{color:transparent}';
+      document.head.append(style);
+    });
+  });
+
+  // First start: the language, then what Android must allow.
+  await phone.goto(`${BASE}/?platform=android&setup=1`);
+  await phone.getByRole('heading', { name: 'Welcome to Pawchive Downloader' }).waitFor();
+  await phone.getByRole('button', { name: 'Next' }).click();
+  await phone.getByRole('heading', { name: 'Allow what the app needs' }).waitFor();
+  await snap('android-setup');
+
+  await phone.getByRole('button', { name: 'Not now' }).click();
+  await phone.getByRole('heading', { name: 'What would you like to download?' }).waitFor();
+  await snap('android-browse');
+
+  const bar = phone.getByRole('textbox', { name: /Paste a Pawchive/ });
+  await bar.fill('https://pawchive.pw/patreon/user/48151623');
+  await bar.press('Enter');
+  await phone.getByText('50 of 50 loaded').waitFor();
+  const rows = phone.getByRole('option');
+  await rows.nth(1).click();
+  await rows.nth(2).click();
+  await phone.evaluate(() => document.querySelector('main')?.scrollTo(0, 0));
+  await snap('android-creator');
+
+  await tab('downloads');
+  // The Ko-fi card would fill the first screen; the downloads are the point.
+  await phone
+    .getByRole('button', { name: "Don't show this again" })
+    .click()
+    .catch(() => undefined);
+  await snap('android-downloads');
+
+  await phone.getByRole('button', { name: /^More/ }).click();
+  await phone.getByRole('dialog', { name: 'More' }).waitFor();
+  await snap('android-more');
+  await phone.getByRole('dialog', { name: 'More' }).getByRole('link', { name: 'Settings' }).click();
+  await phone.getByRole('dialog', { name: 'More' }).waitFor({ state: 'hidden' });
+  await snap('android-settings');
+
+  await tab('library');
+  await phone
+    .getByText(/^\d+ images$/)
+    .first()
+    .waitFor();
+  await snap('android-library');
+  await phone.close();
+}
+
+if (process.env.SHOTS === 'android') {
+  await phoneShots();
+  await browser.close();
+  server?.kill();
+  process.exit(0);
+}
+
+// The welcome screen of a first start.
+const welcome = await browser.newPage({
+  viewport: { width: 1280, height: 800 },
+  deviceScaleFactor: 1.5,
+});
+await welcome.goto(`${BASE}/?setup=1`);
+await welcome.getByRole('heading', { name: 'Welcome to Pawchive Downloader' }).waitFor();
+await welcome.waitForTimeout(700);
+await welcome.screenshot({ path: `${OUT}/setup.png` });
+console.log(`${OUT}/setup.png`);
+await welcome.close();
+
 const page = await browser.newPage({
   viewport: { width: 1280, height: 800 },
   deviceScaleFactor: 1.5,
@@ -148,6 +239,7 @@ await page
   );
 await shot('batch-light');
 
+await phoneShots();
 await browser.close();
 server?.kill();
 process.exit(0);

@@ -150,11 +150,49 @@ pub const ACCENTS: [&str; 6] = [
     "#8b7cf6", "#5aa9ff", "#3ccf91", "#f5a524", "#ff6b8b", "#22d3ee",
 ];
 
+/// The folder downloads go into by default, set by the app shell where the
+/// system knows it better than `dirs` does (Android: the shared Download
+/// folder of the current user).
+static DOWNLOAD_ROOT: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+
+/// Sets the system's download folder; only the first call counts.
+pub fn set_download_root(dir: std::path::PathBuf) {
+    let _ = DOWNLOAD_ROOT.set(dir);
+}
+
+/// The system's download folder, where the app shell set one.
+pub fn download_root() -> Option<std::path::PathBuf> {
+    DOWNLOAD_ROOT.get().cloned()
+}
+
 pub fn default_download_dir() -> String {
-    dirs::download_dir()
+    DOWNLOAD_ROOT
+        .get()
+        .cloned()
+        .or_else(dirs::download_dir)
         .or_else(dirs::home_dir)
         .map(|d| d.join("Pawchive").to_string_lossy().into_owned())
         .unwrap_or_else(|| "Pawchive".into())
+}
+
+/// Whether downloads can go into this folder on this system. On Android the
+/// app can only write to shared storage (a backup made on a computer may
+/// name a folder that does not exist there).
+pub fn usable_download_dir(path: &str) -> bool {
+    let p = std::path::Path::new(path);
+    // A file of that name (a backup from another computer) is no folder.
+    if !p.is_absolute() || p.is_file() {
+        return false;
+    }
+    if cfg!(target_os = "android") {
+        // Within shared storage, and staying there.
+        let inside = p.starts_with("/storage") || p.starts_with("/sdcard");
+        let climbs = p
+            .components()
+            .any(|c| matches!(c, std::path::Component::ParentDir));
+        return inside && !climbs;
+    }
+    true
 }
 
 impl Default for Settings {
@@ -301,7 +339,7 @@ pub fn coerce(input: &Value) -> Settings {
     let download_dir = g("downloadDir")
         .and_then(Value::as_str)
         .map(str::trim)
-        .filter(|p| !p.is_empty() && std::path::Path::new(p).is_absolute())
+        .filter(|p| !p.is_empty() && usable_download_dir(p))
         .map(str::to_string)
         .unwrap_or(d.download_dir.clone());
     let accent = g("accent")
@@ -445,6 +483,16 @@ impl Settings {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    #[cfg(not(target_os = "android"))]
+    fn a_file_is_not_a_download_folder() {
+        let exe = std::env::current_exe().unwrap();
+        assert!(!usable_download_dir(exe.to_str().unwrap()));
+        let dir = exe.parent().unwrap();
+        assert!(usable_download_dir(dir.to_str().unwrap()));
+        assert!(!usable_download_dir("relative/folder"));
+    }
 
     #[test]
     fn defaults_round_trip() {

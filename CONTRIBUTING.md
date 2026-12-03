@@ -37,7 +37,10 @@ cargo fmt --manifest-path src-tauri/Cargo.toml --check
 pnpm test:e2e                                     # Playwright (PW_CHANNEL=msedge to use Edge)
 ```
 
-CI runs all of them on Windows, macOS and Linux.
+CI runs all of them on Windows, macOS and Linux, and builds the Android APK
+(64-bit ARM) after running Clippy for that target. To work on Android, see
+"Building it yourself > Android" in the README; `pnpm tauri android dev` runs
+the app on a device or an emulator.
 
 ## Style
 
@@ -77,4 +80,5 @@ Official builds are made in a separate, private repository and offered on
 Ko-fi; the source stays free to build. Maintainers: bump the version in
 `package.json`, `src-tauri/Cargo.toml` and `src-tauri/tauri.conf.json`, update
 the changelog, push a `vX.Y.Z` tag, then run the build workflow in the release
-repository with that tag.
+repository with that tag. It builds the Windows, macOS and Linux installers
+and the signed Android APK.

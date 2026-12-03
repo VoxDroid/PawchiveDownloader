@@ -1,6 +1,7 @@
 <script lang="ts" generics="T extends string">
   import type { IconName } from '../icons.generated';
   import Icon from './Icon.svelte';
+  import { fitText } from '../actions/fitText';
 
   interface Option {
     value: T;
@@ -45,6 +46,7 @@
   role="radiogroup"
   aria-label={label}
   style="--count:{options.length};--index:{index}"
+  use:fitText={options.map((o) => o.label).join()}
   tabindex="0"
   {onkeydown}
 >
@@ -59,7 +61,7 @@
       onclick={() => select(option.value)}
     >
       {#if option.icon}<Icon name={option.icon} />{/if}
-      <span class="truncate">{option.label}</span>
+      <span class="text" data-fit>{option.label}</span>
     </button>
   {/each}
 </div>
@@ -94,7 +96,7 @@
     align-items: center;
     justify-content: center;
     gap: 6px;
-    height: 28px;
+    min-height: 28px;
     padding: 0 10px;
     border: 0;
     background: transparent;
@@ -105,12 +107,34 @@
     transition: color var(--dur) var(--ease);
     min-width: 0;
   }
+  /* A label of several words takes a second line rather than losing its
+     end; one long word shrinks to fit. */
+  .text {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    overflow-wrap: normal;
+    line-height: 1.2;
+    padding: 3px 0;
+    text-align: center;
+  }
   .sm button {
-    height: 24px;
+    min-height: 24px;
     font-size: var(--fs-xs);
   }
   button:hover,
   button.selected {
     color: var(--text);
+  }
+  /* When the words do not fit even small, they get the icons' room too. */
+  .segmented:global([data-narrow]) button :global(.icon) {
+    display: none;
+  }
+  /* Phones: a little more room for the words. */
+  @media (max-width: 760px) {
+    button {
+      gap: 4px;
+      padding: 0 6px;
+    }
   }
 </style>

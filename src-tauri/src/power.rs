@@ -1,6 +1,10 @@
 //! Talking to the operating system about power and disks: keeping the
 //! computer awake while downloads run, free space on the download drive, and
 //! sleeping or shutting down when the queue is done.
+//!
+//! On Android the app cannot put the device to sleep or shut it down, and the
+//! download service (see `android.rs`) holds the wake lock: here keeping
+//! awake is only the wish, which the service follows.
 
 use std::path::Path;
 use std::process::Command;
@@ -61,12 +65,18 @@ impl KeepAwake {
     }
 }
 
+/// Whether this system can sleep or shut down for the app.
+pub const CAN_POWER_OFF: bool = !cfg!(any(target_os = "android", target_os = "ios"));
+
 /// Starts sleep or shutdown. Quit is handled by the app itself.
 pub fn perform(action: WhenDone) -> Result<(), String> {
-    let (program, args) = match action {
+    let command = match action {
         WhenDone::Nothing | WhenDone::Quit => return Ok(()),
         WhenDone::Sleep => imp::sleep_command(),
         WhenDone::Shutdown => imp::shutdown_command(),
+    };
+    let Some((program, args)) = command else {
+        return Err("not-supported".into());
     };
     Command::new(program)
         .args(args)
@@ -95,14 +105,14 @@ mod imp {
         ) -> i32;
     }
 
-    pub fn sleep_command() -> (&'static str, Vec<&'static str>) {
-        (
+    pub fn sleep_command() -> Option<(&'static str, Vec<&'static str>)> {
+        Some((
             "rundll32.exe",
             vec!["powrprof.dll,SetSuspendState", "0,1,0"],
-        )
+        ))
     }
-    pub fn shutdown_command() -> (&'static str, Vec<&'static str>) {
-        (
+    pub fn shutdown_command() -> Option<(&'static str, Vec<&'static str>)> {
+        Some((
             "shutdown.exe",
             vec![
                 "/s",
@@ -111,7 +121,7 @@ mod imp {
                 "/c",
                 "Pawchive Downloader finished its downloads.",
             ],
-        )
+        ))
     }
 
     pub fn free_space(dir: &Path) -> Option<u64> {
@@ -170,39 +180,45 @@ mod imp {
     }
 }
 
+/// Free bytes for the user on the file system holding `dir`.
 #[cfg(unix)]
-mod imp {
+fn statvfs_free(dir: &Path) -> Option<u64> {
     use std::ffi::CString;
     use std::os::unix::ffi::OsStrExt;
+    let path = CString::new(dir.as_os_str().as_bytes()).ok()?;
+    let mut stat: libc::statvfs = unsafe { std::mem::zeroed() };
+    // SAFETY: a valid C string and a pointer to a zeroed local struct.
+    let rc = unsafe { libc::statvfs(path.as_ptr(), &mut stat) };
+    (rc == 0).then(|| (stat.f_bavail as u64).saturating_mul(stat.f_frsize as u64))
+}
+
+#[cfg(all(unix, not(any(target_os = "android", target_os = "ios"))))]
+mod imp {
     use std::path::Path;
     use std::process::{Child, Command, Stdio};
 
     #[cfg(target_os = "macos")]
-    pub fn sleep_command() -> (&'static str, Vec<&'static str>) {
-        ("pmset", vec!["sleepnow"])
+    pub fn sleep_command() -> Option<(&'static str, Vec<&'static str>)> {
+        Some(("pmset", vec!["sleepnow"]))
     }
     #[cfg(target_os = "macos")]
-    pub fn shutdown_command() -> (&'static str, Vec<&'static str>) {
-        (
+    pub fn shutdown_command() -> Option<(&'static str, Vec<&'static str>)> {
+        Some((
             "osascript",
             vec!["-e", "tell application \"System Events\" to shut down"],
-        )
+        ))
     }
     #[cfg(not(target_os = "macos"))]
-    pub fn sleep_command() -> (&'static str, Vec<&'static str>) {
-        ("systemctl", vec!["suspend"])
+    pub fn sleep_command() -> Option<(&'static str, Vec<&'static str>)> {
+        Some(("systemctl", vec!["suspend"]))
     }
     #[cfg(not(target_os = "macos"))]
-    pub fn shutdown_command() -> (&'static str, Vec<&'static str>) {
-        ("systemctl", vec!["poweroff"])
+    pub fn shutdown_command() -> Option<(&'static str, Vec<&'static str>)> {
+        Some(("systemctl", vec!["poweroff"]))
     }
 
     pub fn free_space(dir: &Path) -> Option<u64> {
-        let path = CString::new(dir.as_os_str().as_bytes()).ok()?;
-        let mut stat: libc::statvfs = unsafe { std::mem::zeroed() };
-        // SAFETY: a valid C string and a pointer to a zeroed local struct.
-        let rc = unsafe { libc::statvfs(path.as_ptr(), &mut stat) };
-        (rc == 0).then(|| (stat.f_bavail as u64).saturating_mul(stat.f_frsize as u64))
+        super::statvfs_free(dir)
     }
 
     /// A helper process that blocks sleep while it runs.
@@ -257,6 +273,41 @@ mod imp {
     impl Drop for Awake {
         fn drop(&mut self) {
             self.release();
+        }
+    }
+}
+
+/// Phones and tablets: no sleep or shutdown for apps, and the wake lock lives
+/// in the download service, which reads `KeepAwake::is_held`.
+#[cfg(any(target_os = "android", target_os = "ios"))]
+mod imp {
+    use std::path::Path;
+
+    pub fn sleep_command() -> Option<(&'static str, Vec<&'static str>)> {
+        None
+    }
+    pub fn shutdown_command() -> Option<(&'static str, Vec<&'static str>)> {
+        None
+    }
+
+    pub fn free_space(dir: &Path) -> Option<u64> {
+        super::statvfs_free(dir)
+    }
+
+    #[derive(Default)]
+    pub struct Awake {
+        held: bool,
+    }
+
+    impl Awake {
+        pub fn hold(&mut self) {
+            self.held = true;
+        }
+        pub fn release(&mut self) {
+            self.held = false;
+        }
+        pub fn held(&self) -> bool {
+            self.held
         }
     }
 }
