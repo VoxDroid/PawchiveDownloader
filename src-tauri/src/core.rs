@@ -374,9 +374,12 @@ impl Core {
                 _ = self.cancel.cancelled() => break,
             }
             let s = self.settings();
-            // The browser bridge follows its setting.
+            // The browser bridge follows its setting, on computers only: no
+            // extension reaches Android, whose Settings do not show the switch
+            // (a backup from a computer may still have it on).
             let bridge = Arc::clone(&self.bridge);
-            bridge.apply(Arc::clone(&self), s.bridge_enabled).await;
+            let wanted = s.bridge_enabled && !cfg!(target_os = "android");
+            bridge.apply(Arc::clone(&self), wanted).await;
             let folders = self.engine.pending_folders();
             let mut hold = None;
             if s.schedule_enabled {
