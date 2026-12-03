@@ -129,7 +129,13 @@ pub fn get_settings(core: State<'_, Core_>) -> Settings {
 #[tauri::command(async)]
 pub fn update_settings(app: AppHandle, core: State<'_, Core_>, patch: Value) -> R<Settings> {
     let previous = core.settings();
-    let next = core.apply_settings(settings::merge(&previous, &patch))?;
+    let next = settings::merge(&previous, &patch);
+    // A new download folder must take files now, not fail at the first
+    // download (the pickers check too; this covers every caller).
+    if next.download_dir != previous.download_dir {
+        check_folder(&next.download_dir)?;
+    }
+    let next = core.apply_settings(next)?;
     #[cfg(desktop)]
     {
         if previous.launch_at_login != next.launch_at_login {
@@ -167,7 +173,10 @@ pub fn export_settings(app: AppHandle, core: State<'_, Core_>, path: String) -> 
 pub fn import_settings(app: AppHandle, core: State<'_, Core_>, path: String) -> R<Settings> {
     let text = read_text(&app, &path)?;
     let value: Value = serde_json::from_str(&text).map_err(|_| "invalid-file".to_string())?;
-    let next = core.apply_settings(settings::merge(&core.settings(), &value))?;
+    let current = core.settings();
+    let mut next = settings::merge(&current, &value);
+    keep_usable_folder(&mut next, &current);
+    let next = core.apply_settings(next)?;
     crate::app::emit(&app, "settings", &next);
     Ok(next)
 }
@@ -564,7 +573,9 @@ pub fn export_backup(app: AppHandle, core: State<'_, Core_>, path: String) -> R<
 pub fn import_backup(app: AppHandle, core: State<'_, Core_>, path: String) -> R<RestoreReport> {
     let text = read_text_file(app.clone(), path)?;
     let backup: Backup = serde_json::from_str(&text).map_err(|_| "not-a-backup".to_string())?;
-    let next = settings::merge(&core.settings(), &backup.settings);
+    let current = core.settings();
+    let mut next = settings::merge(&current, &backup.settings);
+    keep_usable_folder(&mut next, &current);
     let next = core.apply_settings(next)?;
     crate::app::emit(&app, "settings", &next);
     let mut report = RestoreReport {
@@ -787,6 +798,14 @@ pub async fn get_recent_posts(
 /// refusal means the app has no access to shared storage yet, unless the
 /// shared Download folder can be written: then only this folder is closed
 /// to apps (`Android/data`, `/storage` itself).
+/// Settings from a file (a backup from another computer, say) keep the
+/// download folder in use when theirs cannot take files here.
+fn keep_usable_folder(next: &mut Settings, current: &Settings) {
+    if next.download_dir != current.download_dir && check_folder(&next.download_dir).is_err() {
+        next.download_dir = current.download_dir.clone();
+    }
+}
+
 fn check_folder(dir: &str) -> R<()> {
     let path = Path::new(dir);
     let fail = |e: std::io::Error| {
@@ -1388,11 +1407,16 @@ pub fn read_text_file(app: AppHandle, path: String) -> R<String> {
 /// A text file on disk, refused when bigger than MAX_TEXT_FILE (as Android's
 /// reading of picked files is), so a wrong file picked cannot fill memory.
 fn read_local_text(path: &str) -> R<String> {
-    let meta = std::fs::metadata(path).map_err(|e| e.to_string())?;
+    // Codes the window puts in words; anything else as the system says it.
+    let reason = |e: std::io::Error| match e.kind() {
+        std::io::ErrorKind::InvalidData => "not-text".to_string(),
+        _ => e.to_string(),
+    };
+    let meta = std::fs::metadata(path).map_err(reason)?;
     if meta.len() > MAX_TEXT_FILE {
         return Err("too-large".into());
     }
-    std::fs::read_to_string(path).map_err(|e| e.to_string())
+    std::fs::read_to_string(path).map_err(reason)
 }
 
 /// Text files read for imports are at most this big.

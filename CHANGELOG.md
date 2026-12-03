@@ -15,7 +15,11 @@ desktop app, and a fresh install starts with a short setup.
   - Phones get a bar at the bottom with Browse, Downloads, Library and
     Watchlist, and More for the other pages; tablets keep the sidebar.
     Every page fits a phone's width, and the download bar stays at the
-    bottom, just above that bar.
+    bottom, just above that bar. A creator's filters fold behind one
+    Filters button, with the number in use, so the posts start higher, and
+    the Ko-fi card in Downloads sits under the downloads.
+  - Held sideways, a phone gets the download options behind one button and
+    a lower creator banner, so the posts keep most of the screen.
   - Downloads keep going in the background, with their progress in a
     notification and a notification when they finish. Back on the first page
     leaves the app running; swiped away from the recent apps, it stops, and
@@ -64,10 +68,15 @@ desktop app, and a fresh install starts with a short setup.
   database file could not be read, the app closed at once without a word. It
   is now kept aside, renamed with the time, a new library is started, and the
   app says so with a button to show the old file.
+- Settings whose control would squeeze their text (on a tablet, or in a
+  narrow window) put the control under the text.
+- Opening a file that is not text (in the batch queue or favorites import)
+  says so in words instead of showing a system message.
 - A download folder picked in Settings or the setup screen is checked at
   once, so a folder that cannot be written to (such as Program Files) is
   refused with a message instead of failing at the first download. A backup
-  naming a file as the download folder keeps the default instead.
+  or settings file whose download folder cannot be used on this device keeps
+  the folder in use.
 
 ## [2.1.2] - 2026-12-01
 

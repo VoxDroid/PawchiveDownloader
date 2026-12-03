@@ -607,6 +607,8 @@
   "error.offline": "没有网络连接，正在等待网络",
   "error.notAFile": "服务器返回了网页而不是文件",
   "error.tooLarge": "文件太大，无法打开（最多 8 MB）",
+  "error.notText": "此文件不是文本文件",
+  "error.fileType": "此处无法打开这种类型的文件",
   "error.checksum": "文件与校验值不一致",
   "error.internal": "内部错误。请连同日志一起报告。",
   "error.timeout": "服务器响应时间过长",

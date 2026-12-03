@@ -653,6 +653,8 @@
   "error.offline": "No connection, waiting for the network",
   "error.notAFile": "The server sent a web page instead of the file",
   "error.tooLarge": "The file is too big to open (8 MB at most)",
+  "error.notText": "This file is not a text file",
+  "error.fileType": "This kind of file cannot be opened here",
   "error.checksum": "The file did not match its checksum",
   "error.internal": "Internal error. Please report it with the logs.",
   "error.timeout": "The server took too long to answer",

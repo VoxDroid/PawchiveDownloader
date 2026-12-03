@@ -248,6 +248,8 @@
   "error.offline": "Pas de connexion, en attente du réseau",
   "error.notAFile": "Le serveur a envoyé une page web au lieu du fichier",
   "error.tooLarge": "Le fichier est trop volumineux pour être ouvert (8 Mo au maximum)",
+  "error.notText": "Ce fichier n'est pas un fichier texte",
+  "error.fileType": "Ce type de fichier ne peut pas être ouvert ici",
   "error.checksum": "Le fichier ne correspond pas à sa somme de contrôle",
   "error.internal": "Erreur interne. Merci de la signaler avec les journaux.",
   "error.timeout": "Le serveur a mis trop de temps à répondre",
