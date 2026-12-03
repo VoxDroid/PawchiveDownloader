@@ -642,6 +642,7 @@
   "support.body": "Le code source est libre à compiler vous-même. Les versions prêtes pour Windows, macOS et Linux sont sur Ko-fi et font vivre le projet.",
   "crash.notice": "Pawchive Downloader s'est fermé de façon inattendue la dernière fois. Un rapport de plantage a été enregistré.",
   "crash.show": "Afficher le rapport",
+  "crash.libraryDamaged": "Votre bibliothèque n'a pas pu être lue : une nouvelle a été créée et les réglages sont revenus par défaut. Le fichier endommagé a été conservé.",
   "toast.alreadyQueued": "Ce téléchargement est déjà dans la file.",
   "jobs.stillScanning": "recherche des publications en cours, {posts} pour l'instant",
   "downloads.building": "Création de l'archive",

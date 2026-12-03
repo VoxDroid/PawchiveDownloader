@@ -234,6 +234,7 @@
   "support.body": "ソースコードは自由にビルドできます。Windows、macOS、Linux 向けのビルド済み版は Ko-fi で入手でき、プロジェクトの継続を支えます。",
   "crash.notice": "前回 Pawchive Downloader が予期せず終了しました。クラッシュレポートを保存しました。",
   "crash.show": "レポートを表示",
+  "crash.libraryDamaged": "ライブラリを読み込めなかったため、新しいライブラリを作成し、設定を初期値に戻しました。破損したファイルは保管してあります。",
   "toast.alreadyQueued": "このダウンロードはすでにキューにあります。",
   "jobs.stillScanning": "投稿を検索中（現在 {posts} 件）",
   "downloads.building": "アーカイブを作成中",

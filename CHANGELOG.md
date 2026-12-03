@@ -60,6 +60,15 @@ desktop app, and a fresh install starts with a short setup.
   or overlong names and ids are refused, and the bridge accepts only a
   numeric port after `127.0.0.1` or `localhost`.
 
+- **A damaged library no longer stops the app from opening**: when its
+  database file could not be read, the app closed at once without a word. It
+  is now kept aside, renamed with the time, a new library is started, and the
+  app says so with a button to show the old file.
+- A download folder picked in Settings or the setup screen is checked at
+  once, so a folder that cannot be written to (such as Program Files) is
+  refused with a message instead of failing at the first download. A backup
+  naming a file as the download folder keeps the default instead.
+
 ## [2.1.2] - 2026-12-01
 
 Mega folders download real, working files under their real names and every

@@ -33,6 +33,9 @@ pub struct Core {
     /// The local server a browser extension can talk to.
     pub bridge: Arc<crate::bridge::Bridge>,
     pub data_dir: PathBuf,
+    /// Where a library that could not be read was moved this run (see
+    /// Store::open_or_set_aside); the window says so.
+    pub damaged_library: Option<PathBuf>,
     /// Files the last Library scan found in the download folders, by the id
     /// the window asks for them with.
     pub media_index: parking_lot::RwLock<std::collections::HashMap<String, PathBuf>>,
@@ -121,12 +124,15 @@ impl Core {
         let db = options.data_dir.join("library.db");
         // No library yet: a fresh install, which starts with the setup screen.
         // Updates from versions without that screen never show it.
-        let fresh = !options.in_memory && !db.exists();
-        let store = Arc::new(if options.in_memory {
-            Store::in_memory()
+        let mut fresh = !options.in_memory && !db.exists();
+        let (store, damaged_library) = if options.in_memory {
+            (Store::in_memory(), None)
         } else {
-            Store::open(&db)?
-        });
+            Store::open_or_set_aside(&db)?
+        };
+        // Its settings went with it: the setup screen asks again.
+        fresh |= damaged_library.is_some();
+        let store = Arc::new(store);
         if fresh {
             let _ = store.set(SETUP_KEY, &true);
         }
@@ -146,6 +152,12 @@ impl Core {
             log.set_file(file);
         }
         log.set_level(Level::parse(&settings.log_level));
+        if let Some(aside) = &damaged_library {
+            log.error(
+                "The library could not be read, so a new one was started",
+                Some(format!("The damaged file was kept as {}", aside.display())),
+            );
+        }
         // Never around the proxy: with settings that cannot be used nothing
         // connects until they are fixed.
         let http = build_client(&settings.proxy).unwrap_or_else(|e| {
@@ -221,6 +233,7 @@ impl Core {
                 .map(|s| Arc::new(Directory::for_site(options.data_dir.clone(), *s)))
                 .collect(),
             data_dir: options.data_dir,
+            damaged_library,
             media_index: Default::default(),
             cancel: CancellationToken::new(),
             fast_timing: options.fast_timing,

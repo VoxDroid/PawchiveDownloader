@@ -234,6 +234,7 @@
   "support.body": "源代码可以免费自行构建。适用于 Windows、macOS 和 Linux 的现成构建在 Ko-fi 上提供，也支持着这个项目继续发展。",
   "crash.notice": "Pawchive Downloader 上次意外关闭，已保存崩溃报告。",
   "crash.show": "查看报告",
+  "crash.libraryDamaged": "无法读取你的资料库，已新建一个并将设置恢复为默认值。损坏的文件已保留。",
   "toast.alreadyQueued": "这个下载已经在队列中。",
   "jobs.stillScanning": "仍在查找帖子，已找到 {posts} 个",
   "downloads.building": "正在生成压缩包",

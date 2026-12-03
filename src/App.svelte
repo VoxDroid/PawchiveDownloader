@@ -73,6 +73,13 @@
           });
           void api.ackCrash().catch(() => undefined);
         }
+        const damaged = app.info?.damagedLibrary;
+        if (damaged) {
+          toast(t('crash.libraryDamaged'), 'warning', {
+            duration: 0,
+            action: { label: t('downloads.showInFolder'), run: () => void api.revealPath(damaged) },
+          });
+        }
       })
       .catch((e) => (failedToStart = String(e)));
     const off = onOpenLinks((text) => {

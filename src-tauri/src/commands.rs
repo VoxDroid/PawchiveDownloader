@@ -55,6 +55,8 @@ pub struct AppInfo {
     portable: bool,
     /// A fresh install: the setup screen comes first.
     setup_pending: bool,
+    /// Where an unreadable library was moved when the app started.
+    damaged_library: Option<String>,
 }
 
 #[tauri::command(async)]
@@ -66,6 +68,10 @@ pub fn app_info(core: State<'_, Core_>) -> AppInfo {
         data_dir: core.data_dir.to_string_lossy().into_owned(),
         portable: crate::portable_dir().is_some(),
         setup_pending: core.setup_pending(),
+        damaged_library: core
+            .damaged_library
+            .as_ref()
+            .map(|p| p.to_string_lossy().into_owned()),
         log_file: core
             .log
             .file_path()

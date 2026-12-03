@@ -5,7 +5,7 @@
 pub mod records;
 
 use std::collections::HashSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use parking_lot::Mutex;
 use rusqlite::{params, Connection, OptionalExtension};
@@ -64,15 +64,60 @@ impl Store {
         Self::init(conn)
     }
 
+    /// Opens the library; when the file is not a database SQLite can read
+    /// (damaged on disk), it and its journal are moved aside, renamed with
+    /// the time, and a new library is started. Returns where they went.
+    /// Anything else (a locked or unreadable file) is an error as before:
+    /// only a file that cannot be read at all is set aside.
+    pub fn open_or_set_aside(path: &Path) -> Result<(Self, Option<PathBuf>)> {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir).map_err(err)?;
+        }
+        let e = match Connection::open(path).and_then(Self::init_raw) {
+            Ok(store) => return Ok((store, None)),
+            Err(e) => e,
+        };
+        let damaged = matches!(
+            e.sqlite_error_code(),
+            Some(rusqlite::ErrorCode::NotADatabase | rusqlite::ErrorCode::DatabaseCorrupt)
+        );
+        if !damaged {
+            return Err(err(e));
+        }
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "library.db".into());
+        let aside = path.with_file_name(format!("{name}.damaged-{stamp}"));
+        std::fs::rename(path, &aside).map_err(err)?;
+        for journal in ["-wal", "-shm"] {
+            let from = path.with_file_name(format!("{name}{journal}"));
+            if from.exists() {
+                let _ = std::fs::rename(
+                    &from,
+                    aside.with_file_name(format!("{name}.damaged-{stamp}{journal}")),
+                );
+            }
+        }
+        Ok((Self::open(path)?, Some(aside)))
+    }
+
     pub fn in_memory() -> Self {
         Self::init(Connection::open_in_memory().unwrap()).unwrap()
     }
 
     fn init(conn: Connection) -> Result<Self> {
+        Self::init_raw(conn).map_err(err)
+    }
+
+    fn init_raw(conn: Connection) -> rusqlite::Result<Self> {
         conn.pragma_update(None, "journal_mode", "WAL").ok();
-        conn.pragma_update(None, "synchronous", "NORMAL")
-            .map_err(err)?;
-        conn.execute_batch(SCHEMA).map_err(err)?;
+        conn.pragma_update(None, "synchronous", "NORMAL")?;
+        conn.execute_batch(SCHEMA)?;
         Ok(Self {
             conn: Mutex::new(conn),
         })
@@ -465,6 +510,23 @@ impl Store {
 mod tests {
     use super::records::*;
     use super::*;
+
+    #[test]
+    fn a_damaged_library_is_set_aside() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("library.db");
+        std::fs::write(&db, "not a database ".repeat(400)).unwrap();
+        let (store, aside) = Store::open_or_set_aside(&db).unwrap();
+        let aside = aside.expect("the damaged file is moved");
+        assert!(aside.exists());
+        assert!(aside.to_string_lossy().contains("library.db.damaged-"));
+        store.set("k", &1).unwrap();
+        assert_eq!(store.get::<i32>("k"), Some(1));
+        drop(store);
+        // A good library opens as it is.
+        let (_store, aside) = Store::open_or_set_aside(&db).unwrap();
+        assert!(aside.is_none());
+    }
 
     #[test]
     fn remembers_files_posts_and_kv() {

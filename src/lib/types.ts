@@ -643,6 +643,8 @@ export interface AppInfo {
   portable?: boolean;
   /** A fresh install: the setup screen comes first. */
   setupPending?: boolean;
+  /** Where a library that could not be read was moved at start. */
+  damagedLibrary?: string | null;
 }
 
 export interface TemplatePreview {
