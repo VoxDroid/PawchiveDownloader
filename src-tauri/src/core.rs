@@ -10,7 +10,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::jobs::engine::{now_ms, Engine, Hold};
 use crate::logs::{Level, Logger};
-use crate::net::http::build_client;
+use crate::net::http::{blocked_client, build_client};
 use crate::net::limiter::{RateLimitPolicy, SiteLimiter};
 use crate::net::throttle::Throttle;
 use crate::pawchive::client::PawchiveClient;
@@ -146,13 +146,15 @@ impl Core {
             log.set_file(file);
         }
         log.set_level(Level::parse(&settings.log_level));
-        let http = build_client(&settings.proxy).or_else(|e| {
+        // Never around the proxy: with settings that cannot be used nothing
+        // connects until they are fixed.
+        let http = build_client(&settings.proxy).unwrap_or_else(|e| {
             log.error(
-                "The proxy settings are not usable; connecting directly",
+                "The proxy settings are not usable; nothing connects until they are fixed",
                 Some(e),
             );
-            build_client(&Default::default())
-        })?;
+            blocked_client()
+        });
         let interval = if options.fast_timing {
             Duration::ZERO
         } else {
@@ -504,7 +506,13 @@ impl Core {
                     self.client.set_http(http);
                     self.log.info("Network settings changed");
                 }
-                Err(e) => self.log.error("The proxy settings are not usable", Some(e)),
+                Err(e) => {
+                    self.client.set_http(blocked_client());
+                    self.log.error(
+                        "The proxy settings are not usable; nothing connects until they are fixed",
+                        Some(e),
+                    );
+                }
             }
         }
         Ok(next)
