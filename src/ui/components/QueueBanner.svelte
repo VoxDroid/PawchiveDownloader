@@ -66,6 +66,10 @@
   /* Sits at the top of the page, as wide as the page, with room below so it
      never touches the floating link bar or its focus ring. */
   .banner {
+    /* Above the Browse link bar, whose page-coloured shadow reaches up over
+       the gap below the banner (it always sits above the bar itself). */
+    position: relative;
+    z-index: 7;
     display: flex;
     align-items: center;
     gap: 10px;
