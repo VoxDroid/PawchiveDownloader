@@ -1,5 +1,8 @@
-//! Pawchive Downloader: a desktop app for downloading from Pawchive.
+//! Pawchive Downloader: an app for downloading from Pawchive, for Windows,
+//! macOS, Linux and Android.
 
+#[cfg(target_os = "android")]
+pub mod android;
 pub mod app;
 pub mod bridge;
 pub mod commands;
@@ -26,17 +29,25 @@ use crate::core::{Core, CoreOptions};
 
 /// Portable mode: with a `data` folder (or a file named `portable`) next to
 /// the program, everything is kept there instead of in the user's profile,
-/// so the whole app can live on a USB stick.
+/// so the whole app can live on a USB stick. Desktop only.
 pub fn portable_dir() -> Option<std::path::PathBuf> {
+    if cfg!(any(target_os = "android", target_os = "ios")) {
+        return None;
+    }
     let exe = std::env::current_exe().ok()?;
     let dir = exe.parent()?;
     let data = dir.join("data");
     (data.is_dir() || dir.join("portable").is_file()).then_some(data)
 }
 
+/// Started with `--minimized` (at login): the window stays in the tray.
+fn started_minimized() -> bool {
+    cfg!(desktop) && std::env::args().any(|a| a == "--minimized")
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let minimized_arg = std::env::args().any(|a| a == "--minimized");
+    let minimized_arg = started_minimized();
     let portable = portable_dir();
     if let Some(dir) = &portable {
         let _ = std::fs::create_dir_all(dir);
@@ -44,7 +55,9 @@ pub fn run() {
         #[cfg(windows)]
         std::env::set_var("WEBVIEW2_USER_DATA_FOLDER", dir.join("webview"));
     }
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(desktop)]
+    let builder = builder
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
             app::show_main(app);
             let links = app::links_in_args(&argv[1.min(argv.len())..]);
@@ -59,15 +72,24 @@ pub fn run() {
                         & !tauri_plugin_window_state::StateFlags::VISIBLE,
                 )
                 .build(),
-        )
+        );
+    let builder = builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_opener::init())
-        .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_notification::init());
+    #[cfg(desktop)]
+    let builder = builder
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             Some(vec!["--minimized"]),
         ))
+        .on_window_event(app::on_window_event);
+    #[cfg(target_os = "android")]
+    let builder = builder
+        .plugin(android::init())
+        .manage(android::OpenedLinks::default());
+    builder
         // The Library's images and videos (see gallery.rs).
         .register_asynchronous_uri_scheme_protocol("pdl-media", |ctx, request, responder| {
             let app = ctx.app_handle().clone();
@@ -77,6 +99,12 @@ pub fn run() {
         })
         .setup(move |app| {
             let handle = app.handle().clone();
+            // Downloads go to the shared Download folder of the current
+            // Android user (`/storage/emulated/<user>/Download/Pawchive`).
+            #[cfg(target_os = "android")]
+            if let Ok(home) = app.path().home_dir() {
+                settings::set_download_root(home.join("Download"));
+            }
             let (data_dir, log_dir) = match &portable {
                 Some(dir) => (dir.clone(), dir.join("logs")),
                 None => {
@@ -145,26 +173,40 @@ pub fn run() {
                 let core = Arc::clone(&core);
                 tauri::async_runtime::spawn(async move { core.start() });
             }
-            app::build_tray(&handle, &core)?;
             app::spawn_live_updates(handle.clone(), Arc::clone(&core));
-            app::spawn_clipboard_watch(handle.clone(), Arc::clone(&core));
-            let start_hidden = minimized_arg || core.settings().start_minimized;
-            if !start_hidden {
-                // The interface shows the window after its first paint; this
-                // is the fallback should that never happen.
+            #[cfg(target_os = "android")]
+            {
+                android::spawn_service_driver(handle.clone(), Arc::clone(&core));
                 let h = handle.clone();
                 tauri::async_runtime::spawn(async move {
-                    tokio::time::sleep(std::time::Duration::from_secs(4)).await;
-                    if let Some(w) = h.get_webview_window("main") {
-                        if !w.is_visible().unwrap_or(true) {
-                            app::show_main(&h);
-                        }
+                    if let Some(locale) = android::system_locale(&h).await {
+                        app::set_system_locale(locale);
                     }
                 });
             }
+            #[cfg(desktop)]
+            {
+                app::build_tray(&handle, &core)?;
+                app::spawn_clipboard_watch(handle.clone(), Arc::clone(&core));
+                let start_hidden = minimized_arg || core.settings().start_minimized;
+                if !start_hidden {
+                    // The interface shows the window after its first paint;
+                    // this is the fallback should that never happen.
+                    let h = handle.clone();
+                    tauri::async_runtime::spawn(async move {
+                        tokio::time::sleep(std::time::Duration::from_secs(4)).await;
+                        if let Some(w) = h.get_webview_window("main") {
+                            if !w.is_visible().unwrap_or(true) {
+                                app::show_main(&h);
+                            }
+                        }
+                    });
+                }
+            }
+            #[cfg(mobile)]
+            let _ = minimized_arg;
             Ok(())
         })
-        .on_window_event(app::on_window_event)
         .invoke_handler(tauri::generate_handler![
             commands::app_info,
             commands::get_settings,
@@ -237,17 +279,30 @@ pub fn run() {
             commands::write_text_file,
             commands::check_updates,
             commands::ack_crash,
+            commands::take_opened_links,
+            commands::storage_access,
+            commands::request_storage_access,
+            commands::open_link_settings,
+            commands::set_system_bars,
             ui_ready,
             quit_app,
         ])
         .build(tauri::generate_context!())
         .expect("error while building the app")
-        .run(|app, event| {
-            if let tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit = event {
+        .run(|app, event| match event {
+            // A link shared to the app or opened with it (Android).
+            #[cfg(target_os = "android")]
+            tauri::RunEvent::Opened { urls } => {
+                if let Some(links) = app.try_state::<android::OpenedLinks>() {
+                    links.receive(app, &urls);
+                }
+            }
+            tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit => {
                 if let Some(core) = app.try_state::<Arc<Core>>() {
                     core.shutdown();
                 }
             }
+            _ => {}
         });
 }
 
@@ -287,11 +342,12 @@ fn install_crash_reporter(dir: std::path::PathBuf) {
 /// the app was started hidden in the tray).
 #[tauri::command]
 fn ui_ready(app: tauri::AppHandle, window: tauri::WebviewWindow) {
-    let minimized = std::env::args().any(|a| a == "--minimized");
-    let hidden = app
-        .try_state::<Arc<Core>>()
-        .map(|c| c.settings().start_minimized)
-        .unwrap_or(false);
+    let minimized = started_minimized();
+    let hidden = cfg!(desktop)
+        && app
+            .try_state::<Arc<Core>>()
+            .map(|c| c.settings().start_minimized)
+            .unwrap_or(false);
     if !(minimized || hidden) {
         let _ = window.show();
         let _ = window.set_focus();

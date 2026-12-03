@@ -68,10 +68,15 @@ pub fn app_info(core: State<'_, Core_>) -> AppInfo {
             .file_path()
             .map(|p| p.to_string_lossy().into_owned()),
         user_agent: user_agent(),
-        args: std::env::args()
-            .skip(1)
-            .filter(|a| !a.starts_with("--"))
-            .collect(),
+        // Android starts apps without arguments of their own.
+        args: if cfg!(mobile) {
+            Vec::new()
+        } else {
+            std::env::args()
+                .skip(1)
+                .filter(|a| !a.starts_with("--"))
+                .collect()
+        },
         channel: crate::updates::channel(),
         last_crash: unseen_crash(&core),
     }
@@ -116,11 +121,14 @@ pub fn get_settings(core: State<'_, Core_>) -> Settings {
 pub fn update_settings(app: AppHandle, core: State<'_, Core_>, patch: Value) -> R<Settings> {
     let previous = core.settings();
     let next = core.apply_settings(settings::merge(&previous, &patch))?;
-    if previous.launch_at_login != next.launch_at_login {
-        crate::app::set_autostart(&app, next.launch_at_login);
-    }
-    if previous.language != next.language {
-        crate::app::refresh_tray_menu(&app);
+    #[cfg(desktop)]
+    {
+        if previous.launch_at_login != next.launch_at_login {
+            crate::app::set_autostart(&app, next.launch_at_login);
+        }
+        if previous.language != next.language {
+            crate::app::refresh_tray_menu(&app);
+        }
     }
     crate::app::emit(&app, "settings", &next);
     Ok(next)
@@ -141,14 +149,14 @@ pub fn reset_settings(app: AppHandle, core: State<'_, Core_>) -> R<Settings> {
 }
 
 #[tauri::command(async)]
-pub fn export_settings(core: State<'_, Core_>, path: String) -> R<()> {
+pub fn export_settings(app: AppHandle, core: State<'_, Core_>, path: String) -> R<()> {
     let text = serde_json::to_string_pretty(&core.settings()).map_err(|e| e.to_string())?;
-    std::fs::write(path, text).map_err(|e| e.to_string())
+    write_text(&app, &path, &text)
 }
 
 #[tauri::command(async)]
 pub fn import_settings(app: AppHandle, core: State<'_, Core_>, path: String) -> R<Settings> {
-    let text = read_text(&path)?;
+    let text = read_text(&app, &path)?;
     let value: Value = serde_json::from_str(&text).map_err(|_| "invalid-file".to_string())?;
     let next = core.apply_settings(settings::merge(&core.settings(), &value))?;
     crate::app::emit(&app, "settings", &next);
@@ -412,8 +420,8 @@ pub async fn library_media(core: State<'_, Core_>) -> R<crate::gallery::Gallery>
 
 /// Opens a downloaded image or video in the program the system uses for
 /// it. Only files the library recorded, and only images and videos.
-#[tauri::command(async)]
-pub fn open_media(app: AppHandle, core: State<'_, Core_>, hash: String) -> R<()> {
+#[tauri::command]
+pub async fn open_media(app: AppHandle, core: State<'_, Core_>, hash: String) -> R<()> {
     let hash = hash.to_ascii_lowercase();
     if !crate::gallery::is_hash(&hash) {
         return Err("missing".into());
@@ -422,6 +430,9 @@ pub fn open_media(app: AppHandle, core: State<'_, Core_>, hash: String) -> R<()>
     if crate::gallery::kind_of(&path).is_none() || !path.is_file() {
         return Err("missing".into());
     }
+    #[cfg(target_os = "android")]
+    return crate::android::open_file(&app, &path.to_string_lossy()).await;
+    #[cfg(not(target_os = "android"))]
     app.opener()
         .open_path(path.to_string_lossy(), None::<&str>)
         .map_err(|e| e.to_string())
@@ -524,7 +535,7 @@ pub struct RestoreReport {
 }
 
 #[tauri::command(async)]
-pub fn export_backup(core: State<'_, Core_>, path: String) -> R<()> {
+pub fn export_backup(app: AppHandle, core: State<'_, Core_>, path: String) -> R<()> {
     let backup = Backup {
         app: "Pawchive Downloader".into(),
         version: env!("CARGO_PKG_VERSION").into(),
@@ -535,14 +546,14 @@ pub fn export_backup(core: State<'_, Core_>, path: String) -> R<()> {
         history: core.store.list_history(),
     };
     let text = serde_json::to_string_pretty(&backup).map_err(|e| e.to_string())?;
-    write_text_file(path, text)
+    write_text_file(app, path, text)
 }
 
 /// Restores a backup on top of what is here: settings are replaced, the
 /// watchlist, favorites and history gain what they do not have yet.
 #[tauri::command(async)]
 pub fn import_backup(app: AppHandle, core: State<'_, Core_>, path: String) -> R<RestoreReport> {
-    let text = read_text_file(path)?;
+    let text = read_text_file(app.clone(), path)?;
     let backup: Backup = serde_json::from_str(&text).map_err(|_| "not-a-backup".to_string())?;
     let next = settings::merge(&core.settings(), &backup.settings);
     let next = core.apply_settings(next)?;
@@ -667,6 +678,12 @@ pub fn queue_status(core: State<'_, Core_>) -> crate::core::QueueStatus {
 /// shut down. Applies to this session only.
 #[tauri::command(async)]
 pub fn set_when_done(core: State<'_, Core_>, action: crate::power::WhenDone) {
+    use crate::power::WhenDone;
+    // Phones cannot be put to sleep or shut down by an app.
+    let action = match action {
+        WhenDone::Sleep | WhenDone::Shutdown if !crate::power::CAN_POWER_OFF => WhenDone::Nothing,
+        other => other,
+    };
     core.set_when_done(action);
 }
 
@@ -757,10 +774,17 @@ pub async fn get_recent_posts(
 // --------------------------------------------------------------------- jobs
 
 /// Makes sure a download folder exists and can be written, so a bad folder
-/// fails once with a clear message instead of once per file.
+/// fails once with a clear message instead of once per file. On Android a
+/// refusal means the app has no access to shared storage yet.
 fn check_folder(dir: &str) -> R<()> {
     let path = Path::new(dir);
-    let fail = |e: std::io::Error| format!("folder-unwritable: {e}");
+    let fail = |e: std::io::Error| {
+        if cfg!(target_os = "android") && e.kind() == std::io::ErrorKind::PermissionDenied {
+            "storage-access".to_string()
+        } else {
+            format!("folder-unwritable: {e}")
+        }
+    };
     std::fs::create_dir_all(path).map_err(fail)?;
     let probe = path.join(format!(".pawchive-write-test-{}", std::process::id()));
     std::fs::write(&probe, b"").map_err(fail)?;
@@ -942,8 +966,8 @@ pub fn clear_history(core: State<'_, Core_>, also_known_files: bool) -> R<()> {
 }
 
 #[tauri::command(async)]
-pub fn export_history_csv(core: State<'_, Core_>, path: String) -> R<()> {
-    std::fs::write(path, history_to_csv(&core.store.list_history())).map_err(|e| e.to_string())
+pub fn export_history_csv(app: AppHandle, core: State<'_, Core_>, path: String) -> R<()> {
+    write_text(&app, &path, &history_to_csv(&core.store.list_history()))
 }
 
 #[tauri::command(async)]
@@ -1153,19 +1177,19 @@ pub fn queue_favorites(core: State<'_, Core_>, keys: Vec<String>) -> R<Vec<Strin
 
 /// One link per line, with the title after a tab (KemonoDownloader's format).
 #[tauri::command(async)]
-pub fn export_favorites(core: State<'_, Core_>, path: String) -> R<u32> {
+pub fn export_favorites(app: AppHandle, core: State<'_, Core_>, path: String) -> R<u32> {
     let favorites = core.store.list_favorites();
     let text: String = favorites
         .iter()
         .map(|f| format!("{}\t{}\n", f.url(), f.title.replace(['\t', '\n'], " ")))
         .collect();
-    std::fs::write(path, text).map_err(|e| e.to_string())?;
+    write_text(&app, &path, &text)?;
     Ok(favorites.len() as u32)
 }
 
 #[tauri::command(async)]
-pub fn import_favorites(core: State<'_, Core_>, path: String) -> R<u32> {
-    let text = read_text(&path)?;
+pub fn import_favorites(app: AppHandle, core: State<'_, Core_>, path: String) -> R<u32> {
+    let text = read_text(&app, &path)?;
     // Also the ones added from this file: a link listed twice counts once.
     let mut existing: std::collections::HashSet<String> = core
         .store
@@ -1225,14 +1249,14 @@ pub fn clear_logs(core: State<'_, Core_>) {
 }
 
 #[tauri::command(async)]
-pub fn export_logs(core: State<'_, Core_>, path: String) -> R<()> {
-    std::fs::write(path, core.log.export_text()).map_err(|e| e.to_string())
+pub fn export_logs(app: AppHandle, core: State<'_, Core_>, path: String) -> R<()> {
+    write_text(&app, &path, &core.log.export_text())
 }
 
 // -------------------------------------------------------------------- files
 
-#[tauri::command(async)]
-pub fn open_path(app: AppHandle, path: String) -> R<()> {
+#[tauri::command]
+pub async fn open_path(app: AppHandle, path: String) -> R<()> {
     let p = PathBuf::from(&path);
     if !p.exists() {
         return Err("missing".into());
@@ -1242,30 +1266,41 @@ pub fn open_path(app: AppHandle, path: String) -> R<()> {
     if !p.is_dir() {
         return Err("not-a-folder".into());
     }
+    open_folder(&app, &path).await
+}
+
+/// A folder in the system's file manager.
+async fn open_folder(app: &AppHandle, path: &str) -> R<()> {
+    #[cfg(target_os = "android")]
+    return crate::android::open_folder(app, path).await;
+    #[cfg(not(target_os = "android"))]
     app.opener()
         .open_path(path, None::<&str>)
         .map_err(|e| e.to_string())
 }
 
 /// Shows a file in the file manager; falls back to the nearest folder that
-/// still exists when it was moved or deleted.
-#[tauri::command(async)]
-pub fn reveal_path(app: AppHandle, path: String) -> R<bool> {
+/// still exists when it was moved or deleted. Android's file managers
+/// cannot point at a file, so there its folder opens.
+#[tauri::command]
+pub async fn reveal_path(app: AppHandle, path: String) -> R<bool> {
     let p = PathBuf::from(&path);
-    if p.exists() {
+    if p.exists() && !cfg!(target_os = "android") {
         return app
             .opener()
             .reveal_item_in_dir(&p)
             .map(|_| true)
             .map_err(|e| e.to_string());
     }
-    let mut dir: Option<&Path> = p.parent();
+    let mut dir: Option<&Path> = if p.is_dir() {
+        Some(p.as_path())
+    } else {
+        p.parent()
+    };
     while let Some(d) = dir {
         if d.is_dir() {
-            app.opener()
-                .open_path(d.to_string_lossy(), None::<&str>)
-                .map_err(|e| e.to_string())?;
-            return Ok(false);
+            open_folder(&app, &d.to_string_lossy()).await?;
+            return Ok(p.exists());
         }
         dir = d.parent();
     }
@@ -1283,10 +1318,13 @@ pub fn ensure_dir(path: String) -> R<()> {
 }
 
 #[tauri::command(async)]
-pub fn write_text_file(path: String, text: String) -> R<()> {
-    // Exports only: never anything that could be run.
-    has_extension(&path, &["csv", "json", "txt", "log"])?;
-    std::fs::write(path, text).map_err(|e| e.to_string())
+pub fn write_text_file(app: AppHandle, path: String, text: String) -> R<()> {
+    // Exports only: never anything that could be run. A `content://`
+    // address comes from Android's save dialog, which named the file.
+    if !is_content_uri(&path) {
+        has_extension(&path, &["csv", "json", "txt", "log"])?;
+    }
+    write_text(&app, &path, &text)
 }
 
 fn has_extension(path: &str, allowed: &[&str]) -> R<()> {
@@ -1302,24 +1340,125 @@ fn has_extension(path: &str, allowed: &[&str]) -> R<()> {
 }
 
 #[tauri::command(async)]
-pub fn read_text_file(path: String) -> R<String> {
-    has_extension(&path, &["txt", "csv", "md", "html", "htm", "json", "log"])?;
-    let meta = std::fs::metadata(&path).map_err(|e| e.to_string())?;
-    if meta.len() > 8 * 1024 * 1024 {
-        return Err("too-large".into());
+pub fn read_text_file(app: AppHandle, path: String) -> R<String> {
+    if !is_content_uri(&path) {
+        has_extension(&path, &["txt", "csv", "md", "html", "htm", "json", "log"])?;
+        let meta = std::fs::metadata(&path).map_err(|e| e.to_string())?;
+        if meta.len() > MAX_TEXT_FILE {
+            return Err("too-large".into());
+        }
     }
-    read_text(&path)
+    read_text(&app, &path)
+}
+
+/// Text files read for imports are at most this big.
+const MAX_TEXT_FILE: u64 = 8 * 1024 * 1024;
+
+/// A `content://` address from Android's file picker instead of a path.
+fn is_content_uri(path: &str) -> bool {
+    cfg!(target_os = "android") && path.starts_with("content://")
+}
+
+/// Writes an export to a path, or on Android to where the save dialog
+/// pointed.
+fn write_text(app: &AppHandle, path: &str, text: &str) -> R<()> {
+    #[cfg(target_os = "android")]
+    if is_content_uri(path) {
+        return crate::android::write_uri(app, path, text);
+    }
+    let _ = app;
+    std::fs::write(path, text).map_err(|e| e.to_string())
 }
 
 /// A text file without the byte order mark Windows editors put in front
 /// (Notepad saves one): JSON would not parse and the first line of a list
 /// would not match.
-fn read_text(path: &str) -> R<String> {
-    let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+fn read_text(app: &AppHandle, path: &str) -> R<String> {
+    #[cfg(target_os = "android")]
+    let text = if is_content_uri(path) {
+        crate::android::read_uri(app, path)?
+    } else {
+        std::fs::read_to_string(path).map_err(|e| e.to_string())?
+    };
+    #[cfg(not(target_os = "android"))]
+    let text = {
+        let _ = app;
+        std::fs::read_to_string(path).map_err(|e| e.to_string())?
+    };
     Ok(match text.strip_prefix('\u{feff}') {
         Some(rest) => rest.to_string(),
         None => text,
     })
+}
+
+// ---------------------------------------------------------------- platform
+
+/// Links shared to the app or opened with it before the interface was
+/// listening; after this call they come as `open-links` events (Android).
+#[tauri::command(async)]
+pub fn take_opened_links(app: AppHandle) -> Vec<String> {
+    #[cfg(target_os = "android")]
+    if let Some(links) = tauri::Manager::try_state::<crate::android::OpenedLinks>(&app) {
+        return links.take();
+    }
+    let _ = app;
+    Vec::new()
+}
+
+/// Whether downloads may be written to shared storage (always on desktop).
+#[tauri::command]
+pub async fn storage_access(app: AppHandle) -> R<bool> {
+    #[cfg(target_os = "android")]
+    return crate::android::storage_granted(&app).await;
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = app;
+        Ok(true)
+    }
+}
+
+/// Asks Android for access to shared storage; true once it is granted.
+#[tauri::command]
+pub async fn request_storage_access(app: AppHandle) -> R<bool> {
+    #[cfg(target_os = "android")]
+    return crate::android::request_storage(&app).await;
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = app;
+        Ok(true)
+    }
+}
+
+/// Android's "Open by default" page of the app, where the site links can be
+/// sent to the app.
+#[tauri::command]
+pub async fn open_link_settings(app: AppHandle) -> R<()> {
+    #[cfg(target_os = "android")]
+    return crate::android::open_link_settings(&app).await;
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = app;
+        Err("not-supported".into())
+    }
+}
+
+/// The color behind Android's status and navigation bars, and whether their
+/// icons should be light (on a dark theme). Nothing elsewhere.
+#[tauri::command]
+pub async fn set_system_bars(app: AppHandle, dark: bool, color: String) -> R<()> {
+    let valid = color.len() == 7
+        && color.starts_with('#')
+        && color[1..].chars().all(|c| c.is_ascii_hexdigit());
+    if !valid {
+        return Err("invalid-color".into());
+    }
+    #[cfg(target_os = "android")]
+    return crate::android::set_system_bars(&app, dark, &color).await;
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = (app, dark);
+        Ok(())
+    }
 }
 
 // ------------------------------------------------------------------ updates
