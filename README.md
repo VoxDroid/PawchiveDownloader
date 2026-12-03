@@ -6,13 +6,14 @@
 
 <p align="center">
   <strong>The complete desktop downloader for <a href="https://pawchive.pw">Pawchive</a>, <a href="https://kemono.cr">Kemono</a> and <a href="https://coomer.st">Coomer</a>.</strong><br />
-  Posts, attachments, whole creators, and the Mega, Google Drive and Dropbox links they share, on Windows, macOS and Linux.
+  Posts, attachments, whole creators, and the Mega, Google Drive and Dropbox links they share, on Windows, macOS, Linux and Android.
 </p>
 
 <p align="center">
   <a href="https://github.com/VoxDroid/PawchiveDownloader/actions/workflows/ci.yml"><img src="https://github.com/VoxDroid/PawchiveDownloader/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License" /></a>
   <img src="https://img.shields.io/badge/Windows%20%7C%20macOS%20%7C%20Linux-desktop-5aa9ff" alt="Platforms" />
+  <img src="https://img.shields.io/badge/Android-7.0%2B-3ccf91" alt="Android 7.0 and newer" />
   <img src="https://img.shields.io/badge/Tauri%202%20%2B%20Rust%20%2B%20Svelte%205-8b7cf6" alt="Stack" />
   <img src="https://img.shields.io/badge/sites-Pawchive%20%7C%20Kemono%20%7C%20Coomer-f5a524" alt="Sites" />
   <img src="https://img.shields.io/badge/languages-9-3ccf91" alt="Languages" />
@@ -91,6 +92,7 @@ Pair the two once: in the app, open **Settings > Browser extension**, turn it on
 - [Features](#features)
 - [Screenshots](#screenshots)
 - [Getting the app](#getting-the-app)
+- [On Android](#on-android)
 - [Using it](#using-it)
 - [File names and folders](#file-names-and-folders)
 - [Settings](#settings)
@@ -191,12 +193,27 @@ The screenshots use the app's demo data.
 
 - **Official build:** installers for Windows (setup, MSI and portable), macOS (universal DMG for Apple Silicon and Intel) and Linux (AppImage, deb, rpm) are on [Ko-fi](https://ko-fi.com/izeno).
 - **Build it yourself:** free, see [below](#building-it-yourself).
+- **Android:** build the APK yourself, see [On Android](#on-android).
 
 The installers are not code-signed yet: Windows SmartScreen and macOS Gatekeeper ask for confirmation the first time. On Windows choose **More info > Run anyway**; on macOS right-click the app and choose **Open**.
 
 On Windows the app uses the Microsoft Edge WebView2 Runtime, which Windows 10 and 11 already include. On Linux it needs WebKitGTK 4.1, which the packages pull in.
 
+## On Android
+
+The same app runs on Android 7.0 and newer, on phones and tablets. Phones get a bar at the bottom (Browse, Downloads, Library, Watchlist, and More for the other pages); tablets keep the sidebar.
+
+- **Downloads keep going in the background**, with their progress in a notification. Back on the first page leaves the app running. Swiping it away from the recent apps ends it, and its downloads with it; they resume when the app is opened again.
+- **Share a link to the app** from the browser or any other app, even inside a longer text, or open Pawchive, Kemono and Coomer links with it.
+- **The first start** asks for the language, then for what Android has to allow:
+  - **All files access** (required): downloads go to `Download/Pawchive` in the device's storage, where gallery and file apps see them. The folder can be changed in Settings.
+  - **Notifications** (recommended): download progress and finished downloads.
+  - **Opening site links** (optional): from Android 12 on, links to the sites open in the browser until the app is allowed to open them, under _Open by default_ in its system settings. The setup screen and Settings open that page.
+- **Not on Android:** the tray, start at sign-in, the browser extension, watching copied links, sleep or shut down when done, a folder chosen per download (downloads go to the folder from Settings), full screen and keyboard shortcuts.
+
 ## Using it
+
+The first time it starts, the app asks for its language and the download folder (on Android, for the access it needs instead).
 
 1. Copy a link from pawchive.pw, kemono.cr or coomer.st and paste it into the bar at the top of **Browse** (or press Ctrl+L, or drag the link onto the window). Or type a creator's name to search.
 2. A post opens with its files, a creator with their posts. Pick what you want and filter by type, title or date.
@@ -253,6 +270,27 @@ pnpm tauri build
 
 The installers land in `src-tauri/target/release/bundle/`, the program itself in `src-tauri/target/release/`. Builds made from source call themselves **Built from source** on the About page.
 
+### Android
+
+You also need [Android Studio](https://developer.android.com/studio) (or the command-line tools) with the SDK platform for API level 37, the NDK, and Java 17 or newer (Android Studio's own will do). Set `ANDROID_HOME`, `NDK_HOME` and `JAVA_HOME`, add the Rust targets, and build:
+
+```bash
+rustup target add aarch64-linux-android armv7-linux-androideabi i686-linux-android x86_64-linux-android
+pnpm tauri android build --apk                    # every processor type
+pnpm tauri android build --apk --target aarch64   # only 64-bit ARM, what nearly every phone has
+pnpm tauri android dev                            # run on a device or an emulator, with hot reload
+```
+
+The APKs land in `src-tauri/gen/android/app/build/outputs/apk/`. A release APK is unsigned unless `src-tauri/gen/android/keystore.properties` names a signing key (it is never committed):
+
+```properties
+storeFile=/path/to/release.jks
+password=...
+keyAlias=...
+```
+
+On Windows the build links the app's library into the Android project with a symbolic link, which Windows allows only with **Developer Mode** on (Settings > System > For developers) or from an administrator terminal.
+
 ## Development
 
 ```bash
@@ -284,6 +322,8 @@ src-tauri/            Rust: the app and its download engine
   src/power.rs        keep-awake, free space, sleep and shut down
   src/watch.rs        scheduled watchlist checks
   src/app.rs          window, tray, notifications, clipboard, live updates
+  src/android.rs      Android: file access, the download service, opening files, shared links
+  gen/android/        the Android project (Kotlin: the activity, ShellPlugin, DownloadService)
   src/commands.rs     what the interface can call
   tests/              integration tests against a mock site, and live checks
 src/                  Svelte 5 interface

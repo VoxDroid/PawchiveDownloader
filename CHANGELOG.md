@@ -6,6 +6,44 @@ All notable changes to Pawchive Downloader. The format follows
 
 ## [Unreleased]
 
+The app now runs on Android phones and tablets, from the same code as the
+desktop app, and a fresh install starts with a short setup.
+
+### Added
+
+- **Android** (7.0 and newer): the whole app, with the same download engine.
+  - Phones get a bar at the bottom with Browse, Downloads, Library and
+    Watchlist, and More for the other pages; tablets keep the sidebar.
+    Every page fits a phone's width, and the download bar stays at the
+    bottom, just above that bar.
+  - Downloads keep going in the background, with their progress in a
+    notification and a notification when they finish. Back on the first page
+    leaves the app running; swiped away from the recent apps, it stops, and
+    the queue resumes when it is opened again.
+  - Share a link to the app from any app, even inside a longer text, or open
+    Pawchive, Kemono and Coomer links with it.
+  - Downloads go to `Download/Pawchive`, where gallery and file apps see
+    them. Downloaded files and folders open in other apps, and settings,
+    backups, history and favorites export and import through Android's file
+    dialogs.
+  - The status and navigation bars follow the theme.
+  - Text that speaks of the tray, the window or the keyboard has an Android
+    wording in all nine languages.
+  - Not on Android: the tray, start at sign-in, the browser extension,
+    watching copied links, sleep or shut down when done, a folder chosen per
+    download, full screen and keyboard shortcuts.
+- **A first-run setup**: a fresh install asks for the language, then for the
+  download folder, or on Android for what the system has to allow (access to
+  files, notifications, opening site links), each with its state and a button
+  to allow it. Updates from earlier versions never see it.
+
+### Fixed
+
+- Rows no longer show through above the bar of Settings sections when it is
+  pinned at the top.
+- Rows scrolling under the address bar of Browse no longer show in its
+  rounded corners.
+
 ## [2.1.2] - 2026-12-01
 
 Mega folders download real, working files under their real names and every
