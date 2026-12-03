@@ -12,6 +12,7 @@ export function describeError(error: unknown): string {
   // Android: no access to shared storage yet; nothing can open a file.
   if (raw === 'storage-access') return t('error.storageAccess');
   if (raw === 'no-app') return t('error.noApp');
+  if (raw === 'too-large') return t('error.tooLarge');
   if (raw === 'no connection') return t('error.offline');
   if (raw === 'got a web page instead of the file') return t('error.notAFile');
   if (raw === 'the file does not match its checksum') return t('error.checksum');

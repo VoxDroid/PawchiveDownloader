@@ -246,6 +246,7 @@
   "error.folderUnwritable": "Impossible d'écrire dans le dossier de téléchargement. Choisissez-en un autre dans les paramètres.",
   "error.offline": "Pas de connexion, en attente du réseau",
   "error.notAFile": "Le serveur a envoyé une page web au lieu du fichier",
+  "error.tooLarge": "Le fichier est trop volumineux pour être ouvert (8 Mo au maximum)",
   "error.checksum": "Le fichier ne correspond pas à sa somme de contrôle",
   "error.internal": "Erreur interne. Merci de la signaler avec les journaux.",
   "error.timeout": "Le serveur a mis trop de temps à répondre",

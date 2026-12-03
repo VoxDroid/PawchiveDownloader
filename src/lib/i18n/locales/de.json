@@ -651,6 +651,7 @@
   "error.folderUnwritable": "In den Download-Ordner kann nicht geschrieben werden. Wähle in den Einstellungen einen anderen.",
   "error.offline": "Keine Verbindung, warte auf das Netzwerk",
   "error.notAFile": "Der Server hat eine Webseite statt der Datei geschickt",
+  "error.tooLarge": "Die Datei ist zu groß zum Öffnen (höchstens 8 MB)",
   "error.checksum": "Die Datei passt nicht zu ihrer Prüfsumme",
   "error.internal": "Interner Fehler. Bitte mit den Protokollen melden.",
   "error.timeout": "Der Server hat zu lange nicht geantwortet",

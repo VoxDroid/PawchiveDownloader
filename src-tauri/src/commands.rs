@@ -1375,12 +1375,18 @@ fn has_extension(path: &str, allowed: &[&str]) -> R<()> {
 pub fn read_text_file(app: AppHandle, path: String) -> R<String> {
     if !is_content_uri(&path) {
         has_extension(&path, &["txt", "csv", "md", "html", "htm", "json", "log"])?;
-        let meta = std::fs::metadata(&path).map_err(|e| e.to_string())?;
-        if meta.len() > MAX_TEXT_FILE {
-            return Err("too-large".into());
-        }
     }
     read_text(&app, &path)
+}
+
+/// A text file on disk, refused when bigger than MAX_TEXT_FILE (as Android's
+/// reading of picked files is), so a wrong file picked cannot fill memory.
+fn read_local_text(path: &str) -> R<String> {
+    let meta = std::fs::metadata(path).map_err(|e| e.to_string())?;
+    if meta.len() > MAX_TEXT_FILE {
+        return Err("too-large".into());
+    }
+    std::fs::read_to_string(path).map_err(|e| e.to_string())
 }
 
 /// Text files read for imports are at most this big.
@@ -1410,12 +1416,12 @@ fn read_text(app: &AppHandle, path: &str) -> R<String> {
     let text = if is_content_uri(path) {
         crate::android::read_uri(app, path)?
     } else {
-        std::fs::read_to_string(path).map_err(|e| e.to_string())?
+        read_local_text(path)?
     };
     #[cfg(not(target_os = "android"))]
     let text = {
         let _ = app;
-        std::fs::read_to_string(path).map_err(|e| e.to_string())?
+        read_local_text(path)?
     };
     Ok(match text.strip_prefix('\u{feff}') {
         Some(rest) => rest.to_string(),

@@ -246,6 +246,7 @@
   "error.folderUnwritable": "No se puede escribir en la carpeta de descargas. Elige otra en Ajustes.",
   "error.offline": "Sin conexión, esperando a la red",
   "error.notAFile": "El servidor envió una página web en lugar del archivo",
+  "error.tooLarge": "El archivo es demasiado grande para abrirlo (8 MB como máximo)",
   "error.checksum": "El archivo no coincide con su suma de verificación",
   "error.internal": "Error interno. Por favor, infórmalo con los registros.",
   "error.timeout": "El servidor tardó demasiado en responder",

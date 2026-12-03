@@ -648,6 +648,7 @@
   "error.folderUnwritable": "Não é possível gravar na pasta de downloads. Escolha outra nas Configurações.",
   "error.offline": "Sem conexão, aguardando a rede",
   "error.notAFile": "O servidor enviou uma página web em vez do arquivo",
+  "error.tooLarge": "O arquivo é grande demais para abrir (no máximo 8 MB)",
   "error.checksum": "O arquivo não confere com o checksum",
   "error.internal": "Erro interno. Por favor, relate com os registros.",
   "error.timeout": "O servidor demorou demais para responder",

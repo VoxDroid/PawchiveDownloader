@@ -54,6 +54,12 @@ desktop app, and a fresh install starts with a short setup.
 - The welcome screen fits small windows: the languages are three to a row
   and the page sits in the middle, so the button is never pushed out of view.
 
+- Settings and favorites files bigger than 8 MB are refused with a message,
+  as backups already were, instead of being read whole into memory.
+- The browser extension can only add a real creator to the watchlist: empty
+  or overlong names and ids are refused, and the bridge accepts only a
+  numeric port after `127.0.0.1` or `localhost`.
+
 ## [2.1.2] - 2026-12-01
 
 Mega folders download real, working files under their real names and every

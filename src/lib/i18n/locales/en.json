@@ -651,6 +651,7 @@
   "error.folderUnwritable": "The download folder cannot be written to. Choose another one in Settings.",
   "error.offline": "No connection, waiting for the network",
   "error.notAFile": "The server sent a web page instead of the file",
+  "error.tooLarge": "The file is too big to open (8 MB at most)",
   "error.checksum": "The file did not match its checksum",
   "error.internal": "Internal error. Please report it with the logs.",
   "error.timeout": "The server took too long to answer",

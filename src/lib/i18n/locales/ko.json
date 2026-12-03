@@ -605,6 +605,7 @@
   "error.folderUnwritable": "다운로드 폴더에 쓸 수 없습니다. 설정에서 다른 폴더를 고르세요.",
   "error.offline": "연결 없음, 네트워크를 기다리는 중",
   "error.notAFile": "서버가 파일 대신 웹 페이지를 보냈습니다",
+  "error.tooLarge": "파일이 너무 커서 열 수 없습니다(최대 8MB)",
   "error.checksum": "파일이 체크섬과 일치하지 않습니다",
   "error.internal": "내부 오류입니다. 로그와 함께 보고해 주세요.",
   "error.timeout": "서버 응답이 너무 오래 걸렸습니다",
