@@ -642,7 +642,7 @@
   "about.channelOfficial": "Offizieller Build",
   "about.channelSource": "Aus dem Quellcode gebaut",
   "about.buildSource": "Selbst bauen",
-  "support.body": "Den Quellcode kannst du frei selbst bauen. Fertige Builds für Windows, macOS und Linux gibt es auf Ko-fi, und sie halten das Projekt am Leben.",
+  "support.body": "Den Quellcode kannst du frei selbst bauen. Fertige Builds für Windows, macOS, Linux und Android gibt es auf Ko-fi, und sie halten das Projekt am Leben.",
   "crash.notice": "Pawchive Downloader wurde beim letzten Mal unerwartet beendet. Ein Absturzbericht wurde gespeichert.",
   "crash.show": "Bericht anzeigen",
   "crash.libraryDamaged": "Deine Bibliothek konnte nicht gelesen werden. Eine neue wurde angelegt und die Einstellungen sind zurückgesetzt. Die beschädigte Datei wurde aufbewahrt.",

@@ -596,7 +596,7 @@
   "about.channelOfficial": "公式ビルド",
   "about.channelSource": "ソースからビルド",
   "about.buildSource": "自分でビルド",
-  "support.body": "ソースコードは自由にビルドできます。Windows、macOS、Linux 向けのビルド済み版は Ko-fi で入手でき、プロジェクトの継続を支えます。",
+  "support.body": "ソースコードは自由にビルドできます。Windows、macOS、Linux、Android 向けのビルド済み版は Ko-fi で入手でき、プロジェクトの継続を支えます。",
   "crash.notice": "前回 Pawchive Downloader が予期せず終了しました。クラッシュレポートを保存しました。",
   "crash.show": "レポートを表示",
   "crash.libraryDamaged": "ライブラリを読み込めなかったため、新しいライブラリを作成し、設定を初期値に戻しました。破損したファイルは保管してあります。",

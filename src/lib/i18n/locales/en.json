@@ -642,7 +642,7 @@
   "about.channelOfficial": "Official build",
   "about.channelSource": "Built from source",
   "about.buildSource": "Build it yourself",
-  "support.body": "The source code is free to build yourself. Ready-made builds for Windows, macOS and Linux are on Ko-fi, and they keep the project going.",
+  "support.body": "The source code is free to build yourself. Ready-made builds for Windows, macOS, Linux and Android are on Ko-fi, and they keep the project going.",
   "crash.notice": "Pawchive Downloader closed unexpectedly last time. A crash report was saved.",
   "crash.show": "Show report",
   "crash.libraryDamaged": "Your library could not be read, so a new one was started and settings are back to their defaults. The damaged file was kept.",

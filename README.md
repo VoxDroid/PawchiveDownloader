@@ -20,7 +20,7 @@
 </p>
 
 <p align="center">
-  <a href="https://ko-fi.com/izeno/shop/pawchivedownloader"><img src="assets/download-button.svg" alt="Download Pawchive Downloader for Windows, macOS and Linux" width="314" /></a>
+  <a href="https://ko-fi.com/izeno/shop/pawchivedownloader"><img src="assets/download-button.svg" alt="Download Pawchive Downloader for Windows, macOS, Linux and Android" width="314" /></a>
   <a href="https://ko-fi.com/izeno/shop/pawchivedownloader"><img src="assets/extension-download-button.svg" alt="Get the Pawchive Downloader browser extension for Chrome, Edge and Firefox" width="314" /></a>
 </p>
 
@@ -38,7 +38,7 @@ Paste a link, or just type a creator's name. Pick exactly what you want, and a p
 
 It is the successor of [KemonoDownloader](#coming-from-kemonodownloader), and it has a [browser extension](#the-browser-extension) that downloads right on the sites and hands bigger jobs to the app.
 
-**Free to build, official builds on Ko-fi.** The source code is free and MIT licensed: anyone can [build the app](#building-it-yourself). Ready-made, tested installers for Windows, macOS and Linux are offered on [Ko-fi](https://ko-fi.com/izeno); buying one is the easiest way to get the app and keeps the project going.
+**Free to build, official builds on Ko-fi.** The source code is free and MIT licensed: anyone can [build the app](#building-it-yourself). Ready-made, tested installers for Windows, macOS, Linux and Android are offered on [Ko-fi](https://ko-fi.com/izeno); buying one is the easiest way to get the app and keeps the project going.
 
 ## At a glance
 
@@ -198,11 +198,12 @@ The screenshots use the app's demo data.
 
 ## Getting the app
 
-- **Official build:** installers for Windows (setup, MSI and portable), macOS (universal DMG for Apple Silicon and Intel) and Linux (AppImage, deb, rpm) are on [Ko-fi](https://ko-fi.com/izeno).
-- **Build it yourself:** free, see [below](#building-it-yourself).
-- **Android:** build the APK yourself, see [On Android](#on-android).
+- **Official build:** installers for Windows (setup, MSI and portable), macOS (universal DMG for Apple Silicon and Intel), Linux (AppImage, deb, rpm) and Android (APK for 64-bit and 32-bit ARM phones and tablets) are on [Ko-fi](https://ko-fi.com/izeno).
+- **Build it yourself:** free, see [below](#building-it-yourself) (and [Android](#android) for the APK).
 
-The installers are not code-signed yet: Windows SmartScreen and macOS Gatekeeper ask for confirmation the first time. On Windows choose **More info > Run anyway**; on macOS right-click the app and choose **Open**.
+The desktop installers are not code-signed yet: Windows SmartScreen and macOS Gatekeeper ask for confirmation the first time. On Windows choose **More info > Run anyway**; on macOS right-click the app and choose **Open**.
+
+On Android, open the APK on the phone or tablet. The first time, Android asks to allow installing apps from the browser or file app that opened it; Google Play Protect may also ask to confirm an app it has not seen before. A newer official APK installs over the old one and keeps everything. An APK built from source is signed with a different key, so Android will not install one over the other: uninstall first (that removes the app's data; export a backup in Settings before).
 
 On Windows the app uses the Microsoft Edge WebView2 Runtime, which Windows 10 and 11 already include. On Linux it needs WebKitGTK 4.1, which the packages pull in.
 

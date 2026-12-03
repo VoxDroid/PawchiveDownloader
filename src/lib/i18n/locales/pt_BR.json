@@ -639,7 +639,7 @@
   "about.channelOfficial": "Versão oficial",
   "about.channelSource": "Compilado do código-fonte",
   "about.buildSource": "Compile você mesmo",
-  "support.body": "O código-fonte é livre para você compilar. Versões prontas para Windows, macOS e Linux estão no Ko-fi e mantêm o projeto vivo.",
+  "support.body": "O código-fonte é livre para você compilar. Versões prontas para Windows, macOS, Linux e Android estão no Ko-fi e mantêm o projeto vivo.",
   "crash.notice": "O Pawchive Downloader fechou inesperadamente da última vez. Um relatório da falha foi salvo.",
   "crash.show": "Ver relatório",
   "crash.libraryDamaged": "Não foi possível ler sua biblioteca, então uma nova foi criada e as configurações voltaram ao padrão. O arquivo danificado foi mantido.",

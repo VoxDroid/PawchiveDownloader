@@ -46,6 +46,8 @@ desktop app, and a fresh install starts with a short setup.
     keyboard keys.
   - Text that speaks of the tray, the window or the keyboard has an Android
     wording in all nine languages.
+  - Official builds include a signed APK for 64-bit and 32-bit ARM phones
+    and tablets, on Ko-fi next to the desktop installers.
   - Not on Android: the tray, start at sign-in, the browser extension,
     watching copied links, sleep or shut down when done, a folder chosen per
     download, full screen and keyboard shortcuts.

@@ -80,4 +80,5 @@ Official builds are made in a separate, private repository and offered on
 Ko-fi; the source stays free to build. Maintainers: bump the version in
 `package.json`, `src-tauri/Cargo.toml` and `src-tauri/tauri.conf.json`, update
 the changelog, push a `vX.Y.Z` tag, then run the build workflow in the release
-repository with that tag.
+repository with that tag. It builds the Windows, macOS and Linux installers
+and the signed Android APK.

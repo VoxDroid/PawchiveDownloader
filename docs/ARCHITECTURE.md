@@ -182,7 +182,7 @@ pause, resume and cancel, and the watchlist.
 ## Builds and releases
 
 CI (`.github/workflows/ci.yml`) lints, type-checks and tests on Windows, macOS
-and Linux, and checks and builds the Android app. Installers are built in a separate private repository that checks
-out a version tag of this one; those official builds are offered on Ko-fi and
+and Linux, and checks and builds the Android app. Installers and the Android APK are built in a separate private repository
+that checks out a version tag of this one; those official builds are offered on Ko-fi and
 report themselves as official (`PAWCHIVE_BUILD_CHANNEL=official` at build
 time). Anyone can build the app from this repository.
