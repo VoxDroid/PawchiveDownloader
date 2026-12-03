@@ -30,7 +30,20 @@ desktop app, and a fresh install starts with a short setup.
     them. Downloaded files and folders open in other apps, and settings,
     backups, history and favorites export and import through Android's file
     dialogs.
-  - The status and navigation bars follow the theme.
+  - The status and navigation bars follow the theme, also after the
+    system's text or display size changed while the app was open.
+  - Large system text sizes are followed, also when changed while the app is
+    open: the labels of the bottom bar and of filter buttons shrink to fit
+    (or take a second line) instead of being cut off, and the search, filters
+    and buttons of History, Downloads, Favorites and Statistics take lines of
+    their own.
+  - Back closes an open dialog or image viewer, as it does the More sheet,
+    instead of leaving the page under it.
+  - The bottom bar steps aside while the keyboard is up, so the page keeps
+    more of the screen.
+  - The image viewers take a pinch to zoom, a double tap for the actual size
+    and a swipe for the next or previous file, and leave out the list of
+    keyboard keys.
   - Text that speaks of the tray, the window or the keyboard has an Android
     wording in all nine languages.
   - Not on Android: the tray, start at sign-in, the browser extension,
@@ -77,6 +90,11 @@ desktop app, and a fresh install starts with a short setup.
   refused with a message instead of failing at the first download. A backup
   or settings file whose download folder cannot be used on this device keeps
   the folder in use.
+- The free-space and schedule banner above Browse is no longer partly hidden
+  under the address bar.
+- Actual size in the image viewers (the 1:1 button, the 1 key and a double
+  click) shows one image pixel per screen pixel on high-resolution displays
+  too, as its tip says, instead of zooming in further.
 
 ## [2.1.2] - 2026-12-01
 
