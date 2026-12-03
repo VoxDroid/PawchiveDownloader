@@ -128,6 +128,12 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+          # Gradle's downloads kept between runs: fewer requests to Maven
+          # Central, which answers a busy runner with 429.
+          cache: gradle
+          cache-dependency-path: |
+            src-tauri/gen/android/**/*.gradle*
+            src-tauri/gen/android/**/gradle-wrapper.properties
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android
@@ -152,4 +158,10 @@ jobs:
       - name: Clippy (Android)
         run: cargo clippy --manifest-path src-tauri/Cargo.toml --target aarch64-linux-android -- -D warnings
       - name: Build the APK
-        run: pnpm tauri android build --apk --target aarch64 --ci
+        # Once more after a pause if it fails: Maven Central sometimes
+        # refuses a runner for a while (429) before anything is built.
+        run: |
+          pnpm tauri android build --apk --target aarch64 --ci || {
+            sleep 60
+            pnpm tauri android build --apk --target aarch64 --ci
+          }
