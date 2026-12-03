@@ -43,6 +43,10 @@ desktop app, and a fresh install starts with a short setup.
   pinned at the top.
 - Rows scrolling under the address bar of Browse no longer show in its
   rounded corners.
+- Counts no longer read "1 posts", "1 pages" or "1 watched creators" in the
+  remembered files, missing files, creator scan and restored backup messages.
+- Addresses such as `file://` or `ftp://` in Browse are refused instead of
+  being searched as a creator's name.
 
 ## [2.1.2] - 2026-12-01
 
