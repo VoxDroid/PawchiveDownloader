@@ -66,6 +66,19 @@ class DownloadService : Service() {
     stopSelf()
   }
 
+  /**
+   * Swiped away from the recent apps: the app ends with its window (Tauri
+   * exits once no window is left), and with it the downloads, which resume
+   * when it is opened again. The service goes too, or Android would start
+   * it again in an empty process (stopWithTask in the manifest does the
+   * same; this covers devices that ignore it).
+   */
+  override fun onTaskRemoved(rootIntent: Intent?) {
+    ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+    stopSelf()
+    super.onTaskRemoved(rootIntent)
+  }
+
   override fun onDestroy() {
     synchronized(lock) {
       running = false

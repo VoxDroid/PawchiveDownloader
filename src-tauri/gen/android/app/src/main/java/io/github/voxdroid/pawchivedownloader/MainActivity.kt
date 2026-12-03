@@ -1,6 +1,5 @@
 package io.github.voxdroid.pawchivedownloader
 
-import android.os.Build
 import android.os.Bundle
 import android.view.View
 import androidx.activity.enableEdgeToEdge
@@ -28,15 +27,12 @@ class MainActivity : TauriActivity() {
 
   /**
    * Back on the first page sends the app to the background instead of
-   * closing it, as Android 12 and later do for every app: downloads go on.
+   * closing it: downloads go on. Android 12 and later do this by themselves
+   * only for apps that leave back to the system, and this one handles it
+   * (WryActivity), so without this the activity would finish.
    */
   @Deprecated("Called by the back handling of WryActivity")
   override fun onBackPressed() {
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-      @Suppress("DEPRECATION")
-      super.onBackPressed()
-    } else {
-      moveTaskToBack(true)
-    }
+    moveTaskToBack(true)
   }
 }
