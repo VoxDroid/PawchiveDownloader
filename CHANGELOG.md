@@ -13,7 +13,7 @@ desktop app, and a fresh install starts with a short setup.
 
 ### Added
 
-- **Android** (7.0 and newer): the whole app, with the same download engine.
+- **Android** (8.0 and newer): the whole app, with the same download engine.
   - Phones get a bar at the bottom with Browse, Downloads, Library and
     Watchlist, and More for the other pages; tablets keep the sidebar.
     Every page fits a phone's width, and the download bar stays at the
