@@ -55,6 +55,22 @@ pub struct ScanProgress {
 const OFFLINE_WAIT: Duration = Duration::from_secs(15);
 const OFFLINE_WAITS: u32 = 240;
 
+tokio::task_local! {
+    /// Set while a person waits on the answer (the browse pages).
+    static INTERACTIVE: bool;
+}
+
+/// Runs requests a person is waiting on: without a connection they fail after
+/// one quick retry, so the page can say so, instead of waiting for the network
+/// the way downloads and scans do.
+pub async fn interactive<F: std::future::Future>(f: F) -> F::Output {
+    INTERACTIVE.scope(true, f).await
+}
+
+fn is_interactive() -> bool {
+    INTERACTIVE.try_with(|v| *v).unwrap_or(false)
+}
+
 pub type RetryHook = Arc<dyn Fn(&str, u32, Duration, &str) + Send + Sync>;
 
 pub struct PawchiveClient {
@@ -478,14 +494,20 @@ impl PawchiveClient {
                 Err(error) => {
                     // No connection at all: wait for the network (up to about
                     // an hour) instead of failing the whole scan.
-                    if error.is_connect() && offline < OFFLINE_WAITS {
+                    let waiting = is_interactive();
+                    if error.is_connect() && !waiting && offline < OFFLINE_WAITS {
                         offline += 1;
                         let delay = self.limiter.policy.backoff_cap.min(OFFLINE_WAIT);
                         self.retried(url, offline, delay, "no connection");
                         self.backoff_sleep(delay, cancel).await?;
                         continue;
                     }
-                    if failures >= max_retries {
+                    let limit = if waiting && error.is_connect() {
+                        max_retries.min(1)
+                    } else {
+                        max_retries
+                    };
+                    if failures >= limit {
                         return Err(ApiError::Network {
                             message: describe(&error),
                             url: url.to_string(),
@@ -563,5 +585,35 @@ pub fn describe(error: &reqwest::Error) -> String {
     } else {
         let text = error.to_string();
         text.split(": ").last().unwrap_or(&text).to_string()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn unreachable() -> PawchiveClient {
+        PawchiveClient::new(reqwest::Client::new(), SiteLimiter::new(5, Duration::ZERO))
+            .with_origin_override("http://127.0.0.1:9")
+    }
+
+    #[tokio::test]
+    async fn a_page_someone_waits_on_fails_fast_offline() {
+        let client = unreachable();
+        let cancel = CancellationToken::new();
+        let quick = tokio::time::timeout(
+            Duration::from_secs(10),
+            interactive(client.get_post("patreon", "1", "2", &cancel)),
+        )
+        .await
+        .expect("gave up within seconds");
+        assert!(matches!(quick, Err(ApiError::Network { .. })), "{quick:?}");
+        // Downloads and scans keep waiting for the network.
+        let waits = tokio::time::timeout(
+            Duration::from_secs(4),
+            client.get_post("patreon", "1", "2", &cancel),
+        )
+        .await;
+        assert!(waits.is_err());
     }
 }
