@@ -31,6 +31,8 @@
   let x = $state(0);
   let y = $state(0);
   let dragging = $state(false);
+  /** Two fingers on the image: it follows them without easing. */
+  let pinching = $state(false);
   let drag: { px: number; py: number; x: number; y: number; moved: boolean } | null = null;
   /** Fingers on the image, for pinching. */
   const fingers = new Map<number, { x: number; y: number }>();
@@ -114,7 +116,10 @@
         drag = null;
         dragging = false;
         swipe = null;
-        if (loaded) pinch = { distance: spread().distance, zoom };
+        if (loaded) {
+          pinch = { distance: spread().distance, zoom };
+          pinching = true;
+        }
         return;
       }
       if (fingers.size === 1 && zoom <= 1) swipe = { px: e.clientX, py: e.clientY };
@@ -148,7 +153,10 @@
   }
   function release(e: PointerEvent) {
     fingers.delete(e.pointerId);
-    if (fingers.size < 2) pinch = null;
+    if (fingers.size < 2) {
+      pinch = null;
+      pinching = false;
+    }
     swipe = null;
     drag = null;
     dragging = false;
@@ -180,6 +188,7 @@
   class="zoom"
   class:zoomed={zoom > 1}
   class:dragging
+  class:pinching
   role="img"
   aria-label={alt}
   {onwheel}
@@ -269,7 +278,9 @@
     transition: transform 120ms var(--ease);
     will-change: transform;
   }
-  .dragging img {
+  /* The easing of the buttons and keys would trail behind a finger. */
+  .dragging img,
+  .pinching img {
     transition: none;
   }
   img.hidden {
