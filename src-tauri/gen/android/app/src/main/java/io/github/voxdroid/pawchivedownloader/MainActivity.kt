@@ -72,6 +72,11 @@ class MainActivity : TauriActivity() {
 
   override fun onWebViewCreate(webView: WebView) {
     this.webView = webView
+    // An app, not a web page: two fingers zoom pictures in the viewers
+    // (ZoomImage), never the whole interface.
+    webView.settings.setSupportZoom(false)
+    webView.settings.builtInZoomControls = false
+    webView.settings.displayZoomControls = false
   }
 
   /**

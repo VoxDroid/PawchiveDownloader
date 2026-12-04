@@ -55,6 +55,11 @@ body {
   -webkit-user-select: text;
 }
 
+/* Android: no gray flash over what a finger taps, as a web page has. */
+html.android #app {
+  -webkit-tap-highlight-color: transparent;
+}
+
 /* Desktop density: slightly larger than the extension's compact panel. */
 #app {
   --fs-sm: 12.5px;
