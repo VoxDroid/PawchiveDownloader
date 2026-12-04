@@ -1,4 +1,9 @@
 <resources>
-    <string name="app_name">"Pawchive Downloader"</string>
-    <string name="main_activity_title">"Pawchive Downloader"</string>
+    <string name="app_name" translatable="false">"Pawchive Downloader"</string>
+    <string name="main_activity_title" translatable="false">"Pawchive Downloader"</string>
+    <!-- Asked when the web view is too old for the pages (MainActivity). -->
+    <string name="webview_title">Update %1$s</string>
+    <string name="webview_body">Pawchive Downloader shows its pages with %1$s and needs version %2$d or newer. This phone has version %3$s, so parts of the app will not work. Update it from the Play Store, then open the app again.</string>
+    <string name="webview_update">Update</string>
+    <string name="webview_later">Not now</string>
 </resources>
