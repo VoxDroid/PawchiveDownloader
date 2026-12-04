@@ -358,15 +358,8 @@ class ShellPlugin(private val activity: Activity) : Plugin(activity) {
    */
   @Command
   fun openNotificationSettings(invoke: Invoke) {
-    val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-      Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-        .putExtra(Settings.EXTRA_APP_PACKAGE, activity.packageName)
-    } else {
-      Intent(
-        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-        Uri.parse("package:${activity.packageName}")
-      )
-    }
+    val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+      .putExtra(Settings.EXTRA_APP_PACKAGE, activity.packageName)
     try {
       activity.startActivity(intent)
     } catch (e: ActivityNotFoundException) {

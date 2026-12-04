@@ -145,7 +145,6 @@ class DownloadService : Service() {
     }
 
     private fun ensureChannel(context: Context, name: String) {
-      if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
       val manager = context.getSystemService(NotificationManager::class.java) ?: return
       val channel = NotificationChannel(CHANNEL_ID, name, NotificationManager.IMPORTANCE_LOW)
       channel.setShowBadge(false)
