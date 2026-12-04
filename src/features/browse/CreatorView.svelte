@@ -76,7 +76,14 @@
     [from || to, onlyFiles, hideDownloaded, titleFilter.trim()].filter(Boolean).length,
   );
 
+  // Bumped when the page starts over (another creator, a new search): an
+  // answer for the earlier one that arrives late is dropped.
+  let generation = 0;
+
   async function loadCreator() {
+    const current = ++generation;
+    stopAll = true;
+    loading = false;
     error = null;
     view = null;
     posts = [];
@@ -87,7 +94,9 @@
     query = initialQuery ?? '';
     appliedQuery = initialQuery;
     try {
-      view = await api.getCreator(service, creatorId);
+      const found = await api.getCreator(service, creatorId);
+      if (current !== generation) return;
+      view = found;
       rememberRecent({
         url: view.creator.url,
         title: view.creator.name,
@@ -105,7 +114,7 @@
         })
         .catch(() => {});
     } catch (e) {
-      error = describeError(e);
+      if (current === generation) error = describeError(e);
     }
   }
 
@@ -116,9 +125,11 @@
 
   async function loadMore(): Promise<boolean> {
     if (loading || end) return false;
+    const current = generation;
     loading = true;
     try {
       const page = await api.getCreatorPosts(service, creatorId, offset, appliedQuery);
+      if (current !== generation) return false;
       const seen = new Set(posts.map((p) => p.id));
       posts = [...posts, ...page.posts.filter((p) => !seen.has(p.id))];
       downloaded = new Set([...downloaded, ...page.downloaded]);
@@ -127,10 +138,10 @@
       if (page.posts.length < PAGE) end = true;
       return true;
     } catch (e) {
-      toast(describeError(e), 'error');
+      if (current === generation) toast(describeError(e), 'error');
       return false;
     } finally {
-      loading = false;
+      if (current === generation) loading = false;
     }
   }
 
@@ -144,6 +155,8 @@
   }
 
   async function search() {
+    generation += 1;
+    loading = false;
     stopAll = true;
     appliedQuery = query.trim() || null;
     posts = [];

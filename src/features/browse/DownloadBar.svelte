@@ -298,6 +298,12 @@
       display: none;
     }
   }
+  :global(.tight) .bar .toggle {
+    padding: 8px;
+  }
+  :global(.tight) .toggle-label {
+    display: none;
+  }
   @media (max-width: 760px) {
     .bar {
       margin: 12px -14px 0;

@@ -115,11 +115,17 @@
   const previewOnly = $derived((post?.files ?? []).filter((f) => f.previewOnly).length);
   const creatorName = $derived(view?.creator?.name ?? post?.creatorId ?? '');
 
+  // Bumped for every post opened: a late answer for an earlier one (quick
+  // taps on the next and previous buttons) is dropped.
+  let generation = 0;
+
   async function load() {
+    const current = ++generation;
     error = null;
     view = null;
     try {
       const loaded = await api.getPost(service, creatorId, postId);
+      if (current !== generation) return;
       view = loaded;
       favorite = loaded.favorite;
       const fast = app.settings.fastMode;
@@ -136,7 +142,7 @@
       });
       ontitle?.(loaded.post.title || loaded.post.id);
     } catch (e) {
-      error = describeError(e);
+      if (current === generation) error = describeError(e);
     }
   }
 
@@ -279,16 +285,21 @@
       </button>
       <div class="meta">
         <h2 class="title selectable" title={post.title}>{post.title || t('common.untitled')}</h2>
+        <!-- Parts wrap as a whole, each separator ending its line. -->
         <p class="sub">
-          <button
-            class="crumb"
-            onclick={() => openLink(pageUrls.creator(post.service, post.creatorId))}
-          >
-            {creatorName}
-          </button>
-          <span class="sep">/</span>{serviceLabel(post.service)}
-          {#if post.published}<span class="sep">/</span>{fmt.date(post.published)}{/if}
-          <span class="sep">/</span>{t('post.files', { count: post.files.length })}
+          <span class="part creator">
+            <button
+              class="crumb"
+              onclick={() => openLink(pageUrls.creator(post.service, post.creatorId))}
+            >
+              {creatorName}
+            </button><span class="sep">/</span>
+          </span>
+          <span class="part">{serviceLabel(post.service)}<span class="sep">/</span></span>
+          {#if post.published}
+            <span class="part">{fmt.date(post.published)}<span class="sep">/</span></span>
+          {/if}
+          <span class="part">{t('post.files', { count: post.files.length })}</span>
         </p>
         {#if post.tags.length}
           <div class="tags">
@@ -533,8 +544,28 @@
     overflow-wrap: anywhere;
   }
   .sub {
+    display: flex;
+    flex-wrap: wrap;
     color: var(--text-dim);
     font-size: var(--fs-sm);
+  }
+  .part {
+    white-space: nowrap;
+  }
+  /* A long name wraps inside its button; the slash stays after it. */
+  .part.creator {
+    display: inline-flex;
+    align-items: baseline;
+    min-width: 0;
+    max-width: 100%;
+  }
+  .part.creator .crumb {
+    min-width: 0;
+    text-align: start;
+    overflow-wrap: anywhere;
+  }
+  .part.creator .sep {
+    flex: none;
   }
   .crumb {
     border: 0;
@@ -592,6 +623,81 @@
     display: flex;
     gap: 2px;
     flex: none;
+  }
+  /* Phones: the creator, the date and the buttons on one row beside a
+     smaller picture, and the title under them across the whole width. */
+  @media (max-width: 760px) {
+    .intro {
+      display: grid;
+      grid-template-columns: auto minmax(0, 1fr) auto;
+      grid-template-areas:
+        'avatar sub actions'
+        'title title title'
+        'tags tags tags';
+      gap: 10px 12px;
+      align-items: center;
+    }
+    .meta {
+      display: contents;
+    }
+    .avatar-btn {
+      grid-area: avatar;
+    }
+    .avatar-btn :global(.avatar) {
+      width: 44px;
+      height: 44px;
+      border-radius: 12px;
+    }
+    .sub {
+      grid-area: sub;
+      line-height: 1.45;
+    }
+    .title {
+      grid-area: title;
+    }
+    .tags {
+      grid-area: tags;
+      margin-top: -4px;
+    }
+    .head-actions {
+      grid-area: actions;
+    }
+  }
+  /* Narrow phones: the buttons go under the byline, which keeps the width. */
+  @media (max-width: 400px) {
+    .intro {
+      grid-template-columns: auto minmax(0, 1fr);
+      grid-template-areas:
+        'avatar sub'
+        'avatar actions'
+        'title title'
+        'tags tags';
+      gap: 6px 12px;
+    }
+    .avatar-btn {
+      align-self: start;
+    }
+    .head-actions {
+      justify-self: start;
+      margin-left: -6px;
+    }
+  }
+  /* The same with large system text (App.svelte). */
+  :global(.tight) .intro {
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-areas:
+      'avatar sub'
+      'avatar actions'
+      'title title'
+      'tags tags';
+    gap: 6px 12px;
+  }
+  :global(.tight) .avatar-btn {
+    align-self: start;
+  }
+  :global(.tight) .head-actions {
+    justify-self: start;
+    margin-left: -6px;
   }
   .tabs {
     display: flex;
