@@ -22,7 +22,8 @@ export function describeError(error: unknown): string {
   if (raw.startsWith("Mega's free transfer quota is used up")) return t('error.megaQuota');
   if (raw.startsWith('internal error')) return t('error.internal');
   if (raw === 'timed out') return t('error.timeout');
-  if (raw === 'could not connect' || raw === 'connection dropped') return t('error.connection');
+  if (raw === 'could not connect') return t('error.unreachable');
+  if (raw === 'connection dropped') return t('error.connection');
   const http = /^HTTP (\d{3})$/.exec(raw);
   if (http) {
     const status = Number(http[1]);

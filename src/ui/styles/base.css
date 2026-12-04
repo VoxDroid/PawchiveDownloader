@@ -187,6 +187,9 @@ html.android .pdl-root ::-webkit-scrollbar {
   filter: blur(18px) saturate(0.6);
   transition: filter var(--dur) var(--ease);
 }
+/* On a touch screen a tap reveals the picture until the next tap elsewhere
+   (vite.config.ts leaves this rule as it is). */
+/* keep-hover */
 :root[data-blur='on']
   :is(
     .thumb,

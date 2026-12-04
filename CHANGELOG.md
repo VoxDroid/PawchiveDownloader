@@ -39,7 +39,13 @@ desktop app, and a fresh install starts with a short setup.
     open: the labels of the bottom bar and of filter buttons shrink to fit
     (or take a second line) instead of being cut off, and the search, filters
     and buttons of History, Downloads, Favorites and Statistics take lines of
-    their own.
+    their own. With very large text, Browse takes its layout for narrow
+    phones.
+  - On phones a post's title takes the whole width under the creator, the
+    date and the buttons; the trail of pages in Browse keeps the last two,
+    with … for the ones before; the arrows of the image viewers sit under
+    the picture, which gets the whole width; and the download totals show
+    two by two.
   - Back closes an open dialog or image viewer, as it does the More sheet,
     instead of leaving the page under it.
   - The bottom bar steps aside while the keyboard is up, so the page keeps
@@ -47,6 +53,12 @@ desktop app, and a fresh install starts with a short setup.
   - The image viewers take a pinch to zoom, a double tap for the actual size
     and a swipe for the next or previous file, and leave out the list of
     keyboard keys.
+  - It behaves as an app, not a web page: two fingers zoom only the pictures
+    in the viewers, never the whole app; a tap no longer flashes a box; and a
+    tapped button no longer stays lit, but shows its hover look while it is
+    pressed.
+  - On Android 12 and later the splash screen fades straight into the app,
+    without an empty screen and a loading page in between.
   - Text that speaks of the tray, the window or the keyboard has an Android
     wording in all nine languages.
   - When Android System WebView (or Chrome, which takes its place on some
@@ -70,8 +82,21 @@ desktop app, and a fresh install starts with a short setup.
   rounded corners.
 - Counts no longer read "1 posts", "1 pages" or "1 watched creators" in the
   remembered files, missing files, creator scan and restored backup messages.
-- Addresses such as `file://` or `ftp://` in Browse are refused instead of
-  being searched as a creator's name.
+- Addresses such as `javascript:`, `file://` or `ftp://` in Browse are
+  refused instead of being searched as a creator's name or read as a site
+  page.
+- Without a connection, the Browse pages say within seconds that the server
+  could not be reached, instead of showing Loading for up to an hour.
+  Downloads still wait for the connection to come back.
+- A post, creator or search that answered late no longer replaces the page
+  opened after it.
+- The search field of Recent posts no longer runs off narrow screens, and
+  the address bar shows the site and the search the list shows.
+- Long lists of posts no longer stutter in a fast scroll, most of all on
+  phones.
+- A download cut off by closing the app continues into its unfinished file
+  when the queue resumes, instead of starting again under a new name such as
+  `name (1).jpg` and leaving the unfinished file behind.
 - **A proxy that cannot be used no longer lets the app connect directly**:
   when the proxy address in Settings was not valid, the app went on without
   it and connected straight to the sites. It now connects to nothing and says

@@ -18,7 +18,7 @@ use crate::naming::template::{
     build_archive_path, build_file_path, validate_template, NameContext,
 };
 use crate::net::http::{user_agent, validate_proxy_url};
-use crate::pawchive::client::ApiError;
+use crate::pawchive::client::{interactive, ApiError};
 use crate::pawchive::types::{Creator, Post};
 use crate::pawchive::urls::{extract_links, parse_page_url, PageRef, Site};
 use crate::settings::{self, Settings};
@@ -275,16 +275,20 @@ pub async fn get_post(
     post_id: String,
 ) -> R<PostView> {
     let cancel = CancellationToken::new();
-    let post = core
-        .client
-        .get_post(&service, &creator_id, &post_id, &cancel)
-        .await
-        .map_err(api)?;
-    let creator = core
-        .client
-        .get_creator(&service, &creator_id, &cancel)
-        .await
-        .ok();
+    let (post, creator) = interactive(async {
+        let post = core
+            .client
+            .get_post(&service, &creator_id, &post_id, &cancel)
+            .await?;
+        let creator = core
+            .client
+            .get_creator(&service, &creator_id, &cancel)
+            .await
+            .ok();
+        Ok((post, creator))
+    })
+    .await
+    .map_err(api)?;
     let hashes: Vec<String> = post.files.iter().filter_map(|f| f.hash.clone()).collect();
     let known = core.store.known_hashes(&hashes).into_iter().collect();
     let favorite = core
@@ -319,9 +323,7 @@ pub async fn get_creator(
     creator_id: String,
 ) -> R<CreatorView> {
     let cancel = CancellationToken::new();
-    let creator = core
-        .client
-        .get_creator(&service, &creator_id, &cancel)
+    let creator = interactive(core.client.get_creator(&service, &creator_id, &cancel))
         .await
         .map_err(api)?;
     let watched = core
@@ -349,8 +351,7 @@ pub async fn get_linked_accounts(
     creator_id: String,
 ) -> R<Vec<Creator>> {
     let cancel = CancellationToken::new();
-    core.client
-        .get_linked(&service, &creator_id, &cancel)
+    interactive(core.client.get_linked(&service, &creator_id, &cancel))
         .await
         .map_err(api)
 }
@@ -369,8 +370,7 @@ pub async fn search_creators(
 ) -> R<crate::pawchive::directory::SearchResult> {
     let cancel = CancellationToken::new();
     let directory = core.directory(site.unwrap_or_default());
-    directory
-        .ensure(&core.client, now_ms(), refresh.unwrap_or(false), &cancel)
+    interactive(directory.ensure(&core.client, now_ms(), refresh.unwrap_or(false), &cancel))
         .await
         .map_err(api)?;
     let query: String = query.chars().take(200).collect();
@@ -756,17 +756,15 @@ pub async fn get_creator_posts(
     query: Option<String>,
 ) -> R<PostPage> {
     let cancel = CancellationToken::new();
-    let posts = core
-        .client
-        .get_creator_page(
-            &service,
-            &creator_id,
-            offset,
-            query.as_deref().filter(|q| !q.is_empty()),
-            &cancel,
-        )
-        .await
-        .map_err(api)?;
+    let posts = interactive(core.client.get_creator_page(
+        &service,
+        &creator_id,
+        offset,
+        query.as_deref().filter(|q| !q.is_empty()),
+        &cancel,
+    ))
+    .await
+    .map_err(api)?;
     Ok(post_page(&core, posts))
 }
 
@@ -778,16 +776,14 @@ pub async fn get_recent_posts(
     site: Option<Site>,
 ) -> R<PostPage> {
     let cancel = CancellationToken::new();
-    let posts = core
-        .client
-        .get_recent_posts(
-            site.unwrap_or_default(),
-            offset,
-            query.as_deref().filter(|q| !q.is_empty()),
-            &cancel,
-        )
-        .await
-        .map_err(api)?;
+    let posts = interactive(core.client.get_recent_posts(
+        site.unwrap_or_default(),
+        offset,
+        query.as_deref().filter(|q| !q.is_empty()),
+        &cancel,
+    ))
+    .await
+    .map_err(api)?;
     Ok(post_page(&core, posts))
 }
 

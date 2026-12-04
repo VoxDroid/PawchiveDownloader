@@ -2,30 +2,42 @@
   import type { Snippet } from 'svelte';
 
   /**
-   * Renders only the rows in view (plus a small overscan), so lists with
+   * Renders only the part of a long list around the view, so lists with
    * thousands of posts scroll as smoothly as short ones. Rows have a fixed
    * height.
+   *
+   * Rows come in blocks of BLOCK: the block in view and one on each side.
+   * Scrolling then adds and removes a whole block once in a while instead of
+   * a row for every row passed, which made a phone repaint the list on
+   * nearly every frame of a fling; a list of up to three blocks is never
+   * rebuilt while it scrolls.
    */
   interface Props {
     items: T[];
     rowHeight: number;
-    overscan?: number;
     key: (item: T) => string;
     row: Snippet<[T, number]>;
     empty?: Snippet;
   }
 
-  let { items, rowHeight, overscan = 6, key, row, empty }: Props = $props();
+  let { items, rowHeight, key, row, empty }: Props = $props();
+
+  const BLOCK = 50;
 
   let viewport = $state<HTMLDivElement>();
   let scrollTop = $state(0);
   let height = $state(400);
 
-  const start = $derived(Math.max(0, Math.floor(scrollTop / rowHeight) - overscan));
-  const end = $derived(
-    Math.min(items.length, Math.ceil((scrollTop + height) / rowHeight) + overscan),
+  const blockHeight = $derived(BLOCK * rowHeight);
+  const lastBlock = $derived(Math.max(0, Math.ceil(items.length / BLOCK) - 1));
+  const from = $derived(Math.max(0, Math.floor(scrollTop / blockHeight) - 1));
+  const to = $derived(Math.min(lastBlock, Math.floor((scrollTop + height) / blockHeight) + 1));
+  const blocks = $derived(
+    Array.from({ length: Math.max(0, to - from + 1) }, (_, i) => {
+      const start = (from + i) * BLOCK;
+      return { start, rows: items.slice(start, start + BLOCK) };
+    }),
   );
-  const visible = $derived(items.slice(start, end).map((item, i) => ({ item, index: start + i })));
 
   $effect(() => {
     if (!viewport) return;
@@ -50,12 +62,16 @@
     {@render empty()}
   {:else}
     <div class="spacer" style="height:{items.length * rowHeight}px">
-      {#each visible as entry (key(entry.item))}
+      {#each blocks as block (block.start)}
         <div
-          class="row"
-          style="transform:translateY({entry.index * rowHeight}px);height:{rowHeight}px"
+          class="block"
+          style="top:{block.start * rowHeight}px;height:{block.rows.length * rowHeight}px"
         >
-          {@render row(entry.item, entry.index)}
+          {#each block.rows as item, i (key(item))}
+            <div class="row" style="height:{rowHeight}px">
+              {@render row(item, block.start + i)}
+            </div>
+          {/each}
         </div>
       {/each}
     </div>
@@ -74,11 +90,11 @@
     position: relative;
     width: 100%;
   }
-  .row {
+  /* A block out of view is not painted. */
+  .block {
     position: absolute;
-    top: 0;
     left: 0;
     right: 0;
-    will-change: transform;
+    content-visibility: auto;
   }
 </style>

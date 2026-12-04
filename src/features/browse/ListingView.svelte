@@ -3,7 +3,7 @@
   import { untrack } from 'svelte';
   import { fade } from 'svelte/transition';
   import { api } from '../../lib/api';
-  import { SITES, type SiteId } from '../../lib/urls';
+  import { pageUrls, SITES, type SiteId } from '../../lib/urls';
   import Segmented from '../../ui/components/Segmented.svelte';
   import type { JobOverrides, Post } from '../../lib/types';
   import { t } from '../../ui/state/app.svelte';
@@ -19,7 +19,13 @@
   let {
     initialQuery,
     initialSite = 'pawchive',
-  }: { initialQuery: string | null; initialSite?: SiteId } = $props();
+    onaddress,
+  }: {
+    initialQuery: string | null;
+    initialSite?: SiteId;
+    /** The address of what the list shows now, for the link bar. */
+    onaddress?: (url: string) => void;
+  } = $props();
 
   let site = $state<SiteId>('pawchive');
   const PAGE = 50;
@@ -35,13 +41,18 @@
   let query = $state('');
   let applied = $state<string | null>(null);
   let busy = $state(false);
+  // Bumped when the list starts over: an answer for an earlier site or
+  // query that arrives late is dropped.
+  let generation = 0;
 
   async function loadMore() {
     if (loading || end) return;
+    const current = generation;
     loading = true;
     error = null;
     try {
       const page = await api.getRecentPosts(offset, applied, site);
+      if (current !== generation) return;
       const seen = new Set(posts.map((p) => p.id));
       posts = [...posts, ...page.posts.filter((p) => !seen.has(p.id))];
       downloaded = new Set([...downloaded, ...page.downloaded]);
@@ -49,19 +60,22 @@
       offset += PAGE;
       if (page.posts.length < PAGE) end = true;
     } catch (e) {
-      error = describeError(e);
+      if (current === generation) error = describeError(e);
     } finally {
-      loading = false;
+      if (current === generation) loading = false;
     }
   }
 
   function reset(q: string | null) {
+    generation += 1;
+    loading = false;
     applied = q;
     query = q ?? '';
     posts = [];
     offset = 0;
     end = false;
     selected = new Set();
+    onaddress?.(pageUrls.recent(site) + (q ? `?q=${encodeURIComponent(q)}` : ''));
     void loadMore();
   }
 
@@ -95,7 +109,9 @@
   <header>
     <div>
       <h2>{applied ? t('listing.searchTitle', { query: applied }) : t('listing.recentTitle')}</h2>
-      <p class="faint">{t('listing.body')}</p>
+      <p class="faint">
+        {t('listing.body', { site: SITES.find((s) => s.id === site)?.name ?? '' })}
+      </p>
     </div>
     <Segmented
       size="sm"
@@ -174,6 +190,7 @@
 <style>
   .listing {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 14px;
   }
   header {
@@ -191,10 +208,11 @@
     display: flex;
     gap: 8px;
     align-items: center;
-    min-width: 320px;
+    min-width: min(320px, 100%);
   }
   form :global(> :first-child) {
     flex: 1;
+    min-width: 0;
   }
   .bar {
     display: flex;
@@ -213,5 +231,10 @@
   .more {
     display: flex;
     justify-content: center;
+  }
+  @media (max-width: 760px) {
+    form {
+      flex: 1 1 100%;
+    }
   }
 </style>

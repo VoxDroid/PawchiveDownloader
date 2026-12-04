@@ -76,8 +76,16 @@
     entries = [];
   }
 
+  // One formatter for every row: making one per row is slow.
+  const clock = new Intl.DateTimeFormat(undefined, {
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+  });
+
   function time(at: number) {
-    return new Date(at).toLocaleTimeString(undefined, { hour12: false });
+    return clock.format(at);
   }
 </script>
 

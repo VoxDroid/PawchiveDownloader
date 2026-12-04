@@ -46,6 +46,13 @@
   let failedToStart = $state<string | null>(null);
   let dragging = $state(false);
 
+  // Android keeps its splash screen up until the first real screen is
+  // ready (MainActivity.holdSplash), so the start goes from the splash
+  // straight to the app.
+  $effect(() => {
+    if (failedToStart || (app.ready && setup.ready)) document.documentElement.dataset.ready = '1';
+  });
+
   const GROUPS = ['main', 'library', 'app'] as const;
 
   onMount(() => {
@@ -213,6 +220,32 @@
     return () => narrowQuery.removeEventListener('change', update);
   });
   const phone = $derived(isAndroid() && narrow);
+  // A narrow phone, or one whose large system text makes it one: Android's
+  // text size scales the type but not what CSS widths match, so the layouts
+  // for narrow phones also follow this class. It is checked again when the
+  // app comes back, as after a change of the text size in the system settings.
+  let tight = $state(false);
+  $effect(() => {
+    if (!phone) {
+      tight = false;
+      return;
+    }
+    const probe = document.createElement('span');
+    probe.style.cssText = 'position:absolute;visibility:hidden;font-size:100px';
+    const update = () => {
+      document.body.append(probe);
+      const scale = parseFloat(getComputedStyle(probe).fontSize) / 100 || 1;
+      probe.remove();
+      tight = innerWidth / scale < 400;
+    };
+    update();
+    addEventListener('resize', update);
+    document.addEventListener('visibilitychange', update);
+    return () => {
+      removeEventListener('resize', update);
+      document.removeEventListener('visibilitychange', update);
+    };
+  });
   /** The bottom tabs' height, for what sits above them (--tabs-h). */
   let tabsHeight = $state(66);
 
@@ -306,6 +339,7 @@
     class="layout"
     class:collapsed={collapsed && !phone}
     class:phone
+    class:tight
     style:--tabs-h={phone ? `${typing ? 0 : tabsHeight}px` : null}
     role="application"
     {ondragover}

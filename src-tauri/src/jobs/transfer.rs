@@ -136,12 +136,17 @@ pub fn numbered(path: &Path, n: u32) -> PathBuf {
 
 /// Decides which file an item writes to. `taken` reports paths another
 /// transfer of this app already claimed. None means skip (it exists).
+///
+/// A part file that no transfer claims was left by this app when it closed
+/// or was killed in the middle of a transfer, before the name was saved:
+/// the file continues there rather than starting over under a new name
+/// next to it.
 pub fn choose_target(
     wanted: &Path,
     conflict: ConflictAction,
     taken: impl Fn(&Path) -> bool,
 ) -> Option<PathBuf> {
-    let busy = |p: &Path| p.exists() || part_path(p).exists() || taken(p);
+    let busy = |p: &Path| p.exists() || taken(p);
     if !busy(wanted) {
         return Some(wanted.to_path_buf());
     }
@@ -464,6 +469,29 @@ mod tests {
         assert_eq!(
             choose_target(&wanted, ConflictAction::Uniquify, move |p| p == taken),
             Some(dir.path().join("x (2).txt"))
+        );
+    }
+
+    #[test]
+    fn a_left_over_part_file_is_continued() {
+        let dir = tempfile::tempdir().unwrap();
+        let wanted = dir.path().join("01_a.jpg");
+        std::fs::write(part_path(&wanted), "half").unwrap();
+        for conflict in [
+            ConflictAction::Skip,
+            ConflictAction::Uniquify,
+            ConflictAction::Overwrite,
+        ] {
+            assert_eq!(
+                choose_target(&wanted, conflict, |_| false),
+                Some(wanted.clone())
+            );
+        }
+        // Unless a running transfer is writing it.
+        let busy = wanted.clone();
+        assert_eq!(
+            choose_target(&wanted, ConflictAction::Uniquify, move |p| p == busy),
+            Some(dir.path().join("01_a (1).jpg"))
         );
     }
 

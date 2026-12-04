@@ -564,4 +564,52 @@ mod tests {
         assert_eq!(s.proxy.mode, ProxyMode::System);
         assert_eq!(s.theme, "plum");
     }
+
+    /// A settings file edited by hand, from another program or on purpose:
+    /// every value the wrong type or absurd. The defaults take their place.
+    #[test]
+    fn hostile_settings_files_fall_back_to_defaults() {
+        let d = Settings::default();
+        let keys: Vec<String> = serde_json::to_value(&d)
+            .unwrap()
+            .as_object()
+            .unwrap()
+            .keys()
+            .cloned()
+            .collect();
+        let long = "x".repeat(100_000);
+        let hostile = [
+            json!(null),
+            json!(-1),
+            json!(u64::MAX),
+            json!(1e308),
+            json!("lots"),
+            json!(long),
+            json!(true),
+            json!([1, 2, 3]),
+            json!({"nested": {"deeper": [null]}}),
+            json!("../../../../etc"),
+            json!("{post_id}/../../{title}"),
+            json!("\u{0}\u{202e}"),
+        ];
+        for value in &hostile {
+            let file: serde_json::Map<String, Value> =
+                keys.iter().map(|k| (k.clone(), value.clone())).collect();
+            let s = coerce(&Value::Object(file));
+            assert!((1..=MAX_CONCURRENCY).contains(&s.concurrency), "{value}");
+            assert!(
+                s.theme == "system" || THEMES.contains(&s.theme.as_str()),
+                "{value}"
+            );
+            assert!(!s.folder_template.is_empty() && !s.file_template.is_empty());
+            assert!(s.max_retries <= 50);
+            assert!(s.schedule_start.len() <= 5 && s.schedule_end.len() <= 5);
+            assert!(s.download_dir.len() < 1000);
+        }
+        // Not an object at all.
+        for value in &hostile {
+            let s = coerce(value);
+            assert_eq!(s.concurrency, d.concurrency);
+        }
+    }
 }

@@ -188,6 +188,11 @@ pub fn parse_page_url(input: &str) -> PageRef {
     let Ok(url) = Url::parse(&candidate) else {
         return PageRef::Other;
     };
+    // Only web addresses: javascript:// or file:// with the site's name
+    // after it is not a page of the site.
+    if !matches!(url.scheme(), "http" | "https") {
+        return PageRef::Other;
+    }
     let Some(host) = url.host_str() else {
         return PageRef::Other;
     };
@@ -656,5 +661,42 @@ mod tests {
                 );
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod hostile {
+    use super::*;
+
+    #[test]
+    fn lookalikes_and_odd_links() {
+        let other = [
+            "https://pawchive.pw.evil.example/patreon/user/1/post/2",
+            "https://evil.example/pawchive.pw/patreon/user/1/post/2",
+            "https://pawchive-pw.example/patreon/user/1/post/2",
+            "https://xn--pawchve-lza.pw/patreon/user/1/post/2",
+            "",
+            "   ",
+            "https://",
+            "https://pawchive.pw:99999/patreon/user/1",
+        ];
+        for link in other {
+            assert_eq!(parse_page_url(link), PageRef::Other, "{link}");
+        }
+        // Does not panic on huge or strange input.
+        let _ = parse_page_url(&"a".repeat(1_000_000));
+        let _ = parse_page_url(&format!("https://pawchive.pw/{}", "x/".repeat(100_000)));
+        let _ = parse_page_url("https://pawchive.pw/patreon/user/\u{0}/post/\u{202e}");
+        for link in [
+            "javascript://pawchive.pw/patreon/user/1/post/2",
+            "file://pawchive.pw/patreon/user/1/post/2",
+            "ftp://pawchive.pw/patreon/user/1/post/2",
+        ] {
+            assert_eq!(parse_page_url(link), PageRef::Other, "{link}");
+        }
+        assert!(matches!(
+            parse_page_url("HTTPS://PAWCHIVE.PW/patreon/user/1/post/2"),
+            PageRef::Post { .. }
+        ));
     }
 }

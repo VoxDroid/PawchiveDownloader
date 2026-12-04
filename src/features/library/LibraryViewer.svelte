@@ -238,6 +238,17 @@
         {/each}
       </div>
     {/if}
+    {#if items.length > 1}
+      <!-- Phones: the buttons sit under the picture, which keeps the width. -->
+      <div class="pager">
+        <button class="page" aria-label={t('lightbox.previous')} onclick={() => step(-1)}>
+          <Icon name="chevronLeft" size={24} />
+        </button>
+        <button class="page" aria-label={t('lightbox.next')} onclick={() => step(1)}>
+          <Icon name="chevronRight" size={24} />
+        </button>
+      </div>
+    {/if}
     <footer class="faint">{t('library.keys')}</footer>
   </div>
 {/if}
@@ -248,7 +259,7 @@
     inset: 0;
     z-index: 100;
     display: grid;
-    grid-template-rows: auto 1fr auto auto;
+    grid-template-rows: auto 1fr auto auto auto;
     /* One column as wide as the screen: a long file name in the header
        would otherwise widen it, and the picture with it, past the edge. */
     grid-template-columns: minmax(0, 1fr);
@@ -264,6 +275,7 @@
   header,
   .stage,
   .strip,
+  .pager,
   footer {
     position: relative;
   }
@@ -368,7 +380,6 @@
   }
   .strip {
     display: flex;
-    justify-content: center;
     gap: 6px;
     padding: 10px 14px 0;
     overflow-x: auto;
@@ -389,6 +400,14 @@
     transition:
       opacity var(--dur-fast) var(--ease),
       border-color var(--dur-fast) var(--ease);
+  }
+  /* Centered while they fit; once they scroll, the first ones stay
+     reachable (justify-content: center would cut them off). */
+  .thumb:first-child {
+    margin-left: auto;
+  }
+  .thumb:last-child {
+    margin-right: auto;
   }
   .thumb:hover {
     opacity: 1;
@@ -411,6 +430,37 @@
   @media (hover: none) {
     footer {
       display: none;
+    }
+  }
+  .pager {
+    display: none;
+  }
+  /* Phones: the picture takes the whole width, the buttons go under it. */
+  @media (max-width: 760px) {
+    .stage {
+      padding: 0;
+    }
+    .stage .nav {
+      display: none;
+    }
+    .pager {
+      display: flex;
+      justify-content: center;
+      gap: 48px;
+      padding: 8px 14px 10px;
+    }
+    .page {
+      display: grid;
+      place-items: center;
+      width: 48px;
+      height: 44px;
+      border-radius: 99px;
+      border: 1px solid rgb(255 255 255 / 0.14);
+      background: rgb(255 255 255 / 0.08);
+      color: #fff;
+    }
+    .page:active {
+      background: rgb(255 255 255 / 0.18);
     }
   }
 </style>

@@ -114,6 +114,14 @@
     if (view) view.title = title;
   }
 
+  /** A page that changed what it shows (another site, a search) says where. */
+  function setAddress(id: number, url: string) {
+    const view = views.find((v) => v.id === id);
+    if (!view || view.input === url) return;
+    view.input = url;
+    if (view === views.at(-1)) input = url;
+  }
+
   /** Back to the page before, still loaded; from the first page, the start. */
   function back() {
     const leaving = views.at(-1);
@@ -338,16 +346,32 @@
         <span>{t('browse.start')}</span>
       </button>
       {#each views as view, i (view.id)}
-        <Icon name="chevronRight" size={14} />
-        {#if i === views.length - 1}
-          <span class="crumb now truncate" aria-current="page">
-            {view.title || fallbackTitle(view.current)}
+        {#if i === views.length - 2 && i > 0}
+          {@const earlier = views[i - 1]!}
+          <!-- Phones show only the last two pages; this steps back past them. -->
+          <span class="step fold">
+            <Icon name="chevronRight" size={14} />
+            <button
+              class="crumb"
+              aria-label={earlier.title || fallbackTitle(earlier.current)}
+              onclick={() => backTo(i - 1)}
+            >
+              …
+            </button>
           </span>
-        {:else}
-          <button class="crumb truncate" onclick={() => backTo(i)}>
-            {view.title || fallbackTitle(view.current)}
-          </button>
         {/if}
+        <span class="step" class:far={i < views.length - 2} class:prev={i === views.length - 2}>
+          <Icon name="chevronRight" size={14} />
+          {#if i === views.length - 1}
+            <span class="crumb now truncate" aria-current="page">
+              {view.title || fallbackTitle(view.current)}
+            </span>
+          {:else}
+            <button class="crumb truncate" onclick={() => backTo(i)}>
+              {view.title || fallbackTitle(view.current)}
+            </button>
+          {/if}
+        </span>
       {/each}
       {#if ahead.length}
         <span class="spacer"></span>
@@ -382,7 +406,11 @@
           ontitle={(title) => setTitle(view.id, title)}
         />
       {:else if c.kind === 'listing'}
-        <ListingView initialQuery={c.query} initialSite={c.site ?? 'pawchive'} />
+        <ListingView
+          initialQuery={c.query}
+          initialSite={c.site ?? 'pawchive'}
+          onaddress={(url) => setAddress(view.id, url)}
+        />
       {:else if c.kind === 'search'}
         <CreatorSearch query={c.query} />
       {/if}
@@ -578,7 +606,18 @@
     color: var(--text-faint);
     font-size: var(--fs-sm);
   }
-  .trail > :global(.icon) {
+  .trail :global(.icon) {
+    flex: none;
+  }
+  .step {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+    flex: 0 1 auto;
+  }
+  .step.fold {
+    display: none;
     flex: none;
   }
   .crumb {
@@ -780,6 +819,26 @@
     }
     .linkbar .divider {
       display: none;
+    }
+    /* The trail keeps the last two pages; "…" steps back past them. */
+    .step.far {
+      display: none;
+    }
+    .crumb.home span {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+    }
+    .step.fold {
+      display: flex;
+    }
+    /* The page before keeps a readable part of its name. */
+    .step.prev {
+      flex: none;
+      max-width: 40%;
     }
     .hello {
       gap: 14px;
