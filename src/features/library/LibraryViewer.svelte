@@ -249,6 +249,9 @@
     z-index: 100;
     display: grid;
     grid-template-rows: auto 1fr auto auto;
+    /* One column as wide as the screen: a long file name in the header
+       would otherwise widen it, and the picture with it, past the edge. */
+    grid-template-columns: minmax(0, 1fr);
     color: #fff;
   }
   .scrim {
