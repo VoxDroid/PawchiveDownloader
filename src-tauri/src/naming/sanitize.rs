@@ -213,3 +213,74 @@ mod tests {
         assert!(sanitize_path(&unicode).chars().count() <= MAX_PATH_LENGTH);
     }
 }
+
+#[cfg(test)]
+mod hostile {
+    use super::*;
+
+    /// Names a server or a template could produce that try to escape the
+    /// download folder, crash a file system or hide what a file is.
+    #[test]
+    fn hostile_names_stay_safe() {
+        let zalgo = format!("a{}", "\u{0301}".repeat(2000));
+        let long = "x".repeat(10_000);
+        let emoji = "😀".repeat(300);
+        let cjk = "漢".repeat(300);
+        let inputs = [
+            r"..\..\Windows\System32",
+            "../../../etc/passwd",
+            "....//....//x",
+            "/absolute/path",
+            r"C:\Users\x",
+            r"\\server\share\x",
+            "a\u{0}b/c\u{7}d",
+            "\u{202e}gpj.exe",
+            "CON",
+            "con.txt",
+            "NUL.tar.gz",
+            "COM1/LPT9/aux ",
+            " . / .. / ... ",
+            "file.exe",
+            "trailing. . .",
+            "%2e%2e/%2e%2e/x",
+            &zalgo,
+            &long,
+            &emoji,
+            &cjk,
+            "",
+            "/",
+            "\u{feff}\u{200b}",
+        ];
+        for input in inputs {
+            let out = sanitize_path(input);
+            assert!(!out.is_empty(), "{input:?}");
+            assert!(
+                !out.starts_with('/') && !out.starts_with('\\'),
+                "{input:?} -> {out}"
+            );
+            for seg in out.split('/') {
+                assert!(
+                    !seg.is_empty() && seg != "." && seg != "..",
+                    "{input:?} -> {out}"
+                );
+                assert!(
+                    seg.len() <= MAX_SEGMENT_BYTES + 4,
+                    "{input:?}: {} bytes",
+                    seg.len()
+                );
+                assert!(
+                    !seg.ends_with('.') && !seg.ends_with(' '),
+                    "{input:?} -> {seg:?}"
+                );
+                assert!(
+                    !seg.contains(['\\', ':', '*', '?', '"', '<', '>', '|']),
+                    "{seg:?}"
+                );
+                assert!(!seg.chars().any(is_invisible), "{input:?} -> {seg:?}");
+                let stem = seg.split('.').next().unwrap_or(seg);
+                assert!(!RESERVED.is_match(stem), "{input:?} -> {seg:?}");
+            }
+            assert!(out.chars().count() <= MAX_PATH_LENGTH + 10, "{input:?}");
+        }
+    }
+}
