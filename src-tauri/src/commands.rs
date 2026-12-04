@@ -1332,7 +1332,7 @@ pub async fn reveal_path(app: AppHandle, path: String) -> R<bool> {
     // The app's own files on Android (a crash report) are out of reach of
     // any file manager: a text file opens by itself instead.
     #[cfg(target_os = "android")]
-    if p.is_file() && !crate::settings::usable_download_dir(&path) {
+    if p.is_file() && !crate::settings::in_shared_storage(&path) {
         let name = p.file_name().and_then(|n| n.to_str()).unwrap_or_default();
         if !(name.starts_with("crash-") && name.ends_with(".txt")) {
             return Err("not-in-storage".into());

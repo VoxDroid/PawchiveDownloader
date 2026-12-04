@@ -185,14 +185,21 @@ pub fn usable_download_dir(path: &str) -> bool {
         return false;
     }
     if cfg!(target_os = "android") {
-        // Within shared storage, and staying there.
-        let inside = p.starts_with("/storage") || p.starts_with("/sdcard");
-        let climbs = p
-            .components()
-            .any(|c| matches!(c, std::path::Component::ParentDir));
-        return inside && !climbs;
+        return in_shared_storage(path);
     }
     true
+}
+
+/// Whether a file or folder is within Android's shared storage, and stays
+/// there (no `..`): the only place other apps, such as file managers and
+/// galleries, can see. Only meaningful on Android.
+pub fn in_shared_storage(path: &str) -> bool {
+    let p = std::path::Path::new(path);
+    let inside = p.starts_with("/storage") || p.starts_with("/sdcard");
+    let climbs = p
+        .components()
+        .any(|c| matches!(c, std::path::Component::ParentDir));
+    p.has_root() && inside && !climbs
 }
 
 impl Default for Settings {
@@ -492,6 +499,17 @@ mod tests {
         let dir = exe.parent().unwrap();
         assert!(usable_download_dir(dir.to_str().unwrap()));
         assert!(!usable_download_dir("relative/folder"));
+    }
+
+    #[test]
+    fn shared_storage_holds_files_too() {
+        // A downloaded file is in shared storage like its folder (revealing
+        // it once failed because only folders were taken).
+        assert!(in_shared_storage("/storage/emulated/0/Download/Pawchive/a.jpg"));
+        assert!(in_shared_storage("/sdcard/Download/Pawchive"));
+        assert!(!in_shared_storage("/data/user/0/app/files/crash-1.txt"));
+        assert!(!in_shared_storage("/storage/emulated/0/../../data/x"));
+        assert!(!in_shared_storage("storage/emulated/0/a.jpg"));
     }
 
     #[test]
