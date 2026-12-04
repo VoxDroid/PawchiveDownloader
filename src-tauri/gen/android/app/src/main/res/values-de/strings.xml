@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Asked when the web view is too old for the pages (MainActivity). -->
+    <string name="webview_title">%1$s aktualisieren</string>
+    <string name="webview_body">Pawchive Downloader zeigt seine Seiten mit %1$s an und braucht Version %2$d oder neuer. Auf diesem Gerät ist Version %3$s installiert, daher funktionieren Teile der App nicht. Aktualisiere es im Play Store und öffne die App dann erneut.</string>
+    <string name="webview_update">Aktualisieren</string>
+    <string name="webview_later">Später</string>
+</resources>

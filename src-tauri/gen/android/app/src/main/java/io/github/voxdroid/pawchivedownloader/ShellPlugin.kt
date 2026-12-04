@@ -196,8 +196,14 @@ class ShellPlugin(private val activity: Activity) : Plugin(activity) {
 
   /**
    * Opens a folder of shared storage in the system's file manager. Android
-   * has no common way to do that; the documents app ("Files") answers this
-   * one on most phones.
+   * has no common way to do that; the system's documents app ("Files")
+   * opens a folder of its own storage provider, and older ones only its top.
+   * Other file managers (Samsung's My Files) may take the folder too.
+   *
+   * No read permission is passed on: the app has none to give for the
+   * provider's addresses (it reads the folder by its path), and asking for
+   * one throws a SecurityException when the app that takes the intent is
+   * not the documents app.
    */
   @Command
   fun openFolder(invoke: Invoke) {
@@ -213,19 +219,38 @@ class ShellPlugin(private val activity: Activity) : Plugin(activity) {
         return
       }
     }
-    val uri = DocumentsContract.buildDocumentUri(
-      "com.android.externalstorage.documents", "primary:$relative"
+    val folderIntent = Intent(Intent.ACTION_VIEW).setDataAndType(
+      DocumentsContract.buildDocumentUri(STORAGE_PROVIDER, "primary:$relative"),
+      DocumentsContract.Document.MIME_TYPE_DIR
     )
-    val intent = Intent(Intent.ACTION_VIEW)
-      .setDataAndType(uri, DocumentsContract.Document.MIME_TYPE_DIR)
-      .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-    try {
-      activity.startActivity(intent)
-      invoke.resolve()
-    } catch (e: ActivityNotFoundException) {
-      invoke.reject("no-app")
+    val rootIntent = Intent(Intent.ACTION_VIEW).setDataAndType(
+      DocumentsContract.buildRootUri(STORAGE_PROVIDER, "primary"),
+      DocumentsContract.Root.MIME_TYPE_ITEM
+    )
+    val tries = listOfNotNull(
+      documentsApp(folderIntent)?.let { Intent(folderIntent).setPackage(it) },
+      documentsApp(rootIntent)?.let { Intent(rootIntent).setPackage(it) },
+      folderIntent,
+    )
+    for (intent in tries) {
+      try {
+        activity.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        invoke.resolve()
+        return
+      } catch (e: ActivityNotFoundException) {
+        // The next way.
+      } catch (e: SecurityException) {
+        // The next way.
+      }
     }
+    invoke.reject("no-app")
   }
+
+  /** The system's documents app, when it takes this intent. */
+  private fun documentsApp(intent: Intent): String? =
+    activity.packageManager.queryIntentActivities(intent, 0)
+      .map { it.activityInfo.packageName }
+      .firstOrNull { it.endsWith(".documentsui") }
 
   /** Reads a text file the system file picker handed out. */
   @Command
@@ -333,15 +358,8 @@ class ShellPlugin(private val activity: Activity) : Plugin(activity) {
    */
   @Command
   fun openNotificationSettings(invoke: Invoke) {
-    val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-      Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-        .putExtra(Settings.EXTRA_APP_PACKAGE, activity.packageName)
-    } else {
-      Intent(
-        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-        Uri.parse("package:${activity.packageName}")
-      )
-    }
+    val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+      .putExtra(Settings.EXTRA_APP_PACKAGE, activity.packageName)
     try {
       activity.startActivity(intent)
     } catch (e: ActivityNotFoundException) {
@@ -377,5 +395,6 @@ class ShellPlugin(private val activity: Activity) : Plugin(activity) {
 
   companion object {
     const val MAX_TEXT_FILE = 8 * 1024 * 1024
+    const val STORAGE_PROVIDER = "com.android.externalstorage.documents"
   }
 }

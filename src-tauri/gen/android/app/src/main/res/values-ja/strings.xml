@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Asked when the web view is too old for the pages (MainActivity). -->
+    <string name="webview_title">%1$s を更新してください</string>
+    <string name="webview_body">Pawchive Downloader は %1$s で画面を表示するため、バージョン %2$d 以降が必要です。この端末のバージョンは %3$s なので、アプリの一部が動作しません。Play ストアで更新してから、アプリを開き直してください。</string>
+    <string name="webview_update">更新</string>
+    <string name="webview_later">後で</string>
+</resources>

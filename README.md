@@ -13,7 +13,7 @@
   <a href="https://github.com/VoxDroid/PawchiveDownloader/actions/workflows/ci.yml"><img src="https://github.com/VoxDroid/PawchiveDownloader/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License" /></a>
   <img src="https://img.shields.io/badge/Windows%20%7C%20macOS%20%7C%20Linux-desktop-5aa9ff" alt="Platforms" />
-  <img src="https://img.shields.io/badge/Android-7.0%2B-3ccf91" alt="Android 7.0 and newer" />
+  <img src="https://img.shields.io/badge/Android-8.0%2B-3ccf91" alt="Android 8.0 and newer" />
   <img src="https://img.shields.io/badge/Tauri%202%20%2B%20Rust%20%2B%20Svelte%205-8b7cf6" alt="Stack" />
   <img src="https://img.shields.io/badge/sites-Pawchive%20%7C%20Kemono%20%7C%20Coomer-f5a524" alt="Sites" />
   <img src="https://img.shields.io/badge/languages-9-3ccf91" alt="Languages" />
@@ -209,7 +209,7 @@ On Windows the app uses the Microsoft Edge WebView2 Runtime, which Windows 10 an
 
 ## On Android
 
-The same app runs on Android 7.0 and newer, on phones and tablets. Phones get a bar at the bottom (Browse, Downloads, Library, Watchlist, and More for the other pages); tablets keep the sidebar.
+The same app runs on Android 8.0 and newer, on phones and tablets. Phones get a bar at the bottom (Browse, Downloads, Library, Watchlist, and More for the other pages); tablets keep the sidebar.
 
 - **Downloads keep going in the background**, with their progress in a notification. Back on the first page leaves the app running. Swiping it away from the recent apps ends it, and its downloads with it; they resume when the app is opened again.
 - **Share a link to the app** from the browser or any other app, even inside a longer text, or open Pawchive, Kemono and Coomer links with it.

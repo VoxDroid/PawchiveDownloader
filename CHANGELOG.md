@@ -13,7 +13,7 @@ desktop app, and a fresh install starts with a short setup.
 
 ### Added
 
-- **Android** (7.0 and newer): the whole app, with the same download engine.
+- **Android** (8.0 and newer): the whole app, with the same download engine.
   - Phones get a bar at the bottom with Browse, Downloads, Library and
     Watchlist, and More for the other pages; tablets keep the sidebar.
     Every page fits a phone's width, and the download bar stays at the
@@ -29,9 +29,10 @@ desktop app, and a fresh install starts with a short setup.
   - Share a link to the app from any app, even inside a longer text, or open
     Pawchive, Kemono and Coomer links with it.
   - Downloads go to `Download/Pawchive`, where gallery and file apps see
-    them. Downloaded files and folders open in other apps, and settings,
-    backups, history and favorites export and import through Android's file
-    dialogs.
+    them. Downloaded files and folders open in other apps (Show in folder
+    opens the system's Files app at the file's folder, also on phones whose
+    own file manager is another one), and settings, backups, history and
+    favorites export and import through Android's file dialogs.
   - The status and navigation bars follow the theme, also after the
     system's text or display size changed while the app was open.
   - Large system text sizes are followed, also when changed while the app is
@@ -48,6 +49,9 @@ desktop app, and a fresh install starts with a short setup.
     keyboard keys.
   - Text that speaks of the tray, the window or the keyboard has an Android
     wording in all nine languages.
+  - When Android System WebView (or Chrome, which takes its place on some
+    phones) is too old for the app's pages, older than version 111, the app
+    says so at start, with a button to update it from the Play Store.
   - Official builds include a signed APK for 64-bit and 32-bit ARM phones
     and tablets, on Ko-fi next to the desktop installers.
   - Not on Android: the tray, start at sign-in, the browser extension,
@@ -96,6 +100,9 @@ desktop app, and a fresh install starts with a short setup.
   the folder in use.
 - The free-space and schedule banner above Browse is no longer partly hidden
   under the address bar.
+- The image viewers stay within the window when a file's name is longer
+  than the window is wide (common on Coomer), instead of the picture running
+  off its edge.
 - Actual size in the image viewers (the 1:1 button, the 1 key and a double
   click) shows one image pixel per screen pixel on high-resolution displays
   too, as its tip says, instead of zooming in further.
