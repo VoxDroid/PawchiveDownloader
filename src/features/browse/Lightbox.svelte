@@ -188,6 +188,17 @@
         </button>
       {/if}
     </div>
+    {#if files.length > 1}
+      <!-- Phones: the buttons sit under the picture, which keeps the width. -->
+      <div class="pager">
+        <button class="page" aria-label={t('lightbox.previous')} onclick={() => step(-1)}>
+          <Icon name="chevronLeft" size={24} />
+        </button>
+        <button class="page" aria-label={t('lightbox.next')} onclick={() => step(1)}>
+          <Icon name="chevronRight" size={24} />
+        </button>
+      </div>
+    {/if}
     <footer class="faint">{t('lightbox.keys')}</footer>
   </div>
 {/if}
@@ -198,7 +209,7 @@
     inset: 0;
     z-index: 100;
     display: grid;
-    grid-template-rows: auto 1fr auto;
+    grid-template-rows: auto 1fr auto auto;
     /* One column as wide as the screen: a long file name in the header
        would otherwise widen it, and the picture with it, past the edge. */
     grid-template-columns: minmax(0, 1fr);
@@ -213,6 +224,7 @@
   }
   header,
   .stage,
+  .pager,
   footer {
     position: relative;
   }
@@ -325,6 +337,37 @@
   @media (hover: none) {
     footer {
       display: none;
+    }
+  }
+  .pager {
+    display: none;
+  }
+  /* Phones: the picture takes the whole width, the buttons go under it. */
+  @media (max-width: 760px) {
+    .stage {
+      padding: 0;
+    }
+    .stage .nav {
+      display: none;
+    }
+    .pager {
+      display: flex;
+      justify-content: center;
+      gap: 48px;
+      padding: 8px 14px 10px;
+    }
+    .page {
+      display: grid;
+      place-items: center;
+      width: 48px;
+      height: 44px;
+      border-radius: 99px;
+      border: 1px solid rgb(255 255 255 / 0.14);
+      background: rgb(255 255 255 / 0.08);
+      color: #fff;
+    }
+    .page:active {
+      background: rgb(255 255 255 / 0.18);
     }
   }
 </style>
