@@ -46,6 +46,13 @@
   let failedToStart = $state<string | null>(null);
   let dragging = $state(false);
 
+  // Android keeps its splash screen up until the first real screen is
+  // ready (MainActivity.holdSplash), so the start goes from the splash
+  // straight to the app.
+  $effect(() => {
+    if (failedToStart || (app.ready && setup.ready)) document.documentElement.dataset.ready = '1';
+  });
+
   const GROUPS = ['main', 'library', 'app'] as const;
 
   onMount(() => {

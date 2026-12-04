@@ -4,9 +4,14 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.res.Configuration
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.view.View
 import android.webkit.WebView
+import androidx.annotation.RequiresApi
 import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AlertDialog
 import androidx.core.view.ViewCompat
@@ -15,6 +20,8 @@ import kotlin.math.roundToInt
 
 class MainActivity : TauriActivity() {
   private var webView: WebView? = null
+
+  private val handler = Handler(Looper.getMainLooper())
 
   override fun onCreate(savedInstanceState: Bundle?) {
     enableEdgeToEdge()
@@ -33,7 +40,61 @@ class MainActivity : TauriActivity() {
       WindowInsetsCompat.CONSUMED
     }
     if (savedInstanceState == null) checkWebView()
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && webViewMajor() >= MIN_WEBVIEW) {
+      holdSplash()
+    }
   }
+
+  /**
+   * Android 12 and later: the splash screen stays over the app until the
+   * page has its first real screen and the web view has drawn it, then
+   * fades. Without this the splash gave way to an empty window while the
+   * web view started, then to the page's own loading screen. The page says
+   * it is ready with data-ready on its root (App.svelte); after
+   * SPLASH_MAX_MS the splash goes in any case.
+   */
+  @RequiresApi(Build.VERSION_CODES.S)
+  private fun holdSplash() {
+    val started = SystemClock.uptimeMillis()
+    splashScreen.setOnExitAnimationListener { splash ->
+      var gone = false
+      fun leave() {
+        if (gone) return
+        gone = true
+        splash.animate()
+          .alpha(0f)
+          .setDuration(SPLASH_FADE_MS)
+          .withEndAction { splash.remove() }
+          .start()
+      }
+      fun check() {
+        if (gone) return
+        val view = webView
+        if (view == null || SystemClock.uptimeMillis() - started > SPLASH_MAX_MS) {
+          leave()
+          return
+        }
+        view.evaluateJavascript("document.documentElement.dataset.ready === '1'") { result ->
+          if (result == "true") {
+            view.postVisualStateCallback(
+              0,
+              object : WebView.VisualStateCallback() {
+                override fun onComplete(requestId: Long) = leave()
+              }
+            )
+          } else {
+            handler.postDelayed({ check() }, SPLASH_POLL_MS)
+          }
+        }
+      }
+      // Whatever happens to the page, the splash does not stay.
+      handler.postDelayed({ leave() }, SPLASH_MAX_MS)
+      check()
+    }
+  }
+
+  private fun webViewMajor(): Int =
+    WebView.getCurrentWebViewPackage()?.versionName?.substringBefore('.')?.toIntOrNull() ?: 0
 
   /**
    * The pages need a recent web view (CSS color-mix, structuredClone and
@@ -102,5 +163,10 @@ class MainActivity : TauriActivity() {
   companion object {
     /** The oldest web view (Chrome) version the pages work with. */
     const val MIN_WEBVIEW = 111
+
+    /** The longest the splash screen waits for the page. */
+    const val SPLASH_MAX_MS = 5000L
+    const val SPLASH_POLL_MS = 50L
+    const val SPLASH_FADE_MS = 180L
   }
 }
