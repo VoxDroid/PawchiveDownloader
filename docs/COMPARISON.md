@@ -30,7 +30,7 @@ documentation does not mention it (it may still exist).
 ## At a glance
 
 Sizes are the Windows download of each project's latest release on
-GitHub, checked on 2026-11-19 (this app's on 2026-12-01, for 2.1.2); stars
+GitHub, checked on 2026-11-19 (this app's on 2026-12-04, for 2.2.0); stars
 show how many people follow each project there.
 
 |                  | This app                                           | whyamihere773                       | KToolBox              | Yuvi9587                                  | gallery-dl            | kumono                |
