@@ -505,7 +505,9 @@ mod tests {
     fn shared_storage_holds_files_too() {
         // A downloaded file is in shared storage like its folder (revealing
         // it once failed because only folders were taken).
-        assert!(in_shared_storage("/storage/emulated/0/Download/Pawchive/a.jpg"));
+        assert!(in_shared_storage(
+            "/storage/emulated/0/Download/Pawchive/a.jpg"
+        ));
         assert!(in_shared_storage("/sdcard/Download/Pawchive"));
         assert!(!in_shared_storage("/data/user/0/app/files/crash-1.txt"));
         assert!(!in_shared_storage("/storage/emulated/0/../../data/x"));
