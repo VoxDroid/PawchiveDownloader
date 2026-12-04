@@ -441,6 +441,8 @@
   .stat {
     display: grid;
     gap: 4px;
+    min-width: 0;
+    overflow-wrap: anywhere;
     padding: 14px 16px;
     border-radius: var(--radius-lg);
     background: var(--bg-elev);
@@ -456,6 +458,17 @@
   .value {
     font-size: var(--fs-xl);
     font-weight: 700;
+  }
+  /* Phones: two to a row, so the downloads start higher. */
+  @media (max-width: 760px) {
+    .stats {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px;
+      margin-bottom: 16px;
+    }
+    .stat {
+      padding: 10px 12px;
+    }
   }
   .toolbar {
     display: flex;
