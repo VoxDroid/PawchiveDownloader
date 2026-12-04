@@ -70,6 +70,38 @@ export function hasMessage(key: string): boolean {
 
 const pluralRules = new Map<Locale, Intl.PluralRules>();
 
+// Making an Intl formatter is slow (much slower than using one, above all on
+// phones) and lists format a number or a date for every row, so each kind is
+// made once per language and kept.
+const formatters = new Map<
+  string,
+  Intl.NumberFormat | Intl.DateTimeFormat | Intl.RelativeTimeFormat
+>();
+
+function cached<F extends Intl.NumberFormat | Intl.DateTimeFormat | Intl.RelativeTimeFormat>(
+  id: string,
+  make: () => F,
+): F {
+  let formatter = formatters.get(id) as F | undefined;
+  if (!formatter) {
+    formatter = make();
+    formatters.set(id, formatter);
+  }
+  return formatter;
+}
+
+const numberFormat = (locale: Locale, digits?: number) =>
+  cached(
+    `n:${locale}:${digits ?? ''}`,
+    () =>
+      new Intl.NumberFormat(
+        BCP47[locale],
+        digits === undefined
+          ? undefined
+          : { maximumFractionDigits: digits, minimumFractionDigits: digits },
+      ),
+  );
+
 function pluralOf(locale: Locale, count: number): PluralSuffix {
   let rules = pluralRules.get(locale);
   if (!rules) {
@@ -100,7 +132,7 @@ export function translate(locale: Locale, key: MessageKey | string, params?: Par
   return template.replace(/\{(\w+)\}/g, (match, name: string) => {
     const value = params[name];
     if (value === undefined) return match;
-    return typeof value === 'number' ? new Intl.NumberFormat(BCP47[locale]).format(value) : value;
+    return typeof value === 'number' ? numberFormat(locale).format(value) : value;
   });
 }
 
@@ -111,11 +143,11 @@ export function formatBytes(bytes: number, locale: Locale = 'en'): string {
   const exponent = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), BYTE_UNITS.length - 1);
   const value = bytes / 1024 ** exponent;
   const digits = exponent === 0 || value >= 100 ? 0 : value >= 10 ? 1 : 2;
-  return `${new Intl.NumberFormat(BCP47[locale], { maximumFractionDigits: digits, minimumFractionDigits: digits }).format(value)} ${BYTE_UNITS[exponent]}`;
+  return `${numberFormat(locale, digits).format(value)} ${BYTE_UNITS[exponent]}`;
 }
 
 export function formatNumber(value: number, locale: Locale = 'en'): string {
-  return new Intl.NumberFormat(BCP47[locale]).format(value);
+  return numberFormat(locale).format(value);
 }
 
 export function formatDuration(ms: number, locale: Locale = 'en'): string {
@@ -124,9 +156,10 @@ export function formatDuration(ms: number, locale: Locale = 'en'): string {
   const m = Math.floor((total % 3600) / 60);
   const s = total % 60;
   const unit = (value: number, u: 'hour' | 'minute' | 'second') =>
-    new Intl.NumberFormat(BCP47[locale], { style: 'unit', unit: u, unitDisplay: 'narrow' }).format(
-      value,
-    );
+    cached(
+      `u:${locale}:${u}`,
+      () => new Intl.NumberFormat(BCP47[locale], { style: 'unit', unit: u, unitDisplay: 'narrow' }),
+    ).format(value);
   if (h > 0) return `${unit(h, 'hour')} ${unit(m, 'minute')}`;
   if (m > 0) return `${unit(m, 'minute')} ${unit(s, 'second')}`;
   return unit(s, 'second');
@@ -135,7 +168,10 @@ export function formatDuration(ms: number, locale: Locale = 'en'): string {
 export function formatRelative(at: number, locale: Locale = 'en', now = Date.now()): string {
   const diff = (at - now) / 1000;
   const abs = Math.abs(diff);
-  const rtf = new Intl.RelativeTimeFormat(BCP47[locale], { numeric: 'auto' });
+  const rtf = cached(
+    `r:${locale}`,
+    () => new Intl.RelativeTimeFormat(BCP47[locale], { numeric: 'auto' }),
+  );
   if (abs < 45) return rtf.format(Math.round(diff), 'second');
   if (abs < 2700) return rtf.format(Math.round(diff / 60), 'minute');
   if (abs < 64_800) return rtf.format(Math.round(diff / 3600), 'hour');
@@ -155,8 +191,12 @@ export function formatDate(
       ? new Date(value)
       : new Date(/[zZ]|[+-]\d\d:?\d\d$/.test(value) ? value : `${value.replace(' ', 'T')}Z`);
   if (Number.isNaN(date.getTime())) return '';
-  return new Intl.DateTimeFormat(BCP47[locale], {
-    dateStyle: 'medium',
-    ...(withTime ? { timeStyle: 'short' } : {}),
-  }).format(date);
+  return cached(
+    `d:${locale}:${withTime}`,
+    () =>
+      new Intl.DateTimeFormat(BCP47[locale], {
+        dateStyle: 'medium',
+        ...(withTime ? { timeStyle: 'short' } : {}),
+      }),
+  ).format(date);
 }

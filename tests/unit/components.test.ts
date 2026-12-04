@@ -1,4 +1,5 @@
 import { fireEvent, render, screen } from '@testing-library/svelte';
+import { createRawSnippet } from 'svelte';
 import { describe, expect, it, vi } from 'vitest';
 import { setBackend } from '../../src/lib/api';
 import Checkbox from '../../src/ui/components/Checkbox.svelte';
@@ -7,6 +8,7 @@ import JobCard from '../../src/ui/components/JobCard.svelte';
 import Progress from '../../src/ui/components/Progress.svelte';
 import Segmented from '../../src/ui/components/Segmented.svelte';
 import Switch from '../../src/ui/components/Switch.svelte';
+import VirtualList from '../../src/ui/components/VirtualList.svelte';
 import type { JobSummary } from '../../src/lib/types';
 
 function job(overrides: Partial<JobSummary> = {}): JobSummary {
@@ -183,5 +185,36 @@ describe('JobCard', () => {
   it('describes backend errors in words', () => {
     render(JobCard, { job: job({ status: 'failed', error: 'HTTP 404' }) });
     expect(screen.getByText('Not on the server (HTTP 404)')).toBeInTheDocument();
+  });
+});
+
+describe('VirtualList', () => {
+  it('renders the block in view and one on each side', async () => {
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe() {}
+        disconnect() {}
+      },
+    );
+    // render() sees the list's items as unknown.
+    const items: unknown[] = Array.from({ length: 1000 }, (_, i) => ({ id: `p${i}` }));
+    const id = (item: unknown) => (item as { id: string }).id;
+    const row = createRawSnippet<[unknown, number]>((item) => ({
+      render: () => `<span class="item">${id(item())}</span>`,
+    }));
+    const { container } = render(VirtualList, { items, rowHeight: 20, key: id, row });
+    const shown = () => [...container.querySelectorAll('.item')].map((e) => e.textContent);
+    // Blocks of 50 rows (1,000 px): the first two at the top.
+    expect(shown()).toHaveLength(100);
+    expect(shown()[0]).toBe('p0');
+    const viewport = container.querySelector('.viewport') as HTMLElement;
+    Object.defineProperty(viewport, 'scrollTop', { value: 10_000, configurable: true });
+    await fireEvent.scroll(viewport);
+    // Row 500 is in the 11th block: the 10th to the 12th are there.
+    expect(shown()).toHaveLength(150);
+    expect(shown()[0]).toBe('p450');
+    expect(shown()[149]).toBe('p599');
+    vi.unstubAllGlobals();
   });
 });
