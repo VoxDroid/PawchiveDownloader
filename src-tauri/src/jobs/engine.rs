@@ -90,6 +90,20 @@ fn signature(request: &JobRequest) -> String {
     value.to_string()
 }
 
+/// An item of a job, to change it.
+fn find_item_mut<'a>(state: &'a mut State, job_id: &str, item_id: &str) -> Option<&'a mut Item> {
+    state
+        .jobs
+        .iter_mut()
+        .find(|j| j.id == job_id)
+        .and_then(|j| j.items.iter_mut().find(|i| i.id == item_id))
+}
+
+/// A post by site, creator and id.
+fn post_key(service: &str, creator_id: &str, post_id: &str) -> String {
+    format!("{service}:{creator_id}:{post_id}")
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Stop {
     Pause,
@@ -111,8 +125,10 @@ struct State {
     /// Keyed by `job_id/item_id`.
     active: HashMap<String, Active>,
     resolving: HashMap<String, CancellationToken>,
-    /// Targets claimed by running transfers (folded, see `fold`).
-    reserved: HashSet<String>,
+    /// Names taken (folded, see `fold`), and the item (`job/item`) that took
+    /// each. An item waiting to try again keeps its name, and the part file
+    /// beside it.
+    reserved: HashMap<String, String>,
     /// Hash of each job as last saved, so unchanged jobs are not rewritten.
     saved: HashMap<String, u64>,
     speed: HashMap<String, VecDeque<(Instant, u64)>>,
@@ -207,6 +223,9 @@ pub struct Engine {
     /// Bumped on every change, so the UI knows when to refresh.
     version: AtomicU64,
     relays: Mutex<HashMap<String, RelaySlot>>,
+    /// One save at a time: two saves running together could write an older
+    /// copy of the queue after a newer one.
+    saving: Mutex<()>,
     shutdown: CancellationToken,
     /// The runtime tasks run on. Commands and menu events arrive on threads
     /// without one (Tauri runs synchronous commands on the main thread), so
@@ -248,6 +267,7 @@ impl Engine {
             wake: Notify::new(),
             version: AtomicU64::new(1),
             relays: Mutex::new(HashMap::new()),
+            saving: Mutex::new(()),
             shutdown: CancellationToken::new(),
             runtime: tokio::runtime::Handle::try_current()
                 .map(std::sync::OnceLock::from)
@@ -463,6 +483,7 @@ impl Engine {
     /// not rewrite megabytes every few seconds.
     pub fn save(&self) {
         use std::hash::{Hash, Hasher};
+        let _saving = self.saving.lock();
         let (order, changed) = {
             let mut state = self.state.lock();
             let state = &mut *state;
@@ -741,7 +762,7 @@ impl Engine {
                 job.creator = creator.clone();
                 job.title = title
                     .clone()
-                    .unwrap_or_else(|| format!("{} posts", refs.len()));
+                    .unwrap_or_else(|| format!("Posts: {}", refs.len()));
                 job.subtitle = job
                     .creator
                     .as_ref()
@@ -766,13 +787,23 @@ impl Engine {
             }
         }
         let id = job.id.clone();
-        self.log.info(if resolve {
+        let queued = if resolve {
             format!("Queued \"{}\", looking up posts", job.title)
         } else {
             format!("Queued \"{}\" ({} items)", job.title, job.items.len())
-        });
+        };
         {
             let mut state = self.state.lock();
+            // Planning ran without the lock: the same request sent at the
+            // same moment (a double click, two windows) may be in by now.
+            if let Some(existing) = state
+                .jobs
+                .iter()
+                .find(|j| !j.status.finished() && j.signature == job.signature)
+            {
+                return (existing.id.clone(), true);
+            }
+            self.log.info(queued);
             state.jobs.push(job);
             if !resolve {
                 self.check_finished(&mut state, &id);
@@ -807,8 +838,23 @@ impl Engine {
         known: &mut HashSet<String>,
     ) {
         let now = now_ms();
+        // A post asked for twice is saved once, and posts of two creators
+        // that share an id keep their items apart: items are found by id.
+        let mut planned: HashSet<(String, String, String)> = job
+            .refs
+            .iter()
+            .map(|r| (r.service.clone(), r.creator_id.clone(), r.post_id.clone()))
+            .collect();
+        let mut ids: HashSet<String> = job.items.iter().map(|i| i.id.clone()).collect();
         for (post, indexes) in posts {
-            let items = plan_post(
+            if !planned.insert((
+                post.service.clone(),
+                post.creator_id.clone(),
+                post.id.clone(),
+            )) {
+                continue;
+            }
+            let mut items = plan_post(
                 post,
                 job.creator.as_ref(),
                 &job.options,
@@ -816,6 +862,12 @@ impl Engine {
                 known,
                 now,
             );
+            for item in &mut items {
+                if ids.contains(&item.id) {
+                    item.id = format!("{}:{}:{}", post.service, post.creator_id, item.id);
+                }
+                ids.insert(item.id.clone());
+            }
             if job.options.skip_downloaded {
                 for item in &items {
                     if let (Some(h), ItemStatus::Pending) = (item.hash(), item.status) {
@@ -948,9 +1000,14 @@ impl Engine {
         job_id: &str,
         cancel: &CancellationToken,
     ) -> Result<(), ApiError> {
-        let Some((request, options, planned)) = self.with_job(job_id, |j| {
+        let Some((request, options, mut planned)) = self.with_job(job_id, |j| {
             j.scan.get_or_insert_with(Scan::default);
-            let planned: HashSet<String> = j.refs.iter().map(|r| r.post_id.clone()).collect();
+            // By site, creator and id: two creators may have a post of the same id.
+            let planned: HashSet<String> = j
+                .refs
+                .iter()
+                .map(|r| post_key(&r.service, &r.creator_id, &r.post_id))
+                .collect();
             (j.request.clone(), j.options.clone(), planned)
         }) else {
             return Ok(());
@@ -981,7 +1038,7 @@ impl Engine {
                     .len()
                     == 1;
                 for r in refs {
-                    if planned.contains(&r.post_id) {
+                    if !planned.insert(post_key(&r.service, &r.creator_id, &r.post_id)) {
                         continue;
                     }
                     let ckey = format!("{}:{}", r.service, r.creator_id);
@@ -1116,9 +1173,9 @@ impl Engine {
                         .get_creator_page(&service, &creator_id, offset, query.as_deref(), cancel)
                         .await?;
                     pages += 1;
-                    seen += page.len() as u32;
-                    let full_page = page.len() as u32 >= crate::pawchive::urls::PAGE_SIZE;
-                    let mut stop = !full_page;
+                    seen += page.sent as u32;
+                    let mut stop = !page.full();
+                    let page = page.posts;
                     // Posts come newest first.
                     if let Some(since) = &since {
                         if page
@@ -1130,7 +1187,9 @@ impl Engine {
                     }
                     let matched: Vec<Post> = page
                         .into_iter()
-                        .filter(|p| !planned.contains(&p.id))
+                        // Paging shifts when the creator posts during the scan:
+                        // a post seen on the last page comes again.
+                        .filter(|p| planned.insert(post_key(&p.service, &p.creator_id, &p.id)))
                         .filter(|p| post_ids.as_ref().is_none_or(|ids| ids.contains(&p.id)))
                         .filter(|p| {
                             since
@@ -1365,8 +1424,20 @@ impl Engine {
             .and_then(|i| i.target.clone());
         if let Some(t) = current {
             let t = PathBuf::from(t);
-            state.reserved.insert(fold(&t));
-            return Some(t);
+            let me = key(job_id, &item.id);
+            match state.reserved.get(&fold(&t)) {
+                // Another download holds the name (after a restart, say):
+                // this item takes a new one instead of writing the same file.
+                Some(owner) if *owner != me => {
+                    if let Some(i) = find_item_mut(&mut state, job_id, &item.id) {
+                        i.target = None;
+                    }
+                }
+                _ => {
+                    state.reserved.insert(fold(&t), me);
+                    return Some(t);
+                }
+            }
         }
         let wanted = Path::new(&options.download_dir).join(&item.path);
         let reserved = state.reserved.clone();
@@ -1375,17 +1446,23 @@ impl Engine {
         } else {
             options.conflict_action
         };
-        let target = choose_target(&wanted, conflict, |p| reserved.contains(&fold(p)))?;
-        state.reserved.insert(fold(&target));
-        if let Some(i) = state
-            .jobs
-            .iter_mut()
-            .find(|j| j.id == job_id)
-            .and_then(|j| j.items.iter_mut().find(|i| i.id == item.id))
-        {
+        let target = choose_target(&wanted, conflict, |p| reserved.contains_key(&fold(p)))?;
+        state.reserved.insert(fold(&target), key(job_id, &item.id));
+        if let Some(i) = find_item_mut(&mut state, job_id, &item.id) {
             i.target = Some(target.to_string_lossy().into_owned());
         }
         Some(target)
+    }
+
+    /// Lets go of a name this item took, and forgets it.
+    fn drop_target(&self, job_id: &str, item_id: &str, target: &Path) {
+        let mut state = self.state.lock();
+        if state.reserved.get(&fold(target)) == Some(&key(job_id, item_id)) {
+            state.reserved.remove(&fold(target));
+        }
+        if let Some(i) = find_item_mut(&mut state, job_id, item_id) {
+            i.target = None;
+        }
     }
 
     async fn source_url(
@@ -1473,16 +1550,34 @@ impl Engine {
             }
             return Ok(Outcome::Skipped(SkipReason::Exists));
         };
-        let part = part_path(&target);
+        let mut target = target;
         // Finished in an earlier session but not recorded before it ended.
         // Not when the file there is the one being replaced (a re-download,
         // or Overwrite): after a failed try that removed its part, the old
         // file would count as the new one.
         let replacing = item.force || options.conflict_action == ConflictAction::Overwrite;
-        if item.target.is_some() && !replacing && target.exists() && !part.exists() {
-            let bytes = std::fs::metadata(&target).map(|m| m.len()).unwrap_or(0);
-            return Ok(Outcome::Done { target, bytes });
+        if item.target.is_some() && !replacing && target.exists() && !part_path(&target).exists() {
+            // When the content is known, the file must be this one: another
+            // download may have taken the name while this one waited.
+            let same = match hash.filter(|_| !item.fallback) {
+                Some(h) => super::transfer::sha256_file(target.clone())
+                    .await
+                    .is_ok_and(|found| found.eq_ignore_ascii_case(h)),
+                None => true,
+            };
+            if same {
+                let bytes = std::fs::metadata(&target).map(|m| m.len()).unwrap_or(0);
+                return Ok(Outcome::Done { target, bytes });
+            }
+            self.drop_target(job_id, &item.id, &target);
+            let mut fresh = item.clone();
+            fresh.target = None;
+            let Some(next) = self.ensure_target(job_id, &fresh, options) else {
+                return Ok(Outcome::Skipped(SkipReason::Exists));
+            };
+            target = next;
         }
+        let part = part_path(&target);
         let Some(url) = self.source_url(&item.post, source, cancel).await? else {
             return Ok(Outcome::Skipped(SkipReason::NoRelay));
         };
@@ -1634,7 +1729,22 @@ impl Engine {
             // some hosts' links only let the name be guessed.
             if f.name.is_empty() || f.guessed_name {
                 if let Some(real) = offered.filter(|r| !r.trim().is_empty()) {
-                    target = target.with_file_name(sanitize_segment(&real, "file"));
+                    let wanted = target.with_file_name(sanitize_segment(&real, "file"));
+                    // Another file already under that name is kept: this one
+                    // is numbered. Only the same file from an earlier try
+                    // (same size) is replaced.
+                    let free = (0..10_000)
+                        .map(|n| super::transfer::numbered(&wanted, n))
+                        .find(|p| {
+                            let ours = p == &target
+                                || !used.contains(&fold(p.strip_prefix(&folder).unwrap_or(p)));
+                            ours && std::fs::symlink_metadata(p)
+                                .map_or(true, |m| m.is_file() && m.len() == bytes)
+                        });
+                    if let Some(free) = free {
+                        used.insert(fold(free.strip_prefix(&folder).unwrap_or(&free)));
+                        target = free;
+                    }
                 }
             }
             if let Some(key) = f.mega.clone() {
@@ -2022,6 +2132,19 @@ impl Engine {
                 }
             }
         }
+        // An item that will try again (or was paused) keeps its name, so no
+        // other download takes it and writes into its part file meanwhile.
+        if let Some(t) = state
+            .jobs
+            .get(job_index)
+            .and_then(|j| j.items.get(item_index))
+            .filter(|i| i.status == ItemStatus::Pending)
+            .and_then(|i| i.target.clone())
+        {
+            state
+                .reserved
+                .insert(fold(Path::new(&t)), key(job_id, item_id));
+        }
         if let Some((hash, post, path)) = record {
             let _ = self.store.record_file(&hash, &post, &path, now_ms());
         }
@@ -2054,6 +2177,9 @@ impl Engine {
     }
 
     fn finalize(&self, state: &mut State, job_id: &str) {
+        // Names its waiting items kept are free once the job is over.
+        let mine = format!("{job_id}/");
+        state.reserved.retain(|_, owner| !owner.starts_with(&mine));
         let Some(job) = state.jobs.iter_mut().find(|j| j.id == job_id) else {
             return;
         };

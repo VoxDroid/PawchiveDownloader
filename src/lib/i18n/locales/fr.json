@@ -1028,5 +1028,14 @@
   "setup.folderBody": "Tout ce que vous téléchargez est enregistré dans ce dossier. Vous pourrez le modifier plus tard dans les Paramètres.",
   "setup.next": "Suivant",
   "setup.back": "Retour",
-  "setup.step": "Étape {n} sur {total}"
+  "setup.step": "Étape {n} sur {total}",
+  "common.loadFailed": "Impossible de charger cette page",
+  "watch.checkFailed_one": "Impossible de vérifier {count} créateur. Vérifiez la connexion.",
+  "watch.checkFailed_many": "Impossible de vérifier {count} créateurs. Vérifiez la connexion.",
+  "watch.checkFailed_other": "Impossible de vérifier {count} créateurs. Vérifiez la connexion.",
+  "batch.failed_one": "{count} lien n'a pas pu être mis en file : {error}",
+  "batch.failed_many": "{count} liens n'ont pas pu être mis en file. Premier problème : {error}",
+  "batch.failed_other": "{count} liens n'ont pas pu être mis en file. Premier problème : {error}",
+  "bridge.failed": "Le pont n'a pas pu démarrer",
+  "bridge.failedHint": "Un autre programme utilise peut-être ses ports. Désactivez-le puis réactivez-le, ou redémarrez l'application."
 }

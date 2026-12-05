@@ -908,5 +908,10 @@
   "setup.folderBody": "ダウンロードしたものはすべてこのフォルダーに保存されます。あとから設定で変更できます。",
   "setup.next": "次へ",
   "setup.back": "戻る",
-  "setup.step": "ステップ {n} / {total}"
+  "setup.step": "ステップ {n} / {total}",
+  "common.loadFailed": "このページを読み込めませんでした",
+  "watch.checkFailed_other": "{count} 人のクリエイターを確認できませんでした。接続を確認してください。",
+  "batch.failed_other": "{count} 件のリンクをキューに追加できませんでした。最初の問題: {error}",
+  "bridge.failed": "ブリッジを起動できませんでした",
+  "bridge.failedHint": "別のプログラムがポートを使用している可能性があります。オフにしてから再びオンにするか、アプリを再起動してください。"
 }

@@ -3,29 +3,80 @@
 
 use serde::{Deserialize, Deserializer, Serialize};
 
+use serde::de::Error as _;
+use serde_json::Value;
+
 /// Accepts a string or a number (the API is not consistent about ids).
+/// Anything else is refused: an entry without a usable id is left out.
 fn string_or_number<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
-    let value = serde_json::Value::deserialize(d)?;
-    Ok(match value {
-        serde_json::Value::String(s) => s,
-        serde_json::Value::Number(n) => n.to_string(),
-        serde_json::Value::Null => String::new(),
-        other => other.to_string(),
+    match Value::deserialize(d)? {
+        Value::String(s) if !s.trim().is_empty() => Ok(s),
+        Value::Number(n) => Ok(n.to_string()),
+        _ => Err(D::Error::custom("not an id")),
+    }
+}
+
+// The site's answers are read leniently: a field of the wrong type (a title
+// that is an object, a file that is a string) is treated as missing instead
+// of losing the post, or the whole page of fifty posts with it.
+
+fn lenient_text<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    Ok(match Value::deserialize(d)? {
+        Value::String(s) => Some(s),
+        Value::Number(n) => Some(n.to_string()),
+        _ => None,
     })
+}
+
+fn lenient_bool<'de, D: Deserializer<'de>>(d: D) -> Result<Option<bool>, D::Error> {
+    Ok(Value::deserialize(d)?.as_bool())
+}
+
+fn lenient_count<'de, D: Deserializer<'de>>(d: D) -> Result<Option<u64>, D::Error> {
+    Ok(Value::deserialize(d)?.as_u64())
+}
+
+fn file_of(value: Value) -> Option<RawFile> {
+    value
+        .is_object()
+        .then(|| serde_json::from_value(value).ok())
+        .flatten()
+}
+
+fn lenient_file<'de, D: Deserializer<'de>>(d: D) -> Result<Option<RawFile>, D::Error> {
+    Ok(file_of(Value::deserialize(d)?))
+}
+
+fn lenient_files<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Vec<RawFile>>, D::Error> {
+    Ok(match Value::deserialize(d)? {
+        Value::Array(items) => Some(items.into_iter().filter_map(file_of).collect()),
+        _ => None,
+    })
+}
+
+/// An id that is safe in a web address and a folder name: no slashes, no
+/// `..`, nothing invisible. Ids on the sites are numbers or short words.
+pub fn usable_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 128
+        && id.chars().any(|c| c != '.')
+        && id
+            .chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | '.' | '@'))
 }
 
 /// A file entry as the API returns it. An empty object when a post has no file.
 #[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq)]
 pub struct RawFile {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "lenient_text")]
     pub name: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "lenient_text")]
     pub path: Option<String>,
     /// Media server that holds the full file, e.g. `https://n1.pawchive.pw`.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "lenient_text")]
     pub server: Option<String>,
     /// The site only keeps the thumbnail; the full file is not on its servers.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "lenient_bool")]
     pub preview_only: Option<bool>,
 }
 
@@ -36,22 +87,22 @@ pub struct RawPost {
     #[serde(deserialize_with = "string_or_number")]
     pub user: String,
     pub service: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "lenient_text")]
     pub title: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "lenient_text")]
     pub content: Option<String>,
     /// Listing endpoints send a short HTML excerpt instead of `content`.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "lenient_text")]
     pub substring: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "lenient_text")]
     pub added: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "lenient_text")]
     pub published: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "lenient_text")]
     pub edited: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "lenient_file")]
     pub file: Option<RawFile>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "lenient_files")]
     pub attachments: Option<Vec<RawFile>>,
     #[serde(default)]
     pub tags: Option<serde_json::Value>,
@@ -65,14 +116,14 @@ pub struct RawPost {
 pub struct RawProfile {
     #[serde(deserialize_with = "string_or_number")]
     pub id: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "lenient_text")]
     pub name: Option<String>,
     pub service: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "lenient_text")]
     pub public_id: Option<String>,
     #[serde(default)]
     pub updated: Option<serde_json::Value>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "lenient_count")]
     pub post_count: Option<u64>,
 }
 
@@ -176,22 +227,22 @@ pub struct Comment {
     pub id: String,
     #[serde(default, alias = "parent_id")]
     pub parent_id: Option<serde_json::Value>,
-    #[serde(default, alias = "commenter_name")]
+    #[serde(default, alias = "commenter_name", deserialize_with = "lenient_text")]
     pub commenter_name: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "lenient_text")]
     pub content: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "lenient_text")]
     pub published: Option<String>,
 }
 
 /// A creator's announcement (community post).
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
 pub struct Announcement {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "lenient_text")]
     pub content: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "lenient_text")]
     pub added: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "lenient_text")]
     pub published: Option<String>,
 }
 
@@ -218,4 +269,54 @@ pub struct RelayLink {
     pub expires_at: Option<i64>,
     /// File name the page offers for the download.
     pub name: Option<String>,
+}
+
+#[cfg(test)]
+mod lenient_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn odd_fields_are_read_as_missing_instead_of_losing_the_post() {
+        let raw: RawPost = serde_json::from_value(json!({
+            "id": 12,
+            "user": "7",
+            "service": "patreon",
+            "title": { "en": "x" },
+            "content": null,
+            "published": 1700000000,
+            "file": "not a file",
+            "attachments": [null, "x", { "name": 3, "path": "/ab/cd.png", "preview_only": "yes" }],
+        }))
+        .unwrap();
+        assert_eq!(raw.id, "12");
+        assert_eq!(raw.title, None);
+        assert_eq!(raw.published.as_deref(), Some("1700000000"));
+        assert_eq!(raw.file, None);
+        let files = raw.attachments.unwrap();
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].name.as_deref(), Some("3"));
+        assert_eq!(files[0].preview_only, None);
+    }
+
+    #[test]
+    fn an_entry_without_a_real_id_is_refused() {
+        for id in [json!(null), json!(""), json!("  "), json!({}), json!([1])] {
+            let raw = serde_json::from_value::<RawPost>(
+                json!({ "id": id, "user": "7", "service": "patreon" }),
+            );
+            assert!(raw.is_err(), "{id}");
+        }
+    }
+
+    #[test]
+    fn ids_that_could_leave_a_folder_are_not_usable() {
+        for ok in ["123", "abc_def-9", "user@site", "v1.2", "ねこ"] {
+            assert!(usable_id(ok), "{ok}");
+        }
+        for bad in ["", ".", "..", "a/b", "a\\b", "x y", "a\u{0}b", "a\u{202E}b"] {
+            assert!(!usable_id(bad), "{bad:?}");
+        }
+        assert!(!usable_id(&"1".repeat(129)));
+    }
 }

@@ -104,6 +104,8 @@ export interface PostPage {
   downloaded: string[];
   /** Ids of posts opened before. */
   seen?: string[];
+  /** The site sent a full page (more may follow), even if broken entries were dropped. */
+  full?: boolean;
 }
 
 // ------------------------------------------------------------------ settings
@@ -293,7 +295,10 @@ export const DEFAULT_SETTINGS: Readonly<Settings> = Object.freeze({
 
 /** Maps a system UI language (`pt-BR`, `zh-Hans-CN`, `en-US`) to a locale. */
 export function resolveLocale(preference: Settings['language'], uiLanguage: string): Locale {
-  if (preference !== 'auto') return preference;
+  if (preference !== 'auto') {
+    // A language from an old or edited settings file that the app lacks.
+    return (LOCALES as readonly string[]).includes(preference) ? preference : 'en';
+  }
   const lang = uiLanguage.replace('-', '_').toLowerCase();
   if (lang.startsWith('zh')) return 'zh_CN';
   if (lang.startsWith('pt')) return 'pt_BR';
@@ -380,6 +385,8 @@ export interface BridgeStatus {
   pairings: BridgePairing[];
   code: string | null;
   codeExpiresAt: number | null;
+  /** Why the bridge is not running although it is on, when the backend says. */
+  error?: string | null;
 }
 
 export interface QueueStatus {

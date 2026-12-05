@@ -108,11 +108,17 @@ pub fn format_date<T: Datelike + Timelike>(date: &T, format: &str) -> String {
 }
 
 fn stem(file_name: &str, ext: &str) -> String {
+    if ext.is_empty() {
+        return file_name.to_string();
+    }
+    // Compared on the name's own bytes: lowercasing can change a character's
+    // length (the Kelvin sign `K` is three bytes, `k` one), so a cut measured
+    // on the lowercased name could land inside a character.
     let suffix = format!(".{}", ext.to_lowercase());
-    if !ext.is_empty() && file_name.to_lowercase().ends_with(&suffix) {
-        file_name[..file_name.len() - suffix.len()].to_string()
-    } else {
-        file_name.to_string()
+    let cut = file_name.len().saturating_sub(suffix.len());
+    match (file_name.get(..cut), file_name.get(cut..)) {
+        (Some(stem), Some(tail)) if tail.to_lowercase() == suffix => stem.to_string(),
+        _ => file_name.to_string(),
     }
 }
 
@@ -374,5 +380,18 @@ mod tests {
         assert!(parse_date(Some("2026-11-17T08:59:08+02:00")).is_some());
         assert!(parse_date(Some("2026-11-17")).is_some());
         assert!(parse_date(Some("garbage")).is_none());
+    }
+}
+
+#[cfg(test)]
+mod stem_tests {
+    use super::*;
+
+    #[test]
+    fn letters_that_change_length_when_lowered_do_not_break_names() {
+        // The Kelvin sign is three bytes, its lower case "k" only one.
+        assert_eq!(stem("\u{212A}\u{212A}.PNG", "png"), "\u{212A}\u{212A}");
+        let _ = stem("\u{212A}", "k");
+        let _ = stem("a\u{212A}", "\u{212A}");
     }
 }

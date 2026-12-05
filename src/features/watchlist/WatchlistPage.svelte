@@ -25,6 +25,10 @@
   let checking = $state<string | null>(null);
   let link = $state('');
   let adding = $state(false);
+  let importing = $state(false);
+  // Creators whose new posts are being queued, so a second click waits.
+  let queueing = $state(new Set<string>());
+  let loadError = $state<string | null>(null);
   let expanded = $state<string | null>(null);
   let optionsFor = $state<WatchEntry | null>(null);
   const customized = (e: WatchEntry) =>
@@ -38,7 +42,14 @@
   const interval = $derived(app.settings.watchIntervalMinutes);
 
   async function load() {
-    entries = await api.listWatch();
+    try {
+      entries = await api.listWatch();
+      loadError = null;
+    } catch (e) {
+      // The first read shows an error state; later ones keep the list shown.
+      if (entries === null) loadError = describeError(e);
+      else toast(describeError(e), 'error');
+    }
   }
 
   /** Watches every creator linked in the text (post links count for their creator). */
@@ -76,21 +87,24 @@
   });
 
   async function check(key?: string) {
+    if (checking !== null) return;
     checking = key ?? 'all';
     try {
-      const { found } = await api.checkWatch(key ? [key] : undefined);
-      toast(
-        found > 0 ? t('watch.foundNew', { count: found }) : t('watch.nothingNew'),
-        found > 0 ? 'success' : 'info',
-      );
+      const { found, failed } = await api.checkWatch(key ? [key] : undefined);
+      if (found > 0) toast(t('watch.foundNew', { count: found }), 'success');
+      // Offline every check fails: that is not "nothing new".
+      if (failed > 0) toast(t('watch.checkFailed', { count: failed }), 'warning');
+      else if (found === 0) toast(t('watch.nothingNew'), 'info');
       await load();
+    } catch (e) {
+      toast(describeError(e), 'error');
     } finally {
       checking = null;
     }
   }
 
   async function add() {
-    if (!link.trim()) return;
+    if (adding || !link.trim()) return;
     adding = true;
     try {
       const added = await addLinks(link);
@@ -105,22 +119,36 @@
   }
 
   async function downloadNew(entry: WatchEntry) {
-    const result = await api.queueWatchNew(entry.key).catch(() => null);
-    if (result) toast(t('toast.queuedPosts', { count: entry.newPosts.length }), 'success');
+    if (queueing.has(entry.key)) return;
+    queueing = new Set([...queueing, entry.key]);
+    try {
+      const result = await api.queueWatchNew(entry.key);
+      if (result) toast(t('toast.queuedPosts', { count: entry.newPosts.length }), 'success');
+    } catch (e) {
+      toast(t('toast.queueFailed', { error: describeError(e) }), 'error');
+    } finally {
+      queueing = new Set([...queueing].filter((k) => k !== entry.key));
+    }
     await load();
   }
 
   async function importList() {
-    let text: string | null = null;
+    if (importing) return;
+    importing = true;
     try {
-      text = await openTextFile(t('common.import'));
-    } catch (e) {
-      toast(describeError(e), 'error');
+      let text: string | null = null;
+      try {
+        text = await openTextFile(t('common.import'));
+      } catch (e) {
+        toast(describeError(e), 'error');
+      }
+      if (!text) return;
+      const added = await addLinks(text);
+      toast(t('watch.addedCount', { count: added }), added ? 'success' : 'info');
+      await load();
+    } finally {
+      importing = false;
     }
-    if (!text) return;
-    const added = await addLinks(text);
-    toast(t('watch.addedCount', { count: added }), added ? 'success' : 'info');
-    await load();
   }
 
   function exportList() {
@@ -134,7 +162,7 @@
 
 <PageHeader title={t('nav.watchlist')} description={t('watch.description')}>
   {#snippet actions()}
-    <Button icon="import" onclick={importList}>{t('common.import')}</Button>
+    <Button icon="import" loading={importing} onclick={importList}>{t('common.import')}</Button>
     <Button icon="export" disabled={!entries?.length} onclick={exportList}>
       {t('common.export')}
     </Button>
@@ -170,7 +198,11 @@
     : t('watch.scheduleOff')}
 </p>
 
-{#if entries === null}
+{#if entries === null && loadError}
+  <Empty icon="error" title={t('common.loadFailed')} body={loadError}>
+    <Button icon="retry" onclick={load}>{t('common.retry')}</Button>
+  </Empty>
+{:else if entries === null}
   <p class="muted">{t('common.loading')}</p>
 {:else if entries.length === 0}
   <Empty icon="eye" title={t('watch.emptyTitle')} body={t('watch.emptyBody')} />
@@ -210,7 +242,9 @@
               {t('watch.newCount', { count: entry.newPosts.length })}
             </span>{/if}
         </div>
-        {#if entry.error}<p class="error"><Icon name="warning" />{entry.error}</p>{/if}
+        {#if entry.error}<p class="error">
+            <Icon name="warning" />{describeError(entry.error)}
+          </p>{/if}
 
         {#if entry.newPosts.length}
           <button
@@ -223,7 +257,7 @@
           </button>
           {#if expanded === entry.key}
             <ul class="posts" transition:slide={{ duration: 200 }}>
-              {#each entry.newPosts as post (post.id)}
+              {#each entry.newPosts as post, i (`${post.id}:${i}`)}
                 <li>
                   <a
                     class="truncate"
@@ -285,7 +319,13 @@
           </div>
         </div>
         {#if entry.newPosts.length}
-          <Button variant="primary" icon="download" block onclick={() => downloadNew(entry)}>
+          <Button
+            variant="primary"
+            icon="download"
+            block
+            loading={queueing.has(entry.key)}
+            onclick={() => downloadNew(entry)}
+          >
             {t('watch.downloadNew', { count: entry.newPosts.length })}
           </Button>
         {/if}
@@ -319,7 +359,7 @@
   }
   .grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr));
     gap: 12px;
   }
   .card {

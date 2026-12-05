@@ -35,7 +35,16 @@
   const blocks = $derived(
     Array.from({ length: Math.max(0, to - from + 1) }, (_, i) => {
       const start = (from + i) * BLOCK;
-      return { start, rows: items.slice(start, start + BLOCK) };
+      // A key seen twice in a block would stop Svelte; the later row gets
+      // its position added so a doubled item from the site still shows.
+      const seen = new Set<string>();
+      const rows = items.slice(start, start + BLOCK).map((item, n) => {
+        let id = key(item);
+        if (seen.has(id)) id = `${id}#${start + n}`;
+        seen.add(id);
+        return { item, id };
+      });
+      return { start, rows };
     }),
   );
 
@@ -67,9 +76,9 @@
           class="block"
           style="top:{block.start * rowHeight}px;height:{block.rows.length * rowHeight}px"
         >
-          {#each block.rows as item, i (key(item))}
+          {#each block.rows as entry, i (entry.id)}
             <div class="row" style="height:{rowHeight}px">
-              {@render row(item, block.start + i)}
+              {@render row(entry.item, block.start + i)}
             </div>
           {/each}
         </div>

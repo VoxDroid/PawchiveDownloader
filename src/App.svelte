@@ -12,6 +12,7 @@
     themeDocument,
   } from './ui/state/app.svelte';
   import { ROUTES, go, openLink, router, type Route } from './ui/state/router.svelte';
+  import { describeError } from './ui/state/errors';
   import Icon from './ui/components/Icon.svelte';
   import Logo from './ui/components/Logo.svelte';
   import Spinner from './ui/components/Spinner.svelte';
@@ -89,7 +90,7 @@
           });
         }
       })
-      .catch((e) => (failedToStart = String(e)));
+      .catch((e) => (failedToStart = describeError(e)));
     const off = onOpenLinks((text) => {
       const lines = text.split(/\s+/).filter(Boolean);
       if (lines.length === 1) openLink(lines[0] as string);
@@ -268,15 +269,21 @@
       );
       typing = !!field && innerHeight < tallest - 150;
     };
+    // Removing a focused button (the setup's last step) loses the focus
+    // while the page is still being redrawn, where state may not change:
+    // the check waits for that to finish.
+    let live = true;
+    const later = () => queueMicrotask(() => live && update());
     update();
     addEventListener('resize', update);
-    document.addEventListener('focusin', update);
-    document.addEventListener('focusout', update);
+    document.addEventListener('focusin', later);
+    document.addEventListener('focusout', later);
     return () => {
+      live = false;
       typing = false;
       removeEventListener('resize', update);
-      document.removeEventListener('focusin', update);
-      document.removeEventListener('focusout', update);
+      document.removeEventListener('focusin', later);
+      document.removeEventListener('focusout', later);
     };
   });
   const TABS: Route[] = ['browse', 'downloads', 'library', 'watchlist'];

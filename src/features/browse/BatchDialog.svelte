@@ -65,6 +65,17 @@
       if (added.size)
         toast(t('batch.queued', { count: added.size }), 'success', { action: showQueue });
       if (already) toast(t('toast.alreadyQueued'), 'info', { action: showQueue });
+      // Links the app could not queue (a creator that is gone, no
+      // connection) are said, with the first reason.
+      const failed = results.filter((r) => r.error);
+      if (failed.length) {
+        toast(
+          t('batch.failed', { count: failed.length, error: describeError(failed[0]?.error) }),
+          'warning',
+        );
+        // Nothing went in: the links stay so they can be fixed or tried again.
+        if (!added.size && !already) return;
+      }
       batch.close();
       batch.text = '';
     } catch (e) {

@@ -29,6 +29,10 @@
   let openId = $state<string | null>(null);
   let detail = $state<ItemView[] | null>(null);
   let itemFilter = $state<'all' | 'failed'>('all');
+  // Why the open job's items could not be read, instead of "Loading" forever.
+  let detailError = $state<string | null>(null);
+  let exporting = $state(false);
+  let clearing = $state(false);
 
   const isLive = (status: string) =>
     status === 'running' || status === 'queued' || status === 'resolving' || status === 'paused';
@@ -60,21 +64,27 @@
     (detail ?? []).filter((i) => itemFilter === 'all' || i.status === 'failed'),
   );
 
+  /** Reads the open job's items; a failure shows only while nothing is shown yet. */
+  async function loadItems(id: string) {
+    try {
+      const list = await api.jobItems(id);
+      if (openId === id) {
+        detail = list;
+        detailError = null;
+      }
+    } catch (e) {
+      if (openId === id && !detail) detailError = describeError(e);
+    }
+  }
+
   // Refresh the open job's items while it runs.
   $effect(() => {
     const id = openId;
     if (!id) return;
-    const load = () =>
-      api
-        .jobItems(id)
-        .then((list) => {
-          if (openId === id) detail = list;
-        })
-        .catch(() => undefined);
-    void load();
+    void loadItems(id);
     const timer = setInterval(() => {
       const job = app.jobs.find((j) => j.id === id);
-      if (job && isLive(job.status)) void load();
+      if (job && isLive(job.status)) void loadItems(id);
     }, 700);
     return () => clearInterval(timer);
   });
@@ -82,15 +92,11 @@
   // One last refresh when the open job finishes.
   $effect(() => {
     const job = app.jobs.find((j) => j.id === openId);
-    if (job && !isLive(job.status)) {
-      const id = job.id;
-      void api.jobItems(id).then((list) => {
-        if (openId === id) detail = list;
-      });
-    }
+    if (job && !isLive(job.status)) void loadItems(job.id);
   });
 
   function toggle(id: string) {
+    detailError = null;
     if (openId === id) {
       openId = null;
       detail = null;
@@ -102,32 +108,52 @@
   }
 
   async function all(action: 'pause' | 'resume' | 'retry') {
-    await api.jobsActionAll(action);
+    await api.jobsActionAll(action).catch((e) => toast(describeError(e), 'error'));
+  }
+
+  async function clearFinished() {
+    if (clearing) return;
+    clearing = true;
+    try {
+      await api.clearFinished();
+    } catch (e) {
+      toast(describeError(e), 'error');
+    } finally {
+      clearing = false;
+    }
   }
 
   /** Writes every failed item (post link, file, error) to a text file. */
   async function exportFailed() {
-    const lines: string[] = [];
-    for (const job of app.jobs.filter((j) => j.stats.failed > 0)) {
-      const items = await api.jobItems(job.id).catch(() => []);
-      for (const item of items.filter((i) => i.status === 'failed')) {
-        const post = job.creator
-          ? pageUrls.post(job.creator.service, job.creator.id, item.postId)
-          : item.postId;
-        lines.push([post, item.label, item.error ?? ''].join('\t'));
+    if (exporting) return;
+    exporting = true;
+    try {
+      const lines: string[] = [];
+      for (const job of app.jobs.filter((j) => j.stats.failed > 0)) {
+        const items = await api.jobItems(job.id);
+        for (const item of items.filter((i) => i.status === 'failed')) {
+          const post = job.creator
+            ? pageUrls.post(job.creator.service, job.creator.id, item.postId)
+            : item.postId;
+          lines.push([post, item.label, item.error ?? ''].join('\t'));
+        }
       }
+      if (!lines.length) return;
+      const path = await saveTextFile(
+        `pawchive-failed-${stamp()}.txt`,
+        `${lines.join('\n')}\n`,
+        t('downloads.exportFailed'),
+      );
+      if (path) toast(t('downloads.exportedFailed', { count: lines.length }), 'success');
+    } catch (e) {
+      toast(describeError(e), 'error');
+    } finally {
+      exporting = false;
     }
-    if (!lines.length) return;
-    const path = await saveTextFile(
-      `pawchive-failed-${stamp()}.txt`,
-      `${lines.join('\n')}\n`,
-      t('downloads.exportFailed'),
-    );
-    if (path) toast(t('downloads.exportedFailed', { count: lines.length }), 'success');
   }
 
   function whenDone(action: WhenDone) {
-    void api.setWhenDone(action);
+    void api.setWhenDone(action).catch((e) => toast(describeError(e), 'error'));
   }
 
   async function act(jobId: string, action: JobAction) {
@@ -187,14 +213,15 @@
     {#if failedCount}<Button icon="retry" onclick={() => all('retry')}>
         {t('downloads.retryFailed', { count: failedCount })}
       </Button>
-      <Button variant="ghost" icon="export" onclick={exportFailed}>
+      <Button variant="ghost" icon="export" loading={exporting} onclick={exportFailed}>
         {t('downloads.exportFailed')}
       </Button>{/if}
     <Button
       variant="ghost"
       icon="trash"
       disabled={finishedCount === 0}
-      onclick={() => api.clearFinished()}
+      loading={clearing}
+      onclick={clearFinished}
     >
       {t('downloads.clearFinished')}
     </Button>
@@ -315,7 +342,19 @@
             </div>
             {#if openId === job.id}
               <div class="details" transition:slide={{ duration: 220 }}>
-                {#if !detail}
+                {#if !detail && detailError}
+                  <div class="pad load-error">
+                    <span class="muted">{detailError}</span>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      icon="retry"
+                      onclick={() => loadItems(job.id)}
+                    >
+                      {t('common.retry')}
+                    </Button>
+                  </div>
+                {:else if !detail}
                   <p class="muted pad">{t('common.loading')}</p>
                 {:else}
                   <div class="item-tools">
@@ -385,7 +424,10 @@
                               icon="retry"
                               label={t('common.retry')}
                               tipSide="left"
-                              onclick={() => api.retryItem(job.id, item.id)}
+                              onclick={() =>
+                                api
+                                  .retryItem(job.id, item.id)
+                                  .catch((e) => toast(describeError(e), 'error'))}
                             />
                           {/if}
                         </div>
@@ -544,6 +586,12 @@
   }
   .failed .item-note {
     color: var(--danger);
+  }
+  .load-error {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
   }
   .pad {
     padding: 12px;

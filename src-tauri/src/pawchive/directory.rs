@@ -26,6 +26,18 @@ fn string_or_number<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error>
     })
 }
 
+fn text_or_none<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    Ok(match serde_json::Value::deserialize(d)? {
+        serde_json::Value::String(s) => Some(s),
+        serde_json::Value::Number(n) => Some(n.to_string()),
+        _ => None,
+    })
+}
+
+/// How long to wait before trying again when fetching a new list failed
+/// and the old one is still used.
+const RETRY_MS: i64 = 15 * 60 * 1000;
+
 fn number_or_zero<'de, D: Deserializer<'de>>(d: D) -> Result<i64, D::Error> {
     Ok(match serde_json::Value::deserialize(d)? {
         serde_json::Value::Number(n) => n.as_i64().unwrap_or(0),
@@ -41,7 +53,7 @@ pub struct Entry {
     #[serde(default, deserialize_with = "string_or_number")]
     pub name: String,
     pub service: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "text_or_none")]
     pub public_id: Option<String>,
     /// How many Pawchive users favorited the creator.
     #[serde(default, deserialize_with = "number_or_zero")]
@@ -178,6 +190,15 @@ impl Directory {
         serde_json::from_slice(&bytes).ok()
     }
 
+    /// The old list stays in use, and counts as fresh for a while: without
+    /// this every search would download the whole list again while the site
+    /// cannot send it.
+    fn retry_later(&self, now_ms: i64) {
+        if let Some(loaded) = self.loaded.write().as_mut() {
+            loaded.fetched_at = loaded.fetched_at.max(now_ms - MAX_AGE_MS + RETRY_MS);
+        }
+    }
+
     fn fetched_at(&self) -> Option<i64> {
         self.loaded.read().as_ref().map(|l| l.fetched_at)
     }
@@ -223,11 +244,17 @@ impl Directory {
                 self.set(cache.fetched_at, cache.entries);
                 Ok(())
             }
-            Ok(_) if self.fetched_at().is_some() => Ok(()),
+            Ok(_) if self.fetched_at().is_some() => {
+                self.retry_later(now_ms);
+                Ok(())
+            }
             Ok(_) => Err(ApiError::Format {
                 url: "creators".into(),
             }),
-            Err(e) if self.fetched_at().is_some() && !e.is_cancelled() => Ok(()),
+            Err(e) if self.fetched_at().is_some() && !e.is_cancelled() => {
+                self.retry_later(now_ms);
+                Ok(())
+            }
             Err(e) => Err(e),
         }
     }
@@ -360,5 +387,24 @@ mod tests {
         assert_eq!(list[0].favorited, 3729);
         assert_eq!(list[1].id, "5");
         assert_eq!(list[1].favorited, 0);
+    }
+}
+
+#[cfg(test)]
+mod retry_tests {
+    use super::*;
+
+    #[test]
+    fn a_failed_refresh_keeps_the_old_list_fresh_for_a_while() {
+        let dir = Directory::new(std::env::temp_dir().join("pdl-dir-retry-test"));
+        dir.set(0, Vec::new());
+        let now = MAX_AGE_MS * 3;
+        dir.retry_later(now);
+        let at = dir.fetched_at().unwrap();
+        assert!(
+            now - at < MAX_AGE_MS,
+            "not fetched again on the next search"
+        );
+        assert!(now + RETRY_MS - at >= MAX_AGE_MS, "tried again later");
     }
 }

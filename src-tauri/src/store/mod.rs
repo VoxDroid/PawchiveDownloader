@@ -16,6 +16,10 @@ use records::{Favorite, HistoryEntry, WatchEntry};
 
 pub struct Store {
     conn: Mutex<Connection>,
+    /// Rows of the queue and the watchlist that could not be read (written
+    /// by a newer version, say), as `table:id`. They are left in place when
+    /// the table is saved, instead of being deleted with it.
+    unreadable: Mutex<HashSet<String>>,
 }
 
 #[derive(Debug, Clone, Copy, Default, serde::Serialize)]
@@ -120,6 +124,7 @@ impl Store {
         conn.execute_batch(SCHEMA)?;
         Ok(Self {
             conn: Mutex::new(conn),
+            unreadable: Mutex::new(HashSet::new()),
         })
     }
 
@@ -151,17 +156,7 @@ impl Store {
     // ----------------------------------------------------------------- jobs
 
     pub fn load_jobs(&self) -> Vec<Job> {
-        let conn = self.conn.lock();
-        let Ok(mut stmt) = conn.prepare("SELECT data FROM jobs ORDER BY position") else {
-            return vec![];
-        };
-        let rows = stmt.query_map([], |r| r.get::<_, String>(0));
-        rows.map(|rows| {
-            rows.filter_map(|r| r.ok())
-                .filter_map(|t| serde_json::from_str(&t).ok())
-                .collect()
-        })
-        .unwrap_or_default()
+        self.list_keyed("jobs", "SELECT id, data FROM jobs ORDER BY position")
     }
 
     /// Replaces the saved queue in one transaction.
@@ -206,7 +201,11 @@ impl Store {
                 rows.filter_map(|r| r.ok()).collect()
             };
             let keep: HashSet<&String> = order.iter().collect();
-            for id in existing.iter().filter(|id| !keep.contains(id)) {
+            let unreadable = self.unreadable.lock();
+            for id in existing
+                .iter()
+                .filter(|id| !keep.contains(id) && !unreadable.contains(&format!("jobs:{id}")))
+            {
                 tx.execute("DELETE FROM jobs WHERE id = ?1", [id])
                     .map_err(err)?;
             }
@@ -427,22 +426,39 @@ impl Store {
     // ------------------------------------------------------------ watchlist
 
     pub fn list_watch(&self) -> Vec<WatchEntry> {
-        self.list_json("SELECT data FROM watch ORDER BY position")
+        self.list_keyed("watch", "SELECT key, data FROM watch ORDER BY position")
     }
 
     pub fn save_watch(&self, entries: &[WatchEntry]) -> Result<()> {
+        // Always the database first, then `unreadable` (as `sync_jobs`).
         let mut conn = self.conn.lock();
+        let mut unreadable = self.unreadable.lock();
         let tx = conn.transaction().map_err(err)?;
-        tx.execute("DELETE FROM watch", []).map_err(err)?;
+        let existing: Vec<String> = {
+            let mut stmt = tx.prepare("SELECT key FROM watch").map_err(err)?;
+            let rows = stmt.query_map([], |r| r.get::<_, String>(0)).map_err(err)?;
+            rows.filter_map(|r| r.ok()).collect()
+        };
+        for key in existing
+            .iter()
+            .filter(|k| !unreadable.contains(&format!("watch:{k}")))
+        {
+            tx.execute("DELETE FROM watch WHERE key = ?1", [key])
+                .map_err(err)?;
+        }
         for (i, e) in entries.iter().enumerate() {
             let data = serde_json::to_string(e).map_err(err)?;
             tx.execute(
-                "INSERT INTO watch (key, position, data) VALUES (?1, ?2, ?3)",
+                "INSERT OR REPLACE INTO watch (key, position, data) VALUES (?1, ?2, ?3)",
                 params![e.key, i as i64, data],
             )
             .map_err(err)?;
         }
-        tx.commit().map_err(err)
+        tx.commit().map_err(err)?;
+        for e in entries {
+            unreadable.remove(&format!("watch:{}", e.key));
+        }
+        Ok(())
     }
 
     // ------------------------------------------------------------ favorites
@@ -461,6 +477,58 @@ impl Store {
             )
             .map(|_| ())
             .map_err(err)
+    }
+
+    /// Changes one favorite where it is stored, read and written in one
+    /// transaction: a note edited meanwhile is not overwritten with an older
+    /// copy, and a favorite removed meanwhile does not come back.
+    pub fn edit_favorite(
+        &self,
+        key: &str,
+        change: impl FnOnce(&mut Favorite),
+    ) -> Result<Option<Favorite>> {
+        let mut conn = self.conn.lock();
+        let tx = conn.transaction().map_err(err)?;
+        let data: Option<String> = tx
+            .query_row("SELECT data FROM favorites WHERE key = ?1", [key], |r| {
+                r.get(0)
+            })
+            .optional()
+            .map_err(err)?;
+        let Some(mut fav) = data.and_then(|d| serde_json::from_str::<Favorite>(&d).ok()) else {
+            return Ok(None);
+        };
+        change(&mut fav);
+        let data = serde_json::to_string(&fav).map_err(err)?;
+        tx.execute(
+            "UPDATE favorites SET data = ?2 WHERE key = ?1",
+            params![key, data],
+        )
+        .map_err(err)?;
+        tx.commit().map_err(err)?;
+        Ok(Some(fav))
+    }
+
+    /// Adds a favorite unless one with its key is there; returns the stored one.
+    pub fn add_favorite(&self, fav: &Favorite) -> Result<Favorite> {
+        let data = serde_json::to_string(fav).map_err(err)?;
+        let conn = self.conn.lock();
+        conn.execute(
+            "INSERT INTO favorites (key, added_at, data) VALUES (?1, ?2, ?3) ON CONFLICT(key) DO NOTHING",
+            params![fav.key, fav.added_at, data],
+        )
+        .map_err(err)?;
+        let stored: Option<String> = conn
+            .query_row(
+                "SELECT data FROM favorites WHERE key = ?1",
+                [&fav.key],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(err)?;
+        Ok(stored
+            .and_then(|d| serde_json::from_str(&d).ok())
+            .unwrap_or_else(|| fav.clone()))
     }
 
     pub fn remove_favorites(&self, keys: &[String]) -> Result<()> {
@@ -489,6 +557,30 @@ impl Store {
             watch: count("watch"),
             favorites: count("favorites"),
         }
+    }
+
+    /// Rows of `table` (`SELECT id, data`) that can be read; the others are
+    /// noted, so saving the table keeps them.
+    fn list_keyed<T: DeserializeOwned>(&self, table: &str, sql: &str) -> Vec<T> {
+        let rows: Vec<(String, String)> = {
+            let conn = self.conn.lock();
+            let Ok(mut stmt) = conn.prepare(sql) else {
+                return vec![];
+            };
+            stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+                .map(|rows| rows.filter_map(|r| r.ok()).collect())
+                .unwrap_or_default()
+        };
+        let mut unreadable = self.unreadable.lock();
+        rows.into_iter()
+            .filter_map(|(id, data)| match serde_json::from_str(&data) {
+                Ok(value) => Some(value),
+                Err(_) => {
+                    unreadable.insert(format!("{table}:{id}"));
+                    None
+                }
+            })
+            .collect()
     }
 
     fn list_json<T: DeserializeOwned>(&self, sql: &str) -> Vec<T> {
@@ -587,5 +679,60 @@ mod tests {
             .remove_favorites(std::slice::from_ref(&f.key))
             .unwrap();
         assert_eq!(store.counts().favorites, 0);
+    }
+}
+
+#[cfg(test)]
+mod hardening_tests {
+    use super::records::*;
+    use super::*;
+
+    #[test]
+    fn a_removed_favorite_does_not_come_back_and_a_second_add_keeps_the_first() {
+        let store = Store::in_memory();
+        let fav = Favorite::creator("patreon", "7", "Aster", 1);
+        store.add_favorite(&fav).unwrap();
+        store
+            .edit_favorite(&fav.key, |f| f.note = "keep me".into())
+            .unwrap()
+            .unwrap();
+        // A second add (a double click) does not reset the note.
+        let again = store
+            .add_favorite(&Favorite::creator("patreon", "7", "Aster", 2))
+            .unwrap();
+        assert_eq!(again.note, "keep me");
+        assert_eq!(again.added_at, 1);
+        store
+            .remove_favorites(std::slice::from_ref(&fav.key))
+            .unwrap();
+        // A download that finishes later only marks a favorite still there.
+        let marked = store
+            .edit_favorite(&fav.key, |f| f.last_downloaded_at = Some(9))
+            .unwrap();
+        assert!(marked.is_none());
+        assert!(store.list_favorites().is_empty());
+    }
+
+    #[test]
+    fn a_saved_job_that_cannot_be_read_is_kept_not_deleted() {
+        let store = Store::in_memory();
+        store
+            .conn
+            .lock()
+            .execute(
+                "INSERT INTO jobs (id, position, data) VALUES ('old', 0, '{\"from\": \"a newer version\"}')",
+                [],
+            )
+            .unwrap();
+        assert!(store.load_jobs().is_empty());
+        store.sync_jobs(&[], &[]).unwrap();
+        let left: i64 = store
+            .conn
+            .lock()
+            .query_row("SELECT COUNT(*) FROM jobs WHERE id = 'old'", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(left, 1);
     }
 }

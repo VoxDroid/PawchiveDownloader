@@ -130,7 +130,7 @@ impl Watcher {
             .filter(|e| keys.as_ref().is_none_or(|k| k.contains(&e.key)))
             .collect();
         let mut report = CheckReport::default();
-        let mut found_all: Vec<(WatchEntry, Vec<NewPost>)> = Vec::new();
+        let mut found_all: Vec<(WatchEntry, Vec<NewPost>, Vec<String>)> = Vec::new();
         for target in targets {
             if cancel.is_cancelled() {
                 break;
@@ -146,7 +146,20 @@ impl Watcher {
             let outcome = self.update(|entries| {
                 let entry = entries.iter_mut().find(|e| e.key == target.key)?;
                 Some(match &page {
-                    Ok(posts) => Ok((entry.clone(), entry.apply_check(posts, now_ms()))),
+                    Ok(page) => {
+                        let found = entry.apply_check(&page.posts, now_ms());
+                        // Posts to download are taken off the new ones in the
+                        // same step, so "Download new" clicked meanwhile does
+                        // not queue them again.
+                        let claimed: Vec<String> = if entry.auto_download {
+                            let ids: Vec<String> = found.iter().map(|p| p.id.clone()).collect();
+                            entry.mark_seen(Some(&ids));
+                            ids
+                        } else {
+                            Vec::new()
+                        };
+                        Ok((entry.clone(), found, claimed))
+                    }
                     Err(e) => {
                         entry.error = Some(e.to_string());
                         entry.last_checked_at = Some(now_ms());
@@ -155,9 +168,9 @@ impl Watcher {
                 })
             });
             match outcome {
-                Ok(Some(Ok((entry, found)))) if !found.is_empty() => {
+                Ok(Some(Ok((entry, found, claimed)))) if !found.is_empty() => {
                     report.found += found.len() as u32;
-                    found_all.push((entry, found));
+                    found_all.push((entry, found, claimed));
                 }
                 Ok(Some(Err(e))) => {
                     report.failed += 1;
@@ -167,25 +180,17 @@ impl Watcher {
                 _ => {}
             }
         }
-        for (entry, found) in &found_all {
+        for (entry, found, claimed) in &found_all {
             self.log
                 .info(format!("{} new posts from {}", found.len(), entry.name));
-            if entry.auto_download {
-                let ids: Vec<String> = found.iter().map(|p| p.id.clone()).collect();
-                self.queue(entry, ids.clone());
-                let _ = self.update(|entries| {
-                    if let Some(e) = entries.iter_mut().find(|e| e.key == entry.key) {
-                        e.mark_seen(Some(&ids));
-                    }
-                });
-            }
+            self.queue(entry, claimed.clone());
         }
         if !found_all.is_empty() && self.settings.read().notifications == "all" {
             if let Some(notify) = self.notify.read().clone() {
-                let total: usize = found_all.iter().map(|(_, f)| f.len()).sum();
+                let total: usize = found_all.iter().map(|(_, f, _)| f.len()).sum();
                 let names: Vec<String> = found_all
                     .iter()
-                    .map(|(e, _)| e.name.clone())
+                    .map(|(e, _, _)| e.name.clone())
                     .take(3)
                     .collect();
                 notify(total, names.join(", "));

@@ -1028,5 +1028,14 @@
   "setup.folderBody": "Todo lo que descargues se guarda en esta carpeta. Puedes cambiarla más tarde en Ajustes.",
   "setup.next": "Siguiente",
   "setup.back": "Atrás",
-  "setup.step": "Paso {n} de {total}"
+  "setup.step": "Paso {n} de {total}",
+  "common.loadFailed": "No se pudo cargar esta página",
+  "watch.checkFailed_one": "No se pudo comprobar {count} creador. Revisa la conexión.",
+  "watch.checkFailed_many": "No se pudieron comprobar {count} creadores. Revisa la conexión.",
+  "watch.checkFailed_other": "No se pudieron comprobar {count} creadores. Revisa la conexión.",
+  "batch.failed_one": "No se pudo poner en cola {count} enlace: {error}",
+  "batch.failed_many": "No se pudieron poner en cola {count} enlaces. Primer problema: {error}",
+  "batch.failed_other": "No se pudieron poner en cola {count} enlaces. Primer problema: {error}",
+  "bridge.failed": "El puente no pudo iniciarse",
+  "bridge.failedHint": "Puede que otro programa esté usando sus puertos. Desactívalo y vuelve a activarlo, o reinicia la aplicación."
 }

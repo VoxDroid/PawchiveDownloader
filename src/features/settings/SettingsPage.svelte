@@ -224,7 +224,9 @@
       ) {
         throw new Error('invalid');
       }
-      await updateSettings(parsed);
+      // What the backend kept after checking the file, not the file itself:
+      // an unknown language or a missing filter would break the page.
+      replaceSettings(await api.updateSettings(parsed));
       toast(t('settings.imported'), 'success');
     } catch {
       toast(t('settings.importFailed'), 'error');

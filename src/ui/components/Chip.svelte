@@ -14,9 +14,17 @@
   let { label, count, icon, active = false, disabled = false, onclick }: Props = $props();
 </script>
 
-<button type="button" class="chip" class:active {disabled} aria-pressed={active} {onclick}>
+<button
+  type="button"
+  class="chip"
+  class:active
+  title={label}
+  {disabled}
+  aria-pressed={active}
+  {onclick}
+>
   {#if icon}<Icon name={icon} />{/if}
-  <span>{label}</span>
+  <span class="label">{label}</span>
   {#if count !== undefined}<span class="count mono-num">{count}</span>{/if}
 </button>
 
@@ -34,11 +42,18 @@
     font-size: var(--fs-sm);
     font-weight: 600;
     white-space: nowrap;
+    max-width: 100%;
     transition:
       background-color var(--dur-fast) var(--ease),
       border-color var(--dur-fast) var(--ease),
       color var(--dur-fast) var(--ease),
       transform var(--dur-fast) var(--ease);
+  }
+  /* A long label (German, say) is shortened to fit a phone, not the page widened. */
+  .label {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .chip:hover:not(:disabled) {
     color: var(--text);

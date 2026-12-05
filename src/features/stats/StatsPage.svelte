@@ -18,10 +18,18 @@
   let checking = $state(false);
   let repairing = $state(false);
   let hovered = $state<number | null>(null);
+  let loadError = $state<string | null>(null);
 
-  onMount(() => {
-    void api.libraryStats().then((s) => (stats = s));
-  });
+  // A failed read shows why and a retry instead of spinning forever.
+  async function load() {
+    loadError = null;
+    try {
+      stats = await api.libraryStats();
+    } catch (e) {
+      loadError = describeError(e);
+    }
+  }
+  onMount(() => void load());
 
   const peak = $derived(Math.max(1, ...(stats?.months ?? []).map((m) => m.bytes)));
   const kinds = $derived(
@@ -73,7 +81,11 @@
 
 <PageHeader title={t('nav.stats')} description={t('stats.description')} />
 
-{#if !stats}
+{#if loadError && !stats}
+  <Empty icon="error" title={t('common.loadFailed')} body={loadError}>
+    <Button icon="retry" onclick={load}>{t('common.retry')}</Button>
+  </Empty>
+{:else if !stats}
   <div class="loading"><Spinner /></div>
 {:else}
   <div class="tiles">
@@ -344,7 +356,7 @@
   }
   .two {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr));
     gap: 16px;
   }
   .two .card {

@@ -1939,3 +1939,56 @@ async fn live_downloads_a_mega_file_from_a_shared_folder() {
         std::fs::copy(png, keep).unwrap();
     }
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_post_listed_twice_or_a_broken_entry_does_not_break_a_creator() {
+    let env = env().await;
+    let a = Fixture::new("a.png", 700, 61);
+    let b = Fixture::new("b.png", 800, 62);
+    let one = post("301", "One", &[&a]);
+    let two = post("302", "Two", &[&b]);
+    env.mount_creator(vec![one.clone(), two.clone()]).await;
+    // The listing itself repeats a post and carries junk.
+    Mock::given(method("GET"))
+        .and(path("/api/v1/patreon/user/7/posts"))
+        .and(query_param("o", "0"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+            one,
+            { "junk": true },
+            two,
+            one,
+            { "id": "../../x", "user": "7", "service": "patreon" },
+        ])))
+        .with_priority(1)
+        .mount(&env.server)
+        .await;
+    env.serve(&a).await;
+    env.serve(&b).await;
+    let id = env.core.engine.create(creator_request(no_text()));
+    let job = env.wait(&id).await;
+    assert_eq!(job.status, JobStatus::Done, "{job:?}");
+    let saved = files_under(&env.out());
+    assert_eq!(saved.len(), 2, "{saved:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_same_download_asked_for_at_once_from_many_places_is_queued_once() {
+    let env = env().await;
+    let a = Fixture::new("a.png", 500, 63);
+    env.mount_creator(vec![post("303", "Race", &[&a])]).await;
+    env.serve(&a).await;
+    let threads: Vec<_> = (0..8)
+        .map(|_| {
+            let engine = Arc::clone(&env.core.engine);
+            std::thread::spawn(move || engine.create_checked(creator_request(no_text())))
+        })
+        .collect();
+    let results: Vec<(String, bool)> = threads.into_iter().map(|t| t.join().unwrap()).collect();
+    assert_eq!(
+        results.iter().filter(|(_, dup)| !dup).count(),
+        1,
+        "{results:?}"
+    );
+    assert!(results.iter().all(|(id, _)| id == &results[0].0));
+    env.wait(&results[0].0).await;
+}
