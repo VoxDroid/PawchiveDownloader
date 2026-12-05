@@ -92,7 +92,8 @@ async fn live_kemono_and_coomer() {
     let page = c
         .get_creator_page("fanbox@kemono", CREATOR, 0, None, &cancel)
         .await
-        .unwrap();
+        .unwrap()
+        .posts;
     println!("kemono posts {}", page.len());
     assert!(!page.is_empty());
     let first = &page[0];
@@ -106,7 +107,11 @@ async fn live_kemono_and_coomer() {
         .unwrap()
         .starts_with("https://kemono.cr/data/"));
     for site in [Site::Kemono, Site::Coomer] {
-        let recent = c.get_recent_posts(site, 0, None, &cancel).await.unwrap();
+        let recent = c
+            .get_recent_posts(site, 0, None, &cancel)
+            .await
+            .unwrap()
+            .posts;
         println!("{} recent {}", site.name(), recent.len());
         assert!(!recent.is_empty());
         assert!(recent[0].service.ends_with(&format!("@{}", site.id())));

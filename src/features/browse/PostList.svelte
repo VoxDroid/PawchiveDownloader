@@ -13,6 +13,8 @@
     /** Posts opened before. */
     seen?: Set<string>;
     showCreator?: boolean;
+    /** What selection is keyed by: the post id, or more where ids repeat. */
+    keyOf?: (post: Post) => string;
     onchange: (next: Set<string>) => void;
   }
 
@@ -22,6 +24,7 @@
     downloaded,
     seen = new Set(),
     showCreator = false,
+    keyOf = (p: Post) => p.id,
     onchange,
   }: Props = $props();
   let last: string | null = null;
@@ -29,13 +32,13 @@
   function select(id: string, event: MouseEvent | KeyboardEvent) {
     const next = new Set(selected);
     if (event.shiftKey && last !== null) {
-      const a = posts.findIndex((p) => p.id === last);
-      const b = posts.findIndex((p) => p.id === id);
+      const a = posts.findIndex((p) => keyOf(p) === last);
+      const b = posts.findIndex((p) => keyOf(p) === id);
       const [from, to] = a < b ? [a, b] : [b, a];
       const on = !selected.has(id);
       for (const p of posts.slice(from, to + 1)) {
-        if (on) next.add(p.id);
-        else next.delete(p.id);
+        if (on) next.add(keyOf(p));
+        else next.delete(keyOf(p));
       }
     } else if (next.has(id)) next.delete(id);
     else next.add(id);
@@ -45,15 +48,16 @@
 </script>
 
 <div class="list" role="listbox" aria-multiselectable="true">
-  <VirtualList items={posts} rowHeight={58} key={(p) => p.id}>
+  <!-- Recent posts mix services, and two services can use the same post id. -->
+  <VirtualList items={posts} rowHeight={58} key={(p) => `${p.service}:${p.creatorId}:${p.id}`}>
     {#snippet row(post)}
       <PostRow
         {post}
         {showCreator}
-        selected={selected.has(post.id)}
+        selected={selected.has(keyOf(post))}
         seen={seen.has(post.id)}
         downloaded={downloaded.has(post.id)}
-        onselect={(e) => select(post.id, e)}
+        onselect={(e) => select(keyOf(post), e)}
         onopen={() => openLink(post.url)}
       />
     {/snippet}

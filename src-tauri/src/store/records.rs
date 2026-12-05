@@ -189,12 +189,13 @@ impl WatchEntry {
         // turn the next good one into "the whole first page is new".
         let baseline =
             self.seen_ids.is_empty() && (self.last_checked_at.is_none() || self.error.is_some());
-        let known: HashSet<String> = self.new_posts.iter().map(|p| p.id.clone()).collect();
+        let mut known: HashSet<String> = self.new_posts.iter().map(|p| p.id.clone()).collect();
         let found: Vec<NewPost> = if baseline {
             vec![]
         } else {
+            // `insert` also drops a post the site lists twice.
             page.iter()
-                .filter(|p| !seen.contains(&p.id) && !known.contains(&p.id))
+                .filter(|p| !seen.contains(&p.id) && known.insert(p.id.clone()))
                 .map(|p| NewPost {
                     id: p.id.clone(),
                     title: p.title.clone(),

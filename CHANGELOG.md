@@ -6,6 +6,66 @@ All notable changes to Pawchive Downloader. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- One broken post in the site's answer (a missing id, a title or file of the
+  wrong kind) no longer loses the whole page of fifty posts, a creator's
+  scan, its comments, announcements or linked accounts, or the creator
+  search list; only that entry is left out. A page with left-out posts no
+  longer looks like the last page, so the rest of a creator still loads.
+- A post the site lists twice, or the same post number under two creators,
+  is downloaded once each instead of twice or not at all, and tags, linked
+  accounts and new posts are shown once.
+- Pages someone waits on (a creator, a post, a search) give up within
+  seconds when the site is rate limiting or unreachable, instead of waiting
+  up to many minutes. Every request now has a time limit, and an answer
+  larger than 256 MB is refused.
+- When the creator list cannot be refreshed, the old list is used without
+  trying again on every search.
+- Text with thousands of nested tags, and comments listed many times or
+  replying to each other in a loop, no longer freeze a download; every
+  comment is still saved once.
+- A post id from the site can no longer point outside the download folder.
+- The same download asked for twice at once (two clicks, the browser
+  extension and the app together) is queued once.
+- A file being retried keeps its name to itself, so another download cannot
+  write into it meanwhile, and a file left at its name by something else is
+  checked before it counts as done.
+- A file from Google Drive or another outside host whose real name is
+  already taken in the folder is numbered instead of replacing the other
+  file.
+- A watched creator's new posts are queued once, also when a check and a
+  click on Download new happen together.
+- Settings, favorites and the saved queue are no longer overwritten with an
+  older copy when two changes happen at the same moment: a note edited while
+  its favorite downloads is kept, and a removed favorite stays removed.
+- Saved downloads or watched creators the app cannot read (for example from
+  a newer version) are kept instead of deleted.
+- File names with some unusual letters (such as the Kelvin sign) no longer
+  close the app, and Windows device names written with superscript digits
+  (`COM¹`) are renamed like the others.
+- Notifications and job titles say "Posts: 1" instead of "1 posts", in
+  every language.
+- Pages that could not load (Downloads, History, Watchlist, Stats) say so,
+  with Retry, instead of loading forever.
+- The browser extension's connection in Settings says it could not start
+  (its ports taken) instead of "Starting" forever.
+- Errors that went unseen now show: exporting or editing favorites,
+  exporting failed files, clearing finished downloads, queueing a watched
+  creator's new posts, and links of a batch that could not be queued.
+  Clearing the history no longer shows an error and a success together.
+- A watchlist check that could not reach some creators says so instead of
+  "nothing new"; adding, importing and Download new ignore repeated clicks.
+- Importing settings applies what the app accepted, so a file with an
+  unknown language or missing values no longer breaks the page.
+- In Recent posts, two posts from different sites with the same number are
+  both shown and selected separately, and a doubled entry from the site no
+  longer stops a list from drawing.
+- On narrow phones the creator page, a post's long filter labels (German,
+  for example), the watchlist and the stats fit the screen.
+- Finishing the first setup on Android no longer raises an error in the
+  background.
+
 ## [2.2.0] - 2026-12-04
 
 The app now runs on Android phones and tablets, from the same code as the

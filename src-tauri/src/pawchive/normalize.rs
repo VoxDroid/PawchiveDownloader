@@ -128,16 +128,22 @@ pub fn decode_entities(value: &str) -> String {
 
 /// Removes every tag, repeating until none is left, so `<<b>i>` cannot
 /// rebuild one. A `<` that does not start a tag is kept.
+///
+/// Real posts settle in a pass or two. Text built to need thousands (`<a`
+/// repeated, then `>` repeated) would take one pass each: after a few, the
+/// angle brackets left are dropped, which leaves no tag either.
 pub fn strip_tags(html: &str) -> String {
     static TAG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)<[a-z!/?][^<>]*>").unwrap());
     let mut text = html.to_string();
-    loop {
+    for _ in 0..8 {
         let next = TAG.replace_all(&text, "").into_owned();
         if next == text {
             return text;
         }
         text = next;
     }
+    text.retain(|c| c != '<' && c != '>');
+    text
 }
 
 /// Images embedded in the post body that live on the site's own servers.
@@ -247,10 +253,13 @@ pub fn normalize_post_on(site: Site, mut raw: RawPost) -> Post {
         .iter()
         .flatten()
         .any(|a| a.path.as_deref().is_none_or(str::is_empty));
+    // Each tag once: the post page lists tags by name.
+    let mut tag_seen = HashSet::new();
     let tags = match &raw.tags {
         Some(serde_json::Value::Array(items)) => items
             .iter()
             .filter_map(|t| t.as_str().map(str::to_string))
+            .filter(|t| tag_seen.insert(t.clone()))
             .collect(),
         _ => Vec::new(),
     };
@@ -451,5 +460,30 @@ mod tests {
         assert_eq!(c.name, "5");
         assert_eq!(c.updated.as_deref(), Some("2023-11-14T22:13:20"));
         assert_eq!(c.icon_url, "https://pawchive.pw/icons/fanbox/5");
+    }
+}
+
+#[cfg(test)]
+mod hardening_tests {
+    use super::*;
+
+    #[test]
+    fn stripping_nested_tags_stays_quick_and_leaves_no_brackets() {
+        let nasty = "<".repeat(20_000) + &"a>".repeat(20_000);
+        let started = std::time::Instant::now();
+        let text = strip_tags(&nasty);
+        assert!(started.elapsed() < std::time::Duration::from_secs(2));
+        assert!(!text.contains('<') && !text.contains('>'));
+        assert_eq!(strip_tags("<b>bold</b> <i>x</i>"), "bold x");
+    }
+
+    #[test]
+    fn a_tag_listed_twice_is_shown_once() {
+        let raw: RawPost = serde_json::from_value(serde_json::json!({
+            "id": "1", "user": "7", "service": "patreon",
+            "tags": ["art", "art", "wip", "art"],
+        }))
+        .unwrap();
+        assert_eq!(normalize_post(raw).tags, ["art", "wip"]);
     }
 }

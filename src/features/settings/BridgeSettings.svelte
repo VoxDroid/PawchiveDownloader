@@ -5,6 +5,7 @@
   import type { BridgePairing, BridgeStatus } from '../../lib/types';
   import { app, fmt, t, updateSettings } from '../../ui/state/app.svelte';
   import { toast } from '../../ui/state/toasts.svelte';
+  import { describeError } from '../../ui/state/errors';
   import Button from '../../ui/components/Button.svelte';
   import Icon from '../../ui/components/Icon.svelte';
   import IconButton from '../../ui/components/IconButton.svelte';
@@ -15,6 +16,8 @@
   /** A paired extension checks in every minute while its browser runs. */
   const CONNECTED_MS = 150_000;
   const CODE_MS = 120_000;
+  /** Binding a local port takes a moment; still not running after this, it failed. */
+  const START_MS = 5000;
 
   let status = $state<BridgeStatus | null>(null);
   let now = $state(Date.now());
@@ -22,9 +25,15 @@
   let welcomed = $state<BridgePairing | null>(null);
   let known: Set<string> | null = null;
   let waiting = false;
+  /** Since when the bridge is on in Settings but not running. */
+  let downSince = $state<number | null>(null);
 
   async function refresh() {
     const next = await api.bridgeStatus().catch(() => null);
+    // Its ports taken, the bridge never starts: say so instead of
+    // "Starting" forever.
+    if (next?.running || !app.settings.bridgeEnabled) downSince = null;
+    else downSince ??= Date.now();
     if (next && known && waiting) {
       const added = next.pairings.find((p) => !known?.has(p.id));
       if (added) {
@@ -79,7 +88,14 @@
     return { name: BROWSERS[p.name.trim().toLowerCase()] ?? p.name, extension: '' };
   }
 
+  const failed = $derived(
+    app.settings.bridgeEnabled &&
+      !status?.running &&
+      (!!status?.error || (downSince !== null && now - downSince > START_MS)),
+  );
+
   const headline = $derived.by(() => {
+    if (failed) return t('bridge.failed');
     if (!status?.running) return t('bridge.starting');
     if (connected.length === 1)
       return t('bridge.connectedTo', { browser: browserOf(connected[0] as BridgePairing).name });
@@ -88,7 +104,15 @@
     return t('bridge.noneYet');
   });
   const tone = $derived(
-    !status?.running ? 'off' : connected.length ? 'on' : pairings.length ? 'idle' : 'none',
+    failed
+      ? 'failed'
+      : !status?.running
+        ? 'off'
+        : connected.length
+          ? 'on'
+          : pairings.length
+            ? 'idle'
+            : 'none',
   );
 
   async function pair() {
@@ -138,6 +162,8 @@
         <span class="faint">
           {#if status?.running}
             {t('bridge.listening', { address: `127.0.0.1:${status.port}` })}
+          {:else if failed}
+            {status?.error ? describeError(status.error) : t('bridge.failedHint')}
           {:else}
             {t('bridge.startingHint')}
           {/if}
@@ -288,6 +314,12 @@
     height: 10px;
     border-radius: 50%;
     background: var(--text-faint);
+  }
+  .head.failed {
+    border-color: color-mix(in srgb, var(--danger) 45%, var(--border));
+  }
+  .head.failed .pulse {
+    background: var(--danger);
   }
   .head.idle .pulse {
     background: var(--warning);

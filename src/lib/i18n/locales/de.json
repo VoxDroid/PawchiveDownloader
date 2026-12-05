@@ -968,5 +968,12 @@
   "setup.folderBody": "Alles, was du herunterlädst, wird in diesem Ordner gespeichert. Du kannst ihn später in den Einstellungen ändern.",
   "setup.next": "Weiter",
   "setup.back": "Zurück",
-  "setup.step": "Schritt {n} von {total}"
+  "setup.step": "Schritt {n} von {total}",
+  "common.loadFailed": "Diese Seite konnte nicht geladen werden",
+  "watch.checkFailed_one": "{count} Creator konnte nicht geprüft werden. Prüfe die Verbindung.",
+  "watch.checkFailed_other": "{count} Creator konnten nicht geprüft werden. Prüfe die Verbindung.",
+  "batch.failed_one": "{count} Link konnte nicht eingereiht werden: {error}",
+  "batch.failed_other": "{count} Links konnten nicht eingereiht werden. Erstes Problem: {error}",
+  "bridge.failed": "Die Brücke konnte nicht starten",
+  "bridge.failedHint": "Ein anderes Programm nutzt vielleicht ihre Ports. Schalte sie aus und wieder ein oder starte die App neu."
 }

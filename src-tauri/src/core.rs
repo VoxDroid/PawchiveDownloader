@@ -33,6 +33,9 @@ pub struct Core {
     /// The local server a browser extension can talk to.
     pub bridge: Arc<crate::bridge::Bridge>,
     pub data_dir: PathBuf,
+    /// Held from reading the settings to saving the changed ones, so two
+    /// changes at once (two windows, a quick toggle) cannot undo each other.
+    pub settings_edit: parking_lot::Mutex<()>,
     /// Where a library that could not be read was moved this run (see
     /// Store::open_or_set_aside); the window says so.
     pub damaged_library: Option<PathBuf>,
@@ -233,6 +236,7 @@ impl Core {
                 .map(|s| Arc::new(Directory::for_site(options.data_dir.clone(), *s)))
                 .collect(),
             data_dir: options.data_dir,
+            settings_edit: parking_lot::Mutex::new(()),
             damaged_library,
             media_index: Default::default(),
             cancel: CancellationToken::new(),

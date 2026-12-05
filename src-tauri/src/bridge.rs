@@ -127,9 +127,14 @@ fn is_loopback_host(host: &str) -> bool {
 
 impl Bridge {
     pub fn pairings(core: &Core) -> Vec<Pairing> {
+        // One pairing that cannot be read must not lose the others: the next
+        // pairing would save the list without them.
         core.store
-            .get::<Vec<Pairing>>(PAIRING_KEY)
+            .get::<Vec<serde_json::Value>>(PAIRING_KEY)
             .unwrap_or_default()
+            .into_iter()
+            .filter_map(|v| serde_json::from_value(v).ok())
+            .collect()
     }
 
     pub fn status(&self, core: &Core) -> BridgeStatus {

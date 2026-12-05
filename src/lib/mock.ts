@@ -703,11 +703,16 @@ export function createMockBackend(): Backend {
         (p) => !query || p.title.toLowerCase().includes(String(query).toLowerCase()),
       );
       const page = list.slice(Number(offset), Number(offset) + 50);
-      return { posts: page, downloaded: page.filter((_, i) => i % 7 === 3).map((p) => p.id) };
+      return {
+        posts: page,
+        downloaded: page.filter((_, i) => i % 7 === 3).map((p) => p.id),
+        full: page.length === 50,
+      };
     },
     get_recent_posts: ({ offset }) => {
       const all = CREATORS.flatMap((c) => posts(c.id).slice(0, 20));
-      return { posts: all.slice(Number(offset), Number(offset) + 50), downloaded: [] };
+      const page = all.slice(Number(offset), Number(offset) + 50);
+      return { posts: page, downloaded: [], full: page.length === 50 };
     },
     create_job: ({ request }) => {
       const signature = JSON.stringify(request);

@@ -303,7 +303,9 @@
         </p>
         {#if post.tags.length}
           <div class="tags">
-            {#each post.tags.slice(0, 12) as tag (tag)}<span class="tag">#{tag}</span>{/each}
+            {#each post.tags.slice(0, 12) as tag, i (`${tag}:${i}`)}<span class="tag">
+                #{tag}
+              </span>{/each}
           </div>
         {/if}
       </div>
@@ -516,6 +518,8 @@
   }
   .post {
     display: grid;
+    /* One column no wider than the window, whatever a row would like. */
+    grid-template-columns: minmax(0, 1fr);
     gap: 16px;
   }
   .intro {

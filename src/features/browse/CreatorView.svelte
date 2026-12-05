@@ -135,7 +135,9 @@
       downloaded = new Set([...downloaded, ...page.downloaded]);
       opened = new Set([...opened, ...(page.seen ?? [])]);
       offset += PAGE;
-      if (page.posts.length < PAGE) end = true;
+      // `full` says the site sent a whole page even when broken entries
+      // were dropped; older backends leave it out.
+      if (!(page.full ?? page.posts.length >= PAGE)) end = true;
       return true;
     } catch (e) {
       if (current === generation) toast(describeError(e), 'error');
@@ -284,7 +286,7 @@
           {#if linked.length}
             <div class="linked">
               <span class="faint">{t('creator.alsoOn')}</span>
-              {#each linked as other (`${other.service}:${other.id}`)}
+              {#each linked as other, i (`${other.service}:${other.id}:${i}`)}
                 <button class="link-chip" onclick={() => openLink(other.url)} title={other.url}>
                   <Avatar src={other.iconUrl} name={other.name} size={20} radius="99px" />
                   <span class="truncate">{other.name}</span>
@@ -491,6 +493,8 @@
   }
   .creator {
     display: grid;
+    /* One column no wider than the window, whatever a row would like. */
+    grid-template-columns: minmax(0, 1fr);
     gap: 14px;
   }
   .hero {

@@ -60,7 +60,7 @@
   aria-label={label}
   onclick={(e) => e.target === e.currentTarget && input?.focus()}
 >
-  {#each value as term, i (term)}
+  {#each value as term, i (`${term}:${i}`)}
     <span class="term" class:regex={term.length > 2 && term.startsWith('/') && term.endsWith('/')}>
       <span class="truncate">{extensions ? `.${term}` : term}</span>
       <button type="button" aria-label={t('filter.removeTerm', { term })} onclick={() => remove(i)}>

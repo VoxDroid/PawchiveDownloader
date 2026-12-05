@@ -166,7 +166,7 @@
     <Empty icon="account" title={t('search.none')} body={t('search.noneHint')} />
   {:else}
     <ul class="list" class:dim={loading}>
-      {#each result.creators as c (`${c.service}:${c.id}`)}
+      {#each result.creators as c, i (`${c.service}:${c.id}:${i}`)}
         <li>
           <button class="row" onclick={() => open(c)} title={c.url}>
             <Avatar src={c.iconUrl} name={c.name} size={40} radius="10px" />

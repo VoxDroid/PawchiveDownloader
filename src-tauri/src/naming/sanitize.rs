@@ -14,8 +14,10 @@ pub const MAX_PATH_LENGTH: usize = 240;
 /// `.part` suffix and a ` (12)` number added later.
 pub const MAX_SEGMENT_BYTES: usize = 200;
 
-static RESERVED: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?i)^(con|prn|aux|nul|com\d|lpt\d|conin\$|conout\$)$").unwrap());
+// Windows also keeps `COM¹`-`COM³` and `LPT¹`-`LPT³` (superscript digits).
+static RESERVED: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)^(con|prn|aux|nul|com[\d¹²³]|lpt[\d¹²³]|conin\$|conout\$|clock\$)$").unwrap()
+});
 // Extensions the shell treats as shortcuts or system hooks.
 static SHELL_EXT: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)\.(lnk|local|scf|url|desktop|sys|cpl|cfg|ini)$").unwrap());
@@ -282,5 +284,18 @@ mod hostile {
             }
             assert!(out.chars().count() <= MAX_PATH_LENGTH + 10, "{input:?}");
         }
+    }
+}
+
+#[cfg(test)]
+mod reserved_tests {
+    use super::*;
+
+    #[test]
+    fn windows_also_reserves_superscript_device_names() {
+        for name in ["COM¹", "lpt²", "CONIN$", "conout$.txt"] {
+            assert_ne!(sanitize_segment(name, "_"), name, "{name}");
+        }
+        assert_eq!(sanitize_segment("COM10", "_"), "COM10");
     }
 }

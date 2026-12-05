@@ -42,7 +42,11 @@
   );
 
   async function load() {
-    items = await api.listFavorites();
+    try {
+      items = await api.listFavorites();
+    } catch (e) {
+      toast(describeError(e), 'error');
+    }
   }
   onMount(load);
 
@@ -118,9 +122,13 @@
   }
 
   async function remove(keys: string[]) {
-    await api.removeFavorites(keys);
-    selected = new Set([...selected].filter((k) => !keys.includes(k)));
-    await load();
+    try {
+      await api.removeFavorites(keys);
+      selected = new Set([...selected].filter((k) => !keys.includes(k)));
+      await load();
+    } catch (e) {
+      toast(describeError(e), 'error');
+    }
   }
 
   function edit(fav: Favorite) {
@@ -131,9 +139,14 @@
 
   async function saveEdit() {
     if (!editing) return;
-    await api.updateFavorite(editing.key, editTitle, editNote);
-    editing = null;
-    await load();
+    try {
+      await api.updateFavorite(editing.key, editTitle, editNote);
+      editing = null;
+      await load();
+    } catch (e) {
+      // The dialog stays open so the edit is not lost.
+      toast(describeError(e), 'error');
+    }
   }
 
   async function exportList() {
@@ -141,8 +154,12 @@
       { name: 'Text', extensions: ['txt'] },
     ]);
     if (!path) return;
-    const count = await api.exportFavorites(path);
-    toast(t('favorites.exported', { count }), 'success');
+    try {
+      const count = await api.exportFavorites(path);
+      toast(t('favorites.exported', { count }), 'success');
+    } catch (e) {
+      toast(describeError(e), 'error');
+    }
   }
 
   async function importList() {

@@ -338,9 +338,12 @@ pub fn plan_post(
     // When posts share a folder (no post-specific part in the template),
     // each post's text gets its id in the name so they do not collide.
     let shared_folder = !per_post_folder(&options.folder_template);
+    // The id goes into a file name here, so it is cleaned like one: an id
+    // such as `../x` must not lead out of the download folder.
+    let safe_id = crate::naming::sanitize::sanitize_segment(&post.id, "post");
     let text_item = |name: &str, text: &String| {
         let file = if shared_folder {
-            format!("{}_{name}", post.id)
+            format!("{safe_id}_{name}")
         } else {
             name.to_string()
         };
@@ -363,7 +366,7 @@ pub fn plan_post(
             );
             format!("{} - comments.txt", archive.trim_end_matches(".zip"))
         } else if shared_folder {
-            in_folder(&format!("{}_comments.txt", post.id))
+            in_folder(&format!("{safe_id}_comments.txt"))
         } else {
             in_folder("comments.txt")
         };
@@ -597,6 +600,14 @@ pub fn comments_text(
         Some(serde_json::Value::Number(n)) => Some(n.to_string()),
         _ => None,
     };
+    // Each comment once: the site may list one twice, and replies are
+    // looked up by id, so a repeated id would print its replies again for
+    // every copy, level after level.
+    let mut unique = std::collections::HashSet::new();
+    let comments: Vec<&crate::pawchive::types::Comment> = comments
+        .iter()
+        .filter(|c| unique.insert(c.id.as_str()))
+        .collect();
     let mut children: HashMap<String, Vec<usize>> = HashMap::new();
     let mut roots = Vec::new();
     let ids: std::collections::HashSet<&str> = comments.iter().map(|c| c.id.as_str()).collect();
@@ -609,14 +620,16 @@ pub fn comments_text(
     let mut out = format!("Comments on {title}\n{url}\n");
     fn write(
         out: &mut String,
-        comments: &[crate::pawchive::types::Comment],
+        comments: &[&crate::pawchive::types::Comment],
         children: &HashMap<String, Vec<usize>>,
+        written: &mut [bool],
         i: usize,
         depth: usize,
     ) {
-        if depth > 20 {
+        if depth > 20 || written[i] {
             return;
         }
+        written[i] = true;
         let c = &comments[i];
         let pad = "    ".repeat(depth);
         let who = c.commenter_name.as_deref().unwrap_or("Anonymous");
@@ -626,11 +639,17 @@ pub fn comments_text(
             out.push_str(&format!("{pad}{line}\n"));
         }
         for &child in children.get(&c.id).into_iter().flatten() {
-            write(out, comments, children, child, depth + 1);
+            write(out, comments, children, written, child, depth + 1);
         }
     }
+    let mut written = vec![false; comments.len()];
     for i in roots {
-        write(&mut out, comments, &children, i, 0);
+        write(&mut out, &comments, &children, &mut written, i, 0);
+    }
+    // Replies to each other in a loop have no first comment: they are
+    // written after the rest instead of left out.
+    for i in 0..comments.len() {
+        write(&mut out, &comments, &children, &mut written, i, 0);
     }
     out
 }
@@ -874,5 +893,50 @@ mod tests {
         let labels: Vec<_> = items.iter().map(|i| i.label.as_str()).collect();
         assert_eq!(labels, ["a_preview.png", "p_preview.jpg", "content.txt"]);
         assert_eq!(hashes_of([&post()]).len(), 3);
+    }
+}
+
+#[cfg(test)]
+mod comment_tests {
+    use super::*;
+    use crate::pawchive::types::Comment;
+
+    fn comment(id: &str, parent: Option<&str>, content: &str) -> Comment {
+        Comment {
+            id: id.into(),
+            parent_id: parent.map(|p| serde_json::Value::String(p.into())),
+            commenter_name: None,
+            content: Some(content.into()),
+            published: None,
+        }
+    }
+
+    #[test]
+    fn repeated_and_looping_comments_are_each_written_once() {
+        let mut list = Vec::new();
+        // Thirty copies of a long thread: written once, not thirty to the
+        // power of its depth.
+        for _ in 0..30 {
+            list.push(comment("root", None, "root text"));
+            for d in 1..25 {
+                let parent = if d > 1 {
+                    format!("c{}", d - 1)
+                } else {
+                    "root".into()
+                };
+                list.push(comment(
+                    &format!("c{d}"),
+                    Some(&parent),
+                    &format!("reply {d}"),
+                ));
+            }
+        }
+        list.push(comment("x", Some("y"), "loop one"));
+        list.push(comment("y", Some("x"), "loop two"));
+        let text = comments_text("T", "u", &list);
+        assert_eq!(text.matches("root text").count(), 1);
+        assert_eq!(text.matches("reply 24\n").count(), 1);
+        assert_eq!(text.matches("loop one").count(), 1);
+        assert_eq!(text.matches("loop two").count(), 1);
     }
 }

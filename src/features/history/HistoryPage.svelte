@@ -21,6 +21,7 @@
   import PageHeader from '../../ui/layout/PageHeader.svelte';
 
   let entries = $state<HistoryEntry[] | null>(null);
+  let loadError = $state<string | null>(null);
 
   function historyToCsv(list: HistoryEntry[]): string {
     const header =
@@ -82,7 +83,14 @@
   });
 
   async function load() {
-    [entries, stats] = await Promise.all([api.listHistory(), api.counts()]);
+    try {
+      [entries, stats] = await Promise.all([api.listHistory(), api.counts()]);
+      loadError = null;
+    } catch (e) {
+      // The first read shows an error state; later ones keep the list shown.
+      if (entries === null) loadError = describeError(e);
+      else toast(describeError(e), 'error');
+    }
   }
 
   onMount(load);
@@ -118,18 +126,29 @@
   }
 
   async function remove(entry: HistoryEntry) {
-    await api.removeHistory([entry.id]);
-    entries = (entries ?? []).filter((e) => e.id !== entry.id);
+    try {
+      await api.removeHistory([entry.id]);
+      entries = (entries ?? []).filter((e) => e.id !== entry.id);
+    } catch (e) {
+      toast(describeError(e), 'error');
+    }
   }
 
   async function clearAll() {
+    if (clearing) return;
     clearing = true;
-    await api.clearHistory(forgetFiles).catch((e) => toast(describeError(e), 'error'));
+    let ok = false;
+    try {
+      await api.clearHistory(forgetFiles);
+      ok = true;
+    } catch (e) {
+      toast(describeError(e), 'error');
+    }
     clearing = false;
     clearOpen = false;
     forgetFiles = false;
     await load();
-    toast(t('history.cleared'), 'success');
+    if (ok) toast(t('history.cleared'), 'success');
   }
 
   function exportCsv() {
@@ -210,7 +229,11 @@
   />
 </div>
 
-{#if entries === null}
+{#if entries === null && loadError}
+  <Empty icon="error" title={t('common.loadFailed')} body={loadError}>
+    <Button icon="retry" onclick={load}>{t('common.retry')}</Button>
+  </Empty>
+{:else if entries === null}
   <p class="muted">{t('common.loading')}</p>
 {:else if filtered.length === 0}
   <Empty

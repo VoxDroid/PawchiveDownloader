@@ -1028,5 +1028,14 @@
   "setup.folderBody": "Tudo o que você baixar é salvo nesta pasta. Você pode mudá-la depois nas Configurações.",
   "setup.next": "Próximo",
   "setup.back": "Voltar",
-  "setup.step": "Etapa {n} de {total}"
+  "setup.step": "Etapa {n} de {total}",
+  "common.loadFailed": "Não foi possível carregar esta página",
+  "watch.checkFailed_one": "Não foi possível verificar {count} criador. Verifique a conexão.",
+  "watch.checkFailed_many": "Não foi possível verificar {count} criadores. Verifique a conexão.",
+  "watch.checkFailed_other": "Não foi possível verificar {count} criadores. Verifique a conexão.",
+  "batch.failed_one": "Não foi possível adicionar {count} link à fila: {error}",
+  "batch.failed_many": "Não foi possível adicionar {count} links à fila. Primeiro problema: {error}",
+  "batch.failed_other": "Não foi possível adicionar {count} links à fila. Primeiro problema: {error}",
+  "bridge.failed": "A ponte não pôde iniciar",
+  "bridge.failedHint": "Outro programa pode estar usando as portas dela. Desligue e ligue de novo, ou reinicie o app."
 }

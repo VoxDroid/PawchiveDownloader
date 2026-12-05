@@ -908,5 +908,10 @@
   "setup.folderBody": "下载的所有内容都会保存在此文件夹中。之后可以在设置中更改。",
   "setup.next": "下一步",
   "setup.back": "返回",
-  "setup.step": "第 {n} 步，共 {total} 步"
+  "setup.step": "第 {n} 步，共 {total} 步",
+  "common.loadFailed": "无法加载此页面",
+  "watch.checkFailed_other": "有 {count} 位创作者无法检查。请检查网络连接。",
+  "batch.failed_other": "有 {count} 个链接无法加入队列。第一个问题：{error}",
+  "bridge.failed": "桥接无法启动",
+  "bridge.failedHint": "其他程序可能正在使用它的端口。请关闭后重新开启，或重启应用。"
 }

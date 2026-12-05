@@ -18,7 +18,7 @@ use crate::naming::template::{
     build_archive_path, build_file_path, validate_template, NameContext,
 };
 use crate::net::http::{user_agent, validate_proxy_url};
-use crate::pawchive::client::{interactive, ApiError};
+use crate::pawchive::client::{interactive, ApiError, PostsPage};
 use crate::pawchive::types::{Creator, Post};
 use crate::pawchive::urls::{extract_links, parse_page_url, PageRef, Site};
 use crate::settings::{self, Settings};
@@ -128,6 +128,7 @@ pub fn get_settings(core: State<'_, Core_>) -> Settings {
 
 #[tauri::command(async)]
 pub fn update_settings(app: AppHandle, core: State<'_, Core_>, patch: Value) -> R<Settings> {
+    let _edit = core.settings_edit.lock();
     let previous = core.settings();
     let next = settings::merge(&previous, &patch);
     // A new download folder must take files now, not fail at the first
@@ -151,6 +152,7 @@ pub fn update_settings(app: AppHandle, core: State<'_, Core_>, patch: Value) -> 
 
 #[tauri::command(async)]
 pub fn reset_settings(app: AppHandle, core: State<'_, Core_>) -> R<Settings> {
+    let _edit = core.settings_edit.lock();
     let previous = core.settings();
     // Keep the things a reset would be annoying to lose.
     let next = Settings {
@@ -173,6 +175,7 @@ pub fn export_settings(app: AppHandle, core: State<'_, Core_>, path: String) -> 
 pub fn import_settings(app: AppHandle, core: State<'_, Core_>, path: String) -> R<Settings> {
     let text = read_text(&app, &path)?;
     let value: Value = serde_json::from_str(&text).map_err(|_| "invalid-file".to_string())?;
+    let _edit = core.settings_edit.lock();
     let current = core.settings();
     let mut next = settings::merge(&current, &value);
     keep_usable_folder(&mut next, &current);
@@ -499,7 +502,7 @@ pub fn repair_library(
     check_folder(&core.settings().download_dir)?;
     let count = refs.len();
     let id = core.engine.create(JobRequest::Refs {
-        title: Some(format!("Missing files ({count} posts)")),
+        title: Some(format!("Missing files (posts: {count})")),
         creator: None,
         refs,
         options: JobOverrides {
@@ -573,10 +576,13 @@ pub fn export_backup(app: AppHandle, core: State<'_, Core_>, path: String) -> R<
 pub fn import_backup(app: AppHandle, core: State<'_, Core_>, path: String) -> R<RestoreReport> {
     let text = read_text_file(app.clone(), path)?;
     let backup: Backup = serde_json::from_str(&text).map_err(|_| "not-a-backup".to_string())?;
-    let current = core.settings();
-    let mut next = settings::merge(&current, &backup.settings);
-    keep_usable_folder(&mut next, &current);
-    let next = core.apply_settings(next)?;
+    let next = {
+        let _edit = core.settings_edit.lock();
+        let current = core.settings();
+        let mut next = settings::merge(&current, &backup.settings);
+        keep_usable_folder(&mut next, &current);
+        core.apply_settings(next)?
+    };
     crate::app::emit(&app, "settings", &next);
     let mut report = RestoreReport {
         watch: 0,
@@ -720,9 +726,15 @@ pub struct PostPage {
     downloaded: Vec<String>,
     /// Ids of posts opened before.
     seen: Vec<String>,
+    /// The site sent a whole page: there may be more after it. Some of its
+    /// posts may have been left out as unreadable, so the count of `posts`
+    /// does not tell.
+    full: bool,
 }
 
-fn post_page(core: &Core, posts: Vec<Post>) -> PostPage {
+fn post_page(core: &Core, page: PostsPage) -> PostPage {
+    let full = page.full();
+    let posts = page.posts;
     let keys: Vec<String> = posts
         .iter()
         .map(|p| format!("{}:{}:{}", p.service, p.creator_id, p.id))
@@ -744,6 +756,7 @@ fn post_page(core: &Core, posts: Vec<Post>) -> PostPage {
         posts,
         downloaded,
         seen,
+        full,
     }
 }
 
@@ -1100,21 +1113,23 @@ pub fn queue_watch_new(
     key: String,
     ids: Option<Vec<String>>,
 ) -> R<Option<String>> {
-    let entry = core
-        .watcher
-        .list()
-        .into_iter()
-        .find(|e| e.key == key)
-        .ok_or("not-found")?;
     check_folder(&core.settings().download_dir)?;
-    let ids = ids.unwrap_or_else(|| entry.new_posts.iter().map(|p| p.id.clone()).collect());
-    let job = core.watcher.queue(&entry, ids.clone());
-    core.watcher.update(|entries| {
-        if let Some(e) = entries.iter_mut().find(|e| e.key == key) {
+    // The posts are taken off the new ones in the same step they are read,
+    // so two clicks, two windows or an automatic download queue them once.
+    let (entry, ids) = core
+        .watcher
+        .update(|entries| {
+            let e = entries.iter_mut().find(|e| e.key == key)?;
+            let new: Vec<String> = e.new_posts.iter().map(|p| p.id.clone()).collect();
+            let ids: Vec<String> = match ids {
+                Some(asked) => asked.into_iter().filter(|id| new.contains(id)).collect(),
+                None => new,
+            };
             e.mark_seen(Some(&ids));
-        }
-    })?;
-    Ok(job)
+            Some((e.clone(), ids))
+        })?
+        .ok_or("not-found")?;
+    Ok(core.watcher.queue(&entry, ids))
 }
 
 // ---------------------------------------------------------------- favorites
@@ -1147,29 +1162,19 @@ pub fn add_favorite(core: State<'_, Core_>, input: FavoriteInput) -> R<Favorite>
         ),
         None => Favorite::creator(&input.service, &input.creator_id, &input.title, now_ms()),
     };
-    if let Some(existing) = core
-        .store
-        .list_favorites()
-        .into_iter()
-        .find(|f| f.key == fav.key)
-    {
-        return Ok(existing);
-    }
-    core.store.put_favorite(&fav)?;
-    Ok(fav)
+    // Added once, also when two clicks arrive together.
+    core.store.add_favorite(&fav)
 }
 
 #[tauri::command(async)]
 pub fn update_favorite(core: State<'_, Core_>, key: String, title: String, note: String) -> R<()> {
-    let mut fav = core
-        .store
-        .list_favorites()
-        .into_iter()
-        .find(|f| f.key == key)
+    core.store
+        .edit_favorite(&key, |fav| {
+            fav.title = title.trim().chars().take(300).collect();
+            fav.note = note.chars().take(2000).collect();
+        })?
         .ok_or("not-found")?;
-    fav.title = title.trim().chars().take(300).collect();
-    fav.note = note.chars().take(2000).collect();
-    core.store.put_favorite(&fav)
+    Ok(())
 }
 
 #[tauri::command(async)]
@@ -1182,7 +1187,7 @@ pub fn queue_favorites(core: State<'_, Core_>, keys: Vec<String>) -> R<Vec<Strin
     check_folder(&core.settings().download_dir)?;
     let favorites = core.store.list_favorites();
     let mut jobs = Vec::new();
-    for mut fav in favorites.into_iter().filter(|f| keys.contains(&f.key)) {
+    for fav in favorites.into_iter().filter(|f| keys.contains(&f.key)) {
         let id = match (&fav.kind, &fav.post_id) {
             (FavoriteKind::Post, Some(post_id)) => core.engine.create(JobRequest::Refs {
                 title: Some(fav.title.clone()),
@@ -1208,8 +1213,9 @@ pub fn queue_favorites(core: State<'_, Core_>, keys: Vec<String>) -> R<Vec<Strin
                 options: JobOverrides::default(),
             }),
         };
-        fav.last_downloaded_at = Some(now_ms());
-        core.store.put_favorite(&fav)?;
+        let at = now_ms();
+        core.store
+            .edit_favorite(&fav.key, |f| f.last_downloaded_at = Some(at))?;
         jobs.push(id);
     }
     Ok(jobs)

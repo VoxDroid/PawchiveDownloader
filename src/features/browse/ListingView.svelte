@@ -34,6 +34,8 @@
   let downloaded = $state(new Set<string>());
   let opened = $state(new Set<string>());
   let selected = $state(new Set<string>());
+  // Recent posts mix services, and two of them can share a post id.
+  const keyOf = (p: Post) => `${p.service}:${p.creatorId}:${p.id}`;
   let offset = $state(0);
   let end = $state(false);
   let loading = $state(false);
@@ -53,12 +55,14 @@
     try {
       const page = await api.getRecentPosts(offset, applied, site);
       if (current !== generation) return;
-      const seen = new Set(posts.map((p) => p.id));
-      posts = [...posts, ...page.posts.filter((p) => !seen.has(p.id))];
+      const seen = new Set(posts.map(keyOf));
+      posts = [...posts, ...page.posts.filter((p) => !seen.has(keyOf(p)))];
       downloaded = new Set([...downloaded, ...page.downloaded]);
       opened = new Set([...opened, ...(page.seen ?? [])]);
       offset += PAGE;
-      if (page.posts.length < PAGE) end = true;
+      // `full` says the site sent a whole page even when broken entries
+      // were dropped; older backends leave it out.
+      if (!(page.full ?? page.posts.length >= PAGE)) end = true;
     } catch (e) {
       if (current === generation) error = describeError(e);
     } finally {
@@ -93,12 +97,12 @@
   async function download(options: JobOverrides) {
     busy = true;
     const refs = posts
-      .filter((p) => selected.has(p.id))
+      .filter((p) => selected.has(keyOf(p)))
       .map((p) => ({ service: p.service, creatorId: p.creatorId, postId: p.id }));
     const queued = await queueJob(
       { kind: 'refs', title: t('selection.jobTitle', { count: refs.length }), refs, options },
       t('toast.queuedPosts', { count: refs.length }),
-      sampleFile(posts.filter((p) => selected.has(p.id))),
+      sampleFile(posts.filter((p) => selected.has(keyOf(p)))),
     );
     if (queued) selected = new Set();
     busy = false;
@@ -153,7 +157,7 @@
           size="sm"
           icon="selectAll"
           label={t('common.selectAll')}
-          onclick={() => (selected = new Set(posts.map((p) => p.id)))}
+          onclick={() => (selected = new Set(posts.map(keyOf)))}
         />
         <IconButton
           size="sm"
@@ -170,6 +174,7 @@
       {downloaded}
       seen={opened}
       showCreator
+      {keyOf}
       onchange={(next) => (selected = next)}
     />
     {#if !end}

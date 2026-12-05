@@ -968,5 +968,12 @@
   "setup.folderBody": "Everything you download is saved in this folder. You can change it later in Settings.",
   "setup.next": "Next",
   "setup.back": "Back",
-  "setup.step": "Step {n} of {total}"
+  "setup.step": "Step {n} of {total}",
+  "common.loadFailed": "Could not load this page",
+  "watch.checkFailed_one": "Could not check {count} creator. Check the connection.",
+  "watch.checkFailed_other": "Could not check {count} creators. Check the connection.",
+  "batch.failed_one": "{count} link could not be queued: {error}",
+  "batch.failed_other": "{count} links could not be queued. First problem: {error}",
+  "bridge.failed": "The bridge could not start",
+  "bridge.failedHint": "Another program may be using its ports. Turn it off and on again, or restart the app."
 }

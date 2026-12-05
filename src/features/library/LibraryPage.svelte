@@ -315,7 +315,7 @@
             />
           </header>
           <div class="grid">
-            {#each post.files as file (file.path)}
+            {#each post.files as file, i (`${file.path}:${i}`)}
               {@render tile(file)}
             {/each}
           </div>
