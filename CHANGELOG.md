@@ -32,6 +32,7 @@ All notable changes to Pawchive Downloader. The format follows
 - Ctrl+8 opens Tools in the desktop app, so Logs moved to Ctrl+9; Settings
   stays on Ctrl+,. The sidebar's tips no longer name Ctrl+10 and up, which
   never did anything.
+- Updated components: Tauri 2.13.0.
 
 ### Fixed
 
