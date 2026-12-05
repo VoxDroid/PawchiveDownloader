@@ -122,6 +122,7 @@ export const ICONS = {
   dotsH: '\u{F01D8}',
   refreshAuto: '\u{F006A}',
   bug: '\u{F0A30}',
+  tools: '\u{F09AD}',
 } as const;
 
 export type IconName = keyof typeof ICONS;

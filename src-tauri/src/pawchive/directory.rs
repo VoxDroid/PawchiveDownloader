@@ -259,6 +259,36 @@ impl Directory {
         }
     }
 
+    /// Creators with this id, on any service (some folder names carry only
+    /// the id). Needs a loaded list.
+    pub fn with_id(&self, id: &str) -> Vec<Hit> {
+        self.matching(|e, _| e.id == id)
+    }
+
+    /// Creators with exactly this name (letter case aside), on this bare
+    /// service when one is given. Needs a loaded list.
+    pub fn named(&self, name: &str, service: Option<&str>) -> Vec<Hit> {
+        let name = fold(name.trim());
+        self.matching(|e, folded| {
+            *folded == name && service.is_none_or(|s| split_service(&e.service).1 == s)
+        })
+    }
+
+    fn matching(&self, keep: impl Fn(&Entry, &String) -> bool) -> Vec<Hit> {
+        let guard = self.loaded.read();
+        let Some(loaded) = guard.as_ref() else {
+            return vec![];
+        };
+        loaded
+            .entries
+            .iter()
+            .zip(loaded.folded.iter())
+            .filter(|(e, f)| keep(e, f))
+            .take(MAX_RESULTS)
+            .map(|(e, _)| hit(e))
+            .collect()
+    }
+
     pub fn search(
         &self,
         query: &str,
@@ -297,23 +327,7 @@ impl Directory {
         let creators = hits
             .into_iter()
             .take(limit.clamp(1, MAX_RESULTS))
-            .map(|(_, i)| {
-                let e = &entries[i];
-                Hit {
-                    id: e.id.clone(),
-                    name: if e.name.trim().is_empty() {
-                        e.id.clone()
-                    } else {
-                        e.name.clone()
-                    },
-                    service: e.service.clone(),
-                    public_id: e.public_id.clone(),
-                    favorited: e.favorited,
-                    updated: e.updated.saturating_mul(1000),
-                    url: page::creator(&e.service, &e.id),
-                    icon_url: page::icon(&e.service, &e.id),
-                }
-            })
+            .map(|(_, i)| hit(&entries[i]))
             .collect();
         SearchResult {
             creators,
@@ -321,6 +335,23 @@ impl Directory {
             size: entries.len(),
             fetched_at: loaded.fetched_at,
         }
+    }
+}
+
+fn hit(e: &Entry) -> Hit {
+    Hit {
+        id: e.id.clone(),
+        name: if e.name.trim().is_empty() {
+            e.id.clone()
+        } else {
+            e.name.clone()
+        },
+        service: e.service.clone(),
+        public_id: e.public_id.clone(),
+        favorited: e.favorited,
+        updated: e.updated.saturating_mul(1000),
+        url: page::creator(&e.service, &e.id),
+        icon_url: page::icon(&e.service, &e.id),
     }
 }
 

@@ -459,6 +459,60 @@ pub async fn open_media(app: AppHandle, core: State<'_, Core_>, hash: String) ->
         .map_err(|e| e.to_string())
 }
 
+// ------------------------------------------------------------- organize
+
+use crate::organize::{CreatorRef, Found, Organizer, Preview, Status as OrganizeStatus};
+
+/// The creators the files in a folder (the download folder by default)
+/// point to.
+#[tauri::command]
+pub async fn organize_find(core: State<'_, Core_>, source: Option<String>) -> R<Found> {
+    Organizer::find(&core, source).await
+}
+
+/// Starts reading the folder and the creators' posts; the status follows it.
+#[tauri::command]
+pub async fn organize_scan(
+    core: State<'_, Core_>,
+    source: Option<String>,
+    creators: Vec<CreatorRef>,
+) -> R<()> {
+    let work = Organizer::start_scan(&core, source, creators)?;
+    tauri::async_runtime::spawn(work);
+    Ok(())
+}
+
+#[tauri::command(async)]
+pub fn organize_status(core: State<'_, Core_>) -> OrganizeStatus {
+    core.organizer.status(&core.data_dir)
+}
+
+#[tauri::command(async)]
+pub fn organize_preview(core: State<'_, Core_>) -> Option<Preview> {
+    core.organizer.preview()
+}
+
+#[tauri::command(async)]
+pub fn organize_cancel(core: State<'_, Core_>) {
+    core.organizer.cancel();
+}
+
+/// Moves the files as the last scan planned.
+#[tauri::command]
+pub async fn organize_apply(core: State<'_, Core_>) -> R<()> {
+    let work = Organizer::start_apply(&core)?;
+    tauri::async_runtime::spawn(work);
+    Ok(())
+}
+
+/// Moves the files of the last run back.
+#[tauri::command]
+pub async fn organize_undo(core: State<'_, Core_>) -> R<()> {
+    let work = Organizer::start_undo(&core)?;
+    tauri::async_runtime::spawn(work);
+    Ok(())
+}
+
 /// Looks for downloaded files that were deleted or moved since.
 #[tauri::command]
 pub async fn check_library(core: State<'_, Core_>) -> R<crate::library::LibraryCheck> {

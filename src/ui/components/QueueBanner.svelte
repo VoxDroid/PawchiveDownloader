@@ -50,6 +50,12 @@
       <Button size="sm" variant="ghost" onclick={() => go('settings', 'downloads')}>
         {t('hold.change')}
       </Button>
+    {:else if hold.kind === 'organizing'}
+      <Icon name="tools" />
+      <span class="text">{t('hold.organizing')}</span>
+      <Button size="sm" variant="ghost" onclick={() => go('tools')}>
+        {t('nav.tools')}
+      </Button>
     {:else}
       <Icon name="harddisk" />
       <span class="text">

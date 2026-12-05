@@ -120,5 +120,6 @@
   "grid": "md-view_grid_outline",
   "dotsH": "md-dots_horizontal",
   "refreshAuto": "md-autorenew",
-  "bug": "md-bug_outline"
+  "bug": "md-bug_outline",
+  "tools": "md-toolbox_outline"
 }

@@ -26,6 +26,7 @@
     { id: 'favorites', icon: 'starOutline', group: 'features' },
     { id: 'filters', icon: 'filter', group: 'features' },
     { id: 'naming', icon: 'rename', group: 'features' },
+    { id: 'organize', icon: 'tools', group: 'features' },
     { id: 'schedule', icon: 'clock', group: 'features' },
     { id: 'library', icon: 'database', group: 'features' },
     { id: 'outside', icon: 'external', group: 'features' },
@@ -39,8 +40,9 @@
     { id: 'privacy', icon: 'shieldLock', group: 'help' },
   ];
 
-  // The portable folder and the browser extension are desktop features.
-  const DESKTOP_ONLY = new Set(['portable', 'bridge']);
+  // The portable folder, the browser extension and the Tools page are
+  // desktop features.
+  const DESKTOP_ONLY = new Set(['portable', 'bridge', 'organize']);
   const topics = $derived(
     TOPICS.filter((topic) => !(isAndroid() && DESKTOP_ONLY.has(topic.id))).map((topic) =>
       isAndroid() && topic.id === 'tray' ? { ...topic, icon: 'bell' as IconName } : topic,

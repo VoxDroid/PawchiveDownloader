@@ -22,6 +22,7 @@ test('every page opens from the sidebar', async ({ page }) => {
     ['Watchlist', 'Watchlist'],
     ['Favorites', 'Favorites'],
     ['Statistics', 'Statistics'],
+    ['Tools', 'Tools'],
     ['Logs', 'Logs'],
     ['Settings', 'Settings'],
     ['Help', 'Help'],
@@ -317,4 +318,39 @@ test('a fresh install starts with the language and the download folder', async (
   await expect(
     page.getByRole('navigation').getByRole('link', { name: 'Durchsuchen' }),
   ).toBeVisible();
+});
+
+test('files are organized from the Tools page and the run is undone', async ({ page }) => {
+  await page
+    .getByRole('navigation')
+    .getByRole('link', { name: /^Tools/ })
+    .click();
+  await page.getByRole('button', { name: 'Find creators' }).click();
+  await expect(page.getByText('Creators in this folder')).toBeVisible();
+  // With no creator ticked there is nothing to compare.
+  for (const box of await page.getByRole('checkbox').all()) await box.click();
+  await expect(page.getByRole('button', { name: 'Compare files' })).toBeDisabled();
+  await page.getByRole('checkbox').first().click();
+  await page.getByRole('button', { name: 'Compare files' }).click();
+
+  const move = page.getByRole('button', { name: /^Move \d+ files$/ });
+  await expect(move).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText('Already in place')).toBeVisible();
+  // Back drops the plan; comparing again makes a new one.
+  await page.getByRole('button', { name: 'Back' }).click();
+  await expect(page.getByRole('button', { name: 'Compare files' })).toBeVisible();
+  await page.getByRole('button', { name: 'Compare files' }).click();
+  await expect(move).toBeVisible({ timeout: 15_000 });
+
+  await move.click();
+  await page
+    .getByRole('dialog')
+    .getByRole('button', { name: /^Move \d+ files$/ })
+    .click();
+  await expect(page.getByText(/^\s*Moved \d+ files\s*$/)).toBeVisible({ timeout: 15_000 });
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Undo' }).click();
+  await expect(page.getByText(/^\s*Moved \d+ files back\s*$/)).toBeVisible({ timeout: 15_000 });
+  // An undone run offers no second undo.
+  await expect(page.getByRole('button', { name: 'Undo', exact: true })).toHaveCount(0);
 });

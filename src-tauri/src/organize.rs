@@ -1,0 +1,3582 @@
+//! Organize: puts files that are already downloaded where the current folder
+//! and file name templates would put them, also files saved by older
+//! versions of the app or by other downloaders.
+//!
+//! Files are recognised by their content: the sites store every file under
+//! its SHA-256, so a file's hash says which post it belongs to whatever its
+//! name. The creators to look at come from the app's own records and from
+//! folder names; their post lists are fetched once each. Nothing moves until
+//! the user has seen the plan, files are never overwritten, and every run
+//! keeps a log it can be undone with.
+
+use std::collections::{HashMap, HashSet};
+use std::io::{BufRead, Read, Write};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use parking_lot::Mutex;
+use serde::{Deserialize, Serialize};
+use tokio_util::sync::CancellationToken;
+
+use crate::core::Core;
+use crate::gallery::{creator_and_service, fold_path};
+use crate::jobs::engine::{now_ms, Hold};
+use crate::jobs::filter::PostFilter;
+use crate::jobs::model::{CreatorInfo, ItemKind, JobOptions, JobOverrides};
+use crate::jobs::plan::plan_post;
+use crate::jobs::transfer::numbered;
+use crate::pawchive::client::ApiError;
+use crate::pawchive::types::{usable_id, FileCategory, Post};
+use crate::pawchive::urls::{split_service, Site};
+use crate::settings::{ContentFormat, DownloadMode, PreviewOnlyAction, Settings};
+
+/// How deep and how much a folder is read, so a folder set to a whole drive
+/// cannot make it run for ever.
+const MAX_DEPTH: usize = 16;
+const MAX_FILES: usize = 1_000_000;
+/// Services as they appear in folder names (`.../patreon/12345/...`).
+const SERVICES: &[&str] = &[
+    "patreon",
+    "fanbox",
+    "fantia",
+    "gumroad",
+    "subscribestar",
+    "dlsite",
+    "discord",
+    "afdian",
+    "boosty",
+    "onlyfans",
+    "fansly",
+    "candfans",
+];
+
+// ------------------------------------------------------------------- files
+
+/// A file in the folder being organized.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LocalFile {
+    pub path: PathBuf,
+    pub size: u64,
+    /// Last change, epoch ms.
+    pub modified: i64,
+}
+
+/// Every file under `root`, without hidden files and folders, without
+/// downloads still in progress and without the folder `skip` (the app's
+/// own data). Blocking.
+pub fn list_files(root: &Path, skip: &Path, cancel: &CancellationToken) -> Vec<LocalFile> {
+    let skip = fold_path(skip);
+    let mut out = Vec::new();
+    let mut stack = vec![(root.to_path_buf(), 0usize)];
+    let mut visited = HashSet::new();
+    while let Some((dir, depth)) = stack.pop() {
+        if cancel.is_cancelled() || out.len() >= MAX_FILES {
+            break;
+        }
+        if !visited.insert(fold_path(&dir)) {
+            continue;
+        }
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.starts_with('.') || name.ends_with(".part") || system_file(&name) {
+                continue;
+            }
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            #[cfg(windows)]
+            {
+                use std::os::windows::fs::MetadataExt;
+                const HIDDEN: u32 = 0x2;
+                const SYSTEM: u32 = 0x4;
+                if entry
+                    .metadata()
+                    .is_ok_and(|m| m.file_attributes() & (HIDDEN | SYSTEM) != 0)
+                {
+                    continue;
+                }
+            }
+            if kind.is_dir() {
+                if depth < MAX_DEPTH && fold_path(&entry.path()) != skip {
+                    stack.push((entry.path(), depth + 1));
+                }
+            } else if kind.is_file() {
+                let Ok(meta) = entry.metadata() else {
+                    continue;
+                };
+                out.push(LocalFile {
+                    path: entry.path(),
+                    size: meta.len(),
+                    modified: modified_ms(&meta),
+                });
+            }
+        }
+    }
+    out.sort_by(|a, b| a.path.cmp(&b.path));
+    out
+}
+
+/// Files the system keeps in folders (thumbnails, folder settings).
+fn system_file(name: &str) -> bool {
+    matches!(
+        name.to_ascii_lowercase().as_str(),
+        "desktop.ini" | "thumbs.db" | "ehthumbs.db" | "ehthumbs_vista.db" | "icon\r"
+    )
+}
+
+/// A file's last change, epoch ms.
+fn modified_ms(meta: &std::fs::Metadata) -> i64 {
+    meta.modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_millis() as i64)
+}
+
+/// The SHA-256 of a file, None when it cannot be read (or on cancel).
+pub fn hash_file(path: &Path, cancel: &CancellationToken) -> Option<String> {
+    use sha2::{Digest, Sha256};
+    let mut file = std::fs::File::open(path).ok()?;
+    let mut hasher = Sha256::new();
+    let mut buf = vec![0u8; 1 << 20];
+    loop {
+        if cancel.is_cancelled() {
+            return None;
+        }
+        let n = file.read(&mut buf).ok()?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    Some(hex::encode(hasher.finalize()))
+}
+
+// ------------------------------------------------------------------- clues
+
+/// What a file's place says about its creator.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Clue {
+    /// The app recorded the file when it downloaded it.
+    Known { service: String, id: String },
+    /// `Aster Vale (patreon)`: the app's creator folders. The site comes
+    /// from the folder above (`Kemono/...`) when it names one.
+    Named {
+        name: String,
+        service: String,
+        site: Option<Site>,
+    },
+    /// `12345_Aster Vale`: KemonoDownloader's creator folders.
+    Numbered { id: String, name: String },
+    /// `.../patreon/12345/...`.
+    Path { service: String, id: String },
+}
+
+fn numbered_folder(name: &str) -> Option<(String, String)> {
+    let (id, rest) = name.split_once('_')?;
+    let rest = rest.trim();
+    (!id.is_empty()
+        && id.len() <= 40
+        && id.chars().all(|c| c.is_ascii_alphanumeric())
+        && !rest.is_empty())
+    .then(|| (id.to_string(), rest.to_string()))
+}
+
+/// The best clue for each file, nearest the root first, and how many files
+/// each clue covers. `known` maps folded paths to the `service:creator:post`
+/// the app recorded for them.
+pub fn clues(
+    root: &Path,
+    files: &[LocalFile],
+    known: &HashMap<String, String>,
+) -> Vec<(Clue, u32)> {
+    let mut counts: HashMap<Clue, u32> = HashMap::new();
+    let mut order: Vec<Clue> = Vec::new();
+    for file in files {
+        let clue = known
+            .get(&fold_path(&file.path))
+            .and_then(|key| {
+                let mut parts = key.splitn(3, ':');
+                let service = parts.next()?.to_string();
+                let id = parts.next()?.to_string();
+                Some(Clue::Known { service, id })
+            })
+            .or_else(|| folder_clue(root, &file.path));
+        if let Some(clue) = clue {
+            let n = counts.entry(clue.clone()).or_default();
+            if *n == 0 {
+                order.push(clue);
+            }
+            *n += 1;
+        }
+    }
+    order
+        .into_iter()
+        .map(|c| {
+            let n = counts[&c];
+            (c, n)
+        })
+        .collect()
+}
+
+fn folder_clue(root: &Path, file: &Path) -> Option<Clue> {
+    let relative = file.strip_prefix(root).ok()?;
+    let parts: Vec<String> = relative
+        .parent()?
+        .components()
+        .map(|c| c.as_os_str().to_string_lossy().into_owned())
+        .collect();
+    // The root's own name counts too: the folder picked may be a creator's.
+    let own = root.file_name().map(|n| n.to_string_lossy().into_owned());
+    let above = root
+        .parent()
+        .and_then(Path::file_name)
+        .map(|n| n.to_string_lossy().into_owned());
+    let mut names: Vec<String> = own.into_iter().collect();
+    names.extend(parts);
+    let site_of = |i: usize| -> Option<Site> {
+        let name = if i == 0 {
+            above.clone()
+        } else {
+            names.get(i - 1).cloned()
+        };
+        name.and_then(|n| Site::parse(&n))
+    };
+    for (i, name) in names.iter().enumerate() {
+        if let Some((creator, service)) = creator_and_service(name) {
+            return Some(Clue::Named {
+                name: creator,
+                service,
+                site: site_of(i),
+            });
+        }
+        let lower = name.to_ascii_lowercase();
+        if SERVICES.contains(&lower.as_str()) {
+            if let Some(id) = names.get(i + 1).filter(|id| usable_id(id)) {
+                // `fanbox/12345_Title` is KemonoDownloader's single posts.
+                if numbered_folder(id).is_none() {
+                    return Some(Clue::Path {
+                        service: lower,
+                        id: id.clone(),
+                    });
+                }
+            }
+        }
+        if let Some((id, creator)) = numbered_folder(name) {
+            return Some(Clue::Numbered { id, name: creator });
+        }
+    }
+    None
+}
+
+// --------------------------------------------------------------- the plan
+
+/// Where a file with some content belongs.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Target {
+    /// Relative to the download folder, with `/`.
+    pub path: String,
+    /// `service:creator:post`.
+    pub post: String,
+    pub title: String,
+    pub creator: String,
+}
+
+/// The options files are named with: the settings, with every file of a
+/// post in its own file (not in ZIP archives) and none left out.
+pub fn naming_options(settings: &Settings) -> JobOptions {
+    JobOptions::from_settings(
+        settings,
+        &JobOverrides {
+            mode: Some(DownloadMode::Individual),
+            categories: Some(FileCategory::ALL.to_vec()),
+            save_content: Some(ContentFormat::None),
+            save_metadata: Some(false),
+            save_comments: Some(false),
+            save_announcements: Some(false),
+            download_links: Some(false),
+            preview_only: Some(PreviewOnlyAction::Relay),
+            skip_downloaded: Some(false),
+            filter: Some(PostFilter::default()),
+            ..Default::default()
+        },
+    )
+}
+
+/// The places of one post's files: hash -> paths, in the post's order.
+fn post_targets(
+    creator: &CreatorInfo,
+    post: &Post,
+    options: &JobOptions,
+    now: i64,
+) -> Vec<(String, Target)> {
+    let none = HashSet::new();
+    plan_post(post, Some(creator), options, None, &none, now)
+        .into_iter()
+        .filter(|item| !item.fallback)
+        .filter_map(|item| {
+            let ItemKind::File {
+                hash: Some(hash), ..
+            } = &item.kind
+            else {
+                return None;
+            };
+            Some((
+                hash.to_ascii_lowercase(),
+                Target {
+                    path: item.path.clone(),
+                    post: item.post.key(),
+                    title: post.title.clone(),
+                    creator: creator.name.clone(),
+                },
+            ))
+        })
+        .collect()
+}
+
+/// Every file of these posts by content: hash -> where it belongs (a file
+/// in several posts belongs in each, in the order the site lists them).
+pub fn targets(
+    creators: &[(CreatorInfo, Vec<Post>)],
+    options: &JobOptions,
+    now: i64,
+) -> HashMap<String, Vec<Target>> {
+    let mut out: HashMap<String, Vec<Target>> = HashMap::new();
+    for (creator, posts) in creators {
+        for post in posts {
+            for (hash, target) in post_targets(creator, post, options, now) {
+                let list = out.entry(hash).or_default();
+                if !list.iter().any(|t| t.path == target.path) {
+                    list.push(target);
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The places of files whose names hold the day they were saved (the
+/// `{date}` field): each file keeps its own day, so files saved on other
+/// days are not moved to today's folder.
+pub struct Dated<'a> {
+    creators: &'a [(CreatorInfo, Vec<Post>)],
+    options: &'a JobOptions,
+    /// Hash -> the posts (creator, post) that have it.
+    posts: HashMap<String, Vec<(usize, usize)>>,
+    /// Two moments every part of a date differs between (the year's
+    /// century aside), to tell which characters of a name are the day.
+    samples: Option<(i64, i64)>,
+}
+
+/// The moment of this local date and time, in epoch ms.
+fn local_ms(y: i32, mo: u32, d: u32, h: u32, mi: u32, s: u32) -> Option<i64> {
+    use chrono::TimeZone;
+    chrono::Local
+        .with_ymd_and_hms(y, mo, d, h, mi, s)
+        .earliest()
+        .map(|t| t.timestamp_millis())
+}
+
+/// Whether `path` is the name made at either moment with another date in
+/// it: equal where the two agree, a digit where they differ.
+fn same_but_date(path: &str, a: &str, b: &str) -> bool {
+    let fold = |p: &str| -> Vec<char> {
+        let tidy: Vec<&str> = p.split('/').filter(|x| !x.is_empty()).collect();
+        fold_path(Path::new(&tidy.join("/"))).chars().collect()
+    };
+    let (path, a, b) = (fold(path), fold(a), fold(b));
+    path.len() == a.len()
+        && a.len() == b.len()
+        && path
+            .iter()
+            .zip(a.iter().zip(&b))
+            .all(|(c, (x, y))| if x == y { c == x } else { c.is_ascii_digit() })
+}
+
+impl<'a> Dated<'a> {
+    /// None when the names do not depend on the day.
+    pub fn new(
+        creators: &'a [(CreatorInfo, Vec<Post>)],
+        options: &'a JobOptions,
+        today: &HashMap<String, Vec<Target>>,
+        now: i64,
+    ) -> Option<Self> {
+        const DAY: i64 = 86_400_000;
+        // 33 days back changes the day and the month, 400 the year.
+        let same_then =
+            |days: i64| targets(creators, options, now - days * DAY - DAY / 2) == *today;
+        if same_then(33) && same_then(400) {
+            return None;
+        }
+        let mut posts: HashMap<String, Vec<(usize, usize)>> = HashMap::new();
+        for (ci, (creator, list)) in creators.iter().enumerate() {
+            for (pi, post) in list.iter().enumerate() {
+                for (hash, _) in post_targets(creator, post, options, now) {
+                    let at = posts.entry(hash).or_default();
+                    if !at.contains(&(ci, pi)) {
+                        at.push((ci, pi));
+                    }
+                }
+            }
+        }
+        let samples = local_ms(2001, 2, 3, 4, 5, 6).zip(local_ms(2012, 11, 24, 15, 36, 47));
+        Some(Self {
+            creators,
+            options,
+            posts,
+            samples,
+        })
+    }
+
+    /// The places of some content for a file saved at `at`. A file at
+    /// `here` (its path in the folder organized into, '/' between parts)
+    /// whose name is one of them with another day in it is in its place:
+    /// the name holds when its download began, which can be days before
+    /// it was saved.
+    pub fn places(&self, hash: &str, at: i64, here: Option<&str>) -> Vec<Target> {
+        let mut out: Vec<Target> = Vec::new();
+        for &(ci, pi) in self.posts.get(hash).into_iter().flatten() {
+            let (creator, posts) = &self.creators[ci];
+            let post = &posts[pi];
+            let mine = |list: Vec<(String, Target)>| -> Vec<Target> {
+                list.into_iter()
+                    .filter(|(h, _)| h == hash)
+                    .map(|(_, t)| t)
+                    .collect()
+            };
+            let now = mine(post_targets(creator, post, self.options, at));
+            let both = self.samples.map(|(a, b)| {
+                (
+                    mine(post_targets(creator, post, self.options, a)),
+                    mine(post_targets(creator, post, self.options, b)),
+                )
+            });
+            for (k, mut target) in now.into_iter().enumerate() {
+                let held = here.zip(both.as_ref()).is_some_and(|(here, (a, b))| {
+                    a.get(k)
+                        .zip(b.get(k))
+                        .is_some_and(|(a, b)| same_but_date(here, &a.path, &b.path))
+                });
+                if held {
+                    target.path = here.unwrap_or_default().to_string();
+                }
+                if !out.iter().any(|t| t.path == target.path) {
+                    out.push(target);
+                }
+            }
+        }
+        out
+    }
+}
+
+/// The posts and the contents each one has.
+pub fn post_files(targets: &HashMap<String, Vec<Target>>) -> HashMap<String, HashSet<String>> {
+    let mut out: HashMap<String, HashSet<String>> = HashMap::new();
+    for (hash, list) in targets {
+        for t in list {
+            out.entry(t.post.clone()).or_default().insert(hash.clone());
+        }
+    }
+    out
+}
+
+/// A file read for a scan: its content and where that content belongs.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Scanned {
+    pub file: LocalFile,
+    /// None when it could not be read.
+    pub hash: Option<String>,
+    /// Empty when no post has it.
+    pub targets: Vec<Target>,
+    /// When it was saved (epoch ms): the app's record, else its last change.
+    pub saved: i64,
+}
+
+/// One file to move.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Move {
+    pub from: PathBuf,
+    pub to: PathBuf,
+    pub hash: Option<String>,
+    /// `service:creator:post`, when the file is a post's.
+    pub post: Option<String>,
+    pub title: String,
+    pub creator: String,
+    /// Not recognised itself: it sits in a post's folder and goes with it
+    /// (texts, notes, files the site no longer has).
+    pub companion: bool,
+    /// Its name was taken there: it gets a number.
+    pub numbered: bool,
+    /// Size and last change when read, so a file changed since is left.
+    pub size: u64,
+    pub modified: i64,
+    /// When it was saved, as the app records it (the day in its name).
+    pub saved: i64,
+    /// Files trading places: the first step, out of the way to a name of
+    /// its own (not shown, the next step is).
+    pub hop: bool,
+    /// For the step after a hop: where the file was at first.
+    pub origin: Option<PathBuf>,
+}
+
+/// What a run would do.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Plan {
+    /// In the order they can be done in.
+    pub moves: Vec<Move>,
+    /// Already where they belong.
+    pub in_place: u32,
+    /// Copies of files that already have their place (left where they are).
+    pub duplicates: u32,
+    /// Files no post of these creators has.
+    pub unknown: Vec<PathBuf>,
+    /// Posts all of whose files are in their places afterwards, with their
+    /// titles.
+    pub complete: Vec<(String, String)>,
+}
+
+impl Plan {
+    /// The moves as the user sees them: one per file.
+    pub fn shown(&self) -> impl Iterator<Item = &Move> {
+        self.moves.iter().filter(|m| !m.hop)
+    }
+}
+
+fn rel_string(path: &str) -> PathBuf {
+    path.split('/').filter(|p| !p.is_empty()).collect()
+}
+
+/// A post's text or notes, by its kind (what the site or a downloader
+/// saves beside the files).
+fn is_note(path: &Path) -> bool {
+    let ext = path
+        .extension()
+        .map(|e| e.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    matches!(
+        ext.as_str(),
+        "txt" | "html" | "htm" | "md" | "json" | "nfo" | "url" | "rtf"
+    )
+}
+
+/// Whether a folder's name is that of a post: it holds the post's number
+/// (on its own, not inside a longer one) or its title.
+fn named_for(dir: &Path, post: &str, title: &str) -> bool {
+    let name = dir
+        .file_name()
+        .map(|n| n.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    let id = post.rsplit(':').next().unwrap_or_default().to_lowercase();
+    let has_id = !id.is_empty()
+        && name.match_indices(&id).any(|(at, _)| {
+            let before = name[..at].chars().next_back();
+            let after = name[at + id.len()..].chars().next();
+            !before.is_some_and(|c| c.is_alphanumeric())
+                && !after.is_some_and(|c| c.is_alphanumeric())
+        });
+    let title = title.trim().to_lowercase();
+    has_id || (title.chars().count() >= 3 && name.contains(&title))
+}
+
+/// The number `path` has as a numbered form of `wanted` (`name (2).png`
+/// of `name.png`), if it is one.
+fn number_of(wanted: &Path, path: &Path) -> Option<u32> {
+    if fold_path(wanted.parent()?) != fold_path(path.parent()?) {
+        return None;
+    }
+    let name = path.file_name()?.to_string_lossy().into_owned();
+    let stem = wanted.file_stem()?.to_string_lossy().into_owned();
+    let rest = name.get(stem.len()..)?;
+    if fold_path(Path::new(name.get(..stem.len())?)) != fold_path(Path::new(&stem)) {
+        return None;
+    }
+    let digits = rest.strip_prefix(" (")?.split(')').next()?;
+    let k: u32 = digits.parse().ok().filter(|k| *k > 0)?;
+    (fold_path(&numbered(wanted, k)) == fold_path(path)).then_some(k)
+}
+
+/// A free name: the first of `path`, `path (1)`, ... not taken.
+fn free_name(path: &Path, taken: impl Fn(&Path) -> bool) -> (PathBuf, bool) {
+    (0..10_000)
+        .map(|n| numbered(path, n))
+        .find(|p| !taken(p))
+        .map_or((path.to_path_buf(), false), |p| {
+            let numbered = p != path;
+            (p, numbered)
+        })
+}
+
+/// Works out the moves. Targets are relative to `target_root`; `post_files`
+/// says which contents each post has; `same` says whether a file already
+/// at a path has some content (read only for files outside the scan).
+pub fn plan(
+    source_root: &Path,
+    target_root: &Path,
+    files: &[Scanned],
+    post_files: &HashMap<String, HashSet<String>>,
+    same: &dyn Fn(&Path, &str) -> bool,
+) -> Plan {
+    let mut plan = Plan::default();
+    let place_of = |t: &Target| target_root.join(rel_string(&t.path));
+    let on_disk = |p: &Path| std::fs::symlink_metadata(p).is_ok();
+    let scanned: HashSet<String> = files.iter().map(|s| fold_path(&s.file.path)).collect();
+    // Places a copy of their content holds: hash -> places.
+    let mut placed: HashMap<&str, HashSet<String>> = HashMap::new();
+    // Contents of posts that are in their post's place: (hash, post).
+    let mut filled: HashSet<(&str, &str)> = HashSet::new();
+    // Folders holding a post's file in its place: other files there are
+    // that post's own (its text, notes), not files to report.
+    let mut post_dirs: HashSet<String> = HashSet::new();
+    let dir_of = |p: &Path| fold_path(p.parent().unwrap_or(p));
+
+    // Files already in place keep their place first, so a copy elsewhere
+    // does not take it.
+    let mut settled = vec![false; files.len()];
+    for (i, s) in files.iter().enumerate() {
+        let Some(hash) = &s.hash else { continue };
+        let here = fold_path(&s.file.path);
+        if let Some(t) = s.targets.iter().find(|t| fold_path(&place_of(t)) == here) {
+            settled[i] = true;
+            plan.in_place += 1;
+            post_dirs.insert(dir_of(&s.file.path));
+            placed.entry(hash).or_default().insert(here);
+            filled.insert((hash, &t.post));
+        }
+    }
+    // So is a file numbered by an earlier run because its name was taken,
+    // while the names before its own still are, by files that stay.
+    let mobile: HashSet<String> = files
+        .iter()
+        .enumerate()
+        .filter(|(i, s)| !settled[*i] && s.hash.is_some() && !s.targets.is_empty())
+        .map(|(_, s)| fold_path(&s.file.path))
+        .collect();
+    for (i, s) in files.iter().enumerate() {
+        if settled[i] {
+            continue;
+        }
+        let Some(hash) = &s.hash else { continue };
+        for t in &s.targets {
+            let wanted = place_of(t);
+            let key = fold_path(&wanted);
+            if placed.get(hash.as_str()).is_some_and(|d| d.contains(&key)) {
+                continue;
+            }
+            let Some(k) = number_of(&wanted, &s.file.path) else {
+                continue;
+            };
+            let held = (0..k).all(|j| {
+                let name = numbered(&wanted, j);
+                on_disk(&name) && !mobile.contains(&fold_path(&name))
+            });
+            if held {
+                settled[i] = true;
+                plan.in_place += 1;
+                post_dirs.insert(dir_of(&s.file.path));
+                placed.entry(hash).or_default().insert(key);
+                filled.insert((hash, &t.post));
+                break;
+            }
+        }
+    }
+
+    // Where each other file belongs: the first place of its content no
+    // copy holds (another content there makes it numbered). A place outside
+    // the scan holding the same content counts as held.
+    struct Pending<'a> {
+        i: usize,
+        hash: &'a str,
+        target: &'a Target,
+        wanted: PathBuf,
+    }
+    let mut pending: Vec<Pending> = Vec::new();
+    for (i, s) in files.iter().enumerate() {
+        if settled[i] || s.targets.is_empty() {
+            continue;
+        }
+        let Some(hash) = &s.hash else { continue };
+        let mut chosen = None;
+        for t in &s.targets {
+            let place = place_of(t);
+            let key = fold_path(&place);
+            if placed.get(hash.as_str()).is_some_and(|d| d.contains(&key)) {
+                filled.insert((hash, &t.post));
+                continue;
+            }
+            if !scanned.contains(&key) && on_disk(&place) && same(&place, hash) {
+                placed.entry(hash).or_default().insert(key);
+                filled.insert((hash, &t.post));
+                continue;
+            }
+            chosen = Some((t, place, key));
+            break;
+        }
+        settled[i] = true;
+        let Some((target, wanted, key)) = chosen else {
+            plan.duplicates += 1;
+            continue;
+        };
+        placed.entry(hash).or_default().insert(key);
+        filled.insert((hash, &target.post));
+        pending.push(Pending {
+            i,
+            hash,
+            target,
+            wanted,
+        });
+    }
+
+    // Files about to leave free their names. A numbered file whose earlier
+    // names are held by files that stay is in place after all.
+    let mut leaving: HashSet<String> = pending
+        .iter()
+        .map(|p| fold_path(&files[p.i].file.path))
+        .collect();
+    loop {
+        let before = pending.len();
+        pending.retain(|p| {
+            let own = fold_path(&files[p.i].file.path);
+            let earlier_taken = |k: u32| {
+                (0..k).all(|j| {
+                    let name = numbered(&p.wanted, j);
+                    let key = fold_path(&name);
+                    on_disk(&name) && !leaving.contains(&key)
+                })
+            };
+            match number_of(&p.wanted, &files[p.i].file.path) {
+                Some(k) if earlier_taken(k) => {
+                    plan.in_place += 1;
+                    post_dirs.insert(dir_of(&files[p.i].file.path));
+                    leaving.remove(&own);
+                    false
+                }
+                _ => true,
+            }
+        });
+        if pending.len() == before {
+            break;
+        }
+    }
+
+    // Files nobody recognises go along with their folder when it is a
+    // post's: everything recognised in it goes to one post's folder, none
+    // of it stays, and they are not more than those files (a folder of
+    // other things with one post's picture in it stays as it is).
+    #[derive(Default)]
+    struct Folder {
+        to: Option<(PathBuf, String, String)>,
+        /// The post its files go to (`service:creator:post`).
+        post: String,
+        mixed: bool,
+        moved: usize,
+        stays: bool,
+        unknown: usize,
+        /// Unknown files that are not notes.
+        others: usize,
+    }
+    let mut folders: HashMap<String, Folder> = HashMap::new();
+    for p in &pending {
+        let from = &files[p.i].file.path;
+        let (Some(from_dir), Some(to_dir)) = (from.parent(), p.wanted.parent()) else {
+            continue;
+        };
+        let f = folders.entry(fold_path(from_dir)).or_default();
+        f.moved += 1;
+        match &f.to {
+            None => {
+                f.to = Some((
+                    to_dir.to_path_buf(),
+                    p.target.title.clone(),
+                    p.target.creator.clone(),
+                ));
+                f.post = p.target.post.clone();
+            }
+            Some((d, _, _)) if fold_path(d) != fold_path(to_dir) => f.mixed = true,
+            Some(_) => {}
+        }
+    }
+    for s in files {
+        let dir = fold_path(s.file.path.parent().unwrap_or(source_root));
+        if s.targets.is_empty() {
+            let f = folders.entry(dir).or_default();
+            f.unknown += 1;
+            f.others += usize::from(!is_note(&s.file.path));
+        } else if !leaving.contains(&fold_path(&s.file.path)) {
+            folders.entry(dir).or_default().stays = true;
+        }
+    }
+    struct Companion<'a> {
+        s: &'a Scanned,
+        wanted: PathBuf,
+        title: String,
+        creator: String,
+    }
+    let mut companions: Vec<Companion> = Vec::new();
+    let root_key = fold_path(source_root);
+    for s in files {
+        if !s.targets.is_empty() {
+            continue;
+        }
+        let dir = s.file.path.parent().unwrap_or(source_root);
+        let key = fold_path(dir);
+        // Only a folder named for the post, or one with nothing but notes
+        // besides: someone's own folder with one saved picture in it keeps
+        // their photos and notes.
+        let dest = folders
+            .get(&key)
+            .filter(|f| key != root_key && !f.mixed && !f.stays && f.unknown <= f.moved.max(3))
+            .filter(|f| {
+                f.others == 0
+                    || f.to
+                        .as_ref()
+                        .is_some_and(|(_, title, _)| named_for(dir, &f.post, title))
+            })
+            .and_then(|f| f.to.clone());
+        let Some((to_dir, title, creator)) = dest else {
+            if !post_dirs.contains(&key) {
+                plan.unknown.push(s.file.path.clone());
+            }
+            continue;
+        };
+        if fold_path(&to_dir) == key {
+            // Its folder is the post's already: it stays.
+            continue;
+        }
+        leaving.insert(fold_path(&s.file.path));
+        companions.push(Companion {
+            s,
+            wanted: to_dir.join(s.file.path.file_name().unwrap_or_default()),
+            title,
+            creator,
+        });
+    }
+
+    // Names, now that every file leaving is known. A file whose free name
+    // is its own stays where it is.
+    let mut given: HashSet<String> = HashSet::new();
+    let mut moves: Vec<Move> = Vec::new();
+    let name = |s: &Scanned,
+                wanted: &Path,
+                leaving: &mut HashSet<String>,
+                given: &mut HashSet<String>|
+     -> Option<(PathBuf, bool)> {
+        let own = fold_path(&s.file.path);
+        let (to, numbered) = free_name(wanted, |c| {
+            let key = fold_path(c);
+            given.contains(&key) || (on_disk(c) && !leaving.contains(&key))
+        });
+        given.insert(fold_path(&to));
+        if fold_path(&to) == own {
+            leaving.remove(&own);
+            return None;
+        }
+        Some((to, numbered))
+    };
+    for p in &pending {
+        let s = &files[p.i];
+        let Some((to, numbered)) = name(s, &p.wanted, &mut leaving, &mut given) else {
+            plan.in_place += 1;
+            continue;
+        };
+        moves.push(Move {
+            from: s.file.path.clone(),
+            to,
+            hash: Some(p.hash.to_string()),
+            post: Some(p.target.post.clone()),
+            title: p.target.title.clone(),
+            creator: p.target.creator.clone(),
+            companion: false,
+            numbered,
+            size: s.file.size,
+            modified: s.file.modified,
+            saved: s.saved,
+            hop: false,
+            origin: None,
+        });
+    }
+    for c in &companions {
+        let Some((to, numbered)) = name(c.s, &c.wanted, &mut leaving, &mut given) else {
+            continue;
+        };
+        moves.push(Move {
+            from: c.s.file.path.clone(),
+            to,
+            hash: c.s.hash.clone(),
+            post: None,
+            title: c.title.clone(),
+            creator: c.creator.clone(),
+            companion: true,
+            numbered,
+            size: c.s.file.size,
+            modified: c.s.file.modified,
+            saved: c.s.saved,
+            hop: false,
+            origin: None,
+        });
+    }
+
+    plan.moves = order(moves, &given);
+
+    let titles: HashMap<&str, &str> = files
+        .iter()
+        .flat_map(|s| &s.targets)
+        .map(|t| (t.post.as_str(), t.title.as_str()))
+        .collect();
+    let mut complete: Vec<(String, String)> = Vec::new();
+    for (post, hashes) in post_files {
+        let Some(title) = titles.get(post.as_str()) else {
+            continue;
+        };
+        if hashes
+            .iter()
+            .all(|h| filled.contains(&(h.as_str(), post.as_str())))
+        {
+            complete.push((post.clone(), title.to_string()));
+        }
+    }
+    complete.sort();
+    plan.complete = complete;
+    plan
+}
+
+/// Puts the moves in an order they can be done in: a file moves only after
+/// the one in its new place has left. Files trading places go through a
+/// name of their own first.
+fn order(moves: Vec<Move>, given: &HashSet<String>) -> Vec<Move> {
+    let from: HashMap<String, usize> = moves
+        .iter()
+        .enumerate()
+        .map(|(i, m)| (fold_path(&m.from), i))
+        .collect();
+    // The move whose file is in the new place of each move.
+    let after: Vec<Option<usize>> = moves
+        .iter()
+        .enumerate()
+        .map(|(i, m)| from.get(&fold_path(&m.to)).copied().filter(|&j| j != i))
+        .collect();
+    let mut state = vec![0u8; moves.len()];
+    let mut hopped: Vec<Option<PathBuf>> = vec![None; moves.len()];
+    let mut out = Vec::with_capacity(moves.len());
+    let mut taken: HashSet<String> = given.clone();
+    for start in 0..moves.len() {
+        // Walks the chain without recursion: a stack of moves waiting for
+        // the one in their place.
+        let mut stack = vec![start];
+        while let Some(&i) = stack.last() {
+            if state[i] == 2 {
+                stack.pop();
+                continue;
+            }
+            state[i] = 1;
+            match after[i] {
+                Some(j) if state[j] == 0 => {
+                    stack.push(j);
+                    continue;
+                }
+                Some(j) if state[j] == 1 => {
+                    // A circle: the file waited for steps aside first.
+                    let m = &moves[j];
+                    let aside = (0..10_000)
+                        .map(|n| {
+                            let mut name = numbered(&m.from, n).into_os_string();
+                            name.push(".organize-swap");
+                            PathBuf::from(name)
+                        })
+                        .find(|p| {
+                            !taken.contains(&fold_path(p)) && std::fs::symlink_metadata(p).is_err()
+                        })
+                        .unwrap_or_else(|| m.from.with_extension("organize-swap"));
+                    taken.insert(fold_path(&aside));
+                    out.push(Move {
+                        to: aside.clone(),
+                        hop: true,
+                        numbered: false,
+                        post: None,
+                        ..m.clone()
+                    });
+                    hopped[j] = Some(aside);
+                }
+                _ => {}
+            }
+            let m = &moves[i];
+            out.push(match hopped[i].take() {
+                Some(aside) => Move {
+                    from: aside,
+                    origin: Some(m.from.clone()),
+                    ..m.clone()
+                },
+                None => m.clone(),
+            });
+            state[i] = 2;
+            stack.pop();
+        }
+    }
+    out
+}
+
+// ------------------------------------------------------------ moving files
+
+/// Moves one file without ever replacing another: renamed where it can be,
+/// else copied, checked and then deleted (to another drive).
+pub fn move_file(from: &Path, to: &Path) -> std::io::Result<()> {
+    let taken = || {
+        std::io::Error::new(
+            std::io::ErrorKind::AlreadyExists,
+            "a file already has this name",
+        )
+    };
+    if std::fs::symlink_metadata(to).is_ok() {
+        return Err(taken());
+    }
+    if !std::fs::symlink_metadata(from)?.is_file() {
+        return Err(std::io::Error::other("not a file"));
+    }
+    if let Some(dir) = to.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    match rename_new(from, to) {
+        Ok(()) => return Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => return Err(taken()),
+        // Another drive, or a file in use: copied below.
+        Err(_) => {}
+    }
+    // The copy goes to a name nobody else has, then takes its place only if
+    // that is still free.
+    let part = (0..1000)
+        .map(|n| {
+            let mut name = numbered(to, n).into_os_string();
+            name.push(".organize.part");
+            PathBuf::from(name)
+        })
+        .find_map(|p| {
+            std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&p)
+                .ok()
+                .map(|f| (p, f))
+        });
+    let Some((part, mut out)) = part else {
+        return Err(std::io::Error::other("no name free for the copy"));
+    };
+    let copied = (|| {
+        let mut input = std::fs::File::open(from)?;
+        let expected = input.metadata()?.len();
+        let n = std::io::copy(&mut input, &mut out)?;
+        out.sync_all()?;
+        drop(out);
+        if n != expected {
+            return Err(std::io::Error::other("the copy is incomplete"));
+        }
+        if let Ok(meta) = input.metadata() {
+            if let Ok(modified) = meta.modified() {
+                let _ = std::fs::File::options()
+                    .write(true)
+                    .open(&part)
+                    .and_then(|f| f.set_modified(modified));
+            }
+            // Who may read and run it goes along (on Windows the read-only
+            // mark stays behind, or the copy could not be taken back).
+            #[cfg(unix)]
+            let _ = std::fs::set_permissions(&part, meta.permissions());
+        }
+        rename_new(&part, to)
+    })();
+    if let Err(e) = copied {
+        let _ = std::fs::remove_file(&part);
+        return Err(e);
+    }
+    // The original could not go (in use, read-only): the copy goes instead,
+    // so the file is never in two places.
+    if let Err(e) = std::fs::remove_file(from) {
+        let _ = std::fs::remove_file(to);
+        return Err(e);
+    }
+    Ok(())
+}
+
+/// Renames `from` to `to` only if `to` is free, at once: a file that turns
+/// up there meanwhile is never replaced. Windows renames that way itself.
+#[cfg(windows)]
+fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn MoveFileExW(existing: *const u16, new: *const u16, flags: u32) -> i32;
+    }
+    // Long paths need the \\?\ form, which takes only full paths.
+    fn wide(p: &Path) -> Vec<u16> {
+        let full = std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf());
+        let s: Vec<u16> = full.as_os_str().encode_wide().collect();
+        let slash = u16::from(b'\\');
+        let verbatim = [slash, slash, u16::from(b'?'), slash];
+        let mut out: Vec<u16> = Vec::with_capacity(s.len() + 9);
+        if s.len() >= 248 && !s.starts_with(&verbatim) {
+            if s.starts_with(&[slash, slash]) {
+                // \\server\share\... becomes \\?\UNC\server\share\...
+                out.extend(r"\\?\UNC".encode_utf16());
+                out.extend_from_slice(&s[1..]);
+            } else {
+                out.extend(r"\\?\".encode_utf16());
+                out.extend_from_slice(&s);
+            }
+        } else {
+            out = s;
+        }
+        out.push(0);
+        out
+    }
+    let (a, b) = (wide(from), wide(to));
+    // No flags: never replaces a file, never copies to another drive.
+    // SAFETY: both are NUL-terminated wide strings that outlive the call.
+    if unsafe { MoveFileExW(a.as_ptr(), b.as_ptr(), 0) } != 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error())
+    }
+}
+
+/// Renames `from` to `to` only if `to` is free, at once: a file that turns
+/// up there meanwhile is never replaced. A hard link fails when the name is
+/// taken; drives without links (FAT, exFAT) fall back to checking first.
+#[cfg(not(windows))]
+fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
+    match std::fs::hard_link(from, to) {
+        Ok(()) => {
+            if let Err(e) = std::fs::remove_file(from) {
+                let _ = std::fs::remove_file(to);
+                return Err(e);
+            }
+            Ok(())
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(e),
+        Err(_) if same_device(from, to) => {
+            if std::fs::symlink_metadata(to).is_ok() {
+                return Err(std::io::ErrorKind::AlreadyExists.into());
+            }
+            std::fs::rename(from, to)
+        }
+        Err(e) => Err(e),
+    }
+}
+
+/// Whether two paths are on one drive, so a rename can join them.
+#[cfg(not(windows))]
+fn same_device(from: &Path, to: &Path) -> bool {
+    let dir = to.parent().unwrap_or(to);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        match (std::fs::metadata(from), std::fs::metadata(dir)) {
+            (Ok(a), Ok(b)) => a.dev() == b.dev(),
+            _ => false,
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (from, dir);
+        false
+    }
+}
+
+/// Folders that are the system's own (home, desktop, documents ...): never
+/// removed, even when organizing leaves them empty.
+fn kept_folders() -> HashSet<String> {
+    [
+        dirs::home_dir(),
+        dirs::desktop_dir(),
+        dirs::document_dir(),
+        dirs::download_dir(),
+        dirs::picture_dir(),
+        dirs::video_dir(),
+        dirs::audio_dir(),
+        dirs::public_dir(),
+    ]
+    .into_iter()
+    .flatten()
+    .map(|p| fold_path(&p))
+    .collect()
+}
+
+/// Removes folders left empty, from `dir` up to (not including) the roots.
+fn prune(dir: &Path, roots: &[&Path]) {
+    let stops: Vec<String> = roots.iter().map(|r| fold_path(r)).collect();
+    let kept = kept_folders();
+    let mut current = Some(dir.to_path_buf());
+    while let Some(d) = current {
+        let key = fold_path(&d);
+        let inside = stops.iter().any(|s| key.starts_with(&format!("{s}/")));
+        if stops.contains(&key) || !inside || kept.contains(&key) {
+            break;
+        }
+        // Only an empty folder can be removed; anything else stops here.
+        if std::fs::remove_dir(&d).is_err() {
+            break;
+        }
+        current = d.parent().map(Path::to_path_buf);
+    }
+}
+
+/// One line of a run's log.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Logged {
+    from: PathBuf,
+    to: PathBuf,
+    #[serde(default)]
+    hash: Option<String>,
+    #[serde(default)]
+    post: Option<String>,
+    /// The file's size and last change, so undo leaves a file changed since
+    /// alone.
+    #[serde(default)]
+    size: Option<u64>,
+    #[serde(default)]
+    modified: Option<i64>,
+    /// Folders the move made, which undo removes again once empty.
+    #[serde(default)]
+    made: Vec<PathBuf>,
+    /// Puts a step aside back, when the move after it failed: undo skips
+    /// both.
+    #[serde(default)]
+    back: bool,
+    /// A step aside of files trading places (not counted).
+    #[serde(default)]
+    hop: bool,
+    /// The app's record of the file was changed: what it was before (None:
+    /// there was none).
+    #[serde(default)]
+    recorded: bool,
+    #[serde(default)]
+    was: Option<(String, String, i64)>,
+}
+
+impl Logged {
+    /// The line for a move done; `was` is the app's record of the file
+    /// before it.
+    fn of(m: &Move, to: &Path, was: Option<(String, String, i64)>, made: Vec<PathBuf>) -> Self {
+        let recorded = m.hash.is_some() && m.post.is_some();
+        Logged {
+            from: m.from.clone(),
+            to: to.to_path_buf(),
+            hash: m.hash.clone(),
+            post: m.post.clone(),
+            size: Some(m.size),
+            modified: std::fs::metadata(to).ok().map(|meta| modified_ms(&meta)),
+            made,
+            back: false,
+            hop: m.hop,
+            recorded,
+            was: if recorded { was } else { None },
+        }
+    }
+}
+
+/// A log's last line: the posts the run marked downloaded.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Marked {
+    marked: Vec<String>,
+}
+
+/// A log's first line: the folders of the run, where pruning stops.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Header {
+    roots: Vec<PathBuf>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Report {
+    pub moved: u32,
+    /// Files that could not be moved, with the reason (the first ones
+    /// once the run is over: all of them are in the app's log).
+    pub failed: Vec<(String, String)>,
+    /// How many could not be moved.
+    pub failed_count: u32,
+    /// The run moved files back (an undo).
+    pub undo: bool,
+    /// The moves done: from, to, size and last change.
+    #[serde(skip)]
+    pub moves: Vec<(String, String, u64, i64)>,
+}
+
+/// Failures a finished run's status lists.
+const SHOWN_FAILURES: usize = 50;
+
+fn logs_dir(data_dir: &Path) -> PathBuf {
+    data_dir.join("organize")
+}
+
+fn write_line(log: &mut std::fs::File, value: &impl Serialize) -> std::io::Result<()> {
+    let json = serde_json::to_string(value).map_err(std::io::Error::other)?;
+    writeln!(log, "{json}")?;
+    log.sync_data()
+}
+
+/// Whether a file is still as it was when read.
+fn unchanged(path: &Path, size: u64, modified: i64) -> bool {
+    std::fs::metadata(path)
+        .is_ok_and(|m| m.is_file() && m.len() == size && modified_ms(&m) == modified)
+}
+
+/// Carries out the moves, writing each one to a new log as it is done (so
+/// a run cut short can still be undone), and records where the files of
+/// posts now are; `complete` are the posts all of whose files are then in
+/// place. Blocking.
+pub fn apply(
+    core: &Core,
+    moves: &[Move],
+    complete: &[(String, String)],
+    roots: &[&Path],
+    progress: impl Fn(u32),
+) -> Result<Report, String> {
+    let dir = logs_dir(&core.data_dir);
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let at = now_ms();
+    let log_path = dir.join(format!("{at}.jsonl"));
+    let mut log = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&log_path)
+        .map_err(|e| e.to_string())?;
+    let header = Header {
+        roots: roots.iter().map(|r| r.to_path_buf()).collect(),
+    };
+    write_line(&mut log, &header).map_err(|e| e.to_string())?;
+    clear_parts(moves);
+    let mut report = Report::default();
+    let mut emptied = Vec::new();
+    let mut moved_posts: HashSet<&str> = HashSet::new();
+    let mut stopped = None;
+    let mut written = 0usize;
+    // Steps aside that failed: the file never left, and why.
+    let mut not_aside: HashMap<String, String> = HashMap::new();
+    for (n, m) in moves.iter().enumerate() {
+        progress(n as u32);
+        let shown = m.origin.as_ref().unwrap_or(&m.from);
+        let name = shown.to_string_lossy().into_owned();
+        if let Some(reason) = &stopped {
+            if !m.hop && m.origin.is_some() {
+                step_back(m, &mut log, &mut written);
+            }
+            report.failed.push((name, String::clone(reason)));
+            continue;
+        }
+        if let Some(reason) = not_aside.get(&fold_path(&m.from)) {
+            report.failed.push((name, reason.clone()));
+            continue;
+        }
+        let made = missing_folders(&m.to);
+        let done = if unchanged(&m.from, m.size, m.modified) {
+            move_file(&m.from, &m.to).map_err(|e| e.to_string())
+        } else {
+            Err("changed or gone since the scan".to_string())
+        };
+        if let Err(reason) = done {
+            if m.hop {
+                not_aside.insert(fold_path(&m.to), reason);
+                continue;
+            }
+            if m.origin.is_some() && !step_back(m, &mut log, &mut written) {
+                // Neither logged nor back aside: the log no longer tells
+                // the truth, so nothing more is moved.
+                stopped = Some("the undo log could not be written".to_string());
+            }
+            report.failed.push((name, reason));
+            continue;
+        }
+        let record = m.hash.as_ref().zip(m.post.as_ref());
+        let line = Logged::of(
+            m,
+            &m.to,
+            record.and_then(|(hash, _)| core.store.file_record(hash)),
+            made,
+        );
+        // A move the log cannot hold could not be undone: it is put back and
+        // the run stops.
+        if let Err(e) = write_line(&mut log, &line) {
+            let reason = format!("the undo log could not be written: {e}");
+            if m.hop {
+                // Never left under a name of the app's own.
+                let _ = move_near(&m.to, &m.from, 0);
+            } else if move_file(&m.to, &m.from).is_err() {
+                // It stays in its new place, which the app should know.
+                if let Some((hash, post)) = record {
+                    let _ = core
+                        .store
+                        .record_file(hash, post, &m.to.to_string_lossy(), m.saved);
+                }
+            }
+            report.failed.push((name, reason.clone()));
+            stopped = Some(reason);
+            continue;
+        }
+        written += 1;
+        report.moved += u32::from(!m.hop);
+        report.moves.push((
+            m.from.to_string_lossy().into_owned(),
+            m.to.to_string_lossy().into_owned(),
+            m.size,
+            m.modified,
+        ));
+        if let Some((hash, post)) = record {
+            let _ = core
+                .store
+                .record_file(hash, post, &m.to.to_string_lossy(), m.saved);
+            moved_posts.insert(post);
+        }
+        if let Some(d) = m.from.parent() {
+            emptied.push(d.to_path_buf());
+        }
+    }
+    // Posts whose files are all there now count as downloaded; undo takes
+    // the mark back from those that had none.
+    if report.failed.is_empty() {
+        let keys: Vec<String> = complete
+            .iter()
+            .filter(|(post, _)| moved_posts.contains(post.as_str()))
+            .map(|(post, _)| post.clone())
+            .collect();
+        let had = core.store.known_posts(&keys);
+        let mut marked = Vec::new();
+        for (post, title) in complete {
+            if moved_posts.contains(post.as_str()) {
+                let _ = core.store.record_post(post, title, at);
+                if !had.contains(post) {
+                    marked.push(post.clone());
+                }
+            }
+        }
+        if !marked.is_empty() {
+            let _ = write_line(&mut log, &Marked { marked });
+        }
+    }
+    emptied.sort();
+    emptied.dedup();
+    for d in emptied.iter().rev() {
+        prune(d, roots);
+    }
+    drop(log);
+    // A run with nothing to undo (no move, or only steps aside put back)
+    // leaves no log, so the one before stays the one undo takes back.
+    if written == 0 || read_log(&log_path).steps().is_empty() {
+        let _ = std::fs::remove_file(&log_path);
+    }
+    Ok(report)
+}
+
+/// Removes copies a run cut short (the app closed mid-copy) left in the
+/// folders files go to: the original is still where it was.
+fn clear_parts(moves: &[Move]) {
+    let dirs: HashSet<&Path> = moves.iter().filter_map(|m| m.to.parent()).collect();
+    for dir in dirs {
+        for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.ends_with(".organize.part") && entry.path().is_file() {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+    }
+}
+
+/// Moves a file to `near`, or else to its first free numbered form (from
+/// the `start`th); where it went.
+fn move_near(from: &Path, near: &Path, start: u32) -> Option<PathBuf> {
+    for n in start..start + 1000 {
+        let to = numbered(near, n);
+        match move_file(from, &to) {
+            Ok(()) => return Some(to),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(_) => return None,
+        }
+    }
+    None
+}
+
+/// A file stepped aside whose move on failed (or was never tried) goes
+/// back to its name, or next to it when that is taken (in a circle of
+/// three, a file has moved in): never left under a name of the app's own.
+/// The step is logged; false when it could not be (the file is put back
+/// aside then, where the log has it, if it can be).
+fn step_back(m: &Move, log: &mut std::fs::File, written: &mut usize) -> bool {
+    let Some(origin) = &m.origin else {
+        return true;
+    };
+    if std::fs::symlink_metadata(&m.from).is_err() {
+        return true;
+    }
+    let Some(landed) = move_near(&m.from, origin, 0) else {
+        return true;
+    };
+    let back = fold_path(&landed) == fold_path(origin);
+    let line = Logged {
+        from: m.from.clone(),
+        back,
+        hop: back,
+        recorded: false,
+        was: None,
+        post: None,
+        ..Logged::of(m, &landed, None, Vec::new())
+    };
+    if write_line(log, &line).is_ok() {
+        *written += 1;
+        return true;
+    }
+    move_file(&landed, &m.from).is_ok()
+}
+
+/// The folders that moving a file to `to` will make, outermost first.
+fn missing_folders(to: &Path) -> Vec<PathBuf> {
+    let mut made: Vec<PathBuf> = to
+        .ancestors()
+        .skip(1)
+        .take_while(|d| !d.as_os_str().is_empty() && std::fs::symlink_metadata(d).is_err())
+        .map(Path::to_path_buf)
+        .collect();
+    made.reverse();
+    made
+}
+
+/// The last run that can be undone: when, and how many files it moved.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UndoInfo {
+    pub at: i64,
+    pub files: u32,
+}
+
+fn last_log(data_dir: &Path) -> Option<(PathBuf, i64)> {
+    std::fs::read_dir(logs_dir(data_dir))
+        .ok()?
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            let at = name.strip_suffix(".jsonl")?.parse::<i64>().ok()?;
+            Some((e.path(), at))
+        })
+        .max_by_key(|(_, at)| *at)
+}
+
+/// What a log holds; lines that cannot be read are left out.
+#[derive(Default)]
+struct Log {
+    roots: Vec<PathBuf>,
+    lines: Vec<Logged>,
+    marked: Vec<String>,
+}
+
+impl Log {
+    /// The lines undo carries out (a step aside put back is not, nor the
+    /// put back itself), each with whether it counts as a file: a step
+    /// aside counts when nothing moved the file on.
+    fn steps(&self) -> Vec<(usize, bool)> {
+        let lines = &self.lines;
+        let mut skip = vec![false; lines.len()];
+        // Steps aside not put back yet, by where they went: the latest
+        // last.
+        let mut aside: HashMap<String, Vec<usize>> = HashMap::new();
+        for (i, l) in lines.iter().enumerate() {
+            if l.back {
+                skip[i] = true;
+                if let Some(j) = aside.get_mut(&fold_path(&l.from)).and_then(Vec::pop) {
+                    skip[j] = true;
+                }
+            } else if l.hop {
+                aside.entry(fold_path(&l.to)).or_default().push(i);
+            }
+        }
+        // The last line that moved a file from each place.
+        let mut last_from: HashMap<String, usize> = HashMap::new();
+        for (i, l) in lines.iter().enumerate().filter(|(i, _)| !skip[*i]) {
+            last_from.insert(fold_path(&l.from), i);
+        }
+        (0..lines.len())
+            .filter(|&i| !skip[i])
+            .map(|i| {
+                let on = !lines[i].hop
+                    || last_from
+                        .get(&fold_path(&lines[i].to))
+                        .is_none_or(|&k| k <= i);
+                (i, on)
+            })
+            .collect()
+    }
+
+    fn files(&self) -> u32 {
+        self.steps().iter().filter(|(_, counts)| *counts).count() as u32
+    }
+}
+
+fn read_log(path: &Path) -> Log {
+    let mut log = Log::default();
+    let Ok(file) = std::fs::File::open(path) else {
+        return log;
+    };
+    for line in std::io::BufReader::new(file).lines().map_while(Result::ok) {
+        if let Ok(l) = serde_json::from_str::<Logged>(&line) {
+            log.lines.push(l);
+        } else if let Ok(h) = serde_json::from_str::<Header>(&line) {
+            log.roots = h.roots;
+        } else if let Ok(m) = serde_json::from_str::<Marked>(&line) {
+            log.marked.extend(m.marked);
+        }
+    }
+    log
+}
+
+pub fn undo_info(data_dir: &Path) -> Option<UndoInfo> {
+    let (path, at) = last_log(data_dir)?;
+    let files = read_log(&path).files();
+    (files > 0).then_some(UndoInfo { at, files })
+}
+
+/// A log as it is on disk (path, size, last change), to tell when what is
+/// known of it is out of date.
+type LogStamp = (PathBuf, u64, i64);
+
+fn log_stamp(data_dir: &Path) -> Option<LogStamp> {
+    let (path, _) = last_log(data_dir)?;
+    let meta = std::fs::metadata(&path).ok()?;
+    Some((path, meta.len(), modified_ms(&meta)))
+}
+
+/// Moves the files of the last run back, newest first. A file changed
+/// since is left as it is; files that could not go back stay in the log, so
+/// undo can be tried again. Blocking.
+pub fn undo(core: &Core, progress: impl Fn(u32)) -> Result<Report, String> {
+    let Some((path, _)) = last_log(&core.data_dir) else {
+        return Err("nothing-to-undo".into());
+    };
+    let log = read_log(&path);
+    let steps = log.steps();
+    if steps.is_empty() {
+        return Err("nothing-to-undo".into());
+    }
+    let Log {
+        roots: logged_roots,
+        lines,
+        marked,
+    } = log;
+    // The line that moved on the file each step aside put there.
+    let mut from_at: HashMap<String, Vec<usize>> = HashMap::new();
+    for &(i, _) in &steps {
+        from_at
+            .entry(fold_path(&lines[i].from))
+            .or_default()
+            .push(i);
+    }
+    let mut onward: HashMap<usize, usize> = HashMap::new();
+    for &(i, _) in steps.iter().filter(|(i, _)| lines[*i].hop) {
+        if let Some(at) = from_at.get(&fold_path(&lines[i].to)) {
+            if let Some(&k) = at.get(at.partition_point(|&k| k <= i)) {
+                onward.insert(i, k);
+            }
+        }
+    }
+    let counts: HashMap<usize, bool> = steps.iter().copied().collect();
+    let mut report = Report {
+        undo: true,
+        ..Default::default()
+    };
+    // Lines carried out, lines kept for another try (and whether they only
+    // wait for a later one: the file is not at their `to` yet).
+    let mut undone: Vec<usize> = Vec::new();
+    let mut done_at = vec![false; lines.len()];
+    let mut left: Vec<(usize, Logged)> = Vec::new();
+    // Where the files of lines kept are, and of lines given up: earlier
+    // lines that moved the same file there wait for them, or are given up
+    // with them.
+    let mut needed: HashSet<String> = HashSet::new();
+    let mut gone: HashSet<String> = HashSet::new();
+    let mut seen = 0;
+    for &(i, n) in steps.iter().rev() {
+        let line = &lines[i];
+        progress(seen);
+        seen += u32::from(n);
+        let to = fold_path(&line.to);
+        if needed.contains(&to) {
+            needed.insert(fold_path(&line.from));
+            left.push((i, line.clone()));
+            continue;
+        }
+        if gone.contains(&to) {
+            gone.insert(fold_path(&line.from));
+            continue;
+        }
+        let changed = std::fs::metadata(&line.to).map_or(true, |m| {
+            !m.is_file()
+                || line.size.is_some_and(|size| m.len() != size)
+                || line.modified.is_some_and(|at| modified_ms(&m) != at)
+        });
+        let done = if changed {
+            Err("changed or gone since".to_string())
+        } else {
+            move_file(&line.to, &line.from).map_err(|e| e.to_string())
+        };
+        let reason = match done {
+            Ok(()) => {
+                report.moved += u32::from(n);
+                undone.push(i);
+                done_at[i] = true;
+                continue;
+            }
+            Err(reason) => reason,
+        };
+        report
+            .failed
+            .push((line.to.to_string_lossy().into_owned(), reason));
+        // A file back from where it was moved on, that cannot go further,
+        // goes on again rather than stay under a name of the app's own.
+        let mut forward = false;
+        let taken_back = |done_at: &mut Vec<bool>, report: &mut Report| {
+            if let Some(&k) = onward.get(&i) {
+                if std::mem::take(&mut done_at[k]) {
+                    report.moved -= u32::from(counts[&k]);
+                }
+            }
+        };
+        if let Some(&k) = onward.get(&i) {
+            if done_at[k] && move_file(&line.to, &lines[k].to).is_ok() {
+                taken_back(&mut done_at, &mut report);
+                left.push((k, lines[k].clone()));
+                forward = true;
+            }
+        }
+        if !forward && line.hop && std::fs::symlink_metadata(&line.to).is_ok() {
+            // Neither back nor on: it goes next to its own name, and undo
+            // takes it there later.
+            if let Some(landed) = move_near(&line.to, &line.from, 1) {
+                taken_back(&mut done_at, &mut report);
+                let rescued = Logged {
+                    to: landed.clone(),
+                    hop: false,
+                    back: false,
+                    post: None,
+                    recorded: false,
+                    was: None,
+                    made: Vec::new(),
+                    modified: std::fs::metadata(&landed).ok().map(|m| modified_ms(&m)),
+                    ..line.clone()
+                };
+                needed.insert(fold_path(&line.from));
+                left.push((i, rescued));
+                continue;
+            }
+        }
+        if forward || (!changed && std::fs::symlink_metadata(&line.to).is_ok()) {
+            // Still there: it can be tried again.
+            needed.insert(fold_path(&line.from));
+            left.push((i, line.clone()));
+        } else {
+            gone.insert(fold_path(&line.from));
+        }
+    }
+    let mut made: Vec<PathBuf> = Vec::new();
+    let mut back_posts: HashSet<&str> = HashSet::new();
+    // Newest first, so a file's oldest record is the one it ends with.
+    for &i in undone.iter().filter(|&&i| done_at[i]) {
+        let line = &lines[i];
+        if let (Some(size), Some(modified)) = (line.size, line.modified) {
+            report.moves.push((
+                line.to.to_string_lossy().into_owned(),
+                line.from.to_string_lossy().into_owned(),
+                size,
+                modified,
+            ));
+        }
+        // The app's record of the file goes back to what it was.
+        if let (true, Some(hash)) = (line.recorded, &line.hash) {
+            let _ = match &line.was {
+                Some((post, path, at)) => core.store.record_file(hash, post, path, *at),
+                None => core.store.forget_files(std::slice::from_ref(hash), &[]),
+            };
+        }
+        if let Some(post) = &line.post {
+            back_posts.insert(post);
+        }
+        made.extend(line.made.iter().cloned());
+    }
+    // The posts this run marked downloaded are not any more, once a file
+    // of theirs went back.
+    let (unmarked, still): (Vec<String>, Vec<String>) = marked
+        .into_iter()
+        .partition(|post| back_posts.contains(post.as_str()));
+    let _ = core.store.forget_files(&[], &unmarked);
+    // The folders the run made go again, once empty; innermost first.
+    made.sort_by_key(|d| std::cmp::Reverse(d.components().count()));
+    made.dedup();
+    let kept = kept_folders();
+    for d in &made {
+        if !kept.contains(&fold_path(d)) {
+            let _ = std::fs::remove_dir(d);
+        }
+    }
+    left.sort_by_key(|(i, _)| *i);
+    left.dedup_by_key(|(i, _)| *i);
+    let left: Vec<Logged> = left.into_iter().map(|(_, l)| l).collect();
+    let result = if left.is_empty() {
+        let mut done = path.as_os_str().to_owned();
+        done.push(".undone");
+        std::fs::rename(&path, PathBuf::from(done))
+    } else {
+        rewrite_log(&path, &logged_roots, &left, &still)
+    };
+    result.map_err(|e| e.to_string())?;
+    Ok(report)
+}
+
+/// Replaces a log with these lines, safely: written aside, then swapped in.
+fn rewrite_log(
+    path: &Path,
+    roots: &[PathBuf],
+    lines: &[Logged],
+    marked: &[String],
+) -> std::io::Result<()> {
+    let mut aside = path.as_os_str().to_owned();
+    aside.push(".new");
+    let aside = PathBuf::from(aside);
+    let mut file = std::fs::File::create(&aside)?;
+    write_line(
+        &mut file,
+        &Header {
+            roots: roots.to_vec(),
+        },
+    )?;
+    for l in lines {
+        write_line(&mut file, l)?;
+    }
+    if !marked.is_empty() {
+        write_line(
+            &mut file,
+            &Marked {
+                marked: marked.to_vec(),
+            },
+        )?;
+    }
+    drop(file);
+    std::fs::rename(&aside, path)
+}
+
+// --------------------------------------------------------------- the runs
+
+/// A creator to look at.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreatorRef {
+    pub service: String,
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+}
+
+/// A creator found in the folder.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Candidate {
+    pub service: String,
+    pub id: String,
+    pub name: String,
+    /// Files that point to this creator.
+    pub files: u32,
+    /// Recorded by the app (true) or read from folder names.
+    pub recorded: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Found {
+    pub source: String,
+    pub target: String,
+    pub files: u32,
+    pub creators: Vec<Candidate>,
+    /// Folder names that look like a creator's but match none.
+    pub unmatched: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Phase {
+    #[default]
+    Idle,
+    Posts,
+    Hashing,
+    Ready,
+    Applying,
+    Undoing,
+    Done,
+    Failed,
+    Cancelled,
+}
+
+impl Phase {
+    fn busy(self) -> bool {
+        matches!(
+            self,
+            Phase::Posts | Phase::Hashing | Phase::Applying | Phase::Undoing
+        )
+    }
+}
+
+/// A creator looked at in a scan.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Looked {
+    pub service: String,
+    pub id: String,
+    pub name: String,
+    pub posts: u32,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Status {
+    pub phase: Phase,
+    pub done: u32,
+    pub total: u32,
+    /// What is being worked on (a creator's name, a file's).
+    pub current: String,
+    pub error: Option<String>,
+    pub report: Option<Report>,
+    pub undo: Option<UndoInfo>,
+}
+
+/// One planned move as the window shows it: paths relative to the folders.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MoveView {
+    pub from: String,
+    pub to: String,
+    pub title: String,
+    pub creator: String,
+    pub companion: bool,
+    pub numbered: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Preview {
+    pub source: String,
+    pub target: String,
+    pub files: u32,
+    pub moves: Vec<MoveView>,
+    pub in_place: u32,
+    pub duplicates: u32,
+    pub unknown: u32,
+    /// Some of the files not recognised, relative to the folder.
+    pub unknown_examples: Vec<String>,
+    pub creators: Vec<Looked>,
+}
+
+struct Ready {
+    source: PathBuf,
+    target: PathBuf,
+    /// The names the plan was made with.
+    options: JobOptions,
+    plan: Plan,
+    preview: Preview,
+}
+
+#[derive(Default)]
+pub struct Organizer {
+    status: Mutex<Status>,
+    /// What undo would take back, for the log as it was then: the status
+    /// is asked for often, and a big run's log takes a while to read.
+    undo_known: Mutex<Option<(Option<LogStamp>, Option<UndoInfo>)>>,
+    ready: Mutex<Option<Ready>>,
+    cancel: Mutex<CancellationToken>,
+    /// Hashes of files already read this run of the app, by path, size and
+    /// time, so a second scan is quick.
+    hashes: Mutex<HashMap<String, String>>,
+}
+
+fn shown(path: &Path, root: &Path) -> String {
+    path.strip_prefix(root)
+        .unwrap_or(path)
+        .to_string_lossy()
+        .replace('\\', "/")
+}
+
+/// The folder to organize: the one asked for, else the download folder.
+fn source_of(settings: &Settings, source: Option<&str>) -> Result<PathBuf, String> {
+    let path = PathBuf::from(
+        source
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&settings.download_dir),
+    );
+    if !path.is_absolute() || !path.is_dir() {
+        return Err("folder-missing".into());
+    }
+    Ok(path)
+}
+
+impl Organizer {
+    pub fn status(&self, data_dir: &Path) -> Status {
+        let mut status = self.status.lock().clone();
+        if !status.phase.busy() {
+            status.undo = self.undo_summary(data_dir);
+        }
+        status
+    }
+
+    fn undo_summary(&self, data_dir: &Path) -> Option<UndoInfo> {
+        let stamp = log_stamp(data_dir);
+        let mut known = self.undo_known.lock();
+        if let Some((at, info)) = known.as_ref() {
+            if *at == stamp {
+                return info.clone();
+            }
+        }
+        let info = undo_info(data_dir);
+        *known = Some((stamp, info.clone()));
+        info
+    }
+
+    pub fn preview(&self) -> Option<Preview> {
+        self.ready.lock().as_ref().map(|r| r.preview.clone())
+    }
+
+    /// Stops the run going on; with none, drops the plan and starts over.
+    pub fn cancel(&self) {
+        let mut status = self.status.lock();
+        if status.phase.busy() {
+            self.cancel.lock().cancel();
+            return;
+        }
+        *status = Status::default();
+        drop(status);
+        *self.ready.lock() = None;
+    }
+
+    /// Claims the organizer for a run, or says it is busy.
+    /// Whether files are being moved (organized or put back).
+    pub fn moving(&self) -> bool {
+        matches!(self.status.lock().phase, Phase::Applying | Phase::Undoing)
+    }
+
+    /// Stops new downloads for a run that moves files, when none is going
+    /// on; returns the hold there was, to put back after.
+    fn hold_downloads(core: &Core) -> Result<Option<Hold>, String> {
+        if core.organizer.status.lock().phase.busy() {
+            return Err("busy".into());
+        }
+        // Another run's hold is not one to go back to.
+        let previous = core.engine.hold().filter(|h| *h != Hold::Organizing);
+        // Held first, then checked: a download starting in between is seen.
+        core.engine.set_hold(Some(Hold::Organizing));
+        if core.engine.busy_count() > 0 {
+            Self::release_downloads(core, previous);
+            return Err("downloads-running".into());
+        }
+        Ok(previous)
+    }
+
+    /// Puts back the hold there was, unless files are being moved (by a
+    /// run started meanwhile).
+    fn release_downloads(core: &Core, previous: Option<Hold>) {
+        if !core.organizer.moving() && core.engine.hold() == Some(Hold::Organizing) {
+            core.engine.set_hold(previous);
+        }
+    }
+
+    fn begin(&self, phase: Phase) -> Result<CancellationToken, String> {
+        let mut status = self.status.lock();
+        if status.phase.busy() {
+            return Err("busy".into());
+        }
+        *status = Status {
+            phase,
+            ..Default::default()
+        };
+        let token = CancellationToken::new();
+        *self.cancel.lock() = token.clone();
+        Ok(token)
+    }
+
+    /// A file's hash, from the cache when the file has not changed since;
+    /// `reading` is called before a file is read.
+    fn hash_cached(
+        &self,
+        file: &LocalFile,
+        cancel: &CancellationToken,
+        reading: impl FnOnce(),
+    ) -> Option<String> {
+        let key = format!(
+            "{}|{}|{}",
+            file.path.to_string_lossy(),
+            file.size,
+            file.modified
+        );
+        if let Some(h) = self.hashes.lock().get(&key) {
+            return Some(h.clone());
+        }
+        reading();
+        let h = hash_file(&file.path, cancel)?;
+        self.hashes.lock().insert(key, h.clone());
+        Some(h)
+    }
+
+    /// Moved files keep their content: their hashes stay known by the new
+    /// path, so the next scan need not read them again.
+    fn remember_moved(&self, report: &Report) {
+        let mut hashes = self.hashes.lock();
+        for (from, to, size, modified) in &report.moves {
+            let old = format!("{from}|{size}|{modified}");
+            if let Some(h) = hashes.remove(&old) {
+                hashes.insert(format!("{to}|{size}|{modified}"), h);
+            }
+        }
+    }
+
+    fn set(&self, f: impl FnOnce(&mut Status)) {
+        f(&mut self.status.lock());
+    }
+
+    /// The creators the files in a folder point to. Reads the folder and,
+    /// for names alone, the sites' creator lists.
+    pub async fn find(core: &Arc<Core>, source: Option<String>) -> Result<Found, String> {
+        let settings = core.settings();
+        let root = source_of(&settings, source.as_deref())?;
+        let cancel = core.cancel.child_token();
+        let known: HashMap<String, String> = core
+            .store
+            .list_known_files()
+            .into_iter()
+            .map(|k| (fold_path(Path::new(&k.path)), k.post))
+            .collect();
+        let (files, found) = {
+            let root = root.clone();
+            let data_dir = core.data_dir.clone();
+            let cancel = cancel.clone();
+            tokio::task::spawn_blocking(move || {
+                let files = list_files(&root, &data_dir, &cancel);
+                let found = clues(&root, &files, &known);
+                (files.len() as u32, found)
+            })
+            .await
+            .map_err(|e| e.to_string())?
+        };
+        // Names the app already knows, from its history, watchlist and
+        // favorites: no site needed for those.
+        let mut names: HashMap<(String, String), String> = HashMap::new();
+        for h in core.store.list_history() {
+            if let Some(c) = h.creator {
+                names.entry((c.service, c.id)).or_insert(c.name);
+            }
+        }
+        for w in core.store.list_watch() {
+            names.entry((w.service, w.creator_id)).or_insert(w.name);
+        }
+        for f in core.store.list_favorites() {
+            if let Some(name) = f.creator_name {
+                names.entry((f.service, f.creator_id)).or_insert(name);
+            }
+        }
+        let fold = |s: &str| s.trim().to_lowercase();
+        let local_named = |name: &str, service: &str| {
+            names
+                .iter()
+                .find(|((s, _), n)| split_service(s).1 == service && fold(n) == fold(name))
+                .map(|((s, id), n)| (s.clone(), id.clone(), n.clone()))
+        };
+        let local_id = |id: &str, name: Option<&str>| {
+            names
+                .iter()
+                .find(|((_, i), n)| i == id && name.is_none_or(|w| fold(n) == fold(w)))
+                .map(|((s, id), n)| (s.clone(), id.clone(), n.clone()))
+        };
+        let mut loaded: HashSet<Site> = HashSet::new();
+        let mut creators: Vec<Candidate> = Vec::new();
+        let mut unmatched = Vec::new();
+        let mut add =
+            |service: String, id: String, name: String, files: u32, recorded: bool| match creators
+                .iter_mut()
+                .find(|c| c.service == service && c.id == id)
+            {
+                Some(c) => {
+                    c.files += files;
+                    c.recorded |= recorded;
+                }
+                None => creators.push(Candidate {
+                    service,
+                    id,
+                    name,
+                    files,
+                    recorded,
+                }),
+            };
+        for (clue, n) in found {
+            let resolved = match &clue {
+                Clue::Known { service, id } => Some((
+                    service.clone(),
+                    id.clone(),
+                    names
+                        .get(&(service.clone(), id.clone()))
+                        .cloned()
+                        .unwrap_or_else(|| id.clone()),
+                )),
+                Clue::Path { service, id } => {
+                    // The app's own records say which site it is on.
+                    let local = names
+                        .iter()
+                        .find(|((s, i), _)| i == id && split_service(s).1 == service)
+                        .map(|((s, _), n)| (s.clone(), n.clone()));
+                    let (service, name) = local.unwrap_or_else(|| (service.clone(), id.clone()));
+                    Some((service, id.clone(), name))
+                }
+                Clue::Named {
+                    name,
+                    service,
+                    site,
+                } => match local_named(name, service) {
+                    Some(hit) => Some(hit),
+                    None => {
+                        let sites: Vec<Site> = match site {
+                            Some(s) => vec![*s],
+                            None => Site::ALL.to_vec(),
+                        };
+                        let mut hit = None;
+                        for s in sites {
+                            Self::load(core, s, &mut loaded, &cancel).await;
+                            let hits = core.directory(s).named(name, Some(service));
+                            if hits.len() == 1 {
+                                hit = hits.into_iter().next();
+                                break;
+                            }
+                        }
+                        hit.map(|h| (h.service, h.id, h.name))
+                    }
+                },
+                Clue::Numbered { id, name } => match local_id(id, Some(name)) {
+                    Some(hit) => Some(hit),
+                    None => {
+                        let mut hit = None;
+                        for s in Site::ALL {
+                            Self::load(core, s, &mut loaded, &cancel).await;
+                            let hits: Vec<_> = core
+                                .directory(s)
+                                .with_id(id)
+                                .into_iter()
+                                .filter(|h| fold(&h.name) == fold(name))
+                                .collect();
+                            if hits.len() == 1 {
+                                hit = hits.into_iter().next();
+                                break;
+                            }
+                        }
+                        hit.map(|h| (h.service, h.id, h.name))
+                    }
+                },
+            };
+            match resolved {
+                Some((service, id, name)) => {
+                    add(service, id, name, n, matches!(clue, Clue::Known { .. }))
+                }
+                None => {
+                    let label = match &clue {
+                        Clue::Named { name, service, .. } => format!("{name} ({service})"),
+                        Clue::Numbered { id, name } => format!("{id}_{name}"),
+                        _ => continue,
+                    };
+                    if !unmatched.contains(&label) {
+                        unmatched.push(label);
+                    }
+                }
+            }
+        }
+        creators.sort_by(|a, b| b.files.cmp(&a.files).then(a.name.cmp(&b.name)));
+        Ok(Found {
+            source: root.to_string_lossy().into_owned(),
+            target: settings.download_dir.clone(),
+            files,
+            creators,
+            unmatched,
+        })
+    }
+
+    /// Loads a site's creator list once per search (a day old at most).
+    async fn load(
+        core: &Arc<Core>,
+        site: Site,
+        loaded: &mut HashSet<Site>,
+        cancel: &CancellationToken,
+    ) {
+        if loaded.insert(site) {
+            let _ = core
+                .directory(site)
+                .ensure(&core.client, now_ms(), false, cancel)
+                .await;
+        }
+    }
+
+    /// Fetches the creators' posts, reads every file in the folder and
+    /// works out the plan. Checks and claims the organizer at once; the
+    /// returned work runs until done, and the status says how far it is.
+    pub fn start_scan(
+        core: &Arc<Core>,
+        source: Option<String>,
+        creators: Vec<CreatorRef>,
+    ) -> Result<impl std::future::Future<Output = ()> + Send + 'static, String> {
+        let settings = core.settings();
+        let root = source_of(&settings, source.as_deref())?;
+        let target = PathBuf::from(&settings.download_dir);
+        let cancel = core.organizer.begin(Phase::Posts)?;
+        *core.organizer.ready.lock() = None;
+        let core = Arc::clone(core);
+        Ok(async move {
+            let result =
+                Self::scan_inner(&core, &settings, &root, &target, creators, &cancel).await;
+            Self::scanned(&core, result, &cancel);
+        })
+    }
+
+    fn scanned(core: &Core, result: Result<Ready, String>, cancel: &CancellationToken) {
+        let me = &core.organizer;
+        match result {
+            Ok(ready) => {
+                let moves = ready.plan.moves.len() as u32;
+                *me.ready.lock() = Some(ready);
+                me.set(|s| {
+                    s.phase = Phase::Ready;
+                    s.done = moves;
+                    s.total = moves;
+                    s.current.clear();
+                });
+            }
+            Err(e) => me.set(|s| {
+                s.phase = if cancel.is_cancelled() {
+                    Phase::Cancelled
+                } else {
+                    Phase::Failed
+                };
+                s.error = Some(e);
+            }),
+        }
+    }
+
+    async fn scan_inner(
+        core: &Arc<Core>,
+        settings: &Settings,
+        root: &Path,
+        target: &Path,
+        creators: Vec<CreatorRef>,
+        cancel: &CancellationToken,
+    ) -> Result<Ready, String> {
+        let me = &core.organizer;
+        let mut wanted: Vec<CreatorRef> = Vec::new();
+        for c in creators {
+            if usable_id(&c.id)
+                && !wanted
+                    .iter()
+                    .any(|w| w.service == c.service && w.id == c.id)
+            {
+                wanted.push(c);
+            }
+        }
+        if wanted.is_empty() {
+            return Err("no-creators".into());
+        }
+        me.set(|s| s.total = wanted.len() as u32);
+        let mut lists: Vec<(CreatorInfo, Vec<Post>)> = Vec::new();
+        let mut looked: Vec<Looked> = Vec::new();
+        for (n, c) in wanted.iter().enumerate() {
+            let label = if c.name.is_empty() {
+                c.id.clone()
+            } else {
+                c.name.clone()
+            };
+            me.set(|s| {
+                s.done = n as u32;
+                s.current = label.clone();
+            });
+            let fetched: Result<(String, Vec<Post>), ApiError> = async {
+                // Without its name the creator's folder cannot be named.
+                let name = core
+                    .client
+                    .get_creator(&c.service, &c.id, cancel)
+                    .await?
+                    .name;
+                let posts = core
+                    .client
+                    .get_all_creator_posts(
+                        &c.service,
+                        &c.id,
+                        None,
+                        None,
+                        cancel,
+                        |_, _| {},
+                        |_| false,
+                    )
+                    .await?;
+                // Listings leave some files out: those posts are read in full,
+                // or their files would be numbered differently.
+                let mut full = Vec::with_capacity(posts.len());
+                for post in posts {
+                    if post.incomplete || post.content_html.contains("<img") {
+                        match core
+                            .client
+                            .get_post(&post.service, &post.creator_id, &post.id, cancel)
+                            .await
+                        {
+                            Ok(p) => full.push(p),
+                            Err(ApiError::Cancelled) => return Err(ApiError::Cancelled),
+                            Err(_) => full.push(post),
+                        }
+                    } else {
+                        full.push(post);
+                    }
+                }
+                Ok((name, full))
+            }
+            .await;
+            match fetched {
+                Ok((name, posts)) => {
+                    looked.push(Looked {
+                        service: c.service.clone(),
+                        id: c.id.clone(),
+                        name: name.clone(),
+                        posts: posts.len() as u32,
+                        error: None,
+                    });
+                    lists.push((
+                        CreatorInfo {
+                            service: c.service.clone(),
+                            id: c.id.clone(),
+                            name,
+                        },
+                        posts,
+                    ));
+                }
+                Err(ApiError::Cancelled) => return Err("cancelled".into()),
+                Err(e) => looked.push(Looked {
+                    service: c.service.clone(),
+                    id: c.id.clone(),
+                    name: label,
+                    posts: 0,
+                    error: Some(e.to_string()),
+                }),
+            }
+        }
+        if lists.is_empty() {
+            return Err(looked
+                .iter()
+                .find_map(|l| l.error.clone())
+                .unwrap_or_else(|| "no-posts".into()));
+        }
+        // When each recorded file was saved, for names holding that day.
+        let saved: HashMap<String, i64> = core
+            .store
+            .list_known_files_with_time()
+            .into_iter()
+            .map(|(k, at)| (fold_path(Path::new(&k.path)), at))
+            .collect();
+
+        // Every file's content, then the plan.
+        me.set(|s| {
+            s.phase = Phase::Hashing;
+            s.done = 0;
+            s.total = 0;
+            s.current.clear();
+        });
+        let worked = {
+            let root = root.to_path_buf();
+            let target = target.to_path_buf();
+            let options = naming_options(settings);
+            let cancel = cancel.clone();
+            let core = Arc::clone(core);
+            tokio::task::spawn_blocking(move || {
+                let me = &core.organizer;
+                let now = now_ms();
+                let today = targets(&lists, &options, now);
+                let dated = Dated::new(&lists, &options, &today, now);
+                let files = list_files(&root, &core.data_dir, &cancel);
+                me.set(|s| s.total = files.len() as u32);
+                let mut scanned = Vec::with_capacity(files.len());
+                for (n, file) in files.into_iter().enumerate() {
+                    if cancel.is_cancelled() {
+                        return None;
+                    }
+                    let hash = me.hash_cached(&file, &cancel, || {
+                        me.set(|s| {
+                            s.done = n as u32;
+                            s.current = shown(&file.path, &root);
+                        });
+                    });
+                    let at = saved
+                        .get(&fold_path(&file.path))
+                        .copied()
+                        .unwrap_or(file.modified);
+                    let targets = match (&hash, &dated) {
+                        (None, _) => Vec::new(),
+                        (Some(h), None) => today.get(h).cloned().unwrap_or_default(),
+                        (Some(h), Some(dated)) if today.contains_key(h) => {
+                            let here = file.path.strip_prefix(&target).ok().map(|rel| {
+                                rel.components()
+                                    .map(|c| c.as_os_str().to_string_lossy())
+                                    .collect::<Vec<_>>()
+                                    .join("/")
+                            });
+                            dated.places(h, at, here.as_deref())
+                        }
+                        (Some(_), Some(_)) => Vec::new(),
+                    };
+                    scanned.push(Scanned {
+                        file,
+                        hash,
+                        targets,
+                        saved: at,
+                    });
+                }
+                if cancel.is_cancelled() {
+                    return None;
+                }
+                // A place held under another day is that post's place of
+                // the content for every copy, so a copy is not moved to a
+                // second day's folder.
+                if dated.is_some() {
+                    let rel = |p: &Path| -> Option<String> {
+                        let rel = p.strip_prefix(&target).ok()?;
+                        Some(
+                            rel.components()
+                                .map(|c| c.as_os_str().to_string_lossy())
+                                .collect::<Vec<_>>()
+                                .join("/"),
+                        )
+                    };
+                    // Only where a post has the content once (twice, the
+                    // places differ by more than the day).
+                    let once = |targets: &[Target], post: &str| {
+                        targets.iter().filter(|t| t.post == post).count() == 1
+                    };
+                    let mut held: HashMap<(String, String), String> = HashMap::new();
+                    for s in &scanned {
+                        let (Some(hash), Some(here)) = (&s.hash, rel(&s.file.path)) else {
+                            continue;
+                        };
+                        for t in s.targets.iter().filter(|t| t.path == here) {
+                            if once(&s.targets, &t.post) {
+                                held.entry((hash.clone(), t.post.clone()))
+                                    .or_insert_with(|| here.clone());
+                            }
+                        }
+                    }
+                    // Also where the app knows a copy is, outside the scan.
+                    if let Some(dated) = &dated {
+                        let hashes: HashSet<&String> = scanned
+                            .iter()
+                            .filter(|s| !s.targets.is_empty())
+                            .filter_map(|s| s.hash.as_ref())
+                            .collect();
+                        for hash in hashes {
+                            let Some((_, path, at)) = core.store.file_record(hash) else {
+                                continue;
+                            };
+                            let path = PathBuf::from(path);
+                            let Some(here) = rel(&path) else { continue };
+                            if !path.is_file() {
+                                continue;
+                            }
+                            let targets = dated.places(hash, at, Some(&here));
+                            for t in targets.iter().filter(|t| t.path == here) {
+                                if once(&targets, &t.post) {
+                                    held.entry((hash.clone(), t.post.clone()))
+                                        .or_insert_with(|| here.clone());
+                                }
+                            }
+                        }
+                    }
+                    for s in &mut scanned {
+                        let Some(hash) = &s.hash else { continue };
+                        let single: Vec<bool> = s
+                            .targets
+                            .iter()
+                            .map(|t| once(&s.targets, &t.post))
+                            .collect();
+                        for (t, single) in s.targets.iter_mut().zip(single) {
+                            if let (true, Some(path)) =
+                                (single, held.get(&(hash.clone(), t.post.clone())))
+                            {
+                                t.path = path.clone();
+                            }
+                        }
+                    }
+                }
+                let same = |path: &Path, hash: &str| {
+                    let Ok(meta) = std::fs::metadata(path) else {
+                        return false;
+                    };
+                    let file = LocalFile {
+                        path: path.to_path_buf(),
+                        size: meta.len(),
+                        modified: modified_ms(&meta),
+                    };
+                    me.hash_cached(&file, &cancel, || {}).as_deref() == Some(hash)
+                };
+                let plan = plan(&root, &target, &scanned, &post_files(&today), &same);
+                Some((scanned.len() as u32, plan))
+            })
+            .await
+            .map_err(|e| e.to_string())?
+        };
+        let Some((files, plan)) = worked else {
+            return Err("cancelled".into());
+        };
+        let preview = Preview {
+            source: root.to_string_lossy().into_owned(),
+            target: target.to_string_lossy().into_owned(),
+            files,
+            moves: plan
+                .shown()
+                .map(|m| MoveView {
+                    from: shown(m.origin.as_ref().unwrap_or(&m.from), root),
+                    to: shown(&m.to, target),
+                    title: m.title.clone(),
+                    creator: m.creator.clone(),
+                    companion: m.companion,
+                    numbered: m.numbered,
+                })
+                .collect(),
+            in_place: plan.in_place,
+            duplicates: plan.duplicates,
+            unknown: plan.unknown.len() as u32,
+            unknown_examples: plan
+                .unknown
+                .iter()
+                .take(200)
+                .map(|p| shown(p, root))
+                .collect(),
+            creators: looked,
+        };
+        core.log.info(format!(
+            "Organize: {} files to move, {} in place, {} not recognised",
+            plan.moves.len(),
+            plan.in_place,
+            plan.unknown.len()
+        ));
+        Ok(Ready {
+            source: root.to_path_buf(),
+            target: target.to_path_buf(),
+            options: naming_options(settings),
+            plan,
+            preview,
+        })
+    }
+
+    /// Carries out the plan the last scan made.
+    pub fn start_apply(
+        core: &Arc<Core>,
+    ) -> Result<impl std::future::Future<Output = ()> + Send + 'static, String> {
+        let me = &core.organizer;
+        let previous = Self::hold_downloads(core)?;
+        let release = |e: &str| {
+            Self::release_downloads(core, previous.clone());
+            Err(e.to_string())
+        };
+        let ready = {
+            let mut status = me.status.lock();
+            if status.phase.busy() {
+                drop(status);
+                return release("busy");
+            }
+            let mut slot = me.ready.lock();
+            // A plan made with other folders or names is no good any more.
+            let settings = core.settings();
+            if slot.as_ref().is_some_and(|r| {
+                r.target != Path::new(&settings.download_dir)
+                    || naming_options(&settings) != r.options
+            }) {
+                *slot = None;
+                *status = Status::default();
+                drop((slot, status));
+                return release("stale-plan");
+            }
+            let Some(ready) = slot.take() else {
+                drop((slot, status));
+                return release("no-plan");
+            };
+            *status = Status {
+                phase: Phase::Applying,
+                total: ready.plan.moves.len() as u32,
+                ..Default::default()
+            };
+            *me.cancel.lock() = CancellationToken::new();
+            ready
+        };
+        let core = Arc::clone(core);
+        Ok(async move {
+            let worker = Arc::clone(&core);
+            let result = tokio::task::spawn_blocking(move || {
+                let roots = [ready.source.as_path(), ready.target.as_path()];
+                apply(
+                    &worker,
+                    &ready.plan.moves,
+                    &ready.plan.complete,
+                    &roots,
+                    |n| worker.organizer.set(|s| s.done = n),
+                )
+            })
+            .await
+            .map_err(|e| e.to_string())
+            .and_then(|r| r);
+            if let Ok(report) = &result {
+                core.organizer.remember_moved(report);
+            }
+            Self::finish(&core, result, "moved", previous);
+        })
+    }
+
+    /// Moves the files of the last run back.
+    pub fn start_undo(
+        core: &Arc<Core>,
+    ) -> Result<impl std::future::Future<Output = ()> + Send + 'static, String> {
+        let me = &core.organizer;
+        let total = undo_info(&core.data_dir).map_or(0, |u| u.files);
+        if total == 0 {
+            return Err("nothing-to-undo".into());
+        }
+        let previous = Self::hold_downloads(core)?;
+        if let Err(e) = me.begin(Phase::Undoing) {
+            Self::release_downloads(core, previous);
+            return Err(e);
+        }
+        *me.ready.lock() = None;
+        me.set(|s| s.total = total);
+        let core = Arc::clone(core);
+        Ok(async move {
+            let worker = Arc::clone(&core);
+            let result = tokio::task::spawn_blocking(move || {
+                undo(&worker, |n| worker.organizer.set(|s| s.done = n))
+            })
+            .await
+            .map_err(|e| e.to_string())
+            .and_then(|r| r);
+            if let Ok(report) = &result {
+                core.organizer.remember_moved(report);
+            }
+            Self::finish(&core, result, "moved back", previous);
+        })
+    }
+
+    /// Ends a run that moved files; downloads go on under the hold there
+    /// was before (the app checks it again within seconds).
+    fn finish(core: &Core, result: Result<Report, String>, what: &str, previous: Option<Hold>) {
+        match result {
+            Ok(mut report) => {
+                core.log.info(format!(
+                    "Organize: {} files {what}, {} could not be",
+                    report.moved,
+                    report.failed.len()
+                ));
+                if !report.failed.is_empty() {
+                    let list: Vec<String> = report
+                        .failed
+                        .iter()
+                        .map(|(path, reason)| format!("{path}: {reason}"))
+                        .collect();
+                    core.log.warn(
+                        format!("Organize: files that could not be {what}"),
+                        Some(list.join("\n")),
+                    );
+                }
+                // The status is asked for often: it keeps what is shown.
+                report.failed_count = report.failed.len() as u32;
+                report.failed.truncate(SHOWN_FAILURES);
+                report.moves = Vec::new();
+                core.organizer.set(|s| {
+                    s.phase = Phase::Done;
+                    s.done = s.total;
+                    s.current.clear();
+                    s.report = Some(report);
+                });
+            }
+            Err(e) => core.organizer.set(|s| {
+                s.phase = Phase::Failed;
+                s.error = Some(e);
+            }),
+        }
+        Self::release_downloads(core, previous);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn file(path: &Path) -> LocalFile {
+        LocalFile {
+            path: path.to_path_buf(),
+            size: 1,
+            modified: 0,
+        }
+    }
+
+    #[test]
+    fn folder_names_point_to_creators() {
+        let root = Path::new("/d/Downloads");
+        let clue = |rel: &str| folder_clue(root, &root.join(rel));
+        assert_eq!(
+            clue("Kemono/Aster Vale (fanbox)/2026-01-01 Hi [12]/01_a.png"),
+            Some(Clue::Named {
+                name: "Aster Vale".into(),
+                service: "fanbox".into(),
+                site: Some(Site::Kemono),
+            })
+        );
+        assert_eq!(
+            clue("4821_Aster Vale/993_Forest/1_a.png"),
+            Some(Clue::Numbered {
+                id: "4821".into(),
+                name: "Aster Vale".into()
+            })
+        );
+        assert_eq!(
+            clue("patreon/4821/a.png"),
+            Some(Clue::Path {
+                service: "patreon".into(),
+                id: "4821".into()
+            })
+        );
+        assert_eq!(clue("loose.png"), None);
+        assert_eq!(clue("misc/stuff/a.png"), None);
+    }
+
+    #[test]
+    fn the_folder_picked_can_be_a_creators_own() {
+        let root = Path::new("/d/Pawchive/Aster Vale (patreon)");
+        assert_eq!(
+            folder_clue(root, &root.join("post [1]/a.png")),
+            Some(Clue::Named {
+                name: "Aster Vale".into(),
+                service: "patreon".into(),
+                site: Some(Site::Pawchive),
+            })
+        );
+    }
+
+    #[test]
+    fn recorded_files_beat_folder_names_and_are_counted() {
+        let root = Path::new("/d");
+        let a = root.join("4821_Aster/1.png");
+        let b = root.join("4821_Aster/2.png");
+        let known = HashMap::from([(fold_path(&a), "patreon:4821:9".to_string())]);
+        let found = clues(root, &[file(&a), file(&b)], &known);
+        assert_eq!(
+            found,
+            vec![
+                (
+                    Clue::Known {
+                        service: "patreon".into(),
+                        id: "4821".into()
+                    },
+                    1
+                ),
+                (
+                    Clue::Numbered {
+                        id: "4821".into(),
+                        name: "Aster".into()
+                    },
+                    1
+                )
+            ]
+        );
+    }
+
+    fn target(path: &str, post: &str) -> Target {
+        Target {
+            path: path.into(),
+            post: format!("patreon:7:{post}"),
+            title: format!("Post {post}"),
+            creator: "Aster".into(),
+        }
+    }
+
+    fn write(path: &Path, bytes: &[u8]) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, bytes).unwrap();
+    }
+
+    /// Plans these files (path, hash) with these places of contents; `same`
+    /// says which paths outside the scan hold which content.
+    fn plan_of(
+        src: &Path,
+        dst: &Path,
+        files: &[(&Path, &str)],
+        targets: &HashMap<String, Vec<Target>>,
+        same: &[(&Path, &str)],
+    ) -> Plan {
+        let scanned: Vec<Scanned> = files
+            .iter()
+            .map(|(p, h)| {
+                let meta = std::fs::metadata(p).unwrap();
+                Scanned {
+                    file: LocalFile {
+                        path: p.to_path_buf(),
+                        size: meta.len(),
+                        modified: modified_ms(&meta),
+                    },
+                    hash: Some(h.to_string()),
+                    targets: targets.get(*h).cloned().unwrap_or_default(),
+                    saved: modified_ms(&meta),
+                }
+            })
+            .collect();
+        let same = |p: &Path, h: &str| {
+            same.iter()
+                .any(|(q, g)| fold_path(q) == fold_path(p) && *g == h)
+        };
+        plan(src, dst, &scanned, &post_files(targets), &same)
+    }
+
+    /// Carries the moves out the way apply does.
+    fn carry_out(plan: &Plan) {
+        for m in &plan.moves {
+            assert!(unchanged(&m.from, m.size, m.modified), "{m:?}");
+            move_file(&m.from, &m.to).unwrap_or_else(|e| panic!("{m:?}: {e}"));
+        }
+    }
+
+    #[test]
+    fn plans_moves_keeps_places_numbers_clashes_and_takes_companions_along() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("old");
+        let dst = dir.path().join("new");
+        let a = src.join("4821_Aster/1_Forest/a.png");
+        let a_text = src.join("4821_Aster/1_Forest/description.txt");
+        let b = src.join("4821_Aster/2_Sea/b.png");
+        let b_copy = src.join("copies/b.png");
+        let c = dst.join("Aster/Post 3/c.png");
+        let stray = src.join("notes.txt");
+        for p in [&a, &a_text, &b, &b_copy, &c, &stray] {
+            write(p, b"x");
+        }
+        // Something else already holds b's place.
+        write(&dst.join("Aster/Post 2/01_b.png"), b"other");
+        let targets = HashMap::from([
+            ("ha".to_string(), vec![target("Aster/Post 1/01_a.png", "1")]),
+            ("hb".to_string(), vec![target("Aster/Post 2/01_b.png", "2")]),
+            ("hc".to_string(), vec![target("Aster/Post 3/c.png", "3")]),
+        ]);
+        let files: Vec<(&Path, &str)> = vec![
+            (&a, "ha"),
+            (&a_text, "ht"),
+            (&b, "hb"),
+            (&b_copy, "hb"),
+            (&c, "hc"),
+            (&stray, "hs"),
+        ];
+        let p = plan_of(&src, &dst, &files, &targets, &[]);
+        assert_eq!(p.in_place, 1, "{p:#?}");
+        assert_eq!(p.duplicates, 1);
+        assert_eq!(p.unknown, vec![stray.clone()]);
+        let to = |from: &Path| p.moves.iter().find(|m| m.from == from).unwrap();
+        assert_eq!(to(&a).to, dst.join("Aster/Post 1/01_a.png"));
+        assert!(!to(&a).numbered && !to(&a).companion);
+        assert_eq!(to(&b).to, dst.join("Aster/Post 2/01_b (1).png"));
+        assert!(to(&b).numbered);
+        assert_eq!(to(&a_text).to, dst.join("Aster/Post 1/description.txt"));
+        assert!(to(&a_text).companion);
+        assert_eq!(p.moves.len(), 3);
+        // Post 2 has its file (numbered), post 3 too; post 1 as well.
+        let complete: Vec<&str> = p.complete.iter().map(|(k, _)| k.as_str()).collect();
+        assert_eq!(complete, ["patreon:7:1", "patreon:7:2", "patreon:7:3"]);
+    }
+
+    #[test]
+    fn two_copies_of_a_file_in_two_posts_fill_both_places() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("s");
+        let one = src.join("x/a.png");
+        let two = src.join("y/a.png");
+        write(&one, b"x");
+        write(&two, b"x");
+        let targets = HashMap::from([(
+            "h".to_string(),
+            vec![target("A/1/a.png", "1"), target("A/2/a.png", "2")],
+        )]);
+        let p = plan_of(&src, &src, &[(&one, "h"), (&two, "h")], &targets, &[]);
+        let places: HashSet<PathBuf> = p.moves.iter().map(|m| m.to.clone()).collect();
+        assert_eq!(
+            places,
+            HashSet::from([src.join("A/1/a.png"), src.join("A/2/a.png")])
+        );
+    }
+
+    #[test]
+    fn a_file_of_the_post_next_to_renamed_ones_stays_as_it_is() {
+        // Only the file names changed: the post's own text stays, unnumbered.
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let a = root.join("A/Post 1/a.png");
+        let text = root.join("A/Post 1/content.txt");
+        write(&a, b"a");
+        write(&text, b"t");
+        let targets = HashMap::from([("ha".to_string(), vec![target("A/Post 1/01_a.png", "1")])]);
+        let p = plan_of(root, root, &[(&a, "ha"), (&text, "ht")], &targets, &[]);
+        assert_eq!(p.moves.len(), 1, "{p:#?}");
+        assert_eq!(p.moves[0].to, root.join("A/Post 1/01_a.png"));
+        assert!(p.unknown.is_empty());
+    }
+
+    #[test]
+    fn other_files_stay_where_a_folder_is_not_a_posts() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("s");
+        let dst = dir.path().join("d");
+        // A folder of other things with one post's picture in it.
+        let pic = src.join("misc/pic.png");
+        write(&pic, b"p");
+        let mut files: Vec<(PathBuf, String)> = vec![(pic.clone(), "hp".into())];
+        for n in 0..5 {
+            let other = src.join(format!("misc/holiday {n}.jpg"));
+            write(&other, format!("{n}").as_bytes());
+            files.push((other, format!("o{n}")));
+        }
+        // A post's folder whose first file is in place already.
+        let placed = dst.join("A/Post 1/01_a.png");
+        let notes = dst.join("A/Post 1/notes.txt");
+        let stray = dst.join("A/Post 1/b.png");
+        write(&placed, b"a");
+        write(&notes, b"n");
+        write(&stray, b"b");
+        files.push((placed.clone(), "ha".into()));
+        files.push((notes.clone(), "hn".into()));
+        files.push((stray.clone(), "hb".into()));
+        let targets = HashMap::from([
+            ("hp".to_string(), vec![target("A/Post 3/01_pic.png", "3")]),
+            ("ha".to_string(), vec![target("A/Post 1/01_a.png", "1")]),
+            ("hb".to_string(), vec![target("A/Post 2/01_b.png", "2")]),
+        ]);
+        let refs: Vec<(&Path, &str)> = files
+            .iter()
+            .map(|(p, h)| (p.as_path(), h.as_str()))
+            .collect();
+        let p = plan_of(dir.path(), &dst, &refs, &targets, &[]);
+        let moved: Vec<&Path> = p.moves.iter().map(|m| m.from.as_path()).collect();
+        assert_eq!(moved.len(), 2, "{p:#?}");
+        assert!(moved.contains(&pic.as_path()) && moved.contains(&stray.as_path()));
+        // The holiday photos are reported; the notes stay with their post
+        // without being reported.
+        assert_eq!(p.unknown.len(), 5, "{p:#?}");
+        assert!(!p.unknown.contains(&notes) && !moved.contains(&notes.as_path()));
+    }
+
+    #[test]
+    fn files_trading_places_go_through_a_name_of_their_own() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let x = root.join("A/1/01_x.png");
+        let y = root.join("A/1/02_y.png");
+        let z = root.join("A/1/03_z.png");
+        write(&x, b"x");
+        write(&y, b"y");
+        write(&z, b"z");
+        // The post's files came back in another order: a circle of three.
+        let targets = HashMap::from([
+            ("hx".to_string(), vec![target("A/1/02_y.png", "1")]),
+            ("hy".to_string(), vec![target("A/1/03_z.png", "1")]),
+            ("hz".to_string(), vec![target("A/1/01_x.png", "1")]),
+        ]);
+        let p = plan_of(
+            root,
+            root,
+            &[(&x, "hx"), (&y, "hy"), (&z, "hz")],
+            &targets,
+            &[],
+        );
+        assert_eq!(p.shown().count(), 3, "{p:#?}");
+        assert_eq!(p.moves.len(), 4);
+        assert!(p.moves.iter().all(|m| !m.numbered));
+        carry_out(&p);
+        assert_eq!(std::fs::read(&y).unwrap(), b"x");
+        assert_eq!(std::fs::read(&z).unwrap(), b"y");
+        assert_eq!(std::fs::read(&x).unwrap(), b"z");
+        assert_eq!(std::fs::read_dir(root.join("A/1")).unwrap().count(), 3);
+    }
+
+    #[test]
+    fn a_chain_of_moves_runs_from_its_free_end() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let x = root.join("A/1/01_x.png");
+        let y = root.join("A/1/02_y.png");
+        write(&x, b"x");
+        write(&y, b"y");
+        // x goes where y is, y goes to a free name.
+        let targets = HashMap::from([
+            ("hx".to_string(), vec![target("A/1/02_y.png", "1")]),
+            ("hy".to_string(), vec![target("A/1/03_y.png", "1")]),
+        ]);
+        let p = plan_of(root, root, &[(&x, "hx"), (&y, "hy")], &targets, &[]);
+        assert_eq!(p.moves.len(), 2, "{p:#?}");
+        assert_eq!(p.moves[0].from, y);
+        carry_out(&p);
+        assert_eq!(std::fs::read(&y).unwrap(), b"x");
+        assert_eq!(std::fs::read(root.join("A/1/03_y.png")).unwrap(), b"y");
+        assert!(!x.exists());
+    }
+
+    #[test]
+    fn a_file_numbered_because_its_name_was_taken_stays() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let other = root.join("A/1/01_a.png");
+        let mine = root.join("A/1/01_a (1).png");
+        write(&other, b"someone else's");
+        write(&mine, b"a");
+        let targets = HashMap::from([("ha".to_string(), vec![target("A/1/01_a.png", "1")])]);
+        let files: Vec<(&Path, &str)> = vec![(&other, "ho"), (&mine, "ha")];
+        let p = plan_of(root, root, &files, &targets, &[]);
+        assert!(p.moves.is_empty(), "{p:#?}");
+        assert_eq!(p.in_place, 1);
+        // Once the name is free, it takes it.
+        std::fs::remove_file(&other).unwrap();
+        let p = plan_of(root, root, &[(&mine, "ha")], &targets, &[]);
+        assert_eq!(p.moves.len(), 1);
+        assert_eq!(p.moves[0].to, other);
+        assert!(!p.moves[0].numbered);
+    }
+
+    #[test]
+    fn a_file_whose_free_name_is_its_own_stays() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        // Two contents want one name; the second already has the number
+        // it would get.
+        let first = root.join("old/a.png");
+        let second = root.join("A/1/a (1).png");
+        write(&first, b"1");
+        write(&second, b"2");
+        let targets = HashMap::from([
+            ("h1".to_string(), vec![target("A/1/a.png", "1")]),
+            ("h2".to_string(), vec![target("A/1/a.png", "1")]),
+        ]);
+        let files: Vec<(&Path, &str)> = vec![(&first, "h1"), (&second, "h2")];
+        let p = plan_of(root, root, &files, &targets, &[]);
+        assert_eq!(p.moves.len(), 1, "{p:#?}");
+        assert_eq!(p.moves[0].from, first);
+        assert_eq!(p.moves[0].to, root.join("A/1/a.png"));
+        assert_eq!(p.in_place, 1);
+        carry_out(&p);
+        assert_eq!(std::fs::read(&second).unwrap(), b"2");
+    }
+
+    #[test]
+    fn a_numbered_file_keeps_its_place_before_a_copy_found_first() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let copy = root.join("old/a.png");
+        let other = root.join("A/1/01_a.png");
+        let mine = root.join("A/1/01_a (1).png");
+        write(&copy, b"a");
+        write(&other, b"someone else's");
+        write(&mine, b"a");
+        let targets = HashMap::from([("ha".to_string(), vec![target("A/1/01_a.png", "1")])]);
+        let files: Vec<(&Path, &str)> = vec![(&copy, "ha"), (&other, "ho"), (&mine, "ha")];
+        let p = plan_of(root, root, &files, &targets, &[]);
+        assert!(p.moves.is_empty(), "{p:#?}");
+        assert_eq!(p.in_place, 1);
+        assert_eq!(p.duplicates, 1);
+    }
+
+    #[test]
+    fn own_files_stay_in_a_folder_not_named_for_the_post() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let saved = root.join("Wallpapers/forest.png");
+        let photo = root.join("Wallpapers/holiday.jpg");
+        let note = root.join("Wallpapers/readme.txt");
+        let named = root.join("4821 Forest/forest.png");
+        let named_photo = root.join("4821 Forest/extra.jpg");
+        for p in [&saved, &photo, &note, &named, &named_photo] {
+            write(p, p.to_string_lossy().as_bytes());
+        }
+        let targets = HashMap::from([
+            ("ha".to_string(), vec![target("A/1/a.png", "4821")]),
+            ("hb".to_string(), vec![target("A/2/b.png", "77")]),
+        ]);
+        let mut all: Vec<Scanned> = Vec::new();
+        for (p, h, t) in [
+            (&saved, "hb", true),
+            (&photo, "hp", false),
+            (&note, "hn", false),
+            (&named, "ha", true),
+            (&named_photo, "hq", false),
+        ] {
+            let meta = std::fs::metadata(p).unwrap();
+            all.push(Scanned {
+                file: LocalFile {
+                    path: p.to_path_buf(),
+                    size: meta.len(),
+                    modified: modified_ms(&meta),
+                },
+                hash: Some(h.into()),
+                targets: if t { targets[h].clone() } else { Vec::new() },
+                saved: 0,
+            });
+        }
+        let p = plan(root, root, &all, &post_files(&targets), &|_, _| false);
+        let moved: Vec<&Path> = p.moves.iter().map(|m| m.from.as_path()).collect();
+        // Someone's own folder keeps their photo and note; from the post's
+        // folder everything goes.
+        assert!(p.unknown.contains(&photo), "{p:#?}");
+        assert!(p.unknown.contains(&note), "{p:#?}");
+        assert!(moved.contains(&named_photo.as_path()), "{p:#?}");
+        assert_eq!(p.moves.len(), 3, "{p:#?}");
+    }
+
+    #[test]
+    fn a_posts_own_notes_beside_its_files_in_place_are_not_reported() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let a = root.join("A/1/01_a.png");
+        let text = root.join("A/1/content.txt");
+        let stray = root.join("Elsewhere/notes.txt");
+        for p in [&a, &text, &stray] {
+            write(p, p.to_string_lossy().as_bytes());
+        }
+        let targets = HashMap::from([("ha".to_string(), vec![target("A/1/01_a.png", "1")])]);
+        let mut all: Vec<Scanned> = Vec::new();
+        for (p, h, t) in [
+            (&a, "ha", true),
+            (&text, "ht", false),
+            (&stray, "hs", false),
+        ] {
+            let meta = std::fs::metadata(p).unwrap();
+            all.push(Scanned {
+                file: LocalFile {
+                    path: p.to_path_buf(),
+                    size: meta.len(),
+                    modified: modified_ms(&meta),
+                },
+                hash: Some(h.into()),
+                targets: if t { targets[h].clone() } else { Vec::new() },
+                saved: 0,
+            });
+        }
+        let p = plan(root, root, &all, &post_files(&targets), &|_, _| false);
+        assert!(p.moves.is_empty(), "{p:#?}");
+        assert_eq!(p.in_place, 1);
+        assert_eq!(p.unknown, vec![stray.clone()], "{p:#?}");
+    }
+
+    #[test]
+    fn folder_names_for_posts_are_recognised() {
+        let d = |n: &str| PathBuf::from(format!("/x/{n}"));
+        assert!(named_for(&d("401_Forest"), "patreon:7:401", "Sea"));
+        assert!(named_for(&d("[401] Sea"), "patreon:7:401", "Sea"));
+        assert!(!named_for(&d("14012 Sea"), "patreon:7:401", "Other"));
+        assert!(named_for(
+            &d("2024-05-01 Forest at night"),
+            "patreon:7:9",
+            "Forest at night"
+        ));
+        assert!(!named_for(&d("Wallpapers"), "patreon:7:401", "Forest"));
+        // Titles too short to tell anything by.
+        assert!(!named_for(&d("Wallpapers"), "patreon:7:401", "a"));
+    }
+
+    #[test]
+    fn a_name_freed_by_a_companion_is_not_numbered() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        // X holds k and something nobody knows; k goes to Y, and that
+        // thing with it. b wants the name that thing leaves.
+        let k = root.join("1 X/k.png");
+        let thing = root.join("1 X/01_b.png");
+        let b = root.join("Z/b.png");
+        write(&k, b"k");
+        write(&thing, b"thing");
+        write(&b, b"b");
+        let targets = HashMap::from([
+            ("hk".to_string(), vec![target("Y/k.png", "1")]),
+            ("hb".to_string(), vec![target("1 X/01_b.png", "2")]),
+        ]);
+        let scanned: Vec<(&Path, &str)> = vec![(&k, "hk"), (&b, "hb")];
+        // The unknown file is scanned too, with no places.
+        let meta = std::fs::metadata(&thing).unwrap();
+        let mut all: Vec<Scanned> = scanned
+            .iter()
+            .map(|(path, h)| {
+                let meta = std::fs::metadata(path).unwrap();
+                Scanned {
+                    file: LocalFile {
+                        path: path.to_path_buf(),
+                        size: meta.len(),
+                        modified: modified_ms(&meta),
+                    },
+                    hash: Some(h.to_string()),
+                    targets: targets.get(*h).cloned().unwrap_or_default(),
+                    saved: 0,
+                }
+            })
+            .collect();
+        all.push(Scanned {
+            file: LocalFile {
+                path: thing.clone(),
+                size: meta.len(),
+                modified: modified_ms(&meta),
+            },
+            hash: Some("ht".into()),
+            targets: Vec::new(),
+            saved: 0,
+        });
+        let p = plan(root, root, &all, &post_files(&targets), &|_, _| false);
+        assert_eq!(p.moves.len(), 3, "{p:#?}");
+        assert!(p.moves.iter().all(|m| !m.numbered), "{p:#?}");
+        carry_out(&p);
+        assert_eq!(std::fs::read(root.join("1 X/01_b.png")).unwrap(), b"b");
+        assert_eq!(std::fs::read(root.join("Y/01_b.png")).unwrap(), b"thing");
+        assert_eq!(std::fs::read(root.join("Y/k.png")).unwrap(), b"k");
+    }
+
+    #[test]
+    fn the_same_content_in_its_place_already_makes_a_copy_a_duplicate() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("old");
+        let dst = dir.path().join("new");
+        let a = src.join("a.png");
+        let there = dst.join("A/1/01_a.png");
+        write(&a, b"a");
+        write(&there, b"a");
+        let targets = HashMap::from([("ha".to_string(), vec![target("A/1/01_a.png", "1")])]);
+        let p = plan_of(&src, &dst, &[(&a, "ha")], &targets, &[(&there, "ha")]);
+        assert!(p.moves.is_empty(), "{p:#?}");
+        assert_eq!(p.duplicates, 1);
+        assert_eq!(p.complete.len(), 1);
+        // Other content there: the file comes, numbered.
+        let p = plan_of(&src, &dst, &[(&a, "ha")], &targets, &[]);
+        assert_eq!(p.moves.len(), 1);
+        assert!(p.moves[0].numbered);
+    }
+
+    #[test]
+    fn a_post_missing_files_is_not_complete() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let a = root.join("a.png");
+        write(&a, b"a");
+        let targets = HashMap::from([
+            ("ha".to_string(), vec![target("A/1/01_a.png", "1")]),
+            ("hb".to_string(), vec![target("A/1/02_b.png", "1")]),
+        ]);
+        let p = plan_of(root, root, &[(&a, "ha")], &targets, &[]);
+        assert_eq!(p.moves.len(), 1);
+        assert!(p.complete.is_empty());
+    }
+
+    fn line(from: &str, to: &str, hop: bool, back: bool) -> Logged {
+        Logged {
+            from: from.into(),
+            to: to.into(),
+            hash: None,
+            post: None,
+            size: None,
+            modified: None,
+            made: Vec::new(),
+            back,
+            hop,
+            recorded: false,
+            was: None,
+        }
+    }
+
+    #[test]
+    fn undo_skips_steps_aside_put_back_and_counts_files_once() {
+        let log = |lines: Vec<Logged>| Log {
+            lines,
+            ..Default::default()
+        };
+        // A swap: the step aside is not a file of its own.
+        let swap = log(vec![
+            line("/a", "/a.swap", true, false),
+            line("/b", "/a", false, false),
+            line("/a.swap", "/b", false, false),
+        ]);
+        assert_eq!(swap.steps(), vec![(0, false), (1, true), (2, true)]);
+        assert_eq!(swap.files(), 2);
+        // A step aside nothing moved on is one.
+        let stranded = log(vec![line("/a", "/a.swap", true, false)]);
+        assert_eq!(stranded.files(), 1);
+        // Put back: nothing to undo.
+        let back = log(vec![
+            line("/a", "/a.swap", true, false),
+            line("/a.swap", "/a", true, true),
+        ]);
+        assert!(back.steps().is_empty());
+        assert_eq!(back.files(), 0);
+        // Only the step aside it puts back is skipped.
+        let two = log(vec![
+            line("/a", "/a.swap", true, false),
+            line("/c", "/d", false, false),
+            line("/a.swap", "/a", true, true),
+            line("/e", "/a.swap", true, false),
+        ]);
+        assert_eq!(two.steps(), vec![(1, true), (3, true)]);
+    }
+
+    #[test]
+    fn a_name_with_another_day_is_recognised() {
+        let a = "Aster/2001-02-03 Post/01_a.png";
+        let b = "Aster/2012-11-24 Post/01_a.png";
+        assert!(same_but_date("Aster/2023-12-31 Post/01_a.png", a, b));
+        assert!(
+            same_but_date("aster//2023-12-31 post/01_a.png", a, b)
+                == cfg!(any(windows, target_os = "macos", target_os = "android"))
+        );
+        assert!(!same_but_date("Aster/2023-12-3x Post/01_a.png", a, b));
+        assert!(!same_but_date("Aster/2023-12-31 Post/02_a.png", a, b));
+        assert!(!same_but_date("Aster/2023-12-31 Post/01_a (1).png", a, b));
+        // Names that do not hold the day match only themselves.
+        assert!(same_but_date("A/01_a.png", "A/01_a.png", "A/01_a.png"));
+        assert!(!same_but_date("A/01_b.png", "A/01_a.png", "A/01_a.png"));
+    }
+
+    #[test]
+    fn numbered_names_are_recognised() {
+        let w = Path::new("/d/A/01_a.png");
+        assert_eq!(number_of(w, Path::new("/d/A/01_a (3).png")), Some(3));
+        assert_eq!(number_of(w, Path::new("/d/A/01_a.png")), None);
+        assert_eq!(number_of(w, Path::new("/d/A/01_a (x).png")), None);
+        assert_eq!(number_of(w, Path::new("/d/B/01_a (1).png")), None);
+        assert_eq!(number_of(w, Path::new("/d/A/01_ab (1).png")), None);
+        assert_eq!(
+            number_of(Path::new("/d/README"), Path::new("/d/README (2)")),
+            Some(2)
+        );
+    }
+
+    #[test]
+    fn moves_files_with_long_paths_read_only_or_held_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let deep = |root: &Path| {
+            (0..6).fold(root.to_path_buf(), |p, n| {
+                p.join(format!("{n}{}", "x".repeat(50)))
+            })
+        };
+        let from = deep(&dir.path().join("a")).join("f.txt");
+        let to = deep(&dir.path().join("b")).join("f.txt");
+        assert!(to.as_os_str().len() > 300);
+        write(&from, b"long");
+        move_file(&from, &to).unwrap();
+        assert_eq!(std::fs::read(&to).unwrap(), b"long");
+        assert!(!from.exists());
+
+        let ro = dir.path().join("ro.txt");
+        write(&ro, b"read only");
+        let mut perms = std::fs::metadata(&ro).unwrap().permissions();
+        perms.set_readonly(true);
+        std::fs::set_permissions(&ro, perms).unwrap();
+        let ro_to = dir.path().join("c/ro.txt");
+        move_file(&ro, &ro_to).unwrap();
+        assert_eq!(std::fs::read(&ro_to).unwrap(), b"read only");
+        assert!(!ro.exists());
+        let mut perms = std::fs::metadata(&ro_to).unwrap().permissions();
+        #[allow(clippy::permissions_set_readonly_false)]
+        perms.set_readonly(false);
+        std::fs::set_permissions(&ro_to, perms).unwrap();
+
+        // Held open by a program that lets nobody delete it: it stays, and
+        // no copy is left anywhere.
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            let held = dir.path().join("held.txt");
+            write(&held, b"busy");
+            let handle = std::fs::OpenOptions::new()
+                .read(true)
+                .share_mode(1) // FILE_SHARE_READ
+                .open(&held)
+                .unwrap();
+            let held_to = dir.path().join("d/held.txt");
+            assert!(move_file(&held, &held_to).is_err());
+            drop(handle);
+            assert_eq!(std::fs::read(&held).unwrap(), b"busy");
+            let d: Vec<_> = std::fs::read_dir(dir.path().join("d"))
+                .map(|r| r.flatten().map(|e| e.file_name()).collect())
+                .unwrap_or_default();
+            assert!(d.is_empty(), "{d:?}");
+            move_file(&held, &held_to).unwrap();
+        }
+    }
+
+    /// Moves to another drive when ORGANIZE_OTHER_DRIVE names a folder on
+    /// one (not run by default).
+    #[test]
+    #[ignore]
+    fn moves_files_to_another_drive() {
+        let other = PathBuf::from(std::env::var("ORGANIZE_OTHER_DRIVE").unwrap());
+        let there = tempfile::tempdir_in(&other).unwrap();
+        let here = tempfile::tempdir().unwrap();
+        let from = here.path().join("f.txt");
+        write(&from, b"far");
+        let stamp = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_600_000_000);
+        std::fs::File::options()
+            .write(true)
+            .open(&from)
+            .unwrap()
+            .set_modified(stamp)
+            .unwrap();
+        let to = there.path().join("x/f.txt");
+        move_file(&from, &to).unwrap();
+        assert!(!from.exists());
+        assert_eq!(std::fs::read(&to).unwrap(), b"far");
+        assert_eq!(std::fs::metadata(&to).unwrap().modified().unwrap(), stamp);
+        // Never over a file there.
+        write(&from, b"again");
+        assert!(move_file(&from, &to).is_err());
+        assert_eq!(std::fs::read(&to).unwrap(), b"far");
+        let left: Vec<_> = std::fs::read_dir(there.path().join("x"))
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name())
+            .collect();
+        assert_eq!(left.len(), 1, "{left:?}");
+    }
+
+    #[test]
+    fn moving_never_replaces_a_file_and_empty_folders_are_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let from = root.join("a/b/f.txt");
+        let to = root.join("c/f.txt");
+        write(&from, b"one");
+        write(&to, b"two");
+        let err = move_file(&from, &to).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(std::fs::read(&to).unwrap(), b"two");
+        assert_eq!(std::fs::read(&from).unwrap(), b"one");
+        assert!(rename_new(&from, &to).is_err());
+        assert_eq!(std::fs::read(&to).unwrap(), b"two");
+        let to2 = root.join("c/g.txt");
+        move_file(&from, &to2).unwrap();
+        assert_eq!(std::fs::read(&to2).unwrap(), b"one");
+        assert!(!from.exists());
+        // A folder is not a file to move.
+        assert!(move_file(&root.join("c"), &root.join("e")).is_err());
+        prune(&root.join("a/b"), &[root]);
+        assert!(!root.join("a").exists());
+        assert!(root.exists());
+        // A folder with something in it stays.
+        prune(&root.join("c"), &[root]);
+        assert!(root.join("c/g.txt").exists());
+    }
+
+    #[test]
+    fn system_files_and_the_apps_own_folder_are_not_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        for name in ["a.png", "desktop.ini", "Thumbs.db", ".hidden", "b.png.part"] {
+            write(&root.join("x").join(name), b"1");
+        }
+        write(&root.join("data/library.db"), b"1");
+        let files = list_files(root, &root.join("data"), &CancellationToken::new());
+        let names: Vec<String> = files
+            .iter()
+            .map(|f| f.path.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names, ["a.png"]);
+    }
+}
