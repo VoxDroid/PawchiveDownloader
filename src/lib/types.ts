@@ -320,7 +320,8 @@ export type WhenDone = 'nothing' | 'quit' | 'sleep' | 'shutdown';
 /** Why new transfers do not start although downloads are queued. */
 export type Hold =
   | { kind: 'schedule'; opensAt: number }
-  | { kind: 'disk'; free: number; need: number; folder: string };
+  | { kind: 'disk'; free: number; need: number; folder: string }
+  | { kind: 'organizing' };
 
 /** An image or video in the Library (files the app downloaded). */
 export interface MediaFile {
@@ -588,6 +589,78 @@ export interface MissingPost {
   hashes: string[];
   example: string;
   count: number;
+}
+
+// ------------------------------------------------------------------ organize
+
+/** A creator to look at when organizing. */
+export interface OrganizeCreator {
+  service: string;
+  id: string;
+  name: string;
+}
+
+/** A creator the files in the folder point to. */
+export interface OrganizeCandidate extends OrganizeCreator {
+  files: number;
+  /** Recorded by the app when it downloaded them (else read from folder names). */
+  recorded: boolean;
+}
+
+export interface OrganizeFound {
+  source: string;
+  target: string;
+  files: number;
+  creators: OrganizeCandidate[];
+  /** Folder names that look like a creator's but match none. */
+  unmatched: string[];
+}
+
+export type OrganizePhase =
+  'idle' | 'posts' | 'hashing' | 'ready' | 'applying' | 'undoing' | 'done' | 'failed' | 'cancelled';
+
+export interface OrganizeReport {
+  moved: number;
+  /** [path, reason] of files that could not be moved (the first ones). */
+  failed: Array<[string, string]>;
+  /** How many could not be moved. */
+  failedCount: number;
+  /** The run moved files back (an undo). */
+  undo: boolean;
+}
+
+export interface OrganizeStatus {
+  phase: OrganizePhase;
+  done: number;
+  total: number;
+  current: string;
+  error: string | null;
+  report: OrganizeReport | null;
+  /** The last run that can be undone. */
+  undo: { at: number; files: number } | null;
+}
+
+export interface OrganizeMove {
+  from: string;
+  to: string;
+  title: string;
+  creator: string;
+  /** Not recognised itself; goes along with its post's folder. */
+  companion: boolean;
+  /** Its name was taken: it gets a number. */
+  numbered: boolean;
+}
+
+export interface OrganizePreview {
+  source: string;
+  target: string;
+  files: number;
+  moves: OrganizeMove[];
+  inPlace: number;
+  duplicates: number;
+  unknown: number;
+  unknownExamples: string[];
+  creators: Array<OrganizeCreator & { posts: number; error: string | null }>;
 }
 
 export interface LibraryCheck {

@@ -14,6 +14,7 @@ pub mod library;
 pub mod logs;
 pub mod naming;
 pub mod net;
+pub mod organize;
 pub mod pawchive;
 pub mod power;
 pub mod settings;
@@ -120,7 +121,13 @@ pub fn run() {
             let core = Core::new(CoreOptions {
                 data_dir,
                 log_file: Some(core::log_file_in(&log_dir)),
-                origin_override: None,
+                // Development builds can talk to a local test server
+                // instead of the sites; release builds never do.
+                origin_override: if cfg!(debug_assertions) {
+                    std::env::var("PAWCHIVE_TEST_ORIGIN").ok()
+                } else {
+                    None
+                },
                 in_memory: false,
                 fast_timing: false,
             })
@@ -224,6 +231,13 @@ pub fn run() {
             commands::queue_status,
             commands::library_stats,
             commands::check_library,
+            commands::organize_find,
+            commands::organize_scan,
+            commands::organize_status,
+            commands::organize_preview,
+            commands::organize_cancel,
+            commands::organize_apply,
+            commands::organize_undo,
             commands::repair_library,
             commands::set_watch_options,
             commands::export_backup,

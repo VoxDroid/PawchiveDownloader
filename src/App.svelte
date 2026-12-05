@@ -26,6 +26,7 @@
   import { fitText } from './ui/actions/fitText';
   import MediaDownDialog from './ui/components/MediaDownDialog.svelte';
   import StatsPage from './features/stats/StatsPage.svelte';
+  import ToolsPage from './features/tools/ToolsPage.svelte';
   import BrowsePage from './features/browse/BrowsePage.svelte';
   import BatchDialog from './features/browse/BatchDialog.svelte';
   import DownloadsPage from './features/downloads/DownloadsPage.svelte';
@@ -139,9 +140,9 @@
     const mod = event.ctrlKey || event.metaKey;
     if (!mod || event.altKey) return;
     const n = Number(event.key);
-    if (n >= 1 && n <= ROUTES.length) {
+    if (n >= 1 && n <= NAV.length) {
       event.preventDefault();
-      go((ROUTES[n - 1] as (typeof ROUTES)[number]).id);
+      go((NAV[n - 1] as (typeof NAV)[number]).id);
     } else if (event.key === ',') {
       event.preventDefault();
       go('settings');
@@ -184,6 +185,16 @@
     const links = text.split(/\s+/).filter((l) => mentionsSite(l));
     if (links.length === 1) openLink(links[0] as string);
     else if (links.length > 1) batch.show(links.join('\n'));
+  }
+
+  /** The pages offered here: some are desktop only. */
+  // Known once the app info has arrived.
+  const NAV = $derived(ROUTES.filter((r) => !(r.desktopOnly && isAndroid())));
+  /** A page's name with the key that opens it, if one does (Ctrl+1 to 9). */
+  function withShortcut(item: (typeof NAV)[number]): string {
+    const n = NAV.indexOf(item) + 1;
+    const key = n <= 9 ? `Ctrl+${n}` : item.id === 'settings' ? 'Ctrl+,' : '';
+    return key ? `${label(item.id)} (${key})` : label(item.id);
   }
 
   function label(route: Route) {
@@ -287,7 +298,7 @@
     };
   });
   const TABS: Route[] = ['browse', 'downloads', 'library', 'watchlist'];
-  const MORE = ROUTES.filter((r) => !TABS.includes(r.id));
+  const MORE = $derived(NAV.filter((r) => !TABS.includes(r.id)));
   const onMore = $derived(!TABS.includes(router.route));
   let moreOpen = $state(false);
 
@@ -366,19 +377,15 @@
         </div>
         {#each GROUPS as group (group)}
           <ul>
-            {#each ROUTES.filter((r) => r.group === group) as item, i (item.id)}
+            {#each NAV.filter((r) => r.group === group) as item, i (item.id)}
               <li>
                 <a
                   href="#{item.id}"
                   class:active={router.route === item.id}
                   aria-current={router.route === item.id ? 'page' : undefined}
-                  title={collapsed
-                    ? undefined
-                    : `${label(item.id)} (Ctrl+${ROUTES.indexOf(item) + 1})`}
+                  title={collapsed ? undefined : withShortcut(item)}
                   aria-label={collapsed ? label(item.id) : undefined}
-                  data-tip={collapsed
-                    ? `${label(item.id)} (Ctrl+${ROUTES.indexOf(item) + 1})`
-                    : undefined}
+                  data-tip={collapsed ? withShortcut(item) : undefined}
                   onclick={(e) => {
                     e.preventDefault();
                     go(item.id);
@@ -459,6 +466,8 @@
               <FavoritesPage />
             {:else if router.route === 'stats'}
               <StatsPage />
+            {:else if router.route === 'tools'}
+              <ToolsPage />
             {:else if router.route === 'logs'}
               <LogsPage />
             {:else if router.route === 'settings'}

@@ -1992,3 +1992,1013 @@ async fn the_same_download_asked_for_at_once_from_many_places_is_queued_once() {
     assert!(results.iter().all(|(id, _)| id == &results[0].0));
     env.wait(&results[0].0).await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn organizes_files_from_another_downloader_and_undoes_it() {
+    use pawchive_downloader_lib::organize::{CreatorRef, Organizer, Phase};
+    let env = env().await;
+    let a = Fixture::new("forest.png", 900, 71);
+    let b = Fixture::new("sea.png", 950, 72);
+    env.mount_creator(vec![
+        post("401", "Forest", &[&a]),
+        post("402", "Sea", &[&b]),
+    ])
+    .await;
+    // KemonoDownloader's layout, with a description next to the image.
+    let old = env.dir.path().join("old/7_Aster Vale");
+    for (folder, f) in [("401_Forest", &a), ("402_Sea", &b)] {
+        std::fs::create_dir_all(old.join(folder)).unwrap();
+        std::fs::write(old.join(folder).join(format!("1_{}", f.name)), &f.bytes).unwrap();
+    }
+    std::fs::write(old.join("401_Forest/description.txt"), "hi").unwrap();
+    let source = Some(env.dir.path().join("old").to_string_lossy().into_owned());
+    let core = &env.core;
+    let wait = |phase: Phase| async move {
+        for _ in 0..400 {
+            let s = core.organizer.status(&core.data_dir);
+            if s.phase == phase {
+                return s;
+            }
+            assert!(
+                !matches!(s.phase, Phase::Failed | Phase::Cancelled),
+                "{s:?}"
+            );
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        panic!(
+            "never {phase:?}: {:?}",
+            core.organizer.status(&core.data_dir)
+        );
+    };
+
+    let creators = vec![CreatorRef {
+        service: "patreon".into(),
+        id: "7".into(),
+        name: String::new(),
+    }];
+    tokio::spawn(Organizer::start_scan(core, source.clone(), creators.clone()).unwrap());
+    // A second scan while one runs is refused.
+    assert!(Organizer::start_scan(core, source.clone(), creators.clone()).is_err());
+    wait(Phase::Ready).await;
+    let preview = core.organizer.preview().unwrap();
+    assert_eq!(preview.moves.len(), 3, "{preview:#?}");
+    assert_eq!(preview.unknown, 0);
+    assert!(preview
+        .moves
+        .iter()
+        .any(|m| m.companion && m.to.ends_with("description.txt")));
+
+    tokio::spawn(Organizer::start_apply(core).unwrap());
+    let done = wait(Phase::Done).await;
+    assert_eq!(done.report.as_ref().unwrap().moved, 3);
+    let moved = files_under(&env.out());
+    assert_eq!(moved.len(), 3, "{moved:?}");
+    assert!(moved.iter().any(|p| p.ends_with("01_forest.png")));
+    // The old folders are gone, and the app knows the files now.
+    assert!(!old.exists());
+    assert!(core
+        .store
+        .path_of(&a.hash)
+        .unwrap()
+        .ends_with("01_forest.png"));
+    assert_eq!(done.undo.as_ref().unwrap().files, 3);
+    let posts = vec!["patreon:7:401".to_string(), "patreon:7:402".to_string()];
+    assert_eq!(core.store.known_posts(&posts).len(), 2);
+
+    // A second look finds everything in place.
+    tokio::spawn(Organizer::start_scan(core, None, creators.clone()).unwrap());
+    wait(Phase::Ready).await;
+    let again = core.organizer.preview().unwrap();
+    assert!(again.moves.is_empty(), "{again:#?}");
+    assert_eq!(again.in_place, 2);
+
+    tokio::spawn(Organizer::start_undo(core).unwrap());
+    let undone = wait(Phase::Done).await;
+    let report = undone.report.as_ref().unwrap();
+    assert_eq!(report.moved, 3);
+    assert!(report.undo && report.failed.is_empty());
+    assert!(old.join("401_Forest/1_forest.png").exists());
+    assert!(old.join("401_Forest/description.txt").exists());
+    assert!(files_under(&env.out()).is_empty());
+    assert!(undone.undo.is_none());
+    // The app's records are as they were: it never had these files.
+    assert_eq!(core.store.path_of(&a.hash), None);
+    assert!(core.store.known_posts(&posts).is_empty());
+}
+
+/// Waits for the organizer to reach a phase.
+async fn organizer_at(
+    core: &pawchive_downloader_lib::core::Core,
+    phase: pawchive_downloader_lib::organize::Phase,
+) -> pawchive_downloader_lib::organize::Status {
+    use pawchive_downloader_lib::organize::Phase;
+    for _ in 0..400 {
+        let s = core.organizer.status(&core.data_dir);
+        if s.phase == phase {
+            return s;
+        }
+        assert!(
+            !matches!(s.phase, Phase::Failed | Phase::Cancelled),
+            "{s:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    panic!(
+        "never {phase:?}: {:?}",
+        core.organizer.status(&core.data_dir)
+    );
+}
+
+/// Two posts' files in KemonoDownloader's layout under `old/`.
+async fn old_layout(env: &Env) -> (Fixture, Fixture, PathBuf) {
+    let a = Fixture::new("forest.png", 900, 71);
+    let b = Fixture::new("sea.png", 950, 72);
+    env.mount_creator(vec![
+        post("401", "Forest", &[&a]),
+        post("402", "Sea", &[&b]),
+    ])
+    .await;
+    let old = env.dir.path().join("old/7_Aster Vale");
+    for (folder, f) in [("401_Forest", &a), ("402_Sea", &b)] {
+        std::fs::create_dir_all(old.join(folder)).unwrap();
+        std::fs::write(old.join(folder).join(format!("1_{}", f.name)), &f.bytes).unwrap();
+    }
+    (a, b, old)
+}
+
+fn aster() -> Vec<pawchive_downloader_lib::organize::CreatorRef> {
+    vec![pawchive_downloader_lib::organize::CreatorRef {
+        service: "patreon".into(),
+        id: "7".into(),
+        name: String::new(),
+    }]
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn undo_leaves_changed_files_and_can_be_tried_again() {
+    use pawchive_downloader_lib::organize::{Organizer, Phase};
+    let env = env().await;
+    let (_a, _b, old) = old_layout(&env).await;
+    let core = &env.core;
+    let source = Some(env.dir.path().join("old").to_string_lossy().into_owned());
+    tokio::spawn(Organizer::start_scan(core, source, aster()).unwrap());
+    organizer_at(core, Phase::Ready).await;
+    tokio::spawn(Organizer::start_apply(core).unwrap());
+    organizer_at(core, Phase::Done).await;
+    let moved = files_under(&env.out());
+    let forest = moved.iter().find(|p| p.ends_with("01_forest.png")).unwrap();
+    // Changed since: undo leaves it alone.
+    std::fs::write(forest, b"edited").unwrap();
+    // Something else is in the sea file's old place now.
+    let sea_was = old.join("402_Sea/1_sea.png");
+    std::fs::create_dir_all(sea_was.parent().unwrap()).unwrap();
+    std::fs::write(&sea_was, b"new file").unwrap();
+
+    tokio::spawn(Organizer::start_undo(core).unwrap());
+    let first = organizer_at(core, Phase::Done).await;
+    let report = first.report.unwrap();
+    assert_eq!(report.moved, 0, "{report:?}");
+    assert_eq!(report.failed.len(), 2);
+    assert_eq!(std::fs::read(forest).unwrap(), b"edited");
+    assert_eq!(std::fs::read(&sea_was).unwrap(), b"new file");
+    // The sea file can still go back; the edited one is given up.
+    assert_eq!(first.undo.unwrap().files, 1);
+
+    std::fs::remove_file(&sea_was).unwrap();
+    tokio::spawn(Organizer::start_undo(core).unwrap());
+    let second = organizer_at(core, Phase::Done).await;
+    assert_eq!(second.report.unwrap().moved, 1);
+    assert!(sea_was.exists());
+    assert!(second.undo.is_none());
+    assert!(Organizer::start_undo(core).is_err());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_plan_made_before_the_names_changed_is_not_carried_out() {
+    use pawchive_downloader_lib::organize::{Organizer, Phase};
+    let env = env().await;
+    let (_a, _b, old) = old_layout(&env).await;
+    let core = &env.core;
+    let source = Some(env.dir.path().join("old").to_string_lossy().into_owned());
+    tokio::spawn(Organizer::start_scan(core, source, aster()).unwrap());
+    organizer_at(core, Phase::Ready).await;
+    core.settings.write().file_template = "{filename}".into();
+    assert_eq!(
+        Organizer::start_apply(core).err().as_deref(),
+        Some("stale-plan")
+    );
+    assert_eq!(core.organizer.status(&core.data_dir).phase, Phase::Idle);
+    assert!(core.organizer.preview().is_none());
+    assert!(old.join("401_Forest/1_forest.png").exists());
+    assert!(files_under(&env.out()).is_empty());
+    // Dropping a plan by hand works the same way.
+    tokio::spawn(
+        Organizer::start_scan(
+            core,
+            Some(env.dir.path().join("old").to_string_lossy().into_owned()),
+            aster(),
+        )
+        .unwrap(),
+    );
+    organizer_at(core, Phase::Ready).await;
+    core.organizer.cancel();
+    assert!(core.organizer.preview().is_none());
+    assert_eq!(
+        Organizer::start_apply(core).err().as_deref(),
+        Some("no-plan")
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn names_holding_the_day_keep_each_files_own_day() {
+    use pawchive_downloader_lib::organize::{Organizer, Phase};
+    let env = env().await;
+    let (_a, _b, old) = old_layout(&env).await;
+    core_template(&env.core, "{date}_{filename}");
+    // Saved on 1 March 2024 (noon UTC, so that day or the next anywhere).
+    let saved = std::time::UNIX_EPOCH + Duration::from_secs(1_709_294_400);
+    for f in ["401_Forest/1_forest.png", "402_Sea/1_sea.png"] {
+        std::fs::File::options()
+            .write(true)
+            .open(old.join(f))
+            .unwrap()
+            .set_modified(saved)
+            .unwrap();
+    }
+    let core = &env.core;
+    let source = Some(env.dir.path().join("old").to_string_lossy().into_owned());
+    tokio::spawn(Organizer::start_scan(core, source, aster()).unwrap());
+    organizer_at(core, Phase::Ready).await;
+    tokio::spawn(Organizer::start_apply(core).unwrap());
+    organizer_at(core, Phase::Done).await;
+    let moved = files_under(&env.out());
+    assert_eq!(moved.len(), 2);
+    for p in &moved {
+        let name = p.file_name().unwrap().to_string_lossy().into_owned();
+        assert!(name.starts_with("2024-03-0"), "{name}");
+    }
+    // A copy saved another day is a copy of a file in its place, not one
+    // for that day's folder.
+    let copy = env.dir.path().join("old/copies/forest.png");
+    std::fs::create_dir_all(copy.parent().unwrap()).unwrap();
+    std::fs::copy(
+        moved
+            .iter()
+            .find(|p| p.to_string_lossy().ends_with("forest.png"))
+            .unwrap(),
+        &copy,
+    )
+    .unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(&copy)
+        .unwrap()
+        .set_modified(saved + Duration::from_secs(9 * 86_400))
+        .unwrap();
+    tokio::spawn(
+        Organizer::start_scan(
+            core,
+            Some(env.dir.path().join("old").to_string_lossy().into_owned()),
+            aster(),
+        )
+        .unwrap(),
+    );
+    organizer_at(core, Phase::Ready).await;
+    let copies = core.organizer.preview().unwrap();
+    assert!(copies.moves.is_empty(), "{copies:#?}");
+    std::fs::remove_file(&copy).unwrap();
+    // The next day's look leaves them where they are.
+    tokio::spawn(Organizer::start_scan(core, None, aster()).unwrap());
+    organizer_at(core, Phase::Ready).await;
+    let again = core.organizer.preview().unwrap();
+    assert!(again.moves.is_empty(), "{again:#?}");
+    assert_eq!(again.in_place, 2);
+    // A name holding another day (the download began days before the
+    // file was saved) is the file's place too.
+    for p in &moved {
+        let name = p.file_name().unwrap().to_string_lossy().into_owned();
+        let other = format!("2023-12-31{}", &name["2024-03-01".len()..]);
+        std::fs::rename(p, p.with_file_name(other)).unwrap();
+    }
+    tokio::spawn(Organizer::start_scan(core, None, aster()).unwrap());
+    organizer_at(core, Phase::Ready).await;
+    let shifted = core.organizer.preview().unwrap();
+    assert!(shifted.moves.is_empty(), "{shifted:#?}");
+    assert_eq!(shifted.in_place, 2);
+    // Another name is not.
+    let first = files_under(&env.out())[0].clone();
+    std::fs::rename(&first, first.with_file_name("2023-12-31_moved.png")).unwrap();
+    tokio::spawn(Organizer::start_scan(core, None, aster()).unwrap());
+    organizer_at(core, Phase::Ready).await;
+    let renamed = core.organizer.preview().unwrap();
+    assert_eq!(renamed.moves.len(), 1, "{renamed:#?}");
+    assert!(renamed.moves[0].to.contains("2024-03-0"), "{renamed:#?}");
+}
+
+fn core_template(core: &pawchive_downloader_lib::core::Core, template: &str) {
+    core.settings.write().file_template = template.into();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn finds_the_creators_of_folders_by_their_names() {
+    use pawchive_downloader_lib::organize::Organizer;
+    let env = env().await;
+    Mock::given(method("GET"))
+        .and(path("/api/v1/creators"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+            {"id": "7", "name": "Aster Vale", "service": "patreon", "favorited": 40, "updated": 1794960000},
+            {"id": "8", "name": "Moss and Marrow", "service": "fanbox", "favorited": 90, "updated": 1794000000}
+        ])))
+        .mount(&env.server)
+        .await;
+    let root = env.dir.path().join("old");
+    for rel in [
+        "7_Aster Vale/401_Forest/1_a.png",
+        "7_Aster Vale/402_Sea/1_b.png",
+        "Pawchive/Moss and Marrow (fanbox)/2026-01-01 Hi [5]/01_c.png",
+        "999_Nobody/1_x/d.png",
+        "loose.txt",
+    ] {
+        let p = root.join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(&p, b"x").unwrap();
+    }
+    let found = Organizer::find(&env.core, Some(root.to_string_lossy().into_owned()))
+        .await
+        .unwrap();
+    assert_eq!(found.files, 5);
+    let creators: Vec<(String, String, String, u32)> = found
+        .creators
+        .iter()
+        .map(|c| (c.service.clone(), c.id.clone(), c.name.clone(), c.files))
+        .collect();
+    assert_eq!(
+        creators,
+        vec![
+            ("patreon".into(), "7".into(), "Aster Vale".into(), 2),
+            ("fanbox".into(), "8".into(), "Moss and Marrow".into(), 1),
+        ]
+    );
+    assert_eq!(found.unmatched, vec!["999_Nobody".to_string()]);
+}
+
+/// Organizes the old layout once and returns where the forest and sea files
+/// went.
+async fn organized(env: &Env) -> (PathBuf, PathBuf) {
+    use pawchive_downloader_lib::organize::{Organizer, Phase};
+    let core = &env.core;
+    let source = Some(env.dir.path().join("old").to_string_lossy().into_owned());
+    tokio::spawn(Organizer::start_scan(core, source, aster()).unwrap());
+    organizer_at(core, Phase::Ready).await;
+    tokio::spawn(Organizer::start_apply(core).unwrap());
+    let done = organizer_at(core, Phase::Done).await;
+    assert_eq!(done.report.unwrap().moved, 2);
+    let moved = files_under(&env.out());
+    let at = |name: &str| moved.iter().find(|p| p.ends_with(name)).unwrap().clone();
+    (at("01_forest.png"), at("01_sea.png"))
+}
+
+/// Swaps two files' contents by renaming them.
+fn trade(a: &Path, b: &Path) {
+    let aside = a.with_extension("trading");
+    std::fs::rename(a, &aside).unwrap();
+    std::fs::rename(b, a).unwrap();
+    std::fs::rename(&aside, b).unwrap();
+}
+
+fn names_under(dir: &Path) -> Vec<String> {
+    files_under(dir)
+        .iter()
+        .map(|p| p.to_string_lossy().into_owned())
+        .collect()
+}
+
+/// Organizes the traded files back into their places.
+async fn untrade(env: &Env, forest: &Path, sea: &Path) {
+    use pawchive_downloader_lib::organize::{Organizer, Phase};
+    let core = &env.core;
+    trade(forest, sea);
+    tokio::spawn(Organizer::start_scan(core, None, aster()).unwrap());
+    organizer_at(core, Phase::Ready).await;
+    let preview = core.organizer.preview().unwrap();
+    assert_eq!(preview.moves.len(), 2, "{preview:#?}");
+    tokio::spawn(Organizer::start_apply(core).unwrap());
+    let done = organizer_at(core, Phase::Done).await;
+    let report = done.report.unwrap();
+    assert_eq!(report.moved, 2, "{report:?}");
+    assert!(report.failed.is_empty(), "{report:?}");
+    assert_eq!(
+        files_under(&env.out()).len(),
+        2,
+        "{:?}",
+        names_under(&env.out())
+    );
+    assert_eq!(done.undo.unwrap().files, 2);
+}
+
+/// Where the last run stepped a file aside.
+fn step_aside(core: &pawchive_downloader_lib::core::Core) -> PathBuf {
+    let dir = core.data_dir.join("organize");
+    let log = std::fs::read_dir(&dir)
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|e| e == "jsonl"))
+        .max()
+        .unwrap();
+    std::fs::read_to_string(log)
+        .unwrap()
+        .lines()
+        .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+        .find(|v| v["hop"] == true && v["back"] != true)
+        .map(|v| PathBuf::from(v["to"].as_str().unwrap()))
+        .unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn files_trading_places_are_swapped_and_undone_after_a_failed_try() {
+    use pawchive_downloader_lib::organize::{Organizer, Phase};
+    let env = env().await;
+    let (a, b, _old) = old_layout(&env).await;
+    let core = &env.core;
+    let (forest, sea) = organized(&env).await;
+    untrade(&env, &forest, &sea).await;
+    assert_eq!(std::fs::read(&forest).unwrap(), a.bytes);
+    assert_eq!(std::fs::read(&sea).unwrap(), b.bytes);
+
+    // Something has the name a file stepped aside to: nothing moves, and
+    // nothing is left half way.
+    let aside = step_aside(core);
+    std::fs::write(&aside, b"in the way").unwrap();
+    tokio::spawn(Organizer::start_undo(core).unwrap());
+    let first = organizer_at(core, Phase::Done).await;
+    let report = first.report.unwrap();
+    assert_eq!(report.moved, 0, "{report:?}");
+    assert_eq!(report.failed.len(), 2, "{report:?}");
+    assert_eq!(std::fs::read(&forest).unwrap(), a.bytes);
+    assert_eq!(std::fs::read(&sea).unwrap(), b.bytes);
+    assert_eq!(first.undo.unwrap().files, 2);
+
+    // Once it is free, the whole run goes back, step aside included.
+    std::fs::remove_file(&aside).unwrap();
+    tokio::spawn(Organizer::start_undo(core).unwrap());
+    let second = organizer_at(core, Phase::Done).await;
+    let report = second.report.unwrap();
+    assert_eq!(report.moved, 2, "{report:?}");
+    assert!(report.failed.is_empty(), "{report:?}");
+    assert_eq!(std::fs::read(&forest).unwrap(), b.bytes);
+    assert_eq!(std::fs::read(&sea).unwrap(), a.bytes);
+    assert_eq!(
+        files_under(&env.out()).len(),
+        2,
+        "{:?}",
+        names_under(&env.out())
+    );
+    // The run before is next.
+    assert_eq!(second.undo.unwrap().files, 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn undoing_a_swap_with_a_changed_file_leaves_nothing_half_way() {
+    use pawchive_downloader_lib::organize::{Organizer, Phase};
+    let env = env().await;
+    let (_a, b, _old) = old_layout(&env).await;
+    let core = &env.core;
+    let (forest, sea) = organized(&env).await;
+    untrade(&env, &forest, &sea).await;
+    std::fs::write(&forest, b"edited").unwrap();
+    tokio::spawn(Organizer::start_undo(core).unwrap());
+    let done = organizer_at(core, Phase::Done).await;
+    let report = done.report.unwrap();
+    assert_eq!(report.moved, 0, "{report:?}");
+    assert_eq!(report.failed.len(), 2, "{report:?}");
+    assert_eq!(std::fs::read(&forest).unwrap(), b"edited");
+    assert_eq!(std::fs::read(&sea).unwrap(), b.bytes);
+    assert_eq!(
+        files_under(&env.out()).len(),
+        2,
+        "{:?}",
+        names_under(&env.out())
+    );
+    // The edited file is given up; the other one still waits for its name.
+    assert_eq!(done.undo.unwrap().files, 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_stepped_aside_goes_back_when_the_swap_fails() {
+    use pawchive_downloader_lib::organize::{Organizer, Phase};
+    // Either file changes after the look: the one stepped aside, or the
+    // one meant to take its name.
+    for changed_forest in [true, false] {
+        let env = env().await;
+        let (a, b, _old) = old_layout(&env).await;
+        let core = &env.core;
+        let (forest, sea) = organized(&env).await;
+        let logs = || {
+            std::fs::read_dir(core.data_dir.join("organize"))
+                .unwrap()
+                .flatten()
+                .filter(|e| e.path().extension().is_some_and(|x| x == "jsonl"))
+                .count()
+        };
+        let runs = logs();
+        trade(&forest, &sea);
+        tokio::spawn(Organizer::start_scan(core, None, aster()).unwrap());
+        organizer_at(core, Phase::Ready).await;
+        let changed = if changed_forest { &forest } else { &sea };
+        std::fs::write(changed, b"changed since").unwrap();
+        tokio::spawn(Organizer::start_apply(core).unwrap());
+        let done = organizer_at(core, Phase::Done).await;
+        let report = done.report.unwrap();
+        assert_eq!(report.moved, 0, "{report:?}");
+        assert_eq!(report.failed.len(), 2, "{report:?}");
+        // Nothing is left under a name of the app's own.
+        let (at_forest, at_sea) = if changed_forest {
+            (b"changed since".to_vec(), a.bytes.clone())
+        } else {
+            (b.bytes.clone(), b"changed since".to_vec())
+        };
+        assert_eq!(std::fs::read(&forest).unwrap(), at_forest);
+        assert_eq!(std::fs::read(&sea).unwrap(), at_sea);
+        assert_eq!(
+            files_under(&env.out()).len(),
+            2,
+            "{:?}",
+            names_under(&env.out())
+        );
+        // A run that changed nothing leaves no log; the one before can
+        // still be undone.
+        assert_eq!(logs(), runs);
+        assert_eq!(done.undo.unwrap().files, 2);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn undo_removes_only_the_folders_the_run_made() {
+    use pawchive_downloader_lib::organize::{Organizer, Phase};
+    let env = env().await;
+    let (_a, _b, old) = old_layout(&env).await;
+    let core = &env.core;
+    let keep = env.out().join("keep");
+    std::fs::create_dir_all(&keep).unwrap();
+    let (forest, _sea) = organized(&env).await;
+    // No download may start while files move; afterwards they may again.
+    assert_eq!(core.engine.hold(), None);
+    let creator = env.out().join(
+        forest
+            .strip_prefix(env.out())
+            .unwrap()
+            .components()
+            .next()
+            .unwrap(),
+    );
+    let undoing = Organizer::start_undo(core).unwrap();
+    assert_eq!(
+        core.engine.hold(),
+        Some(pawchive_downloader_lib::jobs::engine::Hold::Organizing)
+    );
+    // A second click meanwhile changes nothing.
+    assert_eq!(Organizer::start_undo(core).err().as_deref(), Some("busy"));
+    assert_eq!(Organizer::start_apply(core).err().as_deref(), Some("busy"));
+    assert_eq!(
+        core.engine.hold(),
+        Some(pawchive_downloader_lib::jobs::engine::Hold::Organizing)
+    );
+    tokio::spawn(undoing);
+    organizer_at(core, Phase::Done).await;
+    assert_eq!(core.engine.hold(), None);
+    assert!(keep.is_dir());
+    assert!(!creator.exists());
+    assert!(old.join("401_Forest/1_forest.png").exists());
+
+    // A folder there before the run stays, empty or not.
+    std::fs::create_dir_all(&creator).unwrap();
+    organized(&env).await;
+    tokio::spawn(Organizer::start_undo(core).unwrap());
+    organizer_at(core, Phase::Done).await;
+    assert!(creator.is_dir());
+    assert_eq!(std::fs::read_dir(&creator).unwrap().count(), 0);
+    assert!(keep.is_dir());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn files_are_not_moved_while_downloads_run() {
+    use pawchive_downloader_lib::organize::{Organizer, Phase};
+    let env = env().await;
+    let (_a, _b, old) = old_layout(&env).await;
+    let core = &env.core;
+    let source = Some(env.dir.path().join("old").to_string_lossy().into_owned());
+    tokio::spawn(Organizer::start_scan(core, source, aster()).unwrap());
+    organizer_at(core, Phase::Ready).await;
+    // A download comes in after the look.
+    let id = core.engine.create(JobRequest::Creator {
+        service: "patreon".into(),
+        creator_id: "7".into(),
+        query: None,
+        post_ids: None,
+        since: None,
+        until: None,
+        options: JobOverrides::default(),
+    });
+    core.engine.act(&id, JobAction::Pause);
+    core.engine.act(&id, JobAction::Resume);
+    assert_eq!(
+        Organizer::start_apply(core).err().as_deref(),
+        Some("downloads-running")
+    );
+    // Nothing held, nothing moved, and the plan is still there.
+    assert_eq!(core.engine.hold(), None);
+    assert!(old.join("401_Forest/1_forest.png").exists());
+    assert!(core.organizer.preview().is_some());
+    env.wait(&id).await;
+    tokio::spawn(Organizer::start_apply(core).unwrap());
+    organizer_at(core, Phase::Done).await;
+    assert_eq!(core.engine.hold(), None);
+}
+
+/// Three posts' files, organized, then turned round so each is in the
+/// next one's place: a circle of three for the organizer.
+async fn three_in_a_circle(env: &Env) -> (Vec<Fixture>, Vec<PathBuf>) {
+    use pawchive_downloader_lib::organize::{Organizer, Phase};
+    let files = vec![
+        Fixture::new("forest.png", 900, 71),
+        Fixture::new("sea.png", 950, 72),
+        Fixture::new("hill.png", 990, 73),
+    ];
+    env.mount_creator(vec![
+        post("401", "Forest", &[&files[0]]),
+        post("402", "Sea", &[&files[1]]),
+        post("403", "Hill", &[&files[2]]),
+    ])
+    .await;
+    let old = env.dir.path().join("old/7_Aster Vale");
+    for (n, f) in files.iter().enumerate() {
+        let dir = old.join(format!("40{}_{}", n + 1, f.name));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(&f.name), &f.bytes).unwrap();
+    }
+    let core = &env.core;
+    let source = Some(env.dir.path().join("old").to_string_lossy().into_owned());
+    tokio::spawn(Organizer::start_scan(core, source, aster()).unwrap());
+    organizer_at(core, Phase::Ready).await;
+    tokio::spawn(Organizer::start_apply(core).unwrap());
+    organizer_at(core, Phase::Done).await;
+    let moved = files_under(&env.out());
+    let places: Vec<PathBuf> = files
+        .iter()
+        .map(|f| {
+            moved
+                .iter()
+                .find(|p| p.to_string_lossy().ends_with(&f.name))
+                .unwrap()
+                .clone()
+        })
+        .collect();
+    // 0 -> 1's place, 1 -> 2's, 2 -> 0's.
+    let aside: Vec<PathBuf> = places.iter().map(|p| p.with_extension("turning")).collect();
+    for (p, a) in places.iter().zip(&aside) {
+        std::fs::rename(p, a).unwrap();
+    }
+    for n in 0..3 {
+        std::fs::rename(&aside[n], &places[(n + 1) % 3]).unwrap();
+    }
+    (files, places)
+}
+
+/// Every file under the folder: none under a name of the organizer's own,
+/// and the contents there.
+fn contents_under(dir: &Path) -> Vec<Vec<u8>> {
+    let all = files_under(dir);
+    assert!(
+        all.iter()
+            .all(|p| !p.to_string_lossy().contains("organize")),
+        "{all:?}"
+    );
+    let mut out: Vec<Vec<u8>> = all.iter().map(|p| std::fs::read(p).unwrap()).collect();
+    out.sort();
+    out
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_circle_of_three_with_a_file_that_fails_leaves_nothing_aside() {
+    use pawchive_downloader_lib::organize::{Organizer, Phase};
+    for victim in 0..3 {
+        let env = env().await;
+        let (files, places) = three_in_a_circle(&env).await;
+        let core = &env.core;
+        tokio::spawn(Organizer::start_scan(core, None, aster()).unwrap());
+        organizer_at(core, Phase::Ready).await;
+        let preview = core.organizer.preview().unwrap();
+        assert_eq!(preview.moves.len(), 3, "{preview:#?}");
+        // One file changes after the look.
+        std::fs::write(&places[(victim + 1) % 3], b"changed since").unwrap();
+        tokio::spawn(Organizer::start_apply(core).unwrap());
+        let done = organizer_at(core, Phase::Done).await;
+        let report = done.report.unwrap();
+        assert!(!report.failed.is_empty(), "{report:?}");
+        let mut want: Vec<Vec<u8>> = files
+            .iter()
+            .enumerate()
+            .filter(|(n, _)| *n != victim)
+            .map(|(_, f)| f.bytes.clone())
+            .collect();
+        want.push(b"changed since".to_vec());
+        want.sort();
+        assert_eq!(
+            contents_under(&env.out()),
+            want,
+            "victim {victim}: {report:?}"
+        );
+        // Whatever moved can be undone, and that too leaves nothing aside.
+        if let Some(undo) = done.undo {
+            assert!(undo.files > 0);
+            tokio::spawn(Organizer::start_undo(core).unwrap());
+            organizer_at(core, Phase::Done).await;
+            assert_eq!(contents_under(&env.out()), want, "victim {victim}");
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn undoing_a_circle_of_three_with_a_changed_file_leaves_nothing_aside() {
+    use pawchive_downloader_lib::organize::{Organizer, Phase};
+    for victim in 0..3 {
+        let env = env().await;
+        let (files, places) = three_in_a_circle(&env).await;
+        let core = &env.core;
+        tokio::spawn(Organizer::start_scan(core, None, aster()).unwrap());
+        organizer_at(core, Phase::Ready).await;
+        tokio::spawn(Organizer::start_apply(core).unwrap());
+        let done = organizer_at(core, Phase::Done).await;
+        assert_eq!(done.report.unwrap().moved, 3);
+        for (f, p) in files.iter().zip(&places) {
+            assert_eq!(std::fs::read(p).unwrap(), f.bytes);
+        }
+        std::fs::write(&places[victim], b"edited").unwrap();
+        let mut want: Vec<Vec<u8>> = files
+            .iter()
+            .enumerate()
+            .filter(|(n, _)| *n != victim)
+            .map(|(_, f)| f.bytes.clone())
+            .collect();
+        want.push(b"edited".to_vec());
+        want.sort();
+        // Undo, and once more if it says it can.
+        for _ in 0..2 {
+            let Ok(undoing) = Organizer::start_undo(core) else {
+                break;
+            };
+            tokio::spawn(undoing);
+            organizer_at(core, Phase::Done).await;
+            assert_eq!(contents_under(&env.out()), want, "victim {victim}");
+        }
+    }
+}
+
+/// Many files at once (ORGANIZE_STRESS_FILES, 20 000 by default): how long
+/// each step takes, and that everything still adds up. Not run by default.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore]
+async fn organizes_a_big_library() {
+    use pawchive_downloader_lib::organize::{Organizer, Phase};
+    use std::time::Instant;
+    let total: usize = std::env::var("ORGANIZE_STRESS_FILES")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(20_000);
+    let per_post = 5;
+    let env = env().await;
+    let files: Vec<Fixture> = (0..total)
+        .map(|n| {
+            let bytes = format!("content of file {n} {}", "x".repeat(n % 97)).into_bytes();
+            Fixture {
+                hash: sha(&bytes),
+                bytes,
+                name: format!("image_{n}.png"),
+            }
+        })
+        .collect();
+    let posts: Vec<Value> = files
+        .chunks(per_post)
+        .enumerate()
+        .map(|(p, chunk)| {
+            let refs: Vec<&Fixture> = chunk.iter().collect();
+            let mut v = post(&format!("{}", 10_000 + p), &format!("Post {p}"), &refs);
+            v["published"] = json!(format!("2025-{:02}-{:02}T10:00:00", p % 12 + 1, p % 28 + 1));
+            v
+        })
+        .collect();
+    Mock::given(method("GET"))
+        .and(path("/api/v1/patreon/user/7/profile"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"id": "7", "name": "Aster Vale", "service": "patreon"})),
+        )
+        .mount(&env.server)
+        .await;
+    for (page, chunk) in posts.chunks(50).enumerate() {
+        Mock::given(method("GET"))
+            .and(path("/api/v1/patreon/user/7/posts"))
+            .and(query_param("o", (page * 50).to_string()))
+            .respond_with(ResponseTemplate::new(200).set_body_json(Value::Array(chunk.to_vec())))
+            .mount(&env.server)
+            .await;
+    }
+    // The page after the last, empty.
+    Mock::given(method("GET"))
+        .and(path("/api/v1/patreon/user/7/posts"))
+        .and(query_param(
+            "o",
+            (posts.len().div_ceil(50) * 50).to_string(),
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+        .mount(&env.server)
+        .await;
+    let old = env.dir.path().join("old/7_Aster Vale");
+    for (p, chunk) in files.chunks(per_post).enumerate() {
+        let dir = old.join(format!("{}_Post {p}", 10_000 + p));
+        std::fs::create_dir_all(&dir).unwrap();
+        for (n, f) in chunk.iter().enumerate() {
+            std::fs::write(dir.join(format!("{}_{}", n + 1, f.name)), &f.bytes).unwrap();
+        }
+        if p % 10 == 0 {
+            std::fs::write(dir.join("description.txt"), format!("post {p}")).unwrap();
+        }
+    }
+    let notes = posts.len().div_ceil(10);
+    let core = &env.core;
+    let source = Some(env.dir.path().join("old").to_string_lossy().into_owned());
+
+    let t = Instant::now();
+    tokio::spawn(Organizer::start_scan(core, source.clone(), aster()).unwrap());
+    wait_long(core, Phase::Ready).await;
+    let preview = core.organizer.preview().unwrap();
+    let json = serde_json::to_string(&preview).unwrap();
+    eprintln!(
+        "scan: {:?}, {} moves, preview {} KB",
+        t.elapsed(),
+        preview.moves.len(),
+        json.len() / 1024
+    );
+    assert_eq!(preview.moves.len(), total + notes);
+
+    let t = Instant::now();
+    tokio::spawn(Organizer::start_apply(core).unwrap());
+    let done = wait_long(core, Phase::Done).await;
+    eprintln!("apply: {:?}", t.elapsed());
+    let report = done.report.unwrap();
+    assert_eq!(
+        report.moved as usize,
+        total + notes,
+        "{:?}",
+        &report.failed[..report.failed.len().min(5)]
+    );
+    assert_eq!(done.undo.unwrap().files as usize, total + notes);
+    assert!(!old.exists());
+
+    let t = Instant::now();
+    for _ in 0..100 {
+        core.organizer.status(&core.data_dir);
+    }
+    eprintln!("100 status polls: {:?}", t.elapsed());
+    assert!(t.elapsed() < Duration::from_secs(2));
+
+    let t = Instant::now();
+    tokio::spawn(Organizer::start_scan(core, None, aster()).unwrap());
+    wait_long(core, Phase::Ready).await;
+    let again = core.organizer.preview().unwrap();
+    eprintln!("second scan: {:?}", t.elapsed());
+    assert!(again.moves.is_empty(), "{} moves", again.moves.len());
+    assert_eq!(again.in_place as usize, total);
+
+    let t = Instant::now();
+    tokio::spawn(Organizer::start_undo(core).unwrap());
+    let undone = wait_long(core, Phase::Done).await;
+    eprintln!("undo: {:?}", t.elapsed());
+    let report = undone.report.unwrap();
+    assert_eq!(report.moved as usize, total + notes);
+    assert!(report.failed.is_empty());
+    assert!(files_under(&env.out()).is_empty());
+    assert_eq!(files_under(&old).len(), total + notes);
+}
+
+/// Waits for the organizer to reach a phase, for as long as it takes.
+async fn wait_long(
+    core: &pawchive_downloader_lib::core::Core,
+    phase: pawchive_downloader_lib::organize::Phase,
+) -> pawchive_downloader_lib::organize::Status {
+    use pawchive_downloader_lib::organize::Phase;
+    loop {
+        let s = core.organizer.status(&core.data_dir);
+        if s.phase == phase {
+            return s;
+        }
+        assert!(
+            !matches!(s.phase, Phase::Failed | Phase::Cancelled),
+            "{s:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_cut_short_by_closing_the_app_can_be_undone() {
+    use pawchive_downloader_lib::organize::{Organizer, Phase};
+    let env = env().await;
+    let (a, b, _old) = old_layout(&env).await;
+    let core = &env.core;
+    let (forest, sea) = organized(&env).await;
+    // The app closed just after it stepped a file aside to swap two: the
+    // file is under the app's own name, and the log says so.
+    let aside = PathBuf::from(format!("{}.organize-swap", forest.display()));
+    std::fs::rename(&forest, &aside).unwrap();
+    let meta = std::fs::metadata(&aside).unwrap();
+    let modified = meta
+        .modified()
+        .unwrap()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as i64;
+    let log = core.data_dir.join("organize").join(format!(
+        "{}.jsonl",
+        chrono::Utc::now().timestamp_millis() + 1000
+    ));
+    let lines = [
+        json!({"roots": [env.out()]}),
+        json!({"from": forest, "to": aside, "hop": true, "size": meta.len(), "modified": modified}),
+    ];
+    let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
+    std::fs::write(&log, text).unwrap();
+    // A copy to another drive was cut short too.
+    let part = sea.with_file_name("01_sea.png.organize.part");
+    std::fs::write(&part, b"half").unwrap();
+
+    let status = core.organizer.status(&core.data_dir);
+    assert_eq!(status.undo.unwrap().files, 1);
+    tokio::spawn(Organizer::start_undo(core).unwrap());
+    let done = organizer_at(core, Phase::Done).await;
+    assert_eq!(done.report.unwrap().moved, 1);
+    assert_eq!(std::fs::read(&forest).unwrap(), a.bytes);
+    assert!(!aside.exists());
+    // The run before is next, and a new run clears the half copy away.
+    assert_eq!(done.undo.unwrap().files, 2);
+    std::fs::remove_file(&sea).unwrap();
+    std::fs::create_dir_all(env.dir.path().join("old")).unwrap();
+    std::fs::write(env.dir.path().join("old/sea.png"), &b.bytes).unwrap();
+    let source = Some(env.dir.path().join("old").to_string_lossy().into_owned());
+    tokio::spawn(Organizer::start_scan(core, source, aster()).unwrap());
+    organizer_at(core, Phase::Ready).await;
+    tokio::spawn(Organizer::start_apply(core).unwrap());
+    organizer_at(core, Phase::Done).await;
+    assert!(!part.exists());
+    assert_eq!(std::fs::read(&sea).unwrap(), b.bytes);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn folders_around_or_inside_the_download_folder_are_organized() {
+    use pawchive_downloader_lib::organize::{Organizer, Phase};
+    // Around: the folder holds the download folder (and the app's data).
+    let env = env().await;
+    let (a, b, _old) = old_layout(&env).await;
+    let core = &env.core;
+    let around = Some(env.dir.path().to_string_lossy().into_owned());
+    tokio::spawn(Organizer::start_scan(core, around.clone(), aster()).unwrap());
+    organizer_at(core, Phase::Ready).await;
+    let preview = core.organizer.preview().unwrap();
+    assert_eq!(preview.moves.len(), 2, "{preview:#?}");
+    assert!(preview.moves.iter().all(|m| !m.from.contains("organize")));
+    tokio::spawn(Organizer::start_apply(core).unwrap());
+    organizer_at(core, Phase::Done).await;
+    tokio::spawn(Organizer::start_scan(core, around, aster()).unwrap());
+    organizer_at(core, Phase::Ready).await;
+    let again = core.organizer.preview().unwrap();
+    assert!(again.moves.is_empty(), "{again:#?}");
+    assert_eq!(again.in_place, 2);
+    assert_eq!(
+        contents_under(&env.out()),
+        vec![a.bytes.clone(), b.bytes.clone()]
+    );
+
+    // Inside: an old folder kept within the download folder.
+    let env = env_fresh().await;
+    let (a, b, old) = old_layout(&env).await;
+    let inside = env.out().join("from the old app");
+    std::fs::create_dir_all(&inside).unwrap();
+    std::fs::rename(old.parent().unwrap(), inside.join("old")).unwrap();
+    let core = &env.core;
+    let source = Some(inside.to_string_lossy().into_owned());
+    tokio::spawn(Organizer::start_scan(core, source, aster()).unwrap());
+    organizer_at(core, Phase::Ready).await;
+    assert_eq!(core.organizer.preview().unwrap().moves.len(), 2);
+    tokio::spawn(Organizer::start_apply(core).unwrap());
+    organizer_at(core, Phase::Done).await;
+    assert_eq!(contents_under(&env.out()), vec![a.bytes, b.bytes]);
+    // The folder asked for stays; what it held is gone.
+    assert!(inside.is_dir());
+    assert_eq!(std::fs::read_dir(&inside).unwrap().count(), 0);
+}
+
+/// A new test setup, for a test whose `env` names one already.
+async fn env_fresh() -> Env {
+    env().await
+}

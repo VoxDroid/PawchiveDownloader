@@ -9,6 +9,10 @@ import {
   type MediaFile,
   type MediaPost,
   type HistoryEntry,
+  type OrganizeMove,
+  type OrganizePhase,
+  type OrganizePreview,
+  type OrganizeStatus,
   type ItemView,
   type JobRequest,
   type JobSummary,
@@ -578,6 +582,71 @@ export function createMockBackend(): Backend {
   const posts = (id: string) => POSTS.get(id) ?? [];
   const findPost = (postId: string) => [...POSTS.values()].flat().find((p) => p.id === postId);
 
+  // The Tools page's organizer: each step takes a moment, as with a real
+  // folder, and the plan moves an older downloader's files into place.
+  let organize: OrganizeStatus = {
+    phase: 'idle',
+    done: 0,
+    total: 0,
+    current: '',
+    error: null,
+    report: null,
+    undo: null,
+  };
+  let organizePlan: OrganizePreview | null = null;
+  let organizeTimer: ReturnType<typeof setInterval> | null = null;
+  const organizeStep = (
+    phase: OrganizePhase,
+    total: number,
+    label: (n: number) => string,
+    then: () => void,
+  ) => {
+    organize = { ...organize, phase, done: 0, total, current: label(0), error: null };
+    // Like the app, downloads wait while files are moved.
+    const moving = phase === 'applying' || phase === 'undoing';
+    if (moving) emit('queue', { ...queue, hold: { kind: 'organizing' } });
+    if (organizeTimer) clearInterval(organizeTimer);
+    organizeTimer = setInterval(() => {
+      const done = Math.min(total, organize.done + Math.max(1, Math.ceil(total / 12)));
+      organize = { ...organize, done, current: label(done) };
+      if (done >= total) {
+        if (organizeTimer) clearInterval(organizeTimer);
+        organizeTimer = null;
+        then();
+        if (moving) emit('queue', queue);
+      }
+    }, 150);
+  };
+  const demoMoves = (): OrganizeMove[] =>
+    CREATORS.slice(0, 2).flatMap((c) =>
+      posts(c.id)
+        .slice(0, 9)
+        .flatMap((p) => {
+          const day = (p.published ?? '2026-05-01').slice(0, 10);
+          const folder = `Pawchive/${c.name} (${c.service})/${day} ${p.title.replace(/[:/]/g, '')} [${p.id}]`;
+          const old = `${c.id}_${c.name}/${p.id}_${p.title.replace(/[:/]/g, '')}`;
+          const files = p.files.slice(0, 3).map((f, i) => ({
+            from: `${old}/${i + 1}_${f.name}`,
+            to: `${folder}/${String(i + 1).padStart(2, '0')}_${f.name}`,
+            title: p.title,
+            creator: c.name,
+            companion: false,
+            numbered: false,
+          }));
+          return [
+            ...files,
+            {
+              from: `${old}/description.txt`,
+              to: `${folder}/description.txt`,
+              title: p.title,
+              creator: c.name,
+              companion: true,
+              numbered: false,
+            },
+          ];
+        }),
+    );
+
   const handlers: Record<string, Handler> = {
     app_info: () => ({
       version: VERSION,
@@ -859,6 +928,112 @@ export function createMockBackend(): Backend {
       }),
       categories: { image: 1730, video: 212, archive: 160, document: 88, audio: 24 },
     }),
+    organize_find: (a) => ({
+      source: (a.source as string | null) ?? settings.downloadDir,
+      target: settings.downloadDir,
+      files: 1284,
+      creators: CREATORS.map((c, i) => ({
+        service: c.service,
+        id: c.id,
+        name: c.name,
+        files: [742, 391, 96][i] ?? 10,
+        recorded: i === 0,
+      })),
+      unmatched: ['5521_Old Name'],
+    }),
+    organize_scan: (a) => {
+      if (['posts', 'hashing', 'applying', 'undoing'].includes(organize.phase))
+        throw new Error('busy');
+      const wanted = (a.creators as Array<{ name: string; id: string }>) ?? [];
+      if (wanted.length === 0) throw new Error('no-creators');
+      organizePlan = null;
+      organize = { ...organize, report: null };
+      organizeStep(
+        'posts',
+        wanted.length,
+        (n) => wanted[Math.min(n, wanted.length - 1)]?.name ?? '',
+        () =>
+          organizeStep(
+            'hashing',
+            1284,
+            (n) => `${CREATORS[0]?.id}_${CREATORS[0]?.name}/1755800${n % 40}_Forest/${n}.png`,
+            () => {
+              const moves = demoMoves();
+              organizePlan = {
+                source: (a.source as string | null) ?? settings.downloadDir,
+                target: settings.downloadDir,
+                files: 1284,
+                moves,
+                inPlace: 1131,
+                duplicates: 4,
+                unknown: 3,
+                unknownExamples: ['notes.txt', 'wallpapers/old-desktop.jpg', 'misc/readme.md'],
+                creators: wanted.map((c, i) => ({
+                  service: CREATORS[i]?.service ?? 'patreon',
+                  id: c.id,
+                  name: c.name,
+                  posts: [214, 88, 41][i] ?? 10,
+                  error: null,
+                })),
+              };
+              organize = { ...organize, phase: 'ready', done: moves.length, total: moves.length };
+            },
+          ),
+      );
+      return null;
+    },
+    organize_status: () => organize,
+    organize_preview: () => organizePlan,
+    organize_cancel: () => {
+      // With nothing running, the plan is dropped and it starts over.
+      if (!['posts', 'hashing', 'applying', 'undoing'].includes(organize.phase)) {
+        organizePlan = null;
+        organize = { ...organize, phase: 'idle', done: 0, total: 0, report: null, error: null };
+        return null;
+      }
+      if (organizeTimer) clearInterval(organizeTimer);
+      organizeTimer = null;
+      organize = { ...organize, phase: 'cancelled', error: 'cancelled' };
+      emit('queue', queue);
+      return null;
+    },
+    organize_apply: () => {
+      const plan = organizePlan;
+      if (!plan) throw new Error('no-plan');
+      organizePlan = null;
+      organizeStep(
+        'applying',
+        plan.moves.length,
+        () => '',
+        () => {
+          organize = {
+            ...organize,
+            phase: 'done',
+            report: { moved: plan.moves.length, failed: [], failedCount: 0, undo: false },
+            undo: { at: Date.now(), files: plan.moves.length },
+          };
+        },
+      );
+      return null;
+    },
+    organize_undo: () => {
+      const last = organize.undo;
+      if (!last) throw new Error('nothing-to-undo');
+      organizeStep(
+        'undoing',
+        last.files,
+        () => '',
+        () => {
+          organize = {
+            ...organize,
+            phase: 'done',
+            report: { moved: last.files, failed: [], failedCount: 0, undo: true },
+            undo: null,
+          };
+        },
+      );
+      return null;
+    },
     check_library: () => ({
       checked: 2214,
       missingFiles: 3,

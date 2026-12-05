@@ -42,6 +42,8 @@ pub struct Core {
     /// Files the last Library scan found in the download folders, by the id
     /// the window asks for them with.
     pub media_index: parking_lot::RwLock<std::collections::HashMap<String, PathBuf>>,
+    /// The Tools page's file organizer and its current run.
+    pub organizer: crate::organize::Organizer,
     pub cancel: CancellationToken,
     fast_timing: bool,
     pub awake: KeepAwake,
@@ -239,6 +241,7 @@ impl Core {
             settings_edit: parking_lot::Mutex::new(()),
             damaged_library,
             media_index: Default::default(),
+            organizer: Default::default(),
             cancel: CancellationToken::new(),
             fast_timing: options.fast_timing,
             awake: KeepAwake::new(),
@@ -385,8 +388,9 @@ impl Core {
             let wanted = s.bridge_enabled && !cfg!(target_os = "android");
             bridge.apply(Arc::clone(&self), wanted).await;
             let folders = self.engine.pending_folders();
-            let mut hold = None;
-            if s.schedule_enabled {
+            // Files being moved come first: nothing may be saved among them.
+            let mut hold = self.organizer.moving().then_some(Hold::Organizing);
+            if hold.is_none() && s.schedule_enabled {
                 if let Some(opens_at) =
                     closed_until(chrono::Local::now(), &s.schedule_start, &s.schedule_end)
                 {
@@ -429,6 +433,9 @@ impl Core {
                     ),
                     (_, Some(Hold::Schedule { .. })) => {
                         self.log.info("Downloads wait for the download window")
+                    }
+                    (_, Some(Hold::Organizing)) => {
+                        self.log.info("Downloads wait while files are organized")
                     }
                     (Some(_), None) => self.log.info("Downloads continue"),
                     _ => {}

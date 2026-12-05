@@ -49,6 +49,8 @@ pub enum Hold {
         need: u64,
         folder: String,
     },
+    /// Downloaded files are being organized (or put back).
+    Organizing,
 }
 
 pub trait Hooks: Send + Sync {

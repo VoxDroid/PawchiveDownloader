@@ -6,6 +6,33 @@ All notable changes to Pawchive Downloader. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- A Tools page in the desktop app, with Organize downloaded files: it
+  renames and moves files you already have to the folder and file names set
+  in Settings, also files saved by older versions or by other downloaders
+  such as KemonoDownloader. Files are recognised by their content, so their
+  old names do not matter. The creators come from the app's records and
+  from folder names, and more can be added by their link. Every move is
+  shown before anything happens; files are never overwritten (a name
+  already taken gets a number), extra copies and unknown files stay where
+  they are, a post's own notes and texts go along with it when they sit in
+  a folder of that post's own, and folders left empty are removed. A run
+  can be undone, also in part when some files changed since, and files the
+  app did not know before are known after it. Names holding the download
+  day keep each file's own day. A run cut short (the app closed, a drive
+  pulled) can still be undone, and leaves no half-copied files behind. New
+  downloads wait while files are being moved, and the queue says why. A
+  long list of files that could not be moved shows the first fifty; the
+  logs hold all of them. (#44)
+- The Missing files check is also reachable from the Tools page.
+
+### Changed
+
+- Ctrl+8 opens Tools in the desktop app, so Logs moved to Ctrl+9; Settings
+  stays on Ctrl+,. The sidebar's tips no longer name Ctrl+10 and up, which
+  never did anything.
+
 ### Fixed
 
 - One broken post in the site's answer (a missing id, a title or file of the

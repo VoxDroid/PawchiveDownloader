@@ -244,7 +244,7 @@ fn post_id_of(name: &str) -> Option<&str> {
 }
 
 /// "Aster Vale (patreon)" -> ("Aster Vale", "patreon").
-fn creator_and_service(name: &str) -> Option<(String, String)> {
+pub(crate) fn creator_and_service(name: &str) -> Option<(String, String)> {
     let inner = name.trim().strip_suffix(')')?;
     let open = inner.rfind(" (")?;
     let service = &inner[open + 2..];

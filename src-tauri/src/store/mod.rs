@@ -346,6 +346,18 @@ impl Store {
             .ok()
     }
 
+    /// A remembered file: its post, where it was saved and when.
+    pub fn file_record(&self, hash: &str) -> Option<(String, String, i64)> {
+        self.conn
+            .lock()
+            .query_row(
+                "SELECT post, path, at FROM files WHERE hash = ?1",
+                [hash],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .ok()
+    }
+
     /// Forgets some files and the "downloaded" mark of their posts.
     pub fn forget_files(&self, hashes: &[String], posts: &[String]) -> Result<()> {
         let mut conn = self.conn.lock();

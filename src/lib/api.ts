@@ -20,6 +20,10 @@ import type {
   LibraryStats,
   LogEntry,
   MissingPost,
+  OrganizeCreator,
+  OrganizeFound,
+  OrganizePreview,
+  OrganizeStatus,
   ParsedLink,
   PostPage,
   PostView,
@@ -152,6 +156,14 @@ export const api = {
   checkLibrary: () => call<LibraryCheck>('check_library'),
   repairLibrary: (posts: MissingPost[], redownload: boolean) =>
     call<string | null>('repair_library', { posts, redownload }),
+  organizeFind: (source: string | null) => call<OrganizeFound>('organize_find', { source }),
+  organizeScan: (source: string | null, creators: OrganizeCreator[]) =>
+    call<void>('organize_scan', { source, creators }),
+  organizeStatus: () => call<OrganizeStatus>('organize_status'),
+  organizePreview: () => call<OrganizePreview | null>('organize_preview'),
+  organizeCancel: () => call<void>('organize_cancel'),
+  organizeApply: () => call<void>('organize_apply'),
+  organizeUndo: () => call<void>('organize_undo'),
   setWatchOptions: (key: string, options: WatchOptions) =>
     call<void>('set_watch_options', { key, options }),
   setWhenDone: (action: WhenDone) => call<void>('set_when_done', { action }),
