@@ -22,6 +22,7 @@ Linux, Android System WebView on Android) and talks to the core through typed co
                                              |-- store/           SQLite library
                                              |-- gallery.rs       the Library and the pdl-media protocol
                                              |-- library.rs       statistics, missing-file check
+                                             |-- organize.rs      Tools: organize downloaded files, undo
                                              |-- bridge.rs        the browser extension's local server
                                              |-- power.rs         keep awake, free space, sleep, shut down
                                              |-- watch.rs         watchlist scheduler
@@ -149,6 +150,14 @@ the Playwright tests and the README screenshots run.
 tokens, components and the icons: SVG outlines taken from the Nerd Font
 (`scripts/icon-paths.py`), each centered on its own shape, so they sit evenly
 in badges at any size, which the font glyphs did not.
+`src/ui/looks/` holds the hand-drawn looks: `sketch.ts` turns those same
+outlines into each look's marks (wobbly ink, pencil and hatching, two riso
+inks, drafting lines, neon tubes, stickers), seeded by the icon's name so an
+icon is drawn the same way every time, and `looks.ts` says how each look
+draws icons and the waving cat, keeping the drawings in a cache. The page
+styles are in `styles/looks.css`, CSS tokens set on `data-look`, and the
+drawings take their colors from them; Standard (the default) is the plain
+theme and accent.
 `src/features/` holds one folder per page. State lives in small rune stores in
 `src/ui/state/`.
 

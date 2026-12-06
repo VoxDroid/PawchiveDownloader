@@ -7,7 +7,7 @@ what it deliberately leaves out.
 
 The tools:
 
-- **Pawchive Downloader** (this app, 2.2.0): desktop app for Windows, macOS
+- **Pawchive Downloader** (this app, 2.3.0): desktop app for Windows, macOS
   and Linux, and an Android app built from the same code.
 - **[Pawchive-Downloader](https://github.com/whyamihere773/Pawchive-Downloader)**
   by whyamihere773: Python desktop app for Pawchive, Kemono, Coomer and
@@ -30,7 +30,7 @@ documentation does not mention it (it may still exist).
 ## At a glance
 
 Sizes are the Windows download of each project's latest release on
-GitHub, checked on 2026-11-19 (this app's on 2026-12-04, for 2.2.0); stars
+GitHub, checked on 2026-11-19 (this app's on 2026-12-06, for 2.3.0); stars
 show how many people follow each project there.
 
 |                  | This app                                           | whyamihere773                       | KToolBox              | Yuvi9587                                  | gallery-dl            | kumono                |
@@ -41,10 +41,10 @@ show how many people follow each project there.
 | Systems          | Windows, macOS (universal), Linux, Android         | Windows, Linux                      | Windows, macOS, Linux | Windows                                   | Any with Python       | Windows, macOS, Linux |
 | Built with       | Rust and Svelte (Tauri)                            | Python and QML                      | Python and TypeScript | Python (PyQt5)                            | Python                | Rust                  |
 | Sites            | Pawchive, Kemono, Coomer                           | Pawchive, Kemono, Coomer and others | Pawchive              | Kemono, Coomer, Bunkr, Discord and others | Hundreds              | Kemono, Coomer        |
-| Latest release   | 2.2.0, 2026-12-04                                  | 1.4.1, 2026-11-17                   | 1.0.0, 2026-08-23     | 2.0.0, 2026-11-12                         | 1.32.20, 2026-11-14   | 0.77.1, 2026-09-12    |
-| GitHub stars     | 7 (public since 2.0.0)                             | 91                                  | 597                   | 675                                       | 20,562                | 71                    |
+| Latest release   | 2.3.0, 2026-12-06                                  | 1.4.1, 2026-11-17                   | 1.0.0, 2026-08-23     | 2.0.0, 2026-11-12                         | 1.32.20, 2026-11-14   | 0.77.1, 2026-09-12    |
+| GitHub stars     | 20 (public since 2.0.0)                            | 91                                  | 597                   | 675                                       | 20,562                | 71                    |
 | License          | MIT (builds on Ko-fi)                              | not stated                          | BSD-3-Clause          | MIT                                       | GPL-2.0               | MIT-0                 |
-| Automated tests  | About 190 (Rust, unit, UI) on 3 systems            | -                                   | Yes                   | -                                         | Yes                   | -                     |
+| Automated tests  | About 300 (Rust, unit, UI) on 3 systems            | -                                   | Yes                   | -                                         | Yes                   | -                     |
 
 ## Getting posts
 
@@ -100,30 +100,31 @@ show how many people follow each project there.
 
 ## Keeping up and looking back
 
-| Feature                                          | This app           | whyamihere773 | KToolBox   | Yuvi9587          | gallery-dl        | kumono |
-| ------------------------------------------------ | ------------------ | ------------- | ---------- | ----------------- | ----------------- | ------ |
-| Watchlist with new-post badges and notifications | Yes                | Yes           | Sync plans | -                 | -                 | -      |
-| Download new posts automatically                 | Yes                | Yes           | Yes        | -                 | -                 | -      |
-| Per-creator folder, mode and filters             | Yes                | Yes           | Per plan   | -                 | -                 | -      |
-| Favorites with notes                             | Yes                | Partly        | Yes        | Account favorites | Account favorites | -      |
-| History with download again and CSV              | Yes                | Yes           | Yes        | Yes               | -                 | -      |
-| Statistics                                       | Yes                | Yes           | Overview   | -                 | -                 | -      |
-| Offline gallery of everything downloaded         | **Yes**            | -             | -          | -                 | -                 | -      |
-| Find deleted or moved files and get them back    | Yes, by themselves | Yes           | -          | -                 | -                 | -      |
-| Crash-safe queue                                 | Yes                | Yes           | Yes        | Partly            | -                 | -      |
-| Read markers on posts                            | **Yes**            | -             | -          | -                 | -                 | -      |
-| Portable mode, full backup and restore           | **Yes**            | -             | -          | -                 | -                 | -      |
-| Browser extension hands downloads to the app     | **Yes**            | -             | -          | -                 | -                 | -      |
+| Feature                                                  | This app           | whyamihere773 | KToolBox   | Yuvi9587          | gallery-dl        | kumono |
+| -------------------------------------------------------- | ------------------ | ------------- | ---------- | ----------------- | ----------------- | ------ |
+| Watchlist with new-post badges and notifications         | Yes                | Yes           | Sync plans | -                 | -                 | -      |
+| Download new posts automatically                         | Yes                | Yes           | Yes        | -                 | -                 | -      |
+| Per-creator folder, mode and filters                     | Yes                | Yes           | Per plan   | -                 | -                 | -      |
+| Favorites with notes                                     | Yes                | Partly        | Yes        | Account favorites | Account favorites | -      |
+| History with download again and CSV                      | Yes                | Yes           | Yes        | Yes               | -                 | -      |
+| Statistics                                               | Yes                | Yes           | Overview   | -                 | -                 | -      |
+| Offline gallery of everything downloaded                 | **Yes**            | -             | -          | -                 | -                 | -      |
+| Find deleted or moved files and get them back            | Yes, by themselves | Yes           | -          | -                 | -                 | -      |
+| Sort files you already have, also from other downloaders | **Yes**            | -             | -          | -                 | -                 | -      |
+| Crash-safe queue                                         | Yes                | Yes           | Yes        | Partly            | -                 | -      |
+| Read markers on posts                                    | **Yes**            | -             | -          | -                 | -                 | -      |
+| Portable mode, full backup and restore                   | **Yes**            | -             | -          | -                 | -                 | -      |
+| Browser extension hands downloads to the app             | **Yes**            | -             | -          | -                 | -                 | -      |
 
 ## The app itself
 
-| Feature                                  | This app      | whyamihere773 | KToolBox  | Yuvi9587 | gallery-dl | kumono   |
-| ---------------------------------------- | ------------- | ------------- | --------- | -------- | ---------- | -------- |
-| Native app for Windows, macOS and Linux  | Yes           | Python        | Python    | Python   | Python     | Rust CLI |
-| Tray, start at sign-in, taskbar progress | Yes           | Partly        | -         | -        | -          | -        |
-| Languages                                | 9             | 14            | 7         | Some     | English    | English  |
-| Themes                                   | 6 and accents | Yes           | -         | Yes      | n/a        | n/a      |
-| Searchable help inside the app           | Yes           | Yes           | Docs site | -        | Docs site  | -        |
+| Feature                                  | This app                          | whyamihere773 | KToolBox  | Yuvi9587 | gallery-dl | kumono   |
+| ---------------------------------------- | --------------------------------- | ------------- | --------- | -------- | ---------- | -------- |
+| Native app for Windows, macOS and Linux  | Yes                               | Python        | Python    | Python   | Python     | Rust CLI |
+| Tray, start at sign-in, taskbar progress | Yes                               | Partly        | -         | -        | -          | -        |
+| Languages                                | 9                                 | 14            | 7         | Some     | English    | English  |
+| Themes                                   | 6, accents and 6 hand-drawn looks | Yes           | -         | Yes      | n/a        | n/a      |
+| Searchable help inside the app           | Yes                               | Yes           | Docs site | -        | Docs site  | -        |
 
 ## Left out on purpose
 
