@@ -114,6 +114,17 @@ export const LOCALES = ['en', 'ja', 'ko', 'zh_CN', 'es', 'pt_BR', 'ru', 'de', 'f
 export type Locale = (typeof LOCALES)[number];
 export const THEMES = ['midnight', 'graphite', 'plum', 'forest', 'ember', 'light'] as const;
 export type Theme = (typeof THEMES)[number];
+/** Hand-drawn looks. Any look but 'standard' brings its own colors. */
+export const LOOKS = [
+  'standard',
+  'ink',
+  'sketchbook',
+  'riso',
+  'blueprint',
+  'neon',
+  'sticker',
+] as const;
+export type Look = (typeof LOOKS)[number];
 export const ACCENTS = ['#8b7cf6', '#5aa9ff', '#3ccf91', '#f5a524', '#ff6b8b', '#22d3ee'] as const;
 export const FILE_CATEGORIES: readonly FileCategory[] = [
   'image',
@@ -173,6 +184,7 @@ export function isFilterEmpty(f: PostFilter): boolean {
 export interface Settings {
   language: 'auto' | Locale;
   theme: Theme | 'system';
+  look: Look;
   accent: string;
   reduceMotion: 'auto' | 'on' | 'off';
   downloadDir: string;
@@ -238,6 +250,7 @@ export interface Settings {
 export const DEFAULT_SETTINGS: Readonly<Settings> = Object.freeze({
   language: 'auto',
   theme: 'midnight',
+  look: 'standard',
   accent: ACCENTS[0],
   reduceMotion: 'auto',
   downloadDir: '',

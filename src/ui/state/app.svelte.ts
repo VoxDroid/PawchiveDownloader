@@ -17,11 +17,13 @@ import {
   type AppInfo,
   type JobSummary,
   type Locale,
+  type Look,
   type LogEntry,
   type QueueStatus,
   type Settings,
   type UpdateInfo,
 } from '../../lib/types';
+import { isHandLook, LOOK_INFO } from '../looks/looks';
 
 /**
  * Shared reactive state: settings (owned by the Rust side), the active
@@ -35,6 +37,8 @@ export const app = $state({
   watchNew: 0,
   watchChecking: false,
   systemDark: true,
+  /** Windows high contrast (forced colors) is on: hand-drawn looks step aside. */
+  forcedColors: false,
   info: null as AppInfo | null,
   update: null as UpdateInfo | null,
   queue: {
@@ -73,6 +77,9 @@ export function startApp(): Promise<void> {
     const media = matchMedia('(prefers-color-scheme: dark)');
     app.systemDark = media.matches;
     media.addEventListener('change', (e) => (app.systemDark = e.matches));
+    const forced = matchMedia('(forced-colors: active)');
+    app.forcedColors = forced.matches;
+    forced.addEventListener('change', (e) => (app.forcedColors = e.matches));
     await Promise.all([
       on<JobSummary[]>('jobs', (jobs) => {
         app.jobs = jobs;
@@ -157,13 +164,43 @@ export const fmt = {
 
 // ------------------------------------------------------------------ theme
 
-export function themeAttributes(): { theme: string; motion: string } {
+/**
+ * The look in use: the chosen one, or Standard while high contrast is on,
+ * since a hand-drawn look paints its own colors that high contrast can't
+ * replace.
+ */
+export function activeLook(): Look {
+  return app.forcedColors ? 'standard' : app.settings.look;
+}
+
+export function themeAttributes(): {
+  theme: string;
+  look: string;
+  accent: string;
+  motion: string;
+} {
   const s = app.settings;
-  const theme = s.theme === 'system' ? (app.systemDark ? 'midnight' : 'light') : s.theme;
+  // A hand-drawn look brings its own colors over the dark or the light theme.
+  const chosen = activeLook();
+  const look = isHandLook(chosen) ? LOOK_INFO[chosen] : null;
+  const theme = look
+    ? look.dark
+      ? 'midnight'
+      : 'light'
+    : s.theme === 'system'
+      ? app.systemDark
+        ? 'midnight'
+        : 'light'
+      : s.theme;
   const reduce =
     s.reduceMotion === 'on' ||
     (s.reduceMotion === 'auto' && matchMedia('(prefers-reduced-motion: reduce)').matches);
-  return { theme, motion: reduce ? 'reduced' : 'full' };
+  return {
+    theme,
+    look: look ? chosen : 'standard',
+    accent: look?.accent ?? s.accent,
+    motion: reduce ? 'reduced' : 'full',
+  };
 }
 
 /** Themes <html> and #app, and sets the page language. */
@@ -173,9 +210,10 @@ export function themeDocument(): void {
     for (const el of [document.documentElement, document.getElementById('app')]) {
       if (!el) continue;
       el.dataset.theme = attrs.theme;
+      el.dataset.look = attrs.look;
       el.dataset.motion = attrs.motion;
       el.dataset.blur = app.settings.blurPreviews ? 'on' : 'off';
-      el.style.setProperty('--accent', app.settings.accent);
+      el.style.setProperty('--accent', attrs.accent);
     }
     document.documentElement.lang = BCP47[app.locale];
     // Android draws the status and navigation bars over the page's color.
