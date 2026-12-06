@@ -42,17 +42,18 @@ It is the successor of [KemonoDownloader](#coming-from-kemonodownloader), and it
 
 ## At a glance
 
-|                         |                                                                                                            |
-| ----------------------- | ---------------------------------------------------------------------------------------------------------- |
-| **3 sites**             | Pawchive, Kemono and Coomer, with old kemono.su and coomer.su links still opening                          |
-| **7 outside hosts**     | Mega (decrypted locally), Google Drive, Dropbox, Pixeldrain, GoFile, MediaFire, direct links               |
-| **5.6 MB**              | the Windows installer download (7 MB portable); native installers for Windows, macOS (universal) and Linux |
-| **Android too**         | the same app on phones and tablets, with a phone layout and downloads that go on in the background         |
-| **Every file verified** | SHA-256 checked against the site's own hash, resumed after any interruption                                |
-| **Never stuck**         | dead media servers detected in seconds, thumbnails as a fallback, failed files retried later               |
-| **An offline Library**  | everything in your download folders by creator and post, with zoom, full screen and videos                 |
-| **9 languages**         | English, Japanese, Korean, Chinese, Spanish, Portuguese, Russian, German, French                           |
-| **About 200 tests**     | Rust engine, interface and end-to-end, run on Windows, macOS and Linux for every change                    |
+|                         |                                                                                                                        |
+| ----------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| **3 sites**             | Pawchive, Kemono and Coomer, with old kemono.su and coomer.su links still opening                                      |
+| **7 outside hosts**     | Mega (decrypted locally), Google Drive, Dropbox, Pixeldrain, GoFile, MediaFire, direct links                           |
+| **5.6 MB**              | the Windows installer download (7 MB portable); native installers for Windows, macOS (universal) and Linux             |
+| **Android too**         | the same app on phones and tablets, with a phone layout and downloads that go on in the background                     |
+| **Every file verified** | SHA-256 checked against the site's own hash, resumed after any interruption                                            |
+| **Never stuck**         | dead media servers detected in seconds, thumbnails as a fallback, failed files retried later                           |
+| **An offline Library**  | everything in your download folders by creator and post, with zoom, full screen and videos                             |
+| **6 hand-drawn looks**  | Night ink, Sketchbook, Riso print, Blueprint, Neon and Sticker pack, each [redrawing the whole app](#hand-drawn-looks) |
+| **9 languages**         | English, Japanese, Korean, Chinese, Spanish, Portuguese, Russian, German, French                                       |
+| **About 300 tests**     | Rust engine, interface and end-to-end, run on Windows, macOS and Linux for every change                                |
 
 How it compares with every other Pawchive, Kemono and Coomer downloader: [docs/COMPARISON.md](docs/COMPARISON.md).
 
@@ -142,53 +143,68 @@ Pair the two once: in the app, open **Settings > Browser extension**, turn it on
 
 **Managing**
 
-| Feature             | What it does                                                                                                                                                                                                                                                                            |
-| ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Download queue      | Pause, resume, cancel, retry and reorder downloads; follow speed, progress and every item, retry single files, open folders.                                                                                                                                                            |
-| Automatic retries   | Failed files go back in the queue by themselves after a chosen time, up to three times. Retry everything at once or export the failed list.                                                                                                                                             |
-| Download window     | Start downloads only at chosen times (for example at night); the computer is kept awake while they run.                                                                                                                                                                                 |
-| Disk space guard    | New downloads wait instead of failing when the drive is nearly full, and go on by themselves.                                                                                                                                                                                           |
-| When done           | Quit, sleep or shut down after the queue finishes, with a cancellable countdown.                                                                                                                                                                                                        |
-| Crash-safe          | The queue is saved continuously to a local SQLite library and picks up where it stopped. A library that can no longer be read is kept aside and a new one started, so the app always opens.                                                                                             |
-| Library             | An offline gallery of everything in your download folders, by creator and post, including files saved by another install, the browser extension or before the history was cleared: search, images or videos, slideshow, zoom, full screen, video playback with seeking. Nothing online. |
-| History             | Every finished download with its files, size, duration and errors. Show it in the folder, download it again, export CSV or JSON.                                                                                                                                                        |
-| Watchlist           | Follow creators on any site. They are checked on a schedule; new posts raise a badge and a notification and can be downloaded automatically, each with its own options.                                                                                                                 |
-| Favorites           | Bookmark posts and creators with notes, download them again in one click, import and export the list.                                                                                                                                                                                   |
-| Statistics          | Lifetime totals, the last twelve months, most downloaded creators, files by kind, and a check that finds deleted or moved files and downloads just those again.                                                                                                                         |
-| Portable mode       | With a `data` folder next to the program, everything stays there, so the app runs from a USB stick.                                                                                                                                                                                     |
-| Backup              | Settings, watchlist, favorites and history in one file, restored on another computer.                                                                                                                                                                                                   |
-| Tray and background | Closing the window keeps the app in the tray; progress shows on the tray tooltip and the taskbar button. Optional start at sign-in.                                                                                                                                                     |
-| Notifications       | Finished downloads, problems and new posts, in your language, optionally without titles or names.                                                                                                                                                                                       |
-| Logs and help       | A live, searchable activity log, also written to a rotating file, and a searchable guide inside the app.                                                                                                                                                                                |
-| Update check        | Looks for a newer version and points to Ko-fi (or the source). It never installs anything by itself.                                                                                                                                                                                    |
+| Feature             | What it does                                                                                                                                                                                                                                                                                                                        |
+| ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Download queue      | Pause, resume, cancel, retry and reorder downloads; follow speed, progress and every item, retry single files, open folders.                                                                                                                                                                                                        |
+| Automatic retries   | Failed files go back in the queue by themselves after a chosen time, up to three times. Retry everything at once or export the failed list.                                                                                                                                                                                         |
+| Download window     | Start downloads only at chosen times (for example at night); the computer is kept awake while they run.                                                                                                                                                                                                                             |
+| Disk space guard    | New downloads wait instead of failing when the drive is nearly full, and go on by themselves.                                                                                                                                                                                                                                       |
+| When done           | Quit, sleep or shut down after the queue finishes, with a cancellable countdown.                                                                                                                                                                                                                                                    |
+| Crash-safe          | The queue is saved continuously to a local SQLite library and picks up where it stopped. A library that can no longer be read is kept aside and a new one started, so the app always opens.                                                                                                                                         |
+| Library             | An offline gallery of everything in your download folders, by creator and post, including files saved by another install, the browser extension or before the history was cleared: search, images or videos, slideshow, zoom, full screen, video playback with seeking. Nothing online.                                             |
+| History             | Every finished download with its files, size, duration and errors. Show it in the folder, download it again, export CSV or JSON.                                                                                                                                                                                                    |
+| Watchlist           | Follow creators on any site. They are checked on a schedule; new posts raise a badge and a notification and can be downloaded automatically, each with its own options.                                                                                                                                                             |
+| Favorites           | Bookmark posts and creators with notes, download them again in one click, import and export the list.                                                                                                                                                                                                                               |
+| Statistics          | Lifetime totals, the last twelve months, most downloaded creators, files by kind, and a check that finds deleted or moved files and downloads just those again (also on the Tools page).                                                                                                                                            |
+| Organize files      | On the Tools page: renames and moves files you already have to the folder and file names set in Settings, also files saved by older versions or by other downloaders such as KemonoDownloader. Files are recognised by their content, every move is shown before anything happens, nothing is overwritten, and a run can be undone. |
+| Portable mode       | With a `data` folder next to the program, everything stays there, so the app runs from a USB stick.                                                                                                                                                                                                                                 |
+| Backup              | Settings, watchlist, favorites and history in one file, restored on another computer.                                                                                                                                                                                                                                               |
+| Tray and background | Closing the window keeps the app in the tray; progress shows on the tray tooltip and the taskbar button. Optional start at sign-in.                                                                                                                                                                                                 |
+| Notifications       | Finished downloads, problems and new posts, in your language, optionally without titles or names.                                                                                                                                                                                                                                   |
+| Logs and help       | A live, searchable activity log, also written to a rotating file, and a searchable guide inside the app.                                                                                                                                                                                                                            |
+| Update check        | Looks for a newer version and points to Ko-fi (or the source). It never installs anything by itself.                                                                                                                                                                                                                                |
 
 **Interface**
 
-| Feature         | What it does                                                                                                                                                                                                                                                                                   |
-| --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Nine languages  | English, Japanese, Korean, Simplified Chinese, Spanish, Brazilian Portuguese, Russian, German and French, switchable live.                                                                                                                                                                     |
-| Six themes      | Midnight, Graphite, Plum, Forest, Ember and Light, or Match system, with six accent colors or your own.                                                                                                                                                                                        |
-| Compact mode    | The sidebar folds to icons (Ctrl+B); tooltips float above everything and never get cut off.                                                                                                                                                                                                    |
-| Settings search | Find any setting by typing (Ctrl+F).                                                                                                                                                                                                                                                           |
-| Privacy blur    | Thumbnails, avatars, banners and the Library stay blurred until pointed at, for sharing the screen or working in public.                                                                                                                                                                       |
-| Typography      | JetBrains Mono Nerd Font throughout; every icon is drawn from the font's own outlines, centered on its shape.                                                                                                                                                                                  |
-| Keyboard        | Ctrl+L link bar, Ctrl+V paste a link, Ctrl+Shift+B batch, Ctrl+B sidebar, Ctrl+1 to Ctrl+9 pages, Ctrl+, settings, Ctrl+F settings search, Alt+Left and Alt+Right back and forward; in the viewers arrows, + and -, 0, 1, F, Space and Esc. The full list is in Settings > Keyboard shortcuts. |
-| Network         | System proxy, no proxy, a custom HTTP, HTTPS or SOCKS5 proxy, or Tor; a total speed limit.                                                                                                                                                                                                     |
+| Feature          | What it does                                                                                                                                                                                                                                                                                   |
+| ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Nine languages   | English, Japanese, Korean, Simplified Chinese, Spanish, Brazilian Portuguese, Russian, German and French, switchable live.                                                                                                                                                                     |
+| Six themes       | Midnight, Graphite, Plum, Forest, Ember and Light, or Match system, with six accent colors or your own.                                                                                                                                                                                        |
+| Hand-drawn looks | Night ink, Sketchbook, Riso print, Blueprint, Neon and Sticker pack. Each redraws every icon in its own style and brings its own colors, paper, panels and buttons, with a waving cat on empty pages; Standard keeps your theme and accent. [See them](#hand-drawn-looks).                     |
+| Compact mode     | The sidebar folds to icons (Ctrl+B); tooltips float above everything and never get cut off.                                                                                                                                                                                                    |
+| Settings search  | Find any setting by typing (Ctrl+F).                                                                                                                                                                                                                                                           |
+| Privacy blur     | Thumbnails, avatars, banners and the Library stay blurred until pointed at, for sharing the screen or working in public.                                                                                                                                                                       |
+| Typography       | JetBrains Mono Nerd Font throughout; every icon is drawn from the font's own outlines, centered on its shape.                                                                                                                                                                                  |
+| Keyboard         | Ctrl+L link bar, Ctrl+V paste a link, Ctrl+Shift+B batch, Ctrl+B sidebar, Ctrl+1 to Ctrl+9 pages, Ctrl+, settings, Ctrl+F settings search, Alt+Left and Alt+Right back and forward; in the viewers arrows, + and -, 0, 1, F, Space and Esc. The full list is in Settings > Keyboard shortcuts. |
+| Network          | System proxy, no proxy, a custom HTTP, HTTPS or SOCKS5 proxy, or Tor; a total speed limit.                                                                                                                                                                                                     |
 
 ## Screenshots
 
-|                                                               |                                                                        |
-| ------------------------------------------------------------- | ---------------------------------------------------------------------- |
-| ![Start page](docs/screenshots/browse.png)                    | ![A post with its files](docs/screenshots/post.png)                    |
-| ![The Library](docs/screenshots/library.png)                  | ![The Library's viewer with zoom](docs/screenshots/library-viewer.png) |
-| ![Outside links of a post](docs/screenshots/links.png)        | ![Creator search](docs/screenshots/search.png)                         |
-| ![Downloads](docs/screenshots/downloads.png)                  | ![Compact sidebar](docs/screenshots/compact.png)                       |
-| ![Watchlist](docs/screenshots/watchlist.png)                  | ![Statistics](docs/screenshots/statistics.png)                         |
-| ![Favorites](docs/screenshots/favorites.png)                  | ![History](docs/screenshots/history.png)                               |
-| ![Settings](docs/screenshots/settings.png)                    | ![Pairing with the browser extension](docs/screenshots/pairing.png)    |
-| ![Batch queue, light theme](docs/screenshots/batch-light.png) | ![The welcome screen of a first start](docs/screenshots/setup.png)     |
+|                                                                            |                                                                        |
+| -------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| ![Start page](docs/screenshots/browse.png)                                 | ![A post with its files](docs/screenshots/post.png)                    |
+| ![The Library](docs/screenshots/library.png)                               | ![The Library's viewer with zoom](docs/screenshots/library-viewer.png) |
+| ![Outside links of a post](docs/screenshots/links.png)                     | ![Creator search](docs/screenshots/search.png)                         |
+| ![Downloads](docs/screenshots/downloads.png)                               | ![Compact sidebar](docs/screenshots/compact.png)                       |
+| ![Watchlist](docs/screenshots/watchlist.png)                               | ![Statistics](docs/screenshots/statistics.png)                         |
+| ![Favorites](docs/screenshots/favorites.png)                               | ![History](docs/screenshots/history.png)                               |
+| ![Settings](docs/screenshots/settings.png)                                 | ![Pairing with the browser extension](docs/screenshots/pairing.png)    |
+| ![Batch queue, light theme](docs/screenshots/batch-light.png)              | ![The welcome screen of a first start](docs/screenshots/setup.png)     |
+| ![Organize downloaded files on the Tools page](docs/screenshots/tools.png) | ![Picking a hand-drawn look in Settings](docs/screenshots/looks.png)   |
 
-On Android phones:
+### Hand-drawn looks
+
+Settings > Appearance > Look redraws the whole app, every icon included. Here is the same creator page in each of the six:
+
+| ![Night ink](docs/screenshots/look-ink.png)    | ![Sketchbook](docs/screenshots/look-sketchbook.png) |
+| ---------------------------------------------- | --------------------------------------------------- |
+| **Night ink**: wobbly ink lines on a dark page | **Sketchbook**: pencil with hatching on paper       |
+| ![Riso print](docs/screenshots/look-riso.png)  | ![Blueprint](docs/screenshots/look-blueprint.png)   |
+| **Riso print**: two offset print inks          | **Blueprint**: white drafting lines on blue         |
+| ![Neon](docs/screenshots/look-neon.png)        | ![Sticker pack](docs/screenshots/look-sticker.png)  |
+| **Neon**: glowing tubes on a dark wall         | **Sticker pack**: die-cut stickers                  |
+
+### On Android phones
 
 | ![Start page](docs/screenshots/android-browse.png)   | ![A creator's posts](docs/screenshots/android-creator.png) | ![Downloads](docs/screenshots/android-downloads.png)                               | ![The Library](docs/screenshots/android-library.png) |
 | ---------------------------------------------------- | ---------------------------------------------------------- | ---------------------------------------------------------------------------------- | ---------------------------------------------------- |
@@ -248,7 +264,7 @@ Every value is cleaned so names are valid on Windows, macOS and Linux, cannot hi
 
 | Group                  | Settings                                                                                                                                                                                                                                                                                                                                                                                            |
 | ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Appearance             | Language, theme, accent color, animations, blur previews                                                                                                                                                                                                                                                                                                                                            |
+| Appearance             | Language, look, theme, accent color, animations, blur previews                                                                                                                                                                                                                                                                                                                                      |
 | Downloads              | Download folder, default format, fast mode, simultaneous downloads (up to 5), time between requests (at least 1 s), speed limit, retries, automatic retries, download window, keep awake, free space to keep, existing files, duplicate skipping, checksums, preview-only files, thumbnail fallback, post text, metadata, outside links, links file, comments, announcements, unpacking, file types |
 | File names             | Folder, file and ZIP templates, words to remove                                                                                                                                                                                                                                                                                                                                                     |
 | Filters                | Keywords, skip words, where to look, newest posts, file types and names to keep or skip                                                                                                                                                                                                                                                                                                             |
@@ -325,6 +341,7 @@ src-tauri/            Rust: the app and its download engine
   src/jobs/           job model, filters, planning, engine, transfers, ZIP, unpacking
   src/store/          SQLite library: queue, history, hashes, watchlist, favorites, read marks
   src/library.rs      statistics and the missing-file check
+  src/organize.rs     Tools: organizing downloaded files, and undoing it
   src/gallery.rs      the Library: folder scan, thumbnails, the pdl-media protocol
   src/bridge.rs       the browser extension's local server
   src/power.rs        keep-awake, free space, sleep and shut down
@@ -335,8 +352,8 @@ src-tauri/            Rust: the app and its download engine
   src/commands.rs     what the interface can call
   tests/              integration tests against a mock site, and live checks
 src/                  Svelte 5 interface
-  features/           Browse, Downloads, Library, History, Watchlist, Favorites, Statistics, Logs, Settings, Help, About
-  ui/                 components, layout, theme, state
+  features/           Browse, Downloads, Library, History, Watchlist, Favorites, Statistics, Tools, Logs, Settings, Help, About
+  ui/                 components, layout, theme, hand-drawn looks, state
   lib/                bridge to Rust, demo backend, translations, helpers
 tests/                Vitest unit and component tests, Playwright UI tests
 scripts/              font subsetting, icon outlines, icon rendering, translations, screenshots

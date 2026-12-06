@@ -198,6 +198,14 @@ await page.getByRole('button', { name: 'Check now' }).click();
 await page.getByText(/files are missing/).waitFor();
 await shot('statistics');
 
+// Organize downloaded files, with the plan shown before anything moves.
+await nav('Tools');
+await page.getByRole('button', { name: 'Find creators' }).click();
+await page.getByRole('heading', { name: 'Creators in this folder' }).waitFor();
+await page.getByRole('button', { name: 'Compare files' }).click();
+await page.getByText('To move', { exact: true }).first().waitFor({ timeout: 30_000 });
+await shot('tools');
+
 await nav('Library');
 await page
   .getByText(/^\d+ images$/)
@@ -228,6 +236,49 @@ await bridge.evaluate((el) => el.scrollIntoView({ block: 'center' }));
 await shot('pairing');
 await page.evaluate(() => document.querySelector('main')?.scrollTo(0, 0));
 
+// The hand-drawn looks, each on a creator's page, and the picker itself.
+const looks = {
+  ink: 'Night ink',
+  sketchbook: 'Sketchbook',
+  riso: 'Riso print',
+  blueprint: 'Blueprint',
+  neon: 'Neon',
+  sticker: 'Sticker pack',
+};
+// Waits for the "Saved" note of a changed setting to go away.
+const noToast = () =>
+  page
+    .locator('.toast')
+    .first()
+    .waitFor({ state: 'detached', timeout: 8000 })
+    .catch(() => undefined);
+const pickLook = (name) =>
+  page
+    .locator('.looks button')
+    .filter({ hasText: new RegExp(`^\\s*${name}\\s*$`) })
+    .click();
+for (const [id, name] of Object.entries(looks)) {
+  await nav('Settings');
+  await pickLook(name);
+  if (id === 'sketchbook') {
+    await noToast();
+    await page.locator('.looks').evaluate((el) => el.scrollIntoView({ block: 'center' }));
+    await shot('looks');
+  }
+  await nav('Browse');
+  await open('https://pawchive.pw/patreon/user/48151623');
+  await page.getByText('50 of 50 loaded').waitFor();
+  // Browse keeps the picked rows, so pick only what is not picked yet.
+  for (const i of [1, 2, 4]) {
+    if ((await rows.nth(i).getAttribute('aria-selected')) !== 'true') await rows.nth(i).click();
+  }
+  await page.evaluate(() => document.querySelector('main')?.scrollTo(0, 0));
+  await noToast();
+  await shot(`look-${id}`);
+}
+await nav('Settings');
+await pickLook('Standard');
+
 await page.getByRole('button', { name: 'Light' }).click();
 await nav('Browse');
 await page.keyboard.press('Control+Shift+B');
@@ -237,6 +288,7 @@ await page
   .fill(
     'https://pawchive.pw/patreon/user/48151623\nhttps://pawchive.pw/fanbox/user/90210\nhttps://pawchive.pw/patreon/user/777001/post/175580042',
   );
+await noToast();
 await shot('batch-light');
 
 await phoneShots();

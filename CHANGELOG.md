@@ -6,6 +6,12 @@ All notable changes to Pawchive Downloader. The format follows
 
 ## [Unreleased]
 
+## [2.3.0] - 2026-12-06
+
+A Tools page sorts the files you already have into the folders and names set
+in Settings, also files from KemonoDownloader and other downloaders, and six
+hand-drawn looks redraw the whole app.
+
 ### Added
 
 - A Tools page in the desktop app, with Organize downloaded files: it
@@ -693,7 +699,8 @@ The first version of the desktop app, a private test build.
   and component tests, Playwright interface tests; CI on Windows, macOS and
   Linux.
 
-[Unreleased]: https://github.com/VoxDroid/PawchiveDownloader/compare/v2.2.0...HEAD
+[Unreleased]: https://github.com/VoxDroid/PawchiveDownloader/compare/v2.3.0...HEAD
+[2.3.0]: https://github.com/VoxDroid/PawchiveDownloader/compare/v2.2.0...v2.3.0
 [2.2.0]: https://github.com/VoxDroid/PawchiveDownloader/compare/v2.1.2...v2.2.0
 [2.1.2]: https://github.com/VoxDroid/PawchiveDownloader/compare/v2.1.1...v2.1.2
 [2.1.1]: https://github.com/VoxDroid/PawchiveDownloader/compare/v2.1.0...v2.1.1
