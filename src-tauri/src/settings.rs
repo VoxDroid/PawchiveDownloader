@@ -15,6 +15,16 @@ use crate::pawchive::types::FileCategory;
 
 pub const LOCALES: [&str; 9] = ["en", "ja", "ko", "zh_CN", "es", "pt_BR", "ru", "de", "fr"];
 pub const THEMES: [&str; 6] = ["midnight", "graphite", "plum", "forest", "ember", "light"];
+/// Hand-drawn looks. A look other than "standard" brings its own colors.
+pub const LOOKS: [&str; 7] = [
+    "standard",
+    "ink",
+    "sketchbook",
+    "riso",
+    "blueprint",
+    "neon",
+    "sticker",
+];
 /// Pawchive asks for at most five downloads at once...
 pub const MAX_CONCURRENCY: u32 = 5;
 /// ...and at most one new request a second.
@@ -72,6 +82,7 @@ pub struct Settings {
     // Appearance
     pub language: String,
     pub theme: String,
+    pub look: String,
     pub accent: String,
     pub reduce_motion: String,
     // Downloads
@@ -207,6 +218,7 @@ impl Default for Settings {
         Self {
             language: "auto".into(),
             theme: "midnight".into(),
+            look: LOOKS[0].into(),
             accent: ACCENTS[0].into(),
             reduce_motion: "auto".into(),
             download_dir: default_download_dir(),
@@ -363,6 +375,7 @@ pub fn coerce(input: &Value) -> Settings {
     Settings {
         language: one_of(g("language"), &languages, &d.language),
         theme: one_of(g("theme"), &themes, &d.theme),
+        look: one_of(g("look"), &LOOKS, &d.look),
         accent,
         reduce_motion: one_of(g("reduceMotion"), &["auto", "on", "off"], &d.reduce_motion),
         download_dir,
@@ -519,6 +532,16 @@ mod tests {
         let d = Settings::default();
         assert_eq!(coerce(&serde_json::to_value(&d).unwrap()), d);
         assert_eq!(coerce(&json!(null)), d);
+    }
+
+    #[test]
+    fn looks_are_kept_or_reset() {
+        assert_eq!(Settings::default().look, "standard");
+        for look in LOOKS {
+            assert_eq!(coerce(&json!({ "look": look })).look, look);
+        }
+        assert_eq!(coerce(&json!({ "look": "crayon" })).look, "standard");
+        assert_eq!(coerce(&json!({ "look": 3 })).look, "standard");
     }
 
     #[test]

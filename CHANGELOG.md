@@ -26,6 +26,15 @@ All notable changes to Pawchive Downloader. The format follows
   long list of files that could not be moved shows the first fifty; the
   logs hold all of them. (#44)
 - The Missing files check is also reachable from the Tools page.
+- Hand-drawn looks, an extra choice in Settings > Appearance > Look: Night
+  ink, Sketchbook, Riso print, Blueprint, Neon and Sticker pack. Each one
+  redraws every icon in its own style (wobbly ink, pencil with hatching,
+  two offset print inks, drafting lines, glowing tubes, die-cut stickers),
+  brings its own colors, paper or wall, panels, buttons and highlights,
+  and puts a waving cat on empty pages. The icons are drawn by the app
+  from the ones it already has, so the looks add little to the download.
+  Standard stays the default and keeps the theme and accent color chosen.
+  With Windows high contrast on, the app uses Standard until it is off.
 
 ### Changed
 

@@ -112,6 +112,23 @@ test('settings change the theme and the language', async ({ page }) => {
   await expect(page.locator('html')).toHaveAttribute('lang', 'ja');
 });
 
+test('a hand-drawn look redraws the app and Standard brings it back', async ({ page }) => {
+  await page.keyboard.press('Control+,');
+  const nav = page.getByRole('navigation').first();
+  await expect(nav.locator('svg.hand')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Riso print' }).click();
+  await expect(page.locator('html')).toHaveAttribute('data-look', 'riso');
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+  await expect(page.getByText('Riso print brings its own colors.', { exact: false })).toBeVisible();
+  expect(await nav.locator('svg.hand').count()).toBeGreaterThan(5);
+  await page.getByRole('button', { name: 'Neon' }).click();
+  await expect(page.locator('html')).toHaveAttribute('data-look', 'neon');
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'midnight');
+  await page.getByRole('button', { name: 'Standard' }).click();
+  await expect(page.locator('html')).toHaveAttribute('data-look', 'standard');
+  await expect(nav.locator('svg.hand')).toHaveCount(0);
+});
+
 test('the help guide can be searched', async ({ page }) => {
   await page.getByRole('link', { name: 'Help', exact: true }).click();
   await page.getByRole('textbox', { name: 'Search the guide' }).fill('socks5');

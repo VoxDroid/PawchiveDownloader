@@ -1,7 +1,10 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
   import type { IconName } from '../icons.generated';
+  import { isHandLook } from '../looks/looks';
+  import { activeLook } from '../state/app.svelte';
   import Icon from './Icon.svelte';
+  import Mascot from './Mascot.svelte';
 
   let {
     icon = 'paw',
@@ -16,10 +19,18 @@
     children?: Snippet;
     compact?: boolean;
   } = $props();
+
+  const look = $derived(activeLook());
+  // The waving cat fits an empty page, not a failure.
+  const failure = $derived(icon === 'error' || icon === 'cloudOff');
 </script>
 
 <div class="empty" class:compact>
-  <div class="badge"><Icon name={icon} size={compact ? 20 : 26} /></div>
+  {#if isHandLook(look) && !compact && !failure}
+    <Mascot {look} />
+  {:else}
+    <div class="badge"><Icon name={icon} size={compact ? 20 : 26} /></div>
+  {/if}
   <h3>{title}</h3>
   {#if body}<p>{body}</p>{/if}
   {#if children}<div class="actions">{@render children()}</div>{/if}

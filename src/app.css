@@ -1,5 +1,6 @@
 @import './ui/styles/theme.css';
 @import './ui/styles/base.css';
+@import './ui/styles/looks.css';
 
 @font-face {
   font-family: 'PDL JetBrains Mono';
