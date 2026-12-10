@@ -367,7 +367,10 @@ pub fn plan_post(
                 &options.archive_template,
                 &folder_ctx,
             );
-            sanitize_path(&format!("{} - comments.txt", archive.trim_end_matches(".zip")))
+            sanitize_path(&format!(
+                "{} - comments.txt",
+                archive.trim_end_matches(".zip")
+            ))
         } else if shared_folder {
             in_folder(&format!("{safe_id}_comments.txt"))
         } else {

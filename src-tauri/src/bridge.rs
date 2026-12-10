@@ -401,10 +401,15 @@ async fn create_job(
                 post.links = crate::pawchive::links::file_host_links(&post.content_html);
                 post.passwords = crate::pawchive::links::passwords(&post.content_html);
             } else {
-                post.links.retain(|l| crate::hosts::detect(l).is_some());
+                post.links.retain(|l| {
+                    crate::hosts::is_public_http_url(l) && crate::hosts::detect(l).is_some()
+                });
             }
-            post.files
-                .retain(|f| f.url.as_deref().is_none_or(crate::hosts::is_public_http_url));
+            post.files.retain(|f| {
+                f.url
+                    .as_deref()
+                    .is_none_or(crate::hosts::is_public_http_url)
+            });
         }
     }
     let (job_id, duplicate) = ctx.core.engine.create_checked(request);

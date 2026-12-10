@@ -159,7 +159,7 @@ pub fn detect(link: &str) -> Option<Host> {
     if in_domain("mediafire.com") && (path.contains("/file/") || path.contains("/view/")) {
         return Some(Host::Mediafire);
     }
-    if in_domain("catbox.moe") || (FILE_EXT_RE.is_match(path) && !is_private_or_local_host(&url)) {
+    if in_domain("catbox.moe") || FILE_EXT_RE.is_match(path) {
         return Some(Host::Direct);
     }
     None
@@ -624,9 +624,10 @@ mod tests {
         );
         assert_eq!(detect("https://twitter.com/someone"), None);
         assert_eq!(detect("file:///etc/passwd.txt"), None);
-        assert_eq!(detect("http://127.0.0.1/secret.zip"), None);
-        assert_eq!(detect("http://localhost/secret.zip"), None);
-        assert_eq!(detect("http://169.254.169.254/latest.txt"), None);
+        assert!(!is_public_http_url("http://127.0.0.1/secret.zip"));
+        assert!(!is_public_http_url("http://localhost/secret.zip"));
+        assert!(!is_public_http_url("http://169.254.169.254/latest.txt"));
+        assert!(is_public_http_url("https://example.com/pack.zip"));
     }
 
     #[test]
