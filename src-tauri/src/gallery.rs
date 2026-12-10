@@ -717,7 +717,7 @@ fn read_part(path: &Path, start: u64, end: u64) -> std::io::Result<Vec<u8>> {
 
 /// Serves a recorded file: the whole image, or a piece of a video.
 pub fn serve_file(path: &Path, range: Option<&str>) -> Served {
-    let Some(kind) = kind_of(path) else {
+    let Some(_kind) = kind_of(path) else {
         return Served::status(403);
     };
     let Ok(len) = std::fs::metadata(path).map(|m| m.len()) else {
@@ -729,6 +729,7 @@ pub fn serve_file(path: &Path, range: Option<&str>) -> Served {
         // The address is the file's content hash, so it never changes.
         ("Cache-Control", "max-age=31536000, immutable".to_string()),
     ];
+    const MAX_FULL_READ: u64 = 64 * 1024 * 1024;
     let wanted = match range {
         Some(r) => match parse_range(r, len) {
             Some(span) => Some(span),
@@ -741,9 +742,6 @@ pub fn serve_file(path: &Path, range: Option<&str>) -> Served {
                 };
             }
         },
-        // A big video without a range: answer with its start, the player
-        // asks for the rest.
-        None if kind == MediaKind::Video && len > CHUNK * 4 => Some((0, CHUNK - 1)),
         None => None,
     };
     match wanted {
@@ -758,6 +756,7 @@ pub fn serve_file(path: &Path, range: Option<&str>) -> Served {
             }
             Err(_) => Served::status(500),
         },
+        None if len > MAX_FULL_READ => Served::status(413),
         None => match std::fs::read(path) {
             Ok(body) => Served {
                 status: 200,
@@ -783,12 +782,16 @@ pub fn can_thumbnail(path: &Path) -> bool {
 
 /// Makes a JPEG thumbnail (THUMB_SIZE on its longest side). Blocking.
 pub fn make_thumbnail(src: &Path, dest: &Path) -> Result<(), String> {
-    let image = image::ImageReader::open(src)
+    let mut reader = image::ImageReader::open(src)
         .map_err(|e| e.to_string())?
         .with_guessed_format()
-        .map_err(|e| e.to_string())?
-        .decode()
         .map_err(|e| e.to_string())?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(16_384);
+    limits.max_image_height = Some(16_384);
+    limits.max_alloc = Some(512 * 1024 * 1024);
+    reader.limits(limits);
+    let image = reader.decode().map_err(|e| e.to_string())?;
     let small = image.thumbnail(THUMB_SIZE, THUMB_SIZE).to_rgba8();
     let mut rgb = image::RgbImage::new(small.width(), small.height());
     for (x, y, p) in small.enumerate_pixels() {

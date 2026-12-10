@@ -91,6 +91,9 @@ function fitPathLength(segments: string[]): string {
         segments[last] as string,
         Math.max(16, (segments[last] as string).length - excess),
       );
+      while (total() > MAX_PATH_LENGTH && segments.length > 2) {
+        segments.splice(1, 1);
+      }
       break;
     }
     segments[longest] =

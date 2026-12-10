@@ -151,6 +151,9 @@ fn fit_path_length(mut segments: Vec<String>) -> String {
             let len = char_len(&segments[last]);
             segments[last] =
                 truncate_keeping_extension(&segments[last], len.saturating_sub(excess).max(16));
+            while total(&segments) > MAX_PATH_LENGTH && segments.len() > 2 {
+                segments.remove(1);
+            }
             break;
         }
         segments[longest] = if longest == last {

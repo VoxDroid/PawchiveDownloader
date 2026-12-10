@@ -96,6 +96,12 @@ describe('sanitizePath', () => {
     expect(path.length).toBeLessThanOrEqual(MAX_PATH_LENGTH);
     expect(path.split('/')[0]?.endsWith('.')).toBe(false);
   });
+
+  it('caps deeply nested short folders within MAX_PATH_LENGTH', () => {
+    const path = sanitizePath(`${Array(35).fill('abcdefgh').join('/')}/file.png`);
+    expect(path.length).toBeLessThanOrEqual(MAX_PATH_LENGTH);
+    expect(path.endsWith('/file.png')).toBe(true);
+  });
 });
 
 describe('templates', () => {

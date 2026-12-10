@@ -122,6 +122,13 @@ static FILE_EXT_RE: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 /// Which host a link belongs to, when the app can download from it.
+pub fn is_public_http_url(link: &str) -> bool {
+    let Ok(url) = Url::parse(link) else {
+        return false;
+    };
+    matches!(url.scheme(), "http" | "https") && !is_private_or_local_host(&url)
+}
+
 pub fn detect(link: &str) -> Option<Host> {
     let url = Url::parse(link).ok()?;
     if !matches!(url.scheme(), "http" | "https") {

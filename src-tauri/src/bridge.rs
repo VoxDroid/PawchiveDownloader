@@ -400,7 +400,11 @@ async fn create_job(
             if !post.content_html.is_empty() {
                 post.links = crate::pawchive::links::file_host_links(&post.content_html);
                 post.passwords = crate::pawchive::links::passwords(&post.content_html);
+            } else {
+                post.links.retain(|l| crate::hosts::detect(l).is_some());
             }
+            post.files
+                .retain(|f| f.url.as_deref().is_none_or(crate::hosts::is_public_http_url));
         }
     }
     let (job_id, duplicate) = ctx.core.engine.create_checked(request);
@@ -449,7 +453,10 @@ async fn watch(
     let service = body.service.trim();
     let creator_id = body.creator_id.trim();
     let fits = |s: &str| !s.is_empty() && s.chars().count() <= 100;
-    if !fits(service) || !fits(creator_id) {
+    if !fits(service)
+        || !fits(creator_id)
+        || !crate::pawchive::urls::valid_service_and_id(service, creator_id)
+    {
         return error(StatusCode::BAD_REQUEST, "bad-creator");
     }
     let name: String = body.name.trim().chars().take(200).collect();
