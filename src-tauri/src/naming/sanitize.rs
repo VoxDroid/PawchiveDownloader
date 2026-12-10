@@ -156,7 +156,9 @@ fn fit_path_length(mut segments: Vec<String>) -> String {
         segments[longest] = if longest == last {
             truncate_keeping_extension(&current, target)
         } else {
-            let cut = take_chars(&current, target).trim_end().to_string();
+            let cut = take_chars(&current, target)
+                .trim_end_matches(|c: char| c.is_whitespace() || c == '.')
+                .to_string();
             if cut.is_empty() {
                 "_".into()
             } else {
@@ -213,6 +215,10 @@ mod tests {
         assert!(out.ends_with(".jpg"));
         let unicode = format!("{}/{}.png", "日".repeat(130), "本".repeat(130));
         assert!(sanitize_path(&unicode).chars().count() <= MAX_PATH_LENGTH);
+        let dotted = format!("{}.{}/file.png", "a".repeat(100), "b".repeat(120));
+        let dotted_out = sanitize_path(&dotted);
+        assert!(dotted_out.chars().count() <= MAX_PATH_LENGTH);
+        assert!(!dotted_out.split('/').next().unwrap().ends_with('.'));
     }
 }
 

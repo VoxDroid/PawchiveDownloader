@@ -90,6 +90,12 @@ describe('sanitizePath', () => {
     const path = sanitizePath(`${'d'.repeat(8)}/${'e'.repeat(8)}/${'f'.repeat(119)}.png`);
     expect(path.length).toBeLessThanOrEqual(MAX_PATH_LENGTH);
   });
+
+  it('strips trailing dots when shortening folder segments', () => {
+    const path = sanitizePath(`${'a'.repeat(100)}.${'b'.repeat(120)}/file.png`);
+    expect(path.length).toBeLessThanOrEqual(MAX_PATH_LENGTH);
+    expect(path.split('/')[0]?.endsWith('.')).toBe(false);
+  });
 });
 
 describe('templates', () => {
@@ -164,6 +170,9 @@ describe('path builders', () => {
       'Pawchive/Histy/175580645.zip',
     );
     expect(buildArchivePath('Pawchive/{creator}', '{post_id}', ctx)).toBe(
+      'Pawchive/Histy/175580645.zip',
+    );
+    expect(buildArchivePath('Pawchive\\{creator}\\{title}/', '{post_id}', ctx)).toBe(
       'Pawchive/Histy/175580645.zip',
     );
   });

@@ -272,7 +272,7 @@ pub fn extract_links(text: &str) -> Vec<(String, PageRef)> {
     let mut seen = std::collections::HashSet::new();
     let mut out = Vec::new();
     for m in LINK_RE.find_iter(text) {
-        let link = m.as_str().trim_end_matches(&[')', ']', ',', '.', ';'][..]);
+        let link = m.as_str().trim_end_matches(&['.', ',', ';', ':', '!', '?', ')', ']', '>'][..]);
         let parsed = parse_page_url(link);
         if parsed == PageRef::Other {
             continue;

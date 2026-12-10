@@ -89,6 +89,31 @@ fn host_name(url: &Url) -> String {
         .to_ascii_lowercase()
 }
 
+fn is_private_ipv4(ip: std::net::Ipv4Addr) -> bool {
+    ip.is_loopback() || ip.is_private() || ip.is_link_local() || ip.is_unspecified()
+}
+
+fn is_private_or_local_host(url: &Url) -> bool {
+    match url.host() {
+        Some(url::Host::Domain(domain)) => {
+            let lower = domain.to_ascii_lowercase();
+            lower == "localhost" || lower.ends_with(".localhost")
+        }
+        Some(url::Host::Ipv4(ip)) => is_private_ipv4(ip),
+        Some(url::Host::Ipv6(ip)) => {
+            if ip.is_loopback() || ip.is_unspecified() {
+                return true;
+            }
+            if let Some(v4) = ip.to_ipv4_mapped() {
+                return is_private_ipv4(v4);
+            }
+            let first = ip.segments()[0];
+            (first & 0xfe00) == 0xfc00 || (first & 0xffc0) == 0xfe80
+        }
+        None => true,
+    }
+}
+
 static FILE_EXT_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
         r"(?i)\.(zip|rar|7z|png|jpe?g|gif|webp|mp4|webm|mkv|mov|mp3|wav|flac|pdf|psd|clip|txt)$",
@@ -99,6 +124,9 @@ static FILE_EXT_RE: LazyLock<Regex> = LazyLock::new(|| {
 /// Which host a link belongs to, when the app can download from it.
 pub fn detect(link: &str) -> Option<Host> {
     let url = Url::parse(link).ok()?;
+    if !matches!(url.scheme(), "http" | "https") {
+        return None;
+    }
     let host = host_name(&url);
     let path = url.path();
     let in_domain = |d: &str| host == d || host.ends_with(&format!(".{d}"));
@@ -124,7 +152,7 @@ pub fn detect(link: &str) -> Option<Host> {
     if in_domain("mediafire.com") && (path.contains("/file/") || path.contains("/view/")) {
         return Some(Host::Mediafire);
     }
-    if in_domain("catbox.moe") || FILE_EXT_RE.is_match(path) {
+    if in_domain("catbox.moe") || (FILE_EXT_RE.is_match(path) && !is_private_or_local_host(&url)) {
         return Some(Host::Direct);
     }
     None
@@ -588,6 +616,10 @@ mod tests {
             Some(Host::Direct)
         );
         assert_eq!(detect("https://twitter.com/someone"), None);
+        assert_eq!(detect("file:///etc/passwd.txt"), None);
+        assert_eq!(detect("http://127.0.0.1/secret.zip"), None);
+        assert_eq!(detect("http://localhost/secret.zip"), None);
+        assert_eq!(detect("http://169.254.169.254/latest.txt"), None);
     }
 
     #[test]

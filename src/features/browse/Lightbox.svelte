@@ -68,6 +68,12 @@
 
   let box = $state<HTMLDivElement>();
 
+  $effect(() => {
+    if (file && (full || thumb || clip) && box) {
+      box.focus({ preventScroll: true });
+    }
+  });
+
   function onkeydown(e: KeyboardEvent) {
     if (index === null || e.altKey || e.ctrlKey || e.metaKey) return;
     // Browse keeps pages loaded out of sight; a viewer there has no say.

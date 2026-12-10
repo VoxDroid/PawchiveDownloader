@@ -96,7 +96,7 @@ function fitPathLength(segments: string[]): string {
     segments[longest] =
       longest === segments.length - 1
         ? truncateKeepingExtension(current, target)
-        : current.slice(0, target).trimEnd() || '_';
+        : current.slice(0, target).replace(/[\s.]+$/, '') || '_';
   }
   return segments.join('/');
 }
