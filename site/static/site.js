@@ -199,6 +199,39 @@
     // A slow picture doesn't hold the switch up for long.
     return Promise.race([img.decode().catch(() => {}), new Promise((r) => setTimeout(r, 900))]);
   };
+  // Looks differ in border widths and spacing, so everything above the reader
+  // gets a few pixels taller or shorter on a switch. Browsers don't make up
+  // for it here (the cards' tilt changes too, which turns that off), so the
+  // page is moved back by hand: the pressed button stays under the pointer,
+  // or, from the header, whatever is at the top of the screen stays put.
+  // Positions are read without transforms, so a card's tilt or a hover lift
+  // doesn't count as the page moving.
+  const pageTop = (el) => {
+    let y = 0;
+    for (let e = el; e; e = e.offsetParent) y += e.offsetTop;
+    return y;
+  };
+  function holdPlace(from) {
+    if (scrollY < 2) return () => {};
+    let el = from && !from.closest('.top') ? from : null;
+    if (!el) {
+      const below = (document.querySelector('.top')?.getBoundingClientRect().bottom ?? 0) + 12;
+      for (const x of [0.5, 0.3, 0.7]) {
+        let hit = document.elementFromPoint(innerWidth * x, below);
+        while (hit && !(hit instanceof HTMLElement)) hit = hit.parentElement;
+        if (hit && hit !== document.body && hit !== root && !hit.closest('.top')) {
+          el = hit;
+          break;
+        }
+      }
+    }
+    if (!el) return () => {};
+    const before = pageTop(el);
+    return () => {
+      const moved = pageTop(el) - before;
+      if (moved) scrollTo({ top: scrollY + moved, behavior: 'instant' });
+    };
+  }
   async function wear(look, save, from) {
     if (!LOOKS.includes(look)) look = 'sticker';
     if (save) store.set('pd-look', look);
@@ -206,9 +239,11 @@
     // Load the new icons and app picture first, so everything changes in one go.
     await Promise.all([loadIcons(look).catch(() => {}), heroPicture(look)]);
     const swap = () => {
+      const restore = holdPlace(from);
       apply(look);
       redraw(look);
       if (hero) hero.src = heroSrc(look);
+      restore();
     };
     if (!from || look === root.dataset.look || reduced() || !document.startViewTransition)
       return swap();
