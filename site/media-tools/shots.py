@@ -6,6 +6,9 @@ selenium and Pillow:
 
   python3 -m http.server 8811 -d site/dist &
   GDK_SCALE=2 xvfb-run -a -s "-screen 0 3400x2400x24" python3 site/media-tools/shots.py [locales...]
+
+ONLY=bridge redoes the extension picture; ONLY=looks takes the hero picture in
+every look but the Sticker pack.
 """
 import io
 import os
@@ -98,6 +101,14 @@ def save(loc, name):
 
 for loc in LOCALES:
     q = f'lang={loc}&look=sticker'
+    if ONLY == 'looks':
+        # The hero picture in every other look, for the site's look switcher.
+        size(1440, 900)
+        for look in ['ink', 'sketchbook', 'riso', 'blueprint', 'neon', 'standard']:
+            load(f'lang={loc}&look={look}')
+            open_creator()
+            save(loc, f'hero-{look}')
+        continue
     if ONLY == 'bridge':
         size(900, 700)
         load(q, '#settings/bridge')

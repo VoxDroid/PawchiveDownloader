@@ -17,6 +17,7 @@ import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as art from './lib/art.mjs';
 import { CHECKED, ROWS, TOOLS } from './lib/compare.mjs';
+import { comparisonStrings, readComparison } from './lib/comparison.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const SITE = join(ROOT, 'site');
@@ -31,7 +32,13 @@ const EXT_REPO = 'https://github.com/VoxDroid/PawchiveDownloader-BrowserExtensio
 const KEMONO_REPO = 'https://github.com/VoxDroid/KemonoDownloader';
 const BLOB = `${REPO}/blob/main`;
 
+// The version and its date when the site was built. The page asks GitHub for
+// the newest published release and swaps these in (static/site.js).
 const VERSION = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')).version;
+const RELEASE_DATE =
+  readFileSync(join(ROOT, 'CHANGELOG.md'), 'utf8').match(
+    new RegExp(`^## \\[${VERSION.replace(/\./g, '\\.')}\\] - (\\d{4}-\\d{2}-\\d{2})`, 'm'),
+  )?.[1] ?? new Date().toISOString().slice(0, 10);
 
 // App locale, site folder, html lang, name in its own language.
 const LOCALES = [
@@ -46,7 +53,10 @@ const LOCALES = [
   ['fr', 'fr', 'fr', 'Français'],
 ].map(([code, dir, tag, name]) => ({ code, dir, tag, name }));
 
-const LOOKS = ['sticker', 'ink', 'sketchbook', 'riso', 'blueprint', 'neon'];
+const HAND_LOOKS = ['sticker', 'ink', 'sketchbook', 'riso', 'blueprint', 'neon'];
+// Every look the site can wear: the six hand-drawn ones and the app's plain
+// Standard look.
+const LOOKS = [...HAND_LOOKS, 'standard'];
 
 // ------------------------------------------------------------------ helpers
 
@@ -55,6 +65,9 @@ const esc = (s) =>
     /[&<>"']/g,
     (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c],
   );
+
+/** Text without the `code` and **bold** marks, for the search index. */
+const plain = (s) => String(s).replace(/`|\*\*/g, '');
 
 /** Escapes, then turns `code` and **bold** into markup. */
 const md = (s) =>
@@ -85,6 +98,9 @@ function withFallback(en, loc) {
   if (en && typeof en === 'object') {
     const out = {};
     for (const k of Object.keys(en)) out[k] = withFallback(en[k], loc?.[k]);
+    // A dictionary keyed by English text (the comparison's) is empty in
+    // English, so its entries come from the translation as they are.
+    if (!Object.keys(en).length && loc && typeof loc === 'object') return { ...loc };
     return out;
   }
   return loc ?? en;
@@ -175,6 +191,19 @@ const hasMedia = (p) => existsSync(join(mediaDir, p));
 const shot = (loc, name) =>
   hasMedia(`shots/${loc}/${name}.webp`) ? `shots/${loc}/${name}.webp` : `shots/en/${name}.webp`;
 
+// ------------------------------------------------------------------ search
+
+/** Per language: what the search box can find, with its page and address. */
+const SEARCH = {};
+function found(loc, page, url, title, text = '') {
+  (SEARCH[loc.code] ??= []).push({
+    t: plain(title),
+    p: page,
+    u: `${loc.dir ? `${loc.dir}/` : ''}${url}`,
+    x: plain(text).slice(0, 220),
+  });
+}
+
 // ------------------------------------------------------------------ art
 
 const iconCache = new Map();
@@ -197,10 +226,10 @@ function hreflangs(page) {
     .join('\n');
 }
 
-function head({ loc, c, title, description, page, root }) {
+function head({ loc, title, description, page, root }) {
   const url = `${ORIGIN}${BASE}${loc.dir ? `${loc.dir}/` : ''}${page}`;
   return `<!doctype html>
-<html lang="${loc.tag}" data-look="sticker">
+<html lang="${loc.tag}" data-look="sticker" data-loc="${loc.code}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -215,6 +244,7 @@ ${hreflangs(page)}
 <meta property="og:url" content="${url}">
 <meta property="og:image" content="${ORIGIN}${BASE}assets/og.png">
 <meta name="twitter:card" content="summary_large_image">
+<meta name="color-scheme" content="dark light">
 <link rel="icon" type="image/png" sizes="64x64" href="${root}assets/icon-64.png">
 <link rel="apple-touch-icon" href="${root}assets/icon-180.png">
 <link rel="preload" href="${root}assets/fonts/JetBrainsMonoNerdFont-Regular.woff2" as="font" type="font/woff2" crossorigin>
@@ -239,41 +269,91 @@ function langMenu(loc, c, page, root) {
 }
 
 let LANG_ICON = '';
+let UPDATE_ICON = '';
+let UP_ICON = '';
+
+/** The look switcher: every look, each with a swatch drawn in that look. */
+async function lookMenu(c) {
+  const names = Object.fromEntries(c.looks.items.map((l) => [l.id, l.name]));
+  names.sticker ??= 'Sticker pack';
+  names.standard = c.looks.standardName;
+  const items = [];
+  for (const l of LOOKS) {
+    items.push(
+      `<li><button type="button" data-wear="${l}" aria-pressed="${l === 'sticker'}"><span class="sw" data-look="${l}">${await icon('paw', l)}</span><span>${esc(names[l])}</span></button></li>`,
+    );
+  }
+  return `<details class="pop looks-menu">
+<summary aria-label="${esc(c.nav.lookTitle)}" title="${esc(c.nav.lookTitle)}">${await ic('palette')}<span class="tool-label">${esc(c.nav.look)}</span></summary>
+<div class="pop-in"><p class="pop-title">${esc(c.nav.lookTitle)}</p><ul>${items.join('')}</ul></div>
+</details>`;
+}
 
 async function header({ loc, c, page, root, home }) {
   const here = home ? '' : `${root}${loc.dir ? `${loc.dir}/` : ''}`;
+  const base = `${root}${loc.dir ? `${loc.dir}/` : ''}`;
   const link = (id, label) => `<li><a href="${here}#${id}">${esc(label)}</a></li>`;
+  const pageLink = (p, label) =>
+    `<li><a href="${base}${p}"${page === p ? ' aria-current="page"' : ''}>${esc(label)}</a></li>`;
   return `<a class="skip" href="#main">${esc(c.nav.skip)}</a>
 <header class="top">
 <div class="bar">
-<a class="brand" href="${root}${loc.dir ? `${loc.dir}/` : ''}" aria-label="${esc(c.nav.home)}"><img src="${root}assets/icon-64.png" width="40" height="40" alt=""><span>Pawchive<br>Downloader</span></a>
-<button class="menu-btn" type="button" aria-expanded="false" aria-controls="nav" data-open="${esc(c.nav.menu)}" data-close="${esc(c.nav.close)}"><span class="i" data-icon="menu">${await icon('menu')}</span><span class="label">${esc(c.nav.menu)}</span></button>
+<a class="brand" href="${base}" aria-label="${esc(c.nav.home)}"><img src="${root}assets/icon-64.png" width="40" height="40" alt=""><span>Pawchive<br>Downloader</span></a>
 <nav id="nav" aria-label="${esc(c.nav.menu)}">
 <ul>
 ${link('features', c.nav.features)}
-${link('film', c.nav.film)}
 ${link('demo', c.nav.demo)}
 ${link('looks', c.nav.looks)}
-${link('android', c.nav.android)}
-${link('extension', c.nav.extension)}
-<li><a href="${root}${loc.dir ? `${loc.dir}/` : ''}guide/"${page === 'guide/' ? ' aria-current="page"' : ''}>${esc(c.nav.guide)}</a></li>
+${pageLink('guide/', c.nav.guide)}
+${pageLink('compare/', c.nav.compare)}
+${pageLink('develop/', c.nav.develop)}
 </ul>
 ${langMenu(loc, c, page, root)}
 <a class="btn primary small" href="${KOFI}">${await ic('download')}<span>${esc(c.nav.download)}</span></a>
 </nav>
+<div class="tools">
+<button type="button" class="tool search-btn" data-search-open aria-label="${esc(c.search.title)}" title="${esc(c.search.title)}">${await ic('search')}<span class="tool-label">${esc(c.nav.search)}</span><kbd class="hotkey">Ctrl K</kbd></button>
+${await lookMenu(c)}
+<button class="menu-btn tool" type="button" aria-expanded="false" aria-controls="nav" data-open="${esc(c.nav.menu)}" data-close="${esc(c.nav.close)}"><span class="i" data-icon="menu">${await icon('menu')}</span><span class="label">${esc(c.nav.menu)}</span></button>
+</div>
 </div>
 </header>
-<div class="lang-banner" hidden></div>`;
+<div class="lang-banner" hidden></div>
+<dialog class="search-box" aria-label="${esc(c.search.title)}" data-empty="${esc(c.search.empty)}" data-loading="${esc(c.search.loading)}" data-pages="${esc(JSON.stringify(c.search.pages))}">
+<form method="dialog" class="search-in sticker">
+<label class="search-field">${await ic('search')}<span class="vh">${esc(c.search.title)}</span><input type="search" autocomplete="off" spellcheck="false" placeholder="${esc(c.search.placeholder)}" data-search-input></label>
+<ol class="results" role="listbox" aria-label="${esc(c.search.title)}"></ol>
+<p class="search-foot"><span>${esc(c.search.hint)}</span><button type="submit" class="linklike">${esc(c.search.close)}</button></p>
+</form>
+</dialog>`;
 }
 
 function footer({ loc, c, page, root }) {
   const f = c.footer;
+  const base = `${root}${loc.dir ? `${loc.dir}/` : ''}`;
   const langs = LOCALES.map(
     (l) =>
       `<a href="${root}${l.dir ? `${l.dir}/` : ''}${page}" hreflang="${l.tag}" lang="${l.tag}"${
         l.code === loc.code ? ' aria-current="true"' : ''
       }>${esc(l.name)}</a>`,
   ).join(' ');
+  const pages = [
+    [`${base}#features`, c.nav.features],
+    [`${base}#film`, c.nav.film],
+    [`${base}#demo`, c.nav.demo],
+    [`${base}#looks`, c.nav.looks],
+    [`${base}#android`, c.nav.android],
+    [`${base}#extension`, c.nav.extension],
+    [`${base}guide/`, c.nav.guide],
+    [`${base}compare/`, c.nav.compare],
+    [`${base}develop/`, c.nav.develop],
+  ]
+    .map(([href, label]) => `<li><a href="${href}">${esc(label)}</a></li>`)
+    .join('');
+  const released = fill(esc(c.release.on), {
+    version: `<span data-version>${VERSION}</span>`,
+    date: `<time data-release-date datetime="${RELEASE_DATE}">${longDate(loc, RELEASE_DATE)}</time>`,
+  });
   return `<footer class="foot">
 <div class="wrap">
 <div class="foot-top">
@@ -287,12 +367,20 @@ function footer({ loc, c, page, root }) {
 <li><a href="${BLOB}/LICENSE">${esc(f.links.license)}</a></li>
 </ul>
 </div>
+<div class="foot-mid">
+<nav aria-label="${esc(f.pages)}"><h2>${esc(f.pages)}</h2><ul class="foot-map">${pages}</ul></nav>
+<p class="release"><span class="i" data-icon="update">${UPDATE_ICON}</span><span><b>${esc(c.release.latest)}</b> <a href="${REPO}/releases/tag/v${VERSION}" data-release-link>${released}</a></span></p>
+</div>
 <p class="foot-langs"><span>${esc(f.languages)}</span> ${langs}</p>
 <p class="disclaimer">${md(f.disclaimer)}</p>
-<p class="credits">${md(f.credits)}</p>
+<p class="credits">${md(f.credits)} ${md(f.voice)}</p>
 </div>
+<a class="to-top" href="#main" aria-label="${esc(f.top)}" title="${esc(f.top)}" hidden><span class="i" data-icon="arrowUp">${UP_ICON}</span></a>
 </footer>`;
 }
+
+const longDate = (loc, iso) =>
+  new Intl.DateTimeFormat(loc.tag, { dateStyle: 'long', timeZone: 'UTC' }).format(new Date(iso));
 
 // ------------------------------------------------------------------ home
 
@@ -348,14 +436,14 @@ async function home(loc) {
   const film = FILM.ready
     ? `<figure class="film sticker">
 <video controls preload="none" playsinline poster="${m}film/poster.webp" width="1440" height="810" data-film>
-<source src="${m}film/film.mp4" type="video/mp4">
+<source src="${m}film/${filmFile(loc)}" type="video/mp4">
 ${LOCALES.map(
   (l) =>
     `<track kind="captions" srclang="${l.tag}" label="${esc(l.name)}" src="${m}film/captions-${l.code}.vtt"${
       l.code === loc.code ? ' default' : ''
     }>`,
 ).join('\n')}
-<p>${esc(c.film.noVideo)} <a href="${m}film/film.mp4" download>${esc(c.film.downloadVideo)}</a></p>
+<p>${esc(c.film.noVideo)} <a href="${m}film/${filmFile(loc)}" download>${esc(c.film.downloadVideo)}</a></p>
 </video>
 </figure>
 <nav class="chapters" aria-label="${esc(c.film.chapters)}"><h3>${esc(c.film.chapters)}</h3><ol>${chapters}</ol></nav>`
@@ -422,8 +510,34 @@ ${LOCALES.map(
     .map((p) => `<li><b>${esc(p.os)}</b><p>${md(p.body)}</p></li>`)
     .join('');
   const faq = c.faq.items
-    .map((q) => `<details class="qa"><summary>${md(q.q)}</summary><p>${md(q.a)}</p></details>`)
+    .map(
+      (q, i) =>
+        `<details class="qa" id="faq-${i + 1}"><summary>${md(q.q)}</summary><p>${md(q.a)}</p></details>`,
+    )
     .join('');
+
+  const H = (id, title, text) => found(loc, 'home', `#${id}`, title, text);
+  H('film', c.film.title, c.film.lead);
+  H('start', c.steps.title, c.steps.items.map((x) => x.title).join(' · '));
+  H('features', c.features.title, c.features.lead);
+  for (const g of c.features.groups) {
+    H(`f-${g.id}`, g.title, g.items.map((x) => x.title).join(' · '));
+    for (const it of g.items) H(`f-${g.id}`, it.title, it.body);
+  }
+  H('hosts', c.hosts.title, `${c.hosts.lead} ${c.hosts.items.map((x) => x.name).join(' ')}`);
+  H('demo', c.demo.title, c.demo.lead);
+  H('looks', c.looks.title, `${c.looks.lead} ${c.looks.items.map((x) => x.name).join(' ')}`);
+  for (const l of c.looks.items) H('looks', l.name, l.body);
+  H('android', c.android.title, c.android.lead);
+  for (const x of c.android.setup) H('android', x.title, x.body);
+  H('extension', c.extension.title, c.extension.lead);
+  H('kemono', c.kemono.title, c.kemono.lead);
+  H('compare', c.compare.title, c.compare.lead.replace('{date}', ''));
+  H('privacy', c.privacy.title, c.privacy.body.join(' '));
+  H('get', c.get.title, `${c.get.kofiBody} ${c.get.buildBody}`);
+  for (const x of c.get.firstRun) H('get', `${c.get.firstRunTitle}: ${x.os}`, x.body);
+  H('faq', c.faq.title, '');
+  c.faq.items.forEach((q, i) => H(`faq-${i + 1}`, q.q, q.a));
 
   const html = `${head({ loc, c, title: c.meta.title, description: c.meta.description, page, root })}
 <body class="home">
@@ -432,7 +546,7 @@ ${await header({ loc, c, page, root, home: true })}
 
 <section class="hero wrap">
 <div class="hero-text">
-<p class="badge" style="--r:-3deg">${esc(fill(c.hero.badge, { version: VERSION }))}</p>
+<p class="badge" style="--r:-3deg">${fill(esc(c.hero.badge), { version: `<span data-version>${VERSION}</span>` })}</p>
 <h1>${md(c.hero.title)}</h1>
 <p class="lead">${md(c.hero.lead)}</p>
 <div class="actions">
@@ -444,7 +558,7 @@ ${await header({ loc, c, page, root, home: true })}
 </div>
 <div class="hero-art">
 <figure class="screen sticker" style="--r:1.5deg">
-<img src="${m}${shot(loc.code, 'hero')}" width="1440" height="900" alt="${esc(c.hero.shotAlt)}" fetchpriority="high" decoding="async">
+<img src="${m}${shot(loc.code, 'hero')}" width="1440" height="900" alt="${esc(c.hero.shotAlt)}" fetchpriority="high" decoding="async"${hasMedia(`shots/${loc.code}/hero-standard.webp`) ? ` data-hero="${m}shots/${loc.code}/hero"` : ''}>
 </figure>
 <div class="cat" data-mascot>${await art.mascot('sticker', 'mascot')}</div>
 </div>
@@ -466,7 +580,7 @@ ${await header({ loc, c, page, root, home: true })}
 <div class="film-grid">${film}</div>
 </section>
 
-<section class="steps wrap" aria-labelledby="steps-h">
+<section id="start" class="steps wrap" aria-labelledby="steps-h">
 <h2 id="steps-h">${md(c.steps.title)}</h2>
 <ol class="path">${steps}</ol>
 </section>
@@ -477,7 +591,7 @@ ${await header({ loc, c, page, root, home: true })}
 ${groups.join('\n')}
 </section>
 
-<section class="hosts wrap" aria-labelledby="hosts-h">
+<section id="hosts" class="hosts wrap" aria-labelledby="hosts-h">
 <h2 id="hosts-h">${md(c.hosts.title)}</h2>
 <p class="lead">${md(c.hosts.lead)}</p>
 <ul class="tags">${hosts}</ul>
@@ -503,7 +617,7 @@ ${groups.join('\n')}
 <h2 id="looks-h">${md(c.looks.title)}</h2>
 <p class="lead">${md(c.looks.lead)}</p>
 <ul class="look-grid">${looks.join('')}</ul>
-<p class="aside">${md(c.looks.standard)} <button type="button" class="linklike" data-wear="sticker" hidden>${esc(c.looks.reset)}</button></p>
+<p class="aside">${md(c.looks.standard)} <button type="button" class="linklike" data-wear="standard">${esc(c.looks.tryStandard)}</button> <button type="button" class="linklike" data-wear="sticker" data-reset hidden>${esc(c.looks.reset)}</button></p>
 </section>
 
 <section id="android" class="android wrap" aria-labelledby="android-h">
@@ -553,7 +667,8 @@ ${groups.join('\n')}
 <tbody>${compareRows}</tbody>
 </table>
 </div>
-<p class="aside small">${esc(c.compare.sizesNote)} <a href="${BLOB}/docs/COMPARISON.md">${esc(c.compare.full)}</a></p>
+<p class="aside small">${esc(c.compare.sizesNote)}</p>
+<p><a class="btn secondary" href="compare/">${await ic('list')}<span>${esc(c.compare.fullPage)}</span></a></p>
 </section>
 
 <section id="privacy" class="privacy wrap" aria-labelledby="privacy-h">
@@ -639,6 +754,7 @@ async function guide(loc) {
 ${paras(body)}${android}
 </article>`);
     toc[group].push(`<li><a href="#${id}">${esc(title)}</a></li>`);
+    found(loc, 'guide', `guide/#${id}`, title, body);
   }
 
   const tokenRows = TOKENS.map(
@@ -665,6 +781,8 @@ ${paras(body)}${android}
   ).join('');
 
   const sectionTitle = (k) => esc(t(`help.group.${k}`));
+  found(loc, 'guide', 'guide/#names', g.namingTitle, `${g.namingLead} ${TOKENS.join(' ')}`);
+  found(loc, 'guide', 'guide/#keys', g.shortcutsTitle, SHORTCUTS.map(([k]) => k).join(' '));
   const html = `${head({ loc, c, title: c.meta.guideTitle, description: c.meta.guideDescription, page, root })}
 <body class="guide">
 ${await header({ loc, c, page, root, home: false })}
@@ -712,6 +830,335 @@ ${footer({ loc, c, page, root })}
   write(join(DIST, pageDir, 'index.html'), html);
 }
 
+// ------------------------------------------------------------------ pages
+
+/** Writes a page with the site's header and footer around `main`. */
+async function shell({ loc, c, page, title, description, bodyClass, main }) {
+  const pageDir = `${loc.dir ? `${loc.dir}/` : ''}${page.replace(/\/$/, '')}`;
+  const root = up(pageDir);
+  const html = `${head({ loc, c, title, description, page, root })}
+<body class="${bodyClass}">
+${await header({ loc, c, page, root, home: false })}
+${main(root)}
+${footer({ loc, c, page, root })}
+</body>
+</html>
+`;
+  write(join(DIST, pageDir, 'index.html'), html);
+}
+
+/** Lines of commands with a comment after each, and a copy button. */
+function codeBlock(lines, c) {
+  const width = Math.max(...lines.map(([cmd]) => cmd.length));
+  const body = lines
+    .map(
+      ([cmd, note]) =>
+        `<span class="cmd">${esc(cmd)}</span>${note && width < 64 ? `${' '.repeat(width - cmd.length + 2)}<span class="cm"># ${esc(note)}</span>` : ''}`,
+    )
+    .join('\n');
+  const notes =
+    width >= 64 && lines.some(([, n]) => n)
+      ? `<ul class="code-notes">${lines
+          .filter(([, n]) => n)
+          .map(([cmd, n]) => `<li><code>${esc(cmd)}</code> ${esc(n)}</li>`)
+          .join('')}</ul>`
+      : '';
+  return `<div class="code sticker"><pre><code>${body}</code></pre><button type="button" class="copy" data-copy="${esc(lines.map(([cmd]) => cmd).join('\n'))}" data-done="${esc(c.develop.copied)}">${esc(c.develop.copy)}</button></div>${notes}`;
+}
+
+/** A repository path or a web address, as a link. */
+const docHref = (target) => (/^https?:/.test(target) ? target : `${BLOB}/${target}`);
+
+const COMPARISON = readComparison(join(ROOT, 'docs/COMPARISON.md'));
+
+async function comparePage(loc) {
+  const c = content[loc.code];
+  const k = c.comparePage;
+  const tr = (s) => (loc.code === 'en' ? s : (k.t[s] ?? content.en.comparePage.t[s] ?? s));
+  const date = longDate(loc, CHECKED);
+  const toolByCol = TOOLS.map((t) => t);
+
+  const cell = (raw) => {
+    const stand = /^\*\*.*\*\*$/.test(raw);
+    const v = raw.replace(/\*\*/g, '');
+    const cls = stand ? ' stand' : '';
+    if (v === 'Yes') return `<td class="y${cls}"><span>${esc(c.compare.yes)}</span></td>`;
+    if (v === 'Partly') return `<td class="p${cls}"><span>${esc(c.compare.partly)}</span></td>`;
+    if (v === '-' || v === '')
+      return `<td class="n"><span aria-label="${esc(c.compare.notMentioned)}">–</span></td>`;
+    const text = tr(v);
+    if (/^Yes\b/.test(v)) return `<td class="y note${cls}"><i></i>${md(text)}</td>`;
+    if (/^Partly\b/.test(v)) return `<td class="p note${cls}"><i></i>${md(text)}</td>`;
+    return `<td class="note${cls}">${md(text)}</td>`;
+  };
+  const head = toolByCol
+    .map((t) =>
+      t.self
+        ? `<th scope="col" class="self">${esc(c.compare.thisApp)}</th>`
+        : `<th scope="col"><a href="${t.url}" rel="noopener">${esc(t.name)}</a></th>`,
+    )
+    .join('');
+
+  const sections = COMPARISON.sections
+    .map((sec) => {
+      found(
+        loc,
+        'compare',
+        `compare/#${sec.id}`,
+        tr(sec.title),
+        sec.rows.map((r) => tr(r.label)).join(' · '),
+      );
+      for (const r of sec.rows)
+        found(loc, 'compare', `compare/#${sec.id}`, tr(r.label), tr(sec.title));
+      return `<section id="${sec.id}" class="cmp-sec" aria-labelledby="${sec.id}-h">
+<h2 id="${sec.id}-h" class="tab">${esc(tr(sec.title))}</h2>
+${sec.lead.map((p) => `<p class="lead small">${md(tr(p))}</p>`).join('')}
+<div class="table-wrap sticker" tabindex="0" role="region" aria-labelledby="${sec.id}-h">
+<table class="cmp">
+<thead><tr><td></td>${head}</tr></thead>
+<tbody>${sec.rows.map((r) => `<tr><th scope="row">${md(tr(r.label))}</th>${r.cells.map(cell).join('')}</tr>`).join('')}</tbody>
+</table>
+</div>
+</section>`;
+    })
+    .join('\n');
+
+  const tools = COMPARISON.tools
+    .map((t, i) => {
+      const about = tr(t.about);
+      const name = t.url ? `<a href="${t.url}" rel="noopener">${esc(t.name)}</a>` : esc(t.name);
+      return `<li class="tool-card sticker" style="--r:${[-1, 1.2, -0.6, 0.8, -1.2, 0.5, -0.8, 1][i % 8]}deg"><h3>${name}</h3><p>${md(about)}</p></li>`;
+    })
+    .join('');
+
+  const leftOut = COMPARISON.leftOut.map((x) => `<li>${md(tr(x))}</li>`).join('');
+
+  // Where each column was checked.
+  const sources = [
+    [
+      c.compare.thisApp,
+      [
+        [`${REPO}`, k.thisRepo],
+        [`${REPO}/releases`, k.releases],
+      ],
+    ],
+    [
+      'whyamihere773',
+      [
+        [TOOLS[1].url, k.readme],
+        [`${TOOLS[1].url}/releases`, k.releases],
+      ],
+    ],
+    [
+      'KToolBox',
+      [
+        [TOOLS[2].url, k.docs],
+        ['https://github.com/Ljzd-PRO/KToolBox', k.readme],
+        ['https://github.com/Ljzd-PRO/KToolBox/releases', k.releases],
+      ],
+    ],
+    [
+      'Yuvi9587',
+      [
+        [TOOLS[3].url, k.readme],
+        [`${TOOLS[3].url}/releases`, k.releases],
+      ],
+    ],
+    [
+      'gallery-dl',
+      [
+        [TOOLS[4].url, k.readme],
+        [`${TOOLS[4].url}/releases`, k.releases],
+      ],
+    ],
+    [
+      'kumono',
+      [
+        [TOOLS[5].url, k.readme],
+        [`${TOOLS[5].url}/releases`, k.releases],
+      ],
+    ],
+  ]
+    .map(
+      ([name, links]) =>
+        `<li><b>${esc(name)}</b> ${links.map(([href, label]) => `<a href="${href}" rel="noopener">${esc(label)}</a>`).join(' · ')}</li>`,
+    )
+    .join('');
+
+  found(loc, 'compare', 'compare/', k.title, fill(k.lead, { date: '' }));
+  found(
+    loc,
+    'compare',
+    'compare/#tools',
+    k.toolsTitle,
+    COMPARISON.tools.map((t) => t.name).join(' '),
+  );
+  found(loc, 'compare', 'compare/#left-out', k.leftOutTitle, COMPARISON.leftOut.map(tr).join(' '));
+  found(loc, 'compare', 'compare/#sources', k.sourcesTitle, k.sourcesLead);
+
+  const jump = COMPARISON.sections
+    .map((sec) => `<li><a href="#${sec.id}">${esc(tr(sec.title))}</a></li>`)
+    .concat(
+      `<li><a href="#left-out">${esc(k.leftOutTitle)}</a></li>`,
+      `<li><a href="#sources">${esc(k.sourcesTitle)}</a></li>`,
+    )
+    .join('');
+
+  await shell({
+    loc,
+    c,
+    page: 'compare/',
+    title: c.meta.compareTitle,
+    description: c.meta.compareDescription,
+    bodyClass: 'comparepage',
+    main: (root) => `<main id="main" class="wrap cmp-main">
+<p class="crumb"><a href="${root}${loc.dir ? `${loc.dir}/` : ''}">← ${esc(c.guide.back)}</a></p>
+<h1>${esc(k.title)}</h1>
+<p class="lead">${md(fill(k.lead, { date }))}</p>
+<div class="legend sticker">
+<h2 class="vh">${esc(k.legendTitle)}</h2>
+<ul>
+<li class="y"><span>${esc(c.compare.yes)}</span>${esc(k.legend.yes)}</li>
+<li class="p"><span>${esc(c.compare.partly)}</span>${esc(k.legend.partly)}</li>
+<li class="n"><span>–</span>${esc(k.legend.none)}</li>
+<li class="y stand"><span>${esc(c.compare.yes)}</span>${esc(k.legend.stand)}</li>
+</ul>
+</div>
+<nav class="jump" aria-label="${esc(k.jump)}"><b>${esc(k.jump)}</b><ul>${jump}</ul></nav>
+<section id="tools" class="cmp-sec" aria-labelledby="tools-h">
+<h2 id="tools-h" class="tab">${esc(k.toolsTitle)}</h2>
+<ul class="tool-cards">${tools}</ul>
+</section>
+${sections}
+<section id="left-out" class="cmp-sec" aria-labelledby="left-out-h">
+<h2 id="left-out-h" class="tab">${esc(k.leftOutTitle)}</h2>
+<p class="lead">${esc(k.leftOutLead)}</p>
+<ul class="ticks left-out">${leftOut}</ul>
+</section>
+<section id="sources" class="cmp-sec" aria-labelledby="sources-h">
+<h2 id="sources-h" class="tab">${esc(k.sourcesTitle)}</h2>
+<p class="lead">${esc(k.sourcesLead)} ${esc(c.compare.sizesNote)}</p>
+<ul class="sources sticker card">${sources}</ul>
+<p class="cmp-note">${fill(esc(k.wrong), { link: `<a href="${REPO}/issues">${esc(k.wrongLink)}</a>` })} <a href="${BLOB}/docs/COMPARISON.md">${esc(k.inEnglish)}</a></p>
+</section>
+</main>`,
+  });
+}
+
+async function developPage(loc) {
+  const c = content[loc.code];
+  const d = c.develop;
+  const paras = (list = []) => list.map((p) => `<p>${md(p)}</p>`).join('');
+  const links = (list = []) =>
+    list.length
+      ? `<p class="doc-links">${list.map(([target, label]) => `<a href="${docHref(target)}" rel="noopener">${esc(label)}</a>`).join('')}</p>`
+      : '';
+
+  const sections = [];
+  for (const sec of d.sections) {
+    const parts = [];
+    const codeFirst = ['clone', 'run', 'build'].includes(sec.id);
+    if (sec.code && codeFirst) parts.push(codeBlock(sec.code, c));
+    parts.push(paras(sec.body));
+    if (sec.tabs) {
+      parts.push(`<div class="os-tabs" data-tabs>
+<div class="seg" role="tablist">${sec.tabs
+        .map(
+          (t, i) =>
+            `<button type="button" role="tab" id="tab-${t.os}" aria-controls="pane-${t.os}" aria-selected="${i === 0}" data-os="${t.os}">${esc(t.label)}</button>`,
+        )
+        .join('')}</div>
+${sec.tabs
+  .map(
+    (t, i) =>
+      `<div class="pane" role="tabpanel" id="pane-${t.os}" aria-labelledby="tab-${t.os}"${i ? ' hidden' : ''}>${paras(t.body)}${t.code?.length ? codeBlock(t.code, c) : ''}${paras(t.after)}</div>`,
+  )
+  .join('')}
+</div>`);
+    }
+    if (sec.code && !codeFirst && !sec.steps) parts.push(codeBlock(sec.code, c));
+    if (sec.list)
+      parts.push(`<ul class="ticks">${sec.list.map((x) => `<li>${md(x)}</li>`).join('')}</ul>`);
+    if (sec.steps)
+      parts.push(`<ol class="nums">${sec.steps.map((x) => `<li>${md(x)}</li>`).join('')}</ol>`);
+    if (sec.steps && sec.code) parts.push(codeBlock(sec.code, c));
+    if (sec.table)
+      parts.push(
+        `<div class="table-wrap"><table class="plain"><thead><tr>${sec.table.head
+          .map((h) => `<th scope="col">${esc(h)}</th>`)
+          .join('')}</tr></thead><tbody>${sec.table.rows
+          .map(
+            (r) =>
+              `<tr>${r.map((x, i) => (i ? `<td>${md(x)}</td>` : `<th scope="row">${md(x)}</th>`)).join('')}</tr>`,
+          )
+          .join('')}</tbody></table></div>`,
+      );
+    if (sec.paths)
+      parts.push(
+        `<div class="table-wrap"><table class="plain paths"><tbody>${sec.paths
+          .map(([path, what]) => `<tr><td><code>${esc(path)}</code></td><td>${md(what)}</td></tr>`)
+          .join('')}</tbody></table></div>`,
+      );
+    parts.push(paras(sec.after));
+    if (sec.code2) parts.push(codeBlock(sec.code2, c));
+    parts.push(paras(sec.after2));
+    parts.push(links(sec.links));
+    found(
+      loc,
+      'develop',
+      `develop/#${sec.id}`,
+      sec.title,
+      [...(sec.body ?? []), ...(sec.list ?? []), ...(sec.code ?? []).map(([x]) => x)].join(' '),
+    );
+    sections.push(`<section id="${sec.id}" class="dev-sec topic sticker" aria-labelledby="${sec.id}-h">
+<h2 id="${sec.id}-h">${await ic(DEV_ICONS[sec.id] ?? 'book')}<span>${esc(sec.title)}</span><a class="anchor" href="#${sec.id}" aria-label="#">#</a></h2>
+${parts.filter(Boolean).join('\n')}
+</section>`);
+  }
+  found(loc, 'develop', 'develop/', d.title, d.lead);
+  const toc = d.sections
+    .map((sec) => `<li><a href="#${sec.id}">${esc(sec.title)}</a></li>`)
+    .join('');
+
+  await shell({
+    loc,
+    c,
+    page: 'develop/',
+    title: c.meta.developTitle,
+    description: c.meta.developDescription,
+    bodyClass: 'develop',
+    main: (root) => `<main id="main" class="wrap guide-layout">
+<aside class="toc">
+<div class="toc-in sticker">
+<nav aria-label="${esc(d.onThisPage)}"><h2>${esc(d.onThisPage)}</h2><ul>${toc}</ul></nav>
+</div>
+</aside>
+<div class="guide-body">
+<p class="crumb"><a href="${root}${loc.dir ? `${loc.dir}/` : ''}">← ${esc(c.guide.back)}</a></p>
+<h1>${esc(d.title)}</h1>
+<p class="lead">${md(d.lead)}</p>
+${sections.join('\n')}
+</div>
+</main>`,
+  });
+}
+
+const DEV_ICONS = {
+  overview: 'layers',
+  needs: 'tools',
+  clone: 'github',
+  run: 'play',
+  tests: 'checkAll',
+  build: 'archive',
+  android: 'paw',
+  layout: 'folderOpen',
+  translate: 'language',
+  contribute: 'heart',
+  security: 'shieldLock',
+  releases: 'rocket',
+  site: 'web',
+};
+
 // ------------------------------------------------------------------ 404
 
 async function notFound() {
@@ -750,7 +1197,7 @@ ${footer({ loc, c, page: '', root })}
 function lookVars() {
   const css = readFileSync(join(ROOT, 'src/ui/styles/looks.css'), 'utf8');
   const out = [];
-  for (const look of LOOKS) {
+  for (const look of HAND_LOOKS) {
     const start = css.indexOf(`[data-look='${look}'] {`);
     const end = css.indexOf('\n}', start);
     const body = css.slice(css.indexOf('{', start) + 1, end);
@@ -805,6 +1252,10 @@ function demo() {
   cpSync(join(SITE, '.demo-cache'), out, { recursive: true });
 }
 
+/** The film with narration in this language, or the music-only cut. */
+const filmFile = (loc) => (VOICED.includes(loc.code) ? `film-${loc.code}.mp4` : 'film.mp4');
+let VOICED = [];
+
 const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 
 let FILM = { ready: false, chapters: [] };
@@ -816,11 +1267,20 @@ rmSync(DIST, { recursive: true, force: true });
 mkdirSync(DIST, { recursive: true });
 if (hasMedia('film/film.json'))
   FILM = { ready: hasMedia('film/film.mp4'), ...read(join(mediaDir, 'film/film.json')) };
+if (hasMedia('film/voice.json'))
+  VOICED = Object.keys(read(join(mediaDir, 'film/voice.json')).languages).filter((code) =>
+    hasMedia(`film/film-${code}.mp4`),
+  );
 
 LANG_ICON = await icon('language');
+UPDATE_ICON = await icon('update');
+UP_ICON = await icon('arrowUp');
 for (const loc of LOCALES) {
   await home(loc);
   await guide(loc);
+  await comparePage(loc);
+  await developPage(loc);
+  write(join(DIST, 'assets/search', `${loc.code}.json`), JSON.stringify(SEARCH[loc.code]));
 }
 await notFound();
 await iconSets();
@@ -833,7 +1293,9 @@ write(
 const js = readFileSync(join(SITE, 'static/site.js'), 'utf8');
 write(
   join(DIST, 'assets/site.js'),
-  js.replace('__BANNERS__', JSON.stringify(banners())).replace('__LOOKS__', JSON.stringify(LOOKS)),
+  js
+    .replace('= __BANNERS__;', `= ${JSON.stringify(banners())};`)
+    .replace('= __LOOKS__;', `= ${JSON.stringify(LOOKS)};`),
 );
 cpSync(join(ROOT, 'public/fonts'), join(DIST, 'assets/fonts'), { recursive: true });
 for (const f of readdirSync(join(SITE, 'static'))) {
@@ -890,4 +1352,9 @@ if (FILM.ready) {
 write(join(DIST, '.nojekyll'), '');
 demo();
 await art.done();
-console.log(`Built ${LOCALES.length * 2 + 1} pages into ${relative(ROOT, DIST)}`);
+// Comparison text a translation doesn't cover yet, so it can be filled in.
+for (const l of LOCALES.slice(1)) {
+  const missing = comparisonStrings(COMPARISON).filter((x) => !content[l.code].comparePage.t[x]);
+  if (missing.length) console.warn(`${l.code}: ${missing.length} comparison strings in English`);
+}
+process.stdout.write(`Built ${LOCALES.length * 4 + 1} pages into ${relative(ROOT, DIST)}\n`);

@@ -3,6 +3,7 @@
 import { createServer } from 'vite';
 
 let looksModule;
+let pathsModule;
 let server;
 
 async function load() {
@@ -15,6 +16,7 @@ async function load() {
     optimizeDeps: { noDiscovery: true, include: [] },
   });
   looksModule = await server.ssrLoadModule('/src/ui/looks/looks.ts');
+  pathsModule = await server.ssrLoadModule('/src/ui/icon-paths.generated.ts');
   return looksModule;
 }
 
@@ -29,6 +31,10 @@ const attr = (layer) =>
 /** An icon in one look, as an inline SVG string (24 box). */
 export async function icon(name, look = 'sticker', cls = 'ic') {
   const m = await load();
+  if (look === 'standard') {
+    // Standard draws the Nerd Font outline itself, as the app does.
+    return `<svg class="${cls} plain" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="${pathsModule.ICON_PATHS[name]}"/></svg>`;
+  }
   const layers = m.iconSketch(name, look);
   return `<svg class="${cls}" viewBox="-2 -2 28 28" aria-hidden="true" focusable="false" stroke-linecap="round" stroke-linejoin="round">${layers
     .map((l) => `<path ${attr(l)}/>`)
