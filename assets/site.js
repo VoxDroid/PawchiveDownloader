@@ -1,9 +1,12 @@
 // Pawchive Downloader's website: menu, language suggestion, look switcher,
-// live demo, film chapters and the guide's search. No libraries.
+// site search, the live version, live demo, film chapters, the guide's
+// filter, code copying and the motion. No libraries.
+/* global __BANNERS__, __LOOKS__ -- filled in by site/build.mjs */
 (() => {
   const BANNERS = {"en":{"dir":"","name":"English","tag":"en","text":"This page is also in {lang}.","switch":"Switch","dismiss":"No thanks"},"ja":{"dir":"ja","name":"日本語","tag":"ja","text":"このページには{lang}版もあります。","switch":"切り替える","dismiss":"このままにする"},"ko":{"dir":"ko","name":"한국어","tag":"ko","text":"이 페이지는 {lang} 버전도 있습니다.","switch":"바꾸기","dismiss":"괜찮습니다"},"zh-cn":{"dir":"zh-cn","name":"简体中文","tag":"zh-CN","text":"本页面也有{lang}版本。","switch":"切换","dismiss":"不用了"},"es":{"dir":"es","name":"Español","tag":"es","text":"Esta página también está en {lang}.","switch":"Cambiar","dismiss":"No, gracias"},"pt-br":{"dir":"pt-br","name":"Português (Brasil)","tag":"pt-BR","text":"Esta página também está em {lang}.","switch":"Trocar","dismiss":"Não, obrigado"},"ru":{"dir":"ru","name":"Русский","tag":"ru","text":"Эта страница есть и на языке: {lang}.","switch":"Перейти","dismiss":"Нет, спасибо"},"de":{"dir":"de","name":"Deutsch","tag":"de","text":"Diese Seite gibt es auch auf {lang}.","switch":"Wechseln","dismiss":"Nein, danke"},"fr":{"dir":"fr","name":"Français","tag":"fr","text":"Cette page existe aussi en {lang}.","switch":"Changer","dismiss":"Non merci"}};
-  const LOOKS = ["sticker","ink","sketchbook","riso","blueprint","neon"];
+  const LOOKS = ["sticker","ink","sketchbook","riso","blueprint","neon","standard"];
   const root = document.documentElement;
+  const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
   const store = {
     get: (k) => {
       try {
@@ -47,9 +50,50 @@
       }
     });
   }
+  // Pop-up menus (language, look) close on a click elsewhere or Escape, and
+  // only one is open at a time.
+  const pops = [...document.querySelectorAll('details.langs, details.pop')];
   document.addEventListener('click', (e) => {
-    for (const d of document.querySelectorAll('details.langs[open]'))
-      if (!d.contains(e.target)) d.open = false;
+    for (const d of pops) if (d.open && !d.contains(e.target)) d.open = false;
+  });
+  for (const d of pops) {
+    d.addEventListener('toggle', () => {
+      if (d.open) for (const o of pops) if (o !== d) o.open = false;
+    });
+    d.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && d.open) {
+        d.open = false;
+        d.querySelector('summary').focus();
+      }
+    });
+  }
+
+  // The header gets a little smaller once the page scrolls, and a button to
+  // jump back up appears further down.
+  const top = document.querySelector('.top');
+  const toTop = document.querySelector('.to-top');
+  let ticking = false;
+  const onScroll = () => {
+    ticking = false;
+    const y = scrollY;
+    top?.classList.toggle('scrolled', y > 12);
+    if (toTop) toTop.hidden = y < innerHeight * 1.2;
+  };
+  addEventListener(
+    'scroll',
+    () => {
+      if (!ticking) {
+        ticking = true;
+        requestAnimationFrame(onScroll);
+      }
+    },
+    { passive: true },
+  );
+  onScroll();
+  toTop?.addEventListener('click', (e) => {
+    e.preventDefault();
+    scrollTo({ top: 0, behavior: reduced() ? 'auto' : 'smooth' });
+    document.getElementById('main')?.focus({ preventScroll: true });
   });
 
   // ---------------------------------------------------------------- language
@@ -104,31 +148,37 @@
   // ---------------------------------------------------------------- looks
 
   const iconSets = {};
-  async function redraw(look) {
+  async function loadIcons(look) {
     if (!iconSets[look]) {
       const res = await fetch(`${siteRoot}assets/icons/${look}.json`);
       iconSets[look] = await res.json();
     }
+    return iconSets[look];
+  }
+  function redraw(look) {
     const set = iconSets[look];
+    if (!set) return;
     for (const el of document.querySelectorAll('[data-icon]')) {
       const svg = set[el.dataset.icon];
       if (svg) el.innerHTML = svg;
     }
   }
-  function wear(look, save) {
-    if (!LOOKS.includes(look)) look = 'sticker';
+  function apply(look) {
     root.dataset.look = look;
     for (const b of document.querySelectorAll('[data-wear]')) {
-      const on = b.dataset.wear === look;
-      if (b.classList.contains('linklike')) b.hidden = look === 'sticker';
-      else b.setAttribute('aria-pressed', String(on));
+      if (b.hasAttribute('data-reset')) b.hidden = look === 'sticker';
+      else if (!b.classList.contains('linklike'))
+        b.setAttribute('aria-pressed', String(b.dataset.wear === look));
     }
     for (const card of document.querySelectorAll('[data-look-card]')) {
       card.toggleAttribute('data-current', card.dataset.lookCard === look);
     }
     for (const cat of document.querySelectorAll('[data-mascot]')) {
       const src = document.querySelector(`[data-look-card="${look}"] .mascot`);
+      // Standard has no cat in the app either; it shows the app's icon.
       if (src) cat.innerHTML = src.outerHTML;
+      else
+        cat.innerHTML = `<img class="mascot logo" src="${siteRoot}assets/icon-180.png" width="180" height="180" alt="">`;
     }
     const frame = document.querySelector('.demo-frame iframe');
     if (frame) {
@@ -138,15 +188,104 @@
         frame.src = u.href;
       }
     }
-    redraw(look).catch(() => {});
-    if (save) store.set('pd-look', look);
   }
+  // The app picture at the top of the home page, in the look being worn.
+  const hero = document.querySelector('img[data-hero]');
+  const heroSrc = (look) => `${hero.dataset.hero}${look === 'sticker' ? '' : `-${look}`}.webp`;
+  const heroPicture = (look) => {
+    if (!hero) return Promise.resolve();
+    const img = new Image();
+    img.src = heroSrc(look);
+    // A slow picture doesn't hold the switch up for long.
+    return Promise.race([img.decode().catch(() => {}), new Promise((r) => setTimeout(r, 900))]);
+  };
+  async function wear(look, save, from) {
+    if (!LOOKS.includes(look)) look = 'sticker';
+    if (save) store.set('pd-look', look);
+    if (!from && look === 'sticker' && root.dataset.look === 'sticker') return apply(look);
+    // Load the new icons and app picture first, so everything changes in one go.
+    await Promise.all([loadIcons(look).catch(() => {}), heroPicture(look)]);
+    const swap = () => {
+      apply(look);
+      redraw(look);
+      if (hero) hero.src = heroSrc(look);
+    };
+    if (!from || look === root.dataset.look || reduced() || !document.startViewTransition)
+      return swap();
+    // The new look spreads out from the button that was pressed.
+    const r = from.getBoundingClientRect();
+    const x = r.left + r.width / 2;
+    const y = r.top + r.height / 2;
+    const end = Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y));
+    root.style.setProperty('--vt-x', `${x}px`);
+    root.style.setProperty('--vt-y', `${y}px`);
+    root.style.setProperty('--vt-r', `${end}px`);
+    document.startViewTransition(swap);
+  }
+  // Icons have to be fetched before the switch, so load them on intent.
   for (const b of document.querySelectorAll('[data-wear]')) {
-    b.addEventListener('click', () => wear(b.dataset.wear, true));
+    const prefetch = () => {
+      loadIcons(b.dataset.wear).catch(() => {});
+      heroPicture(b.dataset.wear);
+    };
+    b.addEventListener('pointerenter', prefetch, { once: true });
+    b.addEventListener('focus', prefetch, { once: true });
+    b.addEventListener('click', () => {
+      wear(b.dataset.wear, true, b);
+      b.closest('details')?.removeAttribute('open');
+    });
   }
   const saved = store.get('pd-look');
-  if (saved && saved !== 'sticker') wear(saved, false);
-  else wear('sticker', false);
+  wear(saved && LOOKS.includes(saved) ? saved : 'sticker', false);
+
+  // ---------------------------------------------------------------- version
+
+  // The pages carry the version they were built with. The newest published
+  // release on GitHub replaces it, checked at most every six hours.
+  const versionEls = document.querySelectorAll('[data-version]');
+  if (versionEls.length) {
+    const show = (rel) => {
+      if (!rel || !/^\d+\.\d+\.\d+$/.test(rel.v)) return;
+      for (const el of versionEls) el.textContent = rel.v;
+      const when = document.querySelector('[data-release-date]');
+      if (when && /^\d{4}-\d{2}-\d{2}/.test(rel.d)) {
+        when.dateTime = rel.d.slice(0, 10);
+        when.textContent = new Intl.DateTimeFormat(root.lang, {
+          dateStyle: 'long',
+          timeZone: 'UTC',
+        }).format(new Date(rel.d));
+      }
+      const link = document.querySelector('[data-release-link]');
+      if (link) link.href = `https://github.com/VoxDroid/PawchiveDownloader/releases/tag/v${rel.v}`;
+    };
+    let cached;
+    try {
+      cached = JSON.parse(store.get('pd-release') || 'null');
+    } catch {
+      cached = null;
+    }
+    if (cached) show(cached);
+    if (!cached || Date.now() - cached.at > 6 * 3600 * 1000) {
+      fetch('https://api.github.com/repos/VoxDroid/PawchiveDownloader/releases/latest', {
+        headers: { Accept: 'application/vnd.github+json' },
+      })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((r) => {
+          if (!r || r.draft || r.prerelease) return;
+          const rel = {
+            v: String(r.tag_name || '').replace(/^v/, ''),
+            d: String(r.published_at || ''),
+            at: Date.now(),
+          };
+          if (!/^\d+\.\d+\.\d+$/.test(rel.v)) return;
+          store.set('pd-release', JSON.stringify(rel));
+          show(rel);
+        })
+        .catch(() => {
+          /* offline or rate-limited: the built-in version stays */
+        });
+    }
+  }
 
   // ---------------------------------------------------------------- demo
 
@@ -197,13 +336,14 @@
 
   // ---------------------------------------------------------------- guide
 
-  const search = document.querySelector('[data-guide-search]');
-  if (search) {
+  // The guide's own filter, over its topics.
+  const filter = document.querySelector('[data-guide-search]');
+  if (filter) {
     const topics = [...document.querySelectorAll('.topic[data-search]')];
     const empty = document.querySelector('[data-guide-empty]');
     const groups = [...document.querySelectorAll('.tgroup')];
-    search.addEventListener('input', () => {
-      const q = search.value.trim().toLowerCase();
+    filter.addEventListener('input', () => {
+      const q = filter.value.trim().toLowerCase();
       let shown = 0;
       for (const t of topics) {
         const hit = !q || t.dataset.search.includes(q);
@@ -213,36 +353,260 @@
       for (const g of groups) g.hidden = ![...g.querySelectorAll('.topic')].some((t) => !t.hidden);
       empty.hidden = shown > 0;
     });
-    const links = new Map(
-      [...document.querySelectorAll('.toc a')].map((a) => [a.hash.slice(1), a]),
-    );
+  }
+
+  // The side list marks the part of the page being read.
+  const tocLinks = new Map(
+    [...document.querySelectorAll('.toc a[href^="#"]')].map((a) => [a.hash.slice(1), a]),
+  );
+  if (tocLinks.size) {
     const spy = new IntersectionObserver(
       (entries) => {
         for (const e of entries) {
           if (!e.isIntersecting) continue;
-          for (const a of links.values()) a.classList.remove('here');
-          links.get(e.target.id)?.classList.add('here');
+          for (const a of tocLinks.values()) a.classList.remove('here');
+          tocLinks.get(e.target.id)?.classList.add('here');
         }
       },
       { rootMargin: '-30% 0px -60% 0px' },
     );
-    for (const t of topics) spy.observe(t);
+    for (const id of tocLinks.keys()) {
+      const el = document.getElementById(id);
+      if (el) spy.observe(el);
+    }
+  }
+
+  // ---------------------------------------------------------------- develop
+
+  // Tabs for each system, opened on the visitor's own.
+  for (const box of document.querySelectorAll('[data-tabs]')) {
+    const tabs = [...box.querySelectorAll('[role="tab"]')];
+    const select = (tab, focus) => {
+      for (const t of tabs) {
+        const on = t === tab;
+        t.setAttribute('aria-selected', String(on));
+        t.tabIndex = on ? 0 : -1;
+        document.getElementById(t.getAttribute('aria-controls')).hidden = !on;
+      }
+      if (focus) tab.focus();
+    };
+    const ua = `${navigator.userAgentData?.platform ?? ''} ${navigator.userAgent}`;
+    const mine =
+      /Mac/i.test(ua) && !/iPhone|iPad/i.test(ua)
+        ? 'mac'
+        : /Win/i.test(ua)
+          ? 'windows'
+          : /Linux|X11/i.test(ua) && !/Android/i.test(ua)
+            ? 'linux'
+            : null;
+    select(tabs.find((t) => t.dataset.os === mine) ?? tabs[0], false);
+    for (const t of tabs) {
+      t.addEventListener('click', () => select(t, false));
+      t.addEventListener('keydown', (e) => {
+        const i = tabs.indexOf(t);
+        if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+          e.preventDefault();
+          select(tabs[(i + (e.key === 'ArrowRight' ? 1 : tabs.length - 1)) % tabs.length], true);
+        }
+      });
+    }
+  }
+
+  // Copy buttons on commands: they copy the commands, not the notes.
+  for (const b of document.querySelectorAll('[data-copy]')) {
+    b.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(b.dataset.copy);
+        const label = b.textContent;
+        b.textContent = b.dataset.done;
+        b.classList.add('done');
+        setTimeout(() => {
+          b.textContent = label;
+          b.classList.remove('done');
+        }, 1600);
+      } catch {
+        /* no clipboard: the text can still be selected */
+      }
+    });
+  }
+
+  // ---------------------------------------------------------------- search
+
+  const box = document.querySelector('dialog.search-box');
+  if (box) {
+    const input = box.querySelector('[data-search-input]');
+    const list = box.querySelector('.results');
+    const pages = JSON.parse(box.dataset.pages);
+    let index = null;
+    let active = -1;
+    let shown = [];
+    // Accents and case don't matter: "resume" finds "résumé".
+    const norm = (s) => s.normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase();
+    const load = async () => {
+      if (index) return index;
+      const res = await fetch(`${siteRoot}assets/search/${root.dataset.loc}.json`);
+      index = (await res.json()).map((e) => ({ ...e, nt: norm(e.t), nx: norm(e.x) }));
+      return index;
+    };
+    const mark = (text, terms) => {
+      // The title with the matched words marked, built as text nodes.
+      const frag = document.createDocumentFragment();
+      const n = norm(text);
+      const hits = [];
+      for (const term of terms) {
+        let at = n.indexOf(term);
+        while (at >= 0 && term) {
+          hits.push([at, at + term.length]);
+          at = n.indexOf(term, at + term.length);
+        }
+      }
+      hits.sort((a, b) => a[0] - b[0]);
+      let pos = 0;
+      for (const [a, b] of hits) {
+        if (a < pos) continue;
+        frag.append(text.slice(pos, a));
+        const m = document.createElement('mark');
+        m.textContent = text.slice(a, b);
+        frag.append(m);
+        pos = b;
+      }
+      frag.append(text.slice(pos));
+      return frag;
+    };
+    const setActive = (i) => {
+      const items = list.querySelectorAll('a');
+      if (!items.length) return;
+      active = (i + items.length) % items.length;
+      items.forEach((a, j) => a.setAttribute('aria-selected', String(j === active)));
+      items[active].scrollIntoView({ block: 'nearest' });
+    };
+    const run = async () => {
+      const q = norm(input.value.trim());
+      list.replaceChildren();
+      active = -1;
+      if (!q) return;
+      if (!index) {
+        const li = document.createElement('li');
+        li.className = 'msg';
+        li.textContent = box.dataset.loading;
+        list.append(li);
+      }
+      const all = await load();
+      if (norm(input.value.trim()) !== q) return;
+      list.replaceChildren();
+      const terms = q.split(/\s+/).filter(Boolean);
+      shown = all
+        .map((e) => {
+          let score = 0;
+          for (const t of terms) {
+            if (e.nt.includes(t)) score += e.nt.startsWith(t) ? 6 : 4;
+            else if (e.nx.includes(t)) score += 1;
+            else return null;
+          }
+          return { e, score: score - e.t.length / 200 };
+        })
+        .filter(Boolean)
+        .sort((a, b) => b.score - a.score)
+        .slice(0, 40)
+        .map((r) => r.e);
+      if (!shown.length) {
+        const li = document.createElement('li');
+        li.className = 'msg';
+        li.textContent = box.dataset.empty;
+        list.append(li);
+        return;
+      }
+      for (const e of shown) {
+        const li = document.createElement('li');
+        const a = document.createElement('a');
+        a.href = siteRoot + e.u;
+        a.setAttribute('role', 'option');
+        const t = document.createElement('b');
+        t.append(mark(e.t, terms));
+        const where = document.createElement('span');
+        where.className = 'where';
+        where.textContent = pages[e.p] ?? e.p;
+        a.append(where, t);
+        if (e.x) {
+          const x = document.createElement('span');
+          x.className = 'snip';
+          x.textContent = e.x;
+          a.append(x);
+        }
+        a.addEventListener('click', () => box.close());
+        li.append(a);
+        list.append(li);
+      }
+      setActive(0);
+    };
+    let timer;
+    input.addEventListener('input', () => {
+      clearTimeout(timer);
+      timer = setTimeout(run, 60);
+    });
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        setActive(active + (e.key === 'ArrowDown' ? 1 : -1));
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        box.close();
+      } else if (e.key === 'Enter') {
+        const a = list.querySelectorAll('a')[active];
+        if (a) {
+          e.preventDefault();
+          box.close();
+          location.href = a.href;
+        }
+      }
+    });
+    const open = () => {
+      if (box.open) return;
+      box.showModal();
+      input.select();
+      load().catch(() => {});
+    };
+    for (const b of document.querySelectorAll('[data-search-open]'))
+      b.addEventListener('click', open);
+    document.addEventListener('keydown', (e) => {
+      const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName ?? '');
+      if ((e.key === 'k' || e.key === 'K') && (e.ctrlKey || e.metaKey)) {
+        e.preventDefault();
+        open();
+      } else if (e.key === '/' && !typing && !box.open) {
+        e.preventDefault();
+        open();
+      }
+    });
+    // A click on the dimmed page around the box closes it.
+    box.addEventListener('click', (e) => {
+      if (e.target === box) box.close();
+    });
+    // Macs show the shortcut with their own key.
+    if (/Mac|iPhone|iPad/.test(navigator.platform))
+      for (const k of document.querySelectorAll('.hotkey')) k.textContent = '⌘ K';
   }
 
   // ---------------------------------------------------------------- reveal
 
-  if (!matchMedia('(prefers-reduced-motion: reduce)').matches && 'IntersectionObserver' in window) {
+  // Panels drop in as they come into view, a few at a time, like stickers
+  // being put down.
+  if (!reduced() && 'IntersectionObserver' in window) {
     const targets = document.querySelectorAll(
-      '.sheet > li, .path > li, .fgroup, .tags > li, .look-grid > li, .phones > li, .three > *',
+      '.sheet > li, .path > li, .fgroup, .tags > li, .look-grid > li, .phones > li, .three > *, .tool-cards > li, .cmp-sec > .table-wrap, .dev-sec, .tgroup > .topic, .qa, .firstrun > li, .get-grid > *',
     );
+    let batch = 0;
+    let batchTimer = 0;
     const io = new IntersectionObserver(
       (entries) => {
         for (const e of entries) {
-          if (e.isIntersecting) {
-            e.target.classList.add('in');
-            io.unobserve(e.target);
-          }
+          if (!e.isIntersecting) continue;
+          e.target.style.setProperty('--d', `${Math.min(batch++, 6) * 70}ms`);
+          e.target.classList.add('in');
+          io.unobserve(e.target);
         }
+        clearTimeout(batchTimer);
+        batchTimer = setTimeout(() => (batch = 0), 120);
       },
       { rootMargin: '0px 0px -8% 0px' },
     );
