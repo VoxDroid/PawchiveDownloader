@@ -1,0 +1,630 @@
+{
+  "meta": {
+    "title": "Pawchive Downloader: Beiträge, Creator und ihre Mega-Links, auf jedem System",
+    "description": "Kostenloser Open-Source-Downloader für Pawchive, Kemono und Coomer: fortsetzbare, geprüfte Downloads von Beiträgen, ganzen Creatorn und ihren Links zu Mega, Google Drive und Dropbox. Für Windows, macOS, Linux und Android.",
+    "guideTitle": "Anleitung: Pawchive Downloader",
+    "guideDescription": "So funktioniert Pawchive Downloader: der erste Download, Creator, Stapel, Formate, die Warteschlange, die Beobachtungsliste, Dateinamen, externe Hoster und mehr.",
+    "demoTitle": "Live-Demo: Pawchive Downloader",
+    "notFoundTitle": "Seite nicht gefunden"
+  },
+  "nav": {
+    "skip": "Zum Inhalt springen",
+    "home": "Pawchive Downloader, Startseite",
+    "features": "Funktionen",
+    "film": "Film",
+    "demo": "Live-Demo",
+    "looks": "Stile",
+    "android": "Android",
+    "extension": "Erweiterung",
+    "guide": "Anleitung",
+    "download": "Download",
+    "language": "Sprache",
+    "menu": "Menü",
+    "close": "Schließen",
+    "github": "Quellcode auf GitHub"
+  },
+  "langBanner": {
+    "text": "Diese Seite gibt es auch auf {lang}.",
+    "switch": "Wechseln",
+    "dismiss": "Nein, danke"
+  },
+  "hero": {
+    "badge": "Version {version}, kostenlos und Open Source",
+    "title": "Der Downloader für Pawchive, Kemono und Coomer.",
+    "lead": "Beiträge, Anhänge, ganze Creator und die Links zu Mega, Google Drive und Dropbox, die sie teilen. Für Windows, macOS, Linux und Android.",
+    "download": "App herunterladen",
+    "demo": "Im Browser ausprobieren",
+    "source": "Quellcode lesen",
+    "note": "Fertige Installer gibt es auf Ko-fi. Der Quellcode steht unter der MIT-Lizenz, also kann ihn jeder kostenlos selbst bauen.",
+    "shotAlt": "Pawchive Downloader mit den Beiträgen eines Creators, im Stil Stickerset"
+  },
+  "pitch": {
+    "title": "Link einfügen oder einfach einen Namen tippen.",
+    "body": "Du wählst genau aus, was du willst, und eine rücksichtsvolle Download-Engine übernimmt den Rest: fortsetzbar, mit Prüfsummen, im Hintergrund, aus dem Infobereich. Links zu Mega, Google Drive, Dropbox, Pixeldrain, GoFile und MediaFire in einem Beitrag kommen mit, entschlüsselt und entpackt auf deinem Computer, mit den Passwörtern, die im Beitrag stehen."
+  },
+  "glance": {
+    "title": "Auf einen Blick",
+    "items": [
+      {
+        "big": "3",
+        "small": "Seiten: Pawchive, Kemono und Coomer, alte Links auf kemono.su und coomer.su eingeschlossen"
+      },
+      { "big": "7", "small": "externe Hoster, Mega wird auf deinem Computer entschlüsselt" },
+      { "big": "5,9 MB", "small": "der Download des Windows-Installers" },
+      { "big": "Android", "small": "ab 8.0, für Smartphones und Tablets" },
+      { "big": "SHA-256", "small": "jede Datei wird mit dem Hash der Seite selbst abgeglichen" },
+      { "big": "6", "small": "handgezeichnete Stile, die die ganze App neu zeichnen" },
+      { "big": "9", "small": "Sprachen, im laufenden Betrieb umschaltbar" },
+      { "big": "240+", "small": "Tests unter Windows, macOS und Linux bei jeder Änderung" }
+    ]
+  },
+  "film": {
+    "title": "So sieht es aus",
+    "lead": "Rund anderthalb Minuten mit der echten App, mit ihren Demodaten. Die Untertitel folgen der Sprache dieser Seite.",
+    "chapters": "Direkt zu",
+    "poster": "Film abspielen",
+    "noVideo": "Dein Browser kann dieses Video nicht abspielen. Du kannst es stattdessen herunterladen.",
+    "downloadVideo": "Film herunterladen",
+    "captions": "Untertitel",
+    "items": [
+      { "t": 0, "label": "Einen Creator öffnen" },
+      { "t": 0, "label": "Die gewünschten Beiträge auswählen" },
+      { "t": 0, "label": "Downloads im Hintergrund" },
+      { "t": 0, "label": "Links zu Mega und Drive" },
+      { "t": 0, "label": "Die Bibliothek" },
+      { "t": 0, "label": "Beobachtungsliste und Werkzeuge" },
+      { "t": 0, "label": "Sechs Stile" }
+    ],
+    "soon": "Der Film ist unterwegs. Bis dahin ist die Live-Demo weiter unten die echte App.",
+    "cues": {
+      "paste": "Füg einen Link zu einem Creator, Beitrag oder einer Suche ein, oder tipp einen Namen.",
+      "pick": "Hak die gewünschten Beiträge an: einzelne Dateien, ein ZIP pro Beitrag oder Vorschaubilder.",
+      "download": "Downloads laufen im Hintergrund, überstehen Neustarts, und jede Datei wird geprüft.",
+      "links": "Links zu Mega, Google Drive und Co. kommen mit, samt den Passwörtern aus dem Beitrag.",
+      "library": "Die Bibliothek ist eine Offline-Galerie von allem, was du heruntergeladen hast.",
+      "watch": "Die Beobachtungsliste behält Creator im Blick, Werkzeuge sortiert, was du schon hast.",
+      "looks": "Sechs handgezeichnete Stile und neun Sprachen, umschaltbar, während die App läuft.",
+      "outro": "Hol sie dir auf Ko-fi oder bau sie selbst aus dem Quellcode."
+    }
+  },
+  "steps": {
+    "title": "Vom Link zum Ordner in vier Schritten",
+    "items": [
+      {
+        "title": "Einfügen oder suchen",
+        "body": "Kopiere einen Link von pawchive.pw, kemono.cr oder coomer.st und füge ihn oben unter Durchsuchen in die Leiste ein (oder drück Ctrl+L, oder zieh ihn auf das Fenster). Oder tippe den Namen eines Creators und such danach."
+      },
+      {
+        "title": "Auswählen",
+        "body": "Ein Beitrag öffnet sich mit seinen Dateien, ein Creator mit seinen Beiträgen. Wähle aus, was du willst, und filtere nach Typ, Titel oder Datum."
+      },
+      {
+        "title": "Festlegen, wie gespeichert wird",
+        "body": "Einzelne Dateien, ein ZIP-Archiv oder Vorschaubilder; ob der Beitragstext gespeichert wird, vorhandene Dateien übersprungen und externe Links mitgeladen werden, und wohin alles kommt. Dann auf Herunterladen klicken."
+      },
+      {
+        "title": "Fenster schließen",
+        "body": "Unter Downloads kannst du zusehen, musst aber nicht: Die App arbeitet im Infobereich weiter und meldet sich, wenn alles fertig ist. Unter Android läuft alles im Hintergrund weiter, mit dem Fortschritt in einer Benachrichtigung."
+      }
+    ]
+  },
+  "features": {
+    "title": "Alles, was sie kann",
+    "lead": "So gruppiert wie in der App. Für nichts davon brauchst du ein Konto.",
+    "groups": [
+      {
+        "id": "finding",
+        "title": "Finden",
+        "items": [
+          {
+            "icon": "earth",
+            "title": "Drei Seiten",
+            "body": "Links von pawchive.pw, kemono.cr und coomer.st und von ihren alten Domains funktionieren alle gleich: Beiträge, Creator, Suchen und neueste Beiträge."
+          },
+          {
+            "icon": "search",
+            "title": "Creator-Suche",
+            "body": "Tippe statt eines Links einen Namen, um alle Creator einer Seite zu durchsuchen, allein auf Pawchive etwa 100.000, nach Dienst, Beliebtheit, Aktualisierung oder Name. Die Listen werden höchstens einmal am Tag geladen."
+          },
+          {
+            "icon": "thumbnails",
+            "title": "Durchsuchen",
+            "body": "Beiträge zeigen jede Datei mit Vorschaubild. Creator zeigen ihre Beiträge mit Banner, Avatar und ihren anderen Konten. Zurück und Vor bringen dich zu dem, was du geöffnet hattest, so wie es war."
+          },
+          {
+            "icon": "image",
+            "title": "Bildbetrachter",
+            "body": "Sieh dir die Bilder eines Beitrags in voller Größe mit den Pfeiltasten an und wähle sie gleich beim Ansehen aus. Dazu Zoom, Vollbild und die Videos des Beitrags, direkt von der Seite abgespielt."
+          },
+          {
+            "icon": "eye",
+            "title": "Schon geöffnet",
+            "body": "Beiträge, die du schon einmal geöffnet hast, sind markiert, damit du siehst, wo du stehen geblieben bist."
+          },
+          {
+            "icon": "clipboard",
+            "title": "Zwischenablage",
+            "body": "Auf Wunsch bemerkt die App Links, die du irgendwo kopierst, und bietet an, sie zu öffnen."
+          },
+          {
+            "icon": "web",
+            "title": "Browser-Erweiterung",
+            "body": "Die Browser-Erweiterung gibt Downloads mit einem Klick an die App weiter, nachdem du sie mit einem sechsstelligen Code gekoppelt hast."
+          }
+        ]
+      },
+      {
+        "id": "downloading",
+        "title": "Herunterladen",
+        "items": [
+          {
+            "icon": "checkAll",
+            "title": "Dateien auswählen",
+            "body": "Dateien oder Beiträge per Klick und Umschalt-Klick auswählen, nach Typ filtern (Bilder, Videos, Audio, Archive, Dokumente, Text), die Auswahl umkehren und ausblenden, was du schon hast."
+          },
+          {
+            "icon": "account",
+            "title": "Ganze Creator",
+            "body": "Alles, ein Zeitraum, eine Suche auf der Seite oder nur die Beiträge, die du ankreuzt. Große Creator werden Seite für Seite eingelesen, während die Downloads schon laufen."
+          },
+          {
+            "icon": "filter",
+            "title": "Filter",
+            "body": "Nur Beiträge mit bestimmten Wörtern, Beiträge oder Dateien mit anderen überspringen (als Text oder `/regex/`), die neuesten N Beiträge, welche Dateitypen behalten oder übersprungen werden."
+          },
+          {
+            "icon": "external",
+            "title": "Externe Hoster",
+            "body": "Dateien, die ein Beitrag auf Mega, Google Drive, Dropbox, Pixeldrain, GoFile und MediaFire teilt, werden mit dem Beitrag heruntergeladen."
+          },
+          {
+            "icon": "folderZip",
+            "title": "Entpacken",
+            "body": "Heruntergeladene ZIP-Archive lassen sich direkt daneben entpacken, mit den Passwörtern, die im Beitrag stehen. Außerhalb des Ordners wird nichts geschrieben."
+          },
+          {
+            "icon": "playlistPlus",
+            "title": "Stapel-Warteschlange",
+            "body": "Füge beliebig viele Links ein, importiere eine `.txt`-Datei oder zieh Links auf das Fenster. Jeder Creator wird zu einem Download; Beiträge desselben Creators werden zusammengefasst."
+          },
+          {
+            "icon": "folder",
+            "title": "Drei Formate",
+            "body": "Einzelne Dateien in einem Ordner pro Beitrag, ein ZIP pro Beitrag (ZIP64, ohne Größengrenze, auf Wunsch in Teilen) oder nur Vorschaubilder."
+          },
+          {
+            "icon": "retry",
+            "title": "Fortsetzbar",
+            "body": "Dateien werden als `.part`-Dateien geschrieben und nach einer Pause, einem Verbindungsabbruch oder einem Neustart per HTTP-Range-Anfrage fortgesetzt."
+          },
+          {
+            "icon": "fileCheck",
+            "title": "Prüfsummen",
+            "body": "Jede fertige Datei wird mit dem SHA-256 in ihrer Adresse verglichen und neu geladen, wenn er nicht passt."
+          },
+          {
+            "icon": "eyeOff",
+            "title": "Dateien nur mit Vorschau",
+            "body": "Wenn Pawchive nur eine Vorschau aufbewahrt, holt die App die vollständige Datei über den befristeten Link, den die Beitragsseite anbietet."
+          },
+          {
+            "icon": "warning",
+            "title": "Ausgefallene Medienserver",
+            "body": "Vor einem Download von Kemono oder Coomer prüft die App den Medienserver. Ist er nicht erreichbar, entscheidest du: abbrechen, stattdessen Vorschaubilder, oder die vollständigen Dateien für später einreihen."
+          },
+          {
+            "icon": "copy",
+            "title": "Doppelte überspringen",
+            "body": "Dateien werden am Inhalts-Hash erkannt, über Beiträge, Creator und Seiten hinweg, und übersprungen, solange du sie noch hast. Gelöschte oder verschobene Dateien werden neu geladen."
+          },
+          {
+            "icon": "text",
+            "title": "Beitragstext und Metadaten",
+            "body": "Speichere die Beschreibung als `content.txt` oder `content.html`, dazu eine `post.json`, `links.txt` mit externen Links und Passwörtern, Kommentare und Ankündigungen."
+          },
+          {
+            "icon": "rename",
+            "title": "Saubere Namen",
+            "body": "Entfernt Wörter wie `[HD]` aus Titeln und Dateinamen."
+          },
+          {
+            "icon": "lightning",
+            "title": "Schnellmodus",
+            "body": "Ein Schalter: alle Dateitypen, deine gespeicherten Optionen, keine Rückfragen pro Download."
+          }
+        ]
+      },
+      {
+        "id": "managing",
+        "title": "Verwalten",
+        "items": [
+          {
+            "icon": "queue",
+            "title": "Download-Warteschlange",
+            "body": "Pausieren, fortsetzen, abbrechen, wiederholen und umsortieren. Geschwindigkeit und Fortschritt pro Eintrag verfolgen, einzelne Dateien wiederholen, Ordner öffnen."
+          },
+          {
+            "icon": "retry",
+            "title": "Automatische Wiederholung",
+            "body": "Fehlgeschlagene Dateien kommen nach einer Zeit, die du festlegst, von selbst zurück in die Warteschlange, bis zu dreimal. Alles auf einmal wiederholen oder die Liste der Fehlschläge exportieren."
+          },
+          {
+            "icon": "clock",
+            "title": "Download-Zeitfenster",
+            "body": "Downloads nur zu bestimmten Zeiten starten, zum Beispiel nachts. Solange sie laufen, bleibt der Computer wach."
+          },
+          {
+            "icon": "harddisk",
+            "title": "Speicherplatz im Blick",
+            "body": "Neue Downloads warten, statt fehlzuschlagen, wenn das Laufwerk fast voll ist, und laufen von selbst weiter."
+          },
+          {
+            "icon": "power",
+            "title": "Danach",
+            "body": "Wenn die Warteschlange fertig ist: App beenden, Ruhezustand oder Herunterfahren, mit einem Countdown, den du abbrechen kannst."
+          },
+          {
+            "icon": "database",
+            "title": "Absturzsicher",
+            "body": "Die Warteschlange wird laufend in einer lokalen SQLite-Datenbank gespeichert und macht dort weiter, wo sie aufgehört hat."
+          },
+          {
+            "icon": "grid",
+            "title": "Bibliothek",
+            "body": "Eine Offline-Galerie mit allem in deinen Download-Ordnern, nach Creator und Beitrag: Suche, Diashow, Zoom, Vollbild, Videos zum Vor- und Zurückspulen. Nichts davon online."
+          },
+          {
+            "icon": "history",
+            "title": "Verlauf",
+            "body": "Jeder fertige Download mit Dateien, Größe, Dauer und Fehlern. Im Ordner zeigen, erneut herunterladen, als CSV oder JSON exportieren."
+          },
+          {
+            "icon": "bell",
+            "title": "Beobachtungsliste",
+            "body": "Folge Creatorn auf jeder Seite. Sie werden nach Plan geprüft; neue Beiträge bekommen eine Markierung und eine Benachrichtigung und können von selbst heruntergeladen werden."
+          },
+          {
+            "icon": "starOutline",
+            "title": "Favoriten",
+            "body": "Merke dir Beiträge und Creator mit Notizen, lade sie mit einem Klick erneut herunter, importiere und exportiere die Liste."
+          },
+          {
+            "icon": "speed",
+            "title": "Statistik",
+            "body": "Gesamtzahlen, die letzten zwölf Monate, die meistgeladenen Creator, Dateien nach Art und eine Prüfung, die gelöschte oder verschobene Dateien findet."
+          },
+          {
+            "icon": "tools",
+            "title": "Dateien ordnen",
+            "body": "Benennt Dateien, die du schon hast, nach deinen Ordner- und Namenseinstellungen um und verschiebt sie, auch Dateien älterer Versionen oder anderer Downloader. Jede Verschiebung wird vorher angezeigt, nichts wird überschrieben, und ein Durchlauf lässt sich rückgängig machen."
+          },
+          {
+            "icon": "harddisk",
+            "title": "Portabler Modus",
+            "body": "Mit einem Ordner `data` neben dem Programm bleibt alles darin, die App läuft also auch vom USB-Stick."
+          },
+          {
+            "icon": "restore",
+            "title": "Sicherung",
+            "body": "Einstellungen, Beobachtungsliste, Favoriten und Verlauf in einer Datei, auf einem anderen Computer wiederhergestellt."
+          },
+          {
+            "icon": "tray",
+            "title": "Infobereich und Hintergrund",
+            "body": "Schließt du das Fenster, bleibt die App im Infobereich, mit dem Fortschritt im Tooltip und auf der Taskleistenschaltfläche. Auf Wunsch Start bei der Anmeldung."
+          },
+          {
+            "icon": "logs",
+            "title": "Protokoll und Hilfe",
+            "body": "Ein durchsuchbares Live-Protokoll, das auch in eine rotierende Datei geschrieben wird, und eine durchsuchbare Anleitung in der App."
+          }
+        ]
+      },
+      {
+        "id": "interface",
+        "title": "Die Oberfläche",
+        "items": [
+          {
+            "icon": "language",
+            "title": "Neun Sprachen",
+            "body": "Englisch, Japanisch, Koreanisch, vereinfachtes Chinesisch, Spanisch, brasilianisches Portugiesisch, Russisch, Deutsch und Französisch, im laufenden Betrieb umschaltbar."
+          },
+          {
+            "icon": "palette",
+            "title": "Sechs Designs",
+            "body": "Mitternacht, Graphit, Pflaume, Wald, Glut und Hell, oder passend zum System, mit sechs Akzentfarben oder deiner eigenen."
+          },
+          {
+            "icon": "pencil",
+            "title": "Handgezeichnete Stile",
+            "body": "Nachttinte, Skizzenbuch, Risodruck, Blaupause, Neon und Stickerset. Jeder zeichnet alle Symbole neu und bringt sein eigenes Papier, eigene Flächen und Schaltflächen mit."
+          },
+          {
+            "icon": "dock",
+            "title": "Kompaktmodus",
+            "body": "Mit Ctrl+B klappt die Seitenleiste zu Symbolen ein."
+          },
+          {
+            "icon": "search",
+            "title": "Einstellungen durchsuchen",
+            "body": "Jede Einstellung per Tippen finden, mit Ctrl+F."
+          },
+          {
+            "icon": "eyeOff",
+            "title": "Vorschauen weichzeichnen",
+            "body": "Vorschaubilder, Avatare, Banner und die Bibliothek bleiben unscharf, bis du darauf zeigst: für geteilte Bildschirme oder wenn du unterwegs arbeitest."
+          }
+        ]
+      }
+    ]
+  },
+  "hosts": {
+    "title": "Die Links in Beiträgen kommen mit",
+    "lead": "Oft liegen die eigentlichen Dateien eines Beitrags woanders. Die App folgt diesen Links und holt die Dateien zusammen mit dem Beitrag.",
+    "items": [
+      {
+        "name": "Mega",
+        "body": "Dateien und Ordner, auf deinem Computer entschlüsselt und mit Megas eigenem MAC geprüft. Auch ein Schlüssel, der hinter dem Link steht, wird gefunden."
+      },
+      { "name": "Google Drive", "body": "Dateien und Ordner." },
+      { "name": "Dropbox", "body": "Geteilte Dateien und Ordner." },
+      { "name": "Pixeldrain", "body": "Dateien und Listen." },
+      { "name": "GoFile", "body": "Geteilte Ordner." },
+      { "name": "MediaFire", "body": "Geteilte Dateien." },
+      { "name": "Direkte Links", "body": "Jede einfache Dateiadresse in einem Beitrag." }
+    ],
+    "passwords": "Passwörter, die in einem Beitrag stehen, werden in `links.txt` gespeichert und beim Entpacken eines ZIP ausprobiert."
+  },
+  "demo": {
+    "title": "Hier ausprobieren",
+    "lead": "Das ist die echte Oberfläche, in deinem Browser, mit den Demodaten der App: erfundene Creator und gezeichnete Vorschaubilder. Klick dich durch. Es wird nichts heruntergeladen, und nichts verlässt diese Seite.",
+    "start": "Demo starten",
+    "open": "Im Vollbild öffnen",
+    "frameTitle": "Live-Demo von Pawchive Downloader",
+    "phone": "Auf dem Smartphone zeigt die Demo das Android-Layout.",
+    "pages": "Einen Blick wert: die Seite eines Creators, Downloads, die Bibliothek, Einstellungen > Darstellung.",
+    "loading": "Demo wird geladen…"
+  },
+  "looks": {
+    "title": "Sechs handgezeichnete Stile",
+    "lead": "Jeder Stil zeichnet alle Symbole in seiner eigenen Art neu und bringt eigene Farben, eigenes Papier, eigene Flächen und Schaltflächen mit, dazu eine winkende Katze auf leeren Seiten. Diese Website trägt Stickerset. Probier die anderen an ihr aus.",
+    "tryIt": "Anziehen",
+    "wearing": "Angezogen",
+    "reset": "Zurück zu Stickerset",
+    "items": [
+      { "id": "ink", "name": "Nachttinte", "body": "Wacklige Tintenlinien auf dunklem Papier." },
+      { "id": "sketchbook", "name": "Skizzenbuch", "body": "Bleistift mit Schraffur auf Papier." },
+      { "id": "riso", "name": "Risodruck", "body": "Zwei versetzt gedruckte Farben." },
+      { "id": "blueprint", "name": "Blaupause", "body": "Weiße Zeichenlinien auf Blau." },
+      { "id": "neon", "name": "Neon", "body": "Leuchtröhren an einer dunklen Wand." },
+      { "id": "sticker", "name": "Stickerset", "body": "Ausgestanzte Sticker." }
+    ],
+    "standard": "Standard behält dein Design und deine Akzentfarbe, falls du nichts davon willst."
+  },
+  "android": {
+    "title": "Dieselbe App unter Android",
+    "lead": "Android 8.0 und neuer, Smartphones und Tablets. Auf dem Smartphone gibt es unten eine Leiste (Durchsuchen, Downloads, Bibliothek, Beobachtungsliste und Mehr für den Rest); Tablets behalten die Seitenleiste.",
+    "points": [
+      {
+        "title": "Downloads laufen im Hintergrund weiter",
+        "body": "Mit ihrem Fortschritt in einer Benachrichtigung. Wischst du die App aus den zuletzt verwendeten Apps weg, wird sie beendet; ihre Downloads laufen weiter, sobald du sie wieder öffnest."
+      },
+      {
+        "title": "Links mit der App teilen",
+        "body": "Aus dem Browser oder jeder anderen App, auch mitten in einem längeren Text. Oder Links von Pawchive, Kemono und Coomer direkt mit ihr öffnen."
+      },
+      {
+        "title": "Dateien dort, wo die Galerie sie sieht",
+        "body": "Downloads landen auf dem Gerät in `Download/Pawchive`, wo Galerie- und Datei-Apps sie finden. Der Ordner lässt sich in den Einstellungen ändern."
+      }
+    ],
+    "setupTitle": "Beim ersten Start fragt die App nach",
+    "setup": [
+      {
+        "title": "Zugriff auf alle Dateien",
+        "tag": "erforderlich",
+        "body": "Damit Downloads im gemeinsamen Download-Ordner landen können."
+      },
+      {
+        "title": "Benachrichtigungen",
+        "tag": "empfohlen",
+        "body": "Fortschritt und fertige Downloads."
+      },
+      {
+        "title": "Links der Seiten öffnen",
+        "tag": "optional",
+        "body": "Ab Android 12 unter Standardmäßig öffnen in den Systemeinstellungen der App."
+      }
+    ],
+    "notOn": "Nicht unter Android: der Infobereich, Start bei der Anmeldung, die Browser-Erweiterung, das Beobachten kopierter Links, Ruhezustand oder Herunterfahren danach, ein Ordner pro Download, Vollbild und Tastenkürzel.",
+    "shots": ["Die Startseite", "Die Beiträge eines Creators", "Downloads", "Die Bibliothek"]
+  },
+  "extension": {
+    "title": "Und eine Browser-Erweiterung",
+    "lead": "Pawchive Downloader für den Browser ergänzt jede Beitrags- und Creator-Seite auf Pawchive, Kemono und Coomer um ein Download-Panel, in Chrome, Edge und Firefox. Die Erweiterung funktioniert auch allein. Mit der App gekoppelt, überlässt sie ihr die größeren Aufgaben.",
+    "steps": [
+      "Öffne in der App **Einstellungen > Browser-Erweiterung**, schalte sie ein und klicke auf **Browser koppeln**.",
+      "Gib den sechsstelligen Code in der Erweiterung unter **Einstellungen > Desktop-App** ein und schalte **Downloads an die App senden** ein.",
+      "Ab dann gehen die Downloads und beobachteten Creator des Panels an die App, die auch nach dem Schließen des Browsers weiterläuft und außerdem die Links zu Mega, Google Drive und Dropbox holt."
+    ],
+    "local": "Die Verbindung verlässt deinen Computer nie: Die App lauscht auf `127.0.0.1` und nimmt nur eine gekoppelte Erweiterung an.",
+    "get": "Erweiterung holen",
+    "repo": "Quellcode der Erweiterung"
+  },
+  "kemono": {
+    "title": "Du kommst von KemonoDownloader?",
+    "lead": "Pawchive Downloader ist der Nachfolger von KemonoDownloader. KemonoDownloader 5.16.0, erschienen am 20. November 2026, ist dessen letzte Version. KemonoDownloader bleibt verfügbar und Open Source, aber neue Funktionen und Anpassungen an die Seiten gibt es nur noch hier.",
+    "whyTitle": "Warum eine neue App",
+    "why": "KemonoDownloader ist eine App in Python und PyQt6, die Tab für Tab gewachsen ist. Weil Python und Qt mitgeliefert werden mussten, war sie unter Windows 54 bis 82 MB groß, und Dinge wie Downloads, die einen Neustart überstehen, eine Warteschlange für alles, externe Hoster und eine Beobachtungsliste passten nicht in ihren Aufbau. Also wurde diese hier von Grund auf neu geschrieben, mit einer Download-Engine in Rust und einer Oberfläche in Svelte, in Tauri, und sie ist etwa 6 MB groß.",
+    "carriesTitle": "Was bleibt",
+    "carries": [
+      "Dieselben drei Seiten, und alte Links auf kemono.su und coomer.su öffnen sich weiterhin.",
+      "Die rücksichtsvollen Grenzen: höchstens fünf Downloads und eine neue Anfrage pro Sekunde und Seite, ein ehrlicher User-Agent und eine gemeinsame Wartezeit, wenn eine Seite mit 429 antwortet.",
+      "Verlauf und Favoriten, Vorschaubilder, wenn ein Medienserver ausfällt, Tor und eigene Proxys sowie die Designs Mitternacht, Graphit, Pflaume, Wald und Glut (jetzt zusammen mit Hell)."
+    ],
+    "switchTitle": "Umsteigen",
+    "switch": [
+      "Die App wird neben KemonoDownloader installiert. Die beiden teilen sich keine Einstellungen, keinen Verlauf und keine Favoriten, also wird nichts verschoben oder geändert.",
+      "Du kannst unter **Einstellungen > Downloads** denselben Download-Ordner wählen, und die Seite Werkzeuge sortiert die Dateien, die du schon hast, in die neue Ordnerstruktur ein.",
+      "Monatliche Unterstützer auf Ko-fi bekommen die Builds von Pawchive Downloader als Teil ihrer Unterstützung."
+    ]
+  },
+  "compare": {
+    "title": "Im Vergleich",
+    "lead": "Geprüft am {date} anhand der eigenen Seiten jedes Projekts. Ein Strich heißt, dass die Dokumentation des Projekts es nicht erwähnt; es kann trotzdem vorhanden sein.",
+    "full": "Der vollständige Vergleich, mit Quellen",
+    "thisApp": "Diese App",
+    "yes": "Ja",
+    "partly": "Teilweise",
+    "notMentioned": "Nicht erwähnt",
+    "sizesNote": "* Die Download-Größen von KToolBox und kumono wurden zuletzt am 19. November 2026 geprüft.",
+    "kinds": {
+      "app": "Desktop- und Android-App",
+      "desktop": "Desktop-App",
+      "cli": "Kommandozeile"
+    },
+    "off": "Vorerst abgeschaltet",
+    "rows": {
+      "kind": "Was es ist",
+      "download": "Download für Windows",
+      "release": "Neueste Version",
+      "kemonoCoomer": "Kemono und Coomer",
+      "resume": "Macht nach Pause oder Neustart weiter",
+      "sha": "SHA-256-Prüfung jeder Datei",
+      "outside": "Downloads von Mega, Drive und anderen Hostern",
+      "creatorSearch": "Creator nach Namen suchen",
+      "watch": "Creatorn folgen, neue Beiträge holen",
+      "zip": "Ein ZIP pro Beitrag",
+      "polite": "Rücksichtsvolle Grenzen und Warten bei 429",
+      "retries": "Wiederholt fehlgeschlagene Dateien später von selbst",
+      "gallery": "Offline-Galerie deiner Downloads",
+      "organize": "Sortiert Dateien, die du schon hast",
+      "backup": "Portabler Modus und komplette Sicherung",
+      "extension": "Browser-Erweiterung, die Downloads an die App übergibt",
+      "languages": "Sprachen der Oberfläche"
+    }
+  },
+  "privacy": {
+    "title": "Privat und rücksichtsvoll gegenüber den Seiten",
+    "body": [
+      "Keine Konten, keine Analysen, kein Tracking. Einstellungen, Verlauf, Beobachtungsliste, Favoriten und Protokolle bleiben im Ordner der App auf deinem Gerät.",
+      "Die App verbindet sich nur mit den Seiten, die du nutzt, mit den Dateihostern der Links, die du herunterladen willst, und, wenn du die Update-Prüfung eingeschaltet lässt, mit GitHub. Mega-Schlüssel werden auf deinem Gerät verwendet und nie irgendwohin gesendet."
+    ],
+    "politeTitle": "Von Haus aus rücksichtsvoll",
+    "polite": "Jede Seite bittet Programme, höchstens fünf Downloads gleichzeitig zu starten und eine neue Anfrage pro Sekunde zu senden. Die App hält sich pro Seite an beides, sagt in ihrem User-Agent, wer sie ist, und wenn eine Seite mit 429 antwortet, wartet jede Anfrage dorthin so lange, wie die Seite es verlangt.",
+    "policy": "Die Datenschutzerklärung"
+  },
+  "get": {
+    "title": "Herunterladen",
+    "kofiTitle": "Der offizielle Build",
+    "kofiBody": "Fertige, getestete Installer, und mit jedem Kauf geht das Projekt weiter.",
+    "kofiButton": "Auf Ko-fi holen",
+    "platforms": [
+      { "os": "Windows", "files": "Setup, MSI und portabel" },
+      { "os": "macOS", "files": "Universal-DMG, Apple Silicon und Intel" },
+      { "os": "Linux", "files": "AppImage, deb und rpm" },
+      { "os": "Android", "files": "APK für 64-Bit- und 32-Bit-ARM" }
+    ],
+    "buildTitle": "Selbst bauen",
+    "buildBody": "Kostenlos. Du brauchst Node.js 20 oder neuer, pnpm 10, Rust und die Tauri-Voraussetzungen für dein System.",
+    "buildAfter": "Die Installer landen in `src-tauri/target/release/bundle/`. Selbst gebaute Versionen nennen sich auf der Info-Seite **Aus dem Quellcode gebaut**.",
+    "buildGuide": "Alle Hinweise zum Bauen, auch für Android",
+    "firstRunTitle": "Der erste Start",
+    "firstRun": [
+      {
+        "os": "Windows",
+        "body": "Die Installer sind noch nicht signiert, deshalb fragt SmartScreen beim ersten Mal nach: Wähle **Weitere Informationen > Trotzdem ausführen**. Die App nutzt die WebView2-Laufzeit, die Windows 10 und 11 schon mitbringen."
+      },
+      {
+        "os": "macOS",
+        "body": "Gatekeeper fragt beim ersten Mal nach: Klicke mit der rechten Maustaste auf die App und wähle **Öffnen**."
+      },
+      {
+        "os": "Linux",
+        "body": "Die App braucht WebKitGTK 4.1, das die Pakete gleich mitinstallieren."
+      },
+      {
+        "os": "Android",
+        "body": "Öffne die APK auf dem Gerät und erlaube die Installation aus der App, mit der du sie geöffnet hast. Eine neuere offizielle APK wird über die alte installiert und behält alles."
+      }
+    ]
+  },
+  "faq": {
+    "title": "Fragen",
+    "items": [
+      {
+        "q": "Ist sie kostenlos?",
+        "a": "Der Quellcode ist kostenlos und steht unter der MIT-Lizenz, jeder kann ihn bauen. Die fertigen Installer werden auf Ko-fi verkauft; einen zu kaufen ist der bequeme Weg zur App, und es finanziert die Arbeit."
+      },
+      {
+        "q": "Brauche ich ein Konto auf den Seiten?",
+        "a": "Nein. Alles funktioniert ohne Anmeldung, und du musst der App nie ein Passwort oder Cookie geben."
+      },
+      {
+        "q": "Überlastet sie die Seiten?",
+        "a": "Nein. Sie hält sich an die Grenzen jeder Seite (fünf Downloads gleichzeitig, eine neue Anfrage pro Sekunde), sagt, wer sie ist, und wartet, wenn eine Seite darum bittet."
+      },
+      {
+        "q": "Was passiert, wenn die Verbindung abbricht?",
+        "a": "Die Datei macht dort weiter, wo sie aufgehört hat, nach einer Pause, einem Verbindungsabbruch oder einem Neustart der App, und wird am Ende mit ihrem SHA-256 geprüft."
+      },
+      {
+        "q": "Kann sie RAR- oder 7z-Archive entpacken?",
+        "a": "Nein, nur ZIP. RAR und 7z, Bilder umwandeln und Audio taggen fehlen mit Absicht: Das verändert deine Dateien oder braucht große zusätzliche Komponenten, und spezialisierte Werkzeuge können es besser."
+      },
+      {
+        "q": "Und Hoster, die ein Konto oder ein Captcha verlangen?",
+        "a": "Von dort wird nichts heruntergeladen. Ihre Links werden trotzdem aufgelistet und in `links.txt` gespeichert."
+      },
+      {
+        "q": "Aktualisiert sie sich selbst?",
+        "a": "Nein. Sie kann nach einer neueren Version suchen und dich zu Ko-fi oder zum Quellcode schicken, installiert aber nie selbst etwas."
+      },
+      {
+        "q": "Wo werden meine Einstellungen gespeichert?",
+        "a": "Im eigenen Ordner der App auf deinem Gerät, in einer SQLite-Datenbank. Mit einem Ordner `data` neben dem Programm bleibt stattdessen alles dort."
+      }
+    ]
+  },
+  "footer": {
+    "disclaimer": "Dieses Projekt hat nichts mit Pawchive, Kemono oder Coomer zu tun. Creator leben von ihren Unterstützern: Lade nur herunter, wozu du berechtigt bist, behalte es für den privaten Gebrauch und unterstütze die Creator, die du magst, auf ihren eigenen Seiten. Du bist dafür verantwortlich, wie du die App nutzt, und dafür, die Gesetze an deinem Wohnort einzuhalten.",
+    "made": "Von VoxDroid. Unter der MIT-Lizenz.",
+    "credits": "Gebaut mit Tauri, Rust und Svelte. JetBrains Mono und Nerd Fonts unter der SIL Open Font License. Das App-Symbol ist in Blender gerendert. Die Musik des Films wurde eigens für ihn geschrieben.",
+    "links": {
+      "kofi": "Ko-fi",
+      "github": "GitHub",
+      "changelog": "Änderungsprotokoll",
+      "privacy": "Datenschutz",
+      "issues": "Problem melden",
+      "license": "Lizenz"
+    },
+    "languages": "Diese Website auf"
+  },
+  "guide": {
+    "title": "Anleitung",
+    "lead": "Wie alles funktioniert, kurz gefasst. Das ist dieselbe Anleitung, die die App unter Hilfe hat, dazu Dateinamen und Tastenkürzel.",
+    "search": "Anleitung durchsuchen",
+    "empty": "Dazu steht nichts in der Anleitung.",
+    "onThisPage": "Auf dieser Seite",
+    "back": "Zurück zur Startseite",
+    "namingTitle": "Dateinamen und Ordner",
+    "namingLead": "Dateien landen in deinem Download-Ordner, sortiert nach Vorlagen, die du unter Einstellungen > Dateinamen ändern kannst, mit Live-Vorschau.",
+    "namingDefaults": "Standardwerte",
+    "namingKinds": { "folder": "Ordner", "file": "Datei", "zip": "ZIP-Archiv" },
+    "tokensTitle": "Platzhalter",
+    "tokensNote": "Datumsangaben nehmen ein Format (`{published:YYYY/MM}`), `{index}` eine Breite (`{index:3}` ergibt `007`) und `{hash}` eine Länge (`{hash:8}`). Jeder Wert wird bereinigt, damit Namen unter Windows, macOS und Linux gültig sind, ihre echte Endung nicht verstecken und nie aus dem Download-Ordner hinauszeigen können.",
+    "shortcutsTitle": "Tastenkürzel",
+    "shortcutsNote": "Unter macOS tritt Cmd an die Stelle von Ctrl.",
+    "android": "Unter Android",
+    "siteToken": "Seite: pawchive, kemono oder coomer",
+    "tokenCol": "Platzhalter",
+    "meaningCol": "Was eingesetzt wird",
+    "keysCol": "Tasten",
+    "actionCol": "Was sie tun"
+  },
+  "notFound": {
+    "title": "Hier ist nichts.",
+    "body": "Diese Seite gibt es nicht, oder sie ist umgezogen.",
+    "home": "Zur Startseite"
+  }
+}

@@ -1,0 +1,730 @@
+{
+  "meta": {
+    "title": "Pawchive Downloader: posts, creators and their Mega links, on every system",
+    "description": "A free, open source downloader for Pawchive, Kemono and Coomer. Resumable, checksum-verified downloads of posts, whole creators and their Mega, Google Drive and Dropbox links, on Windows, macOS, Linux and Android.",
+    "guideTitle": "Guide: Pawchive Downloader",
+    "guideDescription": "How Pawchive Downloader works: your first download, creators, batches, formats, the queue, the watchlist, file names, outside hosts and more.",
+    "demoTitle": "Live demo: Pawchive Downloader",
+    "notFoundTitle": "Page not found"
+  },
+  "nav": {
+    "skip": "Skip to the content",
+    "home": "Pawchive Downloader home",
+    "features": "Features",
+    "film": "Film",
+    "demo": "Live demo",
+    "looks": "Looks",
+    "android": "Android",
+    "extension": "Extension",
+    "guide": "Guide",
+    "download": "Download",
+    "language": "Language",
+    "menu": "Menu",
+    "close": "Close",
+    "github": "Source on GitHub"
+  },
+  "langBanner": {
+    "text": "This page is also in {lang}.",
+    "switch": "Switch",
+    "dismiss": "No thanks"
+  },
+  "hero": {
+    "badge": "Version {version}, free and open source",
+    "title": "The downloader for Pawchive, Kemono and Coomer.",
+    "lead": "Posts, attachments, whole creators, and the Mega, Google Drive and Dropbox links they share. On Windows, macOS, Linux and Android.",
+    "download": "Download the app",
+    "demo": "Try it in your browser",
+    "source": "Read the source",
+    "note": "Ready-made installers are on Ko-fi. The source is MIT licensed, so anyone can build it for free.",
+    "shotAlt": "Pawchive Downloader showing a creator's posts, in the Sticker pack look"
+  },
+  "pitch": {
+    "title": "Paste a link, or just type a name.",
+    "body": "Pick exactly what you want, and a polite, resumable, checksum-verified download engine takes it from there, in the background, from the tray. Links to Mega, Google Drive, Dropbox, Pixeldrain, GoFile and MediaFire in a post come along too, decrypted and unpacked on your computer with the passwords the post mentions."
+  },
+  "glance": {
+    "title": "At a glance",
+    "items": [
+      {
+        "big": "3",
+        "small": "sites: Pawchive, Kemono and Coomer, old kemono.su and coomer.su links included"
+      },
+      {
+        "big": "7",
+        "small": "outside hosts, Mega decrypted on your computer"
+      },
+      {
+        "big": "5.9 MB",
+        "small": "the Windows installer download"
+      },
+      {
+        "big": "Android",
+        "small": "8.0 and newer, phones and tablets"
+      },
+      {
+        "big": "SHA-256",
+        "small": "every file checked against the site's own hash"
+      },
+      {
+        "big": "6",
+        "small": "hand-drawn looks that redraw the whole app"
+      },
+      {
+        "big": "9",
+        "small": "languages, switchable live"
+      },
+      {
+        "big": "240+",
+        "small": "tests on Windows, macOS and Linux for every change"
+      }
+    ]
+  },
+  "film": {
+    "title": "See it work",
+    "lead": "About a minute and a half with the real app, running on its demo data. Captions follow the language of this page.",
+    "chapters": "Jump to",
+    "poster": "Play the film",
+    "noVideo": "Your browser can't play this video. You can download it instead.",
+    "downloadVideo": "Download the film",
+    "captions": "Captions",
+    "items": [
+      {
+        "t": 0,
+        "label": "Open a creator"
+      },
+      {
+        "t": 0,
+        "label": "Pick the posts you want"
+      },
+      {
+        "t": 0,
+        "label": "Downloads in the background"
+      },
+      {
+        "t": 0,
+        "label": "Mega and Drive links"
+      },
+      {
+        "t": 0,
+        "label": "The Library"
+      },
+      {
+        "t": 0,
+        "label": "Watchlist and Tools"
+      },
+      {
+        "t": 0,
+        "label": "Six looks"
+      }
+    ],
+    "soon": "The film is on its way. Until then, the live demo below is the real thing.",
+    "cues": {
+      "paste": "Paste a link to a creator, a post or a search, or just type a name.",
+      "pick": "Tick the posts you want. Save them as separate files, one ZIP per post, or thumbnails.",
+      "download": "Downloads keep going in the background, pick up after a restart, and every file is checked.",
+      "links": "Mega, Google Drive and other links in a post come along, with the passwords it mentions.",
+      "library": "The Library is an offline gallery of everything you've downloaded.",
+      "watch": "The watchlist follows creators for you. Tools sorts files you already have.",
+      "looks": "Six hand-drawn looks and nine languages, switchable while the app runs.",
+      "outro": "Get it on Ko-fi, or build it yourself from the source."
+    }
+  },
+  "steps": {
+    "title": "From link to folder in four steps",
+    "items": [
+      {
+        "title": "Paste or search",
+        "body": "Copy a link from pawchive.pw, kemono.cr or coomer.st and paste it into the bar at the top of Browse (or press Ctrl+L, or drag it onto the window). Or type a creator's name and search."
+      },
+      {
+        "title": "Pick",
+        "body": "A post opens with its files, a creator with their posts. Pick what you want and filter by type, title or date."
+      },
+      {
+        "title": "Choose how it's saved",
+        "body": "Separate files, a ZIP archive or thumbnails, whether to save the post text, skip files you have and follow outside links, and where it goes. Then press Download."
+      },
+      {
+        "title": "Close the window",
+        "body": "Follow it in Downloads, or don't: the app keeps working from the tray and tells you when it's done. On Android it keeps going in the background, with progress in a notification."
+      }
+    ]
+  },
+  "features": {
+    "title": "Everything it does",
+    "lead": "Grouped the way the app groups it. Nothing here needs an account.",
+    "groups": [
+      {
+        "id": "finding",
+        "title": "Finding things",
+        "items": [
+          {
+            "icon": "earth",
+            "title": "Three sites",
+            "body": "Links from pawchive.pw, kemono.cr and coomer.st, and their old domains, all work the same way: posts, creators, searches and recent posts."
+          },
+          {
+            "icon": "search",
+            "title": "Creator search",
+            "body": "Type a name instead of a link to search every creator on a site, about 100,000 on Pawchive alone, by service, popularity, update date or name. Lists are fetched at most once a day."
+          },
+          {
+            "icon": "thumbnails",
+            "title": "Browse",
+            "body": "Posts show every file with a thumbnail. Creators show their posts with banner, avatar and their other accounts. Back and forward return you to what you opened, as it was."
+          },
+          {
+            "icon": "image",
+            "title": "Image viewer",
+            "body": "Look at a post's images full size with the arrow keys and pick them while you look. Zoom, full screen, and play its videos from the site."
+          },
+          {
+            "icon": "eye",
+            "title": "Read markers",
+            "body": "Posts you opened before are marked, so you can see where you left off."
+          },
+          {
+            "icon": "clipboard",
+            "title": "Clipboard",
+            "body": "If you want, links you copy anywhere are noticed and offered for opening."
+          },
+          {
+            "icon": "web",
+            "title": "Browser bridge",
+            "body": "The browser extension hands downloads to the app with one click, after pairing with a six-digit code."
+          }
+        ]
+      },
+      {
+        "id": "downloading",
+        "title": "Downloading",
+        "items": [
+          {
+            "icon": "checkAll",
+            "title": "File picking",
+            "body": "Select files or posts by click and Shift-click, filter by type (images, videos, audio, archives, documents, text), invert, hide what you already have."
+          },
+          {
+            "icon": "account",
+            "title": "Whole creators",
+            "body": "Everything, a date range, a site search, or just the posts you tick. Large creators are scanned page by page while downloads already run."
+          },
+          {
+            "icon": "filter",
+            "title": "Filters",
+            "body": "Only posts with certain words, skip posts or files with others (plain or `/regex/`), the newest N posts, file types to keep or skip."
+          },
+          {
+            "icon": "external",
+            "title": "Outside hosts",
+            "body": "Files a post shares on Mega, Google Drive, Dropbox, Pixeldrain, GoFile and MediaFire are downloaded with the post."
+          },
+          {
+            "icon": "folderZip",
+            "title": "Unpacking",
+            "body": "Downloaded ZIP archives can be unpacked next to themselves, trying the passwords the post mentions. Nothing can be written outside the folder."
+          },
+          {
+            "icon": "playlistPlus",
+            "title": "Batch queue",
+            "body": "Paste any number of links, import a `.txt` file or drag links onto the window. Each creator becomes one download; posts of the same creator are grouped."
+          },
+          {
+            "icon": "folder",
+            "title": "Three formats",
+            "body": "Separate files in a folder per post, one ZIP per post (ZIP64, no size limit, optional parts), or thumbnails only."
+          },
+          {
+            "icon": "retry",
+            "title": "Resumable",
+            "body": "Files are written as `.part` files and continue with HTTP Range requests after a pause, a dropped connection or a restart."
+          },
+          {
+            "icon": "fileCheck",
+            "title": "Checksums",
+            "body": "Every finished file is checked against the SHA-256 in its address and downloaded again if it doesn't match."
+          },
+          {
+            "icon": "eyeOff",
+            "title": "Preview-only files",
+            "body": "When Pawchive only keeps a preview, the full file is fetched through the temporary link the post page offers."
+          },
+          {
+            "icon": "warning",
+            "title": "Dead media servers",
+            "body": "Before a Kemono or Coomer download the app checks the media server. When it's down you choose: cancel, thumbnails instead, or queue the full files for later."
+          },
+          {
+            "icon": "copy",
+            "title": "Duplicate skipping",
+            "body": "Files are recognised by content hash across posts, creators and sites, and skipped while you still have them. Deleted or moved files are fetched again."
+          },
+          {
+            "icon": "text",
+            "title": "Post text and metadata",
+            "body": "Save the description as `content.txt` or `content.html`, a `post.json`, `links.txt` with outside links and passwords, comments and announcements."
+          },
+          {
+            "icon": "rename",
+            "title": "Clean names",
+            "body": "Remove words such as `[HD]` from titles and file names."
+          },
+          {
+            "icon": "lightning",
+            "title": "Fast mode",
+            "body": "One switch: every file type, your saved options, no per-download choices."
+          }
+        ]
+      },
+      {
+        "id": "managing",
+        "title": "Managing",
+        "items": [
+          {
+            "icon": "queue",
+            "title": "Download queue",
+            "body": "Pause, resume, cancel, retry and reorder. Follow speed and progress per item, retry single files, open folders."
+          },
+          {
+            "icon": "retry",
+            "title": "Automatic retries",
+            "body": "Failed files go back in the queue by themselves after a time you choose, up to three times. Retry everything at once or export the failed list."
+          },
+          {
+            "icon": "clock",
+            "title": "Download window",
+            "body": "Start downloads only at chosen times, for example at night. The computer is kept awake while they run."
+          },
+          {
+            "icon": "harddisk",
+            "title": "Disk space guard",
+            "body": "New downloads wait instead of failing when the drive is nearly full, and go on by themselves."
+          },
+          {
+            "icon": "power",
+            "title": "When done",
+            "body": "Quit, sleep or shut down after the queue finishes, with a countdown you can cancel."
+          },
+          {
+            "icon": "database",
+            "title": "Crash-safe",
+            "body": "The queue is saved continuously to a local SQLite library and picks up where it stopped."
+          },
+          {
+            "icon": "grid",
+            "title": "Library",
+            "body": "An offline gallery of everything in your download folders, by creator and post: search, slideshow, zoom, full screen, videos with seeking. Nothing online."
+          },
+          {
+            "icon": "history",
+            "title": "History",
+            "body": "Every finished download with its files, size, duration and errors. Show it in the folder, download it again, export CSV or JSON."
+          },
+          {
+            "icon": "bell",
+            "title": "Watchlist",
+            "body": "Follow creators on any site. They're checked on a schedule; new posts raise a badge and a notification and can be downloaded by themselves."
+          },
+          {
+            "icon": "starOutline",
+            "title": "Favorites",
+            "body": "Bookmark posts and creators with notes, download them again in one click, import and export the list."
+          },
+          {
+            "icon": "speed",
+            "title": "Statistics",
+            "body": "Lifetime totals, the last twelve months, most downloaded creators, files by kind, and a check that finds deleted or moved files."
+          },
+          {
+            "icon": "tools",
+            "title": "Organize files",
+            "body": "Renames and moves files you already have to your folder and name settings, also files from older versions or other downloaders. Every move is shown first, nothing is overwritten, and a run can be undone."
+          },
+          {
+            "icon": "harddisk",
+            "title": "Portable mode",
+            "body": "With a `data` folder next to the program, everything stays there, so it runs from a USB stick."
+          },
+          {
+            "icon": "restore",
+            "title": "Backup",
+            "body": "Settings, watchlist, favorites and history in one file, restored on another computer."
+          },
+          {
+            "icon": "tray",
+            "title": "Tray and background",
+            "body": "Closing the window keeps the app in the tray, with progress on the tooltip and the taskbar button. Optional start at sign-in."
+          },
+          {
+            "icon": "logs",
+            "title": "Logs and help",
+            "body": "A live, searchable activity log, also written to a rotating file, and a searchable guide inside the app."
+          }
+        ]
+      },
+      {
+        "id": "interface",
+        "title": "The interface",
+        "items": [
+          {
+            "icon": "language",
+            "title": "Nine languages",
+            "body": "English, Japanese, Korean, Simplified Chinese, Spanish, Brazilian Portuguese, Russian, German and French, switchable live."
+          },
+          {
+            "icon": "palette",
+            "title": "Six themes",
+            "body": "Midnight, Graphite, Plum, Forest, Ember and Light, or match the system, with six accent colors or your own."
+          },
+          {
+            "icon": "pencil",
+            "title": "Hand-drawn looks",
+            "body": "Night ink, Sketchbook, Riso print, Blueprint, Neon and Sticker pack. Each redraws every icon and brings its own paper, panels and buttons."
+          },
+          {
+            "icon": "dock",
+            "title": "Compact mode",
+            "body": "The sidebar folds to icons with Ctrl+B."
+          },
+          {
+            "icon": "search",
+            "title": "Settings search",
+            "body": "Find any setting by typing, with Ctrl+F."
+          },
+          {
+            "icon": "eyeOff",
+            "title": "Privacy blur",
+            "body": "Thumbnails, avatars, banners and the Library stay blurred until pointed at, for sharing the screen or working in public."
+          }
+        ]
+      }
+    ]
+  },
+  "hosts": {
+    "title": "The links inside posts come along",
+    "lead": "Posts often keep the real files somewhere else. The app follows those links and fetches the files with the post.",
+    "items": [
+      {
+        "name": "Mega",
+        "body": "Files and folders, decrypted on your computer and checked against Mega's own MAC. A key written after the link is found too."
+      },
+      {
+        "name": "Google Drive",
+        "body": "Files and folders."
+      },
+      {
+        "name": "Dropbox",
+        "body": "Shared files and folders."
+      },
+      {
+        "name": "Pixeldrain",
+        "body": "Files and lists."
+      },
+      {
+        "name": "GoFile",
+        "body": "Shared folders."
+      },
+      {
+        "name": "MediaFire",
+        "body": "Shared files."
+      },
+      {
+        "name": "Direct links",
+        "body": "Any plain file address in a post."
+      }
+    ],
+    "passwords": "Passwords a post mentions are saved in `links.txt` and tried when a ZIP is unpacked."
+  },
+  "demo": {
+    "title": "Try it right here",
+    "lead": "This is the real interface, running in your browser on the app's demo data: made-up creators and drawn thumbnails. Click around. Nothing is downloaded and nothing leaves this page.",
+    "start": "Start the demo",
+    "open": "Open it full screen",
+    "frameTitle": "Live demo of Pawchive Downloader",
+    "phone": "On a phone, the demo shows the Android layout.",
+    "pages": "Worth a look: a creator's page, Downloads, the Library, Settings > Appearance.",
+    "loading": "Loading the demo…"
+  },
+  "looks": {
+    "title": "Six hand-drawn looks",
+    "lead": "Each look redraws every icon in its own style and brings its own colors, paper, panels and buttons, with a waving cat on empty pages. This site is wearing Sticker pack. Try the others on it.",
+    "tryIt": "Wear it",
+    "wearing": "Wearing it",
+    "reset": "Back to Sticker pack",
+    "items": [
+      {
+        "id": "ink",
+        "name": "Night ink",
+        "body": "Wobbly ink lines on a dark page."
+      },
+      {
+        "id": "sketchbook",
+        "name": "Sketchbook",
+        "body": "Pencil with hatching on paper."
+      },
+      {
+        "id": "riso",
+        "name": "Riso print",
+        "body": "Two offset print inks."
+      },
+      {
+        "id": "blueprint",
+        "name": "Blueprint",
+        "body": "White drafting lines on blue."
+      },
+      {
+        "id": "neon",
+        "name": "Neon",
+        "body": "Glowing tubes on a dark wall."
+      },
+      {
+        "id": "sticker",
+        "name": "Sticker pack",
+        "body": "Die-cut stickers."
+      }
+    ],
+    "standard": "Standard keeps your theme and accent color, if you'd rather have none of this."
+  },
+  "android": {
+    "title": "The same app on Android",
+    "lead": "Android 8.0 and newer, phones and tablets. Phones get a bar at the bottom (Browse, Downloads, Library, Watchlist, and More for the rest); tablets keep the sidebar.",
+    "points": [
+      {
+        "title": "Downloads keep going in the background",
+        "body": "With their progress in a notification. Swiping the app away from recent apps ends it; its downloads resume when you open it again."
+      },
+      {
+        "title": "Share a link to the app",
+        "body": "From the browser or any other app, even inside a longer text. Or open Pawchive, Kemono and Coomer links with it."
+      },
+      {
+        "title": "Files where your gallery sees them",
+        "body": "Downloads go to `Download/Pawchive` on the device, where gallery and file apps find them. The folder can be changed in Settings."
+      }
+    ],
+    "setupTitle": "At the first start it asks for",
+    "setup": [
+      {
+        "title": "All files access",
+        "tag": "required",
+        "body": "So downloads can go to the shared Download folder."
+      },
+      {
+        "title": "Notifications",
+        "tag": "recommended",
+        "body": "Download progress and finished downloads."
+      },
+      {
+        "title": "Opening site links",
+        "tag": "optional",
+        "body": "From Android 12 on, under Open by default in the app's system settings."
+      }
+    ],
+    "notOn": "Not on Android: the tray, start at sign-in, the browser extension, watching copied links, sleep or shut down when done, a folder per download, full screen and keyboard shortcuts.",
+    "shots": ["The start page", "A creator's posts", "Downloads", "The Library"]
+  },
+  "extension": {
+    "title": "And a browser extension",
+    "lead": "Pawchive Downloader for the browser adds a download panel to every post and creator page on Pawchive, Kemono and Coomer, in Chrome, Edge and Firefox. It works on its own too. Paired with the app, it hands bigger jobs over.",
+    "steps": [
+      "In the app, open **Settings > Browser extension**, turn it on and press **Pair a browser**.",
+      "Enter the six-digit code in the extension's **Settings > Desktop app** and switch on **Send downloads to the app**.",
+      "From then on the panel's downloads and watched creators go to the app, which keeps going after the browser closes and also fetches the Mega, Google Drive and Dropbox links."
+    ],
+    "local": "The connection never leaves your computer: the app listens on `127.0.0.1`, only for a paired extension.",
+    "get": "Get the extension",
+    "repo": "Extension source"
+  },
+  "kemono": {
+    "title": "Coming from KemonoDownloader",
+    "lead": "Pawchive Downloader is the successor of KemonoDownloader. KemonoDownloader 5.16.0, released on 20 November 2026, is its final version. It stays available and open source, but new features and site updates go here.",
+    "whyTitle": "Why a new app",
+    "why": "KemonoDownloader is a Python and PyQt6 app that grew one tab at a time. Shipping Python and Qt made it 54 to 82 MB on Windows, and things like downloads that survive a restart, one queue for everything, outside hosts and a watchlist didn't fit its design. So this one was written from scratch, with a Rust download engine and a Svelte interface in Tauri, and it's about 6 MB.",
+    "carriesTitle": "What carries over",
+    "carries": [
+      "The same three sites, and old kemono.su and coomer.su links still open.",
+      "The polite limits: at most five downloads and one new request per second per site, an honest user agent, and a shared wait when a site answers 429.",
+      "History and favorites, thumbnails when a media server is down, Tor and custom proxies, and the Midnight, Graphite, Plum, Forest and Ember themes (now joined by Light)."
+    ],
+    "switchTitle": "Switching",
+    "switch": [
+      "It installs next to KemonoDownloader. The two don't share settings, history or favorites, so nothing is moved or changed.",
+      "You can pick the same download folder in **Settings > Downloads**, and the Tools page can sort the files you already have into the new folder layout.",
+      "Monthly supporters on Ko-fi get Pawchive Downloader builds as part of their support."
+    ]
+  },
+  "compare": {
+    "title": "How it compares",
+    "lead": "Checked on {date} against each project's own pages. A dash means that project's documentation doesn't mention it; it may still exist.",
+    "full": "The full comparison, with sources",
+    "thisApp": "This app",
+    "yes": "Yes",
+    "partly": "Partly",
+    "notMentioned": "Not mentioned",
+    "sizesNote": "* KToolBox's and kumono's download sizes were last checked on 19 November 2026.",
+    "kinds": {
+      "app": "Desktop and Android app",
+      "desktop": "Desktop app",
+      "cli": "Command line"
+    },
+    "off": "Turned off for now",
+    "rows": {
+      "kind": "What it is",
+      "download": "Windows download",
+      "release": "Latest version",
+      "kemonoCoomer": "Kemono and Coomer",
+      "resume": "Resumes after a pause or restart",
+      "sha": "SHA-256 check of every file",
+      "outside": "Downloads from Mega, Drive and other hosts",
+      "creatorSearch": "Search creators by name",
+      "watch": "Follow creators, fetch new posts",
+      "zip": "One ZIP per post",
+      "polite": "Polite limits and 429 waits",
+      "retries": "Retries failed files later by itself",
+      "gallery": "Offline gallery of your downloads",
+      "organize": "Sorts files you already have",
+      "backup": "Portable mode and full backup",
+      "extension": "Browser extension that hands over downloads",
+      "languages": "Interface languages"
+    }
+  },
+  "privacy": {
+    "title": "Private, and polite to the sites",
+    "body": [
+      "No accounts, no analytics, no tracking. Settings, history, the watchlist, favorites and logs stay in the app's folder on your device.",
+      "The app connects only to the sites you use, to the file hosts of links you choose to download, and, if you leave the update check on, to GitHub. Mega keys are used on your device and never sent anywhere."
+    ],
+    "politeTitle": "Polite by design",
+    "polite": "Each site asks clients for at most five downloads at once and one new request per second. The app keeps to both per site, says who it is in its user agent, and when a site answers 429 every request to it waits as long as the site says.",
+    "policy": "The privacy policy"
+  },
+  "get": {
+    "title": "Get it",
+    "kofiTitle": "The official build",
+    "kofiBody": "Ready-made, tested installers, and buying one keeps the project going.",
+    "kofiButton": "Get it on Ko-fi",
+    "platforms": [
+      {
+        "os": "Windows",
+        "files": "Setup, MSI and portable"
+      },
+      {
+        "os": "macOS",
+        "files": "Universal DMG, Apple Silicon and Intel"
+      },
+      {
+        "os": "Linux",
+        "files": "AppImage, deb and rpm"
+      },
+      {
+        "os": "Android",
+        "files": "APK for 64-bit and 32-bit ARM"
+      }
+    ],
+    "buildTitle": "Build it yourself",
+    "buildBody": "Free. You need Node.js 20 or newer, pnpm 10, Rust, and the Tauri prerequisites for your system.",
+    "buildAfter": "The installers land in `src-tauri/target/release/bundle/`. Builds from source call themselves **Built from source** on the About page.",
+    "buildGuide": "Full build notes, Android included",
+    "firstRunTitle": "The first start",
+    "firstRun": [
+      {
+        "os": "Windows",
+        "body": "The installers aren't code-signed yet, so SmartScreen asks the first time: choose **More info > Run anyway**. The app uses the WebView2 runtime that Windows 10 and 11 already have."
+      },
+      {
+        "os": "macOS",
+        "body": "Gatekeeper asks the first time: right-click the app and choose **Open**."
+      },
+      {
+        "os": "Linux",
+        "body": "It needs WebKitGTK 4.1, which the packages pull in."
+      },
+      {
+        "os": "Android",
+        "body": "Open the APK on the device and allow installing from the app that opened it. A newer official APK installs over the old one and keeps everything."
+      }
+    ]
+  },
+  "faq": {
+    "title": "Questions",
+    "items": [
+      {
+        "q": "Is it free?",
+        "a": "The source is free and MIT licensed, and anyone can build it. The ready-made installers are sold on Ko-fi; buying one is the easy way to get the app and it funds the work."
+      },
+      {
+        "q": "Do I need an account on the sites?",
+        "a": "No. Everything works without signing in, and no password or cookie ever has to be handed to the app."
+      },
+      {
+        "q": "Will it hammer the sites?",
+        "a": "No. It keeps to each site's limits (five downloads at once, one new request per second), says who it is, and waits when a site asks it to."
+      },
+      {
+        "q": "What happens if my connection drops?",
+        "a": "The file continues where it stopped, after a pause, a dropped connection or a restart of the app, and is checked against its SHA-256 when it's done."
+      },
+      {
+        "q": "Can it unpack RAR or 7z archives?",
+        "a": "No, only ZIP. RAR and 7z, converting images and tagging audio are left out on purpose: they change your files or need large extra parts, and dedicated tools do them better."
+      },
+      {
+        "q": "Hosts that need an account or a captcha?",
+        "a": "They aren't downloaded. Their links are still listed and saved to `links.txt`."
+      },
+      {
+        "q": "Does it update itself?",
+        "a": "No. It can look for a newer version and point you to Ko-fi or the source, but it never installs anything by itself."
+      },
+      {
+        "q": "Where are my settings kept?",
+        "a": "In the app's own folder on your device, in one SQLite library. With a `data` folder next to the program, everything stays there instead."
+      }
+    ]
+  },
+  "footer": {
+    "disclaimer": "This project isn't affiliated with Pawchive, Kemono or Coomer. Creators rely on their supporters: download only what you have the right to, keep it for personal use, and support the creators you enjoy on their own pages. You're responsible for how you use the app and for following the laws where you live.",
+    "made": "Made by VoxDroid. MIT licensed.",
+    "credits": "Built with Tauri, Rust and Svelte. JetBrains Mono and Nerd Fonts under the SIL Open Font License. The icon is rendered in Blender. The film's music was written for it.",
+    "links": {
+      "kofi": "Ko-fi",
+      "github": "GitHub",
+      "changelog": "Changelog",
+      "privacy": "Privacy",
+      "issues": "Report a problem",
+      "license": "License"
+    },
+    "languages": "This site in"
+  },
+  "guide": {
+    "title": "Guide",
+    "lead": "How everything works, in short. This is the same guide the app has under Help, plus file names and keyboard shortcuts.",
+    "search": "Search the guide",
+    "empty": "Nothing in the guide matches that.",
+    "onThisPage": "On this page",
+    "back": "Back to the home page",
+    "namingTitle": "File names and folders",
+    "namingLead": "Files go into your download folder, arranged by templates you can change in Settings > File names, with a live preview.",
+    "namingDefaults": "Defaults",
+    "namingKinds": {
+      "folder": "Folder",
+      "file": "File",
+      "zip": "ZIP archive"
+    },
+    "tokensTitle": "Tokens",
+    "tokensNote": "Dates take a format (`{published:YYYY/MM}`), `{index}` a width (`{index:3}` gives `007`) and `{hash}` a length (`{hash:8}`). Every value is cleaned so names are valid on Windows, macOS and Linux, can't hide their real extension and can never point outside the download folder.",
+    "shortcutsTitle": "Keyboard shortcuts",
+    "shortcutsNote": "On macOS, Cmd takes the place of Ctrl.",
+    "android": "On Android",
+    "siteToken": "Site: pawchive, kemono or coomer",
+    "tokenCol": "Token",
+    "meaningCol": "What it puts in",
+    "keysCol": "Keys",
+    "actionCol": "What they do"
+  },
+  "notFound": {
+    "title": "Nothing here.",
+    "body": "That page doesn't exist, or it moved.",
+    "home": "Go to the home page"
+  }
+}
