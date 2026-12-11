@@ -6,6 +6,15 @@ All notable changes to Pawchive Downloader. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- docs/COMPARISON.md checked again on 11 December 2026 against each
+  project's own pages. Several tools changed since November: whyamihere773's
+  app now has an offline gallery and retries failed files by itself, and
+  turned Kemono and Coomer off for now; Yuvi9587's app downloads from outside
+  hosts; gallery-dl moved to Codeberg. Cells the projects' current
+  documentation no longer backs are now "-", and star counts are gone.
+
 ## [2.3.0] - 2026-12-06
 
 A Tools page sorts the files you already have into the folders and names set
