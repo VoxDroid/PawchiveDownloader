@@ -849,10 +849,39 @@ if (FILM.ready) {
     const p = (n, w = 2) => String(n).padStart(w, '0');
     return `${p(Math.floor(ms / 3600000))}:${p(Math.floor(ms / 60000) % 60)}:${p(Math.floor(ms / 1000) % 60)}.${p(ms % 1000, 3)}`;
   };
+  // Long cues are split into two balanced lines, so no player has to wrap
+  // them (Chinese and Japanese have no spaces to wrap at).
+  const twoLines = (text, cjk, wide) => {
+    if (text.length <= (wide ? 20 : 52)) return text;
+    const mid = text.length / 2;
+    // The break nearest the middle, among places where `after` says one may go.
+    const near = (after, within) => {
+      let best = -1;
+      for (let i = 2; i < text.length - 2; i++) {
+        if (after(i) && (best < 0 || Math.abs(i - mid) < Math.abs(best - mid))) best = i;
+      }
+      return best >= 0 && Math.abs(best - mid) <= within ? best : -1;
+    };
+    let at = cjk
+      ? near((i) => '、。，；：'.includes(text[i - 1]), text.length / 6)
+      : near((i) => text[i] === ' ', text.length / 4);
+    // In Japanese and Chinese, after a particle is the next best place.
+    if (at < 0 && cjk) {
+      at = near(
+        (i) => 'をはがにでともの的和或'.includes(text[i - 1]) && text[i] !== ' ',
+        text.length / 4,
+      );
+    }
+    if (at < 0) at = Math.round(mid);
+    return `${text.slice(0, at).trimEnd()}\n${text.slice(at).trimStart()}`;
+  };
   for (const l of LOCALES) {
+    const cjk = l.code === 'ja' || l.code === 'zh_CN';
+    const wide = cjk || l.code === 'ko';
     const cues = FILM.cues
       .map(
-        (q) => `${stamp(q.start)} --> ${stamp(q.end)} line:85%\n${content[l.code].film.cues[q.id]}`,
+        (q) =>
+          `${stamp(q.start)} --> ${stamp(q.end)} line:82% size:92%\n${twoLines(content[l.code].film.cues[q.id], cjk, wide)}`,
       )
       .join('\n\n');
     write(join(DIST, 'media/film', `captions-${l.code}.vtt`), `WEBVTT\n\n${cues}\n`);
