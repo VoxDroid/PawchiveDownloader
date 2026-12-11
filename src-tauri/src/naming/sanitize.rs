@@ -218,10 +218,23 @@ mod tests {
         assert!(out.ends_with(".jpg"));
         let unicode = format!("{}/{}.png", "日".repeat(130), "本".repeat(130));
         assert!(sanitize_path(&unicode).chars().count() <= MAX_PATH_LENGTH);
-        let dotted = format!("{}.{}/file.png", "a".repeat(100), "b".repeat(120));
+        // A folder cut right after a dot loses the dot (Windows drops a
+        // trailing one, so the folder written would not be the one asked for).
+        let dotted = format!(
+            "{}.{}/{}/file.png",
+            "a".repeat(109),
+            "b".repeat(10),
+            "c".repeat(120)
+        );
         let dotted_out = sanitize_path(&dotted);
         assert!(dotted_out.chars().count() <= MAX_PATH_LENGTH);
-        assert!(!dotted_out.split('/').next().unwrap().ends_with('.'));
+        assert_eq!(dotted_out.split('/').next().unwrap(), "a".repeat(109));
+        // Deep nesting of short folders still fits: middle folders go first.
+        let deep = format!("{}/file.png", vec!["abcdefgh"; 35].join("/"));
+        let deep_out = sanitize_path(&deep);
+        assert!(deep_out.chars().count() <= MAX_PATH_LENGTH, "{deep_out}");
+        assert!(deep_out.starts_with("abcdefgh/"));
+        assert!(deep_out.ends_with("/abcdefgh/file.png"));
     }
 }
 

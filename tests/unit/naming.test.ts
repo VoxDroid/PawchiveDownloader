@@ -92,15 +92,17 @@ describe('sanitizePath', () => {
   });
 
   it('strips trailing dots when shortening folder segments', () => {
-    const path = sanitizePath(`${'a'.repeat(100)}.${'b'.repeat(120)}/file.png`);
+    // The first folder is cut to 110 characters, right after its dot.
+    const path = sanitizePath(`${'a'.repeat(109)}.${'b'.repeat(10)}/${'c'.repeat(120)}/file.png`);
     expect(path.length).toBeLessThanOrEqual(MAX_PATH_LENGTH);
-    expect(path.split('/')[0]?.endsWith('.')).toBe(false);
+    expect(path.split('/')[0]).toBe('a'.repeat(109));
   });
 
   it('caps deeply nested short folders within MAX_PATH_LENGTH', () => {
     const path = sanitizePath(`${Array(35).fill('abcdefgh').join('/')}/file.png`);
     expect(path.length).toBeLessThanOrEqual(MAX_PATH_LENGTH);
-    expect(path.endsWith('/file.png')).toBe(true);
+    expect(path.startsWith('abcdefgh/')).toBe(true);
+    expect(path.endsWith('/abcdefgh/file.png')).toBe(true);
   });
 });
 
