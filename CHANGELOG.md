@@ -6,6 +6,13 @@ All notable changes to Pawchive Downloader. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- A website at https://voxdroid.github.io/PawchiveDownloader/ in all nine
+  languages: the live demo, a short narrated film, a full comparison page, a
+  build-and-develop guide, site search and a switcher for every look. Its
+  source is in `site/`.
+
 ### Changed
 
 - docs/COMPARISON.md checked again on 11 December 2026 against each
