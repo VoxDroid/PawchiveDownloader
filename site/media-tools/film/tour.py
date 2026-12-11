@@ -1,5 +1,6 @@
 """The steps of the film's tour of the demo, run by footage.py (as `f`).
-Each beat() starts a chapter and its caption (site/media-tools/film/captions.json)."""
+Each beat() starts a chapter and its caption. The caption words are each
+language's film.cues in site/content/<lang>.json, keyed by the beat's id."""
 from selenium.webdriver.common.keys import Keys
 
 

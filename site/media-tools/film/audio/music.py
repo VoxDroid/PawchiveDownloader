@@ -8,7 +8,7 @@ FluidSynth and the FluidR3 GM soundfont, then given a light lo-fi treatment
 
   python3 site/media-tools/film/audio/music.py [out_dir]
 
-Writes into out_dir (default /home/user/sitework/film/audio):
+Writes into out_dir (default site/.media-work/film/audio):
   music.wav        full track, 48 kHz stereo, 108.0 s
   intro_sting.wav  the 4 s logo sting rendered on its own (clean tail)
   music.mid        the arrangement as MIDI (type 1, one track per instrument)
@@ -35,7 +35,7 @@ from pathlib import Path
 
 import numpy as np
 
-OUT = Path(sys.argv[1] if len(sys.argv) > 1 else '/home/user/sitework/film/audio')
+OUT = Path(sys.argv[1] if len(sys.argv) > 1 else Path(__file__).resolve().parents[3] / '.media-work' / 'film' / 'audio')
 SF2 = '/usr/share/sounds/sf2/FluidR3_GM.sf2'
 SR = 48000
 BPM = 96

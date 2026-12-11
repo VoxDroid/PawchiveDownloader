@@ -6,7 +6,7 @@ on top of the music without poking out; raise them in the edit if needed.
 
   python3 site/media-tools/film/audio/sfx.py [out_dir]
 
-Writes 48 kHz stereo 24-bit WAVs into out_dir (default /home/user/sitework/film/audio):
+Writes 48 kHz stereo 24-bit WAVs into out_dir (default site/.media-work/film/audio):
   click.wav  ~40 ms   soft UI click
   pop.wav    ~150 ms  sticker pop / slap
   peel.wav   ~0.6 s   sticker peeling off its backing (swept noise + adhesive crackle)
@@ -19,7 +19,7 @@ from pathlib import Path
 
 import numpy as np
 
-OUT = Path(sys.argv[1] if len(sys.argv) > 1 else '/home/user/sitework/film/audio')
+OUT = Path(sys.argv[1] if len(sys.argv) > 1 else Path(__file__).resolve().parents[3] / '.media-work' / 'film' / 'audio')
 SR = 48000
 rng = np.random.default_rng(2026)
 

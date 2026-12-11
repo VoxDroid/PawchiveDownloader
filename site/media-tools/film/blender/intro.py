@@ -4,7 +4,7 @@ pushes in softly. No text. 105 frames at 30 fps (3.5 s), 1920x1080.
 
 Usage (headless):
   blender -b --factory-startup --python site/media-tools/film/blender/intro.py -- \
-      [--out /home/user/sitework/film/intro] [--frames 1-105] [--percent 100] [--samples 24]
+      [--out site/.media-work/film/intro] [--frames 1-105] [--percent 100] [--samples 24]
 """
 import math
 import sys
@@ -17,7 +17,7 @@ FRAMES = 105
 IMPACT = 11  # frame the sticker hits the backdrop
 REST_TILT = -6.0  # degrees, the playful final tilt
 
-args = C.parse_args("/home/user/sitework/film/intro")
+args = C.parse_args(str(C.WORK / "intro"))
 scene, mats = C.setup_scene(args, FRAMES)
 
 sticker = C.icon_sticker(mats)

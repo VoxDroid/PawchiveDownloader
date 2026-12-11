@@ -18,6 +18,8 @@ import bpy
 
 REPO = Path(__file__).resolve().parents[4]
 ICON_PNG = REPO / "assets" / "icon-1024.png"
+# Rendered frames go here unless --out says otherwise (kept out of git).
+WORK = REPO / "site" / ".media-work" / "film"
 
 BG = "#1c1736"
 SHADOW = "#100c22"

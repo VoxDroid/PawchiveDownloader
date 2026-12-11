@@ -5,7 +5,7 @@ last second, a clean frame for a caption. No text. 120 frames at 30 fps (4 s).
 
 Usage (headless):
   blender -b --factory-startup --python site/media-tools/film/blender/outro.py -- \
-      [--out /home/user/sitework/film/outro] [--frames 1-120] [--percent 100] [--samples 24]
+      [--out site/.media-work/film/outro] [--frames 1-120] [--percent 100] [--samples 24]
 """
 import math
 import sys
@@ -18,7 +18,7 @@ FRAMES = 120
 HOLD_FROM = 86  # from here to the end nothing moves at all
 REST_TILT = -6.0
 
-args = C.parse_args("/home/user/sitework/film/outro")
+args = C.parse_args(str(C.WORK / "outro"))
 scene, mats = C.setup_scene(args, FRAMES)
 
 sticker = C.icon_sticker(mats)

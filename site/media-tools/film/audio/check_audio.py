@@ -11,7 +11,7 @@ from pathlib import Path
 
 import numpy as np
 
-OUT = Path(sys.argv[1] if len(sys.argv) > 1 else '/home/user/sitework/film/audio')
+OUT = Path(sys.argv[1] if len(sys.argv) > 1 else Path(__file__).resolve().parents[3] / '.media-work' / 'film' / 'audio')
 SR = 48000
 
 
