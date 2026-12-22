@@ -2529,8 +2529,6 @@ fn stop_active(state: &mut State, job_id: &str, how: Stop) {
     }
 }
 
-/// Deletes what an unfinished item left on disk.
-/// Where a Mega file is decrypted to before it takes its real name.
 /// How an outside link that gave no files ends.
 fn unresolved(error: crate::hosts::HostError) -> Result<Outcome, FetchError> {
     use crate::hosts::HostError;
@@ -2543,6 +2541,7 @@ fn unresolved(error: crate::hosts::HostError) -> Result<Outcome, FetchError> {
     }
 }
 
+/// Where a Mega file is decrypted to before it takes its real name.
 fn mega_plain_path(target: &Path) -> PathBuf {
     let mut name = target
         .file_name()
@@ -2552,6 +2551,7 @@ fn mega_plain_path(target: &Path) -> PathBuf {
     target.with_file_name(name)
 }
 
+/// Deletes what an unfinished item left on disk.
 fn remove_partial(options: &JobOptions, job_id: &str, item: &Item) {
     if let Some(t) = &item.target {
         let _ = std::fs::remove_file(part_path(Path::new(t)));

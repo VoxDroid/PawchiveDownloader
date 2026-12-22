@@ -1380,7 +1380,9 @@ pub fn apply(
             if !m.hop && m.origin.is_some() {
                 step_back(m, &mut log, &mut written);
             }
-            report.failed.push((name, String::clone(reason)));
+            if !m.hop {
+                report.failed.push((name, String::clone(reason)));
+            }
             continue;
         }
         if let Some(reason) = not_aside.get(&fold_path(&m.from)) {
@@ -1428,7 +1430,10 @@ pub fn apply(
                         .record_file(hash, post, &m.to.to_string_lossy(), m.saved);
                 }
             }
-            report.failed.push((name, reason.clone()));
+            // Its own move, still to come, tells of the file.
+            if !m.hop {
+                report.failed.push((name, reason.clone()));
+            }
             stopped = Some(reason);
             continue;
         }
@@ -1480,7 +1485,8 @@ pub fn apply(
     drop(log);
     // A run with nothing to undo (no move, or only steps aside put back)
     // leaves no log, so the one before stays the one undo takes back.
-    if written == 0 || read_log(&log_path).steps().is_empty() {
+    let nothing = |log: Log| log.steps().is_empty();
+    if written == 0 || read_log(&log_path).is_ok_and(nothing) {
         let _ = std::fs::remove_file(&log_path);
     }
     Ok(report)
@@ -1628,26 +1634,27 @@ impl Log {
     }
 }
 
-fn read_log(path: &Path) -> Log {
+/// What a log holds. One that cannot be read now (another program has it
+/// open) is an error, never an empty log: that would lose the way back.
+fn read_log(path: &Path) -> std::io::Result<Log> {
     let mut log = Log::default();
-    let Ok(file) = std::fs::File::open(path) else {
-        return log;
-    };
-    for line in std::io::BufReader::new(file).lines().map_while(Result::ok) {
-        if let Ok(l) = serde_json::from_str::<Logged>(&line) {
+    // As bytes: a line cut short by a crash must not hide the ones before.
+    let text = std::fs::read(path)?;
+    for line in String::from_utf8_lossy(&text).lines() {
+        if let Ok(l) = serde_json::from_str::<Logged>(line) {
             log.lines.push(l);
-        } else if let Ok(h) = serde_json::from_str::<Header>(&line) {
+        } else if let Ok(h) = serde_json::from_str::<Header>(line) {
             log.roots = h.roots;
-        } else if let Ok(m) = serde_json::from_str::<Marked>(&line) {
+        } else if let Ok(m) = serde_json::from_str::<Marked>(line) {
             log.marked.extend(m.marked);
         }
     }
-    log
+    Ok(log)
 }
 
 pub fn undo_info(data_dir: &Path) -> Option<UndoInfo> {
     let (path, at) = last_log(data_dir)?;
-    let files = read_log(&path).files();
+    let files = read_log(&path).ok()?.files();
     (files > 0).then_some(UndoInfo { at, files })
 }
 
@@ -1668,7 +1675,7 @@ pub fn undo(core: &Core, progress: impl Fn(u32)) -> Result<Report, String> {
     let Some((path, _)) = last_log(&core.data_dir) else {
         return Err("nothing-to-undo".into());
     };
-    let log = read_log(&path);
+    let log = read_log(&path).map_err(|e| e.to_string())?;
     let steps = log.steps();
     if steps.is_empty() {
         return Err("nothing-to-undo".into());
@@ -3878,6 +3885,34 @@ mod tests {
         file
     }
 
+    /// Another program (a virus scanner, say) holding the log as the run
+    /// ends does not take the way back.
+    #[cfg(windows)]
+    #[test]
+    fn a_log_that_cannot_be_read_as_the_run_ends_is_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_in(dir.path());
+        let root = dir.path().join("files");
+        let (old, new) = (root.join("old"), root.join("new"));
+        write(&old.join("a.png"), b"a");
+        write(&old.join("b.png"), b"b");
+        let moves = ["a.png", "b.png"].map(|n| step(&old.join(n), &new.join(n)));
+        std::fs::remove_file(old.join("b.png")).unwrap();
+        let lock = Mutex::new(None);
+        let report = apply(&core, &moves, &[], &[&root], |n| {
+            if n == 1 {
+                *lock.lock() = Some(lock_log(&last_log(&core.data_dir).unwrap().0));
+            }
+        })
+        .unwrap();
+        assert_eq!((report.moved, report.failed.len()), (1, 1), "{report:?}");
+        assert_eq!(undo_info(&core.data_dir), None);
+        assert_ne!(undo(&core, |_| {}).unwrap_err(), "nothing-to-undo");
+        *lock.lock() = None;
+        assert_eq!(undo(&core, |_| {}).unwrap().moved, 1);
+        assert_eq!(file_names(&old), ["a.png"]);
+    }
+
     /// The disk fills, say, part way through a run: a move the undo log
     /// cannot hold is put back, and nothing more is moved.
     #[cfg(windows)]
@@ -3949,7 +3984,6 @@ mod tests {
             assert_eq!(report.moved, 0, "{report:?}");
             let mut failed: Vec<&str> = report.failed.iter().map(|(f, _)| f.as_str()).collect();
             failed.sort_unstable();
-            failed.dedup();
             assert_eq!(failed, [a.to_string_lossy(), b.to_string_lossy()]);
             assert_eq!(file_names(&root), ["a.png", "b.png"], "{failing}");
             assert_eq!(std::fs::read(&a).unwrap(), b"first");
@@ -4053,7 +4087,7 @@ mod tests {
         assert_eq!(undo_info(&core.data_dir), None);
         assert_eq!(undo(&core, |_| {}).unwrap_err(), "nothing-to-undo");
         assert!(logs.join("5.jsonl").exists());
-        assert!(read_log(&logs.join("gone.jsonl")).lines.is_empty());
+        assert!(read_log(&logs.join("gone.jsonl")).is_err());
     }
 
     /// A log that cannot be rewritten is kept as it was, and undo says so.

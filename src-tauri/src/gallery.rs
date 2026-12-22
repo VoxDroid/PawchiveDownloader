@@ -14,7 +14,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::File;
-use std::io::{BufWriter, Read, Seek, SeekFrom};
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
@@ -912,13 +912,12 @@ pub fn make_thumbnail(src: &Path, dest: &Path) -> Result<(), String> {
         dest.file_name().and_then(|n| n.to_str()).unwrap_or("thumb"),
         rand::random::<u32>()
     ));
-    {
-        let mut out = BufWriter::new(File::create(&tmp).map_err(|e| e.to_string())?);
-        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 82)
-            .encode_image(&rgb)
-            .map_err(|e| e.to_string())?;
-    }
-    std::fs::rename(&tmp, dest).map_err(|e| {
+    let mut jpeg = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 82)
+        .encode_image(&rgb)
+        .map_err(|e| e.to_string())?;
+    let saved = std::fs::write(&tmp, jpeg).and_then(|()| std::fs::rename(&tmp, dest));
+    saved.map_err(|e| {
         let _ = std::fs::remove_file(&tmp);
         e.to_string()
     })
