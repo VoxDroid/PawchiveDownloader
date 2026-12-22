@@ -71,9 +71,19 @@ fn open_entry<'a>(
 /// Unpacks `archive` into `folder_for(archive)`. Entries can never land
 /// outside that folder. Blocking: run it off the async threads.
 pub fn extract_zip(archive: &Path, passwords: &[String]) -> io::Result<Extracted> {
+    extract_within(archive, passwords, MAX_TOTAL, MAX_ENTRIES)
+}
+
+/// `extract_zip` with the limits given.
+fn extract_within(
+    archive: &Path,
+    passwords: &[String],
+    max_total: u64,
+    max_entries: usize,
+) -> io::Result<Extracted> {
     let file = fs::File::open(archive)?;
     let mut zip = zip::ZipArchive::new(file).map_err(io::Error::other)?;
-    if zip.len() > MAX_ENTRIES {
+    if zip.len() > max_entries {
         return Err(io::Error::other("too many entries"));
     }
     // Find a password that opens the first encrypted entry.
@@ -116,7 +126,7 @@ pub fn extract_zip(archive: &Path, passwords: &[String]) -> io::Result<Extracted
         // The bytes actually unpacked count, not the size the archive
         // claims: a crafted archive can claim little and unpack to a full
         // disk.
-        let room = MAX_TOTAL - total;
+        let room = max_total - total;
         let mut writer = fs::File::create(&out)?;
         let written = io::copy(&mut (&mut entry).take(room + 1), &mut writer)?;
         total += written;
@@ -228,5 +238,75 @@ mod tests {
             fs::read(dir.path().join("Locked/art/a.txt")).unwrap(),
             b"hello"
         );
+    }
+
+    fn zip_of(path: &Path, entries: &[(&str, &[u8])]) {
+        let mut w = zip::ZipWriter::new(fs::File::create(path).unwrap());
+        for (name, bytes) in entries {
+            if name.ends_with('/') {
+                w.add_directory(name.trim_end_matches('/'), SimpleFileOptions::default())
+                    .unwrap();
+            } else {
+                w.start_file(*name, SimpleFileOptions::default()).unwrap();
+                w.write_all(bytes).unwrap();
+            }
+        }
+        w.finish().unwrap();
+    }
+
+    #[test]
+    fn archives_past_the_limits_are_not_unpacked_whole() {
+        let dir = tempfile::tempdir().unwrap();
+        let archive = dir.path().join("big.zip");
+        zip_of(&archive, &[("a.txt", b"12345"), ("b.txt", b"67890")]);
+        let err = extract_within(&archive, &[], 100, 1).unwrap_err();
+        assert_eq!(err.to_string(), "too many entries");
+        assert!(!dir.path().join("big").exists());
+        // The size stops at the file that goes over, which is removed.
+        let err = extract_within(&archive, &[], 8, 10).unwrap_err();
+        assert_eq!(err.to_string(), "the archive unpacks to too much");
+        assert_eq!(fs::read(dir.path().join("big/a.txt")).unwrap(), b"12345");
+        assert!(!dir.path().join("big/b.txt").exists());
+        assert!(archive.exists());
+        assert!(matches!(
+            extract_within(&archive, &[], 10, 2).unwrap(),
+            Extracted::Done(_)
+        ));
+        assert_eq!(fs::read(dir.path().join("big/b.txt")).unwrap(), b"67890");
+    }
+
+    #[test]
+    fn folders_are_made_and_problems_are_reported() {
+        let dir = tempfile::tempdir().unwrap();
+        let archive = dir.path().join("dirs.zip");
+        zip_of(&archive, &[("empty/", b""), ("sub/a.txt", b"a")]);
+        extract_zip(&archive, &[]).unwrap();
+        assert!(dir.path().join("dirs/empty").is_dir());
+        assert_eq!(fs::read(dir.path().join("dirs/sub/a.txt")).unwrap(), b"a");
+
+        assert!(extract_zip(&dir.path().join("none.zip"), &[]).is_err());
+        let junk = dir.path().join("junk.zip");
+        fs::write(&junk, b"not a zip").unwrap();
+        assert!(extract_zip(&junk, &[]).is_err());
+        assert!(!dir.path().join("junk").exists());
+        // A file has the folder's name.
+        let taken = dir.path().join("taken.zip");
+        zip_of(&taken, &[("a.txt", b"a")]);
+        fs::write(dir.path().join("taken"), b"mine").unwrap();
+        assert!(extract_zip(&taken, &[]).is_err());
+        assert_eq!(fs::read(dir.path().join("taken")).unwrap(), b"mine");
+        // A file where a folder is needed, and a folder where a file is.
+        for (name, entry, block) in [("one", "sub/", "one/sub"), ("two", "sub/a.txt", "two/sub")] {
+            let archive = dir.path().join(format!("{name}.zip"));
+            zip_of(&archive, &[(entry, b"x")]);
+            fs::create_dir_all(dir.path().join(name)).unwrap();
+            fs::write(dir.path().join(block), b"mine").unwrap();
+            assert!(extract_zip(&archive, &[]).is_err(), "{name}");
+            assert_eq!(fs::read(dir.path().join(block)).unwrap(), b"mine");
+        }
+        let three = dir.path().join("three.zip");
+        zip_of(&three, &[("a.txt", b"x")]);
+        fs::create_dir_all(dir.path().join("three/a.txt")).unwrap();
+        assert!(extract_zip(&three, &[]).is_err());
     }
 }
