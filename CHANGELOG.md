@@ -23,6 +23,8 @@ All notable changes to Pawchive Downloader. The format follows
   plain words and what helps with each.
 - Posts as pictures, a list or a table, with the details of the post you
   picked beside them, and arrow keys that move through all three.
+- A calendar of its own for the date filters, in your language and with the
+  keyboard, instead of `mm/dd/yyyy` fields.
 - Five more themes: Ocean, Cherry, Pitch black, Paper and Mint.
 - A website at https://voxdroid.github.io/PawchiveDownloader/ in all nine
   languages: the live demo, a short narrated film, a full comparison page, a

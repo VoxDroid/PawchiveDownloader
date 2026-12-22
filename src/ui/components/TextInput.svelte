@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { IconName } from '../icons.generated';
+  import { t } from '../state/app.svelte';
   import Icon from './Icon.svelte';
 
   interface Props {
@@ -58,7 +59,7 @@
     <button
       type="button"
       class="clear"
-      aria-label="Clear"
+      aria-label={t('common.clear')}
       onclick={() => {
         value = '';
         oninput?.('');

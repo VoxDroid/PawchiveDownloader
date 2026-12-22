@@ -13,6 +13,7 @@
   import Avatar from '../../ui/components/Avatar.svelte';
   import Button from '../../ui/components/Button.svelte';
   import Chip from '../../ui/components/Chip.svelte';
+  import DateField from '../../ui/components/DateField.svelte';
   import Icon from '../../ui/components/Icon.svelte';
   import IconButton from '../../ui/components/IconButton.svelte';
   import Spinner from '../../ui/components/Spinner.svelte';
@@ -340,9 +341,9 @@
         <Button size="sm" type="submit">{t('common.search')}</Button>
       </form>
       <div class="range wide">
-        <TextInput label={t('creator.from')} type="date" bind:value={from} />
+        <DateField label={t('creator.from')} bind:value={from} max={to} />
         <span class="faint">-</span>
-        <TextInput label={t('creator.to')} type="date" bind:value={to} />
+        <DateField label={t('creator.to')} bind:value={to} min={from} />
       </div>
     </div>
 
@@ -360,9 +361,9 @@
            phones it opens under the button, with the dates. -->
       <div class="fold" class:open={filtersOpen}>
         <div class="range narrow">
-          <TextInput label={t('creator.from')} type="date" bind:value={from} />
+          <DateField label={t('creator.from')} bind:value={from} max={to} />
           <span class="faint">-</span>
-          <TextInput label={t('creator.to')} type="date" bind:value={to} />
+          <DateField label={t('creator.to')} bind:value={to} min={from} />
         </div>
         <div class="title-filter">
           <TextInput

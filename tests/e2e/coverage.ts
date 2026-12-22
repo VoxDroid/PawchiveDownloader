@@ -18,7 +18,7 @@ export const coverage: CoverageReportOptions = {
     /[^/]*\/(src\/.+)$/.exec(info?.distFile ?? '')?.[1]?.replace(/[?-]t=\d+$/, '') ?? path,
   // The pages and components. What `pnpm test:coverage` covers is not here.
   sourceFilter: (path) =>
-    /^src\/(features|ui\/components|ui\/layout|ui\/looks|App)/.test(path) &&
+    /^src\/(features|ui\/components|ui\/layout|App)/.test(path) &&
     !path.includes('generated'),
   cleanCache: false,
 };
