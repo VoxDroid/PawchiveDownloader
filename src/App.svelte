@@ -354,7 +354,11 @@
       // Not saved; it still works for this session.
     }
   }
-  const nowJob = $derived(app.jobs.find((j) => j.status === 'running') ?? null);
+  /** The download the side menu names: the first one going, or about to. */
+  const nowJob = $derived(
+    app.jobs.find((j) => j.status === 'running') ??
+      app.jobs.find((j) => j.status === 'resolving' || j.status === 'queued'),
+  );
   let moreOpen = $state(false);
 
   // The open sheet has a history entry of its own, so Android's back closes

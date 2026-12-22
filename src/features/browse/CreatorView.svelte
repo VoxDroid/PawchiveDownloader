@@ -506,7 +506,12 @@
   /* The preview and the download options in a column of their own. */
   .beside {
     grid-template-columns: minmax(0, 1fr) 304px;
+    /* A low window takes from the posts, never from the download button. */
+    grid-template-rows: auto auto auto minmax(96px, 1fr);
     column-gap: 24px;
+  }
+  .beside > :global(.posts) {
+    min-height: 0;
   }
   .beside > :global(:not(.side)) {
     grid-column: 1;

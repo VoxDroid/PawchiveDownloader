@@ -57,6 +57,7 @@
     gap: 14px;
     min-height: 0;
     overflow: hidden;
+    container-type: size;
   }
   .picture {
     flex: 0 1 264px;
@@ -98,5 +99,16 @@
   }
   .picked strong {
     font-size: var(--fs-lg);
+  }
+  /* Low windows: first the picture goes, then the words about the post. */
+  @container (max-height: 224px) {
+    .picture {
+      display: none;
+    }
+  }
+  @container (max-height: 146px) {
+    .about {
+      display: none;
+    }
   }
 </style>

@@ -115,7 +115,7 @@
 <style>
   .queue {
     grid-column: 1 / -1;
-    height: 168px;
+    height: clamp(104px, 21vh, 168px);
     display: grid;
     grid-template-rows: auto minmax(0, 1fr);
     border-top: 1px solid var(--border);

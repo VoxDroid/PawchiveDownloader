@@ -106,6 +106,25 @@ test('the details show the post picked last, with the download beside', async ({
   ).toBeVisible();
 });
 
+test('a low window hides the picture, never the download button', async ({ page }) => {
+  for (const [height, picture] of [
+    [900, true],
+    [720, false],
+    [620, false],
+  ] as const) {
+    await page.setViewportSize({ width: 1280, height });
+    await open(page, 'power');
+    await posts(page).first().click();
+    const button = page.getByRole('button', { name: 'Download 1 post' });
+    await expect(button).toBeInViewport({ ratio: 1 });
+    const dock = page.getByRole('region', { name: 'Download list' });
+    const [below, above] = [await dock.boundingBox(), await button.boundingBox()];
+    expect(above!.y + above!.height).toBeLessThanOrEqual(below!.y);
+    await expect(page.locator('main aside .picture')).toBeVisible({ visible: picture });
+    await expect(page.getByText('1 post picked')).toBeInViewport({ ratio: 1 });
+  }
+});
+
 test('a layout changes at once, part by part, and the bar switches back', async ({ page }) => {
   await page.goto('/');
   await page.keyboard.press('Control+,');

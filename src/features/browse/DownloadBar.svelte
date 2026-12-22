@@ -239,6 +239,9 @@
   .panel .options :global(.segmented .icon) {
     display: none;
   }
+  .panel .options :global(.segmented button) {
+    padding: 0 2px;
+  }
   .panel .go {
     display: grid;
     margin: 0;

@@ -225,6 +225,7 @@ await shot('history');
 await nav('Statistics');
 await page.getByRole('button', { name: 'Check now' }).click();
 await page.getByText(/files are missing/).waitFor();
+await page.evaluate(() => document.querySelector('main')?.scrollTo(0, 0));
 await shot('statistics');
 
 // Organize downloaded files, with the plan shown before anything moves.

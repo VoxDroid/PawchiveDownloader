@@ -316,6 +316,16 @@ test('the docked list says the speed limit', async ({ page }) => {
   await expect(page.getByRole('button', { name: /^Up to 2.* MB\/s$/ })).toBeVisible();
 });
 
+test('the side menu names the download whose posts are still looked up', async ({ page }) => {
+  const jobs = [
+    job('1', 'done', {}, { title: 'Over' }),
+    job('2', 'resolving', {}, { title: 'Moss' }),
+  ];
+  await answer(page, { list_jobs: { value: jobs } });
+  await page.goto('/?layout=standard');
+  await expect(page.locator('nav .what')).toHaveText('Moss');
+});
+
 test('the small window shows the download that runs, and leads to it', async ({ page }) => {
   await page.setViewportSize({ width: 420, height: 720 });
   await answer(page, { list_jobs: { value: [job('1', 'running', {}, { title: '' })] } });
@@ -328,6 +338,7 @@ test('the small window shows the download that runs, and leads to it', async ({ 
 
 test('a note can be closed, and its button acts once', async ({ page }) => {
   await page.goto('/?layout=standard');
+  await expect(page.getByRole('heading', { name: 'What would you like to' })).toBeVisible();
   await emit(page, 'clipboard-links', CREATOR);
   await expect(page.locator('.toast')).toHaveCount(1);
   await page.locator('.toast .close').click();
