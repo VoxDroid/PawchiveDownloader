@@ -8,6 +8,7 @@
   import { toast } from '../../ui/state/toasts.svelte';
   import { describeError } from '../../ui/state/errors';
   import Button from '../../ui/components/Button.svelte';
+  import Numbers from '../../ui/components/Numbers.svelte';
   import Empty from '../../ui/components/Empty.svelte';
   import Icon from '../../ui/components/Icon.svelte';
   import Spinner from '../../ui/components/Spinner.svelte';
@@ -79,7 +80,7 @@
   };
 </script>
 
-<PageHeader title={t('nav.stats')} description={t('stats.description')} />
+<PageHeader title={t('nav.stats')} />
 
 {#if loadError && !stats}
   <Empty icon="error" title={t('common.loadFailed')} body={loadError}>
@@ -88,32 +89,18 @@
 {:else if !stats}
   <div class="loading"><Spinner /></div>
 {:else}
-  <div class="tiles">
-    <div class="tile">
-      <span class="label">{t('stats.files')}</span>
-      <span class="value mono-num">{stats.files.toLocaleString()}</span>
-    </div>
-    <div class="tile">
-      <span class="label">{t('stats.size')}</span>
-      <span class="value mono-num">{fmt.bytes(stats.bytes)}</span>
-    </div>
-    <div class="tile">
-      <span class="label">{t('stats.posts')}</span>
-      <span class="value mono-num">{stats.posts.toLocaleString()}</span>
-    </div>
-    <div class="tile">
-      <span class="label">{t('stats.creators')}</span>
-      <span class="value mono-num">{stats.creators.toLocaleString()}</span>
-    </div>
-    <div class="tile">
-      <span class="label">{t('stats.downloads')}</span>
-      <span class="value mono-num">{stats.downloads.toLocaleString()}</span>
-    </div>
-    <div class="tile">
-      <span class="label">{t('stats.since')}</span>
-      <span class="value small">{stats.firstAt ? fmt.date(stats.firstAt) : '-'}</span>
-    </div>
-  </div>
+  <Numbers
+    items={[
+      { value: stats.files.toLocaleString(), label: t('stats.files') },
+      { value: fmt.bytes(stats.bytes), label: t('stats.size') },
+      { value: stats.posts.toLocaleString(), label: t('stats.posts') },
+      { value: stats.creators.toLocaleString(), label: t('stats.creators') },
+      { value: stats.downloads.toLocaleString(), label: t('stats.downloads') },
+    ]}
+  />
+  {#if stats.firstAt}
+    <p class="since">{`${t('stats.since')} ${fmt.date(stats.firstAt)}`}</p>
+  {/if}
 
   {#if stats.downloads === 0}
     <Empty icon="database" title={t('stats.emptyTitle')} body={t('stats.emptyBody')} />
@@ -250,52 +237,25 @@
     place-items: center;
     padding: 60px 0;
   }
-  .tiles {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-    gap: 10px;
-    margin-bottom: 16px;
-  }
-  .tile {
-    display: grid;
-    gap: 4px;
-    padding: 14px 16px;
-    border-radius: var(--radius-lg);
-    border: 1px solid var(--border);
-    background: var(--bg-elev);
-  }
-  .label {
-    font-size: var(--fs-xs);
+  .since {
+    margin: -16px 0 0;
     color: var(--text-dim);
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
-  }
-  .value {
-    font-size: var(--fs-xl);
-    font-weight: 700;
-  }
-  .value.small {
-    font-size: var(--fs-md);
-    font-weight: 600;
   }
   .card {
-    margin-bottom: 16px;
-    padding: 16px 18px;
-    border-radius: var(--radius-lg);
-    border: 1px solid var(--border);
-    background: var(--bg-elev);
+    margin-top: 48px;
   }
   .card h3 {
-    margin: 0 0 12px;
-    font-size: var(--fs-md);
+    margin: 0 0 18px;
+    font-size: var(--fs-xl);
+    font-weight: 800;
+    letter-spacing: -0.02em;
   }
   .chart {
     display: grid;
     grid-template-columns: repeat(12, 1fr);
-    gap: 2px;
-    height: 160px;
-    padding-bottom: 20px;
-    border-bottom: 1px solid var(--border);
+    gap: 3px;
+    height: 250px;
+    padding: 34px 0 30px;
   }
   .col {
     position: relative;
@@ -304,38 +264,34 @@
     justify-content: flex-end;
     align-items: center;
     height: 100%;
-    padding: 0 4px;
     cursor: default;
   }
   .bar {
     width: 100%;
-    max-width: 36px;
-    border-radius: 4px 4px 0 0;
     background: var(--accent);
-    transition: opacity var(--dur-fast) var(--ease);
+    transition: background-color var(--dur-fast) linear;
   }
   .col:hover .bar {
-    opacity: 0.8;
+    background: var(--second);
   }
   .axis {
     position: absolute;
-    bottom: -20px;
-    font-size: var(--fs-xs);
-    color: var(--text-faint);
+    bottom: -28px;
+    font-size: var(--fs-sm);
+    color: var(--text-dim);
   }
   .tip {
     position: absolute;
-    bottom: calc(100% + 4px);
+    bottom: 8px;
     z-index: 2;
     display: grid;
     gap: 2px;
-    padding: 6px 8px;
-    border-radius: var(--radius-sm);
-    border: 1px solid var(--border-strong);
-    background: var(--bg-elev-3);
-    font-size: var(--fs-xs);
+    padding: 8px 12px;
+    background: var(--text);
+    color: var(--bg);
+    font-size: var(--fs-sm);
     white-space: nowrap;
-    box-shadow: var(--shadow-md);
+    pointer-events: none;
   }
   .table {
     margin-top: 12px;
@@ -356,11 +312,8 @@
   }
   .two {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr));
-    gap: 16px;
-  }
-  .two .card {
-    margin-bottom: 16px;
+    grid-template-columns: repeat(auto-fit, minmax(min(380px, 100%), 1fr));
+    gap: 0 64px;
   }
   .rank {
     margin: 0;
@@ -370,24 +323,23 @@
     gap: 2px;
   }
   .rank button {
-    width: 100%;
+    width: calc(100% + 24px);
     display: grid;
     grid-template-columns: 1fr auto auto auto;
-    gap: 10px;
+    gap: 16px;
     align-items: center;
-    padding: 6px 8px;
+    padding: 9px 12px;
+    margin: 0 -12px;
     border: 0;
-    border-radius: var(--radius-sm);
     background: transparent;
     color: var(--text);
     text-align: left;
-    font-size: var(--fs-sm);
   }
   .rank button:hover {
-    background: var(--bg-hover);
+    background: var(--bg-elev);
   }
   .name {
-    font-weight: 600;
+    font-weight: 700;
   }
   .kinds {
     margin: 0;
@@ -398,29 +350,25 @@
   }
   .kinds li {
     display: grid;
-    grid-template-columns: 90px 1fr 70px;
-    gap: 10px;
+    grid-template-columns: 110px 1fr 70px;
+    gap: 14px;
     align-items: center;
-    font-size: var(--fs-sm);
   }
   .kinds .mono-num {
     text-align: right;
   }
   .track {
-    height: 8px;
-    border-radius: 4px;
-    background: var(--bg-elev-3);
-    overflow: hidden;
+    height: 22px;
+    background: var(--bg-elev);
   }
   .track span {
     display: block;
     height: 100%;
-    border-radius: 4px;
     background: var(--accent);
   }
   .note {
-    margin: 12px 0 0;
-    font-size: var(--fs-xs);
+    margin: 16px 0 0;
+    color: var(--text-dim);
   }
   /* The button drops below the text when there is no room beside it. */
   .check-head {
@@ -434,9 +382,9 @@
     flex: 1 1 240px;
   }
   .check-head p {
-    margin: -6px 0 0;
-    font-size: var(--fs-sm);
-    max-width: 560px;
+    margin: -8px 0 0;
+    color: var(--text-dim);
+    max-width: 640px;
   }
   .ok,
   .warn {
@@ -465,7 +413,6 @@
     display: flex;
     gap: 10px;
     align-items: center;
-    font-size: var(--fs-xs);
   }
   .missing button {
     flex: 1;

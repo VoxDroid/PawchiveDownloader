@@ -12,9 +12,9 @@
   import { app, fmt, t } from '../../ui/state/app.svelte';
   import { toast } from '../../ui/state/toasts.svelte';
   import Avatar from '../../ui/components/Avatar.svelte';
+  import Chip from '../../ui/components/Chip.svelte';
   import Button from '../../ui/components/Button.svelte';
   import Empty from '../../ui/components/Empty.svelte';
-  import Icon from '../../ui/components/Icon.svelte';
   import IconButton from '../../ui/components/IconButton.svelte';
   import Switch from '../../ui/components/Switch.svelte';
   import TextInput from '../../ui/components/TextInput.svelte';
@@ -39,6 +39,17 @@
       (a, b) => b.newPosts.length - a.newPosts.length || a.name.localeCompare(b.name),
     ),
   );
+  let query = $state('');
+  let onlyNew = $state(false);
+  const withNew = $derived(sorted.filter((e) => e.newPosts.length).length);
+  const shown = $derived.by(() => {
+    const word = query.trim().toLowerCase();
+    return sorted.filter(
+      (e) =>
+        (!onlyNew || e.newPosts.length > 0) &&
+        (!word || `${e.name} ${serviceLabel(e.service)}`.toLowerCase().includes(word)),
+    );
+  });
   const interval = $derived(app.settings.watchIntervalMinutes);
 
   async function load() {
@@ -162,7 +173,7 @@
   }
 </script>
 
-<PageHeader title={t('nav.watchlist')} description={t('watch.description')}>
+<PageHeader title={t('nav.watchlist')}>
   {#snippet actions()}
     <Button icon="import" loading={importing} onclick={importList}>{t('common.import')}</Button>
     <Button icon="export" disabled={!entries?.length} onclick={exportList}>
@@ -194,7 +205,6 @@
   </Button>
 </div>
 <p class="schedule faint">
-  <Icon name="clock" />
   {interval > 0
     ? t('watch.schedule', { interval: t(`interval.${interval}`) })
     : t('watch.scheduleOff')}
@@ -209,85 +219,91 @@
 {:else if entries.length === 0}
   <Empty icon="eye" title={t('watch.emptyTitle')} body={t('watch.emptyBody')} />
 {:else}
+  <!-- A long list needs a way to one creator in it. -->
+  {#if entries.length > 8}
+    <div class="look-up">
+      <TextInput
+        label={t('watch.search')}
+        placeholder={t('watch.search')}
+        icon="search"
+        type="search"
+        clearable
+        bind:value={query}
+      />
+      <Chip
+        label={t('watch.onlyNew')}
+        count={withNew}
+        active={onlyNew}
+        onclick={() => (onlyNew = !onlyNew)}
+      />
+    </div>
+    {#if !shown.length}<Empty compact icon="filter" title={t('library.noMatch')} />{/if}
+  {/if}
   <div class="grid">
-    {#each sorted as entry (entry.key)}
+    {#each shown as entry (entry.key)}
       <article
         class="card"
         class:fresh={entry.newPosts.length > 0}
         animate:flip={{ duration: 260, easing: cubicOut }}
       >
-        <div class="top">
-          <Avatar
-            src={pageUrls.icon(entry.service, entry.creatorId)}
-            name={entry.name}
-            size={42}
-            radius="12px"
-          />
-          <div class="who">
-            <a
-              class="name truncate"
-              href={pageUrls.creator(entry.service, entry.creatorId)}
-              onclick={(e) => {
-                e.preventDefault();
-                openLink(pageUrls.creator(entry.service, entry.creatorId));
-              }}
-            >
-              {entry.name}
-            </a>
-            <span class="faint truncate checked">
-              {serviceLabel(entry.service)}<span class="sep">/</span>{entry.lastCheckedAt
-                ? t('watch.checked', { time: fmt.relative(entry.lastCheckedAt) })
-                : t('watch.neverChecked')}
-            </span>
-          </div>
-          {#if entry.newPosts.length}<span class="new mono-num">
-              {t('watch.newCount', { count: entry.newPosts.length })}
-            </span>{/if}
-        </div>
-        {#if entry.error}<p class="error">
-            <Icon name="warning" />{describeError(entry.error)}
-          </p>{/if}
-
-        {#if entry.newPosts.length}
-          <button
-            type="button"
-            class="expander"
-            onclick={() => (expanded = expanded === entry.key ? null : entry.key)}
+        <Avatar
+          src={pageUrls.icon(entry.service, entry.creatorId)}
+          name={entry.name}
+          size={92}
+          radius="12px"
+        />
+        <div class="who">
+          <a
+            class="name truncate"
+            href={pageUrls.creator(entry.service, entry.creatorId)}
+            onclick={(e) => {
+              e.preventDefault();
+              openLink(pageUrls.creator(entry.service, entry.creatorId));
+            }}
           >
-            <Icon name={expanded === entry.key ? 'chevronUp' : 'chevronDown'} />
-            {expanded === entry.key ? t('watch.hidePosts') : t('watch.showPosts')}
-          </button>
-          {#if expanded === entry.key}
-            <ul class="posts" transition:slide={{ duration: 200 }}>
-              {#each entry.newPosts as post, i (`${post.id}:${i}`)}
-                <li>
-                  <a
-                    class="truncate"
-                    href={pageUrls.post(entry.service, entry.creatorId, post.id)}
-                    onclick={(e) => {
-                      e.preventDefault();
-                      openLink(pageUrls.post(entry.service, entry.creatorId, post.id));
-                    }}
-                  >
-                    {post.title || post.id}
-                  </a>
-                  <span class="faint mono-num">{fmt.date(post.published)}</span>
-                </li>
-              {/each}
-            </ul>
-          {/if}
-        {/if}
+            {entry.name}
+          </a>
+          <span class="faint truncate checked">
+            {serviceLabel(entry.service)},
+            {entry.lastCheckedAt
+              ? t('watch.checked', { time: fmt.relative(entry.lastCheckedAt) })
+              : t('watch.neverChecked')}
+          </span>
+          {#if entry.error}<p class="error">{describeError(entry.error)}</p>{/if}
 
+          {#if entry.newPosts.length}
+            <button
+              type="button"
+              class="expander mono-num"
+              onclick={() => (expanded = expanded === entry.key ? null : entry.key)}
+            >
+              {t('watch.newCount', { count: entry.newPosts.length })}, {expanded === entry.key
+                ? t('watch.hidePosts')
+                : t('watch.showPosts')}
+            </button>
+            {#if expanded === entry.key}
+              <ul class="posts" transition:slide={{ duration: 200 }}>
+                {#each entry.newPosts as post, i (`${post.id}:${i}`)}
+                  <li>
+                    <a
+                      class="truncate"
+                      href={pageUrls.post(entry.service, entry.creatorId, post.id)}
+                      onclick={(e) => {
+                        e.preventDefault();
+                        openLink(pageUrls.post(entry.service, entry.creatorId, post.id));
+                      }}
+                    >
+                      {post.title || post.id}
+                    </a>
+                    <span class="faint mono-num">{fmt.date(post.published)}</span>
+                  </li>
+                {/each}
+              </ul>
+            {/if}
+          {/if}
+        </div>
         <div class="bottom">
-          <label class="auto">
-            <Switch
-              label={t('watch.auto')}
-              checked={entry.autoDownload}
-              onchange={(on) => api.setWatchAuto(entry.key, on).catch(showError).finally(load)}
-            />
-            <span>{t('watch.auto')}</span>
-          </label>
-          <div class="actions">
+          <div class="actions quiet">
             {#if entry.newPosts.length}
               <IconButton
                 icon="check"
@@ -319,18 +335,25 @@
               onclick={() => api.removeWatch([entry.key]).then(load).catch(showError)}
             />
           </div>
+          {#if entry.newPosts.length}
+            <Button
+              variant="primary"
+              icon="download"
+              loading={queueing.has(entry.key)}
+              onclick={() => downloadNew(entry)}
+            >
+              {t('watch.downloadNew', { count: entry.newPosts.length })}
+            </Button>
+          {/if}
+          <label class="auto" data-tip={t('watch.auto')}>
+            <Switch
+              label={t('watch.auto')}
+              checked={entry.autoDownload}
+              onchange={(on) => api.setWatchAuto(entry.key, on).catch(showError).finally(load)}
+            />
+            <span>{t('watch.autoShort')}</span>
+          </label>
         </div>
-        {#if entry.newPosts.length}
-          <Button
-            variant="primary"
-            icon="download"
-            block
-            loading={queueing.has(entry.key)}
-            onclick={() => downloadNew(entry)}
-          >
-            {t('watch.downloadNew', { count: entry.newPosts.length })}
-          </Button>
-        {/if}
       </article>
     {/each}
   </div>
@@ -353,141 +376,145 @@
     flex: 1;
   }
   .schedule {
+    margin: 12px 0 36px;
+    color: var(--text-dim);
+  }
+  .look-up {
     display: flex;
     align-items: center;
-    gap: 6px;
-    font-size: var(--fs-xs);
-    margin: 8px 2px 20px;
+    gap: 18px;
+    margin-bottom: 18px;
+  }
+  .look-up > :global(.field) {
+    flex: 1;
+    max-width: 420px;
+  }
+  :global([data-dense='on']) .grid {
+    gap: 2px;
+  }
+  :global([data-dense='on']) .card {
+    min-height: 60px;
+  }
+  :global([data-dense='on']) .card :global(.avatar) {
+    --size: 60px !important;
+  }
+  :global([data-dense='on']) .who {
+    padding: 4px 0;
+  }
+  :global([data-dense='on']) .name {
+    font-size: 17px;
   }
   .grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr));
-    gap: 12px;
+    gap: 10px;
+    margin: 0 calc(-1 * var(--pad, 0px));
   }
+  /* One creator a line: who it is, what is new, what can be done. */
   .card {
     display: grid;
-    /* One column as wide as the card: long titles shorten, nothing spills. */
-    grid-template-columns: minmax(0, 1fr);
-    min-width: 0;
-    gap: 12px;
-    align-content: start;
-    padding: 14px;
-    border-radius: var(--radius-lg);
-    background: var(--bg-elev);
-    border: 1px solid var(--border);
-    transition: border-color var(--dur) var(--ease);
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: 4px 24px;
+    align-items: start;
+    padding: 0 var(--pad, 0px);
+    min-height: 92px;
   }
   .card:hover {
-    border-color: var(--border-strong);
-  }
-  .fresh {
-    border-color: color-mix(in srgb, var(--success) 40%, transparent);
-    background: linear-gradient(
-      180deg,
-      color-mix(in srgb, var(--success) 6%, var(--bg-elev)),
-      var(--bg-elev)
-    );
-  }
-  .top {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    min-width: 0;
+    background: var(--bg-elev);
   }
   .who {
-    flex: 1;
     display: grid;
+    gap: 2px;
     min-width: 0;
+    align-self: center;
+    justify-items: start;
+    padding: 10px 0;
   }
   .name {
-    font-weight: 700;
+    max-width: 100%;
+    font-size: 22px;
+    font-weight: 800;
+    letter-spacing: -0.02em;
     color: var(--text);
   }
-  .who span {
-    font-size: var(--fs-xs);
-  }
-  .sep {
-    margin: 0 6px;
-  }
-  .new {
-    flex: none;
-    padding: 2px 9px;
-    border-radius: 99px;
-    background: color-mix(in srgb, var(--success) 18%, transparent);
-    color: var(--success);
-    font-size: var(--fs-xs);
-    font-weight: 700;
-    white-space: nowrap;
+  .checked {
+    max-width: 100%;
+    color: var(--text-dim);
   }
   .error {
-    display: flex;
-    gap: 6px;
-    font-size: var(--fs-xs);
     color: var(--warning);
   }
   .expander {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
+    padding: 4px 0;
     border: 0;
-    background: transparent;
-    color: var(--text-dim);
-    font-size: var(--fs-xs);
-    font-weight: 600;
-    padding: 0;
-    justify-self: start;
+    background: none;
+    color: var(--second);
+    font-weight: 700;
   }
   .expander:hover {
     color: var(--text);
   }
   .posts {
     list-style: none;
-    margin: 0;
+    margin: 8px 0 0;
     padding: 0;
     display: grid;
-    gap: 4px;
-    max-height: 200px;
+    gap: 6px;
+    width: 100%;
+    max-height: 260px;
     overflow-y: auto;
-    font-size: var(--fs-sm);
   }
   .posts li {
     display: flex;
     align-items: baseline;
-    justify-content: space-between;
-    gap: 10px;
+    gap: 16px;
     min-width: 0;
   }
   .posts a {
-    flex: 1;
     min-width: 0;
   }
   .posts span {
     flex: none;
-    font-size: var(--fs-xs);
     white-space: nowrap;
   }
   .bottom {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    justify-content: space-between;
-    gap: 8px;
+    align-self: center;
+    gap: 8px 24px;
+    padding: 12px 0;
   }
   .auto {
     display: flex;
     align-items: center;
-    gap: 8px;
-    /* The buttons move to their own line before the label wraps. */
-    flex: 1 1 230px;
-    min-width: 0;
-    font-size: var(--fs-xs);
-    color: var(--text-dim);
+    gap: 12px;
   }
   .actions {
     display: flex;
-    flex: none;
     gap: 2px;
-    margin-left: auto;
+  }
+  /* They come up over the end of the row, so it needs no room for them. */
+  @media (hover: hover) and (min-width: 981px) {
+    .bottom {
+      position: relative;
+    }
+    :global(#app:not([data-dense='on'])) .actions {
+      position: absolute;
+      right: 100%;
+      padding: 0 16px;
+      background: var(--bg-elev);
+    }
+  }
+  /* No room beside: what can be done goes under who it is. */
+  @media (max-width: 980px) {
+    .card {
+      grid-template-columns: auto minmax(0, 1fr);
+      padding-bottom: 14px;
+    }
+    .bottom {
+      grid-column: 1 / -1;
+      padding: 0;
+    }
   }
   /* Phones: the details wrap instead of losing their end. */
   @media (max-width: 760px) {

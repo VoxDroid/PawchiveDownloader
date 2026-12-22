@@ -153,7 +153,7 @@ const page = await browser.newPage({
   deviceScaleFactor: 1.5,
 });
 await page.goto(`${BASE}/?layout=standard`);
-await page.getByRole('heading', { name: 'What would you like to download?' }).waitFor();
+await page.getByRole('heading', { name: 'Drop a link on me' }).waitFor();
 
 async function shot(name) {
   await page.waitForTimeout(700);

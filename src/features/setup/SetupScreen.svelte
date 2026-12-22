@@ -2,10 +2,9 @@
   import { api, pickFolder } from '../../lib/api';
   import { LANGUAGE_NAMES } from '../../lib/i18n';
   import { LOCALES, resolveLocale, type Settings } from '../../lib/types';
-  import type { IconName } from '../../ui/icons.generated';
   import Button from '../../ui/components/Button.svelte';
   import Icon from '../../ui/components/Icon.svelte';
-  import Logo from '../../ui/components/Logo.svelte';
+  import Cat from '../../ui/components/Cat.svelte';
   import { app, t, updateSettings } from '../../ui/state/app.svelte';
   import { allowNotifications, allowStorage, device } from '../../ui/state/device.svelte';
   import { describeError } from '../../ui/state/errors';
@@ -59,7 +58,6 @@
   type Need = 'required' | 'recommended' | 'optional';
   interface Step {
     id: string;
-    icon: IconName;
     need: Need;
     title: string;
     body: string;
@@ -73,7 +71,6 @@
   const steps = $derived<Step[]>([
     {
       id: 'files',
-      icon: 'harddisk',
       need: 'required',
       title: t('settings.fileAccess'),
       body: t('settings.fileAccessHint'),
@@ -86,7 +83,6 @@
     },
     {
       id: 'notifications',
-      icon: 'bell',
       need: 'recommended',
       title: t('settings.notifyPermission'),
       body: t('settings.notifyPermissionHint'),
@@ -96,7 +92,6 @@
     },
     {
       id: 'links',
-      icon: 'link',
       need: 'optional',
       title: t('settings.siteLinks'),
       body: t('settings.siteLinksHint'),
@@ -145,7 +140,7 @@
 
     {#if page === 'language'}
       <header>
-        <Logo size={64} />
+        <Cat size={150} />
         <h1>{t('setup.title')}</h1>
         <p>{t('setup.languageTitle')}</p>
       </header>
@@ -169,7 +164,7 @@
       </div>
     {:else if page === 'folder'}
       <header>
-        <span class="badge"><Icon name="folderOpen" /></span>
+        <Cat size={150} />
         <h1>{t('setup.folderTitle')}</h1>
         <p>{t('setup.folderBody')}</p>
       </header>
@@ -180,16 +175,13 @@
       </div>
     {:else}
       <header>
-        {#if setup.pages.length === 1}<Logo size={64} />{:else}
-          <span class="badge"><Icon name="shieldLock" /></span>
-        {/if}
+        <Cat size={150} />
         <h1>{t('setup.permissionsTitle')}</h1>
         <p>{t('setup.intro')}</p>
       </header>
       <ul>
         {#each steps as step (step.id)}
           <li class:granted={step.granted}>
-            <span class="icon"><Icon name={step.granted ? 'checkCircle' : step.icon} /></span>
             <div class="text">
               <div class="head">
                 <strong>{step.title}</strong>
@@ -263,15 +255,14 @@
     gap: 6px;
   }
   .dots span {
-    width: 8px;
-    height: 8px;
-    border-radius: 99px;
+    width: 12px;
+    height: 12px;
     background: var(--border-strong);
     transition: width 0.2s;
   }
   .dots span.on {
-    width: 22px;
-    background: var(--accent);
+    width: 40px;
+    background: var(--second);
   }
   header {
     display: grid;
@@ -281,31 +272,21 @@
   }
   h1 {
     margin: 4px 0 0;
-    font-size: var(--fs-xl);
-    line-height: 1.3;
+    font-size: var(--fs-2xl);
+    font-weight: 800;
+    letter-spacing: -0.04em;
+    line-height: 1.1;
   }
   header p {
     margin: 0;
-    color: var(--text-dim);
-    font-size: var(--fs-sm);
-    line-height: 1.6;
-  }
-  .badge {
-    display: grid;
-    place-items: center;
-    width: 64px;
-    height: 64px;
-    border-radius: 50%;
-    background: var(--accent-soft);
-    color: var(--accent);
-    font-size: 30px;
+    font-size: var(--fs-lg);
   }
 
   /* Language */
   .choices {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
-    gap: 6px;
+    gap: 3px;
   }
   /* "Same as the system" first, on a row of its own. */
   .choice:first-child {
@@ -317,23 +298,23 @@
     justify-content: space-between;
     gap: 12px;
     width: 100%;
-    padding: 12px 14px;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-md);
+    padding: 14px 16px;
+    border: 0;
     background: var(--bg-elev);
     color: var(--text);
     font: inherit;
+    font-size: 16px;
+    font-weight: 600;
     text-align: start;
     cursor: pointer;
   }
   .choice:hover {
-    border-color: var(--border-strong);
+    background: var(--bg-elev-3);
   }
   .choice.on {
-    border-color: var(--accent);
-    background: var(--accent-soft);
-    color: var(--accent);
-    font-weight: 600;
+    background: var(--text);
+    color: var(--bg);
+    font-weight: 700;
   }
   .choice:focus-visible {
     outline: 2px solid var(--accent);
@@ -348,7 +329,6 @@
   .hint-inline {
     font-size: var(--fs-sm);
     font-weight: 400;
-    color: var(--text-dim);
   }
 
   /* Folder */
@@ -356,17 +336,13 @@
     display: flex;
     align-items: center;
     gap: 12px;
-    padding: 14px;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-lg);
+    padding: 16px 20px;
     background: var(--bg-elev);
-    color: var(--text-dim);
   }
   .path {
     flex: 1;
     min-width: 0;
-    color: var(--text);
-    font-size: var(--fs-sm);
+    font-weight: 700;
     overflow-wrap: anywhere;
   }
 
@@ -376,31 +352,13 @@
     margin: 0;
     padding: 0;
     display: grid;
-    gap: 10px;
+    gap: 3px;
   }
   li {
     display: grid;
-    grid-template-columns: auto 1fr;
-    gap: 6px 14px;
-    padding: 14px;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-lg);
+    gap: 12px;
+    padding: 18px 20px;
     background: var(--bg-elev);
-  }
-  .icon {
-    grid-row: span 2;
-    display: grid;
-    place-items: center;
-    width: 40px;
-    height: 40px;
-    border-radius: 50%;
-    background: var(--accent-soft);
-    color: var(--accent);
-    font-size: 20px;
-  }
-  li.granted .icon {
-    background: color-mix(in srgb, var(--success) 16%, transparent);
-    color: var(--success);
   }
   .text {
     display: grid;
@@ -414,16 +372,11 @@
     gap: 4px 8px;
   }
   .need {
-    padding: 1px 8px;
-    border-radius: 99px;
-    font-size: var(--fs-xs);
-    font-weight: 600;
-    border: 1px solid var(--border-strong);
     color: var(--text-dim);
+    font-weight: 600;
   }
   .need.required {
-    border-color: color-mix(in srgb, var(--accent) 60%, transparent);
-    color: var(--accent);
+    color: var(--second);
   }
   .where {
     display: flex;
@@ -445,7 +398,6 @@
     overflow-wrap: anywhere;
   }
   .action {
-    grid-column: 2;
     display: flex;
     justify-content: flex-start;
   }
@@ -462,6 +414,13 @@
     margin-top: auto;
     display: grid;
     gap: 10px;
+  }
+  /* A long list scrolls behind it. */
+  footer {
+    position: sticky;
+    bottom: 0;
+    padding: 12px 0 max(12px, env(safe-area-inset-bottom));
+    background: var(--bg);
   }
   /* On a computer the page sits in the middle of the window, the button
      under the choices; phones keep it at the bottom, under the thumb. */
@@ -488,20 +447,16 @@
     header {
       gap: 6px;
     }
-    header :global(.logo),
-    .badge {
-      width: 44px;
-      height: 44px;
-    }
-    .badge {
-      font-size: 22px;
+    header :global(.mascot) {
+      width: 96px;
+      height: auto;
     }
     h1 {
       margin: 0;
-      font-size: var(--fs-lg);
+      font-size: 28px;
     }
     .choice {
-      padding: 9px 12px;
+      padding: 11px 14px;
     }
   }
 </style>

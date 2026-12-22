@@ -22,9 +22,8 @@ export default defineConfig({
         'src/ui/*.ts',
         'src/ui/looks/*.ts',
       ],
-      // The demo backend stands in for the Rust side in the UI tests; the
-      // icons are generated.
-      exclude: ['src/lib/**/*.d.ts', 'src/lib/mock.ts', 'src/ui/*.generated.ts'],
+      // The demo backend stands in for the Rust side in the UI tests.
+      exclude: ['src/lib/**/*.d.ts', 'src/lib/mock.ts'],
       reporter: ['text', 'text-summary', 'lcov', 'html'],
       thresholds: { 100: true },
     },

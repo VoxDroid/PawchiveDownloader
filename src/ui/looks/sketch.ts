@@ -461,7 +461,7 @@ export function stroke(
 
 /**
  * Parallel lines across a shape at `angle` degrees, `spacing` apart, kept
- * inside by the nonzero rule over all the contours (so holes stay empty).
+ * inside by the even-odd rule over all the contours (so holes stay empty).
  */
 export function hatch(
   contours: Contour[],
@@ -492,28 +492,21 @@ export function hatch(
   }
   const lines: [Pt, Pt][] = [];
   for (let v = vmin + spacing / 2; v < vmax; v += spacing) {
-    const hits: [number, number][] = [];
+    const hits: number[] = [];
     for (const [pu, pv, qu, qv] of edges) {
       if (pv <= v === qv <= v) continue;
       const t = (v - pv) / (qv - pv);
-      hits.push([pu + (qu - pu) * t, qv > pv ? 1 : -1]);
+      hits.push(pu + (qu - pu) * t);
     }
-    hits.sort((x, y) => x[0] - y[0]);
-    let wind = 0;
-    let from = 0;
-    for (const [u, dir] of hits) {
-      const was = wind;
-      wind += dir;
-      if (was === 0 && wind !== 0) from = u;
-      else if (was !== 0 && wind === 0) {
-        const u0 = from + trim;
-        const u1 = u - trim;
-        if (u1 - u0 > 0.2) {
-          lines.push([
-            [u0 * ux - v * uy, u0 * uy + v * ux],
-            [u1 * ux - v * uy, u1 * uy + v * ux],
-          ]);
-        }
+    hits.sort((x, y) => x - y);
+    for (let i = 0; i + 1 < hits.length; i += 2) {
+      const u0 = hits[i]! + trim;
+      const u1 = hits[i + 1]! - trim;
+      if (u1 - u0 > 0.2) {
+        lines.push([
+          [u0 * ux - v * uy, u0 * uy + v * ux],
+          [u1 * ux - v * uy, u1 * uy + v * ux],
+        ]);
       }
     }
   }

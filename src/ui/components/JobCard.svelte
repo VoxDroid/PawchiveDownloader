@@ -2,22 +2,23 @@
   import type { Snippet } from 'svelte';
   import type { JobAction, JobSummary } from '../../lib/types';
   import { api } from '../../lib/api';
+  import { timeLeft } from '../../lib/eta';
   import { describeError } from '../state/errors';
   import { fmt, t } from '../state/app.svelte';
   import { toast } from '../state/toasts.svelte';
   import { openLink } from '../state/router.svelte';
-  import type { IconName } from '../icons.generated';
-  import Icon from './Icon.svelte';
   import IconButton from './IconButton.svelte';
   import Progress from './Progress.svelte';
 
   interface Props {
     job: JobSummary;
+    /** What can be done with it, at the end of its last line. */
+    tools: Snippet;
     details: Snippet;
     onopen: () => void;
   }
 
-  let { job, details, onopen }: Props = $props();
+  let { job, tools, details, onopen }: Props = $props();
 
   const s = $derived(job.stats);
   const finished = $derived(
@@ -42,30 +43,8 @@
             ? 'muted'
             : 'accent',
   );
-  const statusIcon = $derived<IconName>(
-    (
-      {
-        resolving: 'search',
-        queued: 'clock',
-        running: 'download',
-        paused: 'pause',
-        done: partial ? 'warning' : 'success',
-        failed: partial ? 'warning' : 'error',
-        cancelled: 'close',
-      } as const
-    )[job.status],
-  );
   const statusLabel = $derived(partial ? t('status.partial') : t(`status.${job.status}`));
-  const eta = $derived(
-    // Sizes of files that have not started are unknown, so only estimate
-    // once everything left is already downloading.
-    job.speed > 0 &&
-      s.totalBytes > s.bytes &&
-      job.status === 'running' &&
-      settled + s.active === s.total
-      ? ((s.totalBytes - s.bytes) / job.speed) * 1000
-      : 0,
-  );
+  const left = $derived(timeLeft(job));
 
   // Files skipped because they were downloaded before and are still there.
   const already = $derived(s.already ?? 0);
@@ -84,19 +63,19 @@
 
 <article class={`job ${tone}`} class:finished>
   <div class="head">
-    <span class="status-dot" data-tip={statusLabel}>
-      <Icon name={statusIcon} spin={job.status === 'resolving'} />
-    </span>
     <div class="titles">
       <button type="button" class="title truncate link" onclick={onopen}>
         {job.title || t('common.untitled')}
       </button>
       <span class="sub truncate">
-        {statusLabel}
-        {#if job.subtitle}<span class="dot">/</span>{job.subtitle}{/if}
-        {#if job.mode === 'zip'}<span class="dot">/</span>ZIP{/if}
+        <span class="status">{statusLabel}</span>
+        {#if job.subtitle}<span class="dot">/</span> {job.subtitle}{/if}
+        {#if job.mode === 'zip'}<span class="dot">/</span> ZIP{/if}
       </span>
     </div>
+    {#if !finished && s.total > 0}
+      <span class="percent mono-num">{`${Math.round(progress * 100)}%`}</span>
+    {/if}
     <div class="actions">
       {#if job.browseUrl}
         <IconButton
@@ -145,83 +124,77 @@
     indeterminate={(job.status === 'resolving' && s.total === 0) ||
       (job.status === 'queued' && settled === 0)}
     {tone}
-    height={6}
+    height={8}
     label={job.title}
   />
 
-  <div class="meta mono-num">
-    {#if job.status === 'resolving' && job.scan && s.total === 0}
-      <span>
-        {t('jobs.scanning', {
-          pages: job.scan.pages,
-          posts: t('library.posts', { count: job.scan.posts }),
-        })}
-      </span>
-    {:else}
-      <span>{t('jobs.progress', { done: s.done, total: s.total })}</span>
-      {#if job.status === 'resolving' && job.scan}<span class="scan">
-          {t('jobs.stillScanning', { posts: job.scan.posts })}
-        </span>{/if}
-      {#if s.failed}<span class="bad">{t('jobs.failed', { count: s.failed })}</span>{/if}
-      {#if already}<span class="already" data-tip={t('jobs.alreadyHint')}>
-          {t('jobs.already', { count: already })}
-        </span>{/if}
-      {#if otherSkipped}<span>{t('jobs.skipped', { count: otherSkipped })}</span>{/if}
-      {#if s.bytes > 0}<span>{fmt.bytes(s.bytes)}</span>{/if}
-      {#if (job.status === 'running' || job.status === 'resolving') && job.speed > 0}<span
-          class="speed"
+  <div class="under">
+    <div class="meta mono-num">
+      {#if job.status === 'resolving' && job.scan && s.total === 0}
+        <span>
+          {t('jobs.scanning', {
+            pages: job.scan.pages,
+            posts: t('library.posts', { count: job.scan.posts }),
+          })}
+        </span>
+      {:else}
+        <!-- Why nothing was downloaded, with a way to fetch it anyway. -->
+        <span>
+          {nothingNew
+            ? t('jobs.nothingNew', { count: already })
+            : t('jobs.progress', { done: s.done, total: s.total })}
+        </span>
+        {#if job.status === 'resolving' && job.scan}<span class="scan">
+            {t('jobs.stillScanning', { posts: job.scan.posts })}
+          </span>{/if}
+        {#if s.failed}<span class="bad">{t('jobs.failed', { count: s.failed })}</span>{/if}
+        {#if already && !nothingNew}<span class="already" data-tip={t('jobs.alreadyHint')}>
+            {t('jobs.already', { count: already })}
+          </span>{/if}
+        {#if otherSkipped}<span>{t('jobs.skipped', { count: otherSkipped })}</span>{/if}
+        {#if s.bytes > 0}<span>{fmt.bytes(s.bytes)}</span>{/if}
+        {#if (job.status === 'running' || job.status === 'resolving') && job.speed > 0}<span
+            class="speed"
+          >
+            {fmt.bytes(job.speed)}/s
+          </span>{/if}
+        {#if left}<span>
+            {t(left.rough ? 'jobs.about' : 'jobs.eta', { time: fmt.duration(left.ms) })}
+          </span>{/if}
+        {#if job.current.length && job.status === 'running'}
+          <span class="current truncate" title={job.current.join('\n')}>{job.current[0]}</span>
+          {#if job.current.length > 1}
+            <span title={job.current.join('\n')}>+{job.current.length - 1}</span>
+          {/if}
+        {/if}
+      {/if}
+      {#if finished && already > 0}
+        <button
+          class="again"
+          data-tip={nothingNew ? undefined : t('jobs.someAlready', { count: already })}
+          onclick={() => act('redownload')}
         >
-          {fmt.bytes(job.speed)}/s
-        </span>{/if}
-      {#if eta > 0}<span>{t('jobs.eta', { time: fmt.duration(eta) })}</span>{/if}
-    {/if}
-  </div>
-  {#if finished && already > 0}
-    <div class="notice" class:quiet={!nothingNew}>
-      <Icon name="fileCheck" />
-      <span>
-        {nothingNew
-          ? t('jobs.nothingNew', { count: already })
-          : t('jobs.someAlready', { count: already })}
-      </span>
-      <button class="again" onclick={() => act('redownload')}>
-        <Icon name="retry" />
-        {t('jobs.downloadAgain')}
-      </button>
+          {t('jobs.downloadAgain')}
+        </button>
+      {/if}
     </div>
-  {/if}
+    {@render tools()}
+  </div>
   {#if job.error && job.error !== 'nothing-found'}
     <p class="error">{describeError(job.error)}</p>
   {:else if job.error === 'nothing-found'}
     <p class="error">{t('error.nothingFound')}</p>
-  {/if}
-  {#if job.current.length && job.status === 'running'}
-    <ul class="current">
-      {#each job.current as name, i (`${name}:${i}`)}<li class="truncate">
-          <Icon name="downloadOutline" />
-          {name}
-        </li>{/each}
-    </ul>
   {/if}
   {@render details()}
 </article>
 
 <style>
   .job {
-    --tone: var(--accent);
+    --tone: var(--second, var(--accent));
     display: grid;
-    gap: 10px;
-    padding: 14px;
-    border-radius: var(--radius-lg);
-    background: var(--bg-elev);
-    border: 1px solid var(--border);
-    transition:
-      border-color var(--dur) var(--ease),
-      background-color var(--dur) var(--ease);
+    gap: 12px;
+    padding: 20px 0 14px;
     animation: pdl-rise var(--dur-slow) var(--ease-out);
-  }
-  .job:hover {
-    border-color: var(--border-strong);
   }
   .success {
     --tone: var(--success);
@@ -241,16 +214,6 @@
     gap: 10px;
     min-width: 0;
   }
-  .status-dot {
-    display: grid;
-    place-items: center;
-    width: 30px;
-    height: 30px;
-    flex: none;
-    border-radius: 9px;
-    color: var(--tone);
-    background: color-mix(in srgb, var(--tone) 14%, transparent);
-  }
   .titles {
     display: grid;
     min-width: 0;
@@ -258,7 +221,8 @@
   }
   .title {
     font-weight: 700;
-    font-size: var(--fs-md);
+    font-size: 20px;
+    letter-spacing: -0.02em;
     color: var(--text);
     text-align: left;
   }
@@ -268,14 +232,23 @@
     padding: 0;
   }
   .link:hover {
-    color: var(--accent-strong);
+    color: var(--second);
+  }
+  /* How far it is, readable from across the room. */
+  .percent {
+    font-size: 34px;
+    font-weight: 800;
+    letter-spacing: -0.04em;
+    line-height: 1;
   }
   .sub {
-    font-size: var(--fs-xs);
     color: var(--text-dim);
   }
+  .status {
+    color: var(--tone);
+    font-weight: 600;
+  }
   .dot {
-    margin: 0 6px;
     color: var(--text-faint);
   }
   .actions {
@@ -284,10 +257,12 @@
     flex: none;
   }
   .meta {
+    flex: 1 1 300px;
+    min-width: 0;
     display: flex;
     flex-wrap: wrap;
-    gap: 4px 14px;
-    font-size: var(--fs-xs);
+    gap: 4px 20px;
+    font-size: var(--fs-sm);
     color: var(--text-dim);
   }
   .bad {
@@ -297,72 +272,60 @@
     color: var(--text-faint);
   }
   .speed {
-    color: var(--accent-strong);
+    color: var(--text);
+    font-weight: 700;
   }
   .error {
-    font-size: var(--fs-xs);
     color: var(--danger);
     word-break: break-word;
   }
   .current {
-    list-style: none;
-    padding: 0;
-    display: grid;
-    gap: 2px;
-    font-size: var(--fs-xs);
-    color: var(--text-faint);
+    max-width: 320px;
+  }
+  .under {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 4px 24px;
+    min-height: 38px;
   }
   .already {
     color: var(--success);
   }
-  /* Why nothing (or little) was downloaded, with a way to fetch it anyway. */
-  .notice {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    padding: 8px 10px 8px 12px;
-    border-radius: var(--radius-md);
-    border: 1px solid color-mix(in srgb, var(--success) 35%, var(--border));
-    background: color-mix(in srgb, var(--success) 8%, var(--bg-elev-2));
-    font-size: var(--fs-sm);
-  }
-  .notice > :global(.icon) {
-    flex: none;
-    color: var(--success);
-  }
-  .notice > span {
-    flex: 1;
-    min-width: 0;
-  }
-  .notice.quiet {
-    border-color: var(--border);
-    background: var(--bg-elev-2);
-    color: var(--text-dim);
-  }
   .again {
-    flex: none;
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    height: 28px;
-    padding: 0 10px;
-    border-radius: var(--radius-sm);
-    border: 1px solid var(--border-strong);
-    background: var(--bg-elev);
+    padding: 0;
+    border: 0;
+    background: none;
     color: var(--text);
     font: inherit;
-    font-size: var(--fs-xs);
-    font-weight: 600;
-    transition:
-      background-color var(--dur-fast) var(--ease),
-      border-color var(--dur-fast) var(--ease);
+    font-weight: 700;
   }
   .again:hover {
-    background: var(--bg-elev-3);
-    border-color: color-mix(in srgb, var(--accent) 50%, var(--border-strong));
+    color: var(--second);
+  }
+  /* Many downloads in view. */
+  :global([data-dense='on']) .job {
+    gap: 6px;
+    padding: 12px 0 6px;
+  }
+  :global([data-dense='on']) .titles {
+    display: flex;
+    align-items: baseline;
+    gap: 18px;
+  }
+  :global([data-dense='on']) .title {
+    font-size: 16px;
+  }
+  :global([data-dense='on']) .percent {
+    font-size: 22px;
   }
   /* Phones: the status and creator wrap instead of losing their end. */
   @media (max-width: 760px) {
+    .title {
+      white-space: normal;
+      line-height: 1.25;
+    }
     .sub {
       white-space: normal;
     }

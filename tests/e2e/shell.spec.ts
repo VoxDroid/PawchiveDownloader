@@ -1,10 +1,10 @@
 import { expect, test, type Page } from './test';
-import { answer, calls, emit } from './demo';
+import { answer, calls, emit, menu } from './demo';
 
 const CREATOR = 'https://pawchive.pw/patreon/user/48151623';
 const OTHER = 'https://pawchive.pw/fanbox/user/90210';
 const home = (page: Page) =>
-  page.getByRole('heading', { name: 'What would you like to download?' });
+  page.getByRole('heading', { name: /^(Drop a link on me|What would you like to download\?)$/ });
 const aster = (page: Page) => page.getByRole('heading', { name: 'Aster Vale' });
 const batch = (page: Page) => page.getByRole('dialog').getByRole('textbox');
 /** Makes a newer version known; the app looks for one 8 seconds after start. */
@@ -150,6 +150,7 @@ test('the keys open pages, the link field, the batch and the menu', async ({ pag
   await expect(page.locator('.layout.collapsed')).toBeVisible();
   // Every page has a key or none, and says so when only its icon shows.
   await expect(page.locator('nav a[href="#settings"]')).toHaveAttribute('data-tip', /Ctrl\+,/);
+  await page.locator('nav button.more').click();
   await expect(page.locator('nav a[href="#about"]')).toHaveAttribute('data-tip', 'About');
 });
 
@@ -162,11 +163,11 @@ test('the menu keeps working where nothing can be remembered', async ({ page }) 
   });
   await withUpdate(page, '/?layout=standard');
   const more = page.getByRole('button', { name: /^More/ });
-  await expect(more).toHaveAttribute('aria-expanded', 'true');
-  await expect(page.locator('nav a[href="#about"] .badge')).toBeVisible();
-  await more.click();
   await expect(more).toHaveAttribute('aria-expanded', 'false');
   await expect(more.locator('.badge')).toBeVisible();
+  await more.click();
+  await expect(more).toHaveAttribute('aria-expanded', 'true');
+  await expect(page.locator('nav a[href="#about"] .badge')).toBeVisible();
   await page.getByRole('button', { name: 'Collapse sidebar' }).click();
   await page.getByRole('button', { name: 'Expand sidebar' }).click();
   await expect(page.locator('.layout.collapsed')).toHaveCount(0);
@@ -292,7 +293,7 @@ test('without animations nothing moves', async ({ page }) => {
   await page.goto('/?layout=power');
   await expect(home(page)).toBeVisible();
   for (const id of ['history', 'favorites', 'stats', 'tools', 'logs', 'help', 'browse']) {
-    await page.locator(`nav a[href="#${id}"]`).click();
+    await menu(page, id);
     await expect(page.locator(`nav a[href="#${id}"]`)).toHaveAttribute('aria-current', 'page');
   }
 });
@@ -306,8 +307,18 @@ test('Browse is where it was after a look at another page', async ({ page }) => 
   const main = page.locator('main');
   await main.evaluate((el) => el.scrollTo(0, 60));
   const at = await main.evaluate((el) => el.scrollTop);
-  await page.locator('nav a[href="#help"]').click();
+  await menu(page, 'help');
   await expect.poll(() => main.evaluate((el) => el.scrollTop)).toBe(0);
   await page.locator('nav a[href="#browse"]').click();
   await expect.poll(() => main.evaluate((el) => el.scrollTop)).toBe(at);
+});
+
+test('an app that cannot start says so and tries again', async ({ page }) => {
+  await answer(page, { app_info: { fail: 'the settings could not be read' } });
+  await page.goto('/');
+  await expect(page.getByRole('heading', { name: 'The app could not start' })).toBeVisible();
+  const again = page.waitForEvent('load');
+  await page.getByRole('button', { name: 'Try again' }).click();
+  await again;
+  await expect(page.getByRole('heading', { name: 'The app could not start' })).toBeVisible();
 });

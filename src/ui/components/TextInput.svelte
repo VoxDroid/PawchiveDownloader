@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { IconName } from '../icons.generated';
+  import type { IconName } from '../icons';
   import { t } from '../state/app.svelte';
   import Icon from './Icon.svelte';
 
@@ -36,7 +36,13 @@
   }: Props = $props();
 </script>
 
-<label class="field" class:invalid class:mono class:has-icon={!!icon}>
+<label
+  class="field"
+  class:invalid
+  class:mono
+  class:has-icon={!!icon}
+  data-find={icon === 'search' || undefined}
+>
   {#if icon}<Icon name={icon} class="lead" />{/if}
   <input
     {type}

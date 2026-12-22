@@ -10,7 +10,6 @@
   import { t } from '../../ui/state/app.svelte';
   import { toast } from '../../ui/state/toasts.svelte';
   import Button from '../../ui/components/Button.svelte';
-  import IconButton from '../../ui/components/IconButton.svelte';
   import Spinner from '../../ui/components/Spinner.svelte';
   import TextInput from '../../ui/components/TextInput.svelte';
   import DownloadBar from './DownloadBar.svelte';
@@ -148,19 +147,14 @@
         {t('creator.loaded', { shown: posts.length, total: posts.length })}
       </span>
       <span>
-        <IconButton
-          size="sm"
-          icon="selectAll"
-          label={t('common.selectAll')}
-          onclick={() => (selected = new Set(posts.map(keyOf)))}
-        />
-        <IconButton
-          size="sm"
-          icon="selectNone"
-          label={t('common.selectNone')}
-          tipSide="left"
-          onclick={() => (selected = new Set())}
-        />
+        <Button size="sm" variant="ghost" onclick={() => (selected = new Set(posts.map(keyOf)))}>
+          {t('common.selectAll')}
+        </Button>
+        {#if selected.size}
+          <Button size="sm" variant="ghost" onclick={() => (selected = new Set())}>
+            {t('common.selectNone')}
+          </Button>
+        {/if}
       </span>
     </div>
     <PostList
@@ -201,8 +195,9 @@
     flex-wrap: wrap;
   }
   h2 {
-    font-size: var(--fs-xl);
-    font-weight: 700;
+    font-size: var(--fs-2xl, 28px);
+    font-weight: 800;
+    letter-spacing: -0.03em;
   }
   form {
     display: flex;
@@ -218,7 +213,13 @@
     display: flex;
     justify-content: space-between;
     align-items: center;
-    font-size: var(--fs-sm);
+  }
+  .bar span {
+    display: inline-flex;
+    gap: 18px;
+  }
+  .listing > :global(.posts) {
+    margin: 0 calc(-1 * var(--pad, 0px));
   }
   .loading {
     display: flex;

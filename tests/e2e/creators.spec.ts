@@ -68,6 +68,12 @@ const row = (page: Page, title: string) => page.getByRole('option').filter({ has
 const toast = (page: Page, words: string | RegExp) =>
   page.locator('.toast').filter({ hasText: words });
 const go = (page: Page) => page.locator('footer.bar .go button');
+/** The filters over the posts fold away behind their button. */
+const filters = (page: Page) =>
+  page.locator('.toolbar').getByRole('button', { name: 'Filters' }).first();
+/** The choices most people never need, unfolded. */
+const more = (page: Page) =>
+  page.locator('footer.bar').getByRole('button', { name: 'More options' }).click();
 const chip = (page: Page, name: string) =>
   page.locator('.filters').getByRole('button', { name, exact: false });
 const queued = async (page: Page) =>
@@ -140,6 +146,27 @@ test.describe('a creator', () => {
     await expect(page.locator('.linked')).toHaveCount(0);
   });
 
+  test('says how many posts there are without a date of the last one', async ({ page }) => {
+    await show(page, {
+      get_creator: {
+        patch: {
+          creator: {
+            id: '48151623',
+            service: 'patreon',
+            name: 'Aster Vale',
+            publicId: null,
+            url: CREATOR,
+            iconUrl: GONE,
+            bannerUrl: GONE,
+            updated: null,
+            postCount: 7,
+          },
+        },
+      },
+    });
+    await expect(page.locator('.hero')).toContainText('7 posts');
+  });
+
   test('that cannot be loaded can be tried again', async ({ page }) => {
     await answer(page, { get_creator: { fail: 'no connection' } });
     await page.goto('/');
@@ -157,6 +184,7 @@ test.describe('its posts', () => {
     await show(page);
     const posts = page.getByRole('option');
     await expect(posts).toHaveCount(5);
+    await filters(page).click();
     const words = page.getByRole('textbox', { name: 'Filter by title or ID' });
     await words.fill('ALPH');
     await expect(posts).toHaveCount(1);
@@ -184,15 +212,16 @@ test.describe('its posts', () => {
 
   test('are all downloaded, or only between two dates', async ({ page }) => {
     await show(page);
-    await expect(go(page)).toHaveText(/Download all posts/);
+    await expect(go(page)).toHaveText(/Download all 214 posts/);
     await go(page).click();
     await expect.poll(async () => (await queued(page)).length).toBe(1);
     const [first] = await queued(page);
     expect(first).toMatchObject({ query: null, since: null, until: null });
     expect(first?.postIds).toBeUndefined();
 
+    await filters(page).click();
     const day = async (label: string, name: string) => {
-      await page.locator('.range.wide').getByRole('button', { name: label }).click();
+      await page.locator('.range').getByRole('button', { name: label }).click();
       await page.getByRole('dialog').getByRole('button', { name }).click();
     };
     await day('From', 'November 3, 2026');
@@ -221,6 +250,7 @@ test.describe('its posts', () => {
     await row(page, 'Alpha').click();
     await row(page, 'Alpha').click();
     const words = page.getByRole('textbox', { name: 'Filter by title or ID' });
+    await filters(page).click();
     await words.fill('delta');
     await expect(page.getByRole('option')).toHaveCount(1);
     await row(page, 'Delta').click({ modifiers: ['Shift'] });
@@ -229,12 +259,12 @@ test.describe('its posts', () => {
     await page.getByRole('button', { name: 'Select all' }).click();
     await expect(go(page)).toHaveText(/Download 5 posts/);
     await page.getByRole('button', { name: 'Select none' }).click();
-    await expect(go(page)).toHaveText(/Download all posts/);
+    await expect(go(page)).toHaveText(/Download all 214 posts/);
     await row(page, 'Bravo').click();
     await go(page).click();
     await expect.poll(() => queued(page)).toMatchObject([{ postIds: ['502'] }]);
     // Once queued nothing stays picked; what fails to queue does.
-    await expect(go(page)).toHaveText(/Download all posts/);
+    await expect(go(page)).toHaveText(/Download all 214 posts/);
     await answer(page, { create_job: { fail: 'disk full' } });
     await row(page, 'Alpha').click();
     await go(page).click();
@@ -302,21 +332,37 @@ test.describe('its posts', () => {
     await expect(page.getByRole('option').first()).toBeVisible();
   });
 
+  test('says it is loading until the first posts are there', async ({ page }) => {
+    await page.goto('/');
+    const box = page.locator('.linkbar input');
+    await expect(box).toBeVisible();
+    const come = await late(page, 'get_creator_posts', page5({ posts: [] }));
+    await box.fill(CREATOR);
+    await box.press('Enter');
+    const posts = page.locator('.posts');
+    await expect(posts).toContainText('Loading');
+    await expect(posts).not.toContainText('No posts match');
+    await come();
+    await expect(posts).toContainText('No posts match');
+    await expect(posts).not.toContainText('Loading');
+  });
+
   test('load page by page, all at once, and stop when told', async ({ page }) => {
     await show(page, { get_creator_posts: page5({ full: undefined }) });
     await expect(page.getByText('All 5 posts loaded')).toBeVisible();
     // The demo's own posts: more than one page.
     await usual(page, 'get_creator_posts');
-    await page.getByRole('button', { name: 'Search', exact: true }).last().click();
-    const loaded = page.locator('.tally .count');
-    await expect(loaded).toHaveText('50 of 50 loaded');
+    const search = page.getByRole('textbox', { name: "Search this creator's posts" });
+    await search.press('Enter');
+    const loaded = page.locator('.more .count');
+    await expect(loaded).toHaveText('50 of 214 loaded');
+    await filters(page).click();
     await page.getByRole('textbox', { name: 'Filter by title or ID' }).fill('fog');
     await expect(page.getByText('apply to the posts loaded so far')).toBeVisible();
     await page.getByRole('textbox', { name: 'Filter by title or ID' }).fill('');
     await page.getByRole('button', { name: 'Load 50 more' }).click();
-    await expect(loaded).not.toHaveText('50 of 50 loaded');
+    await expect(loaded).toHaveText('100 of 214 loaded');
     await answer(page, { get_creator_posts: page5({ full: true }) });
-    const search = page.getByRole('textbox', { name: "Search this creator's posts" });
     await search.fill('fog');
     await search.press('Enter');
     await expect(loaded).toHaveText('5 of 5 loaded');
@@ -347,6 +393,7 @@ test.describe('its posts', () => {
     const list = page.locator('.posts .viewport');
     await list.evaluate((el) => (el.scrollTop = el.scrollHeight));
     await expect(row(page, 'Row 119')).toBeInViewport();
+    await filters(page).click();
     await page.getByRole('textbox', { name: 'Filter by title or ID' }).fill('Row 7');
     await expect(row(page, 'Row 79')).toBeVisible();
   });
@@ -361,7 +408,8 @@ test.describe('its posts', () => {
       form.requestSubmit();
       form.requestSubmit();
     });
-    await expect(page.locator('.tally .count')).toHaveText('5 of 5 loaded');
+    await expect(page.locator('.more .count')).toHaveCount(0);
+    await expect(page.getByText('All 5 posts loaded')).toBeVisible();
     await answer(page, { get_creator_posts: { fail: 'timed out' } });
     await page.evaluate(() => {
       const form = document.querySelector<HTMLFormElement>('form.search')!;
@@ -374,13 +422,13 @@ test.describe('its posts', () => {
   test('fold their filters behind a button in a narrow window', async ({ page }) => {
     await page.setViewportSize({ width: 420, height: 800 });
     await show(page);
-    const toggle = page.locator('.fold-toggle button');
+    const toggle = filters(page);
     await toggle.click();
     await chip(page, 'Only posts with files').click();
     await expect(toggle).toContainText('1');
-    await page.locator('.range.narrow').getByRole('button', { name: 'From' }).click();
+    await page.locator('.range').getByRole('button', { name: 'From' }).click();
     await page.getByRole('dialog').getByRole('button', { name: 'November 3, 2026' }).click();
-    await page.locator('.range.narrow').getByRole('button', { name: 'To' }).click();
+    await page.locator('.range').getByRole('button', { name: 'To' }).click();
     await page.getByRole('dialog').getByRole('button', { name: 'November 4, 2026' }).click();
     await expect(toggle).toContainText('2');
     await toggle.click();
@@ -398,7 +446,7 @@ test('the post picked last shows large beside the others', async ({ page }) => {
   await show(page, {}, { detailsPanel: true });
   const side = page.getByRole('complementary', { name: 'Details' });
   await expect(side).toContainText('Alpha');
-  await expect(side).toContainText('Nothing picked yet');
+  await expect(side).toContainText('Click the posts you want');
   await expect(side.locator('img')).toBeVisible();
   await row(page, 'Bravo').click();
   await expect(side).toContainText('Bravo');
@@ -413,6 +461,7 @@ test('the post picked last shows large beside the others', async ({ page }) => {
   await side.getByRole('button', { name: 'Open post' }).click();
   await expect(page.locator('.view:not([hidden]) article.post')).toBeVisible();
   await page.keyboard.press('Alt+ArrowLeft');
+  await filters(page).click();
   await page.getByRole('textbox', { name: 'Filter by title or ID' }).fill('nothing like it');
   await page.getByRole('button', { name: 'Select none' }).click();
   await expect(side).toBeVisible();
@@ -422,6 +471,7 @@ test.describe('the download bar', () => {
   test('sends the choices made in it', async ({ page }) => {
     await show(page);
     const bar = page.locator('footer.bar');
+    await more(page);
     await bar.getByRole('radio', { name: 'ZIP archive' }).click();
     for (const name of ['Save post text', 'Skip files I already have', 'Outside links'])
       await bar.getByRole('checkbox', { name }).or(bar.getByText(name)).first().click();
@@ -433,7 +483,7 @@ test.describe('the download bar', () => {
     await pick(page, 'D:/a very long folder name/that does not fit/into the bar');
     await folder.click();
     await expect(folder).toContainText('...');
-    await bar.getByRole('button', { name: 'Filters' }).click();
+    await bar.getByRole('button', { name: 'File filters' }).click();
     const dialog = page.getByRole('dialog');
     await expect(dialog).toContainText('Post rules apply');
     const add = async (name: string, word: string) => {
@@ -442,7 +492,13 @@ test.describe('the download bar', () => {
     };
     await add('Only posts with', 'fog');
     await dialog.getByRole('button', { name: 'Close' }).last().click();
-    await expect(bar.locator('.folder .count')).toHaveText('1');
+    await expect(bar.locator('.word .count')).toHaveText('1');
+    // Folded away, what differs from usual is still said.
+    await bar.getByRole('button', { name: 'More options' }).click();
+    await expect(bar.locator('.set')).toContainText('ZIP archive, ');
+    await expect(bar.locator('.set')).toContainText('File filters');
+    await expect(bar.locator('.set')).toContainText('...');
+    await bar.getByRole('button', { name: 'More options' }).click();
     await go(page).click();
     await expect.poll(async () => (await queued(page)).length).toBe(1);
     const [{ options }] = (await queued(page)) as [{ options: Row }];
@@ -452,15 +508,16 @@ test.describe('the download bar', () => {
       filter: { keywords: ['fog'] },
     });
     // Back to the rules of Settings.
-    await bar.getByRole('button', { name: 'Filters' }).click();
+    await bar.getByRole('button', { name: 'File filters' }).click();
     await dialog.getByRole('button', { name: 'Use the settings again' }).click();
     await page.keyboard.press('Escape');
-    await expect(bar.locator('.folder .count')).toHaveCount(0);
+    await expect(bar.locator('.word .count')).toHaveCount(0);
   });
 
   test('follows a default changed in Settings, and keeps the choices made', async ({ page }) => {
     await show(page);
     const bar = page.locator('footer.bar');
+    await more(page);
     const settings = DEFAULT_SETTINGS;
     const box = (name: string) => bar.getByRole('checkbox', { name });
     const saveText = await box('Save post text').getAttribute('aria-checked');
@@ -474,7 +531,7 @@ test.describe('the download bar', () => {
     });
     await expect(bar.getByRole('radio', { name: 'Thumbnails' })).toBeChecked();
     await expect(box('Save post text')).not.toHaveAttribute('aria-checked', saveText as string);
-    await expect(bar.locator('.folder .count')).toHaveText('1');
+    await expect(bar.locator('.word .count')).toHaveText('1');
     await box('Save post text').click();
     await go(page).click();
     await expect.poll(() => queued(page)).toMatchObject([{ options: { mode: 'thumbnails' } }]);
@@ -490,11 +547,17 @@ test.describe('the recent posts', () => {
     await page.locator('.linkbar input').press('Enter');
   }
 
+  test('say whose they are in the table, too', async ({ page }) => {
+    await recent(page, { get_settings: { patch: { postView: 'table' } } });
+    await expect(page.getByRole('option').first().locator('.by')).toHaveText('48151623');
+  });
+
   test('are searched, picked and downloaded together', async ({ page }) => {
     await recent(page, { get_settings: { patch: { postView: 'list' } } });
     await expect(list(page).getByRole('heading', { name: 'Recent posts' })).toBeVisible();
     await expect(go(page)).toBeDisabled();
-    await page.locator('footer.bar').getByRole('button', { name: 'Filters' }).click();
+    await more(page);
+    await page.locator('footer.bar').getByRole('button', { name: 'File filters' }).click();
     await expect(page.getByRole('dialog')).toContainText('For this download only');
     await page.getByRole('dialog').getByRole('button', { name: 'Close' }).click();
     await list(page).getByRole('button', { name: 'Load 50 more' }).click();

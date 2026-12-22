@@ -54,7 +54,6 @@
 
 <SettingSection
   id="s-layout"
-  icon="thumbnails"
   title={t('layout.title')}
   description={isAndroid() ? undefined : t('layout.hint')}
 >
@@ -107,21 +106,19 @@
   .presets {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr));
-    gap: 10px;
-    padding: 14px;
-    border-bottom: 1px solid var(--border);
+    gap: 3px;
+    margin-bottom: 14px;
   }
   .preset {
     display: flex;
     align-items: center;
-    gap: 14px;
-    padding: 12px;
-    border: 2px solid transparent;
-    border-radius: 11px 7px 12px 6px;
-    background: var(--bg-elev-2);
+    gap: 20px;
+    padding: 20px;
+    border: 0;
+    background: var(--bg-elev);
+    color: var(--text);
     text-align: left;
     transition:
-      border-color var(--dur) var(--ease),
       background-color var(--dur) var(--ease),
       transform var(--dur) var(--spring);
   }
@@ -131,12 +128,19 @@
   .preset:active {
     transform: scale(0.97);
   }
-  .on {
-    border-color: var(--accent);
-    background: color-mix(in srgb, var(--accent) 12%, var(--bg-elev-2));
+  .preset.on {
+    background: var(--text);
+    color: var(--bg);
+  }
+  .preset strong {
+    font-size: 20px;
+    font-weight: 800;
+  }
+  .on .muted {
+    color: inherit;
   }
   svg {
-    width: 86px;
+    width: 116px;
     flex: none;
   }
   .frame {
@@ -155,8 +159,5 @@
   .preset strong {
     display: grid;
     gap: 2px;
-  }
-  .muted {
-    font-size: var(--fs-sm);
   }
 </style>

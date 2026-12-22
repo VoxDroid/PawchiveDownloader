@@ -7,7 +7,6 @@
   import { app, onLog, t, updateSettings } from '../../ui/state/app.svelte';
   import { toast } from '../../ui/state/toasts.svelte';
   import Button from '../../ui/components/Button.svelte';
-  import Chip from '../../ui/components/Chip.svelte';
   import Empty from '../../ui/components/Empty.svelte';
   import Select from '../../ui/components/Select.svelte';
   import Switch from '../../ui/components/Switch.svelte';
@@ -97,7 +96,7 @@
   }
 </script>
 
-<PageHeader title={t('nav.logs')} description={t('logs.description')}>
+<PageHeader title={t('nav.logs')}>
   {#snippet actions()}
     <Button icon="copy" disabled={!shown.length} onclick={copy}>{t('common.copy')}</Button>
     <Button
@@ -121,12 +120,14 @@
 <div class="toolbar">
   <div class="chips">
     {#each LEVELS as level (level)}
-      <Chip
-        label={t(`logs.${level}`)}
-        count={counts[level]}
-        active={levels.has(level)}
+      <button
+        type="button"
+        class="show"
+        aria-pressed={levels.has(level)}
         onclick={() => toggle(level)}
-      />
+      >
+        {t(`logs.${level}`)} <span class="mono-num">{counts[level]}</span>
+      </button>
     {/each}
   </div>
   <TextInput
@@ -153,7 +154,7 @@
 </div>
 
 <div class="console">
-  <VirtualList bind:this={list} items={shown} rowHeight={30} key={(e) => String(e.id)}>
+  <VirtualList bind:this={list} items={shown} rowHeight={36} key={(e) => String(e.id)}>
     {#snippet row(entry)}
       <div class={`line ${entry.level}`} title={entry.detail ?? entry.message}>
         <span class="time mono-num">{time(entry.at)}</span>
@@ -173,18 +174,33 @@
   .toolbar {
     display: flex;
     flex-wrap: wrap;
-    gap: 12px;
+    gap: 12px 28px;
     align-items: center;
-    margin-bottom: 14px;
+    margin-bottom: 20px;
   }
   .chips {
     display: flex;
     flex-wrap: wrap;
-    gap: 6px;
+    gap: 6px 22px;
+  }
+  .show {
+    padding: 8px 0;
+    border: 0;
+    border-bottom: 3px solid transparent;
+    background: none;
+    color: var(--text-dim);
+    font-weight: 600;
+  }
+  .show[aria-pressed='true'] {
+    border-color: var(--second);
+    color: var(--text);
+  }
+  .show:hover {
+    color: var(--second);
   }
   .toolbar > :global(.field) {
     flex: 1;
-    min-width: 200px;
+    min-width: 160px;
   }
   .follow,
   .level {
@@ -198,24 +214,21 @@
     min-width: 120px;
   }
   .console {
-    height: calc(100vh - 290px);
-    min-height: 320px;
-    border-radius: var(--radius-lg);
-    border: 1px solid var(--border);
-    background: var(--bg-elev);
+    /* What the title and the choices above leave of the window. */
+    height: calc(100vh - 292px);
+    min-height: 260px;
+    margin: 0 calc(-1 * var(--pad, 0px)) -48px;
     overflow: hidden;
-    font-size: var(--fs-sm);
   }
   .line {
     display: flex;
     align-items: center;
     gap: 12px;
     height: 100%;
-    padding: 0 14px;
-    border-bottom: 1px solid color-mix(in srgb, var(--border) 50%, transparent);
+    padding: 0 var(--pad, 0px);
   }
   .line:hover {
-    background: var(--bg-hover);
+    background: var(--bg-elev);
   }
   .time {
     color: var(--text-faint);
@@ -223,11 +236,10 @@
   }
   .lvl {
     flex: none;
-    width: 46px;
+    width: 56px;
     text-transform: uppercase;
-    font-size: var(--fs-xs);
     font-weight: 700;
-    color: var(--text-faint);
+    color: var(--text-dim);
   }
   .info .lvl {
     color: var(--info);
@@ -239,7 +251,7 @@
     color: var(--danger);
   }
   .error {
-    background: color-mix(in srgb, var(--danger) 6%, transparent);
+    background: color-mix(in srgb, var(--danger) 14%, transparent);
   }
   .scope {
     flex: none;

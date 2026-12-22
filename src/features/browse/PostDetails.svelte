@@ -5,7 +5,6 @@
   import type { Post } from '../../lib/types';
   import { fmt, t } from '../../ui/state/app.svelte';
   import { openLink } from '../../ui/state/router.svelte';
-  import Button from '../../ui/components/Button.svelte';
   import Icon from '../../ui/components/Icon.svelte';
 
   let { post, count, files }: { post: Post | null; count: number; files: number } = $props();
@@ -15,7 +14,13 @@
 
 <aside aria-label={t('details.title')}>
   {#if post}
-    <div class="thumb picture">
+    <button
+      type="button"
+      class="thumb picture"
+      aria-label={t('creator.openPost')}
+      data-tip={t('creator.openPost')}
+      onclick={() => openLink(post.url)}
+    >
       {#key post.id}
         {#if picture && failed !== picture}
           <img
@@ -28,7 +33,7 @@
           <Icon name={post.files.length ? 'image' : 'text'} size={34} />
         {/if}
       {/key}
-    </div>
+    </button>
     <div class="about">
       <strong class="selectable">{post.title || t('common.untitled')}</strong>
       <span class="muted mono-num">
@@ -36,13 +41,10 @@
           count: post.files.length,
         })}
       </span>
-      <Button size="sm" variant="ghost" iconRight="chevronRight" onclick={() => openLink(post.url)}>
-        {t('creator.openPost')}
-      </Button>
     </div>
   {/if}
   <div class="picked" aria-live="polite">
-    <strong>{count ? t('details.picked', { count }) : t('details.none')}</strong>
+    {#if count}<strong>{t('details.picked', { count })}</strong>{/if}
     <span class="muted">
       {count ? t('creator.selectedFiles', { count: files }) : t('details.hint')}
     </span>
@@ -60,12 +62,15 @@
     container-type: size;
   }
   .picture {
-    flex: 0 1 264px;
+    flex: 1 1 300px;
+    max-height: 440px;
     min-height: 60px;
+    width: 100%;
+    padding: 0;
+    border: 0;
     display: grid;
     place-items: center;
     overflow: hidden;
-    border-radius: 6px;
     background: var(--bg-elev-2);
     color: var(--text-faint);
   }
@@ -79,34 +84,40 @@
   .about,
   .picked {
     display: grid;
-    gap: 3px;
+    gap: 4px;
     flex: none;
+    padding: 0 22px;
   }
   .about strong {
-    font-weight: 600;
+    font-size: var(--fs-lg);
+    font-weight: 700;
+    line-height: 1.3;
   }
   .about span,
   .picked span {
-    font-size: var(--fs-sm);
+    color: var(--text-dim);
   }
   .about :global(.btn) {
     justify-self: start;
-    margin-left: -10px;
   }
   .picked {
     margin-top: auto;
-    padding-bottom: 4px;
   }
   .picked strong {
-    font-size: var(--fs-lg);
+    font-size: var(--fs-xl);
+    font-weight: 800;
+    letter-spacing: -0.02em;
   }
   /* Low windows: first the picture goes, then the words about the post. */
-  @container (max-height: 224px) {
+  @container (max-height: 215px) {
     .picture {
       display: none;
     }
+    .about {
+      padding-top: 22px;
+    }
   }
-  @container (max-height: 146px) {
+  @container (max-height: 150px) {
     .about {
       display: none;
     }

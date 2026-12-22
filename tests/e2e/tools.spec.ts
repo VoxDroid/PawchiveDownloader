@@ -1,5 +1,5 @@
 import { expect, test, type Page } from './test';
-import { answer, calls, late, pick, usual } from './demo';
+import { answer, calls, late, menu, pick, usual } from './demo';
 import { clickTwice, last, open, times, toast } from './pages';
 
 const DOWNLOADS = 'C:\\Users\\you\\Downloads\\Pawchive';
@@ -11,7 +11,7 @@ const creators = (page: Page) => tool(page).locator('ul.creators li');
 const linkField = (page: Page) => tool(page).getByRole('textbox', { name: 'Creator link' });
 const running = (page: Page) => tool(page).locator('.running');
 const moves = (page: Page) => tool(page).locator('.move');
-const tiles = (page: Page) => tool(page).locator('.tiles .value');
+const tiles = (page: Page) => tool(page).locator('.stats .value');
 const confirm = (page: Page) => page.getByRole('dialog');
 
 const status = (phase: string, more: object = {}) => ({
@@ -83,7 +83,7 @@ test('the creators found in the folder can be ticked and unticked', async ({ pag
   await expect(creators(page)).toHaveCount(3);
   expect(await calls(page, 'organize_find')).toEqual([{ source: null }]);
   await expect(creators(page).nth(0)).toContainText('742 files');
-  await expect(creators(page).nth(0)).toContainText('patreon · Downloaded with this app');
+  await expect(creators(page).nth(0)).toContainText('patreon, Downloaded with this app');
   await expect(creators(page).nth(1)).toContainText('Found by folder name');
   await expect(tool(page)).toContainText('Folders not recognised: 5521_Old Name');
   for (const n of [0, 1, 2]) await creators(page).nth(n).getByRole('checkbox').click();
@@ -424,7 +424,7 @@ test('leaving the page stops following the run', async ({ page }) => {
   }
   expect(await times(page, 'organize_status')).toBeGreaterThan(looks);
   await page.clock.runFor(100);
-  await page.locator('nav a[href="#help"]').click();
+  await menu(page, 'help');
   await expect(page.getByRole('heading', { level: 1, name: 'Help' })).toBeVisible();
   const before = await times(page, 'organize_status');
   await page.clock.runFor(3000);
@@ -437,7 +437,7 @@ test('leaving the page while it looks at the run ends that, too', async ({ page 
   const come = await late(page, 'organize_status', { value: status('posts') });
   // Longer than it is between two looks: one of them is waiting now.
   await page.waitForTimeout(1000);
-  await page.locator('nav a[href="#help"]').click();
+  await menu(page, 'help');
   await expect(page.getByRole('heading', { level: 1, name: 'Help' })).toBeVisible();
   await expect(running(page)).toHaveCount(0);
   await come();

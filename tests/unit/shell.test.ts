@@ -229,13 +229,20 @@ describe('the theme', () => {
     document.body.append(box);
     vi.stubGlobal('getComputedStyle', () => ({ getPropertyValue: () => ' #0c0e13' }));
     app.settings.blurPreviews = true;
+    app.settings.postView = 'table';
     app.settings.theme = 'midnight';
     run();
-    expect(box.dataset).toMatchObject({ theme: 'midnight', look: 'standard', blur: 'on' });
+    expect(box.dataset).toMatchObject({
+      theme: 'midnight',
+      look: 'standard',
+      blur: 'on',
+      dense: 'on',
+    });
     app.settings.blurPreviews = false;
+    app.settings.postView = 'list';
     app.settings.theme = 'light';
     run();
-    expect(box.dataset.blur).toBe('off');
+    expect(box.dataset).toMatchObject({ blur: 'off', dense: 'off' });
     await vi.waitFor(() => expect(askedFor('set_system_bars')).toHaveLength(2));
     expect(askedFor('set_system_bars')).toEqual([
       { dark: true, color: '#0c0e13' },

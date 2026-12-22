@@ -3,7 +3,7 @@
   import { fly } from 'svelte/transition';
   import { cubicOut } from 'svelte/easing';
   import { dismissToast, toasts, type ToastKind } from '../state/toasts.svelte';
-  import type { IconName } from '../icons.generated';
+  import type { IconName } from '../icons';
   import Icon from './Icon.svelte';
   import { t } from '../state/app.svelte';
 
@@ -21,7 +21,7 @@
       class="toast {item.kind}"
       role={item.kind === 'error' ? 'alert' : 'status'}
       animate:flip={{ duration: 220, easing: cubicOut }}
-      transition:fly={{ y: 16, duration: 220, easing: cubicOut }}
+      transition:fly={{ y: -16, duration: 220, easing: cubicOut }}
     >
       <Icon name={item.icon ?? ICON[item.kind]} class="toast-icon" />
       <span class="message">{item.message}</span>
@@ -53,11 +53,12 @@
   .toaster {
     position: fixed;
     left: 50%;
-    bottom: 20px;
+    /* Under the title bar: the buttons are at the bottom of a page. */
+    top: calc(var(--frame-h, 0px) + env(safe-area-inset-top, 0px) + 12px);
     transform: translateX(-50%);
     z-index: 2147483647;
     display: flex;
-    flex-direction: column-reverse;
+    flex-direction: column;
     gap: 8px;
     width: min(420px, calc(100vw - 32px));
     pointer-events: none;

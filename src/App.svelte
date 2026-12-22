@@ -13,6 +13,7 @@
   } from './ui/state/app.svelte';
   import { ROUTES, go, openLink, router, type Route } from './ui/state/router.svelte';
   import { describeError } from './ui/state/errors';
+  import Button from './ui/components/Button.svelte';
   import Icon from './ui/components/Icon.svelte';
   import Logo from './ui/components/Logo.svelte';
   import Spinner from './ui/components/Spinner.svelte';
@@ -51,6 +52,7 @@
   onFullscreen((on) => (shell.fullscreen = on));
 
   const progress = $derived(overallProgress(app.jobs));
+  const FOOT = ['downloads', 'library', 'watchlist', 'settings'] as const;
   let failedToStart = $state<string | null>(null);
   let dragging = $state(false);
 
@@ -121,7 +123,7 @@
 
   // Other pages start at the top, before they are drawn.
   $effect.pre(() => {
-    if (!onBrowse && scroller) scroller.scrollTop = 0;
+    if (router.route !== 'browse' && scroller) scroller.scrollTop = 0;
   });
   // Browse returns to where it was, once it is shown again.
   $effect(() => {
@@ -148,6 +150,15 @@
     } else if (event.key === ',') {
       event.preventDefault();
       go('settings');
+    } else if (event.key.toLowerCase() === 'f') {
+      // The search field of the page on show, unless something is over it.
+      if (document.querySelector('[role="dialog"]')) return;
+      const fields = document.querySelectorAll<HTMLInputElement>('main .field[data-find] input');
+      const field = [...fields].find((f) => f.offsetParent);
+      if (!field) return;
+      event.preventDefault();
+      field.focus();
+      field.select();
     } else if (event.key.toLowerCase() === 'l') {
       event.preventDefault();
       go('browse');
@@ -217,6 +228,7 @@
 
   function toggleSidebar() {
     collapsed = !collapsed;
+    restUnfolded = false;
     try {
       localStorage.setItem(COLLAPSED_KEY, collapsed ? '1' : '0');
     } catch {
@@ -328,24 +340,19 @@
   const MORE = $derived(NAV.filter((r) => !TABS.includes(r.id)));
   const onMore = $derived(!TABS.includes(router.route));
   // The side menu: the pages used most, the rest under More, then Settings.
-  // Shrunk to icons it shows them all, since icons take little room.
   const REST = $derived(MORE.filter((r) => r.id !== 'settings'));
   const MORE_KEY = 'pdl.menuMore';
-  // Open to begin with, so nobody who knows the app looks for a page.
   let restUnfolded = $state(
     (() => {
       try {
-        return localStorage.getItem(MORE_KEY) !== '0';
+        return localStorage.getItem(MORE_KEY) === '1';
       } catch {
-        return true;
+        return false;
       }
     })(),
   );
-  const restOpen = $derived(icons || restUnfolded);
-  // The page that opens is always in sight in the menu.
-  $effect(() => {
-    if (REST.some((r) => r.id === router.route)) restUnfolded = true;
-  });
+  // Folded, it still shows the one of them that is open.
+  const restShown = $derived(restUnfolded ? REST : REST.filter((r) => r.id === router.route));
   function toggleRest() {
     restUnfolded = !restUnfolded;
     try {
@@ -443,7 +450,11 @@
 {#if failedToStart}
   <div class="boot">
     <Logo size={56} />
-    <p>{failedToStart}</p>
+    <h1>{t('app.startFailed')}</h1>
+    <p class="selectable">{failedToStart}</p>
+    <Button variant="primary" icon="retry" onclick={() => location.reload()}>
+      {t('app.startAgain')}
+    </Button>
   </div>
 {:else if !app.ready || !setup.ready}
   <div class="boot"><Logo size={56} /><Spinner size={20} /></div>
@@ -471,23 +482,29 @@
             {@const item = ROUTES.find((r) => r.id === id)!}
             <li>{@render page(item)}</li>
           {/each}
-          {#if !icons}
-            <li>
-              <button class="more" aria-expanded={restOpen} onclick={toggleRest}>
-                <Icon name="more" />
-                <span class="label">{t('nav.more')}</span>
-                {#if !restOpen && app.update?.available}
-                  <span class="badge ok"><Icon name="update" /></span>
-                {/if}
-                <span class="turn" class:open={restOpen}><Icon name="chevronDown" /></span>
-              </button>
-            </li>
-          {/if}
-          {#if restOpen}
+          <li>
+            <button
+              class="more"
+              aria-expanded={restUnfolded}
+              aria-label={icons ? t('nav.more') : undefined}
+              data-tip={icons ? t('nav.more') : undefined}
+              onclick={toggleRest}
+            >
+              <Icon name="more" />
+              <span class="label">{t('nav.more')}</span>
+              {#if !restUnfolded && app.update?.available}
+                <span class="badge ok"><Icon name="update" /></span>
+              {/if}
+              <span class="turn" class:open={restUnfolded}><Icon name="chevronDown" /></span>
+            </button>
+          </li>
+          {#if restShown.length}
             <li class="rest" transition:slide={{ duration: motion(320), easing: spring }}>
               <ul>
-                {#each REST as item (item.id)}
-                  <li>{@render page(item)}</li>
+                {#each restShown as item (item.id)}
+                  <li transition:slide={{ duration: motion(240), easing: spring }}>
+                    {@render page(item)}
+                  </li>
                 {/each}
               </ul>
             </li>
@@ -511,13 +528,15 @@
               <!-- The start of Browse has the cat already. -->
               {#if icons || !onBrowse || !shell.atHome}
                 <span class="cat" transition:slide={{ duration: motion(320), easing: spring }}>
-                  <Cat size={icons ? 42 : 104} />
+                  <Cat size={icons ? 42 : 84} />
                 </span>
               {/if}
               {#if progress.active > 0}
-                <span class="what truncate">{nowJob?.title || t('common.untitled')}</span>
+                {#if progress.active === 1}
+                  <span class="what truncate">{nowJob?.title || t('common.untitled')}</span>
+                {/if}
                 <span class="row mono-num">
-                  <span>{t('nav.activeJobs', { count: progress.active })}</span>
+                  <span>{t('nav.running', { count: progress.active })}</span>
                   <span>{Math.round(progress.ratio * 100)}%</span>
                 </span>
                 <span class="bar"><span></span></span>
@@ -587,21 +606,26 @@
       {/key}
     </main>
 
-    {#if queuePanel}<QueuePanel />{/if}
+    {#if queuePanel && router.route !== 'downloads'}<QueuePanel />{/if}
 
     {#if foot}
       <footer class="foot" transition:slide={{ duration: motion(280), easing: spring }}>
         {#if progress.active > 0}
           <button class="going" style={`--p:${progress.ratio}`} onclick={() => go('downloads')}>
             <span class="row mono-num">
-              <span class="truncate">{nowJob?.title || t('common.untitled')}</span>
+              <span class="truncate">
+                {progress.active === 1
+                  ? nowJob?.title || t('common.untitled')
+                  : t('nav.activeJobs', { count: progress.active })}
+              </span>
               <span class="pct">{Math.round(progress.ratio * 100)}%</span>
             </span>
             <span class="bar"><span></span></span>
           </button>
         {/if}
         <div class="links">
-          {#each ['library', 'watchlist', 'settings'] as const as id (id)}
+          <!-- The line above leads to Downloads while something runs. -->
+          {#each FOOT.filter((id) => id !== 'downloads' || !progress.active) as id (id)}
             <button onclick={() => go(id)}>
               {label(id)}
               {#if id === 'watchlist' && app.watchNew > 0}
@@ -741,6 +765,12 @@
     justify-items: center;
     gap: 18px;
     color: var(--text-dim);
+    text-align: center;
+  }
+  .boot h1 {
+    color: var(--text);
+    font-size: var(--fs-2xl);
+    font-weight: 800;
   }
   .layout {
     display: grid;
@@ -823,15 +853,12 @@
   .label {
     position: relative;
   }
-  /* A brush stroke behind the open page. The drawn looks have their own. */
+  /* The block behind the open page. */
   .stroke {
     position: absolute;
     inset: 0;
     background: var(--stroke);
     mask: var(--brush) center / 100% 100% no-repeat;
-  }
-  :global([data-look]:not([data-look='standard'])) .stroke {
-    display: none;
   }
   .turn {
     margin-left: auto;
@@ -856,10 +883,12 @@
     margin-left: 0;
   }
   /* Icons only: labels go, badges become dots on the icons. */
-  .collapsed .label {
+  .collapsed .label,
+  .collapsed .turn {
     display: none;
   }
-  .collapsed a {
+  .collapsed a,
+  .collapsed .more {
     justify-content: center;
     padding: 0;
   }
@@ -911,6 +940,12 @@
   }
   .what {
     font-size: var(--fs-sm);
+  }
+  /* A low window keeps the room for the pages. */
+  @media (max-height: 760px) {
+    .nav-foot .cat {
+      display: none;
+    }
   }
   .now .row {
     display: flex;
@@ -974,8 +1009,8 @@
     grid-column: 2;
     min-width: 0;
     overflow-y: auto;
-    scrollbar-gutter: stable;
-    padding: 24px clamp(18px, 2.6vw, 36px) 48px;
+    --pad: clamp(18px, 2.6vw, 36px);
+    padding: 24px var(--pad) 48px;
     position: relative;
     display: flex;
     flex-direction: column;
@@ -986,8 +1021,6 @@
   }
   .page {
     width: 100%;
-    max-width: 1040px;
-    margin: 0 auto;
   }
   .page.wide {
     max-width: none;
@@ -998,7 +1031,8 @@
     display: none;
   }
   .compact main {
-    padding: 14px 16px 24px;
+    --pad: 16px;
+    padding: 24px var(--pad);
     scrollbar-gutter: auto;
     overflow-x: hidden;
   }
@@ -1068,7 +1102,8 @@
   }
   .phone main {
     grid-column: 1;
-    padding: 16px 14px 28px;
+    --pad: 14px;
+    padding: 24px var(--pad) 28px;
     scrollbar-gutter: auto;
     /* A touch screen pans sideways at the slightest overflow. */
     overflow-x: hidden;
@@ -1203,12 +1238,13 @@
     display: grid;
     justify-items: center;
     gap: 12px;
-    padding: 28px 40px;
+    --look-line: var(--hello-text);
+    padding: 36px 64px;
     border-radius: var(--radius-xl);
-    border: 2px dashed var(--accent);
-    background: var(--bg-elev);
-    color: var(--text);
-    font-weight: 600;
+    background: var(--hello);
+    color: var(--hello-text);
+    font-size: var(--fs-xl);
+    font-weight: 800;
     box-shadow: var(--shadow-lg);
   }
 </style>

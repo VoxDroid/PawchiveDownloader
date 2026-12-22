@@ -89,7 +89,7 @@ test.describe('the queue', () => {
   test('all downloads are paused and resumed together', async ({ page }) => {
     await button(page, 'Pause all').click();
     await expect(button(page, 'Resume all')).toBeVisible();
-    await expect(stat(page, 'Speed')).toHaveText('-');
+    await expect(page.locator('.page > header')).not.toContainText('/s');
     await button(page, 'Resume all').click();
     await expect(button(page, 'Resume all')).toHaveCount(0);
     expect((await calls(page, 'jobs_action_all')).map((a) => a.action)).toEqual([
@@ -115,7 +115,7 @@ test.describe('the queue', () => {
     await clickTwice(clear);
     await expect(card(page, 'Night Market')).toHaveCount(0);
     expect(await times(page, 'clear_finished')).toBe(2);
-    await expect(clear).toBeDisabled();
+    await expect(clear).toHaveCount(0);
   });
 
   test('what happens when the downloads are done is chosen', async ({ page }) => {
@@ -169,6 +169,13 @@ test.describe('the queue', () => {
     await answer(page, { ensure_dir: { fail: 'permission denied' } });
     await folder.click();
     await expect.poll(() => calls(page, 'open_path')).toEqual([{ path: DIR }, { path: DIR }]);
+    // Once a download is done, it has a button with words instead.
+    await page
+      .getByRole('button', { name: 'Open folder' })
+      .filter({ hasText: 'Open folder' })
+      .first()
+      .click();
+    await expect.poll(() => times(page, 'open_path')).toBe(3);
   });
 });
 
@@ -218,7 +225,7 @@ test.describe('a download', () => {
         'Ends soon',
         'running',
         { done: 3, active: 1, bytes: 1024, totalBytes: 3072, partial: undefined },
-        { speed: 1024, current: ['a.png', 'a.png'] },
+        { speed: 1024, current: ['a.png', 'b.png'] },
       ),
       job('', 'queued', { done: 0 }),
       job('Mixed', 'failed', { failed: 1, done: 3 }, { error: 'timed out' }),
@@ -229,7 +236,7 @@ test.describe('a download', () => {
     await expect(card(page, 'Both')).toContainText('still looking up posts, 200 so far');
     await expect(card(page, 'Both')).toContainText(/Aster Vale\s*\/\s*ZIP/);
     await expect(card(page, 'Ends soon')).toContainText('left');
-    await expect(card(page, 'Ends soon').locator('.current li')).toHaveCount(2);
+    await expect(card(page, 'Ends soon')).toContainText(/a\.png\s*\+1/);
     await expect(card(page, 'Untitled')).toContainText('Queued');
     await expect(card(page, 'Mixed')).toContainText('Completed with errors');
     await expect(card(page, 'Mixed')).toContainText('The server took too long to answer');
@@ -243,7 +250,7 @@ test.describe('a download', () => {
       job('Some there', 'done', { done: 1, skipped: 3, already: 2 }),
     ]);
     await expect(card(page, 'All there')).toContainText('Nothing new: all 4 files');
-    await expect(card(page, 'Some there')).toContainText('2 files were already');
+    await expect(card(page, 'Some there')).toContainText('2 already downloaded');
     await expect(card(page, 'Some there')).toContainText('1 skipped');
     await act(page, 'All there', 'Download again');
     expect(await last(page, 'job_action')).toEqual({ jobId: 'All there', action: 'redownload' });
@@ -311,9 +318,9 @@ test.describe('the bar above the pages', () => {
 test('an empty queue leads to Browse', async ({ page }) => {
   await queue(page, []);
   await expect(page.getByRole('heading', { name: 'The queue is empty' })).toBeVisible();
-  await expect(button(page, 'Clear finished')).toBeDisabled();
+  await expect(button(page, 'Clear finished')).toHaveCount(0);
   await expect(button(page, 'Pause all')).toHaveCount(0);
-  await expect(stat(page, 'Progress')).toHaveText('-');
+  await expect(stat(page, 'Progress')).toHaveCount(0);
   await button(page, 'Go to Browse').click();
   await expect(page).toHaveURL(/#browse$/);
 });

@@ -37,7 +37,7 @@ export async function late(page: Page, command: string, reply: Answer) {
     ([name, more]) => {
       const w = window as unknown as Held;
       const wait = new Promise<void>((done) => ((w.held ??= {})[name] = done));
-      w.__demo.answers[name] = { ...more, wait };
+      (w.__demo.answers ??= {})[name] = { ...more, wait };
     },
     [command, reply] as const,
   );
@@ -76,3 +76,12 @@ export const calls = (page: Page, command: string) =>
         .map(([, args]) => args),
     command,
   );
+
+/** Opens a page from the menu, where most of them are under "More". */
+export async function menu(page: Page, id: string): Promise<void> {
+  const nav = page.getByRole('navigation').first();
+  const link = nav.locator(`a[href="#${id}"]`);
+  await nav.locator('a[href="#browse"]').waitFor();
+  if (!(await link.isVisible())) await nav.locator('button.more').click();
+  await link.click();
+}

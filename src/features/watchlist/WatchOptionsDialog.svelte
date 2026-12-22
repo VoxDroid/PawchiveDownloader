@@ -158,15 +158,15 @@
     display: inline-flex;
     align-items: center;
     gap: 8px;
-    height: 32px;
-    padding: 0 10px;
+    height: 44px;
+    padding: 0 14px;
+    border: 0;
     border-radius: var(--radius-md);
-    border: 1px dashed var(--border-strong);
-    background: transparent;
+    background: var(--bg);
     color: var(--text);
-    font-size: var(--fs-sm);
+    font-weight: 600;
   }
   .pick:hover {
-    border-color: var(--accent);
+    background: var(--bg-elev-3);
   }
 </style>

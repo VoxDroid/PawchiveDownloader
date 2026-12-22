@@ -1,7 +1,7 @@
 import { expect, test, type Page } from './test';
 
-const from = (page: Page) => page.locator('.range.wide .day').first();
-const to = (page: Page) => page.locator('.range.wide .day').nth(1);
+const from = (page: Page) => page.locator('.range .day').first();
+const to = (page: Page) => page.locator('.range .day').nth(1);
 const calendar = (page: Page) => page.getByRole('dialog', { name: /^(From|To)$/ });
 const day = (page: Page, name: string) => calendar(page).getByRole('button', { name });
 
@@ -11,7 +11,8 @@ test.beforeEach(async ({ page }) => {
   const field = page.locator('.linkbar input');
   await field.fill('https://pawchive.pw/patreon/user/48151623');
   await field.press('Enter');
-  await expect(page.getByText('50 of 50 loaded')).toBeVisible();
+  await expect(page.getByText('50 of 214 loaded')).toBeVisible();
+  await page.getByRole('button', { name: 'Filters', exact: true }).click();
 });
 
 test('two days picked with the mouse narrow the posts', async ({ page }) => {
@@ -20,7 +21,7 @@ test('two days picked with the mouse narrow the posts', async ({ page }) => {
   await expect(calendar(page)).toHaveCount(0);
   await expect(from(page)).toHaveAccessibleName('From: Nov 10, 2026');
   await expect(from(page)).toBeFocused();
-  await expect(page.getByText('50 of 50 loaded')).toHaveCount(0);
+  await expect(page.getByText('50 of 214 loaded')).toHaveCount(0);
 
   // Nothing before the first day can be the last one.
   await to(page).click();
@@ -37,7 +38,7 @@ test('two days picked with the mouse narrow the posts', async ({ page }) => {
   await expect(to(page)).toHaveAccessibleName('To');
   await page.getByRole('button', { name: 'Clear: From' }).click();
   await expect(from(page)).toBeFocused();
-  await expect(page.getByText('50 of 50 loaded')).toBeVisible();
+  await expect(page.getByText('50 of 214 loaded')).toBeVisible();
 });
 
 test('a day is picked with the keys', async ({ page }) => {
@@ -126,5 +127,5 @@ test('a phone keeps its own date picker', async ({ page }) => {
     .getByRole('button', { name: /^Filters/ })
     .first()
     .click();
-  await expect(page.locator('.range.narrow input[type="date"]')).toHaveCount(2);
+  await expect(page.locator('.range input[type="date"]')).toHaveCount(2);
 });

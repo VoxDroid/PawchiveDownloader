@@ -1,5 +1,5 @@
 import { expect, test, type Page } from './test';
-import { answer, calls, usual } from './demo';
+import { answer, calls, menu, usual } from './demo';
 import { last, open, times, toast } from './pages';
 
 const bridge = (page: Page) => page.locator('#s-bridge');
@@ -54,7 +54,7 @@ test('the paired browsers, the one in use first', async ({ page }) => {
   await switchedOn(page);
   await expect(headline(page)).toHaveText('Connected to Microsoft Edge');
   await expect(paired(page).getByRole('listitem')).toHaveCount(2);
-  await expect(browser(page, 'Microsoft Edge')).toContainText('Pawchive Downloader · Paired');
+  await expect(browser(page, 'Microsoft Edge')).toContainText('Pawchive Downloader, Paired');
   await expect(browser(page, 'Microsoft Edge').locator('.presence')).toHaveText('Connected');
   await expect(browser(page, 'Mozilla Firefox').locator('.presence')).toContainText(
     'Last seen 3 hours ago',
@@ -93,7 +93,7 @@ test('the headline counts who is connected, paired or nobody', async ({ page }) 
     'Netscape: Helper',
     'Mozilla Firefox',
   ]);
-  await expect(browser(page, 'Brave')).toContainText('Pawchive: Downloader · Paired');
+  await expect(browser(page, 'Brave')).toContainText('Pawchive: Downloader, Paired');
   await expect(browser(page, 'Mozilla Firefox').locator('.presence')).toHaveText(
     'Not connected yet',
   );
@@ -263,7 +263,7 @@ test('a change to the bridge that fails says why', async ({ page }) => {
 test('leaving the page stops asking', async ({ page }) => {
   await switchedOn(page);
   await expect(headline(page)).toHaveText('Connected to Microsoft Edge');
-  await page.locator('nav a[href="#help"]').click();
+  await menu(page, 'help');
   await expect(page.getByRole('heading', { level: 1, name: 'Help' })).toBeVisible();
   const before = await times(page, 'bridge_status');
   await page.clock.runFor(5000);

@@ -3,8 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { DEFAULT_SETTINGS, LOOKS } from '../../src/lib/types';
 import Empty from '../../src/ui/components/Empty.svelte';
 import Icon from '../../src/ui/components/Icon.svelte';
-import { ICON_PATHS } from '../../src/ui/icon-paths.generated';
-import type { IconName } from '../../src/ui/icons.generated';
+import { ICONS, type IconName } from '../../src/ui/icons';
 import {
   iconSketch,
   isHandLook,
@@ -28,7 +27,7 @@ import {
 import { activeLook, app, themeAttributes } from '../../src/ui/state/app.svelte';
 
 const HAND = LOOKS.filter(isHandLook);
-const NAMES = Object.keys(ICON_PATHS) as IconName[];
+const NAMES = Object.keys(ICONS) as IconName[];
 const square = (x0: number, y0: number, x1: number, y1: number): Contour => ({
   pts: [
     [x0, y0],
@@ -151,16 +150,14 @@ describe('path flattening', () => {
     }
   });
 
-  it('reads every icon into closed contours', () => {
+  it('reads every icon, inside its box, with solid shapes closed', () => {
     for (const name of NAMES) {
-      const contours = parsePath(ICON_PATHS[name]);
-      expect(contours.length, name).toBeGreaterThan(0);
-      for (const c of contours) {
-        expect(c.closed, name).toBe(true);
-        expect(
-          c.pts.every(([x, y]) => x >= -1 && x <= 25 && y >= -1 && y <= 25),
-          name,
-        ).toBe(true);
+      const { t = '', s = '', f = '' } = ICONS[name];
+      expect(t + s + f, name).not.toBe('');
+      for (const c of [...parsePath(t), ...parsePath(f)]) expect(c.closed, name).toBe(true);
+      for (const [x, y] of [t, s, f].flatMap(parsePath).flatMap((c) => c.pts)) {
+        expect(Math.min(x, y), name).toBeGreaterThanOrEqual(0);
+        expect(Math.max(x, y), name).toBeLessThanOrEqual(32);
       }
     }
   });
@@ -273,8 +270,8 @@ describe('hand drawing', () => {
     const hole: Contour = { pts: [...square(4, 4, 6, 6).pts].reverse(), closed: true };
     const split = hatch([outer, hole], 2, 0, 0);
     expect(split).toHaveLength(6);
-    // One drawn the same way round is part of the shape, not a hole.
-    expect(hatch([outer, square(4, 4, 6, 6)], 2, 0, 0)).toHaveLength(5);
+    // Which way round the hole is drawn makes no difference.
+    expect(hatch([outer, square(4, 4, 6, 6)], 2, 0, 0)).toHaveLength(6);
   });
 });
 
@@ -345,13 +342,14 @@ describe('looks in the app', () => {
     const icon = render(Icon, { name: 'download' });
     expect(icon.container.querySelector('svg.hand')).toBeNull();
     icon.unmount();
+    // The cat stays, in ink like in the standard look.
     const page = render(Empty, { title: 'Nothing yet' });
-    expect(page.container.querySelector('.mascot')).toBeNull();
+    expect(page.container.querySelector('.mascot')).not.toBeNull();
   });
 
   it('redraw icons and keep the plain outline for Standard', () => {
     const { container, unmount } = render(Icon, { name: 'download' });
-    expect(container.querySelectorAll('path')).toHaveLength(1);
+    expect(container.querySelectorAll('path')).toHaveLength(2);
     expect(container.querySelector('svg.hand')).toBeNull();
     unmount();
     app.settings.look = 'sketchbook';
@@ -360,7 +358,7 @@ describe('looks in the app', () => {
     expect(drawn.container.querySelectorAll('path').length).toBeGreaterThan(1);
   });
 
-  it('show the mascot on empty pages, not on failures or compact ones', () => {
+  it('show the cat on empty pages in every look, not on failures or compact ones', () => {
     app.settings.look = 'neon';
     const page = render(Empty, { title: 'Nothing yet' });
     expect(page.container.querySelector('.mascot')).not.toBeNull();
@@ -373,6 +371,6 @@ describe('looks in the app', () => {
     compact.unmount();
     app.settings.look = 'standard';
     const plain = render(Empty, { title: 'Nothing yet' });
-    expect(plain.container.querySelector('.mascot')).toBeNull();
+    expect(plain.container.querySelector('.mascot')).not.toBeNull();
   });
 });

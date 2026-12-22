@@ -110,7 +110,8 @@
         <p class="faint mono-num">
           {t('search.count', { count: result.total })}
           {#if result.fetchedAt}
-            <span class="sep">/</span>{t('search.listAge', {
+            <span class="sep">/</span>
+            {t('search.listAge', {
               when: fmt.relative(result.fetchedAt),
               size: result.size.toLocaleString(),
             })}
@@ -168,22 +169,22 @@
       {#each result.creators as c, i (`${c.service}:${c.id}:${i}`)}
         <li>
           <button class="row" onclick={() => open(c)} title={c.url}>
-            <Avatar src={c.iconUrl} name={c.name} size={40} radius="10px" />
+            <Avatar src={c.iconUrl} name={c.name} size={64} radius="10px" />
             <span class="who">
               <span class="name truncate">{c.name}</span>
               <span class="meta faint truncate">
                 {nameOf(splitService(c.service).service)}
-                <span class="sep">/</span><span class="mono-num">{c.id}</span>
-                {#if c.publicId && c.publicId !== c.name}<span class="sep">/</span>{c.publicId}{/if}
+                <span class="sep">/</span> <span class="mono-num">{c.id}</span>
+                {#if c.publicId && c.publicId !== c.name}<span class="sep">/</span>
+                  {c.publicId}{/if}
               </span>
             </span>
             <span class="stat mono-num" data-tip={t('search.favorited')}>
-              <Icon name="heartOutline" />{c.favorited.toLocaleString()}
+              <Icon name="heart" />{c.favorited.toLocaleString()}
             </span>
             <span class="stat updated faint">
               {c.updated ? fmt.relative(c.updated) : ''}
             </span>
-            <Icon name="chevronRight" />
           </button>
         </li>
       {/each}
@@ -209,14 +210,15 @@
   }
   .title h2 {
     margin: 0;
-    font-size: var(--fs-xl);
+    font-size: var(--fs-2xl, 28px);
+    font-weight: 800;
+    letter-spacing: -0.03em;
   }
   .title p {
     margin: 4px 0 0;
     font-size: var(--fs-sm);
   }
   .sep {
-    margin: 0 6px;
     opacity: 0.5;
   }
   .controls {
@@ -237,7 +239,8 @@
     margin: 0;
     padding: 0;
     display: grid;
-    gap: 6px;
+    gap: 2px;
+    margin: 0 calc(-1 * var(--pad, 0px));
     transition: opacity var(--dur) var(--ease);
   }
   .list.dim {
@@ -247,20 +250,15 @@
     width: 100%;
     display: flex;
     align-items: center;
-    gap: 12px;
-    padding: 8px 12px;
-    border-radius: var(--radius-md);
-    border: 1px solid var(--border);
-    background: var(--bg-elev);
+    gap: 18px;
+    padding: 0 var(--pad, 0px);
+    border: 0;
+    background: none;
     color: var(--text);
     text-align: left;
-    transition:
-      background-color var(--dur-fast) var(--ease),
-      border-color var(--dur-fast) var(--ease);
   }
   .row:hover {
-    background: var(--bg-hover);
-    border-color: var(--border-strong);
+    background: var(--bg-elev-2);
   }
   .who {
     flex: 1;
@@ -269,7 +267,8 @@
     gap: 2px;
   }
   .name {
-    font-weight: 600;
+    font-size: var(--fs-lg);
+    font-weight: 700;
   }
   .meta {
     font-size: var(--fs-sm);

@@ -5,8 +5,7 @@
  * never hard-codes a color.
  */
 import type { Look } from '../../lib/types';
-import { ICON_PATHS } from '../icon-paths.generated';
-import type { IconName } from '../icons.generated';
+import { ICONS, type IconName } from '../icons';
 import {
   hash,
   hatch,
@@ -45,8 +44,8 @@ export const LOOK_INFO: Record<HandLook, LookInfo> = {
   },
   riso: {
     dark: false,
-    accent: '#4636c4',
-    swatch: ['#f1eadc', '#ffd9cf', '#4636c4', '#ff6b57', '#ffb8ab'],
+    accent: '#33259c',
+    swatch: ['#f1eadc', '#ffd9cf', '#33259c', '#ff6b57', '#ffb8ab'],
   },
   blueprint: {
     dark: true,
@@ -161,62 +160,87 @@ function guides(contours: Contour[], ext: number): Contour[] {
 
 // ------------------------------------------------------------------ icons
 
-function iconLayers(contours: Contour[], look: HandLook, r: Rng): Layer[] {
+/** An icon taken apart: its soft tone, its lines and its solid shapes. */
+interface Drawing {
+  tone: Contour[];
+  lines: Contour[];
+  solids: Contour[];
+  width: number;
+}
+
+function iconLayers({ tone, lines, solids, width: w }: Drawing, look: HandLook, r: Rng): Layer[] {
   switch (look) {
     case 'ink':
-      return [solid(contours, r, INK, 0.16), pass(contours, r, INK, 0.45, 0.22, { over: 0.08 })];
+      // A loaded brush: the line swells where the second pass strays from it.
+      return [
+        solid(tone, r, 'var(--look-2)', 0.5, 0.42),
+        pass(lines, r, INK, w * 0.95, 0.3, { over: 0.04, ext: 0.7 }),
+        pass(lines, r, INK, w * 0.45, 0.9, { over: 0.08, ext: 1.1 }),
+        solid(solids, r, INK, 0.35),
+      ];
     case 'sketchbook':
       return [
-        hatched(contours, r, 'var(--look-hatch)', 1.3, -62, 0.5, 0.95),
-        pass(contours, r, INK, 0.7, 0.22, { over: 0.1 }),
-        pass(contours, r, INK, 0.42, 0.42, { over: 0.14, opacity: 0.5 }),
+        hatched(tone, r, 'var(--look-hatch)', 2.5, -62, 1, 0.85),
+        // Solid: a hatch this small only makes noise.
+        solid(solids, r, 'var(--look-hatch)', 0.2),
+        pass([...lines, ...solids], r, INK, w * 0.68, 0.35, { over: 0.06, ext: 0.8 }),
+        pass([...lines, ...solids], r, INK, w * 0.34, 0.9, { over: 0.1, ext: 1.6, opacity: 0.6 }),
       ];
-    case 'riso':
+    case 'riso': {
+      // The second color never lands quite where the first one did.
+      const off = (list: Contour[]) => list.map((c) => shift(c, 1.7, 1.7));
+      const under = tone.length ? [] : lines;
       return [
-        solid(
-          contours.map((c) => shift(c, 0.85, 0.85)),
-          r,
-          'var(--look-2)',
-          0.3,
-        ),
-        solid(contours, r, INK, 0.12),
+        solid(off(tone.length ? tone : solids), r, 'var(--look-2)', 0.2),
+        { d: toPath(off(under)), stroke: 'var(--look-2)', width: w },
+        { d: toPath(lines), stroke: INK, width: w },
+        solid(solids, r, INK, 0),
       ];
+    }
     case 'blueprint':
       return [
-        solid(contours, r, INK, 0, 0.14),
-        hatched(contours, r, INK, 1.25, 45, 0.3, 0.55),
-        { d: toPath(guides(contours, 1.1)), stroke: INK, width: 0.22, opacity: 0.45 },
-        pass(contours, r, INK, 0.62, 0.1, { over: 0.05 }),
+        hatched(tone, r, INK, 2.3, 45, 0.6, 0.6),
+        solid(solids, r, INK, 0),
+        { d: toPath(guides([...lines, ...solids], 2)), stroke: INK, width: 0.5, opacity: 0.45 },
+        { d: toPath([...lines, ...solids]), stroke: INK, width: w * 0.62 },
       ];
     case 'neon':
-      return tubes(contours, r, INK, 1);
-    case 'sticker': {
-      const base = contours.map((c) => jitter(c, r, 0.14));
-      const d = toPath(base);
-      const dShadow = toPath(base.map((c) => shift(c, 0.5, 0.9)));
+      // What is solid is lit from inside: a filled star is not an empty one.
       return [
-        { d: dShadow, fill: 'var(--look-shadow)', stroke: 'var(--look-shadow)', width: 3.2 },
-        { d, fill: 'var(--look-white)', stroke: 'var(--look-white)', width: 3.2 },
-        { d, fill: 'var(--look-glyph, currentColor)', stroke: 'var(--look-line)', width: 0.45 },
+        solid(tone, r, INK, 0, 0.14),
+        solid(solids, r, INK, 0, 0.92),
+        ...tubes([...lines, ...solids], r, INK, w * 0.76),
+      ];
+    case 'sticker': {
+      const all = [...tone, ...solids, ...lines];
+      const back = { fill: 'var(--look-shadow)', stroke: 'var(--look-shadow)', width: w + 3 };
+      const card = { fill: 'var(--look-white)', stroke: 'var(--look-white)', width: w + 3 };
+      const filled = all.filter((c) => c.closed);
+      const open = all.filter((c) => !c.closed);
+      const moved = (list: Contour[]) => toPath(list.map((c) => shift(c, 0.8, 1.6)));
+      return [
+        { ...back, d: moved(filled) },
+        { ...back, d: moved(open), fill: undefined },
+        { ...card, d: toPath(filled) },
+        { ...card, d: toPath(open), fill: undefined },
+        solid(tone, r, 'var(--look-glyph)', 0),
+        { d: toPath(solids), fill: 'var(--look-glyph)', stroke: 'var(--look-line)', width: 1 },
+        { d: toPath(lines), stroke: 'var(--look-line)', width: w },
       ];
     }
   }
 }
 
 const iconCache = new Map<string, Layer[]>();
-const contourCache = new Map<IconName, Contour[]>();
 
-/** An icon drawn in a hand-drawn look, as layers of SVG paths in its 24 box. */
+/** An icon drawn in a hand-drawn look, as layers of SVG paths in its 32 box. */
 export function iconSketch(name: IconName, look: HandLook): Layer[] {
   const key = `${look}:${name}`;
   let layers = iconCache.get(key);
   if (!layers) {
-    let contours = contourCache.get(name);
-    if (!contours) {
-      contours = parsePath(ICON_PATHS[name]);
-      contourCache.set(name, contours);
-    }
-    layers = iconLayers(contours, look, rng(hash(key))).filter((l) => l.d);
+    const { t = '', s = '', f = '', w = 2.6 } = ICONS[name];
+    const drawing = { tone: parsePath(t), lines: parsePath(s), solids: parsePath(f), width: w };
+    layers = iconLayers(drawing, look, rng(hash(key))).filter((l) => l.d);
     iconCache.set(key, layers);
   }
   return layers;

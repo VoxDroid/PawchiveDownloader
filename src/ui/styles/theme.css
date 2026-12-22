@@ -63,6 +63,9 @@
   /* The second color: ticks, progress and what is new. */
   --second: #f5a524;
   --brush: url('data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 200 40%22 preserveAspectRatio=%22none%22%3E%3Cpath d=%22M2 5.7 L18 6.7 L35 6.9 L51 6.8 L67 6 L84 3.9 L100 3.6 L116 4.2 L133 4.3 L149 5.5 L165 5.7 L182 5.8 L198 4.5 L198 36 L182 37 L165 38 L149 37 L133 36 L116 34 L100 34 L84 35 L67 36 L51 36 L35 37 L18 36 L2 35Z%22/%3E%3C/svg%3E');
+  /* The block the start page opens with. */
+  --hello: var(--bg-elev);
+  --hello-text: var(--text);
   /* The cat, where no drawn look sets its colors. */
   --look-hatch: var(--accent);
   --look-2: var(--second);

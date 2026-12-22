@@ -14,6 +14,7 @@
   import { shell } from '../../ui/state/layout.svelte';
   import Empty from '../../ui/components/Empty.svelte';
   import Icon from '../../ui/components/Icon.svelte';
+  import Spinner from '../../ui/components/Spinner.svelte';
   import VirtualList from '../../ui/components/VirtualList.svelte';
   import PostLine from './PostLine.svelte';
   import PostRow from './PostRow.svelte';
@@ -26,6 +27,8 @@
     /** Posts opened before. */
     seen: Set<string>;
     showCreator?: boolean;
+    /** The first posts are on their way, so none does not mean none match. */
+    loading?: boolean;
     /** What selection is keyed by: the post id, or more where ids repeat. */
     keyOf?: (post: Post) => string;
     onchange: (next: Set<string>) => void;
@@ -39,6 +42,7 @@
     downloaded,
     seen,
     showCreator = false,
+    loading = false,
     keyOf = (p: Post) => p.id,
     onchange,
     onfocus,
@@ -58,9 +62,11 @@
   // Recent posts mix services, and two services can use the same post id.
   const id = (p: Post) => `${p.service}:${p.creatorId}:${p.id}`;
 
-  const GAP = $derived(shell.narrow ? 4 : 8);
+  const GAP = 3;
+  /** The line under a picture. */
+  const NAME = 40;
   const columns = $derived(gridColumns(width));
-  const side = $derived(Math.max(80, Math.floor((width - 10 + GAP) / columns)));
+  const side = $derived(Math.max(80, Math.floor((width + GAP) / columns)));
   const tiles = $derived(chunk(posts, columns));
 
   const COLUMNS: Array<[SortKey, string]> = [
@@ -104,8 +110,31 @@
     if (at < 0) return;
     event.preventDefault();
     const next = all[at + step];
-    next?.focus();
-    next?.scrollIntoView({ block: 'nearest' });
+    if (!next) return;
+    next.focus();
+    next.scrollIntoView({ block: 'nearest' });
+    if (!event.shiftKey) return;
+    // Selecting on the way; going back over them takes them out again.
+    const here = all[at]!;
+    const on = (el: HTMLElement) => el.getAttribute('aria-selected') === 'true';
+    if (on(here) && on(next)) here.click();
+    else for (const el of [here, next]) if (!on(el)) el.click();
+  }
+
+  /** The keys that work without a post in focus, for the list on show. */
+  function onkeydown(event: KeyboardEvent) {
+    const busy = (event.target as HTMLElement).closest(
+      'input, textarea, select, [contenteditable], dialog, [role="dialog"], [role="listbox"]',
+    );
+    if (!list?.offsetParent || (busy && busy !== list)) return;
+    if (document.querySelector('[role="dialog"]')) return;
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'a') {
+      event.preventDefault();
+      onchange(new Set([...selected, ...shown.map(keyOf)]));
+    } else if (event.key === 'ArrowDown' && event.target === document.body) {
+      event.preventDefault();
+      list.querySelector<HTMLElement>('[role="option"]')?.focus();
+    }
   }
 
   // Another way of showing them, or a new width, starts at a fresh list.
@@ -116,8 +145,14 @@
   });
 </script>
 
+<svelte:window {onkeydown} />
+
 {#snippet empty()}
-  <Empty compact icon="filter" title={t('creator.noMatches')} />
+  {#if loading}
+    <div class="loading"><Spinner size={22} /><span>{t('common.loading')}</span></div>
+  {:else}
+    <Empty compact icon="filter" title={t('creator.noMatches')} />
+  {/if}
 {/snippet}
 
 <div class="posts {kind}">
@@ -155,12 +190,13 @@
     {#key layout}
       <div class="come">
         {#if kind === 'grid'}
-          <VirtualList items={tiles} rowHeight={side} key={(row) => id(row[0]!)} {empty}>
+          <VirtualList items={tiles} rowHeight={side + NAME} key={(row) => id(row[0]!)} {empty}>
             {#snippet row(posts)}
               <div class="tiles" style:gap="{GAP}px" style:--n={columns} style:--gap="{GAP}px">
                 {#each posts as post, i (`${id(post)}#${i}`)}
                   <PostTile
                     {post}
+                    {showCreator}
                     selected={selected.has(keyOf(post))}
                     seen={seen.has(post.id)}
                     downloaded={downloaded.has(post.id)}
@@ -172,10 +208,11 @@
             {/snippet}
           </VirtualList>
         {:else if kind === 'table'}
-          <VirtualList items={shown} rowHeight={36} key={id} {empty}>
+          <VirtualList items={shown} rowHeight={38} key={id} {empty}>
             {#snippet row(post)}
               <PostLine
                 {post}
+                {showCreator}
                 selected={selected.has(keyOf(post))}
                 seen={seen.has(post.id)}
                 downloaded={downloaded.has(post.id)}
@@ -185,7 +222,7 @@
             {/snippet}
           </VirtualList>
         {:else}
-          <VirtualList items={posts} rowHeight={60} key={id} {empty}>
+          <VirtualList items={posts} rowHeight={76} key={id} {empty}>
             {#snippet row(post)}
               <PostRow
                 {post}
@@ -205,7 +242,16 @@
 </div>
 
 <style>
+  .loading {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    padding: 56px 0;
+    color: var(--text-dim);
+  }
   .posts {
+    container-type: inline-size;
     display: grid;
     grid-template-rows: minmax(0, 1fr);
     min-height: 280px;
@@ -236,15 +282,32 @@
   }
   .posts :global(.columns) {
     display: grid;
-    grid-template-columns: 20px 38px minmax(0, 1fr) 104px 48px 62px 96px 28px;
+    grid-template-columns: 20px 38px minmax(0, 1fr) 104px 44px 68px 84px 38px;
     gap: 12px;
-    padding: 0 10px;
+    padding: 0 14px 0 var(--pad, 14px);
+  }
+  /* Less room: the title keeps it. */
+  @container (max-width: 600px) {
+    .posts :global(.columns) {
+      grid-template-columns: 20px minmax(0, 1fr) 108px 44px 84px 40px;
+    }
+    .posts :global(.columns > :is(:nth-child(2), :nth-child(6))) {
+      display: none;
+    }
+  }
+  @container (max-width: 480px) {
+    .posts :global(.columns) {
+      grid-template-columns: 20px minmax(0, 1fr) 84px 40px;
+    }
+    .posts :global(.columns > :is(:nth-child(4), :nth-child(5))) {
+      display: none;
+    }
   }
   .head {
     align-items: center;
-    height: 30px;
+    height: 36px;
     color: var(--text-dim);
-    font-size: var(--fs-xs);
+    font-size: var(--fs-sm);
   }
   .head button {
     display: inline-flex;

@@ -3,6 +3,8 @@
   import { flip } from 'svelte/animate';
   import { slide } from 'svelte/transition';
   import { api } from '../../lib/api';
+  import { timeLeft } from '../../lib/eta';
+  import { keep, kept } from '../../lib/remember';
   import type { JobSummary } from '../../lib/types';
   import { app, fmt, isFinished, overallProgress, t } from '../state/app.svelte';
   import { describeError } from '../state/errors';
@@ -12,6 +14,7 @@
   import Button from '../components/Button.svelte';
   import IconButton from '../components/IconButton.svelte';
 
+  let folded = $state(kept('pdl.queueFolded', false));
   const totals = $derived(overallProgress(app.jobs));
   // Those still to do in their order, then the latest finished ones.
   const jobs = $derived(
@@ -35,6 +38,7 @@
 
 <section
   class="queue"
+  class:folded
   aria-label={t('layout.downloadList')}
   transition:slide={{ duration: 320, easing: spring }}
 >
@@ -64,9 +68,17 @@
         </Button>
       {/if}
     {/each}
+    <IconButton
+      size="sm"
+      icon={folded ? 'chevronUp' : 'chevronDown'}
+      label={t(folded ? 'queue.unfold' : 'queue.fold')}
+      tipSide="left"
+      onclick={() => keep('pdl.queueFolded', (folded = !folded))}
+    />
   </header>
-  <div class="rows">
+  <div class="rows" hidden={folded}>
     {#each jobs as job (job.id)}
+      {@const left = timeLeft(job)}
       <div class="row" animate:flip={{ duration: 320, easing: spring }}>
         <span class="truncate">{job.title || t('common.untitled')}</span>
         <span class="track" class:bad={job.stats.failed > 0} class:ok={job.status === 'done'}>
@@ -77,6 +89,12 @@
           {#if job.stats.total}<span class="faint">
               {Math.floor(done(job))} / {job.stats.total}
             </span>{/if}
+        </span>
+        <span class="mono-num">
+          {job.status === 'running' && job.speed > 0 ? `${fmt.bytes(job.speed)}/s` : ''}
+        </span>
+        <span class="mono-num truncate faint">
+          {left ? t(left.rough ? 'jobs.about' : 'jobs.eta', { time: fmt.duration(left.ms) }) : ''}
         </span>
         <span class="acts">
           {#if job.stats.failed}
@@ -104,6 +122,15 @@
               onclick={() => act(api.jobAction(job.id, 'pause'))}
             />
           {/if}
+          {#if !isFinished(job)}
+            <IconButton
+              size="sm"
+              icon="stop"
+              label={t('common.cancel')}
+              tipSide="left"
+              onclick={() => act(api.jobAction(job.id, 'cancel'))}
+            />
+          {/if}
         </span>
       </div>
     {:else}
@@ -115,7 +142,7 @@
 <style>
   .queue {
     grid-column: 1 / -1;
-    height: clamp(104px, 21vh, 168px);
+    height: clamp(104px, 23vh, 188px);
     display: grid;
     grid-template-rows: auto minmax(0, 1fr);
     border-top: 1px solid var(--border);
@@ -128,6 +155,25 @@
     gap: 20px;
     padding: 6px 12px 4px 18px;
     min-height: 40px;
+  }
+  .queue.folded {
+    height: auto;
+  }
+  .acts {
+    display: flex;
+    justify-content: flex-end;
+  }
+  .acts :global(.icon-btn.sm) {
+    height: 34px;
+    width: 38px;
+  }
+  @media (max-width: 980px) {
+    .row {
+      grid-template-columns: minmax(0, 1fr) minmax(60px, 0.6fr) 170px 76px;
+    }
+    .row > :is(:nth-child(4), :nth-child(5)) {
+      display: none;
+    }
   }
   .title,
   .fact {
@@ -159,10 +205,10 @@
   }
   .row {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 190px 190px 28px;
+    grid-template-columns: minmax(0, 1.1fr) minmax(90px, 1fr) 200px 88px 150px 76px;
     align-items: center;
     gap: 18px;
-    height: 32px;
+    height: 34px;
   }
   .track {
     height: 5px;

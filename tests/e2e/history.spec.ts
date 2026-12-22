@@ -1,5 +1,5 @@
 import { expect, test, type Page } from './test';
-import { answer, calls, emit, usual } from './demo';
+import { answer, calls, emit, menu, usual } from './demo';
 import { clickTwice, last, open, saved, times, toast } from './pages';
 
 const rows = (page: Page) => page.getByRole('article');
@@ -57,20 +57,18 @@ test('each finished download says how it went', async ({ page }) => {
   const whole = row(page, 'Say "hi", all');
   await expect(whole).toContainText('1 file');
   await expect(whole).toContainText('1m 35s');
-  await expect(whole.locator('.status')).toHaveAttribute('data-tip', 'Completed');
+  // That it went well goes without saying.
+  await expect(whole.locator('.status')).toHaveCount(0);
   const broken = row(page, 'Untitled');
   await expect(broken).toContainText('2 failed');
   await expect(broken).toContainText('3 skipped');
-  await expect(broken.locator('.status')).toHaveAttribute('data-tip', 'Failed');
+  await expect(broken.locator('.status')).toHaveText('Failed');
   await broken.getByText('Show 1 error').click();
   await expect(broken.getByText('a.png: HTTP 503')).toBeVisible();
   await expect(broken.getByRole('button', { name: 'Download again' })).toBeDisabled();
   await expect(broken.getByRole('button', { name: 'Open in Browse' })).toHaveCount(0);
-  await expect(row(page, 'stopped').locator('.status')).toHaveAttribute('data-tip', 'Cancelled');
-  await expect(row(page, 'partly').locator('.status')).toHaveAttribute(
-    'data-tip',
-    'Completed with errors',
-  );
+  await expect(row(page, 'stopped').locator('.status')).toHaveText('Cancelled');
+  await expect(row(page, 'partly').locator('.status')).toHaveText('Completed with errors');
   // Days are headings of their own.
   await expect(page.getByRole('heading', { level: 2 })).toHaveCount(2);
 });
@@ -94,8 +92,8 @@ test('the list is searched and narrowed to complete or troubled ones', async ({ 
 test('the totals are shown, and what is listed is saved as CSV or JSON', async ({ page }) => {
   await answer(page, { list_history: { value: PLAIN } });
   await open(page, '/#history', 'History');
-  await expect(page.locator('.summary')).toContainText('1,342');
-  await expect(page.locator('.summary')).toContainText('3.81 MB');
+  await expect(page.locator('.stats')).toContainText('1,342');
+  await expect(page.locator('.stats')).toContainText('3.81 MB');
 
   const csv = await saved(page, () => page.getByRole('button', { name: 'CSV' }).click());
   expect(csv.name).toMatch(/^pawchive-history-.*\.csv$/);
@@ -306,7 +304,7 @@ test('the list says it is loading', async ({ page }) => {
   await page.clock.install();
   await open(page, '/#help', 'Help');
   await page.clock.pauseAt(Date.now() + 5000);
-  await page.locator('nav a[href="#history"]').click();
+  await menu(page, 'history');
   await expect(page.getByText('Loading...')).toBeVisible();
   await page.clock.runFor(200);
   await expect(rows(page)).toHaveCount(8);

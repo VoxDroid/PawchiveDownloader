@@ -1,4 +1,4 @@
-import type { IconName } from '../icons.generated';
+import type { IconName } from '../icons';
 
 export type Route =
   | 'browse'

@@ -74,7 +74,7 @@ class MainActivity : TauriActivity() {
           leave()
           return
         }
-        view.evaluateJavascript("document.documentElement.dataset.ready === '1'") { result ->
+        view.evaluateJavascript("document.documentElement?.dataset.ready === '1'") { result ->
           if (result == "true") {
             view.postVisualStateCallback(
               0,

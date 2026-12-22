@@ -137,7 +137,7 @@
       <div class="what">
         <span class="name truncate selectable">{file.name}</span>
         <span class="where truncate">
-          {`${item.post.title} · ${item.post.creatorName} · ${fmt.bytes(file.size)}`}
+          {`${item.post.title}, ${item.post.creatorName}, ${fmt.bytes(file.size)}`}
         </span>
       </div>
       <span class="count mono-num">{index! + 1} / {items.length}</span>
@@ -278,7 +278,7 @@
     position: absolute;
     inset: 0;
     border: 0;
-    background: rgb(6 7 12 / 0.94);
+    background: #08070c;
     cursor: zoom-out;
   }
   header,
@@ -423,7 +423,7 @@
   }
   .thumb.on {
     opacity: 1;
-    border-color: var(--accent);
+    border-color: var(--second, var(--accent));
   }
   .thumb img {
     width: 100%;

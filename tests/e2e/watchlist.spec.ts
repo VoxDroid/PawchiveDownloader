@@ -49,7 +49,7 @@ test('a creator never checked, one with a problem, and names in order', async ({
   await expect(card(page, 'Amber')).toContainText('Pawchive does not have this page.');
   await expect(page.getByText('Automatic checks are off.')).toBeVisible();
   // A post without a title is named by its number.
-  await button(page, 'Show new posts').click();
+  await page.getByRole('button', { name: 'Show new posts' }).click();
   await expect(card(page, 'Mid').getByRole('listitem').getByRole('link')).toHaveText('42');
 });
 
@@ -397,4 +397,23 @@ test.describe('download options for one creator', () => {
     await dialog(page).getByRole('button', { name: 'Use Settings' }).click();
     await expect(dialog(page).locator('.pick')).toHaveCount(0);
   });
+});
+
+test('a long list can be searched, and kept to what is new', async ({ page }) => {
+  const many = Array.from({ length: 9 }, (_, i) => entry(`Creator ${i + 1}`));
+  many[4] = entry('Creator 5', {
+    newPosts: [{ id: '42', title: 'New', published: null, files: 1 }],
+  });
+  await answer(page, { list_watch: { value: many } });
+  await open(page, '/#watchlist', 'Watchlist');
+  await expect(names(page)).toHaveCount(9);
+  const search = page.getByRole('textbox', { name: 'Search your watchlist' });
+  const found = search.or(page.getByRole('searchbox', { name: 'Search your watchlist' }));
+  await found.fill('creator 3');
+  await expect(names(page)).toHaveText(['Creator 3']);
+  await found.fill('nobody');
+  await expect(page.getByText('Nothing matches')).toBeVisible();
+  await found.fill('');
+  await page.getByRole('button', { name: /Only with new posts/ }).click();
+  await expect(names(page)).toHaveText(['Creator 5']);
 });

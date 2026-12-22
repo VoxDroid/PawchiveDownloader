@@ -13,11 +13,21 @@
     selected: boolean;
     downloaded: boolean;
     seen?: boolean;
+    showCreator?: boolean;
     onselect: (event: MouseEvent | KeyboardEvent) => void;
     onopen: () => void;
   }
 
-  let { post, selected, downloaded, seen = false, onselect, onopen }: Props = $props();
+  let {
+    post,
+    selected,
+    downloaded,
+    seen = false,
+    showCreator = false,
+    onselect,
+    onopen,
+  }: Props = $props();
+  const previews = $derived(post.files.filter((f) => f.previewOnly).length);
   const thumb = $derived(post.files.find((f) => f.thumbnailUrl)?.thumbnailUrl ?? null);
   const kinds = $derived([...new Set(post.files.map((f) => f.category))].slice(0, 3));
   let failed = $state(false);
@@ -54,13 +64,22 @@
       />
     {/if}
   </span>
-  <span class="truncate" class:seen>{post.title || t('common.untitled')}</span>
+  <span class="truncate" class:seen>
+    {post.title || t('common.untitled')}
+    {#if showCreator}<span class="by">{post.creatorId}</span>{/if}
+  </span>
   <span class="dim mono-num">{post.published ? fmt.date(post.published) : '-'}</span>
   <span class="num mono-num">{post.files.length}</span>
   <span class="kinds dim">
     {#each kinds as kind (kind)}<Icon name={CATEGORY_ICON[kind]} />{/each}
   </span>
-  <span class="saved truncate">{downloaded ? t('file.downloaded') : ''}</span>
+  <span class="state truncate">
+    {#if downloaded}<span class="saved">{t('file.downloaded')}</span>
+    {:else if previews}<span class="preview" data-tip={t('file.previewHint')}>
+        {t('file.preview')}
+        {previews}
+      </span>{/if}
+  </span>
   <IconButton
     size="sm"
     icon="chevronRight"
@@ -111,12 +130,22 @@
   .dim {
     color: var(--text-dim);
   }
+  .dim {
+    white-space: nowrap;
+  }
   .num {
     text-align: right;
   }
   .kinds {
     display: flex;
     gap: 2px;
+  }
+  .by {
+    margin-left: 14px;
+    color: var(--text-dim);
+  }
+  .preview {
+    color: var(--warning);
   }
   .saved {
     color: var(--success);

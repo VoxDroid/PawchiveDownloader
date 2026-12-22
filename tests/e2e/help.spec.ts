@@ -52,3 +52,10 @@ test('on Android, desktop features are not explained', async ({ page }) => {
   await open(page, '/?platform=android#help', 'Help');
   await expect(page.locator('.topic')).toHaveCount(all - 3);
 });
+
+test('what to do about trouble leads to connection help', async ({ page }) => {
+  await open(page, '/#help', 'Help');
+  await page.getByRole('searchbox').or(page.locator('main input')).first().fill('proxy');
+  await page.getByRole('button', { name: 'Check my connection' }).click();
+  await expect(page).toHaveURL(/#settings\/network$/);
+});

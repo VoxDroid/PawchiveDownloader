@@ -1,5 +1,5 @@
 import { expect, test, type Page } from './test';
-import { answer, emit, late, usual } from './demo';
+import { answer, emit, late, menu, usual } from './demo';
 import { last, open, saved, times, toast } from './pages';
 
 const lines = (page: Page) => page.locator('.console .line');
@@ -107,7 +107,7 @@ test('the log is cleared', async ({ page }) => {
 });
 
 test('a line written while the log is read is there once', async ({ page }) => {
-  await page.locator('nav a[href="#help"]').click();
+  await menu(page, 'help');
   const come = await late(page, 'get_logs', { value: [entry(20), entry(21)] });
   await page.locator('nav a[href="#logs"]').click();
   await expect(page.getByRole('heading', { level: 1, name: 'Logs' })).toBeVisible();
@@ -119,7 +119,7 @@ test('a line written while the log is read is there once', async ({ page }) => {
 });
 
 test('leaving the page stops taking new lines', async ({ page }) => {
-  await page.locator('nav a[href="#help"]').click();
+  await menu(page, 'help');
   await emit(page, 'log', entry(9, { message: 'while away' }));
   await answer(page, { get_logs: { value: [] } });
   await page.locator('nav a[href="#logs"]').click();

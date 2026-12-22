@@ -14,7 +14,6 @@
   import Checkbox from '../../ui/components/Checkbox.svelte';
   import Dialog from '../../ui/components/Dialog.svelte';
   import Empty from '../../ui/components/Empty.svelte';
-  import Icon from '../../ui/components/Icon.svelte';
   import IconButton from '../../ui/components/IconButton.svelte';
   import Segmented from '../../ui/components/Segmented.svelte';
   import TextInput from '../../ui/components/TextInput.svelte';
@@ -68,8 +67,6 @@
       return true;
     }),
   );
-  const totalBytes = $derived((entries ?? []).reduce((sum, e) => sum + e.bytes, 0));
-
   // Group rows by day for a calmer, scannable list.
   const groups = $derived.by(() => {
     const result: Array<{ day: string; items: HistoryEntry[] }> = [];
@@ -168,9 +165,23 @@
       t('common.export'),
     );
   }
+
+  const facts = $derived(
+    stats.history
+      ? [
+          {
+            value: fmt.number(stats.history),
+            label: t('history.statJobs'),
+          },
+          { value: fmt.number(stats.posts), label: t('history.statPosts') },
+          { value: fmt.number(stats.files), label: t('history.statFiles') },
+          { value: fmt.bytes(entries!.reduce((sum, e) => sum + e.bytes, 0)), label: '' },
+        ]
+      : undefined,
+  );
 </script>
 
-<PageHeader title={t('nav.history')} description={t('history.description')}>
+<PageHeader title={t('nav.history')} {facts}>
   {#snippet actions()}
     <Button icon="export" disabled={!filtered.length} onclick={exportCsv}>CSV</Button>
     <Button icon="json" disabled={!filtered.length} onclick={exportJson}>JSON</Button>
@@ -187,7 +198,6 @@
 
 {#if !app.settings.recordHistory}
   <div class="banner" in:fade>
-    <Icon name="pause" />
     <span>{t('history.recordingOff')}</span>
     <Button
       size="sm"
@@ -198,21 +208,6 @@
     </Button>
   </div>
 {/if}
-
-<div class="summary">
-  <div>
-    <span class="mono-num">{fmt.number(stats.history)}</span><span>{t('history.statJobs')}</span>
-  </div>
-  <div>
-    <span class="mono-num">{fmt.number(stats.posts)}</span><span>{t('history.statPosts')}</span>
-  </div>
-  <div>
-    <span class="mono-num">{fmt.number(stats.files)}</span><span>{t('history.statFiles')}</span>
-  </div>
-  <div>
-    <span class="mono-num">{fmt.bytes(totalBytes)}</span><span>{t('history.statBytes')}</span>
-  </div>
-</div>
 
 <div class="toolbar">
   <TextInput
@@ -253,25 +248,15 @@
     <div class="rows">
       {#each group.items as entry (entry.id)}
         <article class="row" class:bad={entry.status !== 'done' || entry.files.failed > 0}>
-          <span
-            class="status"
-            data-tip={entry.status === 'done' && entry.files.failed
-              ? t('status.partial')
-              : t(`status.${entry.status}`)}
-          >
-            <Icon
-              name={entry.status === 'done'
-                ? entry.files.failed
-                  ? 'warning'
-                  : 'success'
-                : entry.status === 'cancelled'
-                  ? 'close'
-                  : 'error'}
-            />
-          </span>
           <div class="main">
             <span class="title truncate">{entry.title || t('common.untitled')}</span>
             <span class="meta">
+              <!-- That it went well goes without saying. -->
+              {#if entry.status !== 'done' || entry.files.failed}
+                <span class="status">
+                  {entry.status === 'done' ? t('status.partial') : t(`status.${entry.status}`)}
+                </span>
+              {/if}
               {#if entry.creator}
                 {@const url = pageUrls.creator(entry.creator.service, entry.creator.id)}
                 <a
@@ -285,17 +270,18 @@
                 >
                   {entry.creator.name}
                 </a>
-                <span class="sep">/</span>
               {/if}
               <span class="mono-num">{t('history.rowFiles', { count: entry.files.done })}</span>
-              {#if entry.files.failed}<span class="sep">/</span><span class="fail mono-num">
+              {#if entry.files.failed}
+                <span class="fail mono-num">
                   {t('jobs.failed', { count: entry.files.failed })}
                 </span>{/if}
-              {#if entry.files.skipped}<span class="sep">/</span><span class="mono-num">
+              {#if entry.files.skipped}
+                <span class="mono-num">
                   {t('jobs.skipped', { count: entry.files.skipped })}
                 </span>{/if}
-              <span class="sep">/</span><span class="mono-num">{fmt.bytes(entry.bytes)}</span>
-              {#if entry.startedAt}<span class="sep">/</span><span class="mono-num">
+              <span class="mono-num">{fmt.bytes(entry.bytes)}</span>
+              {#if entry.startedAt}<span class="mono-num">
                   {fmt.duration(entry.finishedAt - entry.startedAt)}
                 </span>{/if}
             </span>
@@ -310,10 +296,7 @@
               </details>
             {/if}
           </div>
-          <span class="time faint mono-num" title={fmt.date(entry.finishedAt, true)}>
-            {fmt.relative(entry.finishedAt)}
-          </span>
-          <div class="actions">
+          <div class="actions quiet">
             {#if browseUrlOf(entry.creator, entry.refs)}
               <IconButton
                 icon="compass"
@@ -339,6 +322,9 @@
               onclick={() => remove(entry)}
             />
           </div>
+          <span class="time faint mono-num" title={fmt.date(entry.finishedAt, true)}>
+            {fmt.relative(entry.finishedAt)}
+          </span>
         </article>
       {/each}
     </div>
@@ -370,39 +356,14 @@
     display: flex;
     align-items: center;
     gap: 10px;
-    padding: 10px 14px;
-    margin-bottom: 16px;
-    border-radius: var(--radius-md);
-    background: color-mix(in srgb, var(--warning) 10%, transparent);
-    border: 1px solid color-mix(in srgb, var(--warning) 26%, transparent);
+    margin: -28px calc(-1 * var(--pad, 0px)) 26px;
+    padding: 12px var(--pad, 0px);
+    background: var(--warning);
+    color: #1b0a02;
+    font-weight: 700;
   }
   .banner span {
     flex: 1;
-  }
-  .summary {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-    gap: 12px;
-    margin-bottom: 20px;
-  }
-  .summary div {
-    display: grid;
-    gap: 2px;
-    padding: 14px 16px;
-    border-radius: var(--radius-lg);
-    background: var(--bg-elev);
-    border: 1px solid var(--border);
-  }
-  .summary div span:first-child {
-    font-size: var(--fs-xl);
-    font-weight: 700;
-  }
-  .summary div span:last-child {
-    font-size: var(--fs-xs);
-    color: var(--text-faint);
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
-    font-weight: 600;
   }
   .toolbar {
     display: flex;
@@ -417,38 +378,29 @@
     width: 300px;
   }
   .day {
-    font-size: var(--fs-xs);
-    color: var(--text-faint);
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
-    font-weight: 700;
-    margin: 18px 4px 8px;
+    margin: 34px 0 8px;
+    font-size: var(--fs-xl);
+    font-weight: 800;
+    letter-spacing: -0.02em;
   }
   .rows {
     display: grid;
-    border-radius: var(--radius-lg);
-    border: 1px solid var(--border);
-    background: var(--bg-elev);
-    overflow: hidden;
+    margin: 0 calc(-1 * var(--pad, 0px));
   }
   .row {
     display: flex;
     align-items: center;
-    gap: 14px;
-    padding: 12px 12px 12px 16px;
-    border-bottom: 1px solid var(--border);
+    gap: 18px;
+    padding: 12px var(--pad, 0px);
     transition: background-color var(--dur-fast) var(--ease);
     animation: pdl-fade-in var(--dur) var(--ease);
   }
-  .row:last-child {
-    border-bottom: 0;
-  }
   .row:hover {
-    background: var(--bg-hover);
+    background: var(--bg-elev);
   }
   .status {
     color: var(--success);
-    display: inline-flex;
+    font-weight: 700;
   }
   .bad .status {
     color: var(--warning);
@@ -460,24 +412,27 @@
     gap: 2px;
   }
   .title {
-    font-weight: 600;
+    font-size: var(--fs-lg);
+    font-weight: 700;
+  }
+  .meta a {
+    color: inherit;
+  }
+  .meta a:hover {
+    color: var(--second);
   }
   .meta {
-    font-size: var(--fs-xs);
     color: var(--text-dim);
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-  }
-  .sep {
-    margin: 0 6px;
-    color: var(--text-faint);
+    column-gap: 16px;
   }
   .fail {
     color: var(--danger);
   }
   details {
-    font-size: var(--fs-xs);
+    font-size: var(--fs-sm);
     color: var(--text-dim);
     margin-top: 4px;
   }
@@ -492,28 +447,19 @@
     gap: 2px;
   }
   .time {
-    font-size: var(--fs-xs);
+    min-width: 118px;
+    color: var(--text-dim);
+    text-align: right;
     white-space: nowrap;
   }
   .actions {
     display: flex;
     gap: 2px;
-    opacity: 0.6;
-    transition: opacity var(--dur-fast) var(--ease);
-  }
-  .row:hover .actions,
-  .actions:focus-within {
-    opacity: 1;
   }
   .more {
     display: flex;
     justify-content: center;
     margin-top: 16px;
-  }
-  @media (hover: none) {
-    .actions {
-      opacity: 1;
-    }
   }
   /* Phones: the time and the buttons on a line of their own. */
   @media (max-width: 760px) {
@@ -530,15 +476,16 @@
     .row {
       flex-wrap: wrap;
       gap: 6px 12px;
-      padding: 12px;
+      padding-block: 12px;
     }
     .main {
-      flex: 1 1 calc(100% - 40px);
+      flex: 1 1 100%;
     }
     .time {
-      margin-left: 32px;
+      min-width: 0;
     }
     .actions {
+      order: 1;
       margin-left: auto;
     }
   }

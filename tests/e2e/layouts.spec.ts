@@ -1,4 +1,5 @@
 import { expect, test, type Page } from './test';
+import { answer } from './demo';
 
 const CREATOR = 'https://pawchive.pw/patreon/user/48151623';
 
@@ -95,7 +96,7 @@ test('the table sorts by its columns', async ({ page }) => {
 test('the details show the post picked last, with the download beside', async ({ page }) => {
   await open(page, 'standard');
   const details = page.getByRole('complementary', { name: 'Details' });
-  await expect(details.getByText('Nothing picked yet')).toBeVisible();
+  await expect(details.getByText('Click the posts you want')).toBeVisible();
   await posts(page).nth(1).click();
   await expect(details.getByText('Lighthouse Keeper, Final Colors')).toBeVisible();
   await expect(details.getByText('1 post picked')).toBeVisible();
@@ -154,19 +155,118 @@ test('the docked download list pauses and resumes', async ({ page }) => {
   await expect(list.getByRole('button', { name: 'Pause all' })).toBeVisible();
 });
 
+test('the docked download list says how long the last files take', async ({ page }) => {
+  await answer(page, {
+    list_jobs: {
+      value: [
+        {
+          id: 'last',
+          title: 'Last file',
+          subtitle: '',
+          creator: null,
+          status: 'running',
+          mode: 'individual',
+          createdAt: 0,
+          startedAt: 0,
+          finishedAt: null,
+          postCount: 1,
+          stats: {
+            total: 1,
+            done: 0,
+            failed: 0,
+            skipped: 0,
+            cancelled: 0,
+            active: 1,
+            bytes: 0,
+            totalBytes: 120_000_000,
+            partial: 0,
+          },
+          scan: null,
+          error: null,
+          speed: 1_000_000,
+          current: ['a.png'],
+          folder: 'D:/',
+        },
+      ],
+    },
+  });
+  await page.goto('/?layout=power');
+  const list = page.getByRole('region', { name: 'Download list' });
+  await expect(list.locator('.row').first()).toContainText('2m 0s');
+});
+
+test('the docked download list folds, and stops one download', async ({ page }) => {
+  await page.goto('/?layout=power');
+  const list = page.getByRole('region', { name: 'Download list' });
+  const first = list.locator('.row').first();
+  await expect(first).toContainText(/\/s/);
+  await first.getByRole('button', { name: 'Cancel' }).click();
+  await expect(list.getByText('Cancelled').first()).toBeVisible();
+  await list.getByRole('button', { name: 'Fold the list' }).click();
+  await expect(first).toBeHidden();
+  await page.reload();
+  await expect(first).toBeHidden();
+  await list.getByRole('button', { name: 'Unfold the list' }).click();
+  await expect(first).toBeVisible();
+});
+
+test('the keys pick posts and reach the search field', async ({ page }) => {
+  await open(page, 'power');
+  await page.evaluate(() => (document.activeElement as HTMLElement).blur());
+  const picked = (n: number) =>
+    expect(page.getByRole('complementary', { name: 'Details' })).toContainText(
+      `${n} post${n === 1 ? '' : 's'} picked`,
+    );
+  // Down starts at the first post; with Shift the posts on the way are picked.
+  await page.keyboard.press('ArrowDown');
+  await expect(posts(page).first()).toBeFocused();
+  await page.keyboard.press('Shift+ArrowDown');
+  await page.keyboard.press('Shift+ArrowDown');
+  await picked(3);
+  await page.keyboard.press('Shift+ArrowUp');
+  await picked(2);
+  await page.keyboard.press('Control+a');
+  await picked(50);
+  await page.keyboard.press('Control+f');
+  const search = page.getByRole('textbox', { name: "Search this creator's posts" });
+  await expect(search).toBeFocused();
+  // In a field the keys are the field's, and behind a dialog nobody's.
+  await search.fill('fog');
+  await page.keyboard.press('Control+a');
+  await picked(50);
+  await page.keyboard.press('Control+Shift+b');
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await page.keyboard.press('Control+f');
+  await expect(search).not.toBeFocused();
+  await page.evaluate(() => {
+    (document.activeElement as HTMLElement).blur();
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', ctrlKey: true }));
+  });
+  await picked(50);
+  await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  // A page without a search field leaves the keys to the window.
+  await page.goto('/#downloads');
+  await expect(page.getByRole('heading', { level: 1, name: 'Downloads' })).toBeVisible();
+  await page.keyboard.press('Control+f');
+  await expect(page.locator('input:focus')).toHaveCount(0);
+});
+
 test('More folds, stays folded, and opens for a page in it', async ({ page }) => {
   await page.goto('/');
   const nav = page.getByRole('navigation').first();
   const more = nav.getByRole('button', { name: 'More' });
-  await expect(nav.getByRole('link', { name: 'Tools' })).toBeVisible();
-  await more.click();
-  await expect(nav.getByRole('link', { name: 'Tools' })).toHaveCount(0);
-  await page.reload();
+  const tools = nav.getByRole('link', { name: 'Tools' });
+  // Folded until asked for; the page that is open shows all the same.
   await expect(more).toHaveAttribute('aria-expanded', 'false');
-  await page.keyboard.press('Control+4');
-  await expect(more).toHaveAttribute('aria-expanded', 'true');
-  await more.click();
-  await more.click();
+  await expect(tools).toHaveCount(0);
+  await page.goto('/#tools');
+  await expect(tools).toHaveAttribute('aria-current', 'page');
+  await expect(more).toHaveAttribute('aria-expanded', 'false');
+  for (const unfolded of [true, false, true]) {
+    await more.click();
+    await expect(nav.getByRole('link', { name: 'History' })).toBeVisible({ visible: unfolded });
+  }
   await page.reload();
   await expect(more).toHaveAttribute('aria-expanded', 'true');
 });

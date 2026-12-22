@@ -25,6 +25,14 @@ All notable changes to Pawchive Downloader. The format follows
   picked beside them, and arrow keys that move through all three.
 - A calendar of its own for the date filters, in your language and with the
   keyboard, instead of `mm/dd/yyyy` fields.
+- More keys: Ctrl+A picks every post shown, Shift with the arrow keys picks
+  posts on the way, Down starts at the first post, and Ctrl+F goes to the
+  search field of the page you are on.
+- The download list of the Power layout shows the speed and the time left of
+  each download, stops a single one and folds away.
+- A watchlist of more than 8 creators can be searched, or kept to those with
+  new posts.
+- If the app cannot start, it says why and offers to try again.
 - Five more themes: Ocean, Cherry, Pitch black, Paper and Mint.
 - A website at https://voxdroid.github.io/PawchiveDownloader/ in all nine
   languages: the live demo, a short narrated film, a full comparison page, a
@@ -33,6 +41,15 @@ All notable changes to Pawchive Downloader. The format follows
 
 ### Changed
 
+- **A new design**: square edges, strong colors, larger buttons and text that
+  is easier to read, without boxes inside boxes. Every page was made again,
+  with nothing taken away: options most people never need wait behind **More
+  options** and **Filters**, and pages opened rarely under **More** in the
+  menu.
+- **New icons**, drawn for the app in two tones, larger and easier to tell
+  apart. The logo takes the colors of the theme and the look.
+- All eleven themes and six hand-drawn looks were done again for the new
+  design. Your theme, accent and look stay as they are.
 - The app draws its own title bar, dropdowns and tooltips (with the keys
   shown as keys), and pages, buttons and lists move more smoothly. Animations
   still follow the setting and the system's reduced motion.
@@ -135,6 +152,8 @@ All notable changes to Pawchive Downloader. The format follows
 - Recent posts say so when more of them cannot be loaded.
 - While downloads wait for room on a full drive, the log says so once instead
   of every few seconds.
+- A creator's page says that it is loading instead of "No posts match these
+  filters" until the first posts are there.
 - On phones and tablets, switches are easier to hit with a finger.
 - A video that has a preview but cannot be played says so instead of loading
   forever.

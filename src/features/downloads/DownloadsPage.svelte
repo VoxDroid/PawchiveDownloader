@@ -10,7 +10,7 @@
   import type { ItemView, JobAction, WhenDone } from '../../lib/types';
   import { saveTextFile, stamp } from '../../lib/files';
   import { pageUrls } from '../../lib/urls';
-  import type { IconName } from '../../ui/icons.generated';
+  import type { IconName } from '../../ui/icons';
   import { app, fmt, isAndroid, overallProgress, t } from '../../ui/state/app.svelte';
   import { go } from '../../ui/state/router.svelte';
   import { toast } from '../../ui/state/toasts.svelte';
@@ -23,6 +23,7 @@
   import Select from '../../ui/components/Select.svelte';
   import SupportCard from '../../ui/components/SupportCard.svelte';
   import VirtualList from '../../ui/components/VirtualList.svelte';
+  import { isPhone } from '../../ui/state/layout.svelte';
   import PageHeader from '../../ui/layout/PageHeader.svelte';
 
   type Filter = 'all' | 'active' | 'finished';
@@ -208,9 +209,20 @@
     skipped: 'skip',
     cancelled: 'close',
   };
+
+  const facts = $derived(
+    totals.active > 0
+      ? [
+          { value: String(totals.active), label: t('downloads.statActive') },
+          { value: `${Math.round(totals.ratio * 100)}%`, label: t('downloads.statProgress') },
+          ...(totals.speed > 0 ? [{ value: `${fmt.bytes(totals.speed)}/s`, label: '' }] : []),
+          { value: String(finishedCount), label: t('downloads.statFinished') },
+        ]
+      : undefined,
+  );
 </script>
 
-<PageHeader title={t('nav.downloads')} description={t('downloads.description')}>
+<PageHeader title={t('nav.downloads')} {facts}>
   {#snippet actions()}
     {#if anyRunning}<Button icon="pause" onclick={() => all('pause')}>
         {t('downloads.pauseAll')}
@@ -220,45 +232,9 @@
       </Button>{/if}
     {#if failedCount}<Button icon="retry" onclick={() => all('retry')}>
         {t('downloads.retryFailed', { count: failedCount })}
-      </Button>
-      <Button variant="ghost" icon="export" loading={exporting} onclick={exportFailed}>
-        {t('downloads.exportFailed')}
       </Button>{/if}
-    <Button
-      variant="ghost"
-      icon="trash"
-      disabled={finishedCount === 0}
-      loading={clearing}
-      onclick={clearFinished}
-    >
-      {t('downloads.clearFinished')}
-    </Button>
   {/snippet}
 </PageHeader>
-
-<!-- Above the downloads on wide screens; under them on phones, where it
-     would otherwise fill the first screen. -->
-
-<div class="stats">
-  <div class="stat">
-    <span class="label">{t('downloads.statActive')}</span>
-    <span class="value mono-num">{totals.active}</span>
-  </div>
-  <div class="stat">
-    <span class="label">{t('downloads.statSpeed')}</span>
-    <span class="value mono-num">{totals.speed > 0 ? `${fmt.bytes(totals.speed)}/s` : '-'}</span>
-  </div>
-  <div class="stat">
-    <span class="label">{t('downloads.statProgress')}</span>
-    <span class="value mono-num">
-      {totals.active > 0 ? `${Math.round(totals.ratio * 100)}%` : '-'}
-    </span>
-  </div>
-  <div class="stat">
-    <span class="label">{t('downloads.statFinished')}</span>
-    <span class="value mono-num">{finishedCount}</span>
-  </div>
-</div>
 
 <div class="toolbar">
   <Segmented
@@ -274,8 +250,7 @@
   <!-- Quitting, sleeping or shutting down afterwards is for computers. -->
   {#if !isAndroid()}
     <label class="when-done">
-      <Icon name="power" />
-      <span class="faint">{t('whenDone.label')}</span>
+      <span>{t('whenDone.label')}</span>
       <Select
         label={t('whenDone.label')}
         value={app.queue.whenDone}
@@ -302,20 +277,11 @@
     {#each jobs as job (job.id)}
       <div animate:flip={{ duration: 260, easing: cubicOut }}>
         <JobCard {job} onopen={() => toggle(job.id)}>
-          {#snippet details()}
+          {#snippet tools()}
             <div class="details-toggle">
-              <Button
-                size="sm"
-                variant="ghost"
-                iconRight={openId === job.id ? 'chevronUp' : 'chevronDown'}
-                onclick={() => toggle(job.id)}
-              >
-                {openId === job.id
-                  ? t('downloads.hideItems')
-                  : t('downloads.showItems', { count: job.stats.total })}
-              </Button>
-              <span class="job-tools">
-                {#if isLive(job.status) && liveCount > 1}
+              <span class="job-tools quiet">
+                <!-- On a phone these come with the files: no room for more signs. -->
+                {#if isLive(job.status) && liveCount > 1 && (!isPhone() || openId === job.id)}
                   <IconButton
                     size="sm"
                     icon="toTop"
@@ -335,16 +301,36 @@
                     onclick={() => act(job.id, 'down')}
                   />
                 {/if}
-                <IconButton
-                  size="sm"
-                  icon="folderOpen"
-                  label={t('downloads.openFolder')}
-                  tipSide="left"
-                  onclick={() => openFolder(job.folder)}
-                />
-                {#if job.finishedAt}<span class="faint">{fmt.relative(job.finishedAt)}</span>{/if}
+                {#if job.status !== 'done'}
+                  <IconButton
+                    size="sm"
+                    icon="folderOpen"
+                    label={t('downloads.openFolder')}
+                    tipSide="left"
+                    onclick={() => openFolder(job.folder)}
+                  />
+                {/if}
               </span>
+              <!-- Once it is done, where it went is what there is to do. -->
+              {#if job.status === 'done'}
+                <Button size="sm" variant="ghost" onclick={() => openFolder(job.folder)}>
+                  {t('downloads.openFolder')}
+                </Button>
+              {/if}
+              <Button
+                size="sm"
+                variant="ghost"
+                iconRight={openId === job.id ? 'chevronUp' : 'chevronDown'}
+                onclick={() => toggle(job.id)}
+              >
+                {openId === job.id
+                  ? t('downloads.hideItems')
+                  : t('downloads.showItems', { count: job.stats.total })}
+              </Button>
+              {#if job.finishedAt}<span class="faint">{fmt.relative(job.finishedAt)}</span>{/if}
             </div>
+          {/snippet}
+          {#snippet details()}
             {#if openId === job.id}
               <div class="details" transition:slide={{ duration: 220 }}>
                 {#if !detail && detailError}
@@ -376,9 +362,9 @@
                   </div>
                   <div
                     class="items"
-                    style={`height:${Math.min(360, Math.max(1, items.length) * 40)}px`}
+                    style={`height:${Math.min(440, Math.max(1, items.length) * 48)}px`}
                   >
-                    <VirtualList {items} rowHeight={40} key={(i) => i.id}>
+                    <VirtualList {items} rowHeight={48} key={(i) => i.id}>
                       {#snippet row(item)}
                         <div class="item {item.status}">
                           <Icon name={ITEM_ICON[item.status]} />
@@ -451,6 +437,18 @@
       </div>
     {/each}
   </div>
+  <div class="after">
+    {#if failedCount}
+      <Button variant="ghost" icon="export" loading={exporting} onclick={exportFailed}>
+        {t('downloads.exportFailed')}
+      </Button>
+    {/if}
+    {#if finishedCount}
+      <Button variant="ghost" icon="trash" loading={clearing} onclick={clearFinished}>
+        {t('downloads.clearFinished')}
+      </Button>
+    {/if}
+  </div>
 {/if}
 
 {#if showSupport && big}
@@ -458,6 +456,12 @@
 {/if}
 
 <style>
+  .after {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 24px;
+    margin-top: 12px;
+  }
   .when-done {
     display: inline-flex;
     align-items: center;
@@ -467,44 +471,6 @@
   }
   .support {
     margin-top: 20px;
-  }
-  .stats {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
-    gap: 12px;
-    margin-bottom: 20px;
-  }
-  .stat {
-    display: grid;
-    gap: 4px;
-    min-width: 0;
-    overflow-wrap: anywhere;
-    padding: 14px 16px;
-    border-radius: var(--radius-lg);
-    background: var(--bg-elev);
-    border: 1px solid var(--border);
-  }
-  .label {
-    font-size: var(--fs-xs);
-    color: var(--text-faint);
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
-    font-weight: 600;
-  }
-  .value {
-    font-size: var(--fs-xl);
-    font-weight: 700;
-  }
-  /* Phones: two to a row, so the downloads start higher. */
-  @media (max-width: 760px) {
-    .stats {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 8px;
-      margin-bottom: 16px;
-    }
-    .stat {
-      padding: 10px 12px;
-    }
   }
   .toolbar {
     display: flex;
@@ -523,38 +489,34 @@
   }
   .list {
     display: grid;
-    gap: 10px;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 20px;
+  }
+  :global([data-dense='on']) .list {
+    gap: 2px;
   }
   .details-toggle {
     display: flex;
     align-items: center;
-    justify-content: space-between;
-    margin: -4px -6px -6px;
-    font-size: var(--fs-xs);
+    flex: none;
+    gap: 4px 12px;
   }
   .details {
     display: grid;
-    gap: 10px;
-    border-top: 1px solid var(--border);
-    padding-top: 10px;
+    gap: 12px;
   }
   .item-tools :global(.segmented) {
     width: 220px;
   }
   .items {
-    border-radius: var(--radius-md);
-    border: 1px solid var(--border);
     overflow: hidden;
-    background: var(--bg);
   }
   .item {
     display: flex;
     align-items: center;
     gap: 10px;
     height: 100%;
-    padding: 0 8px 0 12px;
-    border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
-    font-size: var(--fs-sm);
+    padding: 0;
   }
   .item > :global(.icon) {
     color: var(--text-faint);
@@ -600,8 +562,7 @@
   }
   .item-bar {
     width: 90px;
-    height: 4px;
-    border-radius: 99px;
+    height: 6px;
     background: var(--bg-elev-3);
     overflow: hidden;
     flex: none;
@@ -616,14 +577,11 @@
   }
   .tag.building {
     color: var(--accent-strong);
-    background: var(--accent-soft);
     animation: pdl-pulse 1.4s var(--ease) infinite;
   }
   .tag {
-    font-size: var(--fs-xs);
-    padding: 1px 7px;
-    border-radius: 99px;
     color: var(--warning);
-    background: color-mix(in srgb, var(--warning) 14%, transparent);
+    font-size: var(--fs-sm);
+    font-weight: 700;
   }
 </style>

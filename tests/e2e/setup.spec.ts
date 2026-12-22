@@ -44,7 +44,7 @@ test.describe('a fresh install on a computer', () => {
     expect(await last(page, 'update_settings')).toEqual({ patch: { downloadDir: 'D:\\Art' } });
 
     await button(page, 'Continue').click();
-    await expect(heading(page, 'What would you like to download?')).toBeVisible();
+    await expect(heading(page, 'Drop a link on me')).toBeVisible();
     expect(await times(page, 'finish_setup')).toBe(1);
   });
 });

@@ -151,9 +151,6 @@
 </section>
 
 <style>
-  .help {
-    padding: 14px 18px;
-  }
   .ask {
     display: flex;
     flex-wrap: wrap;
@@ -166,8 +163,10 @@
     display: grid;
     gap: 3px;
   }
-  .muted {
-    font-size: var(--fs-sm);
+  .ask strong {
+    font-size: var(--fs-xl);
+    font-weight: 800;
+    letter-spacing: -0.02em;
   }
   ul {
     list-style: none;
@@ -179,7 +178,7 @@
     flex-wrap: wrap;
     align-items: center;
     gap: 4px 10px;
-    min-height: 34px;
+    min-height: 48px;
   }
   li > :global(.icon) {
     color: var(--success);
@@ -188,8 +187,9 @@
     color: var(--danger);
   }
   .name {
-    min-width: 96px;
-    font-weight: 600;
+    min-width: 110px;
+    font-size: var(--fs-lg);
+    font-weight: 700;
   }
   li > .muted {
     flex: 1;

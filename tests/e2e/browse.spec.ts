@@ -4,10 +4,11 @@ import { answer, calls, pick } from './demo';
 const CREATOR = 'https://pawchive.pw/patreon/user/48151623';
 const OTHER = 'https://pawchive.pw/fanbox/user/90210';
 const POST = 'https://pawchive.pw/patreon/user/48151623/post/175580201';
-const home = (page: Page) =>
-  page.getByRole('heading', { name: 'What would you like to download?' });
+const home = (page: Page) => page.getByRole('heading', { name: 'Drop a link on me' });
 const field = (page: Page) => page.locator('.linkbar input');
-const now = (page: Page) => page.locator('.trail [aria-current="page"]');
+/** The heading of what is open. */
+const now = (page: Page) => page.locator('.view:not([hidden])').getByRole('heading').first();
+const views = (page: Page) => page.locator('.view');
 const dialog = (page: Page) => page.getByRole('dialog', { name: 'Queue many links' });
 
 async function open(page: Page, text: string) {
@@ -20,11 +21,10 @@ async function open(page: Page, text: string) {
  * until the one before is open.
  */
 async function openAll(page: Page, ...texts: string[]) {
-  const steps = page.locator('.trail .step:not(.fold)');
-  const before = await steps.count();
+  const before = await views(page).count();
   for (const [i, text] of texts.entries()) {
     await open(page, text);
-    await expect(steps).toHaveCount(before + i + 1);
+    await expect(views(page)).toHaveCount(before + i + 1);
   }
 }
 
@@ -45,31 +45,25 @@ const pasteOn = (page: Page, selector: string, text: string | null) =>
   );
 
 test.describe('the start of Browse', () => {
-  test('its cards lead to every way of finding things', async ({ page }) => {
+  test('it leads to every way of finding things', async ({ page }) => {
     await page.goto('/?layout=standard');
-    const card = (name: string) => page.locator('.card').filter({ hasText: name });
-    await card('Find creators').click();
-    await expect(now(page)).toHaveText('Find creators');
-    await page.locator('.trail .home').click();
-    await card('Recent posts').click();
+    const way = (name: string) => page.locator('.ways button').filter({ hasText: name });
+    await way('Find creators').click();
+    await expect(now(page)).toHaveText('Creators on Pawchive');
+    await page.keyboard.press('Alt+ArrowLeft');
+    await way('Recent posts').click();
     await expect(now(page)).toHaveText('Recent posts');
-    await page.locator('.trail .home').click();
-    await card('Batch queue').click();
+    await page.keyboard.press('Alt+ArrowLeft');
+    await way('Many links at once').click();
     await expect(dialog(page)).toBeVisible();
-    await page.keyboard.press('Escape');
-    await card('Downloads').click();
-    await expect(page).toHaveTitle(/^Downloads/);
-    await page.goBack();
-    await card('Watchlist').click();
-    await expect(page).toHaveTitle(/^Watchlist/);
   });
 
-  test('with nothing going on it says so, and fast mode is a click away', async ({ page }) => {
-    await answer(page, { list_jobs: { value: [] }, list_watch: { value: [] } });
+  test('fast mode is a click away', async ({ page }) => {
     await page.goto('/?layout=standard');
-    await expect(page.getByText('Nothing is downloading right now.')).toBeVisible();
-    await page.locator('.fast').getByRole('button', { name: 'Turn on' }).click();
-    await expect(page.locator('.fast').getByRole('button', { name: 'Turn off' })).toBeVisible();
+    const fast = page.locator('.fast').getByRole('switch', { name: 'Fast mode' });
+    await expect(fast).not.toBeChecked();
+    await page.locator('.fast label, .fast button').first().click();
+    await expect(fast).toBeChecked();
     expect(await calls(page, 'update_settings')).toEqual([{ patch: { fastMode: true } }]);
   });
 
@@ -77,7 +71,7 @@ test.describe('the start of Browse', () => {
     await page.goto('/?layout=standard');
     await open(page, CREATOR);
     await expect(now(page)).toHaveText('Aster Vale');
-    await page.locator('.trail .home').click();
+    await page.keyboard.press('Alt+ArrowLeft');
     await page
       .locator('.recent')
       .getByRole('button', { name: /Aster Vale/ })
@@ -96,7 +90,7 @@ test.describe('the start of Browse', () => {
     await page.evaluate(() => localStorage.setItem('pdl.recent', '[broken'));
     await open(page, CREATOR);
     await expect(now(page)).toHaveText('Aster Vale');
-    await page.locator('.trail .home').click();
+    await page.keyboard.press('Alt+ArrowLeft');
     // The disk is full: the list stays as it is, nothing breaks.
     await page.evaluate(() => {
       for (const name of ['setItem', 'removeItem'] as const)
@@ -122,7 +116,7 @@ test.describe('the start of Browse', () => {
     await ways.filter({ hasText: 'Recent posts' }).click();
     await expect(page.getByRole('option').first()).toBeVisible();
     await page.keyboard.press('Alt+ArrowLeft');
-    await ways.filter({ hasText: 'Batch queue' }).click();
+    await ways.filter({ hasText: 'Many links at once' }).click();
     await expect(dialog(page)).toBeVisible();
     await page.keyboard.press('Escape');
     await open(page, CREATOR);
@@ -162,7 +156,7 @@ test.describe('the link field', () => {
   test('takes words as a search even when the links cannot be read', async ({ page }) => {
     await answer(page, { parse_links: { fail: 'busy' } });
     await open(page, 'aster');
-    await expect(now(page)).toHaveText('"aster"');
+    await expect(now(page)).toContainText('"aster"');
   });
 
   test('only the last thing typed opens', async ({ page }) => {
@@ -176,7 +170,7 @@ test.describe('the link field', () => {
       form.requestSubmit();
     }, OTHER);
     await expect(now(page)).toHaveText('Moss and Marrow');
-    await expect(page.locator('.trail .step')).toHaveCount(1);
+    await expect(views(page)).toHaveCount(1);
   });
 
   test('a pasted link opens at once, other text is just text', async ({ page }) => {
@@ -197,7 +191,7 @@ test.describe('the link field', () => {
     page,
     context,
   }) => {
-    const paste = page.locator('.linkbar').getByRole('button', { name: 'Paste' });
+    const paste = page.getByRole('button', { name: 'Paste the link I copied', exact: true }).last();
     const clipboard = (text: string | null) =>
       page.evaluate((value) => {
         Object.defineProperty(navigator, 'clipboard', {
@@ -215,6 +209,12 @@ test.describe('the link field', () => {
     await clipboard('');
     await paste.click();
     await expect(home(page)).toBeVisible();
+    // With a link in the field the large button opens it.
+    await field(page).fill(POST);
+    await page.locator('.hello').getByRole('button', { name: 'Open', exact: true }).click();
+    await expect(home(page)).toHaveCount(0);
+    await page.keyboard.press('Alt+ArrowLeft');
+    await field(page).fill('');
     await clipboard(` ${CREATOR}\n`);
     await paste.click();
     await expect(now(page)).toHaveText('Aster Vale');
@@ -261,7 +261,7 @@ test('the trail and the mouse go back and forth through what was opened', async 
   // A page that is further back comes to the front as it was.
   await open(page, CREATOR);
   await expect(now(page)).toHaveText('Aster Vale');
-  await expect(page.locator('.trail .step')).toHaveCount(1);
+  await expect(views(page)).toHaveCount(1);
   await openAll(page, OTHER, POST);
   await crumbs.filter({ hasText: 'Aster Vale' }).click();
   await expect(now(page)).toHaveText('Aster Vale');
@@ -284,7 +284,7 @@ test('pages without a name of their own are called by what they are', async ({ p
   await openAll(page, 'aster', CREATOR, POST);
   await expect(page.locator('.trail .fold button')).toHaveAttribute('aria-label', '"aster"');
   await page.locator('.trail button.crumb:not(.home)').first().click();
-  await expect(now(page)).toHaveText('"aster"');
+  await expect(now(page)).toContainText('"aster"');
   await page.keyboard.press('Alt+ArrowRight');
   await expect(now(page)).toHaveText('Aster Vale');
   await open(page, 'https://pawchive.pw/posts');
@@ -296,6 +296,12 @@ test('pages without a name of their own are called by what they are', async ({ p
   );
   await page.locator('.linkbar').getByRole('button', { name: 'Batch' }).click();
   await expect(dialog(page)).toBeVisible();
+  // A search for nothing yet is the page to find creators on.
+  await page.goto('/?layout=standard#library');
+  await page.goto('/?layout=standard');
+  await page.getByRole('button', { name: /^Find creators/ }).click();
+  await open(page, CREATOR);
+  await expect(page.locator('.trail')).toContainText('Find creators');
 });
 
 test.describe('the batch', () => {

@@ -19,5 +19,10 @@
     "file": "src/features/settings/SettingsPage.svelte",
     "code": "set('launchAtLogin', v)",
     "why": "Starting with the computer: the switch is off limits outside the app."
+  },
+  {
+    "file": "src/App.svelte",
+    "code": "onclick={() => location.reload()}",
+    "why": "Loading the app again after it could not start: the browser forgets what ran with the page. A test in shell.spec.ts presses it."
   }
 ]

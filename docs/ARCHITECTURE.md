@@ -163,11 +163,10 @@ loads `src/lib/mock.ts` instead, a demo backend with sample data, which is how
 the Playwright tests and the README screenshots run.
 
 `src/ui/` is the design system shared with the browser extension: theme
-tokens, components and the icons: SVG outlines taken from the Nerd Font
-(`scripts/icon-paths.py`), each centered on its own shape, so they sit evenly
-in badges at any size, which the font glyphs did not.
-`src/ui/looks/` holds the hand-drawn looks: `sketch.ts` turns those same
-outlines into each look's marks (wobbly ink, pencil and hatching, two riso
+tokens, components and the icons, the app's own drawings on a 32 x 32 grid
+(`src/ui/icons.ts`). `src/ui/logo.ts` recolors the one logo picture for each
+theme and look. `src/ui/looks/` holds the hand-drawn looks: `sketch.ts` turns
+those same icons into each look's marks (wobbly ink, pencil and hatching, two riso
 inks, drafting lines, neon tubes, stickers), seeded by the icon's name so an
 icon is drawn the same way every time, and `looks.ts` says how each look
 draws icons and the waving cat, keeping the drawings in a cache. The page

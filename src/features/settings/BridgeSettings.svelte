@@ -250,11 +250,10 @@
           {@const b = browserOf(p)}
           {@const live = isConnected(p)}
           <li class:live in:fade={{ duration: 160 }}>
-            <span class="avatar"><Icon name="web" size={20} /><span class="dot"></span></span>
             <div class="who">
               <strong class="truncate">{b.name}</strong>
               <span class="faint truncate">
-                {b.extension ? `${b.extension} · ` : ''}{t('bridge.paired', {
+                {b.extension ? `${b.extension}, ` : ''}{t('bridge.paired', {
                   when: fmt.relative(p.createdAt),
                 })}
               </span>
@@ -285,20 +284,17 @@
   .bridge {
     display: grid;
     gap: 12px;
-    padding: 14px 18px 16px;
+    padding: 4px 0 8px;
   }
   .head {
     display: flex;
     align-items: center;
     gap: 14px;
-    padding: 12px 14px;
-    border-radius: var(--radius-md);
-    border: 1px solid var(--border);
-    background: var(--bg-elev-2);
+    padding: 8px 0;
   }
-  .head.on {
-    border-color: color-mix(in srgb, var(--success) 45%, var(--border));
-    background: color-mix(in srgb, var(--success) 8%, var(--bg-elev-2));
+  .what strong {
+    font-size: 20px;
+    font-weight: 800;
   }
   .what {
     display: grid;
@@ -306,20 +302,13 @@
     flex: 1;
     min-width: 0;
   }
-  .what span {
-    font-size: var(--fs-sm);
-  }
   /* A status light: green and breathing while a browser is connected. */
   .pulse {
     position: relative;
     flex: none;
-    width: 10px;
-    height: 10px;
-    border-radius: 50%;
+    width: 16px;
+    height: 16px;
     background: var(--text-faint);
-  }
-  .head.failed {
-    border-color: color-mix(in srgb, var(--danger) 45%, var(--border));
   }
   .head.failed .pulse {
     background: var(--danger);
@@ -334,7 +323,6 @@
     content: '';
     position: absolute;
     inset: -4px;
-    border-radius: 50%;
     border: 2px solid var(--success);
     animation: breathe 2s var(--ease) infinite;
   }
@@ -351,10 +339,8 @@
   .pairing {
     display: grid;
     gap: 14px;
-    padding: 16px;
-    border-radius: var(--radius-md);
-    border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border));
-    background: var(--accent-softer);
+    padding: 24px;
+    background: var(--bg-elev);
   }
   .steps {
     display: grid;
@@ -382,17 +368,14 @@
     flex: none;
     display: grid;
     place-items: center;
-    width: 24px;
-    height: 24px;
-    border-radius: 50%;
-    background: var(--accent);
-    color: var(--accent-contrast);
-    font-size: var(--fs-xs);
-    font-weight: 700;
+    width: 40px;
+    color: var(--second);
+    font-size: 40px;
+    line-height: 1;
+    font-weight: 800;
   }
   .num.wait {
-    background: var(--bg-elev-3);
-    color: var(--accent-strong);
+    height: 40px;
   }
   .code-row {
     display: flex;
@@ -402,19 +385,17 @@
   }
   .digits {
     display: flex;
-    gap: 6px;
+    gap: 3px;
   }
   .digit {
     display: grid;
     place-items: center;
-    width: 38px;
-    height: 46px;
-    border-radius: var(--radius-sm);
-    border: 1px solid var(--border-strong);
-    background: var(--bg-elev);
-    font-size: var(--fs-xl);
-    font-weight: 700;
-    color: var(--text);
+    width: 52px;
+    height: 64px;
+    background: var(--text);
+    color: var(--bg);
+    font-size: 34px;
+    font-weight: 800;
   }
   .digit:nth-child(3) {
     margin-right: 8px;
@@ -425,13 +406,12 @@
     gap: 10px;
     max-width: 300px;
     margin-top: 6px;
-    font-size: var(--fs-xs);
+    font-size: var(--fs-sm);
     color: var(--text-dim);
   }
   .track {
     flex: 1;
-    height: 4px;
-    border-radius: 99px;
+    height: 8px;
     background: var(--bg-elev-3);
     overflow: hidden;
   }
@@ -457,10 +437,7 @@
     display: flex;
     align-items: center;
     gap: 12px;
-    padding: 12px 14px;
-    border-radius: var(--radius-md);
-    border: 1px solid color-mix(in srgb, var(--success) 45%, var(--border));
-    background: color-mix(in srgb, var(--success) 10%, var(--bg-elev));
+    padding: 8px 0;
   }
   .welcome > :global(.icon) {
     color: var(--success);
@@ -486,37 +463,7 @@
     display: flex;
     align-items: center;
     gap: 12px;
-    padding: 10px 10px 10px 12px;
-    border-radius: var(--radius-md);
-    border: 1px solid var(--border);
-    background: var(--bg-elev);
-  }
-  .avatar {
-    position: relative;
-    flex: none;
-    display: grid;
-    place-items: center;
-    width: 36px;
-    height: 36px;
-    border-radius: 50%;
-    background: var(--bg-elev-3);
-    color: var(--text-dim);
-  }
-  .avatar .dot {
-    position: absolute;
-    right: -1px;
-    bottom: -1px;
-    width: 11px;
-    height: 11px;
-    border-radius: 50%;
-    border: 2px solid var(--bg-elev);
-    background: var(--text-faint);
-  }
-  li.live .avatar {
-    color: var(--success);
-  }
-  li.live .avatar .dot {
-    background: var(--success);
+    padding: 6px 0;
   }
   .who {
     display: grid;
@@ -529,15 +476,10 @@
   }
   .presence {
     flex: none;
-    padding: 3px 10px;
-    border-radius: 99px;
-    background: var(--bg-elev-2);
     color: var(--text-dim);
-    font-size: var(--fs-xs);
-    font-weight: 600;
+    font-weight: 700;
   }
   .presence.on {
-    background: color-mix(in srgb, var(--success) 16%, transparent);
     color: var(--success);
   }
 </style>

@@ -114,9 +114,11 @@
     outline: none;
   }
   h2 {
-    font-size: var(--fs-lg);
-    font-weight: 700;
-    margin-bottom: 8px;
+    font-size: var(--fs-xl);
+    font-weight: 800;
+    letter-spacing: -0.02em;
+    line-height: 1.2;
+    margin-bottom: 12px;
   }
   .body {
     color: var(--text-dim);

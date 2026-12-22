@@ -263,6 +263,11 @@
     await copyText(text);
     toast(t('common.copied'), 'success');
   }
+
+  /** The kinds to choose from; with a single one there is no choice. */
+  const kinds = $derived(
+    counts.size > 1 || filter.size ? FILE_CATEGORIES.filter((c) => counts.has(c)) : [],
+  );
 </script>
 
 {#if error}
@@ -281,7 +286,7 @@
         <Avatar
           src={view.creator?.iconUrl}
           name={view.creator?.name ?? post.creatorId}
-          size={56}
+          size={64}
           radius="16px"
         />
       </button>
@@ -363,33 +368,8 @@
         ]}
       />
       {#if tab === 'files' && post.files.length}
-        <div class="sel">
-          <span class="mono-num faint">
-            {t('post.selected', { count: selected.size, total: post.files.length })}
-          </span>
-          <IconButton
-            size="sm"
-            icon={allVisibleSelected ? 'selectNone' : 'selectAll'}
-            label={allVisibleSelected ? t('common.selectNone') : t('common.selectAll')}
-            onclick={() => selectVisible(!allVisibleSelected)}
-          />
-          <IconButton
-            size="sm"
-            icon="invert"
-            label={t('common.invert')}
-            tipSide="left"
-            onclick={invert}
-          />
-        </div>
-      {/if}
-    </div>
-
-    {#if tab === 'files'}
-      {#if post.files.length === 0}
-        <Empty compact icon="file" title={t('post.noFiles')} body={t('post.noFilesHint')} />
-      {:else}
         <div class="filters">
-          {#each FILE_CATEGORIES.filter((c) => counts.has(c)) as category (category)}
+          {#each kinds as category (category)}
             <Chip
               label={t(`category.${category}`)}
               count={counts.get(category)}
@@ -406,12 +386,27 @@
             />
           {/if}
         </div>
+        <div class="sel">
+          <Button size="sm" variant="ghost" onclick={() => selectVisible(!allVisibleSelected)}>
+            {allVisibleSelected ? t('common.selectNone') : t('common.selectAll')}
+          </Button>
+          <Button size="sm" variant="ghost" onclick={invert}>{t('common.invert')}</Button>
+        </div>
+      {/if}
+    </div>
+
+    {#if tab === 'files'}
+      {#if post.files.length === 0}
+        <Empty compact icon="file" title={t('post.noFiles')} body={t('post.noFilesHint')} />
+      {:else}
         {#if previewOnly}
           <p class="notice">
             <Icon name="info" />
-            {app.settings.previewOnly === 'relay'
-              ? t('post.previewNoticeRelay', { count: previewOnly })
-              : t('post.previewNotice', { count: previewOnly })}
+            <span class="brief">
+              {app.settings.previewOnly === 'relay'
+                ? t('post.previewNoticeRelay', { count: previewOnly })
+                : t('post.previewNotice', { count: previewOnly })}
+            </span>
           </p>
         {/if}
         <div
@@ -424,6 +419,7 @@
             <FileTile
               {file}
               selected={selected.has(file.index)}
+              dim={selected.size > 0}
               downloaded={Boolean(file.hash && known.has(file.hash))}
               relay={app.settings.previewOnly === 'relay'}
               onselect={(e) => onselect(file.index, e)}
@@ -503,6 +499,9 @@
         ? t('post.download', { count: selected.size })
         : t('post.downloadNothing')}
       disabled={selected.size === 0 && !text}
+      summary={post.files.length
+        ? t('post.selected', { count: selected.size, total: post.files.length })
+        : undefined}
       {busy}
       ondownload={(options) => download(post, options)}
     />
@@ -518,16 +517,21 @@
     padding: 80px 0;
     color: var(--text-dim);
   }
+  /* As high as the page, so the download bar is always at its foot. */
   .post {
-    display: grid;
-    /* One column no wider than the window, whatever a row would like. */
-    grid-template-columns: minmax(0, 1fr);
-    gap: 16px;
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 22px;
+    min-width: 0;
+  }
+  .post > :global(.bar) {
+    margin-top: auto;
   }
   .intro {
     display: flex;
-    gap: 16px;
-    align-items: flex-start;
+    gap: 20px;
+    align-items: center;
   }
   .avatar-btn {
     display: block;
@@ -544,9 +548,10 @@
     gap: 4px;
   }
   .title {
-    font-size: var(--fs-xl);
-    font-weight: 700;
-    line-height: 1.3;
+    font-size: var(--fs-2xl, 28px);
+    font-weight: 800;
+    letter-spacing: -0.03em;
+    line-height: 1.15;
     overflow-wrap: anywhere;
   }
   .sub {
@@ -577,14 +582,14 @@
     border: 0;
     background: none;
     padding: 0;
-    color: var(--accent-strong);
-    font-weight: 600;
+    color: var(--text);
+    font-weight: 700;
   }
   .crumb:hover {
-    text-decoration: underline;
+    color: var(--second);
   }
   .sep {
-    margin: 0 7px;
+    margin: 0 0.6em;
     color: var(--text-faint);
   }
   .links {
@@ -599,10 +604,7 @@
     align-items: center;
     gap: 10px;
     min-width: 0;
-    padding: 8px 10px;
-    border-radius: var(--radius-md);
-    background: var(--bg-elev);
-    border: 1px solid var(--border);
+    padding: 8px 0;
   }
   .links .host {
     flex: none;
@@ -622,8 +624,8 @@
     margin-top: 2px;
   }
   .tag {
-    font-size: var(--fs-xs);
-    color: var(--text-faint);
+    font-size: var(--fs-sm);
+    color: var(--text-dim);
   }
   .head-actions {
     display: flex;
@@ -715,32 +717,47 @@
   .sel {
     display: flex;
     align-items: center;
-    gap: 4px;
-    font-size: var(--fs-sm);
-  }
-  .sel span {
-    margin-right: 6px;
+    gap: 4px 18px;
+    flex-wrap: wrap;
   }
   .filters {
     display: flex;
+    flex: 1;
     flex-wrap: wrap;
     gap: 6px;
+  }
+  /* Less room: the kinds go on a line of their own. */
+  @media (max-width: 1200px) {
+    .filters {
+      order: 1;
+      flex-basis: 100%;
+    }
+  }
+  @media (max-width: 760px) {
+    .post {
+      gap: 14px;
+    }
   }
   .notice {
     display: flex;
     gap: 8px;
     align-items: flex-start;
-    padding: 10px 12px;
-    border-radius: var(--radius-md);
-    background: var(--accent-softer);
-    border: 1px solid color-mix(in srgb, var(--accent) 25%, transparent);
-    color: var(--text-dim);
     font-size: var(--fs-sm);
+    color: var(--text-dim);
+  }
+  /* The files themselves say it too. */
+  @media (max-width: 760px) {
+    .brief {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
   }
   .grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
-    gap: 10px;
+    grid-template-columns: repeat(auto-fill, minmax(188px, 1fr));
+    gap: 3px;
+    margin: 0 calc(-1 * var(--pad, 0px));
   }
   .text-actions {
     display: flex;
@@ -749,17 +766,12 @@
   }
   .text {
     margin: 0;
-    padding: 16px 18px;
-    border-radius: var(--radius-lg);
-    border: 1px solid var(--border);
-    background: var(--bg-elev);
+    max-width: 76ch;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
     font: inherit;
-    font-size: var(--fs-md);
-    line-height: 1.7;
+    font-size: 16px;
+    line-height: 1.75;
     color: var(--text);
-    max-height: 60vh;
-    overflow-y: auto;
   }
 </style>

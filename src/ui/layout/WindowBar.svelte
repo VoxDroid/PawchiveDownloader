@@ -44,7 +44,7 @@
     {#if canGoBack}
       <IconButton icon="chevronLeft" label={t('setup.back')} tipSide="bottom" onclick={back} />
     {:else}
-      <Logo size={24} />
+      <Logo size={28} />
     {/if}
     <strong class="truncate" data-tauri-drag-region>
       {canGoBack && router.route !== 'browse' ? t(`nav.${router.route}`) : 'Pawchive'}
@@ -56,6 +56,7 @@
       {#if compact}
         <IconButton
           icon="menu"
+          size="sm"
           label={t('window.pages')}
           tipSide="bottom"
           active={shell.menuOpen}

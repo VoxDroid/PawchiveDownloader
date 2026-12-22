@@ -230,7 +230,7 @@
     position: absolute;
     inset: 0;
     border: 0;
-    background: rgb(6 7 12 / 0.92);
+    background: #08070c;
     cursor: zoom-out;
   }
   header,
@@ -267,9 +267,9 @@
     font-size: var(--fs-sm);
   }
   .pick.on {
-    background: var(--accent);
-    border-color: var(--accent);
-    color: var(--accent-contrast);
+    background: var(--act, var(--accent));
+    border-color: var(--act, var(--accent));
+    color: var(--act-text, var(--accent-contrast));
   }
   .stage {
     display: grid;

@@ -15,7 +15,6 @@ export default ts.config(
       'playwright-report/',
       'test-results/',
       'src-tauri/',
-      'src/ui/icons.generated.ts',
     ],
   },
   js.configs.recommended,

@@ -7,6 +7,8 @@
     type JobOverrides,
     type PostFilter,
   } from '../../lib/types';
+  import { keep, kept } from '../../lib/remember';
+  import { currentPreset } from '../../ui/state/layout.svelte';
   import { app, isAndroid, t } from '../../ui/state/app.svelte';
   import Button from '../../ui/components/Button.svelte';
   import Checkbox from '../../ui/components/Checkbox.svelte';
@@ -110,6 +112,29 @@
       ...(filters ? { filter: $state.snapshot(filter) } : {}),
     });
   }
+
+  // The two choices made most are in sight, the rest behind one word; how it
+  // was left is remembered. The Power layout starts with all of them.
+  const MORE_KEY = 'pdl.options';
+  let more = $state(kept(MORE_KEY, currentPreset() === 'power' && innerWidth >= 1200));
+  function toggleMore() {
+    more = !more;
+    keep(MORE_KEY, more);
+  }
+  const MODES = [
+    { value: 'individual', label: 'options.individual' },
+    { value: 'zip', label: 'options.zip' },
+    { value: 'thumbnails', label: 'options.thumbnails' },
+  ] as const;
+  /** What is set behind the word, said while it is folded. */
+  const hiddenChoices = $derived(
+    [
+      mode !== 'individual' ? t(MODES.find((m) => m.value === mode)!.label) : '',
+      outside ? t('options.outsideLinks') : '',
+      folder && !panel ? shortDestination : '',
+      filters && !isFilterEmpty(filter) ? t('filter.panel') : '',
+    ].filter(Boolean),
+  );
 </script>
 
 <footer class="bar" class:panel class:open={optionsOpen} bind:offsetHeight={barHeight}>
@@ -125,32 +150,34 @@
     <Icon name={optionsOpen ? 'chevronDown' : 'settings'} />
     <span class="toggle-label">{t('watch.options')}</span>
   </button>
-  <div class="options">
-    <Segmented
-      label={t('options.mode')}
-      size="sm"
-      bind:value={mode}
-      options={[
-        { value: 'individual', label: t('options.individual'), icon: 'layers' },
-        { value: 'zip', label: t('options.zip'), icon: 'folderZip' },
-        { value: 'thumbnails', label: t('options.thumbnails'), icon: 'thumbnails' },
-      ]}
-    />
+  <div class="options" class:more>
     <Checkbox bind:checked={saveText}>{t('options.saveText')}</Checkbox>
     <Checkbox bind:checked={skipDownloaded}>{t('options.skipDownloaded')}</Checkbox>
-    <Checkbox bind:checked={outside}>{t('options.outsideLinks')}</Checkbox>
-    {#if filters}
-      <button
-        type="button"
-        class="folder"
-        class:on={!isFilterEmpty(filter)}
-        onclick={() => (filterOpen = true)}
-        data-tip={t('filter.title')}
-      >
-        <Icon name="filter" /><span>{t('filter.button')}</span>
-        {#if activeRules}<span class="count mono-num">{activeRules}</span>{/if}
-      </button>
-    {/if}
+    <button type="button" class="word rest" aria-expanded={more} onclick={toggleMore}>
+      {t('options.more')}{#if !more && hiddenChoices.length}<span class="set">
+          {hiddenChoices.join(', ')}
+        </span>{/if}
+    </button>
+    <div class="extra">
+      <Segmented
+        label={t('options.mode')}
+        size="sm"
+        bind:value={mode}
+        options={MODES.map((m) => ({ value: m.value, label: t(m.label) }))}
+      />
+      <Checkbox bind:checked={outside}>{t('options.outsideLinks')}</Checkbox>
+      {#if filters}
+        <button
+          type="button"
+          class="word"
+          class:on={!isFilterEmpty(filter)}
+          onclick={() => (filterOpen = true)}
+        >
+          <span>{t('filter.panel')}</span>
+          {#if activeRules}<span class="count mono-num">{activeRules}</span>{/if}
+        </button>
+      {/if}
+    </div>
     <!-- Android has no folder picker: downloads go to the folder in Settings. -->
     {#if !isAndroid()}
       <button
@@ -160,7 +187,7 @@
         data-tip={t('browse.changeFolder')}
         title={destination}
       >
-        <Icon name="folder" /><span class="truncate">{shortDestination}</span>
+        <span class="truncate">{shortDestination}</span>
       </button>
     {/if}
   </div>
@@ -204,16 +231,14 @@
   .bar {
     position: sticky;
     bottom: 0;
-    margin: 18px -16px 0;
-    padding: 14px 16px 18px;
+    margin: 18px calc(-1 * var(--pad, 16px)) 0;
+    padding: 18px var(--pad, 16px);
     display: flex;
     align-items: center;
     justify-content: space-between;
     flex-wrap: wrap;
     gap: 12px 20px;
-    background: color-mix(in srgb, var(--bg) 82%, transparent);
-    backdrop-filter: blur(10px);
-    border-top: 1px solid var(--border);
+    background: var(--bg-elev);
     z-index: 5;
   }
   /* Beside the posts: one option a line, the button at the bottom. */
@@ -221,17 +246,17 @@
     position: static;
     flex: none;
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 16px;
     margin: 0;
-    padding: 0 0 18px;
-    border: 0;
+    padding: 0;
     background: none;
-    backdrop-filter: none;
   }
   .panel .options {
     flex-direction: column;
     align-items: flex-start;
-    gap: 11px;
+    gap: 13px;
+    padding: 0 22px;
   }
   .panel .options :global(.segmented) {
     width: 100%;
@@ -250,11 +275,28 @@
     display: none;
   }
   .panel .go :global(.btn) {
-    --h: 48px;
+    --h: 68px;
     width: 100%;
+    font-size: var(--fs-lg);
+  }
+  .panel .extra {
+    width: 100%;
+    display: grid;
+    justify-items: start;
+    gap: 13px;
+  }
+  /* Where the bar folds as a whole, everything is in it. */
+  @media (max-width: 760px), (max-height: 600px) {
+    .rest {
+      display: none;
+    }
   }
   /* The button shares the last row of options when there is room for it. */
   @media (min-width: 761px) and (min-height: 601px) {
+    .options:not(.more) .extra,
+    .bar:not(.panel) .options:not(.more) .folder {
+      display: none;
+    }
     .bar:not(.panel) {
       justify-content: flex-start;
       gap: 10px 18px;
@@ -280,35 +322,45 @@
     font-size: var(--fs-sm);
     color: var(--text-dim);
   }
+  .extra {
+    display: contents;
+  }
+  .word {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    padding: 4px 0;
+    border: 0;
+    background: none;
+    color: var(--text);
+    font-weight: 700;
+    transition: color var(--dur-fast) linear;
+  }
+  .word:hover,
+  .word.on {
+    color: var(--second);
+  }
+  .set {
+    color: var(--second);
+    font-weight: 500;
+  }
   .folder {
     display: inline-flex;
     align-items: center;
-    gap: 6px;
-    max-width: 280px;
-    padding: 5px 10px;
-    border-radius: 99px;
-    border: 1px dashed var(--border-strong);
-    background: transparent;
+    gap: 7px;
+    max-width: min(100%, 420px);
+    padding: 4px 0;
+    border: 0;
+    background: none;
     color: var(--text-dim);
-    font-size: var(--fs-xs);
-    transition:
-      color var(--dur-fast) var(--ease),
-      border-color var(--dur-fast) var(--ease);
+    font-size: var(--fs-sm);
+    transition: color var(--dur-fast) linear;
   }
   .folder:hover {
-    color: var(--text);
-    border-color: var(--accent);
-  }
-  .folder.on {
-    border-style: solid;
-    border-color: color-mix(in srgb, var(--accent) 55%, transparent);
-    color: var(--text);
+    color: var(--second);
   }
   .count {
-    padding: 0 6px;
-    border-radius: 99px;
-    background: var(--accent-soft);
-    font-size: var(--fs-xs);
+    font-weight: 700;
   }
   .note {
     margin: 0 0 14px;
@@ -356,8 +408,8 @@
   }
   @media (max-width: 760px) {
     .bar {
-      margin: 12px -14px 0;
-      padding: 10px 14px 12px;
+      margin-top: 12px;
+      padding-block: 12px;
     }
   }
   /* Phones, and short screens such as a phone held sideways: the options
@@ -373,17 +425,18 @@
       display: inline-flex;
       align-items: center;
       gap: 6px;
-      padding: 6px 10px;
-      border-radius: 99px;
-      border: 1px solid var(--border-strong);
-      background: transparent;
-      color: var(--text-dim);
-      font-size: var(--fs-sm);
+      min-height: 48px;
+      padding: 0 16px;
+      border: 0;
+      border-radius: var(--radius-md);
+      background: var(--bg-elev-3);
+      color: var(--text);
+      font-size: 18px;
       font-weight: 600;
     }
     .open .toggle {
-      color: var(--text);
-      border-color: var(--accent);
+      background: var(--text);
+      color: var(--bg);
     }
     .options {
       display: none;
@@ -422,5 +475,30 @@
       text-overflow: ellipsis;
       white-space: nowrap;
     }
+  }
+  /* The small window: the options as words, then one wide button. */
+  :global(.compact) .bar {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+    padding-block: 10px 14px;
+  }
+  :global(.compact) .bar .toggle {
+    justify-self: start;
+    min-height: 32px;
+    padding: 0;
+    background: none;
+    color: var(--text);
+    font-size: var(--fs-md);
+  }
+  :global(.compact) .bar .options {
+    order: 0;
+    padding-bottom: 6px;
+  }
+  :global(.compact) .bar .go {
+    align-items: stretch;
+  }
+  :global(.compact) .bar .go :global(.btn.primary) {
+    height: 54px;
+    font-size: var(--fs-lg);
   }
 </style>

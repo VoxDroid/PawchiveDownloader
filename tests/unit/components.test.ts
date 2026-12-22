@@ -115,6 +115,7 @@ describe('Chip and Progress', () => {
 describe('JobCard', () => {
   const rest = {
     onopen: () => undefined,
+    tools: createRawSnippet(() => ({ render: () => '<span></span>' })),
     details: createRawSnippet(() => ({ render: () => '<span></span>' })),
   };
 
@@ -147,7 +148,8 @@ describe('JobCard', () => {
     setBackend({ invoke: send, listen: async () => () => undefined });
     const stats = { ...job().stats, total: 3, done: 0, failed: 0, skipped: 3, already: 3 };
     render(JobCard, { job: job({ status: 'done', finishedAt: 10, stats }), ...rest });
-    expect(screen.getByText('3 already downloaded')).toBeInTheDocument();
+    // Said once, in a sentence, not again as a count beside it.
+    expect(screen.queryByText('3 already downloaded')).not.toBeInTheDocument();
     expect(
       screen.getByText('Nothing new: all 3 files are already in your download folder.'),
     ).toBeInTheDocument();

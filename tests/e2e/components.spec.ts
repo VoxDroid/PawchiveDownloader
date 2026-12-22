@@ -94,6 +94,10 @@ test.describe('a dropdown', () => {
     await page.keyboard.press('Enter');
     await expect(list(page)).toHaveCount(0);
     expect(await calls(page, 'update_settings')).toHaveLength(saved);
+    // A press beside the list only closes it.
+    await proxy(page).press('Enter');
+    await page.mouse.click(5, 400);
+    await expect(list(page)).toHaveCount(0);
     // The right button is not for it.
     await proxy(page).click({ button: 'right' });
     await expect(list(page)).toHaveCount(0);
@@ -115,6 +119,7 @@ test.describe('a dropdown', () => {
 test('a choice of a few moves with the arrow keys', async ({ page }) => {
   await page.goto('/');
   await open(page, CREATOR);
+  await page.getByRole('button', { name: 'More options' }).click();
   const mode = page.locator('footer.bar').getByRole('radiogroup').first();
   const picked = () => mode.locator('[aria-checked="true"]').textContent();
   const first = await picked();
@@ -182,6 +187,7 @@ test('what is gone from the site is told, other failures lead to the connection 
 test('a filter is emptied with its button', async ({ page }) => {
   await page.goto('/');
   await open(page, CREATOR);
+  await page.getByRole('button', { name: 'Filters', exact: true }).click();
   const words = page.getByRole('textbox', { name: 'Filter by title or ID' });
   await words.fill('no such post');
   await expect(page.getByText('No posts match')).toBeVisible();
@@ -338,7 +344,7 @@ test('the small window shows the download that runs, and leads to it', async ({ 
 
 test('a note can be closed, and its button acts once', async ({ page }) => {
   await page.goto('/?layout=standard');
-  await expect(page.getByRole('heading', { name: 'What would you like to' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Drop a link on me' })).toBeVisible();
   await emit(page, 'clipboard-links', CREATOR);
   await expect(page.locator('.toast')).toHaveCount(1);
   await page.locator('.toast .close').click();

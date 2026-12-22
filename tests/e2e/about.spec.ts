@@ -35,7 +35,7 @@ for (const [platform, name] of [
     });
     await about(page);
     await expect(page.locator('.meta')).toContainText(`${name} x86_64`);
-    await expect(page.locator('.meta')).toContainText(/Official build\s*\/\s*Portable/);
+    await expect(page.locator('.meta')).toContainText('Official build, Portable');
   });
 }
 

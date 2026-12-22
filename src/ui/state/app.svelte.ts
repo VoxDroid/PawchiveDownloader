@@ -174,6 +174,24 @@ export function activeLook(): Look {
   return app.forcedColors ? 'standard' : app.settings.look;
 }
 
+/**
+ * What a theme uses in place of the default purple, so that its menu and
+ * title bar belong to it. A color picked by hand is used as it is.
+ */
+const THEME_ACCENT: Partial<Record<string, string>> = {
+  paper: '#a8743a',
+  mint: '#1f9a76',
+  plum: '#b45cf0',
+  forest: '#2fae78',
+  ember: '#d9582c',
+  ocean: '#2f8fe0',
+  cherry: '#e0416e',
+};
+
+export function themeAccent(theme: string, accent: string): string {
+  return (accent === DEFAULT_SETTINGS.accent && THEME_ACCENT[theme]) || accent;
+}
+
 export function themeAttributes(): {
   theme: string;
   look: string;
@@ -199,7 +217,7 @@ export function themeAttributes(): {
   return {
     theme,
     look: look ? chosen : 'standard',
-    accent: look?.accent ?? s.accent,
+    accent: look?.accent ?? themeAccent(theme, s.accent),
     motion: reduce ? 'reduced' : 'full',
   };
 }
@@ -213,6 +231,8 @@ export function themeDocument(): void {
       el.dataset.theme = attrs.theme;
       el.dataset.look = attrs.look;
       el.dataset.motion = attrs.motion;
+      // The table is for those who want much in view: everything closer.
+      el.dataset.dense = app.settings.postView === 'table' ? 'on' : 'off';
       el.dataset.blur = app.settings.blurPreviews ? 'on' : 'off';
       el.style.setProperty('--accent', attrs.accent);
     }

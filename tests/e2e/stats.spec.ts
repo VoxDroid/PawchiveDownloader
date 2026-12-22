@@ -2,7 +2,7 @@ import { expect, test, type Page } from './test';
 import { answer, calls, usual } from './demo';
 import { last, open, times, toast } from './pages';
 
-const tiles = (page: Page) => page.locator('.tiles');
+const tiles = (page: Page) => page.locator('main .page:not([hidden])');
 const check = (page: Page) => page.getByRole('button', { name: 'Check now' });
 const missing = (page: Page) => page.locator('ul.missing li');
 const again = (page: Page) => page.getByRole('button', { name: 'Download them again' });
@@ -13,7 +13,7 @@ test('totals, months, creators and kinds of files', async ({ page }) => {
   await stats(page);
   await expect(tiles(page)).toContainText('2,214');
   await expect(tiles(page)).toContainText('17.1 GB');
-  await expect(tiles(page)).not.toContainText(/Since\s*-/);
+  await expect(tiles(page)).toContainText(/Since \w/);
   const columns = page.locator('.chart .col');
   await expect(columns).toHaveCount(12);
   await expect(page.locator('.chart .tip')).toHaveCount(0);
@@ -49,7 +49,7 @@ test('empty months and kinds, and no first download', async ({ page }) => {
     },
   });
   await stats(page);
-  await expect(tiles(page)).toContainText(/Since\s*-/);
+  await expect(tiles(page)).not.toContainText('Since');
   await expect(page.locator('.chart .bar.zero')).toHaveCount(1);
   await expect(page.locator('.kinds li')).toHaveCount(1);
 });
@@ -77,7 +77,7 @@ test('statistics that cannot be read offer to try again', async ({ page }) => {
   await expect(page.getByRole('heading', { name: 'Could not load this page' })).toBeVisible();
   await usual(page, 'library_stats');
   await page.getByRole('button', { name: 'Retry' }).click();
-  await expect(tiles(page)).toBeVisible();
+  await expect(tiles(page)).toContainText('17.1 GB');
 });
 
 test('a check that finds everything says so', async ({ page }) => {

@@ -3,7 +3,7 @@
 import { createServer } from 'vite';
 
 let looksModule;
-let pathsModule;
+let iconsModule;
 let server;
 
 async function load() {
@@ -16,7 +16,7 @@ async function load() {
     optimizeDeps: { noDiscovery: true, include: [] },
   });
   looksModule = await server.ssrLoadModule('/src/ui/looks/looks.ts');
-  pathsModule = await server.ssrLoadModule('/src/ui/icon-paths.generated.ts');
+  iconsModule = await server.ssrLoadModule('/src/ui/icons.ts');
   return looksModule;
 }
 
@@ -28,15 +28,19 @@ const attr = (layer) =>
     }${layer.opacity != null ? `opacity:${layer.opacity};` : ''}"`,
   ].join(' ');
 
-/** An icon in one look, as an inline SVG string (24 box). */
+/** An icon in one look, as an inline SVG string (32 box). */
 export async function icon(name, look = 'sticker', cls = 'ic') {
   const m = await load();
   if (look === 'standard') {
-    // Standard draws the Nerd Font outline itself, as the app does.
-    return `<svg class="${cls} plain" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="${pathsModule.ICON_PATHS[name]}"/></svg>`;
+    const { t, s, f, w = 2.6 } = iconsModule.ICONS[name];
+    return `<svg class="${cls} plain" viewBox="0 0 32 32" aria-hidden="true" focusable="false">${
+      t ? `<path d="${t}" style="opacity:.24"/>` : ''
+    }${s ? `<path d="${s}" style="fill:none;stroke:currentColor;stroke-width:${w}"/>` : ''}${
+      f ? `<path fill-rule="evenodd" d="${f}"/>` : ''
+    }</svg>`;
   }
   const layers = m.iconSketch(name, look);
-  return `<svg class="${cls}" viewBox="-2 -2 28 28" aria-hidden="true" focusable="false" stroke-linecap="round" stroke-linejoin="round">${layers
+  return `<svg class="${cls}" viewBox="-3 -3 38 38" fill-rule="evenodd" aria-hidden="true" focusable="false" stroke-linecap="round" stroke-linejoin="round">${layers
     .map((l) => `<path ${attr(l)}/>`)
     .join('')}</svg>`;
 }

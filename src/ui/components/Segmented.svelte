@@ -1,5 +1,5 @@
 <script lang="ts" generics="T extends string">
-  import type { IconName } from '../icons.generated';
+  import type { IconName } from '../icons';
   import Icon from './Icon.svelte';
   import { fitText } from '../actions/fitText';
 

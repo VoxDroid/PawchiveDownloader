@@ -123,7 +123,7 @@ test('filters hide files, and Shift+click does not reach for a hidden one', asyn
   await page.getByRole('button', { name: 'Select none' }).click();
   await tile(page, 'image-1').click();
   const chip = (name: string) => page.locator('.filters').getByRole('button', { name });
-  await chip('Hide files already downloaded').click();
+  await chip('Hide saved').click();
   await expect(page.getByRole('option')).toHaveCount(5);
   await tile(page, 'image-6').click({ modifiers: ['Shift'] });
   await picked(page, 2);

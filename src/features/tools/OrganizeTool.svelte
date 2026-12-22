@@ -15,6 +15,7 @@
   import Button from '../../ui/components/Button.svelte';
   import Checkbox from '../../ui/components/Checkbox.svelte';
   import Dialog from '../../ui/components/Dialog.svelte';
+  import Numbers from '../../ui/components/Numbers.svelte';
   import Empty from '../../ui/components/Empty.svelte';
   import Icon from '../../ui/components/Icon.svelte';
   import Progress from '../../ui/components/Progress.svelte';
@@ -220,7 +221,7 @@
       c.recorded ? t('organize.recorded') : c.files ? t('organize.fromFolder') : '',
     ]
       .filter(Boolean)
-      .join(' · ');
+      .join(', ');
   /** A path's folders (with the last slash) and its file name, so a long
    * path is cut in its folders and the name stays readable. */
   const splitAt = (path: string) => Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'));
@@ -230,10 +231,9 @@
 
 <section class="card">
   <header class="head">
-    <span class="badge"><Icon name="rename" size={20} /></span>
     <div>
       <h3>{t('organize.title')}</h3>
-      <p class="faint">{t('organize.body')}</p>
+      <p class="lead">{t('organize.body')}</p>
     </div>
   </header>
 
@@ -296,24 +296,22 @@
     </div>
   {:else if status?.phase === 'ready' && preview}
     <p class="faint">{t('organize.target', { folder: preview.target })}</p>
-    <div class="tiles">
-      <div class="tile">
-        <span class="label">{t('organize.toMove')}</span>
-        <span class="value mono-num">{fmt.number(preview.moves.length)}</span>
-      </div>
-      <div class="tile">
-        <span class="label">{t('organize.inPlace')}</span>
-        <span class="value mono-num">{fmt.number(preview.inPlace)}</span>
-      </div>
-      <div class="tile" title={t('organize.unknownHint')}>
-        <span class="label">{t('organize.unknown')}</span>
-        <span class="value mono-num">{fmt.number(preview.unknown)}</span>
-      </div>
-      <div class="tile" title={t('organize.duplicatesHint')}>
-        <span class="label">{t('organize.duplicates')}</span>
-        <span class="value mono-num">{fmt.number(preview.duplicates)}</span>
-      </div>
-    </div>
+    <Numbers
+      items={[
+        { value: fmt.number(preview.moves.length), label: t('organize.toMove') },
+        { value: fmt.number(preview.inPlace), label: t('organize.inPlace') },
+        {
+          value: fmt.number(preview.unknown),
+          label: t('organize.unknown'),
+          hint: t('organize.unknownHint'),
+        },
+        {
+          value: fmt.number(preview.duplicates),
+          label: t('organize.duplicates'),
+          hint: t('organize.duplicatesHint'),
+        },
+      ]}
+    />
     {#each preview.creators.filter((c) => c.error) as c (key(c))}
       <p class="warn">
         <Icon name="warning" />{t('organize.creatorFailed', {
@@ -511,12 +509,8 @@
   .card {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
-    gap: 14px;
-    margin-bottom: 16px;
-    padding: 16px 18px;
-    border-radius: var(--radius-lg);
-    border: 1px solid var(--border);
-    background: var(--bg-elev);
+    gap: 18px;
+    margin-bottom: 48px;
     min-width: 0;
   }
   .head {
@@ -524,19 +518,15 @@
     gap: 12px;
     align-items: flex-start;
   }
-  .badge {
-    display: grid;
-    place-items: center;
-    flex: none;
-    width: 40px;
-    height: 40px;
-    border-radius: var(--radius-md);
-    background: var(--accent-soft);
-    color: var(--accent);
+  .lead {
+    max-width: 760px;
+    color: var(--text-dim);
   }
   h3 {
-    margin: 0 0 4px;
-    font-size: var(--fs-md);
+    margin: 0 0 6px;
+    font-size: var(--fs-xl);
+    font-weight: 800;
+    letter-spacing: -0.02em;
   }
   h4 {
     margin: 4px 0 0;
@@ -586,8 +576,6 @@
     gap: 2px;
     max-height: 320px;
     overflow: auto;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-md);
   }
   .creators li {
     display: grid;
@@ -595,8 +583,7 @@
     column-gap: 10px;
     row-gap: 2px;
     align-items: center;
-    padding: 8px 12px;
-    font-size: var(--fs-sm);
+    padding: 8px 0;
   }
   /* A long name gives way to the file count. */
   .creators li :global(.checkbox) {
@@ -605,9 +592,6 @@
   .creators li :global(.checkbox .text) {
     min-width: 0;
     overflow: hidden;
-  }
-  .creators li + li {
-    border-top: 1px solid var(--border);
   }
   .name {
     font-weight: 600;
@@ -644,44 +628,21 @@
   .current {
     font-size: var(--fs-sm);
   }
-  .tiles {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(120px, 100%), 1fr));
-    gap: 10px;
-  }
-  .tile {
-    display: grid;
-    gap: 4px;
-    padding: 10px 12px;
-    border-radius: var(--radius-md);
-    border: 1px solid var(--border);
-    background: var(--bg-elev-2);
-  }
-  .value {
-    font-size: var(--fs-lg);
-    font-weight: 700;
-  }
   .filter {
     max-width: 420px;
   }
   .moves {
     height: min(52vh, 460px);
     min-height: 220px;
-    border-radius: var(--radius-md);
-    border: 1px solid var(--border);
-    background: var(--bg);
-    padding: 4px;
   }
   .move {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
     grid-template-rows: auto auto;
     column-gap: 10px;
-    padding: 6px 10px;
     height: 100%;
     align-content: center;
     font-size: var(--fs-sm);
-    border-bottom: 1px solid var(--border);
   }
   .path {
     display: flex;
@@ -723,16 +684,13 @@
     align-items: center;
   }
   .tag {
-    padding: 1px 8px;
-    border-radius: 99px;
-    font-size: var(--fs-xs);
-    background: var(--bg-elev-3);
     color: var(--text-dim);
+    font-size: var(--fs-sm);
     white-space: nowrap;
   }
   .warn-tag {
-    background: color-mix(in srgb, var(--warning) 18%, transparent);
-    color: var(--text);
+    color: var(--warning);
+    font-weight: 700;
   }
   .unknown summary {
     cursor: pointer;
