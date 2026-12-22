@@ -82,9 +82,12 @@ test('the ways through are tried, the best one first', async ({ page }) => {
 test('a way that cannot be set says why and checks nothing again', async ({ page }) => {
   await checkAndFail(page);
   await find(page).click();
+  // Listed once each has been tried.
+  const use = way(page, 'Program on port 1080').getByRole('button', { name: 'Use this' });
+  await expect(use).toBeVisible();
   await answer(page, { update_settings: { fail: 'the disk is full' } });
   const before = await times(page, 'check_connection');
-  await way(page, 'Program on port 1080').getByRole('button', { name: 'Use this' }).click();
+  await use.click();
   await expect(toast(page, 'The disk is full.')).toBeVisible();
   await expect(toast(page, 'Everything goes through')).toHaveCount(0);
   expect(await times(page, 'check_connection')).toBe(before);

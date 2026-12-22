@@ -416,6 +416,14 @@ test('leaving the page stops following the run', async ({ page }) => {
   await page.clock.install();
   await reports(page, status('posts', { current: 'Aster Vale' }));
   await expect(running(page)).toBeVisible();
+  // Held still, and left between two looks: one has just been answered.
+  await page.clock.pauseAt(Date.now() + 5000);
+  const looks = await times(page, 'organize_status');
+  for (let step = 0; step < 40 && (await times(page, 'organize_status')) === looks; step++) {
+    await page.clock.runFor(50);
+  }
+  expect(await times(page, 'organize_status')).toBeGreaterThan(looks);
+  await page.clock.runFor(100);
   await page.locator('nav a[href="#help"]').click();
   await expect(page.getByRole('heading', { level: 1, name: 'Help' })).toBeVisible();
   const before = await times(page, 'organize_status');
