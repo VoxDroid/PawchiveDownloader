@@ -31,6 +31,7 @@ interface, and what the Playwright tests use.
 
 ```bash
 pnpm check                                        # lint, format, types, translations, Vitest
+pnpm test:coverage                                # Vitest, and every line and branch must be reached
 pnpm test:rust                                    # Rust unit and integration tests
 pnpm test:rust:coverage                           # the same, and all of the code must be reached (Windows)
 cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings

@@ -68,7 +68,7 @@ Pawchive Downloader is the successor of [KemonoDownloader](https://github.com/Vo
 
 - The same three sites, and old kemono.su and coomer.su links still open.
 - The polite request limits KemonoDownloader introduced: at most five downloads and one new request per second per site, a user agent that says who is asking, and a shared wait when a site answers 429.
-- History and favorites, thumbnails when a media server is down, Tor and custom proxies, and the Midnight, Graphite, Plum, Forest and Ember themes (now joined by Light).
+- History and favorites, thumbnails when a media server is down, Tor and custom proxies, and the Midnight, Graphite, Plum, Forest and Ember themes (now joined by Light and five more).
 
 **What is new** is most of this README: resumable, checksum-verified downloads, Mega, Google Drive, Dropbox, Pixeldrain, GoFile and MediaFire, ZIP unpacking, creator search, the watchlist, automatic retries, the tray and nine languages. KemonoDownloader's README has a [side-by-side comparison](https://github.com/VoxDroid/KemonoDownloader#moving-to-pawchive-downloader).
 
@@ -353,7 +353,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE
 src-tauri/            Rust: the app and its download engine
   src/pawchive/       sites (Pawchive, Kemono, Coomer), API client, creator lists, links, relay
   src/hosts/          Mega (with decryption), Drive, Dropbox, Pixeldrain, GoFile, MediaFire
-  src/net/            HTTP client, rate limiter, speed limit
+  src/net/            HTTP client, rate limiter, speed limit, proxies, Connection help, site pictures
   src/naming/         templates and safe file names
   src/jobs/           job model, filters, planning, engine, transfers, ZIP, unpacking
   src/store/          SQLite library: queue, history, hashes, watchlist, favorites, read marks
@@ -363,7 +363,8 @@ src-tauri/            Rust: the app and its download engine
   src/bridge.rs       the browser extension's local server
   src/power.rs        keep-awake, free space, sleep and shut down
   src/watch.rs        scheduled watchlist checks
-  src/app.rs          window, tray, notifications, clipboard, live updates
+  src/app.rs          tray, notifications, clipboard, live updates
+  src/window.rs       the window: its size, and changing between layouts
   src/android.rs      Android: file access, the download service, opening files, shared links
   gen/android/        the Android project (Kotlin: the activity, ShellPlugin, DownloadService)
   src/commands.rs     what the interface can call

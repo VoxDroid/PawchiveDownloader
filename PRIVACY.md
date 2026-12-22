@@ -8,20 +8,21 @@ advertising. It does not send anything about you anywhere.
 Everything the app remembers is stored in its data folder (Settings > Data >
 App data folder):
 
-| What                                | Where                                             | Why                                             |
-| ----------------------------------- | ------------------------------------------------- | ----------------------------------------------- |
-| Settings                            | `library.db`                                      | Your choices                                    |
-| Download queue                      | `library.db`                                      | So downloads survive a restart                  |
-| History                             | `library.db`                                      | The History page; can be turned off and cleared |
-| Downloaded file hashes and post ids | `library.db`                                      | Skipping files you already have; can be cleared |
-| Watchlist and favorites             | `library.db`                                      | The pages of the same name                      |
-| Activity log                        | `pawchive-downloader.log` in the app's log folder | Troubleshooting; at most about 10 MB            |
-| Recently opened links               | the interface's local storage                     | The start page                                  |
-| Posts you opened                    | `library.db`                                      | Read markers in creator and listing views       |
-| Creator lists of each site          | `creators*.json`                                  | Creator search; fetched at most once a day      |
-| Browser extension pairings          | `library.db` (only a hash of each token)          | The browser extension bridge; can be removed    |
-| Library thumbnails                  | `thumbs` folder                                   | The Library page; safe to delete, made again    |
-| A library that could not be read    | `library.db.damaged-<time>`                       | Kept in case it can be repaired; safe to delete |
+| What                                | Where                                             | Why                                              |
+| ----------------------------------- | ------------------------------------------------- | ------------------------------------------------ |
+| Settings                            | `library.db`                                      | Your choices                                     |
+| Download queue                      | `library.db`                                      | So downloads survive a restart                   |
+| History                             | `library.db`                                      | The History page; can be turned off and cleared  |
+| Downloaded file hashes and post ids | `library.db`                                      | Skipping files you already have; can be cleared  |
+| Watchlist and favorites             | `library.db`                                      | The pages of the same name                       |
+| Activity log                        | `pawchive-downloader.log` in the app's log folder | Troubleshooting; at most about 10 MB             |
+| Recently opened links               | the interface's local storage                     | The start page                                   |
+| How you left the window             | the interface's local storage                     | A folded menu, open options, the Library's order |
+| Posts you opened                    | `library.db`                                      | Read markers in creator and listing views        |
+| Creator lists of each site          | `creators*.json`                                  | Creator search; fetched at most once a day       |
+| Browser extension pairings          | `library.db` (only a hash of each token)          | The browser extension bridge; can be removed     |
+| Library thumbnails                  | `thumbs` folder                                   | The Library page; safe to delete, made again     |
+| A library that could not be read    | `library.db.damaged-<time>`                       | Kept in case it can be repaired; safe to delete  |
 
 The Library looks through your download folders on this device for images
 and videos; nothing about them leaves the device.
