@@ -6,9 +6,10 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use tauri::{AppHandle, State};
-use tauri_plugin_opener::OpenerExt;
+use tauri::{AppHandle, Runtime, State};
 use tokio_util::sync::CancellationToken;
+#[cfg(not(target_os = "android"))]
+use {tauri::Manager, tauri_plugin_opener::Opener};
 
 use crate::core::Core;
 use crate::jobs::engine::{now_ms, JobAction};
@@ -121,6 +122,23 @@ pub fn ack_crash(core: State<'_, Core_>) -> R<()> {
     core.store.set("crash.seen", &now_ms())
 }
 
+/// The system's opener, which the real app always has. Not `app.opener()`,
+/// which panics without the plugin (tests).
+#[cfg(not(target_os = "android"))]
+fn opener<Rt: Runtime>(app: &AppHandle<Rt>) -> R<State<'_, Opener<Rt>>> {
+    app.try_state::<Opener<Rt>>()
+        .ok_or_else(|| "not-supported".to_string())
+}
+
+/// The Android shell talks to the app's own runtime; the commands are generic
+/// only so that tests can call them with another one.
+#[cfg(target_os = "android")]
+fn shell_app<Rt: Runtime>(app: &AppHandle<Rt>) -> R<&AppHandle> {
+    (app as &dyn std::any::Any)
+        .downcast_ref()
+        .ok_or_else(|| "not-supported".to_string())
+}
+
 // ------------------------------------------------------------------ settings
 
 #[tauri::command(async)]
@@ -129,7 +147,11 @@ pub fn get_settings(core: State<'_, Core_>) -> Settings {
 }
 
 #[tauri::command(async)]
-pub fn update_settings(app: AppHandle, core: State<'_, Core_>, patch: Value) -> R<Settings> {
+pub fn update_settings<Rt: Runtime>(
+    app: AppHandle<Rt>,
+    core: State<'_, Core_>,
+    patch: Value,
+) -> R<Settings> {
     let _edit = core.settings_edit.lock();
     let previous = core.settings();
     let next = settings::merge(&previous, &patch);
@@ -153,7 +175,7 @@ pub fn update_settings(app: AppHandle, core: State<'_, Core_>, patch: Value) -> 
 }
 
 #[tauri::command(async)]
-pub fn reset_settings(app: AppHandle, core: State<'_, Core_>) -> R<Settings> {
+pub fn reset_settings<Rt: Runtime>(app: AppHandle<Rt>, core: State<'_, Core_>) -> R<Settings> {
     let _edit = core.settings_edit.lock();
     let previous = core.settings();
     // Keep the things a reset would be annoying to lose.
@@ -168,13 +190,21 @@ pub fn reset_settings(app: AppHandle, core: State<'_, Core_>) -> R<Settings> {
 }
 
 #[tauri::command(async)]
-pub fn export_settings(app: AppHandle, core: State<'_, Core_>, path: String) -> R<()> {
+pub fn export_settings<Rt: Runtime>(
+    app: AppHandle<Rt>,
+    core: State<'_, Core_>,
+    path: String,
+) -> R<()> {
     let text = serde_json::to_string_pretty(&core.settings()).map_err(|e| e.to_string())?;
     write_text(&app, &path, &text)
 }
 
 #[tauri::command(async)]
-pub fn import_settings(app: AppHandle, core: State<'_, Core_>, path: String) -> R<Settings> {
+pub fn import_settings<Rt: Runtime>(
+    app: AppHandle<Rt>,
+    core: State<'_, Core_>,
+    path: String,
+) -> R<Settings> {
     let text = read_text(&app, &path)?;
     let value: Value = serde_json::from_str(&text).map_err(|_| "invalid-file".to_string())?;
     let _edit = core.settings_edit.lock();
@@ -475,7 +505,11 @@ pub async fn library_media(core: State<'_, Core_>) -> R<crate::gallery::Gallery>
 /// Opens a downloaded image or video in the program the system uses for
 /// it. Only files the library recorded, and only images and videos.
 #[tauri::command]
-pub async fn open_media(app: AppHandle, core: State<'_, Core_>, hash: String) -> R<()> {
+pub async fn open_media<Rt: Runtime>(
+    app: AppHandle<Rt>,
+    core: State<'_, Core_>,
+    hash: String,
+) -> R<()> {
     let hash = hash.to_ascii_lowercase();
     if !crate::gallery::is_hash(&hash) {
         return Err("missing".into());
@@ -485,9 +519,9 @@ pub async fn open_media(app: AppHandle, core: State<'_, Core_>, hash: String) ->
         return Err("missing".into());
     }
     #[cfg(target_os = "android")]
-    return crate::android::open_file(&app, &path.to_string_lossy()).await;
+    return crate::android::open_file(shell_app(&app)?, &path.to_string_lossy()).await;
     #[cfg(not(target_os = "android"))]
-    app.opener()
+    opener(&app)?
         .open_path(path.to_string_lossy(), None::<&str>)
         .map_err(|e| e.to_string())
 }
@@ -643,7 +677,11 @@ pub struct RestoreReport {
 }
 
 #[tauri::command(async)]
-pub fn export_backup(app: AppHandle, core: State<'_, Core_>, path: String) -> R<()> {
+pub fn export_backup<Rt: Runtime>(
+    app: AppHandle<Rt>,
+    core: State<'_, Core_>,
+    path: String,
+) -> R<()> {
     let backup = Backup {
         app: "Pawchive Downloader".into(),
         version: env!("CARGO_PKG_VERSION").into(),
@@ -660,7 +698,11 @@ pub fn export_backup(app: AppHandle, core: State<'_, Core_>, path: String) -> R<
 /// Restores a backup on top of what is here: settings are replaced, the
 /// watchlist, favorites and history gain what they do not have yet.
 #[tauri::command(async)]
-pub fn import_backup(app: AppHandle, core: State<'_, Core_>, path: String) -> R<RestoreReport> {
+pub fn import_backup<Rt: Runtime>(
+    app: AppHandle<Rt>,
+    core: State<'_, Core_>,
+    path: String,
+) -> R<RestoreReport> {
     let text = read_text_file(app.clone(), path)?;
     let backup: Backup = serde_json::from_str(&text).map_err(|_| "not-a-backup".to_string())?;
     let next = {
@@ -930,7 +972,12 @@ fn check_folder(dir: &str) -> R<()> {
 
 /// Whether a file can be written in the system's download folder.
 fn shared_storage_writable() -> bool {
-    let Some(root) = crate::settings::download_root() else {
+    writable_in(crate::settings::download_root())
+}
+
+/// Whether a file can be written in `root`, when there is one.
+fn writable_in(root: Option<PathBuf>) -> bool {
+    let Some(root) = root else {
         return false;
     };
     let probe = root.join(format!(".pawchive-write-test-{}", std::process::id()));
@@ -1113,7 +1160,11 @@ pub fn clear_history(core: State<'_, Core_>, also_known_files: bool) -> R<()> {
 }
 
 #[tauri::command(async)]
-pub fn export_history_csv(app: AppHandle, core: State<'_, Core_>, path: String) -> R<()> {
+pub fn export_history_csv<Rt: Runtime>(
+    app: AppHandle<Rt>,
+    core: State<'_, Core_>,
+    path: String,
+) -> R<()> {
     write_text(&app, &path, &history_to_csv(&core.store.list_history()))
 }
 
@@ -1317,7 +1368,11 @@ pub fn queue_favorites(core: State<'_, Core_>, keys: Vec<String>) -> R<Vec<Strin
 
 /// One link per line, with the title after a tab (KemonoDownloader's format).
 #[tauri::command(async)]
-pub fn export_favorites(app: AppHandle, core: State<'_, Core_>, path: String) -> R<u32> {
+pub fn export_favorites<Rt: Runtime>(
+    app: AppHandle<Rt>,
+    core: State<'_, Core_>,
+    path: String,
+) -> R<u32> {
     let favorites = core.store.list_favorites();
     let text: String = favorites
         .iter()
@@ -1328,7 +1383,11 @@ pub fn export_favorites(app: AppHandle, core: State<'_, Core_>, path: String) ->
 }
 
 #[tauri::command(async)]
-pub fn import_favorites(app: AppHandle, core: State<'_, Core_>, path: String) -> R<u32> {
+pub fn import_favorites<Rt: Runtime>(
+    app: AppHandle<Rt>,
+    core: State<'_, Core_>,
+    path: String,
+) -> R<u32> {
     let text = read_text(&app, &path)?;
     // Also the ones added from this file: a link listed twice counts once.
     let mut existing: std::collections::HashSet<String> = core
@@ -1389,14 +1448,14 @@ pub fn clear_logs(core: State<'_, Core_>) {
 }
 
 #[tauri::command(async)]
-pub fn export_logs(app: AppHandle, core: State<'_, Core_>, path: String) -> R<()> {
+pub fn export_logs<Rt: Runtime>(app: AppHandle<Rt>, core: State<'_, Core_>, path: String) -> R<()> {
     write_text(&app, &path, &core.log.export_text())
 }
 
 // -------------------------------------------------------------------- files
 
 #[tauri::command]
-pub async fn open_path(app: AppHandle, path: String) -> R<()> {
+pub async fn open_path<Rt: Runtime>(app: AppHandle<Rt>, path: String) -> R<()> {
     let p = PathBuf::from(&path);
     if !p.exists() {
         return Err("missing".into());
@@ -1410,11 +1469,11 @@ pub async fn open_path(app: AppHandle, path: String) -> R<()> {
 }
 
 /// A folder in the system's file manager.
-async fn open_folder(app: &AppHandle, path: &str) -> R<()> {
+async fn open_folder<Rt: Runtime>(app: &AppHandle<Rt>, path: &str) -> R<()> {
     #[cfg(target_os = "android")]
-    return crate::android::open_folder(app, path).await;
+    return crate::android::open_folder(shell_app(app)?, path).await;
     #[cfg(not(target_os = "android"))]
-    app.opener()
+    opener(app)?
         .open_path(path, None::<&str>)
         .map_err(|e| e.to_string())
 }
@@ -1423,7 +1482,7 @@ async fn open_folder(app: &AppHandle, path: &str) -> R<()> {
 /// still exists when it was moved or deleted. Android's file managers
 /// cannot point at a file, so there its folder opens.
 #[tauri::command]
-pub async fn reveal_path(app: AppHandle, path: String) -> R<bool> {
+pub async fn reveal_path<Rt: Runtime>(app: AppHandle<Rt>, path: String) -> R<bool> {
     let p = PathBuf::from(&path);
     // The app's own files on Android (a crash report) are out of reach of
     // any file manager: a text file opens by itself instead.
@@ -1433,12 +1492,12 @@ pub async fn reveal_path(app: AppHandle, path: String) -> R<bool> {
         if !(name.starts_with("crash-") && name.ends_with(".txt")) {
             return Err("not-in-storage".into());
         }
-        crate::android::open_file(&app, &path).await?;
+        crate::android::open_file(shell_app(&app)?, &path).await?;
         return Ok(true);
     }
     if p.exists() && !cfg!(target_os = "android") {
-        return app
-            .opener()
+        #[cfg(not(target_os = "android"))]
+        return opener(&app)?
             .reveal_item_in_dir(&p)
             .map(|_| true)
             .map_err(|e| e.to_string());
@@ -1471,7 +1530,7 @@ pub fn ensure_dir(path: String) -> R<()> {
 }
 
 #[tauri::command(async)]
-pub fn write_text_file(app: AppHandle, path: String, text: String) -> R<()> {
+pub fn write_text_file<Rt: Runtime>(app: AppHandle<Rt>, path: String, text: String) -> R<()> {
     // Exports only: never anything that could be run. A `content://`
     // address comes from Android's save dialog, which named the file.
     if !is_content_uri(&path) {
@@ -1493,7 +1552,7 @@ fn has_extension(path: &str, allowed: &[&str]) -> R<()> {
 }
 
 #[tauri::command(async)]
-pub fn read_text_file(app: AppHandle, path: String) -> R<String> {
+pub fn read_text_file<Rt: Runtime>(app: AppHandle<Rt>, path: String) -> R<String> {
     if !is_content_uri(&path) {
         has_extension(&path, &["txt", "csv", "md", "html", "htm", "json", "log"])?;
     }
@@ -1525,10 +1584,10 @@ fn is_content_uri(path: &str) -> bool {
 
 /// Writes an export to a path, or on Android to where the save dialog
 /// pointed.
-fn write_text(app: &AppHandle, path: &str, text: &str) -> R<()> {
+fn write_text<Rt: Runtime>(app: &AppHandle<Rt>, path: &str, text: &str) -> R<()> {
     #[cfg(target_os = "android")]
     if is_content_uri(path) {
-        return crate::android::write_uri(app, path, text);
+        return crate::android::write_uri(shell_app(app)?, path, text);
     }
     let _ = app;
     std::fs::write(path, text).map_err(|e| e.to_string())
@@ -1537,10 +1596,10 @@ fn write_text(app: &AppHandle, path: &str, text: &str) -> R<()> {
 /// A text file without the byte order mark Windows editors put in front
 /// (Notepad saves one): JSON would not parse and the first line of a list
 /// would not match.
-fn read_text(app: &AppHandle, path: &str) -> R<String> {
+fn read_text<Rt: Runtime>(app: &AppHandle<Rt>, path: &str) -> R<String> {
     #[cfg(target_os = "android")]
     let text = if is_content_uri(path) {
-        crate::android::read_uri(app, path)?
+        crate::android::read_uri(shell_app(app)?, path)?
     } else {
         read_local_text(path)?
     };
@@ -1560,7 +1619,7 @@ fn read_text(app: &AppHandle, path: &str) -> R<String> {
 /// Links shared to the app or opened with it before the interface was
 /// listening; after this call they come as `open-links` events (Android).
 #[tauri::command(async)]
-pub fn take_opened_links(app: AppHandle) -> Vec<String> {
+pub fn take_opened_links<Rt: Runtime>(app: AppHandle<Rt>) -> Vec<String> {
     #[cfg(target_os = "android")]
     if let Some(links) = tauri::Manager::try_state::<crate::android::OpenedLinks>(&app) {
         return links.take();
@@ -1577,9 +1636,9 @@ pub fn finish_setup(core: State<'_, Core_>) -> R<()> {
 
 /// Whether downloads may be written to shared storage (always on desktop).
 #[tauri::command]
-pub async fn storage_access(app: AppHandle) -> R<bool> {
+pub async fn storage_access<Rt: Runtime>(app: AppHandle<Rt>) -> R<bool> {
     #[cfg(target_os = "android")]
-    return crate::android::storage_granted(&app).await;
+    return crate::android::storage_granted(shell_app(&app)?).await;
     #[cfg(not(target_os = "android"))]
     {
         let _ = app;
@@ -1589,9 +1648,9 @@ pub async fn storage_access(app: AppHandle) -> R<bool> {
 
 /// Asks Android for access to shared storage; true once it is granted.
 #[tauri::command]
-pub async fn request_storage_access(app: AppHandle) -> R<bool> {
+pub async fn request_storage_access<Rt: Runtime>(app: AppHandle<Rt>) -> R<bool> {
     #[cfg(target_os = "android")]
-    return crate::android::request_storage(&app).await;
+    return crate::android::request_storage(shell_app(&app)?).await;
     #[cfg(not(target_os = "android"))]
     {
         let _ = app;
@@ -1602,9 +1661,9 @@ pub async fn request_storage_access(app: AppHandle) -> R<bool> {
 /// Whether links of the supported sites open the app (always on desktop,
 /// where the links are not handled).
 #[tauri::command]
-pub async fn link_access(app: AppHandle) -> R<bool> {
+pub async fn link_access<Rt: Runtime>(app: AppHandle<Rt>) -> R<bool> {
     #[cfg(target_os = "android")]
-    return crate::android::links_granted(&app).await;
+    return crate::android::links_granted(shell_app(&app)?).await;
     #[cfg(not(target_os = "android"))]
     {
         let _ = app;
@@ -1615,9 +1674,9 @@ pub async fn link_access(app: AppHandle) -> R<bool> {
 /// Android's "Open by default" page of the app, where the site links can be
 /// sent to the app.
 #[tauri::command]
-pub async fn open_link_settings(app: AppHandle) -> R<()> {
+pub async fn open_link_settings<Rt: Runtime>(app: AppHandle<Rt>) -> R<()> {
     #[cfg(target_os = "android")]
-    return crate::android::open_link_settings(&app).await;
+    return crate::android::open_link_settings(shell_app(&app)?).await;
     #[cfg(not(target_os = "android"))]
     {
         let _ = app;
@@ -1628,9 +1687,9 @@ pub async fn open_link_settings(app: AppHandle) -> R<()> {
 /// Android's notification settings of the app, for when the permission
 /// prompt was declined too often to be shown again.
 #[tauri::command]
-pub async fn open_notification_settings(app: AppHandle) -> R<()> {
+pub async fn open_notification_settings<Rt: Runtime>(app: AppHandle<Rt>) -> R<()> {
     #[cfg(target_os = "android")]
-    return crate::android::open_notification_settings(&app).await;
+    return crate::android::open_notification_settings(shell_app(&app)?).await;
     #[cfg(not(target_os = "android"))]
     {
         let _ = app;
@@ -1641,7 +1700,7 @@ pub async fn open_notification_settings(app: AppHandle) -> R<()> {
 /// The color behind Android's status and navigation bars, and whether their
 /// icons should be light (on a dark theme). Nothing elsewhere.
 #[tauri::command]
-pub async fn set_system_bars(app: AppHandle, dark: bool, color: String) -> R<()> {
+pub async fn set_system_bars<Rt: Runtime>(app: AppHandle<Rt>, dark: bool, color: String) -> R<()> {
     let valid = color.len() == 7
         && color.starts_with('#')
         && color[1..].chars().all(|c| c.is_ascii_hexdigit());
@@ -1649,7 +1708,7 @@ pub async fn set_system_bars(app: AppHandle, dark: bool, color: String) -> R<()>
         return Err("invalid-color".into());
     }
     #[cfg(target_os = "android")]
-    return crate::android::set_system_bars(&app, dark, &color).await;
+    return crate::android::set_system_bars(shell_app(&app)?, dark, &color).await;
     #[cfg(not(target_os = "android"))]
     {
         let _ = (app, dark);
@@ -1662,4 +1721,1175 @@ pub async fn set_system_bars(app: AppHandle, dark: bool, color: String) -> R<()>
 #[tauri::command]
 pub async fn check_updates(core: State<'_, Core_>) -> R<UpdateInfo> {
     Ok(updates::check(&core.client.http()).await)
+}
+
+/// Every command by the name and with the argument names the interface sends
+/// (src/lib/api.ts), on a mock app with a real core and a mock site.
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+    use std::time::{Duration, SystemTime};
+
+    use serde_json::{json, Value};
+    use wiremock::matchers::path;
+    use wiremock::{Mock, ResponseTemplate};
+
+    use super::*;
+    use crate::testing::*;
+
+    fn text(path: &Path) -> String {
+        path.to_string_lossy().into_owned()
+    }
+
+    fn read(path: &Path) -> String {
+        std::fs::read_to_string(path).unwrap()
+    }
+
+    /// A folder that cannot be made: there is a file in its way.
+    fn blocked_folder(rig: &Rig) -> String {
+        let file = rig.dir.path().join("a-file");
+        std::fs::write(&file, "x").unwrap();
+        text(&file.join("folder"))
+    }
+
+    fn unused_port() -> u16 {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.local_addr().unwrap().port()
+    }
+
+    fn refs(ids: &[&str]) -> Value {
+        let refs: Vec<Value> = ids
+            .iter()
+            .map(|id| json!({ "service": "patreon", "creatorId": "7", "postId": id }))
+            .collect();
+        json!({ "request": { "kind": "refs", "refs": refs } })
+    }
+
+    fn creator_args() -> Value {
+        json!({ "service": "patreon", "creatorId": "7" })
+    }
+
+    fn short_post(id: &str) -> Value {
+        json!({ "id": id, "user": "7", "service": "patreon", "title": format!("P{id}") })
+    }
+
+    fn len(value: &Value) -> usize {
+        value.as_array().expect("a list").len()
+    }
+
+    #[test]
+    fn app_info_tells_about_the_app_and_an_unseen_crash() {
+        let rig = rig();
+        let info = rig.ok("app_info", json!({}));
+        assert_eq!(info["version"], env!("CARGO_PKG_VERSION"));
+        assert_eq!(info["platform"], std::env::consts::OS);
+        assert_eq!(info["arch"], std::env::consts::ARCH);
+        assert_eq!(info["dataDir"], text(&rig.core.data_dir));
+        assert_eq!(info["channel"], "source");
+        assert_eq!(info["portable"], false);
+        assert_eq!(info["setupPending"], false);
+        assert_eq!(info["damagedLibrary"], Value::Null);
+        assert_eq!(info["lastCrash"], Value::Null);
+        assert!(info["userAgent"].as_str().is_some_and(|a| !a.is_empty()));
+        assert!(info["args"].is_array());
+        let log = Path::new(info["logFile"].as_str().unwrap());
+        assert!(log.is_file());
+
+        // The newest crash report counts, until it has been seen.
+        let logs = log.parent().unwrap();
+        for (name, age) in [("crash-old.txt", 600), ("crash-new.txt", 60)] {
+            let file = std::fs::File::create(logs.join(name)).unwrap();
+            file.set_modified(SystemTime::now() - Duration::from_secs(age))
+                .unwrap();
+        }
+        std::fs::write(logs.join("crash-note.log"), "").unwrap();
+        let last = rig.ok("app_info", json!({}))["lastCrash"].clone();
+        assert_eq!(last, text(&logs.join("crash-new.txt")));
+        rig.ok("ack_crash", json!({}));
+        assert_eq!(rig.ok("app_info", json!({}))["lastCrash"], Value::Null);
+
+        rig.core.store.set("setupPending", &true).unwrap();
+        assert_eq!(rig.ok("app_info", json!({}))["setupPending"], true);
+        rig.ok("finish_setup", json!({}));
+        assert_eq!(rig.ok("app_info", json!({}))["setupPending"], false);
+    }
+
+    #[test]
+    fn app_info_says_where_a_damaged_library_went() {
+        use tauri::Manager;
+        let mut rig = rig();
+        let data = rig.dir.path().join("damaged");
+        std::fs::create_dir_all(&data).unwrap();
+        std::fs::write(data.join("library.db"), "not a database ".repeat(400)).unwrap();
+        let core = Core::new(crate::core::CoreOptions {
+            data_dir: data,
+            log_file: None,
+            origin_override: Some(rig.server.uri()),
+            in_memory: false,
+            fast_timing: true,
+        })
+        .unwrap();
+        rig.app = app();
+        rig.app.manage(Arc::clone(&core));
+        rig.web = window(&rig.app);
+        let info = rig.ok("app_info", json!({}));
+        let aside = info["damagedLibrary"].as_str().unwrap();
+        assert!(aside.contains("library.db.damaged-"));
+        assert!(Path::new(aside).exists());
+        assert_eq!(info["logFile"], Value::Null);
+        assert_eq!(info["lastCrash"], Value::Null);
+        assert_eq!(info["setupPending"], true);
+    }
+
+    #[test]
+    fn settings_are_read_changed_and_announced() {
+        let rig = rig();
+        let announced = events(&rig.app, "settings");
+        assert_eq!(rig.ok("get_settings", json!({}))["theme"], "midnight");
+        let next = rig.ok(
+            "update_settings",
+            json!({ "patch": { "theme": "plum", "language": "de", "launchAtLogin": true } }),
+        );
+        assert_eq!(next["theme"], "plum");
+        assert_eq!(announced.try_recv().unwrap(), next);
+        assert_eq!(rig.core.settings().language, "de");
+        assert!(rig.core.settings().launch_at_login);
+
+        // A folder that cannot take files is refused and nothing changes.
+        let error = rig.fail(
+            "update_settings",
+            json!({ "patch": { "downloadDir": blocked_folder(&rig), "theme": "mint" } }),
+        );
+        assert!(error.starts_with("folder-unwritable: "), "{error}");
+        assert_eq!(rig.core.settings().theme, "plum");
+        assert!(announced.try_recv().is_err());
+        let other = text(&rig.dir.path().join("other"));
+        rig.ok(
+            "update_settings",
+            json!({ "patch": { "downloadDir": &other } }),
+        );
+        assert!(Path::new(&other).is_dir());
+
+        // A reset keeps the folder and does not ask to set up again.
+        let reset = rig.ok("reset_settings", json!({}));
+        assert_eq!(reset["theme"], "midnight");
+        assert_eq!(reset["downloadDir"], other);
+        assert_eq!(reset["onboarded"], true);
+        assert_eq!(announced.try_iter().last().unwrap(), reset);
+    }
+
+    #[test]
+    fn settings_travel_through_a_file() {
+        let rig = rig();
+        let file = text(&rig.dir.path().join("settings.json"));
+        rig.ok("update_settings", json!({ "patch": { "theme": "forest" } }));
+        rig.ok("export_settings", json!({ "path": &file }));
+        let mut saved: Value = serde_json::from_str(&read(Path::new(&file))).unwrap();
+        assert_eq!(saved["theme"], "forest");
+
+        // From another computer: its folder cannot be used here.
+        rig.ok("update_settings", json!({ "patch": { "theme": "mint" } }));
+        saved["downloadDir"] = json!(blocked_folder(&rig));
+        std::fs::write(&file, saved.to_string()).unwrap();
+        let announced = events(&rig.app, "settings");
+        let next = rig.ok("import_settings", json!({ "path": &file }));
+        assert_eq!(next["theme"], "forest");
+        assert_eq!(next["downloadDir"], text(&rig.out()));
+        assert_eq!(announced.try_recv().unwrap(), next);
+
+        std::fs::write(&file, "not json").unwrap();
+        assert_eq!(
+            rig.fail("import_settings", json!({ "path": &file })),
+            "invalid-file"
+        );
+        rig.fail("import_settings", json!({ "path": "no-such.json" }));
+    }
+
+    #[test]
+    fn templates_and_addresses_are_checked_as_typed() {
+        let rig = rig();
+        let preview = rig.ok(
+            "preview_templates",
+            json!({ "folder": "{creator}", "file": "{index}_{name}", "archive": "{title}" }),
+        );
+        assert!(preview["file"].as_str().unwrap().contains("Aster Vale"));
+        assert!(preview["file"].as_str().unwrap().contains("forest-morning"));
+        assert!(preview["archive"].as_str().unwrap().ends_with(".zip"));
+        assert_eq!(preview["folderError"], Value::Null);
+        assert_eq!(preview["fileError"], Value::Null);
+        let bad = rig.ok(
+            "preview_templates",
+            json!({ "folder": "../x", "file": "{nope}", "archive": "" }),
+        );
+        assert!(bad["folderError"].is_string());
+        assert!(bad["fileError"].is_string());
+        assert!(bad["archiveError"].is_string());
+
+        assert_eq!(
+            rig.ok("check_proxy_url", json!({ "url": "socks5h://127.0.0.1:9" })),
+            Value::Null
+        );
+        assert_eq!(
+            rig.ok("check_proxy_url", json!({ "url": "ftp://host" })),
+            "scheme"
+        );
+
+        let links = rig.ok(
+            "parse_links",
+            json!({ "text": "a https://pawchive.pw/patreon/user/1 b https://pawchive.pw/patreon/user/2/post/3" }),
+        );
+        assert_eq!(len(&links), 2);
+        assert_eq!(links[1]["url"], "https://pawchive.pw/patreon/user/2/post/3");
+        assert_eq!(links[1]["ref"]["kind"], "post");
+        // Typed without the https in front.
+        let typed = rig.ok(
+            "parse_links",
+            json!({ "text": " pawchive.pw/patreon/user/1 " }),
+        );
+        assert_eq!(typed[0]["url"], "pawchive.pw/patreon/user/1");
+        assert_eq!(typed[0]["ref"]["kind"], "creator");
+        assert_eq!(len(&rig.ok("parse_links", json!({ "text": "hello" }))), 0);
+    }
+
+    #[test]
+    fn a_connection_check_goes_through_the_proxy_asked_about() {
+        let rig = rig();
+        let problems = |report: Value| -> Vec<String> {
+            assert_eq!(report["script"], false);
+            report["sites"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|s| s["problem"].as_str().unwrap().to_string())
+                .collect()
+        };
+        // Nothing listens there.
+        let dead =
+            json!({ "mode": "custom", "url": format!("http://127.0.0.1:{}", unused_port()) });
+        let report = rig.ok("check_connection", json!({ "proxy": dead }));
+        assert_eq!(problems(report), ["proxy"; 3]);
+        // A server that will not open tunnels: the sites stay out of reach.
+        let refusing = json!({ "mode": "custom", "url": rig.server.uri() });
+        let report = rig.ok("check_connection", json!({ "proxy": refusing }));
+        assert_eq!(problems(report), ["connect"; 3]);
+        // Without one, the saved settings are what is checked.
+        rig.ok("update_settings", json!({ "patch": { "proxy": dead } }));
+        let report = rig.ok("check_connection", json!({ "proxy": null }));
+        assert_eq!(problems(report), ["proxy"; 3]);
+    }
+
+    #[test]
+    fn looking_for_proxies_stays_on_this_computer_when_one_is_chosen() {
+        use std::io::{Read, Write};
+        let rig = rig();
+        // With a proxy of one's own, only SOCKS proxies are looked for: they
+        // are recognised without connecting anywhere.
+        rig.ok(
+            "update_settings",
+            json!({ "patch": { "proxy": { "mode": "custom", "url": rig.server.uri() } } }),
+        );
+        // A stand-in SOCKS proxy on one of the usual ports that is free.
+        let fake = [20170, 10809, 10808, 2080, 1086]
+            .into_iter()
+            .find_map(|port| std::net::TcpListener::bind(("127.0.0.1", port)).ok());
+        let port = fake.as_ref().map(|f| f.local_addr().unwrap().port());
+        if let Some(listener) = fake {
+            std::thread::spawn(move || {
+                for mut stream in listener.incoming().flatten() {
+                    let mut greeting = [0u8; 3];
+                    if stream.read_exact(&mut greeting).is_ok() {
+                        let _ = stream.write_all(&[5, 0]);
+                    }
+                }
+            });
+        }
+        let found = rig.ok("find_proxies", json!({}));
+        for proxy in found.as_array().unwrap() {
+            let url = proxy["url"].as_str().unwrap();
+            assert!(url.starts_with("socks5h://127.0.0.1:"), "{url}");
+        }
+        if let Some(port) = port {
+            assert!(found.as_array().unwrap().iter().any(|p| p["port"] == port));
+        }
+    }
+
+    #[test]
+    fn a_post_and_its_creator_come_with_what_the_library_knows() {
+        let rig = rig();
+        rig.creator();
+        let (_, hash) = rig.post("1");
+        let args = json!({ "service": "patreon", "creatorId": "7", "postId": "1" });
+        let view = rig.ok("get_post", args.clone());
+        assert_eq!(view["post"]["title"], "Post 1");
+        assert_eq!(view["creator"]["name"], "Aster Vale");
+        assert_eq!(view["known"], json!([]));
+        assert_eq!(view["favorite"], false);
+        assert!(!rig
+            .core
+            .store
+            .seen_posts(&["patreon:7:1".into()])
+            .is_empty());
+
+        let saved = rig.dir.path().join("saved.bin");
+        std::fs::write(&saved, "x").unwrap();
+        rig.core
+            .store
+            .record_file(&hash, "patreon:7:1", &text(&saved), 1)
+            .unwrap();
+        rig.ok(
+            "add_favorite",
+            json!({ "input": { "service": "patreon", "creatorId": "7", "postId": "1", "title": "T" } }),
+        );
+        let view = rig.ok("get_post", args);
+        assert_eq!(view["known"], json!([hash]));
+        assert_eq!(view["favorite"], true);
+
+        let creator = rig.ok("get_creator", creator_args());
+        assert_eq!(creator["watched"], false);
+        assert_eq!(creator["favorite"], false);
+        rig.ok(
+            "add_watch",
+            json!({ "service": "patreon", "creatorId": "7", "name": "Aster" }),
+        );
+        rig.ok(
+            "add_favorite",
+            json!({ "input": { "service": "patreon", "creatorId": "7", "title": "Aster" } }),
+        );
+        let creator = rig.ok("get_creator", creator_args());
+        assert_eq!(creator["creator"]["name"], "Aster Vale");
+        assert_eq!(creator["watched"], true);
+        assert_eq!(creator["favorite"], true);
+
+        rig.serve(
+            "/api/v1/patreon/user/7/links",
+            json!([{ "id": "9", "service": "fanbox", "name": "Aster F" }]),
+        );
+        let linked = rig.ok("get_linked_accounts", creator_args());
+        assert_eq!(linked[0]["name"], "Aster F");
+
+        // What is not there is told apart from what went wrong.
+        let gone = json!({ "service": "patreon", "creatorId": "7", "postId": "404" });
+        assert_eq!(rig.fail("get_post", gone), "not-found");
+        let nobody = json!({ "service": "patreon", "creatorId": "8" });
+        assert_eq!(rig.fail("get_creator", nobody), "not-found");
+        rig.serve("/api/v1/patreon/user/8/links", json!("no list"));
+        let error = rig.fail(
+            "get_linked_accounts",
+            json!({ "service": "patreon", "creatorId": "8" }),
+        );
+        assert_ne!(error, "not-found");
+    }
+
+    #[test]
+    fn listings_mark_what_was_downloaded_and_opened() {
+        let rig = rig();
+        let posts = json!([short_post("1"), short_post("2"), short_post("3")]);
+        rig.serve("/api/v1/patreon/user/7/posts", posts.clone());
+        rig.serve("/api/v1/posts", json!({ "posts": posts }));
+        rig.core.store.record_post("patreon:7:1", "P1", 1).unwrap();
+        rig.core.store.mark_seen("patreon:7:2", 1).unwrap();
+
+        let page = rig.ok(
+            "get_creator_posts",
+            json!({ "service": "patreon", "creatorId": "7", "offset": 0, "query": "" }),
+        );
+        assert_eq!(len(&page["posts"]), 3);
+        assert_eq!(page["downloaded"], json!(["1"]));
+        assert_eq!(page["seen"], json!(["2"]));
+        assert_eq!(page["full"], false);
+        let page = rig.ok(
+            "get_recent_posts",
+            json!({ "offset": 0, "query": "cat", "site": "pawchive" }),
+        );
+        assert_eq!(len(&page["posts"]), 3);
+        assert_eq!(page["downloaded"], json!(["1"]));
+
+        let asked: Vec<String> = block(rig.server.received_requests())
+            .unwrap()
+            .iter()
+            .map(|r| r.url.query().unwrap_or_default().to_string())
+            .collect();
+        assert_eq!(asked, ["o=0", "o=0&q=cat"], "no empty search");
+
+        let none = json!({ "service": "patreon", "creatorId": "8", "offset": 0, "query": null });
+        assert_eq!(rig.fail("get_creator_posts", none), "not-found");
+        block(rig.server.reset());
+        let args = json!({ "offset": 50, "query": null, "site": "kemono" });
+        assert_eq!(rig.fail("get_recent_posts", args), "not-found");
+    }
+
+    #[test]
+    fn creators_are_found_in_the_site_list() {
+        let rig = rig();
+        rig.serve(
+            "/api/v1/creators",
+            json!([
+                { "id": "1", "name": "Aster Vale", "service": "patreon", "favorited": 5 },
+                { "id": "2", "name": "Aster Bloom", "service": "fanbox", "favorited": 50 },
+                { "id": "3", "name": "Cedar", "service": "patreon", "favorited": 1 },
+            ]),
+        );
+        let search = |service: Value, limit: Value| {
+            rig.ok(
+                "search_creators",
+                json!({ "query": "aster", "service": service, "sort": "favorited",
+                    "limit": limit, "refresh": null, "site": null }),
+            )
+        };
+        let all = search(json!(""), Value::Null);
+        assert_eq!(all["total"], 2);
+        assert_eq!(all["size"], 3);
+        assert_eq!(all["creators"][0]["name"], "Aster Bloom");
+        let one = search(Value::Null, json!(1));
+        assert_eq!((len(&one["creators"]), one["total"].as_u64()), (1, Some(2)));
+        let patreon = search(json!("patreon"), Value::Null);
+        assert_eq!(patreon["creators"][0]["name"], "Aster Vale");
+        assert_eq!(patreon["total"], 1);
+
+        // A refresh that fails keeps the list there is.
+        block(rig.server.reset());
+        let again = rig.ok(
+            "search_creators",
+            json!({ "query": "cedar", "refresh": true }),
+        );
+        assert_eq!(again["creators"][0]["name"], "Cedar");
+        // With no list at all the failure is reported.
+        assert_eq!(
+            rig.fail("search_creators", json!({ "query": "a", "site": "kemono" })),
+            "not-found"
+        );
+    }
+
+    #[test]
+    fn jobs_are_queued_once_and_can_be_steered() {
+        let rig = rig();
+        rig.slow("/api/v1/patreon/user/7/post/1");
+        let first = rig.ok("create_job", refs(&["1"]));
+        assert_eq!(first["duplicate"], false);
+        let again = rig.ok("create_job", refs(&["1"]));
+        assert_eq!(again["duplicate"], true);
+        assert_eq!(again["jobId"], first["jobId"]);
+        let id = first["jobId"].as_str().unwrap();
+        let status = || rig.ok("list_jobs", json!({}))[0]["status"].clone();
+        assert_eq!(status(), "resolving");
+        rig.ok("job_action", json!({ "jobId": id, "action": "pause" }));
+        assert_eq!(status(), "paused");
+        rig.ok("jobs_action_all", json!({ "action": "resume" }));
+        assert_eq!(status(), "resolving");
+        rig.ok("job_action", json!({ "jobId": id, "action": "cancel" }));
+        assert_eq!(status(), "cancelled");
+        rig.ok("clear_finished", json!({}));
+        assert_eq!(len(&rig.ok("list_jobs", json!({}))), 0);
+
+        let mut request = refs(&["2"]);
+        request["request"]["options"] = json!({ "downloadDir": blocked_folder(&rig) });
+        assert!(rig
+            .fail("create_job", request)
+            .starts_with("folder-unwritable: "));
+        assert_eq!(len(&rig.ok("list_jobs", json!({}))), 0);
+    }
+
+    #[test]
+    fn a_failed_file_can_be_retried_on_its_own() {
+        let rig = rig();
+        rig.creator();
+        let (post, _) = rig.post("1");
+        let file = format!("/data{}", post["file"]["path"].as_str().unwrap());
+        // The file is missing on the server for now.
+        block(
+            Mock::given(path(file.as_str()))
+                .respond_with(ResponseTemplate::new(404))
+                .with_priority(1)
+                .up_to_n_times(1)
+                .mount(&rig.server),
+        );
+        rig.start();
+        let id = rig.ok("create_job", refs(&["1"]))["jobId"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        rig.wait_for_job(&id);
+        let failed = || {
+            rig.ok("job_items", json!({ "jobId": &id }))
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|i| i["status"] == "failed")
+                .cloned()
+        };
+        let item = failed().expect("the file failed");
+        rig.ok("retry_item", json!({ "jobId": &id, "itemId": item["id"] }));
+        wait_until("the retry", || {
+            rig.ok("job_items", json!({ "jobId": &id }))
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|i| i["status"] == "done")
+        });
+    }
+
+    #[test]
+    fn a_finished_download_is_in_the_history_until_removed() {
+        let rig = rig();
+        rig.creator();
+        rig.post("1");
+        rig.start();
+        let id = rig.ok("create_job", refs(&["1"]))["jobId"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        rig.wait_for_job(&id);
+        assert!(rig
+            .ok("job_items", json!({ "jobId": &id }))
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|i| i["status"] == "done"));
+        wait_until("the history", || {
+            len(&rig.ok("list_history", json!({}))) == 1
+        });
+        let entry = rig.ok("list_history", json!({}))[0]["id"].clone();
+        assert!(rig.ok("library_counts", json!({}))["files"].as_u64() > Some(0));
+        let stats = rig.ok("library_stats", json!({}));
+        assert_eq!(stats["downloads"], 1);
+        assert_eq!(stats["posts"], 1);
+
+        let csv = rig.dir.path().join("history.csv");
+        rig.ok("export_history_csv", json!({ "path": text(&csv) }));
+        assert!(read(&csv).starts_with("finished,title,"));
+        assert_eq!(read(&csv).lines().count(), 2);
+
+        // Again, also what was downloaded before.
+        let again = rig.ok("redownload", json!({ "id": entry }));
+        rig.wait_for_job(again.as_str().unwrap());
+        assert_eq!(rig.fail("redownload", json!({ "id": "nope" })), "not-found");
+        let mut empty = rig.core.store.list_history()[0].clone();
+        empty.id = "empty".into();
+        empty.refs.clear();
+        rig.core.store.add_history(&empty).unwrap();
+        assert_eq!(
+            rig.fail("redownload", json!({ "id": "empty" })),
+            "nothing-to-download"
+        );
+
+        rig.ok("remove_history", json!({ "ids": ["empty"] }));
+        assert!(rig.core.store.get_history("empty").is_none());
+        rig.ok("clear_history", json!({ "alsoKnownFiles": false }));
+        assert_eq!(len(&rig.ok("list_history", json!({}))), 0);
+        assert!(rig.ok("library_counts", json!({}))["files"].as_u64() > Some(0));
+        rig.ok("forget_known", json!({}));
+        assert_eq!(rig.ok("library_counts", json!({}))["files"], 0);
+    }
+
+    #[test]
+    fn pasted_links_become_jobs_by_creator() {
+        let rig = rig();
+        // Slow enough that the jobs are still waiting when pasted again.
+        block(
+            Mock::given(wiremock::matchers::any())
+                .respond_with(ResponseTemplate::new(404).set_delay(Duration::from_secs(20)))
+                .mount(&rig.server),
+        );
+        let text_of_links = "https://pawchive.pw/patreon/user/7/post/1
+            https://pawchive.pw/patreon/user/8/post/5
+            https://pawchive.pw/patreon/user/7/post/2
+            https://pawchive.pw/patreon/user/9
+            https://pawchive.pw/posts";
+        let results = rig.ok(
+            "queue_links",
+            json!({ "text": text_of_links, "options": null }),
+        );
+        let of = |end: &str| {
+            results
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|r| r["url"].as_str().unwrap().ends_with(end))
+                .unwrap_or_else(|| panic!("{end} in {results}"))
+                .clone()
+        };
+        assert_eq!(len(&results), 5);
+        assert_eq!(of("7/post/1")["jobId"], of("7/post/2")["jobId"]);
+        assert_ne!(of("7/post/1")["jobId"], of("8/post/5")["jobId"]);
+        assert!(of("user/9")["jobId"].is_string());
+        assert_eq!(of("/posts")["error"], "unsupported");
+        assert_eq!(of("/posts")["jobId"], Value::Null);
+        assert_eq!(len(&rig.ok("list_jobs", json!({}))), 3);
+
+        let again = rig.ok("queue_links", json!({ "text": text_of_links }));
+        assert!(again
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|r| r["error"].is_null())
+            .all(|r| r["duplicate"] == true));
+        let error = rig.fail(
+            "queue_links",
+            json!({ "text": text_of_links, "options": { "downloadDir": blocked_folder(&rig) } }),
+        );
+        assert!(error.starts_with("folder-unwritable: "));
+    }
+
+    #[test]
+    fn the_watchlist_finds_and_queues_new_posts_once() {
+        let rig = rig();
+        let add = json!({ "service": "patreon", "creatorId": "7", "name": "Aster" });
+        assert_eq!(rig.ok("add_watch", add.clone()), true);
+        assert_eq!(rig.ok("add_watch", add), false);
+        let entry = || rig.ok("list_watch", json!({}))[0].clone();
+        let new_ids = || -> Vec<String> {
+            entry()["newPosts"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|p| p["id"].as_str().unwrap().to_string())
+                .collect()
+        };
+
+        rig.ok("set_watch_auto", json!({ "key": "patreon:7", "on": true }));
+        assert_eq!(entry()["autoDownload"], true);
+        rig.ok("set_watch_auto", json!({ "key": "patreon:7", "on": false }));
+        rig.ok("set_watch_auto", json!({ "key": "nobody", "on": true }));
+        assert_eq!(entry()["autoDownload"], false);
+
+        let folder = text(&rig.dir.path().join("aster"));
+        let options = |dir: &str| {
+            rig.ok(
+                "set_watch_options",
+                json!({ "key": "patreon:7", "options": { "downloadDir": dir, "mode": "zip" } }),
+            );
+            entry()["options"].clone()
+        };
+        assert_eq!(options(&folder)["downloadDir"], folder);
+        let relative = options("relative/folder");
+        assert_eq!(relative["downloadDir"], Value::Null);
+        assert_eq!(relative["mode"], "zip");
+        rig.ok(
+            "set_watch_options",
+            json!({ "key": "nobody", "options": {} }),
+        );
+        assert_eq!(entry()["options"]["mode"], "zip");
+
+        // The first check takes what is there as known.
+        let page = |ids: &[&str]| {
+            let posts: Vec<Value> = ids.iter().map(|id| short_post(id)).collect();
+            Mock::given(path("/api/v1/patreon/user/7/posts"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(posts))
+        };
+        block(page(&["1"]).up_to_n_times(1).mount(&rig.server));
+        block(page(&["4", "3", "2", "1"]).mount(&rig.server));
+        let report = rig.ok("check_watch", json!({ "keys": null }));
+        assert_eq!(
+            (report["checked"].as_u64(), report["found"].as_u64()),
+            (Some(1), Some(0))
+        );
+        let report = rig.ok("check_watch", json!({ "keys": ["patreon:7"] }));
+        assert_eq!(report["found"], 3);
+        assert_eq!(new_ids(), ["4", "3", "2"]);
+
+        // Only what is new is queued, and only once.
+        let queued = rig.ok(
+            "queue_watch_new",
+            json!({ "key": "patreon:7", "ids": ["3", "99"] }),
+        );
+        assert!(queued.is_string());
+        assert_eq!(new_ids(), ["4", "2"]);
+        assert_eq!(rig.ok("list_jobs", json!({}))[0]["title"], "Aster (1 new)");
+        rig.ok(
+            "mark_watch_seen",
+            json!({ "key": "patreon:7", "ids": ["4"] }),
+        );
+        assert_eq!(new_ids(), ["2"]);
+        rig.ok("mark_watch_seen", json!({ "key": "nobody", "ids": null }));
+        assert_eq!(new_ids(), ["2"]);
+        let rest = rig.ok(
+            "queue_watch_new",
+            json!({ "key": "patreon:7", "ids": null }),
+        );
+        assert!(rest.is_string());
+        let none = rig.ok(
+            "queue_watch_new",
+            json!({ "key": "patreon:7", "ids": null }),
+        );
+        assert_eq!(none, Value::Null);
+        assert_eq!(
+            rig.fail("queue_watch_new", json!({ "key": "nobody", "ids": null })),
+            "not-found"
+        );
+        rig.ok("mark_watch_seen", json!({ "key": null, "ids": null }));
+        rig.ok("remove_watch", json!({ "keys": ["patreon:7"] }));
+        assert_eq!(len(&rig.ok("list_watch", json!({}))), 0);
+    }
+
+    #[test]
+    fn favorites_are_kept_edited_and_downloaded() {
+        let rig = rig();
+        let post = json!({ "input": { "service": "patreon", "creatorId": "7", "postId": "1",
+            "title": "Spring", "creatorName": "Aster Vale" } });
+        let creator = json!({ "input": { "service": "patreon", "creatorId": "7",
+            "title": "Aster Vale" } });
+        let added = rig.ok("add_favorite", post.clone());
+        assert_eq!(added["key"], "p:patreon:7:1");
+        assert_eq!(rig.ok("add_favorite", post)["addedAt"], added["addedAt"]);
+        assert_eq!(rig.ok("add_favorite", creator)["kind"], "creator");
+        assert_eq!(len(&rig.ok("list_favorites", json!({}))), 2);
+
+        rig.ok(
+            "update_favorite",
+            json!({ "key": "p:patreon:7:1", "title": "  Spring\tbook  ", "note": "n".repeat(2500) }),
+        );
+        let stored = rig
+            .core
+            .store
+            .list_favorites()
+            .into_iter()
+            .find(|f| f.key == "p:patreon:7:1")
+            .unwrap();
+        assert_eq!(stored.title, "Spring\tbook");
+        assert_eq!(stored.note.len(), 2000);
+        assert_eq!(
+            rig.fail(
+                "update_favorite",
+                json!({ "key": "p:x:1:1", "title": "", "note": "" })
+            ),
+            "not-found"
+        );
+
+        // Links with their titles, a tab in a title made harmless.
+        let file = rig.dir.path().join("favorites.txt");
+        let count = rig.ok("export_favorites", json!({ "path": text(&file) }));
+        assert_eq!(count, 2);
+        let written = read(&file);
+        assert!(written.contains("https://pawchive.pw/patreon/user/7/post/1\tSpring book\n"));
+        assert!(written.contains("https://pawchive.pw/patreon/user/7\tAster Vale\n"));
+
+        let jobs = rig.ok(
+            "queue_favorites",
+            json!({ "keys": ["p:patreon:7:1", "c:patreon:7", "nope"] }),
+        );
+        assert_eq!(len(&jobs), 2);
+        assert_eq!(len(&rig.ok("list_jobs", json!({}))), 2);
+        assert!(rig
+            .core
+            .store
+            .list_favorites()
+            .iter()
+            .all(|f| f.last_downloaded_at.is_some()));
+
+        rig.ok("remove_favorites", json!({ "keys": ["c:patreon:7"] }));
+        assert_eq!(len(&rig.ok("list_favorites", json!({}))), 1);
+    }
+
+    #[test]
+    fn favorites_are_imported_from_a_list_of_links() {
+        let rig = rig();
+        let file = rig.dir.path().join("list.txt");
+        std::fs::write(
+            &file,
+            "\u{feff}https://pawchive.pw/patreon/user/7/post/1\t Spring \r\n\
+             https://pawchive.pw/patreon/user/7/post/2\r\n\
+             https://pawchive.pw/patreon/user/7\tAster\r\n\
+             https://pawchive.pw/patreon/user/8\r\n\
+             https://pawchive.pw/patreon/user/7\tAgain\r\n\
+             not a link\r\n",
+        )
+        .unwrap();
+        assert_eq!(
+            rig.ok("import_favorites", json!({ "path": text(&file) })),
+            4
+        );
+        let mut titles: Vec<String> = rig
+            .core
+            .store
+            .list_favorites()
+            .into_iter()
+            .map(|f| f.title)
+            .collect();
+        titles.sort();
+        assert_eq!(titles, ["2", "8", "Aster", "Spring"]);
+        assert_eq!(
+            rig.ok("import_favorites", json!({ "path": text(&file) })),
+            0
+        );
+    }
+
+    #[test]
+    fn a_backup_restores_what_is_missing() {
+        let old = rig();
+        old.ok("update_settings", json!({ "patch": { "theme": "plum" } }));
+        old.ok(
+            "add_watch",
+            json!({ "service": "patreon", "creatorId": "7", "name": "Aster" }),
+        );
+        old.ok(
+            "add_favorite",
+            json!({ "input": { "service": "patreon", "creatorId": "7", "title": "Aster" } }),
+        );
+        let entry: crate::store::records::HistoryEntry =
+            crate::store::records::HistoryEntry::sample("h1", 5);
+        old.core.store.add_history(&entry).unwrap();
+        let file = old.dir.path().join("backup.json");
+        old.ok("export_backup", json!({ "path": text(&file) }));
+
+        let new = rig();
+        // Folders of the other computer that cannot be used here.
+        let mut backup: Value = serde_json::from_str(&read(&file)).unwrap();
+        assert_eq!(backup["app"], "Pawchive Downloader");
+        backup["settings"]["downloadDir"] = json!(blocked_folder(&new));
+        backup["watch"][0]["options"]["downloadDir"] = json!(text(&new.dir.path().join("a-file")));
+        std::fs::write(&file, backup.to_string()).unwrap();
+
+        let announced = events(&new.app, "settings");
+        let report = new.ok("import_backup", json!({ "path": text(&file) }));
+        assert_eq!(report, json!({ "watch": 1, "favorites": 1, "history": 1 }));
+        assert_eq!(announced.try_recv().unwrap()["theme"], "plum");
+        assert_eq!(new.core.settings().download_dir, text(&new.out()));
+        assert_eq!(new.core.watcher.list()[0].options.download_dir, None);
+        assert_eq!(new.core.store.list_favorites()[0].title, "Aster");
+        assert_eq!(new.core.store.list_history()[0].id, "h1");
+        assert!(new.core.log.entries().iter().any(|e| e
+            .message
+            .starts_with("Restored a backup: 1 watched creators")));
+
+        let again = new.ok("import_backup", json!({ "path": text(&file) }));
+        assert_eq!(again, json!({ "watch": 0, "favorites": 0, "history": 0 }));
+        std::fs::write(&file, "{}").unwrap();
+        assert_eq!(
+            new.fail("import_backup", json!({ "path": text(&file) })),
+            "not-a-backup"
+        );
+        new.fail("import_backup", json!({ "path": "backup.exe" }));
+    }
+
+    #[test]
+    fn the_log_can_be_read_saved_and_emptied() {
+        let rig = rig();
+        rig.core.log.info("something happened");
+        let logs = rig.ok("get_logs", json!({}));
+        assert!(logs
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["message"] == "something happened" && e["level"] == "info"));
+        let file = rig.dir.path().join("log.txt");
+        rig.ok("export_logs", json!({ "path": text(&file) }));
+        assert!(read(&file).contains("[INFO] something happened"));
+        rig.ok("clear_logs", json!({}));
+        assert_eq!(len(&rig.ok("get_logs", json!({}))), 0);
+    }
+
+    #[test]
+    fn text_files_are_only_read_and_written_as_text() {
+        let rig = rig();
+        let at = |name: &str| text(&rig.dir.path().join(name));
+        for name in ["a.exe", "a.bat", "a"] {
+            let args = json!({ "path": at(name), "text": "x" });
+            assert_eq!(rig.fail("write_text_file", args), "file-type");
+            assert!(!Path::new(&at(name)).exists());
+        }
+        rig.ok(
+            "write_text_file",
+            json!({ "path": at("a.CSV"), "text": "\u{feff}a,b" }),
+        );
+        assert_eq!(
+            rig.ok("read_text_file", json!({ "path": at("a.CSV") })),
+            "a,b"
+        );
+        assert_eq!(
+            rig.fail("read_text_file", json!({ "path": at("a.key") })),
+            "file-type"
+        );
+        std::fs::write(at("b.txt"), [0xff, 0xfe, 0x00]).unwrap();
+        assert_eq!(
+            rig.fail("read_text_file", json!({ "path": at("b.txt") })),
+            "not-text"
+        );
+        let big = std::fs::File::create(at("big.txt")).unwrap();
+        big.set_len(MAX_TEXT_FILE + 1).unwrap();
+        assert_eq!(
+            rig.fail("read_text_file", json!({ "path": at("big.txt") })),
+            "too-large"
+        );
+        rig.fail("read_text_file", json!({ "path": at("missing.txt") }));
+        rig.fail(
+            "write_text_file",
+            json!({ "path": at("no/such/folder.txt"), "text": "x" }),
+        );
+    }
+
+    /// No opener is there in tests, so "not-supported" means the path passed
+    /// every check and would have been handed to the system.
+    #[test]
+    fn only_folders_are_opened_and_missing_files_reveal_their_folder() {
+        let rig = rig();
+        let folder = rig.dir.path().join("downloads");
+        let file = folder.join("a.png");
+        assert_eq!(
+            rig.fail("open_path", json!({ "path": text(&folder) })),
+            "missing"
+        );
+        rig.ok("ensure_dir", json!({ "path": text(&folder) }));
+        assert!(folder.is_dir());
+        std::fs::write(&file, "x").unwrap();
+        assert_eq!(rig.ok("path_exists", json!({ "path": text(&file) })), true);
+        assert_eq!(
+            rig.fail("open_path", json!({ "path": text(&file) })),
+            "not-a-folder"
+        );
+        assert_eq!(
+            rig.fail("open_path", json!({ "path": text(&folder) })),
+            "not-supported"
+        );
+        assert_eq!(
+            rig.fail("reveal_path", json!({ "path": text(&file) })),
+            "not-supported"
+        );
+        let moved = folder.join("gone").join("b.png");
+        assert_eq!(
+            rig.ok("path_exists", json!({ "path": text(&moved) })),
+            false
+        );
+        for path in [text(&moved), text(&folder.join("b.png"))] {
+            assert_eq!(
+                rig.fail("reveal_path", json!({ "path": path })),
+                "not-supported"
+            );
+        }
+        assert_eq!(
+            rig.fail("reveal_path", json!({ "path": "no-such-folder/a.png" })),
+            "missing"
+        );
+        let error = rig.fail("ensure_dir", json!({ "path": blocked_folder(&rig) }));
+        assert!(error.starts_with("folder-unwritable: "));
+    }
+
+    #[test]
+    fn android_only_questions_have_quiet_answers_elsewhere() {
+        let rig = rig();
+        assert_eq!(rig.ok("take_opened_links", json!({})), json!([]));
+        assert_eq!(rig.ok("storage_access", json!({})), true);
+        assert_eq!(rig.ok("request_storage_access", json!({})), true);
+        assert_eq!(rig.ok("link_access", json!({})), true);
+        assert_eq!(rig.fail("open_link_settings", json!({})), "not-supported");
+        assert_eq!(
+            rig.fail("open_notification_settings", json!({})),
+            "not-supported"
+        );
+        rig.ok(
+            "set_system_bars",
+            json!({ "dark": true, "color": "#0c0E13" }),
+        );
+        for color in ["red", "#12345", "#12345g", "1234567"] {
+            let args = json!({ "dark": false, "color": color });
+            assert_eq!(rig.fail("set_system_bars", args), "invalid-color");
+        }
+        assert!(writable_in(Some(rig.dir.path().to_path_buf())));
+        assert!(!writable_in(Some(rig.dir.path().join("missing"))));
+        assert!(!writable_in(None));
+        assert!(!shared_storage_writable(), "no shared folder on computers");
+    }
+
+    #[test]
+    fn a_dead_media_server_is_pointed_out() {
+        let rig = rig();
+        let up = format!("{}/x.jpg", rig.server.uri());
+        let check = rig.ok("check_media", json!({ "url": up }));
+        assert_eq!(check["reachable"], true, "any answer counts");
+        let port = unused_port();
+        let down = format!("http://127.0.0.1:{port}/x.jpg");
+        let expected = json!({ "reachable": false, "host": format!("127.0.0.1:{port}") });
+        assert_eq!(rig.ok("check_media", json!({ "url": &down })), expected);
+        // Remembered, and shown with the queue.
+        assert_eq!(rig.ok("check_media", json!({ "url": &down })), expected);
+        assert!(rig.core.client.media_down(&down).is_some());
+    }
+
+    #[test]
+    fn the_browser_extension_is_paired_and_removed_from_settings() {
+        let rig = rig();
+        let status = rig.ok("bridge_status", json!({}));
+        assert_eq!(status["running"], false);
+        assert_eq!(status["code"], Value::Null);
+        let pairing = rig.ok("bridge_pair", json!({}));
+        let code = pairing["code"].as_str().unwrap();
+        assert_eq!(code.len(), 6);
+        assert!(code.bytes().all(|b| b.is_ascii_digit()));
+        assert!(pairing["codeExpiresAt"].as_i64() > Some(now_ms()));
+        let cancelled = rig.ok("bridge_cancel_pairing", json!({}));
+        assert_eq!(cancelled["code"], Value::Null);
+
+        rig.core
+            .store
+            .set(
+                "bridge.pairings",
+                &json!([{ "id": "a", "name": "Firefox", "createdAt": 1, "tokenHash": "00" }]),
+            )
+            .unwrap();
+        assert_eq!(len(&rig.ok("bridge_status", json!({}))["pairings"]), 1);
+        let left = rig.ok("bridge_revoke", json!({ "id": "a" }));
+        assert_eq!(len(&left["pairings"]), 0);
+    }
+
+    #[test]
+    fn what_happens_when_done_is_chosen_for_the_session() {
+        let rig = rig();
+        let chosen = || rig.ok("queue_status", json!({}))["whenDone"].clone();
+        assert_eq!(chosen(), "nothing");
+        // Nothing runs the queue here, and tests cannot put anything to sleep.
+        for action in ["quit", "sleep", "shutdown"] {
+            rig.ok("set_when_done", json!({ "action": action }));
+            assert_eq!(chosen(), action);
+        }
+        // Calling off is for a running countdown; there is none.
+        rig.ok("cancel_when_done", json!({}));
+        assert_eq!(chosen(), "shutdown");
+        rig.ok("set_when_done", json!({ "action": "nothing" }));
+        assert_eq!(chosen(), "nothing");
+    }
+
+    #[test]
+    fn a_failed_update_check_says_why_and_offers_nothing() {
+        let rig = rig();
+        // Nothing leaves the computer: no request can be made at all.
+        rig.core.client.set_http(crate::net::http::blocked_client());
+        let info = rig.ok("check_updates", json!({}));
+        assert_eq!(info["current"], env!("CARGO_PKG_VERSION"));
+        assert_eq!(info["available"], false);
+        assert_eq!(info["latest"], Value::Null);
+        assert!(info["error"].is_string());
+    }
+
+    #[test]
+    fn missing_files_are_found_forgotten_and_fetched_again() {
+        let rig = rig();
+        let gone = text(&rig.dir.path().join("gone.png"));
+        let record = || {
+            rig.core
+                .store
+                .record_file("h1", "patreon:7:1", &gone, 1)
+                .unwrap();
+        };
+        record();
+        let check = rig.ok("check_library", json!({}));
+        assert_eq!(check["missingFiles"], 1);
+        assert_eq!(check["posts"][0]["post"], "patreon:7:1");
+        let posts = check["posts"].clone();
+        let repair = |posts: &Value, redownload: bool| {
+            rig.ok(
+                "repair_library",
+                json!({ "posts": posts, "redownload": redownload }),
+            )
+        };
+        assert_eq!(repair(&posts, false), Value::Null);
+        assert_eq!(rig.ok("check_library", json!({}))["missingFiles"], 0);
+        assert_eq!(len(&rig.ok("list_jobs", json!({}))), 0);
+
+        record();
+        assert!(repair(&posts, true).is_string());
+        assert_eq!(
+            rig.ok("list_jobs", json!({}))[0]["title"],
+            "Missing files (posts: 1)"
+        );
+        assert_eq!(repair(&json!([]), true), Value::Null);
+        let odd = json!([{ "post": "not-a-post", "hashes": [] }]);
+        assert_eq!(repair(&odd, true), Value::Null);
+        assert_eq!(len(&rig.ok("list_jobs", json!({}))), 1);
+    }
+
+    #[test]
+    fn the_library_shows_media_and_opens_only_that() {
+        let rig = rig();
+        std::fs::create_dir_all(rig.out()).unwrap();
+        let record = |name: &str, seed: &str| {
+            let file = rig.out().join(name);
+            std::fs::write(&file, name).unwrap();
+            let hash = seed.repeat(64);
+            rig.core
+                .store
+                .record_file(&hash, "patreon:7:1", &text(&file), 1)
+                .unwrap();
+            (hash, file)
+        };
+        let (picture, _) = record("a.png", "a");
+        let (notes, _) = record("notes.txt", "b");
+        let (removed, path) = record("c.png", "c");
+        std::fs::remove_file(path).unwrap();
+        // Not recorded: the scan of the download folder finds it.
+        std::fs::write(rig.out().join("found.jpg"), "found").unwrap();
+
+        let gallery = rig.ok("library_media", json!({}));
+        let files: Vec<(String, String)> = gallery["posts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|p| p["files"].as_array().unwrap())
+            .map(|f| {
+                (
+                    f["name"].as_str().unwrap().to_string(),
+                    f["hash"].as_str().unwrap().to_string(),
+                )
+            })
+            .collect();
+        let hash_of = |name: &str| files.iter().find(|f| f.0 == name).map(|f| f.1.clone());
+        assert_eq!(hash_of("a.png"), Some(picture.clone()), "{files:?}");
+        assert_eq!(hash_of("c.png"), None);
+        let found = hash_of("found.jpg").expect("the scanned file");
+
+        // "not-supported": allowed through to the system, which tests lack.
+        for hash in [picture.to_ascii_uppercase(), found] {
+            assert_eq!(
+                rig.fail("open_media", json!({ "hash": hash })),
+                "not-supported"
+            );
+        }
+        for hash in [notes, removed, "d".repeat(64), "../a.png".into()] {
+            assert_eq!(rig.fail("open_media", json!({ "hash": hash })), "missing");
+        }
+    }
+
+    #[test]
+    fn a_folder_is_organized_and_put_back() {
+        let rig = rig();
+        rig.creator();
+        let (post, _) = rig.post("1");
+        rig.serve("/api/v1/patreon/user/7/posts", json!([post]));
+        rig.serve(
+            "/api/v1/creators",
+            json!([{ "id": "7", "name": "Aster Vale", "service": "patreon" }]),
+        );
+        let source = rig.dir.path().join("old");
+        let loose = source.join("Aster Vale").join("loose.bin");
+        std::fs::create_dir_all(loose.parent().unwrap()).unwrap();
+        std::fs::write(&loose, "file of post 1").unwrap();
+
+        let phase = || rig.ok("organize_status", json!({}))["phase"].clone();
+        assert_eq!(phase(), "idle");
+        assert_eq!(rig.ok("organize_preview", json!({})), Value::Null);
+        assert_eq!(rig.fail("organize_apply", json!({})), "no-plan");
+        assert_eq!(rig.fail("organize_undo", json!({})), "nothing-to-undo");
+        let missing = text(&rig.dir.path().join("nowhere"));
+        rig.fail("organize_find", json!({ "source": &missing }));
+        rig.fail(
+            "organize_scan",
+            json!({ "source": &missing, "creators": [] }),
+        );
+
+        let found = rig.ok("organize_find", json!({ "source": text(&source) }));
+        assert_eq!(found["files"], 1);
+        rig.ok(
+            "organize_scan",
+            json!({ "source": text(&source), "creators": [
+                { "service": "patreon", "id": "7", "name": "Aster Vale" }] }),
+        );
+        wait_until("the plan", || phase() == "ready");
+        let preview = rig.ok("organize_preview", json!({}));
+        assert_eq!(len(&preview["moves"]), 1, "{preview}");
+
+        rig.ok("organize_apply", json!({}));
+        wait_until("the move", || phase() == "done");
+        assert!(!loose.exists(), "moved");
+        rig.ok("organize_undo", json!({}));
+        wait_until("the way back", || loose.exists() && phase() == "done");
+        rig.ok("organize_cancel", json!({}));
+    }
 }

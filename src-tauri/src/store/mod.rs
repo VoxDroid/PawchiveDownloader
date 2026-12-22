@@ -748,3 +748,105 @@ mod hardening_tests {
         assert_eq!(left, 1);
     }
 }
+
+#[cfg(test)]
+mod failure_tests {
+    use super::records::*;
+    use super::*;
+
+    fn job(id: &str) -> Job {
+        let options = crate::jobs::model::JobOptions::from_settings(
+            &crate::settings::Settings::default(),
+            &Default::default(),
+        );
+        serde_json::from_value(serde_json::json!({
+            "id": id, "createdAt": 0, "title": id, "subtitle": "", "creator": null,
+            "status": "queued", "options": options, "postCount": 0, "items": [], "refs": [],
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn saved_jobs_replace_the_ones_before_in_their_order() {
+        let store = Store::in_memory();
+        store.save_jobs(&[job("a"), job("b")]).unwrap();
+        store.save_jobs(&[job("c"), job("a")]).unwrap();
+        let ids: Vec<String> = store.load_jobs().into_iter().map(|j| j.id).collect();
+        assert_eq!(ids, ["c", "a"]);
+    }
+
+    /// A library whose tables are gone (another program, a broken disk):
+    /// reads find nothing and writes say that they failed.
+    #[test]
+    fn a_library_that_lost_its_tables_reads_empty_and_refuses_writes() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("library.db");
+        let store = Store::open(&path).unwrap();
+        Connection::open(&path)
+            .unwrap()
+            .execute_batch(
+                "DROP TABLE kv; DROP TABLE jobs; DROP TABLE files; DROP TABLE posts;
+                 DROP TABLE history; DROP TABLE watch; DROP TABLE favorites;
+                 DROP TABLE seen;",
+            )
+            .unwrap();
+        let one = ["x".to_string()];
+        let entry = HistoryEntry::sample("h", 1);
+        let watched = WatchEntry::new("patreon", "1", "Cat", 0);
+        let favorite = Favorite::creator("patreon", "1", "Cat", 5);
+
+        assert_eq!(store.get::<i32>("k"), None);
+        assert!(store.load_jobs().is_empty());
+        assert!(store.known_hashes(&one).is_empty());
+        assert!(store.known_posts(&one).is_empty());
+        assert!(store.seen_posts(&one).is_empty());
+        assert!(store.list_known_files().is_empty());
+        assert!(store.list_known_files_with_time().is_empty());
+        assert_eq!(store.path_of("x"), None);
+        assert_eq!(store.file_record("x"), None);
+        assert!(store.list_history().is_empty());
+        assert!(store.get_history("h").is_none());
+        assert!(store.list_watch().is_empty());
+        assert!(store.list_favorites().is_empty());
+        assert_eq!((store.counts().files, store.counts().favorites), (0, 0));
+
+        let writes = [
+            store.set("k", &1),
+            store.save_jobs(&[job("a")]),
+            store.sync_jobs(&one, &[("x".into(), "{}".into())]),
+            store.record_file("h", "p", "f", 1),
+            store.mark_seen("p", 1),
+            store.record_post("p", "t", 1),
+            store.forget_files(&one, &one),
+            store.forget_known(),
+            store.add_history(&entry),
+            store.remove_history(&one),
+            store.clear_history(true),
+            store.save_watch(std::slice::from_ref(&watched)),
+            store.put_favorite(&favorite),
+            store.add_favorite(&favorite).map(|_| ()),
+            store.edit_favorite("x", |_| {}).map(|_| ()),
+            store.remove_favorites(&one),
+        ];
+        for (i, write) in writes.into_iter().enumerate() {
+            let error = write.expect_err(&format!("write {i}"));
+            assert!(error.contains("no such table"), "{i}: {error}");
+        }
+    }
+
+    #[test]
+    fn a_library_that_cannot_be_opened_is_left_where_it_is() {
+        let dir = tempfile::tempdir().unwrap();
+        // A folder in the place of the file: not damaged, just not openable.
+        let folder = dir.path().join("library.db");
+        std::fs::create_dir(&folder).unwrap();
+        assert!(Store::open(&folder).is_err());
+        assert!(Store::open_or_set_aside(&folder).is_err());
+        assert!(folder.is_dir());
+        // And where its folder cannot be made.
+        std::fs::write(dir.path().join("file"), "x").unwrap();
+        let below = dir.path().join("file").join("sub").join("library.db");
+        assert!(Store::open(&below).is_err());
+        assert!(Store::open_or_set_aside(&below).is_err());
+    }
+}

@@ -70,14 +70,26 @@ pub const CAN_POWER_OFF: bool = !cfg!(any(target_os = "android", target_os = "io
 
 /// Starts sleep or shutdown. Quit is handled by the app itself.
 pub fn perform(action: WhenDone) -> Result<(), String> {
+    match command_for(action)? {
+        Some((program, args)) => start(program, &args),
+        None => Ok(()),
+    }
+}
+
+/// The program an action runs, or None when it needs none.
+fn command_for(action: WhenDone) -> Result<Option<SystemCommand>, String> {
     let command = match action {
-        WhenDone::Nothing | WhenDone::Quit => return Ok(()),
+        WhenDone::Nothing | WhenDone::Quit => return Ok(None),
         WhenDone::Sleep => imp::sleep_command(),
         WhenDone::Shutdown => imp::shutdown_command(),
     };
-    let Some((program, args)) = command else {
-        return Err("not-supported".into());
-    };
+    command.map(Some).ok_or_else(|| "not-supported".into())
+}
+
+type SystemCommand = (&'static str, Vec<&'static str>);
+
+/// Starts a program without waiting for it.
+fn start(program: &str, args: &[&str]) -> Result<(), String> {
     Command::new(program)
         .args(args)
         .spawn()
@@ -332,5 +344,43 @@ mod tests {
         awake.set(true);
         awake.set(false);
         assert!(!awake.is_held());
+    }
+
+    #[test]
+    fn nothing_and_quit_start_no_program() {
+        for action in [WhenDone::Nothing, WhenDone::Quit] {
+            assert_eq!(command_for(action), Ok(None));
+            assert_eq!(perform(action), Ok(()));
+        }
+    }
+
+    /// Only the command is looked at: it is never started here.
+    #[cfg(windows)]
+    #[test]
+    fn sleep_and_shutdown_know_their_program() {
+        let (program, args) = command_for(WhenDone::Sleep).unwrap().unwrap();
+        assert_eq!(program, "rundll32.exe");
+        assert_eq!(args[0], "powrprof.dll,SetSuspendState");
+        let (program, args) = command_for(WhenDone::Shutdown).unwrap().unwrap();
+        assert_eq!(program, "shutdown.exe");
+        assert_eq!(&args[..3], ["/s", "/t", "30"], "time to save and cancel");
+    }
+
+    #[test]
+    fn a_program_that_cannot_start_is_named() {
+        let error = start("pawchive-no-such-program", &[]).unwrap_err();
+        assert!(error.starts_with("pawchive-no-such-program: "), "{error}");
+        #[cfg(windows)]
+        assert_eq!(start("cmd.exe", &["/c", "exit"]), Ok(()));
+        #[cfg(unix)]
+        assert_eq!(start("true", &[]), Ok(()));
+    }
+
+    #[test]
+    fn a_path_with_no_existing_parent_has_no_free_space_to_tell() {
+        assert_eq!(
+            free_space(Path::new("pawchive-no-such-folder/deeper")),
+            None
+        );
     }
 }

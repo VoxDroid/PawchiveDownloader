@@ -242,3 +242,58 @@ mod tests {
         assert!(log.file_path().is_some());
     }
 }
+
+#[cfg(test)]
+mod file_tests {
+    use super::*;
+
+    #[test]
+    fn a_full_log_file_is_set_aside_and_a_new_one_started() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("app.log");
+        std::fs::write(dir.path().join("app.1.log"), "older").unwrap();
+        let log = Logger::new();
+        log.set_file(&path);
+        log.info("x".repeat(MAX_FILE_BYTES as usize + 1));
+        log.warn("after", Some("why".into()));
+        let old = std::fs::read_to_string(dir.path().join("app.1.log")).unwrap();
+        assert!(
+            old.len() > MAX_FILE_BYTES as usize,
+            "replaces the older one"
+        );
+        let new = std::fs::read_to_string(&path).unwrap();
+        assert!(new.contains("WARN  after | why"), "{new}");
+        assert!(new.len() < 100);
+    }
+
+    #[test]
+    fn a_log_file_that_cannot_be_made_leaves_the_log_in_memory() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("file"), "x").unwrap();
+        let log = Logger::new();
+        log.set_file(&dir.path().join("file").join("app.log"));
+        assert_eq!(log.file_path(), None);
+        log.info("still noted");
+        assert_eq!(log.entries()[0].message, "still noted");
+    }
+
+    #[test]
+    fn levels_are_read_by_name_and_old_entries_make_room() {
+        for (name, level) in [
+            ("debug", Level::Debug),
+            ("info", Level::Info),
+            ("warn", Level::Warn),
+            ("error", Level::Error),
+            ("loud", Level::Info),
+        ] {
+            assert_eq!(Level::parse(name), level, "{name}");
+        }
+        let log = Logger::new();
+        for i in 0..MAX_ENTRIES + 3 {
+            log.info(i.to_string());
+        }
+        let entries = log.entries();
+        assert_eq!(entries.len(), MAX_ENTRIES);
+        assert_eq!(entries[0].message, "3");
+    }
+}

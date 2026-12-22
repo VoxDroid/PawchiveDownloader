@@ -262,3 +262,45 @@ impl Watcher {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::testing::*;
+
+    #[test]
+    fn the_timer_checks_the_list_and_notes_what_failed() {
+        let rig = rig();
+        rig.core.log.set_level(crate::logs::Level::Debug);
+        // The site has no posts page for this creator.
+        rig.core.watcher.add("patreon", "7", "Aster").unwrap();
+        rig.start();
+        wait_until("the first check", || {
+            rig.core
+                .log
+                .entries()
+                .iter()
+                .any(|e| e.message.starts_with("Watchlist check: "))
+        });
+        let entry = &rig.core.watcher.list()[0];
+        assert!(entry.error.is_some());
+        assert!(entry.last_checked_at.is_some());
+        assert!(rig
+            .core
+            .log
+            .entries()
+            .iter()
+            .any(|e| e.message == "Could not check Aster"));
+        assert!(rig.core.store.get::<i64>("watch.lastRun").is_some());
+    }
+
+    #[test]
+    fn a_check_stops_when_the_app_is_leaving() {
+        let rig = rig();
+        rig.core.watcher.add("patreon", "7", "Aster").unwrap();
+        let cancel = rig.core.cancel.child_token();
+        cancel.cancel();
+        let report = block(rig.core.watcher.check(None, &cancel));
+        assert_eq!((report.checked, report.failed), (0, 0));
+        assert_eq!(rig.core.watcher.list()[0].last_checked_at, None);
+    }
+}
