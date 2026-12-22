@@ -319,4 +319,63 @@ mod lenient_tests {
         }
         assert!(!usable_id(&"1".repeat(129)));
     }
+
+    #[test]
+    fn an_answer_that_breaks_off_is_an_error() {
+        for broken in [
+            r#"{"id":"#,
+            r#"{"title":"#,
+            r#"{"file":"#,
+            r#"{"attachments":"#,
+            r#"{"file":{"preview_only":"#,
+        ] {
+            assert!(serde_json::from_str::<RawPost>(broken).is_err(), "{broken}");
+        }
+        let flag = r#"{"preview_only":"#;
+        assert!(serde_json::from_str::<RawFile>(flag).is_err());
+        let broken = r#"{"post_count":"#;
+        assert!(serde_json::from_str::<RawProfile>(broken).is_err());
+    }
+
+    #[test]
+    fn counts_and_lists_of_the_wrong_kind_are_left_out() {
+        let profile = |count: serde_json::Value| {
+            let raw = json!({ "id": 1, "service": "fanbox", "post_count": count });
+            serde_json::from_value::<RawProfile>(raw)
+                .unwrap()
+                .post_count
+        };
+        assert_eq!(profile(json!(4)), Some(4));
+        assert_eq!(profile(json!("4")), None);
+        let raw = json!({ "id": 1, "user": 2, "service": "x", "attachments": {} });
+        let post: RawPost = serde_json::from_value(raw).unwrap();
+        assert_eq!(post.attachments, None);
+        let roles = [FileRole::File, FileRole::Attachment, FileRole::Inline];
+        assert_eq!(
+            roles.map(FileRole::as_str),
+            ["file", "attachment", "inline"]
+        );
+    }
+
+    /// The same rules when the answer is read straight from its text.
+    #[test]
+    fn reads_odd_fields_from_the_text_of_an_answer() {
+        let read = |text: &str| serde_json::from_str::<RawProfile>(text);
+        let numbers = read(r#"{"id":5,"service":"x","name":6,"public_id":null}"#).unwrap();
+        assert_eq!(numbers.id, "5");
+        assert_eq!(numbers.name.as_deref(), Some("6"));
+        assert_eq!(numbers.public_id, None);
+        assert!(read(r#"{"id":true,"service":"x"}"#).is_err());
+        let post: RawPost = serde_json::from_str(
+            r#"{"id":"1","user":"2","service":"x","title":"t","file":{},"attachments":7}"#,
+        )
+        .unwrap();
+        assert_eq!(post.title.as_deref(), Some("t"));
+        assert_eq!(post.attachments, None);
+        let listed: RawPost = serde_json::from_str(
+            r#"{"id":"1","user":"2","service":"x","attachments":[{"path":"/a"},"junk"]}"#,
+        )
+        .unwrap();
+        assert_eq!(listed.attachments.map(|files| files.len()), Some(1));
+    }
 }

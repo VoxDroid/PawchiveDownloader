@@ -232,14 +232,11 @@ impl Directory {
                     fetched_at: now_ms,
                     entries,
                 };
-                if let Ok(json) = serde_json::to_vec(&cache) {
-                    if let Some(dir) = self.path.parent() {
-                        let _ = std::fs::create_dir_all(dir);
-                    }
-                    let tmp = self.path.with_extension("json.tmp");
-                    if std::fs::write(&tmp, json).is_ok() {
-                        let _ = std::fs::rename(&tmp, &self.path);
-                    }
+                let json = serde_json::to_vec(&cache).expect("only text and numbers");
+                let _ = self.path.parent().map(std::fs::create_dir_all);
+                let tmp = self.path.with_extension("json.tmp");
+                if std::fs::write(&tmp, json).is_ok() {
+                    let _ = std::fs::rename(&tmp, &self.path);
                 }
                 self.set(cache.fetched_at, cache.entries);
                 Ok(())
@@ -418,6 +415,171 @@ mod tests {
         assert_eq!(list[0].favorited, 3729);
         assert_eq!(list[1].id, "5");
         assert_eq!(list[1].favorited, 0);
+    }
+
+    use crate::net::limiter::SiteLimiter;
+    use wiremock::matchers::path;
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    const LIST: &str = r#"[{"id":"1","name":"Cat","service":"patreon","updated":"20","favorited":"3"},
+        {"id":"2","name":"  ","service":"fanbox","public_id":7,"updated":50,"favorited":"x"},
+        {"id":"3","name":"ant","service":"patreon","public_id":{},"updated":[],"favorited":1.5}]"#;
+
+    fn client_of(server: &MockServer) -> PawchiveClient {
+        let http = reqwest::Client::builder().no_proxy().build().unwrap();
+        let limiter = SiteLimiter::new(5, std::time::Duration::ZERO);
+        let client = PawchiveClient::new(http, limiter).with_origin_override(server.uri());
+        client.configure(0, std::time::Duration::ZERO);
+        client
+    }
+
+    async fn sends(server: &MockServer, status: u16, body: &str) {
+        server.reset().await;
+        Mock::given(path("/api/v1/creators"))
+            .respond_with(ResponseTemplate::new(status).set_body_string(body))
+            .mount(server)
+            .await;
+    }
+
+    async fn asked(server: &MockServer) -> usize {
+        server.received_requests().await.unwrap().len()
+    }
+
+    #[tokio::test]
+    async fn fetches_the_list_once_a_day_and_keeps_it_on_disk() {
+        let server = MockServer::start().await;
+        sends(&server, 200, LIST).await;
+        let client = client_of(&server);
+        let folder = tempfile::tempdir().unwrap();
+        // The folder for the data does not exist yet.
+        let data = folder.path().join("data");
+        let dir = Directory::new(data.clone());
+        let cancel = CancellationToken::new();
+        let empty = dir.search("cat", None, Sort::Relevance, 10);
+        assert_eq!((empty.total, empty.size, empty.fetched_at), (0, 0, 0));
+        assert!(dir.with_id("1").is_empty());
+
+        let now = 5 * MAX_AGE_MS;
+        for (at, force, requests) in [(now, false, 1), (now + 1000, false, 1), (now, true, 2)] {
+            dir.ensure(&client, at, force, &cancel).await.unwrap();
+            assert_eq!(asked(&server).await, requests, "{at} {force}");
+        }
+        assert!(data.join("creators.json").is_file());
+        // The next start reads it from disk, until it is a day old.
+        let later = Directory::new(data.clone());
+        later
+            .ensure(&client, now + 1000, false, &cancel)
+            .await
+            .unwrap();
+        assert_eq!(asked(&server).await, 2);
+        assert_eq!(later.search("", None, Sort::Name, 10).size, 3);
+        later
+            .ensure(&client, now + MAX_AGE_MS, false, &cancel)
+            .await
+            .unwrap();
+        assert_eq!(asked(&server).await, 3);
+    }
+
+    #[tokio::test]
+    async fn keeps_the_old_list_when_no_new_one_comes() {
+        let server = MockServer::start().await;
+        let client = client_of(&server);
+        let folder = tempfile::tempdir().unwrap();
+        std::fs::write(folder.path().join("creators.json"), "half a fi").unwrap();
+        let dir = Directory::new(folder.path().to_path_buf());
+        let cancel = CancellationToken::new();
+        // Nothing usable yet: an empty list and a refusal are errors.
+        sends(&server, 200, "[]").await;
+        let error = dir.ensure(&client, 0, false, &cancel).await;
+        assert!(matches!(error, Err(ApiError::Format { .. })), "{error:?}");
+        sends(&server, 500, "").await;
+        let error = dir.ensure(&client, 0, false, &cancel).await;
+        assert!(
+            matches!(error, Err(ApiError::Status { status: 500, .. })),
+            "{error:?}"
+        );
+
+        sends(&server, 200, LIST).await;
+        dir.ensure(&client, 0, false, &cancel).await.unwrap();
+        for (day, status, body) in [(2, 200, "[]"), (4, 500, "")] {
+            sends(&server, status, body).await;
+            let now = day * MAX_AGE_MS;
+            dir.ensure(&client, now, false, &cancel).await.unwrap();
+            assert_eq!(dir.search("", None, Sort::Name, 10).total, 3);
+            // Not asked again on the next search.
+            dir.ensure(&client, now + 1, false, &cancel).await.unwrap();
+            assert_eq!(asked(&server).await, 1);
+        }
+        // Stopping is not the same as the site failing.
+        cancel.cancel();
+        let stopped = dir.ensure(&client, 0, true, &cancel).await;
+        assert_eq!(stopped, Err(ApiError::Cancelled));
+    }
+
+    #[test]
+    fn sorts_and_finds_by_every_field() {
+        let dir = Directory::for_site(PathBuf::from("unused"), Site::Kemono);
+        assert!(dir.path.ends_with("creators-kemono.json"));
+        dir.set(9, serde_json::from_str(LIST).unwrap());
+        let ids = |hits: Vec<Hit>| hits.into_iter().map(|h| h.id).collect::<Vec<_>>();
+        let search = |query: &str, sort| ids(dir.search(query, None, sort, 10).creators);
+        assert_eq!(search("", Sort::Updated), ["2", "1", "3"]);
+        // Blank names sort first.
+        assert_eq!(search("", Sort::Name), ["2", "3", "1"]);
+        assert_eq!(search("", Sort::default()), ["1", "2", "3"]);
+        assert_eq!(search("7", Sort::Relevance), ["2"]);
+        assert!(search("zebra", Sort::Relevance).is_empty());
+        // At least one result, whatever limit is asked for.
+        assert_eq!(dir.search("", None, Sort::Name, 0).creators.len(), 1);
+
+        let blank = &dir.with_id("2")[0];
+        assert_eq!(blank.name, "2");
+        assert_eq!(blank.service, "fanbox@kemono");
+        assert_eq!(blank.public_id.as_deref(), Some("7"));
+        assert_eq!(blank.updated, 50_000);
+        assert_eq!(blank.url, "https://kemono.cr/fanbox/user/2");
+        assert_eq!(blank.icon_url, "https://img.kemono.cr/icons/fanbox/2");
+        assert_eq!(dir.with_id("3")[0].public_id, None);
+        assert_eq!(ids(dir.named(" CAT ", None)), ["1"]);
+        assert_eq!(ids(dir.named("cat", Some("patreon"))), ["1"]);
+        assert!(dir.named("cat", Some("fanbox")).is_empty());
+    }
+
+    #[test]
+    fn a_part_of_a_public_id_is_found() {
+        let dir = Directory::new(PathBuf::from("unused"));
+        dir.set(1, vec![entry("123", "Name", "patreon", 1)]);
+        assert_eq!(dir.search("p12", None, Sort::Relevance, 5).total, 1);
+        let odd: Entry = serde_json::from_str(r#"{"id":null,"service":"x"}"#).unwrap();
+        assert_eq!(odd.id, "");
+    }
+
+    #[test]
+    fn an_answer_that_breaks_off_is_not_an_entry() {
+        for broken in [
+            r#"{"id":"#,
+            r#"{"id":1,"name":"#,
+            r#"{"id":1,"service":"x","public_id":"#,
+            r#"{"id":1,"service":"x","favorited":"#,
+        ] {
+            assert!(serde_json::from_str::<Entry>(broken).is_err(), "{broken}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_list_that_cannot_be_saved_is_still_used() {
+        let server = MockServer::start().await;
+        sends(&server, 200, LIST).await;
+        let client = client_of(&server);
+        // Where the data folder should be there is a file.
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let dir = Directory::new(file.path().to_path_buf());
+        // Nothing to keep fresh yet.
+        dir.retry_later(1);
+        assert_eq!(dir.fetched_at(), None);
+        let cancel = CancellationToken::new();
+        dir.ensure(&client, 1, false, &cancel).await.unwrap();
+        assert_eq!(dir.search("", None, Sort::Name, 10).total, 3);
     }
 }
 

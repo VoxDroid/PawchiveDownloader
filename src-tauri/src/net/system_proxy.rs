@@ -56,31 +56,67 @@ pub fn parse_except(value: &str) -> String {
 /// Whether environment variables name a proxy; they come first, as in every
 /// other program, and reqwest reads them.
 fn environment_decides() -> bool {
+    names_proxy(|name| std::env::var(name).ok())
+}
+
+fn names_proxy(variable: impl Fn(&str) -> Option<String>) -> bool {
     ["ALL_PROXY", "HTTPS_PROXY", "HTTP_PROXY"]
         .iter()
         .flat_map(|v| [v.to_string(), v.to_lowercase()])
-        .any(|v| std::env::var(v).is_ok_and(|v| !v.is_empty()))
+        .any(|v| variable(&v).is_some_and(|v| !v.is_empty()))
+}
+
+/// What the Internet settings of Windows hold about proxies.
+#[cfg(windows)]
+struct Internet {
+    proxy_enabled: bool,
+    server: String,
+    except: String,
+    script: String,
+}
+
+#[cfg(windows)]
+const INTERNET_SETTINGS: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings";
+
+#[cfg(windows)]
+fn settings_at(path: &str) -> Option<Internet> {
+    let key = windows_registry::CURRENT_USER.open(path).ok()?;
+    Some(Internet {
+        proxy_enabled: key.get_u32("ProxyEnable").unwrap_or(0) != 0,
+        server: key.get_string("ProxyServer").unwrap_or_default(),
+        except: key.get_string("ProxyOverride").unwrap_or_default(),
+        script: key.get_string("AutoConfigURL").unwrap_or_default(),
+    })
+}
+
+#[cfg(windows)]
+fn proxy_in(settings: &Internet) -> Option<Result<SystemProxy, String>> {
+    if !settings.proxy_enabled || settings.server.trim().is_empty() {
+        return None;
+    }
+    let except = parse_except(&settings.except);
+    Some(parse_server(&settings.server).map(|url| SystemProxy { url, except }))
+}
+
+#[cfg(windows)]
+fn chosen(environment: bool, settings: Option<Internet>) -> Option<Result<SystemProxy, String>> {
+    if environment {
+        return None;
+    }
+    proxy_in(&settings?)
+}
+
+/// Whether a setup script is all that Windows has.
+#[cfg(windows)]
+fn only_script(environment: bool, settings: Option<Internet>) -> bool {
+    !environment && settings.is_some_and(|s| proxy_in(&s).is_none() && !s.script.trim().is_empty())
 }
 
 /// None when Windows has no proxy or the environment decides. Other systems
 /// are left to reqwest.
 #[cfg(windows)]
 pub fn read() -> Option<Result<SystemProxy, String>> {
-    if environment_decides() {
-        return None;
-    }
-    let key = windows_registry::CURRENT_USER
-        .open("Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings")
-        .ok()?;
-    if key.get_u32("ProxyEnable").unwrap_or(0) == 0 {
-        return None;
-    }
-    let server = key.get_string("ProxyServer").unwrap_or_default();
-    if server.trim().is_empty() {
-        return None;
-    }
-    let except = parse_except(&key.get_string("ProxyOverride").unwrap_or_default());
-    Some(parse_server(&server).map(|url| SystemProxy { url, except }))
+    chosen(environment_decides(), settings_at(INTERNET_SETTINGS))
 }
 
 #[cfg(not(windows))]
@@ -94,12 +130,7 @@ pub fn read() -> Option<Result<SystemProxy, String>> {
 pub fn uses_script() -> bool {
     #[cfg(windows)]
     {
-        !environment_decides()
-            && read().is_none()
-            && windows_registry::CURRENT_USER
-                .open("Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings")
-                .and_then(|k| k.get_string("AutoConfigURL"))
-                .is_ok_and(|v| !v.trim().is_empty())
+        only_script(environment_decides(), settings_at(INTERNET_SETTINGS))
     }
     #[cfg(not(windows))]
     false
@@ -118,6 +149,7 @@ mod tests {
             ("http=a:1;socks=c:3", "socks5h://c:3"),
             ("socks=127.0.0.1:1080", "socks5h://127.0.0.1:1080"),
             ("HTTP = a:1", "http://a:1"),
+            ("ftp=c:3;http=a:1", "http://a:1"),
         ] {
             let read = parse_server(value);
             if value.contains(" = ") {
@@ -141,8 +173,63 @@ mod tests {
     }
 
     #[test]
-    fn reading_the_real_settings_works() {
-        // Whatever this computer has set, it is read without a panic.
-        let _ = (read(), uses_script());
+    fn the_environment_comes_first() {
+        let only = |name: &'static str, value: &'static str| {
+            names_proxy(move |v| (v == name).then(|| value.to_string()))
+        };
+        assert!(only("HTTPS_PROXY", "http://a:1"));
+        assert!(only("all_proxy", "socks5://a:1"));
+        assert!(!only("HTTP_PROXY", ""));
+        assert!(!only("NO_PROXY", "a"));
+    }
+
+    #[cfg(windows)]
+    fn windows(enabled: bool, server: &str, script: &str) -> Internet {
+        Internet {
+            proxy_enabled: enabled,
+            server: server.into(),
+            except: "*.corp.example;<local>".into(),
+            script: script.into(),
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn takes_the_proxy_windows_has_switched_on() {
+        let on = chosen(false, Some(windows(true, "a:1", "")));
+        let expected = SystemProxy {
+            url: "http://a:1".into(),
+            except: "corp.example".into(),
+        };
+        assert_eq!(on, Some(Ok(expected)));
+        let bad = chosen(false, Some(windows(true, "ftp=a:1", "")));
+        assert!(matches!(bad, Some(Err(_))), "{bad:?}");
+        assert_eq!(chosen(false, Some(windows(false, "a:1", ""))), None);
+        assert_eq!(chosen(false, Some(windows(true, "  ", ""))), None);
+        assert_eq!(chosen(false, None), None);
+        assert_eq!(chosen(true, Some(windows(true, "a:1", ""))), None);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_setup_script_counts_only_without_another_proxy() {
+        let script = "http://wpad/proxy.pac";
+        assert!(only_script(false, Some(windows(false, "", script))));
+        assert!(!only_script(false, Some(windows(true, "a:1", script))));
+        assert!(!only_script(false, Some(windows(false, "", " "))));
+        assert!(!only_script(true, Some(windows(false, "", script))));
+        assert!(!only_script(false, None));
+    }
+
+    /// Only reads: the settings of this computer are never changed.
+    #[cfg(windows)]
+    #[test]
+    fn reads_the_settings_of_this_computer() {
+        assert!(settings_at(INTERNET_SETTINGS).is_some());
+        assert!(settings_at("Software\\PawchiveDownloader\\NoSuchKey").is_none());
+        let environment = environment_decides();
+        assert_eq!(read(), chosen(environment, settings_at(INTERNET_SETTINGS)));
+        let script = only_script(environment, settings_at(INTERNET_SETTINGS));
+        assert_eq!(uses_script(), script);
     }
 }

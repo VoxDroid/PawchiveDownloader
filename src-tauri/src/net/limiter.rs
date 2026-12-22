@@ -476,4 +476,98 @@ mod tests {
         limiter.reset();
         assert!(limiter.remaining(URL).is_zero());
     }
+
+    #[test]
+    fn leaves_alone_what_names_no_site() {
+        assert_eq!(site_key("data:text/plain,x"), "");
+        assert_eq!(parse_retry_after(Some("soon"), 0), None);
+        assert_eq!(parse_retry_after(Some("inf"), 0), None);
+        let limiter = SiteLimiter::new(1, Duration::ZERO);
+        assert_eq!(limiter.note("nonsense", 429, Some("9")), None);
+        assert!(limiter.remaining("nonsense").is_zero());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_request_that_holds_a_slot_is_still_spaced_out() {
+        let limiter = SiteLimiter::new(1, Duration::from_secs(1));
+        let cancel = CancellationToken::new();
+        let start = Instant::now();
+        let _slot = limiter.acquire(URL, &cancel).await.unwrap();
+        limiter.pace(URL, &cancel).await.unwrap();
+        assert_eq!(start.elapsed(), Duration::from_secs(1));
+        assert_eq!(limiter.active_count(), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_higher_limit_starts_a_waiting_transfer() {
+        let limiter = SiteLimiter::new(1, Duration::ZERO);
+        let cancel = CancellationToken::new();
+        let _first = limiter.acquire(URL, &cancel).await.unwrap();
+        let other = Arc::clone(&limiter);
+        let token = cancel.clone();
+        let second = tokio::spawn(async move { other.acquire(URL, &token).await });
+        sleep(Duration::from_secs(5)).await;
+        assert!(!second.is_finished());
+        limiter.configure(2, Duration::ZERO);
+        let _second = second.await.unwrap().unwrap();
+        assert_eq!(limiter.active_count(), 2);
+    }
+
+    /// Cancels the token after this long.
+    fn stop_after(cancel: &CancellationToken, seconds: f64) {
+        let stop = cancel.clone();
+        tokio::spawn(async move {
+            sleep(Duration::from_secs_f64(seconds)).await;
+            stop.cancel();
+        });
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn stop_ends_the_wait_for_a_slot_and_behind_it() {
+        let limiter = SiteLimiter::new(1, Duration::ZERO);
+        let cancel = CancellationToken::new();
+        let _slot = limiter.acquire(URL, &cancel).await.unwrap();
+        stop_after(&cancel, 1.0);
+        // The first waits for the slot, the others wait for their turn.
+        let (first, second, paced) = tokio::join!(
+            limiter.acquire(URL, &cancel),
+            limiter.acquire(URL, &cancel),
+            limiter.pace(URL, &cancel),
+        );
+        assert!(first.is_err() && second.is_err());
+        assert_eq!(paced, Err(Cancelled));
+        assert_eq!(limiter.active_count(), 1);
+        // Stopped already: no slot is taken.
+        let late = limiter.wait_for_turn(URL, &cancel, true).await;
+        assert_eq!(late, Err(Cancelled));
+        assert_eq!(
+            sleep_or_cancel(Duration::ZERO, &cancel).await,
+            Err(Cancelled)
+        );
+        let running = CancellationToken::new();
+        assert_eq!(sleep_or_cancel(Duration::ZERO, &running).await, Ok(()));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn stop_ends_the_wait_between_two_starts() {
+        let limiter = SiteLimiter::new(5, Duration::from_secs(60));
+        let cancel = CancellationToken::new();
+        limiter.pace(URL, &cancel).await.unwrap();
+        stop_after(&cancel, 1.0);
+        let start = Instant::now();
+        assert_eq!(limiter.pace(URL, &cancel).await, Err(Cancelled));
+        assert_eq!(start.elapsed(), Duration::from_secs(1));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn stop_ends_the_spread_after_a_cooldown() {
+        let limiter = SiteLimiter::new(5, Duration::ZERO);
+        limiter.set_random(|| 1.0);
+        limiter.note(URL, 429, Some("10"));
+        let cancel = CancellationToken::new();
+        // The cooldown is over after ten seconds, the spread a second later.
+        stop_after(&cancel, 10.5);
+        assert_eq!(limiter.pace(URL, &cancel).await, Err(Cancelled));
+        assert!(limiter.remaining(URL).is_zero());
+    }
 }

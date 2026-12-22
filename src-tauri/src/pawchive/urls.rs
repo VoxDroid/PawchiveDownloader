@@ -198,10 +198,8 @@ pub fn parse_page_url(input: &str) -> PageRef {
     if !matches!(url.scheme(), "http" | "https") {
         return PageRef::Other;
     }
-    let Some(host) = url.host_str() else {
-        return PageRef::Other;
-    };
-    let host = host.to_ascii_lowercase();
+    // A web address always has a host; an empty one is no site either.
+    let host = url.host_str().unwrap_or_default().to_ascii_lowercase();
     let host = host.strip_prefix("www.").unwrap_or(&host);
     // Only the site itself, not its media or image servers.
     let Some(site) = Site::from_host(host).filter(|s| s.domains().contains(&host)) else {
@@ -281,9 +279,6 @@ pub fn extract_links(text: &str) -> Vec<(String, PageRef)> {
             .as_str()
             .trim_end_matches(&['.', ',', ';', ':', '!', '?', ')', ']', '>'][..]);
         let parsed = parse_page_url(link);
-        if parsed == PageRef::Other {
-            continue;
-        }
         let key = match &parsed {
             PageRef::Post {
                 service,
@@ -653,6 +648,54 @@ mod tests {
                 "{source} is reached around the proxy"
             );
         }
+    }
+
+    #[test]
+    fn names_the_sites_and_checks_what_the_extension_sends() {
+        assert_eq!(Site::ALL.map(Site::name), ["Pawchive", "Kemono", "Coomer"]);
+        assert!(valid_service_and_id("patreon@kemono", "123"));
+        assert!(!valid_service_and_id("p", "123"));
+        assert!(!valid_service_and_id("patreon", "a/b"));
+        assert_eq!(page::recent(Site::Coomer), "https://coomer.st/posts");
+    }
+
+    #[test]
+    fn ignores_parameters_that_say_nothing() {
+        assert_eq!(
+            parse_page_url("pawchive.pw/posts?q=%20&page=2&o=x"),
+            PageRef::Listing {
+                offset: 0,
+                query: None,
+                site: Site::Pawchive,
+            }
+        );
+    }
+
+    #[test]
+    fn each_listing_and_search_is_imported_once() {
+        let text = "pawchive.pw/posts pawchive.pw/posts?o=10 pawchive.pw/posts?q=a \
+                    kemono.cr/posts pawchive.pw/patreon/user/1?q=a pawchive.pw/patreon/user/1";
+        assert_eq!(extract_links(text).len(), 5);
+    }
+
+    #[test]
+    fn builds_file_addresses_from_every_form_of_path() {
+        let hash = "e".repeat(64);
+        let bare = format!("/ee/ee/{hash}");
+        assert_eq!(canonical_path(&format!("/x/{hash}")), Some(bare));
+        let file = |path: Option<&str>| RawFile {
+            path: path.map(str::to_string),
+            ..Default::default()
+        };
+        for path in ["ee/x.png", "/ee/x.png", "/data/ee/x.png"] {
+            assert_eq!(
+                file_url(Site::Coomer, &file(Some(path))).as_deref(),
+                Some("https://coomer.st/data/ee/x.png"),
+                "{path}"
+            );
+        }
+        assert_eq!(file_url(Site::Coomer, &file(None)), None);
+        assert_eq!(file_url(Site::Coomer, &file(Some(""))), None);
     }
 }
 

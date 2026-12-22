@@ -104,11 +104,14 @@ const INTERACTIVE_TIMEOUT: Duration = Duration::from_secs(30);
 /// is looking at at once ("asked to slow down"), instead of a silent wait.
 const INTERACTIVE_MAX_WAIT: Duration = Duration::from_secs(20);
 
-/// The answer's bytes, up to `MAX_BODY` (None past it).
-async fn read_capped(mut response: reqwest::Response) -> Result<Option<String>, reqwest::Error> {
+/// The answer's bytes, up to `cap` (None past it).
+async fn read_capped(
+    mut response: reqwest::Response,
+    cap: usize,
+) -> Result<Option<String>, reqwest::Error> {
     let mut bytes: Vec<u8> = Vec::new();
     while let Some(chunk) = response.chunk().await? {
-        if bytes.len() + chunk.len() > MAX_BODY {
+        if bytes.len() + chunk.len() > cap {
             return Ok(None);
         }
         bytes.extend_from_slice(&chunk);
@@ -144,6 +147,8 @@ pub struct PawchiveClient {
     origin_override: Option<String>,
     max_retries: Mutex<u32>,
     max_rate_limit_retries: u32,
+    /// `MAX_BODY`, smaller in tests.
+    max_body: usize,
     min_interval: Mutex<Duration>,
     next_call_at: tokio::sync::Mutex<Instant>,
     on_retry: Option<RetryHook>,
@@ -224,6 +229,7 @@ impl PawchiveClient {
             origin_override: None,
             max_retries: Mutex::new(4),
             max_rate_limit_retries: 8,
+            max_body: MAX_BODY,
             min_interval: Mutex::new(Duration::from_millis(1000)),
             next_call_at: tokio::sync::Mutex::new(Instant::now()),
             on_retry: None,
@@ -616,7 +622,7 @@ impl PawchiveClient {
             let cooldown = self.limiter.note(url, status, retry_after.as_deref());
             if response.status().is_success() {
                 let body = tokio::select! {
-                    b = read_capped(response) => b,
+                    b = read_capped(response, self.max_body) => b,
                     _ = cancel.cancelled() => return Err(ApiError::Cancelled),
                 };
                 let limit = if waiting {
@@ -717,6 +723,631 @@ mod tests {
         )
         .await;
         assert!(waits.is_err());
+    }
+
+    use crate::net::limiter::RateLimitPolicy;
+    use serde_json::json;
+    use wiremock::matchers::{path, query_param};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    type Retries = Arc<Mutex<Vec<(u32, String)>>>;
+
+    /// Waits of a few milliseconds instead of seconds.
+    fn quick() -> RateLimitPolicy {
+        RateLimitPolicy {
+            min_cooldown: Duration::from_millis(5),
+            max_cooldown: Duration::from_secs(100),
+            backoff_base: Duration::from_millis(2),
+            backoff_cap: Duration::from_millis(5),
+            resume_spread: Duration::ZERO,
+        }
+    }
+
+    /// A client of this origin with its retries written down.
+    fn client_of(origin: &str, policy: RateLimitPolicy) -> (PawchiveClient, Retries) {
+        let retries = Retries::default();
+        let log = retries.clone();
+        let http = reqwest::Client::builder().no_proxy().build().unwrap();
+        let limiter = SiteLimiter::with_policy(5, Duration::ZERO, policy);
+        let client = PawchiveClient::new(http, limiter)
+            .with_origin_override(origin)
+            .with_retry_hook(Arc::new(move |_, attempt, _, reason| {
+                log.lock().push((attempt, reason.to_string()));
+            }));
+        client.configure(2, Duration::ZERO);
+        (client, retries)
+    }
+
+    async fn mock_site() -> (MockServer, PawchiveClient, Retries) {
+        let server = MockServer::start().await;
+        let (client, retries) = client_of(&server.uri(), quick());
+        (server, client, retries)
+    }
+
+    async fn answers(server: &MockServer, at: &str, status: u16, body: &str) {
+        Mock::given(path(at))
+            .respond_with(ResponseTemplate::new(status).set_body_string(body))
+            .mount(server)
+            .await;
+    }
+
+    fn post_json(id: u32) -> serde_json::Value {
+        json!({ "id": id.to_string(), "user": "7", "service": "patreon" })
+    }
+
+    const POST: &str = "/api/v1/patreon/user/7/post/1";
+    const PAGE_URL: &str = "https://pawchive.pw/patreon/user/7";
+
+    #[tokio::test]
+    async fn reads_a_post_bare_or_wrapped() {
+        let (server, client, _) = mock_site().await;
+        let cancel = CancellationToken::new();
+        answers(&server, POST, 200, &post_json(1).to_string()).await;
+        let wrapped = json!({ "post": post_json(2) }).to_string();
+        answers(&server, "/api/v1/patreon/user/7/post/2", 200, &wrapped).await;
+        for (id, body) in [
+            ("3", r#"{"post":"gone"}"#),
+            ("4", r#"{"id":"../x","user":"7","service":"patreon"}"#),
+            ("5", "<html>"),
+        ] {
+            let at = format!("/api/v1/patreon/user/7/post/{id}");
+            answers(&server, &at, 200, body).await;
+            let error = client.get_post("patreon", "7", id, &cancel).await;
+            assert!(
+                matches!(error, Err(ApiError::Format { .. })),
+                "{id} {error:?}"
+            );
+        }
+        for id in ["1", "2"] {
+            let post = client.get_post("patreon", "7", id, &cancel).await;
+            assert_eq!(post.unwrap().id, id);
+        }
+        let gone = client.get_post("patreon", "7", "9", &cancel).await;
+        let gone = gone.unwrap_err();
+        assert!(gone.not_found() && !gone.is_cancelled(), "{gone:?}");
+        assert!(client.site_answered_within(PAGE_URL, Duration::from_secs(60)));
+    }
+
+    #[tokio::test]
+    async fn reads_a_creator_and_what_hangs_on_it() {
+        let (server, client, _) = mock_site().await;
+        let cancel = CancellationToken::new();
+        let base = "/api/v1/patreon/user/7";
+        let profile = r#"{"id":"7","name":"Cat","service":"patreon"}"#;
+        answers(&server, &format!("{base}/profile"), 200, profile).await;
+        let comments = json!([{ "id": "c1", "content": "hi" }, { "content": "no id" }]);
+        answers(
+            &server,
+            &format!("{base}/post/1/comments"),
+            200,
+            &comments.to_string(),
+        )
+        .await;
+        let notes = r#"[{"content":"news"},"junk"]"#;
+        answers(&server, &format!("{base}/announcements"), 200, notes).await;
+        let linked = json!([
+            { "id": "9", "service": "fanbox", "name": "Cat JP" },
+            { "id": "9", "service": "fanbox", "name": "again" },
+            { "id": "7", "service": "patreon" },
+            { "id": "a/b", "service": "fanbox" },
+            { "id": "8", "service": " " },
+        ]);
+        answers(&server, &format!("{base}/links"), 200, &linked.to_string()).await;
+        let creator = client.get_creator("patreon", "7", &cancel).await.unwrap();
+        assert_eq!(creator.name, "Cat");
+        let comments = client.get_comments("patreon", "7", "1", &cancel).await;
+        assert_eq!(comments.unwrap().len(), 1);
+        let notes = client.get_announcements("patreon", "7", &cancel).await;
+        assert_eq!(notes.unwrap()[0].content.as_deref(), Some("news"));
+        let linked = client.get_linked("patreon", "7", &cancel).await.unwrap();
+        assert_eq!(linked.len(), 1);
+        assert_eq!(linked[0].name, "Cat JP");
+
+        // None of these exist for another creator: that is no error...
+        let none = client.get_comments("patreon", "8", "1", &cancel).await;
+        assert_eq!(none, Ok(vec![]));
+        let none = client.get_announcements("patreon", "8", &cancel).await;
+        assert_eq!(none, Ok(vec![]));
+        let none = client.get_linked("patreon", "8", &cancel).await;
+        assert_eq!(none, Ok(vec![]));
+        let missing = client.get_creator("patreon", "8", &cancel).await;
+        assert!(missing.unwrap_err().not_found());
+        // ...but a site in trouble is one.
+        client.configure(0, Duration::ZERO);
+        for at in ["post/1/comments", "announcements", "links"] {
+            let at = format!("/api/v1/patreon/user/6/{at}");
+            answers(&server, &at, 500, "").await;
+        }
+        let trouble = |e: &ApiError| matches!(e, ApiError::Status { status: 500, .. });
+        let comments = client.get_comments("patreon", "6", "1", &cancel).await;
+        assert!(trouble(&comments.unwrap_err()));
+        let notes = client.get_announcements("patreon", "6", &cancel).await;
+        assert!(trouble(&notes.unwrap_err()));
+        let linked = client.get_linked("patreon", "6", &cancel).await;
+        assert!(trouble(&linked.unwrap_err()));
+    }
+
+    #[tokio::test]
+    async fn reads_the_creator_list_once_per_creator() {
+        let (server, client, _) = mock_site().await;
+        let cancel = CancellationToken::new();
+        let list = json!([
+            { "id": "1", "name": "A", "service": "patreon" },
+            { "id": "1", "name": "A again", "service": "patreon" },
+            { "id": "1", "name": "B", "service": "fanbox" },
+            { "id": "..", "name": "path", "service": "patreon" },
+            { "id": "2", "name": "no service", "service": "" },
+            "junk",
+        ]);
+        answers(&server, "/api/v1/creators", 200, &list.to_string()).await;
+        let found = client.get_creator_list(Site::Pawchive, &cancel).await;
+        let names: Vec<String> = found.unwrap().into_iter().map(|e| e.name).collect();
+        assert_eq!(names, ["A", "B"]);
+    }
+
+    fn quiet(_: ScanProgress, _: &[Post]) {}
+
+    fn all_of_them(_: &[Post]) -> bool {
+        false
+    }
+
+    /// Two pages of posts: a full one, then two more.
+    async fn two_pages(server: &MockServer) {
+        let first: Vec<_> = (0..PAGE_SIZE).map(post_json).collect();
+        // The site repeats a post across the pages.
+        let second = json!([post_json(49), post_json(50)]);
+        for (offset, body) in [("0", json!(first)), ("50", second)] {
+            Mock::given(path("/api/v1/patreon/user/7/posts"))
+                .and(query_param("o", offset))
+                .respond_with(ResponseTemplate::new(200).set_body_json(body))
+                .mount(server)
+                .await;
+        }
+    }
+
+    #[tokio::test]
+    async fn walks_the_pages_of_a_creator() {
+        let (server, client, _) = mock_site().await;
+        two_pages(&server).await;
+        let cancel = CancellationToken::new();
+        let mut progress = Vec::new();
+        let posts = client
+            .get_all_creator_posts(
+                "patreon",
+                "7",
+                None,
+                None,
+                &cancel,
+                |p, page| progress.push((p.pages, p.posts, p.offset, page.len())),
+                all_of_them,
+            )
+            .await
+            .unwrap();
+        assert_eq!(posts.len(), 51);
+        assert_eq!(progress, [(1, 50, 0, 50), (2, 51, 50, 2)]);
+        let all = client
+            .get_all_creator_posts("patreon", "7", None, None, &cancel, quiet, all_of_them)
+            .await;
+        assert_eq!(all.unwrap().len(), 51);
+
+        // No further than asked for, by count or by the caller's word.
+        let some = client
+            .get_all_creator_posts("patreon", "7", None, Some(3), &cancel, quiet, all_of_them)
+            .await
+            .unwrap();
+        assert_eq!(some.len(), 3);
+        let first = client
+            .get_all_creator_posts("patreon", "7", None, None, &cancel, quiet, |page| {
+                page.iter().any(|p| p.id == "10")
+            })
+            .await
+            .unwrap();
+        assert_eq!(first.len(), 50);
+        let failed = client
+            .get_all_creator_posts("patreon", "8", None, None, &cancel, quiet, all_of_them)
+            .await;
+        assert!(failed.unwrap_err().not_found());
+    }
+
+    #[tokio::test]
+    async fn reads_recent_posts_bare_or_wrapped_but_nothing_else() {
+        let (server, client, _) = mock_site().await;
+        let cancel = CancellationToken::new();
+        let at =
+            |offset: &'static str| Mock::given(path("/api/v1/posts")).and(query_param("o", offset));
+        for (offset, body) in [
+            ("0", json!([post_json(1)])),
+            ("50", json!({ "posts": [post_json(2)] })),
+            ("100", json!({ "posts": "soon" })),
+            ("150", json!({ "count": 3 })),
+            ("200", json!("maintenance")),
+        ] {
+            at(offset)
+                .respond_with(ResponseTemplate::new(200).set_body_json(body))
+                .mount(&server)
+                .await;
+        }
+        for (offset, id) in [(0, "1"), (50, "2")] {
+            let page = client.get_recent_posts(Site::Kemono, offset, None, &cancel);
+            let page = page.await.unwrap();
+            assert_eq!(page.posts[0].id, id);
+            assert_eq!(page.posts[0].service, "patreon@kemono");
+        }
+        for offset in [100, 150, 200] {
+            let page = client.get_recent_posts(Site::Pawchive, offset, None, &cancel);
+            let error = page.await.unwrap_err();
+            assert!(
+                matches!(error, ApiError::Format { .. }),
+                "{offset} {error:?}"
+            );
+        }
+        let gone = client.get_recent_posts(Site::Pawchive, 250, None, &cancel);
+        assert!(gone.await.unwrap_err().not_found());
+    }
+
+    #[tokio::test]
+    async fn asks_for_relay_links_only_where_there_are_some() {
+        let (server, client, _) = mock_site().await;
+        let cancel = CancellationToken::new();
+        let html = r#"<a href="https://t1.pawchive.pw/f/1/a.zip?s=x">a</a>"#;
+        answers(&server, "/patreon/user/7/post/1", 200, html).await;
+        let index = client.get_relay_index("patreon", "7", "1", &cancel).await;
+        assert!(index.unwrap().by_name.contains_key("a.zip"));
+        let other = client.get_relay_index("patreon@kemono", "7", "1", &cancel);
+        assert!(other.await.unwrap().by_name.is_empty());
+        assert_eq!(server.received_requests().await.unwrap().len(), 1);
+        let gone = client.get_relay_index("patreon", "7", "2", &cancel).await;
+        assert!(gone.unwrap_err().not_found());
+    }
+
+    #[tokio::test]
+    async fn retries_a_site_in_trouble_a_few_times() {
+        let (server, client, retries) = mock_site().await;
+        let cancel = CancellationToken::new();
+        Mock::given(path("/once"))
+            .respond_with(ResponseTemplate::new(500))
+            .up_to_n_times(2)
+            .with_priority(1)
+            .mount(&server)
+            .await;
+        answers(&server, "/once", 200, "fine").await;
+        answers(&server, "/down", 502, "").await;
+        answers(&server, "/no", 403, "").await;
+        let url = |p: &str| format!("https://pawchive.pw{p}");
+        let text = client.text(&url("/once"), "text/css", &cancel).await;
+        assert_eq!(text.as_deref(), Ok("fine"));
+        let logged = [(1, "HTTP 500".to_string()), (2, "HTTP 500".to_string())];
+        assert_eq!(*retries.lock(), logged);
+        for (p, status, tries) in [("/down", 502, 3), ("/no", 403, 1)] {
+            let before = server.received_requests().await.unwrap().len();
+            let error = client.text(&url(p), "text/css", &cancel).await;
+            assert_eq!(
+                error,
+                Err(ApiError::Status {
+                    status,
+                    url: url(p)
+                })
+            );
+            let after = server.received_requests().await.unwrap().len();
+            assert_eq!(after - before, tries, "{p}");
+        }
+        // Someone waiting on the page gets one retry.
+        let before = server.received_requests().await.unwrap().len();
+        let waited = interactive(client.text(&url("/down"), "text/css", &cancel)).await;
+        assert!(waited.is_err());
+        let after = server.received_requests().await.unwrap().len();
+        assert_eq!(after - before, 2);
+    }
+
+    #[tokio::test]
+    async fn waits_as_long_as_the_site_asks() {
+        let (server, client, retries) = mock_site().await;
+        let cancel = CancellationToken::new();
+        let slow_down =
+            |after: &str| ResponseTemplate::new(429).insert_header("Retry-After", after);
+        Mock::given(path("/a"))
+            .respond_with(slow_down("0.01"))
+            .up_to_n_times(1)
+            .with_priority(1)
+            .mount(&server)
+            .await;
+        answers(&server, "/a", 200, "fine").await;
+        Mock::given(path("/always"))
+            .respond_with(slow_down("0.01"))
+            .mount(&server)
+            .await;
+        Mock::given(path("/long"))
+            .respond_with(slow_down("60"))
+            .mount(&server)
+            .await;
+        let text = client.text("https://pawchive.pw/a", "text/css", &cancel);
+        assert_eq!(text.await.as_deref(), Ok("fine"));
+        assert_eq!(*retries.lock(), [(1, "HTTP 429".to_string())]);
+
+        // Not for ever.
+        let always = "https://pawchive.pw/always";
+        let error = client.text(always, "text/css", &cancel).await.unwrap_err();
+        assert!(matches!(error, ApiError::Status { status: 429, .. }));
+        assert_eq!(retries.lock().len(), 1 + 8);
+        // A page someone looks at tries once more, then says so.
+        let error = interactive(client.text(always, "text/css", &cancel)).await;
+        assert!(error.is_err());
+        assert_eq!(retries.lock().len(), 1 + 8 + 1);
+
+        // A long pause is not waited out in front of a person...
+        let long = "https://pawchive.pw/long";
+        let error = interactive(client.text(long, "text/css", &cancel)).await;
+        assert!(matches!(error, Err(ApiError::Status { status: 429, .. })));
+        assert_eq!(retries.lock().len(), 1 + 8 + 1);
+        // ...and the next page is not even asked for.
+        let asked = server.received_requests().await.unwrap().len();
+        let error = interactive(client.text(always, "text/css", &cancel)).await;
+        assert!(matches!(error, Err(ApiError::Status { status: 429, .. })));
+        assert_eq!(server.received_requests().await.unwrap().len(), asked);
+        // A download waits, and can be stopped while it does.
+        let stop = cancel.clone();
+        tokio::spawn(async move {
+            sleep(Duration::from_millis(100)).await;
+            stop.cancel();
+        });
+        let error = client.text(always, "text/css", &cancel).await;
+        assert_eq!(error, Err(ApiError::Cancelled));
+    }
+
+    /// The start of an answer whose rest never comes.
+    const HALF: &[u8] = b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nabc";
+    const WHOLE: &[u8] = b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\nfine";
+
+    /// A server that gives each connection the next reply (the last one from
+    /// then on) and closes it, or with `hold` keeps it open and says no more.
+    async fn scripted(replies: Vec<&'static [u8]>, hold: bool) -> String {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            let mut i = 0;
+            loop {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let reply = replies[replies.len().min(i + 1) - 1];
+                i += 1;
+                tokio::spawn(async move {
+                    let mut buffer = [0u8; 2048];
+                    let _ = stream.read(&mut buffer).await;
+                    let _ = stream.write_all(reply).await;
+                    if hold {
+                        sleep(Duration::from_secs(60)).await;
+                    }
+                });
+            }
+        });
+        url
+    }
+
+    const URL: &str = "https://pawchive.pw/x";
+
+    #[tokio::test]
+    async fn an_answer_cut_short_is_asked_for_again() {
+        let cancel = CancellationToken::new();
+        let (client, retries) = client_of(&scripted(vec![HALF, WHOLE], false).await, quick());
+        let text = client.text(URL, "text/css", &cancel).await;
+        assert_eq!(text.as_deref(), Ok("fine"));
+        assert_eq!(*retries.lock(), [(1, "connection dropped".to_string())]);
+
+        let (client, retries) = client_of(&scripted(vec![HALF], false).await, quick());
+        let dropped = Err(ApiError::Network {
+            message: "connection dropped".into(),
+            url: URL.into(),
+        });
+        assert_eq!(client.text(URL, "text/css", &cancel).await, dropped);
+        assert_eq!(retries.lock().len(), 2);
+        let waited = interactive(client.text(URL, "text/css", &cancel)).await;
+        assert_eq!(waited, dropped);
+        assert_eq!(retries.lock().len(), 2 + 1);
+    }
+
+    #[tokio::test]
+    async fn a_server_that_hangs_up_is_retried_then_reported() {
+        let cancel = CancellationToken::new();
+        let (client, retries) = client_of(&scripted(vec![b""], false).await, quick());
+        let error = client.text(URL, "text/css", &cancel).await.unwrap_err();
+        assert!(matches!(error, ApiError::Network { .. }), "{error:?}");
+        let logged = [(1, "network".to_string()), (2, "network".to_string())];
+        assert_eq!(*retries.lock(), logged);
+    }
+
+    #[tokio::test]
+    async fn downloads_wait_for_the_connection_to_come_back() {
+        let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = free.local_addr().unwrap();
+        drop(free);
+        let cancel = CancellationToken::new();
+        let (client, _) = client_of(&format!("http://{address}"), quick());
+        // The network returns as the client is about to wait for it.
+        let reasons = Retries::default();
+        let log = reasons.clone();
+        let client = client.with_retry_hook(Arc::new(move |_, attempt, _, reason| {
+            log.lock().push((attempt, reason.to_string()));
+            let listener = std::net::TcpListener::bind(address).unwrap();
+            std::thread::spawn(move || {
+                use std::io::{Read, Write};
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut buffer = [0u8; 2048];
+                let _ = stream.read(&mut buffer);
+                stream.write_all(WHOLE).unwrap();
+            });
+        }));
+        let text = client.text(URL, "text/css", &cancel).await;
+        assert_eq!(text.as_deref(), Ok("fine"));
+        assert_eq!(*reasons.lock(), [(1, "no connection".to_string())]);
+    }
+
+    #[tokio::test]
+    async fn an_endless_answer_is_refused() {
+        let (server, mut client, _) = mock_site().await;
+        let cancel = CancellationToken::new();
+        client.max_body = 8;
+        answers(&server, "/x", 200, "12345678").await;
+        answers(&server, "/y", 200, "123456789").await;
+        let fits = client.text(URL, "text/css", &cancel).await;
+        assert_eq!(fits.as_deref(), Ok("12345678"));
+        let url = "https://pawchive.pw/y";
+        let error = client.text(url, "text/css", &cancel).await;
+        assert_eq!(error, Err(ApiError::Format { url: url.into() }));
+    }
+
+    #[tokio::test]
+    async fn bytes_that_are_not_text_are_still_read() {
+        let (server, client, _) = mock_site().await;
+        let cancel = CancellationToken::new();
+        Mock::given(path("/x"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(vec![b'a', 0xff, b'b']))
+            .mount(&server)
+            .await;
+        let text = client.text(URL, "text/css", &cancel).await;
+        assert_eq!(text.as_deref(), Ok("a\u{fffd}b"));
+    }
+
+    /// Cancels the token in a moment.
+    fn stop_soon(cancel: &CancellationToken) {
+        let stop = cancel.clone();
+        tokio::spawn(async move {
+            sleep(Duration::from_millis(200)).await;
+            stop.cancel();
+        });
+    }
+
+    #[tokio::test]
+    async fn stop_stops_at_every_wait() {
+        // Before anything is sent.
+        let (server, client, _) = mock_site().await;
+        let cancel = CancellationToken::new();
+        cancel.cancel();
+        let error = client.text(URL, "text/css", &cancel).await;
+        assert_eq!(error, Err(ApiError::Cancelled));
+        assert!(error.unwrap_err().is_cancelled());
+        assert!(server.received_requests().await.unwrap().is_empty());
+
+        // While the site has not answered.
+        Mock::given(path("/x"))
+            .respond_with(ResponseTemplate::new(200).set_delay(Duration::from_secs(60)))
+            .mount(&server)
+            .await;
+        let cancel = CancellationToken::new();
+        stop_soon(&cancel);
+        let error = client.text(URL, "text/css", &cancel).await;
+        assert_eq!(error, Err(ApiError::Cancelled));
+
+        // While the answer is coming.
+        let (client, _) = client_of(&scripted(vec![HALF], true).await, quick());
+        let cancel = CancellationToken::new();
+        stop_soon(&cancel);
+        let error = client.text(URL, "text/css", &cancel).await;
+        assert_eq!(error, Err(ApiError::Cancelled));
+    }
+
+    #[tokio::test]
+    async fn stop_cuts_a_wait_before_a_retry() {
+        let slow = RateLimitPolicy {
+            backoff_base: Duration::from_secs(600),
+            backoff_cap: Duration::from_secs(600),
+            ..quick()
+        };
+        let server = MockServer::start().await;
+        answers(&server, "/x", 500, "").await;
+        let cut = scripted(vec![HALF], false).await;
+        let hangs_up = scripted(vec![b""], false).await;
+        // Nothing listens on port 0: there is no connection to wait for.
+        for origin in [server.uri(), cut, hangs_up, "http://127.0.0.1:0".into()] {
+            let (client, _) = client_of(&origin, slow);
+            let cancel = CancellationToken::new();
+            stop_soon(&cancel);
+            let error = client.text(URL, "text/css", &cancel).await;
+            assert_eq!(error, Err(ApiError::Cancelled), "{origin}");
+        }
+    }
+
+    #[tokio::test]
+    async fn stop_cuts_the_wait_for_a_turn() {
+        let (server, client, _) = mock_site().await;
+        answers(&server, "/x", 200, "fine").await;
+        client.configure(0, Duration::from_secs(600));
+        let cancel = CancellationToken::new();
+        assert!(client.text(URL, "text/css", &cancel).await.is_ok());
+        // One waits out the interval, the other waits behind it.
+        stop_soon(&cancel);
+        let (first, second) = tokio::join!(
+            client.text(URL, "text/css", &cancel),
+            client.text(URL, "text/css", &cancel),
+        );
+        assert_eq!(first, Err(ApiError::Cancelled));
+        assert_eq!(second, Err(ApiError::Cancelled));
+        assert_eq!(server.received_requests().await.unwrap().len(), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn remembers_media_servers_that_are_down() {
+        let (client, _) = client_of("http://127.0.0.1:0", quick());
+        let url = "https://N2.pawchive.pw/data/x";
+        assert_eq!(client.media_down(url), None);
+        assert!(!client.site_answered_within(url, Duration::from_secs(1)));
+        client.mark_media_down(url, Duration::from_secs(30));
+        client.mark_media_down("http://127.0.0.1:81/x", Duration::from_secs(90));
+        assert_eq!(client.media_down(url).as_deref(), Some("n2.pawchive.pw"));
+        assert_eq!(client.media_down("https://img.pawchive.pw/x"), None);
+        assert_eq!(client.down_sites(), ["127.0.0.1:81", "n2.pawchive.pw"]);
+        sleep(Duration::from_secs(31)).await;
+        assert_eq!(client.down_sites(), ["127.0.0.1:81"]);
+        assert_eq!(client.media_down(url), None);
+        client.note_site_ok(url);
+        // The whole site counts, not the one server.
+        assert!(client.site_answered_within(PAGE_URL, Duration::from_secs(1)));
+    }
+
+    #[test]
+    fn names_hosts_and_moves_only_the_sites_to_the_test_origin() {
+        assert_eq!(host_key("https://N1.pawchive.pw/a"), "n1.pawchive.pw");
+        assert_eq!(host_key("http://h:81/a"), "h:81");
+        assert_eq!(host_key("data:text/plain,x"), "data:text/plain,x");
+        assert_eq!(host_key("nonsense"), "nonsense");
+        let limiter = SiteLimiter::new(1, Duration::ZERO);
+        let real = PawchiveClient::new(reqwest::Client::new(), limiter);
+        assert_eq!(real.target(PAGE_URL), PAGE_URL);
+        let tested = real.with_origin_override("http://127.0.0.1:5/");
+        assert_eq!(tested.target(PAGE_URL), "http://127.0.0.1:5/patreon/user/7");
+        for other in ["https://mega.nz/a", "data:x", "nonsense"] {
+            assert_eq!(tested.target(other), other);
+        }
+    }
+
+    #[tokio::test]
+    async fn the_connection_can_be_changed_while_running() {
+        let (server, client, _) = mock_site().await;
+        answers(&server, "/x", 200, "fine").await;
+        let cancel = CancellationToken::new();
+        client.configure(0, Duration::ZERO);
+        client.set_http(crate::net::http::blocked_client());
+        // The blocked client goes through a proxy that does not exist.
+        let error = interactive(client.text(URL, "text/css", &cancel)).await;
+        assert!(matches!(error, Err(ApiError::Network { .. })), "{error:?}");
+        assert!(server.received_requests().await.unwrap().is_empty());
+        client.set_http(reqwest::Client::builder().no_proxy().build().unwrap());
+        assert!(client.http().get(server.uri()).send().await.is_ok());
+        assert!(client.text(URL, "text/css", &cancel).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn describes_request_errors_in_a_few_words() {
+        let http = reqwest::Client::builder().no_proxy().build().unwrap();
+        let silent = scripted(vec![b""], true).await;
+        let slow = http.get(&silent).timeout(Duration::from_millis(50));
+        assert_eq!(describe(&slow.send().await.unwrap_err()), "timed out");
+        let nobody = http.get("http://127.0.0.1:0").send().await;
+        assert_eq!(describe(&nobody.unwrap_err()), "could not connect");
+        let cut = scripted(vec![HALF], false).await;
+        let body = http.get(&cut).send().await.unwrap().bytes().await;
+        assert_eq!(describe(&body.unwrap_err()), "connection dropped");
+        let bad = http.get("nonsense").send().await;
+        assert_eq!(describe(&bad.unwrap_err()), "builder error");
     }
 }
 

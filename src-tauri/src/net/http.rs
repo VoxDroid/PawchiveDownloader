@@ -113,10 +113,19 @@ fn base_builder() -> reqwest::ClientBuilder {
 }
 
 pub fn build_client(proxy: &ProxySettings) -> Result<reqwest::Client, String> {
+    build_with(proxy, &system_proxy::read)
+}
+
+/// `build_client` with the reading of the system's proxy given (tests give
+/// their own instead of what this computer has set).
+fn build_with(
+    proxy: &ProxySettings,
+    system_proxy: &dyn Fn() -> Option<Result<system_proxy::SystemProxy, String>>,
+) -> Result<reqwest::Client, String> {
     let mut builder = base_builder();
     match proxy.mode {
         ProxyMode::System => {
-            if let Some(system) = system_proxy::read() {
+            if let Some(system) = system_proxy() {
                 let system = system?;
                 let except = reqwest::NoProxy::from_string(&system.except);
                 let all = reqwest::Proxy::all(&system.url).map_err(|e| e.to_string())?;
@@ -125,14 +134,18 @@ pub fn build_client(proxy: &ProxySettings) -> Result<reqwest::Client, String> {
         }
         ProxyMode::None => builder = builder.no_proxy(),
         ProxyMode::Tor => {
-            builder = builder.proxy(reqwest::Proxy::all(TOR_PROXY).map_err(|e| e.to_string())?);
+            builder = builder.proxy(reqwest::Proxy::all(TOR_PROXY).expect("a valid proxy address"));
         }
         ProxyMode::Custom => {
             validate_proxy_url(&proxy.url)?;
-            builder =
-                builder.proxy(reqwest::Proxy::all(proxy.url.trim()).map_err(|e| e.to_string())?);
+            let all = reqwest::Proxy::all(proxy.url.trim()).expect("an address checked above");
+            builder = builder.proxy(all);
         }
     }
+    finish(builder)
+}
+
+fn finish(builder: reqwest::ClientBuilder) -> Result<reqwest::Client, String> {
     builder.build().map_err(|e| e.to_string())
 }
 
@@ -227,6 +240,9 @@ mod tests {
         assert_eq!(validate_proxy_url("ftp://x"), Err("scheme".into()));
         assert_eq!(validate_proxy_url("nope"), Err("invalid".into()));
         assert!(validate_proxy_url("socks5://user:pa%20ss@[::1]:9").is_ok());
+        // Longer than the HTTP library can hold.
+        let endless = format!("http://proxy/{}", "a".repeat(70_000));
+        assert_eq!(validate_proxy_url(&endless), Err("invalid".into()));
         for odd in [
             "socks5h://127\u{3002}0\u{3002}0\u{3002}1:9050",
             "socks5h://127.0.0.1\u{200b}:9050",
@@ -255,5 +271,89 @@ mod tests {
             url: "bad".into()
         })
         .is_err());
+    }
+
+    /// A server that answers everything, standing in for a proxy.
+    async fn answering(body: &str) -> wiremock::MockServer {
+        let server = wiremock::MockServer::start().await;
+        wiremock::Mock::given(wiremock::matchers::any())
+            .respond_with(wiremock::ResponseTemplate::new(200).set_body_string(body))
+            .mount(&server)
+            .await;
+        server
+    }
+
+    async fn body(client: &reqwest::Client, url: &str) -> String {
+        let answer = client.get(url).send().await.unwrap();
+        answer.text().await.unwrap()
+    }
+
+    const SITE: &str = "http://pawchive.test/";
+
+    #[tokio::test]
+    async fn goes_through_the_proxy_of_the_system_except_where_told_not_to() {
+        let proxy = answering("proxy").await;
+        let near = answering("near").await;
+        let system = system_proxy::SystemProxy {
+            url: proxy.uri(),
+            except: "127.0.0.1".into(),
+        };
+        let client = build_with(&ProxySettings::default(), &|| Some(Ok(system.clone()))).unwrap();
+        assert_eq!(body(&client, SITE).await, "proxy");
+        assert_eq!(body(&client, &near.uri()).await, "near");
+    }
+
+    #[test]
+    fn a_system_proxy_that_cannot_be_used_is_an_error() {
+        let system = ProxySettings::default();
+        let refused = build_with(&system, &|| Some(Err("no usable proxy".into())));
+        assert_eq!(refused.unwrap_err(), "no usable proxy");
+        let odd = system_proxy::SystemProxy {
+            url: "http://[".into(),
+            except: String::new(),
+        };
+        let refused = build_with(&system, &|| Some(Ok(odd.clone())));
+        assert!(
+            refused.is_err(),
+            "never a client that goes around the proxy"
+        );
+        assert!(build_with(&system, &|| None).is_ok());
+    }
+
+    #[tokio::test]
+    async fn goes_through_the_proxy_of_the_settings() {
+        let proxy = answering("proxy").await;
+        let client = build_client(&ProxySettings {
+            mode: ProxyMode::Custom,
+            url: format!("  {}  ", proxy.uri()),
+        })
+        .unwrap();
+        assert_eq!(body(&client, SITE).await, "proxy");
+    }
+
+    #[tokio::test]
+    async fn a_public_server_is_not_followed_to_this_computer() {
+        let proxy = wiremock::MockServer::start().await;
+        wiremock::Mock::given(wiremock::matchers::any())
+            .respond_with(
+                wiremock::ResponseTemplate::new(302)
+                    .insert_header("Location", "http://127.0.0.1:1/admin"),
+            )
+            .mount(&proxy)
+            .await;
+        let client = build_client(&ProxySettings {
+            mode: ProxyMode::Custom,
+            url: proxy.uri(),
+        })
+        .unwrap();
+        let error = client.get(SITE).send().await.unwrap_err();
+        assert!(error.is_redirect(), "{error:?}");
+        assert_eq!(proxy.received_requests().await.unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_client_that_cannot_be_made_is_an_error() {
+        let broken = base_builder().user_agent("\n");
+        assert!(finish(broken).is_err());
     }
 }
