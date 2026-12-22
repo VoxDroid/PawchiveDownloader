@@ -22,7 +22,7 @@
 </script>
 
 {#if files}
-  <p class="thanks" out:fade={{ duration: 180 }}>
+  <p class="thanks" out:fade|global={{ duration: 180 }}>
     <Icon name="heart" />
     <span>{t('support.thanks', { count: fmt.number(files) })}</span>
     <a href={LINKS.kofi} target="_blank" rel="noopener noreferrer" onclick={external}>
@@ -37,7 +37,7 @@
     />
   </p>
 {:else}
-  <section class="card" aria-label={t('support.title')} out:fade={{ duration: 180 }}>
+  <section class="card" aria-label={t('support.title')}>
     <div class="art" aria-hidden="true">
       <Logo size={64} />
       <Icon name="heart" class="heart" />

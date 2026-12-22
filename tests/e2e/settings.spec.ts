@@ -223,6 +223,49 @@ test.describe('on a computer', () => {
     await sends(page, { nameRemove: ['Sketchbook'] });
   });
 
+  test('words of a filter are typed, pasted and taken out again', async ({ page }) => {
+    const words = section(page, 'filters').getByRole('group', { name: 'Only posts with' });
+    const input = words.getByRole('textbox');
+    const has = (...keywords: string[]) =>
+      expect.poll(sent(page)).toMatchObject({ filter: { keywords } });
+    const paste = (text: string) =>
+      input.evaluate((el, value) => {
+        const clipboardData = new DataTransfer();
+        clipboardData.setData('text', value);
+        const init = { clipboardData, bubbles: true, cancelable: true };
+        return el.dispatchEvent(new ClipboardEvent('paste', init));
+      }, text);
+    // A comma ends a word, but not inside a pattern.
+    await input.pressSequentially('comic,');
+    await has('comic');
+    await input.pressSequentially('/a{1,2}/');
+    await input.press('Enter');
+    await has('comic', '/a{1,2}/');
+    await expect(words.locator('.regex')).toHaveText('/a{1,2}/');
+    // The same again, or nothing, changes nothing.
+    await input.fill('COMIC, ,');
+    await input.press('Enter');
+    await expect(input).toHaveValue('');
+    await expect(words.locator('.term')).toHaveCount(2);
+    // Left with a word half entered: it counts.
+    await input.fill('wip');
+    await input.blur();
+    await has('comic', '/a{1,2}/', 'wip');
+    // A list is taken apart; one word is left to the field.
+    expect(await paste('one\ntwo, three')).toBe(false);
+    await has('comic', '/a{1,2}/', 'wip', 'one', 'two', 'three');
+    expect(await paste('single')).toBe(true);
+    await words.click({ position: { x: 3, y: 3 } });
+    await expect(input).toBeFocused();
+    await input.press('Backspace');
+    await has('comic', '/a{1,2}/', 'wip', 'one', 'two');
+    await words.getByRole('button', { name: 'Remove wip' }).click();
+    await has('comic', '/a{1,2}/', 'one', 'two');
+    await expect(input).toBeFocused();
+    await paste(Array.from({ length: 120 }, (_, i) => `w${i}`).join(','));
+    await expect(words.locator('.term')).toHaveCount(100);
+  });
+
   test('the default filters are saved', async ({ page }) => {
     const here = section(page, 'filters');
     await here.getByRole('textbox', { name: 'Only posts with' }).fill('comic');

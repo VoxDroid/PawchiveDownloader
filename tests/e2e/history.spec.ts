@@ -198,6 +198,7 @@ test('a folder that is gone is said to be, even if nothing opens', async ({ page
   await show(page, 'partly').click();
   await gone(page).getByRole('button', { name: 'Open downloads folder' }).click();
   await expect.poll(() => times(page, 'open_path')).toBe(1);
+  await expect(gone(page)).toHaveCount(0);
   await answer(page, { reveal_path: { fail: 'broken' } });
   await show(page, 'partly').click();
   await expect(gone(page)).toBeVisible();

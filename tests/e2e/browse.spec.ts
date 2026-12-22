@@ -15,6 +15,19 @@ async function open(page: Page, text: string) {
   await field(page).press('Enter');
 }
 
+/**
+ * Opens these one after the other. Only the newest link counts, so each waits
+ * until the one before is open.
+ */
+async function openAll(page: Page, ...texts: string[]) {
+  const steps = page.locator('.trail .step:not(.fold)');
+  const before = await steps.count();
+  for (const [i, text] of texts.entries()) {
+    await open(page, text);
+    await expect(steps).toHaveCount(before + i + 1);
+  }
+}
+
 /** Pastes on an element, as the system's paste would. */
 const pasteOn = (page: Page, selector: string, text: string | null) =>
   page.evaluate(
@@ -249,8 +262,7 @@ test('the trail and the mouse go back and forth through what was opened', async 
   await open(page, CREATOR);
   await expect(now(page)).toHaveText('Aster Vale');
   await expect(page.locator('.trail .step')).toHaveCount(1);
-  await open(page, OTHER);
-  await open(page, POST);
+  await openAll(page, OTHER, POST);
   await crumbs.filter({ hasText: 'Aster Vale' }).click();
   await expect(now(page)).toHaveText('Aster Vale');
   await page
@@ -269,9 +281,7 @@ test('the trail and the mouse go back and forth through what was opened', async 
 
 test('pages without a name of their own are called by what they are', async ({ page }) => {
   await page.goto('/?layout=standard');
-  await open(page, 'aster');
-  await open(page, CREATOR);
-  await open(page, POST);
+  await openAll(page, 'aster', CREATOR, POST);
   await expect(page.locator('.trail .fold button')).toHaveAttribute('aria-label', '"aster"');
   await page.locator('.trail button.crumb:not(.home)').first().click();
   await expect(now(page)).toHaveText('"aster"');
@@ -464,7 +474,7 @@ test('on a phone the dots of the trail step back past the last two pages', async
   await page.setViewportSize({ width: 420, height: 800 });
   await page.goto('/?platform=android');
   await page.getByRole('button', { name: 'Not now' }).click();
-  for (const link of [CREATOR, OTHER, POST]) await open(page, link);
+  await openAll(page, CREATOR, OTHER, POST);
   await page.locator('.trail .fold button').click();
   await expect(now(page)).toHaveText('Aster Vale');
 });

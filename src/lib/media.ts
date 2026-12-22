@@ -24,3 +24,14 @@ export function mediaSrc(file: MediaFile, thumb = false): string {
   const url = convertFileSrc(file.hash, 'pdl-media');
   return thumb ? `${url}?thumb=1` : url;
 }
+
+/**
+ * For what a picture or video tells about itself (loaded, failed, ended). One
+ * taken off the page still tells when it arrives; by then its place shows
+ * another, which it must not speak for.
+ */
+export function whileShown(run: () => void): (event: Event) => void {
+  return (event) => {
+    if ((event.currentTarget as Element).isConnected) run();
+  };
+}

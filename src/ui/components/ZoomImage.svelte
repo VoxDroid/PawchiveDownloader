@@ -8,6 +8,7 @@
    * that fits moves to the next or previous one (onswipe).
    */
   import { onDestroy } from 'svelte';
+  import { whileShown } from '../../lib/media';
   import { t } from '../state/app.svelte';
   import Icon from './Icon.svelte';
 
@@ -205,11 +206,11 @@
     class:hidden={!loaded}
     draggable="false"
     style:transform="translate({x}px, {y}px) scale({zoom})"
-    onload={() => {
+    onload={whileShown(() => {
       loaded = true;
       onload?.();
-    }}
-    onerror={() => onerror?.()}
+    })}
+    onerror={whileShown(() => onerror?.())}
   />
 </div>
 

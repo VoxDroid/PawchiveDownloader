@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { siteSrc } from '../../lib/media';
+  import { siteSrc, whileShown } from '../../lib/media';
   import { untrack } from 'svelte';
   import { fade } from 'svelte/transition';
   import { openUrl } from '../../lib/api';
@@ -149,8 +149,8 @@
             autoplay
             playsinline
             class:gone={!showFull}
-            onloadeddata={() => (fullState = 'ready')}
-            onerror={() => (fullState = 'failed')}
+            onloadeddata={whileShown(() => (fullState = 'ready'))}
+            onerror={whileShown(() => (fullState = 'failed'))}
           ></video>
         {:else}
           {#if full && fullState === 'loading'}
@@ -159,8 +159,8 @@
               class="gone"
               src={siteSrc(full)}
               alt=""
-              onload={() => (fullState = 'ready')}
-              onerror={() => (fullState = 'failed')}
+              onload={whileShown(() => (fullState = 'ready'))}
+              onerror={whileShown(() => (fullState = 'failed'))}
             />
           {/if}
           {#if showFull && full}

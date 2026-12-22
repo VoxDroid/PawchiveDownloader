@@ -1,7 +1,8 @@
 // Puts together what the UI tests recorded (`pnpm test:e2e:coverage`), lists
 // the parts of the interface that never ran, and fails when there are any.
 // The few that cannot run in a browser are in tests/e2e/uncovered.json, each
-// with the reason; an entry there that is not needed any more fails, too.
+// with the reason (`around` takes in that many lines before and after); an
+// entry there that is not needed any more fails, too.
 import { readFileSync } from 'node:fs';
 import { CoverageReport } from 'monocart-coverage-reports';
 import { coverage } from '../tests/e2e/coverage.ts';
@@ -20,7 +21,8 @@ for (const [file, c] of Object.entries(files)) {
   const gaps = new Map();
   const note = (kind, line) => {
     const code = (lines[line - 1] ?? '').trim();
-    const known = allowed.find((a) => a.file === file && code.includes(a.code));
+    const near = (n) => lines.slice(Math.max(0, line - 1 - n), line + n).join('\n');
+    const known = allowed.find((a) => a.file === file && near(a.around ?? 0).includes(a.code));
     if (known) used.add(known);
     else if (!gaps.has(line)) gaps.set(line, `${kind}: ${code.slice(0, 100)}`);
   };

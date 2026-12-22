@@ -447,6 +447,38 @@ test.describe('the viewer', () => {
     await expect(video).not.toHaveClass(/gone/);
   });
 
+  test('a picture that arrives late has no say in the one after it', async ({ page }) => {
+    const held: (() => void)[] = [];
+    const slow = (name: string) => `https://n1.pawchive.pw/data/slow-${name}.svg`;
+    await page.route('**/slow-*.svg', async (route) => {
+      await new Promise<void>((done) => held.push(done));
+      await route.fulfill({ contentType: 'image/svg+xml', body: SVG });
+    });
+    await show(
+      page,
+      post({
+        files: [
+          file(1, 'image', { url: slow('full'), thumbnailUrl: slow('preview') }),
+          file(2, 'video', { thumbnailUrl: null, url: 'data:video/mp4;base64,AAAA' }),
+        ],
+      }),
+    );
+    await tile(page, 'image-1').dblclick();
+    await expect.poll(() => held.length).toBeGreaterThan(1);
+    await page.keyboard.press('ArrowRight');
+    await expect(viewer(page)).toContainText('This video could not be played');
+    const arrived = Promise.all(
+      ['full', 'preview'].map((name) =>
+        page.waitForEvent('requestfinished', (r) => r.url() === slow(name)),
+      ),
+    );
+    for (const go of held) go();
+    await arrived;
+    await page.waitForTimeout(300);
+    await expect(viewer(page)).toContainText('This video could not be played');
+    await expect(viewer(page).locator('video')).toHaveClass(/gone/);
+  });
+
   test('has its buttons under the picture on a phone', async ({ page }) => {
     await page.setViewportSize({ width: 420, height: 800 });
     await show(page);

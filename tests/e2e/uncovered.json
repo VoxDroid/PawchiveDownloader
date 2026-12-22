@@ -11,8 +11,9 @@
   },
   {
     "file": "src/features/settings/SettingsPage.svelte",
-    "code": "allowNotifications()",
-    "why": "Asking Android for notifications: outside the app they always count as allowed."
+    "around": 1,
+    "code": "onclick={() => void allowNotifications()}",
+    "why": "Asking Android for notifications: outside the app they always count as allowed. The button around it, too."
   },
   {
     "file": "src/features/settings/SettingsPage.svelte",

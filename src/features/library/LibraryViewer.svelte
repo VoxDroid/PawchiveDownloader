@@ -10,7 +10,7 @@
   import { untrack } from 'svelte';
   import { fade } from 'svelte/transition';
   import { api } from '../../lib/api';
-  import { mediaSrc } from '../../lib/media';
+  import { mediaSrc, whileShown } from '../../lib/media';
   import { pageUrls } from '../../lib/urls';
   import { fmt, t } from '../../ui/state/app.svelte';
   import { closeOnBack } from '../../ui/state/back';
@@ -204,12 +204,12 @@
             autoplay
             playsinline
             class:hidden={loading}
-            onloadeddata={() => (loading = false)}
-            onended={() => playing && step(1)}
-            onerror={() => {
+            onloadeddata={whileShown(() => (loading = false))}
+            onended={whileShown(() => playing && step(1))}
+            onerror={whileShown(() => {
               loading = false;
               failed = true;
-            }}
+            })}
           ></video>
         {/if}
       {/key}

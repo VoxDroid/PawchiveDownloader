@@ -7,6 +7,7 @@ import {
   translate,
 } from '../../src/lib/i18n';
 import { LINKS } from '../../src/lib/links';
+import { whileShown } from '../../src/lib/media';
 import { sanitizePath, sanitizeSegment } from '../../src/lib/naming/sanitize';
 import {
   buildArchivePath,
@@ -188,4 +189,16 @@ it('leaves history alone when a dialog closes before it settled', async () => {
   closeOnBack(() => undefined)();
   await new Promise((r) => setTimeout(r, 20));
   expect(history.length).toBe(length);
+});
+
+it('hears a picture only while it is on the page', () => {
+  const told = vi.fn();
+  const img = document.createElement('img');
+  img.addEventListener('load', whileShown(told));
+  document.body.append(img);
+  img.dispatchEvent(new Event('load'));
+  expect(told).toHaveBeenCalledTimes(1);
+  img.remove();
+  img.dispatchEvent(new Event('load'));
+  expect(told).toHaveBeenCalledTimes(1);
 });

@@ -176,8 +176,7 @@ test('the menu of the small window closes in every way', async ({ page }) => {
   await page.setViewportSize({ width: 420, height: 720 });
   await page.goto('/?layout=simple');
   const menu = page.getByRole('navigation', { name: 'Pages' });
-  const open = page.locator('.windowbar button, header button').first();
-  await expect(open).toBeVisible();
+  const open = page.getByRole('button', { name: 'All pages' });
   await open.click();
   await expect(menu).toBeVisible();
   await page.keyboard.press('Escape');

@@ -94,3 +94,14 @@ test('links lead to the project, and help is a click away', async ({ page }) => 
   await links.getByRole('button', { name: 'Help' }).click();
   await expect(page.getByRole('heading', { level: 1, name: 'Help' })).toBeVisible();
 });
+
+test('the project is supported on Ko-fi, or with a star', async ({ page }) => {
+  const opened = await recordOpened(page);
+  await about(page);
+  const card = page.getByRole('region', { name: 'Enjoying Pawchive Downloader?' });
+  await card.getByRole('link', { name: 'Support on Ko-fi' }).click();
+  await card.getByRole('link', { name: 'Star on GitHub' }).click();
+  await expect
+    .poll(opened)
+    .toEqual(['https://ko-fi.com/izeno', 'https://github.com/VoxDroid/PawchiveDownloader']);
+});
