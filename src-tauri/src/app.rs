@@ -1264,6 +1264,7 @@ mod tests {
                 ..Default::default()
             },
             scan: None,
+            lookup_left: false,
             error: None,
             speed,
             current: vec![],

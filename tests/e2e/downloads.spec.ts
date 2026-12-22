@@ -231,7 +231,11 @@ test.describe('a download', () => {
       job('Mixed', 'failed', { failed: 1, done: 3 }, { error: 'timed out' }),
       job('Broken', 'failed', { failed: 4, done: 0 }),
       job('Empty', 'done', { total: 0, done: 0 }, { error: 'nothing-found' }),
+      job('Stopped', 'cancelled', { total: 0, done: 0 }, { lookupLeft: true }),
     ]);
+    // Stopped before it found anything: a retry goes on looking.
+    await expect(card(page, 'Stopped').getByRole('button', { name: 'Retry' })).toBeVisible();
+    await expect(card(page, 'Empty').getByRole('button', { name: 'Retry' })).toHaveCount(0);
     await expect(card(page, 'First')).toContainText('Page 3, 120 posts found');
     await expect(card(page, 'Both')).toContainText('still looking up posts, 200 so far');
     await expect(card(page, 'Both')).toContainText(/Aster Vale\s*\/\s*ZIP/);

@@ -104,7 +104,7 @@
           onclick={() => act('cancel')}
         />
       {/if}
-      {#if finished && (s.failed > 0 || s.cancelled > 0 || job.status === 'failed')}
+      {#if finished && (s.failed > 0 || s.cancelled > 0 || job.status === 'failed' || job.lookupLeft)}
         <IconButton size="sm" icon="retry" label={t('common.retry')} onclick={() => act('retry')} />
       {/if}
       {#if finished}

@@ -449,6 +449,8 @@ pub struct JobSummary {
     pub post_count: u32,
     pub stats: JobStats,
     pub scan: Option<Scan>,
+    /// Ended before all its posts were looked up; a retry goes on with them.
+    pub lookup_left: bool,
     pub error: Option<String>,
     /// Bytes per second over the last few seconds.
     pub speed: f64,

@@ -349,6 +349,7 @@ impl Engine {
     pub fn auto_retry(self: &Arc<Self>, after_ms: i64, max: u32) -> usize {
         let now = now_ms();
         let mut count = 0;
+        let mut lookups = Vec::new();
         {
             let mut state = self.state.lock();
             for job in state
@@ -376,12 +377,13 @@ impl Engine {
                     any = true;
                     count += 1;
                 }
-                if any && job.status.finished() {
-                    job.status = JobStatus::Queued;
-                    job.finished_at = None;
-                    job.error = None;
+                if any && job.status.finished() && reopen(job) {
+                    lookups.push(job.id.clone());
                 }
             }
+        }
+        for id in lookups {
+            self.spawn_resolve(id);
         }
         if count > 0 {
             self.log
@@ -645,6 +647,7 @@ impl Engine {
                 post_count: job.post_count,
                 stats,
                 scan: job.scan,
+                lookup_left: job.request.is_some() && job.status.finished(),
                 error: job.error.clone(),
                 speed,
                 current,
@@ -2131,20 +2134,24 @@ impl Engine {
     fn settle(&self, job_id: &str, item_id: &str, outcome: Outcome) {
         let max_retries = self.settings.read().max_retries;
         let mut state = self.state.lock();
-        let active = state.active.remove(&key(job_id, item_id));
+        let me = key(job_id, item_id);
+        let active = state.active.remove(&me);
         let stop = active.as_ref().and_then(|a| a.stop);
         let (live_bytes, live_total) = active.as_ref().map(|a| a.progress.get()).unwrap_or((0, 0));
-        let Some(job_index) = state.jobs.iter().position(|j| j.id == job_id) else {
+        let found = state
+            .jobs
+            .iter()
+            .position(|j| j.id == job_id)
+            .and_then(|n| {
+                let items = &state.jobs[n].items;
+                Some((n, items.iter().position(|i| i.id == item_id)?))
+            });
+        let Some((job_index, item_index)) = found else {
+            // Cleared from the list meanwhile: its names are free.
+            state.release(|owner| owner == me);
             return;
         };
         let options = state.jobs[job_index].options.clone();
-        let Some(item_index) = state.jobs[job_index]
-            .items
-            .iter()
-            .position(|i| i.id == item_id)
-        else {
-            return;
-        };
         if let Some(t) = state.jobs[job_index].items[item_index].target.clone() {
             state.reserved.remove(&fold(Path::new(&t)));
         }
@@ -2285,7 +2292,6 @@ impl Engine {
             let _ = self.store.record_file(&hash, &post, &path, now_ms());
         }
         if state.jobs[job_index].items[item_index].status == ItemStatus::Cancelled {
-            let me = key(job_id, item_id);
             state.release(|owner| owner == me);
         }
         if let Some(item) = cleanup {
@@ -2539,17 +2545,18 @@ impl Engine {
                 }
                 // A paused job stays paused and a job still scanning keeps
                 // scanning; only a finished one is queued again.
-                if job.status.finished() {
-                    job.status = JobStatus::Queued;
-                    // Only these are wanted, not a lookup that was given up.
-                    job.request = None;
-                }
-                job.finished_at = None;
+                let lookup = job.status.finished() && reopen(job);
                 job.error = None;
                 self.log.info(format!(
                     "Downloading {count} files of \"{}\" again",
                     job.title
                 ));
+                if lookup {
+                    drop(state);
+                    self.spawn_resolve(job_id.to_string());
+                    self.changed();
+                    return;
+                }
             }
             JobAction::Remove => {
                 if let Some(c) = state.resolving.remove(job_id) {
@@ -2591,16 +2598,25 @@ impl Engine {
         self.save();
     }
 
+    /// Does this with every job. "Retry" is meant for what failed: what was
+    /// cancelled on purpose stays so.
     pub fn act_all(self: &Arc<Self>, action: JobAction) {
-        let ids: Vec<String> = self
-            .state
-            .lock()
-            .jobs
-            .iter()
-            .map(|j| j.id.clone())
-            .collect();
-        for id in ids {
+        let mut jobs = Vec::new();
+        let mut files = Vec::new();
+        for job in &self.state.lock().jobs {
+            if action != JobAction::Retry || job.status != JobStatus::Cancelled {
+                jobs.push(job.id.clone());
+                continue;
+            }
+            for item in job.items.iter().filter(|i| i.status == ItemStatus::Failed) {
+                files.push((job.id.clone(), item.id.clone()));
+            }
+        }
+        for id in jobs {
             self.act(&id, action);
+        }
+        for (job, item) in files {
+            self.retry_item(&job, &item);
         }
     }
 
@@ -2611,7 +2627,7 @@ impl Engine {
     }
 
     /// Retries one item (from the job details).
-    pub fn retry_item(&self, job_id: &str, item_id: &str) {
+    pub fn retry_item(self: &Arc<Self>, job_id: &str, item_id: &str) {
         let mut state = self.state.lock();
         let Some(job) = state.jobs.iter_mut().find(|j| j.id == job_id) else {
             return;
@@ -2630,15 +2646,31 @@ impl Engine {
         item.error = None;
         item.skip_reason = None;
         item.not_before = None;
-        if job.status.finished() {
-            job.status = JobStatus::Queued;
-            job.finished_at = None;
-            // Only this one is wanted, not a lookup that was given up.
-            job.request = None;
-        }
+        let lookup = job.status.finished() && reopen(job);
         drop(state);
+        if lookup {
+            self.spawn_resolve(job_id.to_string());
+        }
         self.changed();
     }
+}
+
+/// Takes up a finished job for some of its files. A lookup that failed is
+/// tried again with them (true), one that was cancelled is given up: only
+/// these files were asked for.
+fn reopen(job: &mut Job) -> bool {
+    if job.status == JobStatus::Cancelled {
+        job.request = None;
+    }
+    let lookup = job.request.is_some();
+    job.status = if lookup {
+        JobStatus::Resolving
+    } else {
+        JobStatus::Queued
+    };
+    job.finished_at = None;
+    job.error = None;
+    lookup
 }
 
 fn runnable(job: &Job) -> bool {
@@ -4570,6 +4602,14 @@ mod tests {
         assert_eq!(owner(), None);
         assert!(!part_path(&target).exists());
 
+        // Cleared from the list before the transfer has ended.
+        run("cleared");
+        engine.act("cleared", JobAction::Cancel);
+        engine.clear_finished();
+        assert_eq!(owner(), Some(key("cleared", "a.png")));
+        end("cleared");
+        assert_eq!(owner(), None);
+
         // The app closed before the transfer had ended.
         run("closed");
         engine.act("closed", JobAction::Cancel);
@@ -4582,26 +4622,97 @@ mod tests {
         assert!(!part_path(&target).exists());
     }
 
-    #[test]
-    fn picking_files_of_a_cancelled_job_does_not_take_up_its_lookup() {
-        let dir = tempfile::tempdir().unwrap();
-        let core = core_at(dir.path(), "http://127.0.0.1:9");
-        for id in ["one", "again"] {
+    /// Some files of a job whose lookup never came to its end: after a failure
+    /// the lookup is tried again with them, after cancelling it is not.
+    #[tokio::test]
+    async fn files_tried_again_take_up_a_failed_lookup_but_no_cancelled_one() {
+        let rig = rig().await;
+        let engine = &rig.core.engine;
+        rig.on(
+            "/api/v1/patreon/user/7/profile",
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"id": "7", "name": "Cat", "service": "patreon"})),
+        )
+        .await;
+        rig.on(
+            "/api/v1/patreon/user/7/posts",
+            ResponseTemplate::new(200).set_body_json(creator_posts(&["1"])),
+        )
+        .await;
+        let job = |id: &str, status: JobStatus| {
             let mut had = file("a.png", None);
             had.status = ItemStatus::Skipped;
             had.skip_reason = Some(SkipReason::Exists);
-            queue(&core, id, vec![had]);
-            let mut state = core.engine.state.lock();
+            let mut broken = file("b.png", None);
+            broken.status = ItemStatus::Failed;
+            broken.failed_at = Some(1);
+            let mut stopped = file("c.png", None);
+            stopped.status = ItemStatus::Cancelled;
+            queue(&rig.core, id, vec![had, broken, stopped]);
+            let mut state = engine.state.lock();
             let job = state.jobs.last_mut().unwrap();
-            job.status = JobStatus::Cancelled;
+            job.status = status;
+            job.error = Some("old".into());
             job.request = Some(creator_request(|_| {}));
+        };
+        let left = |id: &str| {
+            let summary = engine.summaries().into_iter().find(|j| j.id == id);
+            summary.unwrap().lookup_left
+        };
+        type Again = fn(&Arc<Engine>, &str);
+        let ways: [(&str, Again); 3] = [
+            ("one file", |e, id| e.retry_item(id, "b.png")),
+            ("again", |e, id| e.act(id, JobAction::Redownload)),
+            ("by itself", |e, _| assert_eq!(e.auto_retry(0, 1), 1)),
+        ];
+        for (id, again) in ways {
+            job(id, JobStatus::Failed);
+            assert!(left(id), "{id}");
+            again(engine, id);
+            assert!(!left(id), "{id}");
+            let job = resolved(&rig.core, id).await;
+            assert_eq!((job.status, job.refs.len()), (JobStatus::Queued, 1), "{id}");
+            assert_eq!((job.request, job.error), (None, None), "{id}");
+            engine.act(id, JobAction::Remove);
         }
-        core.engine.retry_item("one", "a.png");
-        core.engine.act("again", JobAction::Redownload);
-        for id in ["one", "again"] {
-            let job = core.engine.job(id).unwrap();
+        for (id, again) in &ways[..2] {
+            job(id, JobStatus::Cancelled);
+            assert!(left(id), "{id}");
+            again(engine, id);
+            let job = engine.job(id).unwrap();
             assert_eq!((job.status, job.request), (JobStatus::Queued, None), "{id}");
+            engine.act(id, JobAction::Remove);
         }
+        // Trying again what failed everywhere leaves alone what was cancelled.
+        job("cancelled", JobStatus::Cancelled);
+        engine.act_all(JobAction::Retry);
+        let job = engine.job("cancelled").unwrap();
+        assert_eq!((job.status, job.request), (JobStatus::Queued, None));
+        let states: Vec<ItemStatus> = job.items.iter().map(|i| i.status).collect();
+        assert_eq!(
+            states,
+            [
+                ItemStatus::Skipped,
+                ItemStatus::Pending,
+                ItemStatus::Cancelled
+            ]
+        );
+    }
+
+    #[test]
+    fn trying_again_what_failed_starts_no_cancelled_job() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_at(dir.path(), "http://127.0.0.1:9");
+        queue(&core, "j", vec![]);
+        {
+            let mut state = core.engine.state.lock();
+            state.jobs[0].status = JobStatus::Cancelled;
+            state.jobs[0].request = Some(creator_request(|_| {}));
+        }
+        core.engine.act_all(JobAction::Retry);
+        let job = core.engine.job("j").unwrap();
+        assert_eq!(job.status, JobStatus::Cancelled);
+        assert!(job.request.is_some());
     }
 
     #[tokio::test]

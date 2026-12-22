@@ -536,6 +536,8 @@ export interface JobSummary {
   postCount: number;
   stats: JobStats;
   scan: { pages: number; posts: number; matched: number } | null;
+  /** Ended before all its posts were looked up; a retry goes on with them. */
+  lookupLeft?: boolean;
   error: string | null;
   speed: number;
   current: string[];

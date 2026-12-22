@@ -114,6 +114,9 @@ All notable changes to Pawchive Downloader. The format follows
 - A lookup that ended just after its job was cancelled no longer brings the job
   back as failed, and removing a job right after cancelling it leaves no partial
   file behind.
+- **Retry failed** no longer starts what was cancelled on purpose. A file tried
+  again, also by itself, goes on with a lookup that had failed instead of
+  leaving its job queued for good.
 - The buttons of the picture viewers are light on their dark ground in the light
   themes too.
 - Going back right after opening a link no longer brings the link's page up
