@@ -9,14 +9,15 @@
   import SupportCard from '../../ui/components/SupportCard.svelte';
   import { LINKS } from '../../lib/links';
 
-  const version = $derived(app.info?.version ?? '');
+  // The pages open only once the app knows about itself.
+  const version = $derived(app.info!.version);
   const platform = $derived(
     (
       { windows: 'Windows', macos: 'macOS', linux: 'Linux', android: 'Android' } as Record<
         string,
         string
       >
-    )[app.info?.platform ?? ''] ?? app.info?.platform,
+    )[app.info!.platform] ?? app.info!.platform,
   );
   let checking = $state(false);
 
@@ -67,7 +68,7 @@
   <Icon name={app.update?.available ? 'update' : 'checkCircle'} size={22} />
   <div>
     {#if app.update?.available}
-      <strong>{t('about.updateAvailable', { version: app.update.latest ?? '' })}</strong>
+      <strong>{t('about.updateAvailable', { version: app.update.latest! })}</strong>
       <span>{t('about.updateBody')}</span>
     {:else if app.update && !app.update.error}
       <strong>{t('about.upToDate')}</strong>

@@ -44,7 +44,8 @@
   const creators = $derived([...(found?.creators ?? []), ...extra]);
   const chosen = $derived(creators.filter((c) => ticked.has(key(c))));
   const shownMoves = $derived.by(() => {
-    const moves = preview?.moves ?? [];
+    // Listed only while a plan is shown.
+    const moves = preview!.moves;
     const q = filter.trim().toLowerCase();
     if (!q) return moves;
     return moves.filter(
@@ -202,10 +203,10 @@
   }
 
   const runLabel = $derived.by(() => {
-    if (!status) return '';
-    if (status.phase === 'posts') return t('organize.readingPosts', { name: status.current });
-    if (status.phase === 'hashing') return t('organize.readingFiles');
-    if (status.phase === 'undoing') return t('organize.undoing');
+    const { phase, current } = status!;
+    if (phase === 'posts') return t('organize.readingPosts', { name: current });
+    if (phase === 'hashing') return t('organize.readingFiles');
+    if (phase === 'undoing') return t('organize.undoing');
     return t('organize.moving');
   });
   const rowKey = (m: OrganizeMove) => `${m.from}>${m.to}`;
@@ -314,7 +315,7 @@
       <p class="warn">
         <Icon name="warning" />{t('organize.creatorFailed', {
           name: c.name,
-          error: c.error ?? '',
+          error: c.error!,
         })}
       </p>
     {/each}

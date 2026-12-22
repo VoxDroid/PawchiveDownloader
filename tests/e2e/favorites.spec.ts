@@ -1,0 +1,249 @@
+import { expect, test, type Page } from './test';
+import { answer, calls, pick, usual } from './demo';
+import { last, open, times, toast } from './pages';
+
+const rows = (page: Page) => page.getByRole('article');
+const row = (page: Page, title: string) => rows(page).filter({ hasText: title });
+const linkField = (page: Page) => page.getByRole('textbox', { name: 'Post or creator link' });
+const add = (page: Page) => page.getByRole('button', { name: 'Add to favorites' });
+const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
+const editor = (page: Page) => page.getByRole('dialog', { name: 'Edit favorite' });
+
+const SITE = 'https://pawchive.pw';
+
+test.beforeEach(async ({ page }) => {
+  await open(page, '/#favorites', 'Favorites');
+  await expect(rows(page).first()).toBeVisible();
+});
+
+test('creators and posts are listed with what is known about them', async ({ page }) => {
+  await expect(rows(page)).toHaveCount(2);
+  const aster = row(page, 'Landscapes, weekly process videos');
+  await expect(aster).toContainText('Creator');
+  await expect(aster).toContainText('downloaded yesterday');
+  const brush = row(page, 'Brush Pack v3');
+  await expect(brush).toContainText('Lumen Studio');
+  await expect(brush).not.toContainText('downloaded');
+});
+
+test('the list is narrowed by kind and by words', async ({ page }) => {
+  await page.getByRole('radio', { name: 'Posts' }).click();
+  await expect(rows(page)).toHaveCount(1);
+  await expect(rows(page)).toContainText('Brush Pack v3');
+  await page.getByRole('radio', { name: 'Creators' }).click();
+  await expect(rows(page)).toHaveCount(1);
+  await page.getByRole('radio', { name: 'All' }).click();
+  const search = page.getByRole('textbox', { name: 'Search', exact: true });
+  await search.fill(' weekly ');
+  await expect(rows(page)).toHaveCount(1);
+  await search.fill('nothing like it');
+  await expect(page.getByRole('heading', { name: 'Nothing matches your search' })).toBeVisible();
+  await page.getByRole('button', { name: 'Clear', exact: true }).click();
+  await expect(rows(page)).toHaveCount(2);
+});
+
+test('a favorite without a creator name is found by its title or note', async ({ page }) => {
+  const nameless = {
+    key: 'p:patreon:1:2',
+    kind: 'post',
+    service: 'patreon',
+    creatorId: '1',
+    postId: '2',
+    title: 'Sketches',
+    creatorName: null,
+    note: 'for inking',
+    addedAt: 0,
+    lastDownloadedAt: null,
+  };
+  await answer(page, { list_favorites: { value: [nameless] } });
+  await page.reload();
+  const search = page.getByRole('textbox', { name: 'Search', exact: true });
+  await search.fill('inking');
+  await expect(rows(page)).toHaveCount(1);
+  await search.fill('null');
+  await expect(rows(page)).toHaveCount(0);
+});
+
+test('a link can be added though the list could not be read', async ({ page }) => {
+  await answer(page, { list_favorites: { fail: 'timed out' } });
+  await page.reload();
+  await expect(toast(page, 'The server took too long to answer')).toBeVisible();
+  await usual(page, 'list_favorites');
+  await linkField(page).fill(`${SITE}/patreon/user/777001`);
+  await add(page).click();
+  await expect(toast(page, 'Added 1 favorite')).toBeVisible();
+  await expect(rows(page)).toHaveCount(3);
+});
+
+test('links are bookmarked, each one once', async ({ page }) => {
+  await expect(add(page)).toBeDisabled();
+  await linkField(page).fill(
+    [
+      `${SITE}/patreon/user/777001`,
+      `${SITE}/fanbox/user/90210/post/175580300`,
+      `${SITE}/posts?q=cats`,
+      `${SITE}/patreon/user/48151623`,
+    ].join(' '),
+  );
+  await add(page).click();
+  await expect(toast(page, 'Added 2 favorites')).toBeVisible();
+  await expect(linkField(page)).toHaveValue('');
+  const added = await calls(page, 'add_favorite');
+  expect(added.map((a) => a.input)).toEqual([
+    { service: 'patreon', creatorId: '777001', title: 'Lumen Studio' },
+    expect.objectContaining({ service: 'fanbox', creatorId: '90210', postId: '175580300' }),
+  ]);
+  await expect(rows(page)).toHaveCount(4);
+});
+
+test('a link that cannot be looked up is kept under its number', async ({ page }) => {
+  await answer(page, {
+    get_post: { fail: 'not-found' },
+    get_creator: { fail: 'not-found' },
+  });
+  await linkField(page).fill(`${SITE}/patreon/user/31337 ${SITE}/patreon/user/31337/post/999`);
+  await linkField(page).press('Enter');
+  await expect(toast(page, 'Added 2 favorites')).toBeVisible();
+  await expect(row(page, '999')).toContainText('31337');
+  expect((await calls(page, 'add_favorite')).map((a) => a.input)).toEqual([
+    { service: 'patreon', creatorId: '31337', title: '31337' },
+    { service: 'patreon', creatorId: '31337', postId: '999', title: '999', creatorName: null },
+  ]);
+});
+
+test('a link that is there already, or none at all, adds nothing', async ({ page }) => {
+  await linkField(page).fill(`${SITE}/patreon/user/48151623`);
+  await add(page).click();
+  await expect(toast(page, 'Those are in your favorites already.')).toBeVisible();
+  await expect(linkField(page)).toHaveValue('');
+  await linkField(page).fill('https://example.com/nothing');
+  await add(page).click();
+  await expect(toast(page, 'No Pawchive post or creator links found.')).toBeVisible();
+  await expect(linkField(page)).toHaveValue('https://example.com/nothing');
+  expect(await times(page, 'add_favorite')).toBe(0);
+
+  // Sending the form with nothing in it does nothing.
+  await linkField(page).fill('  ');
+  await page.locator('form.add').evaluate((form: HTMLFormElement) => form.requestSubmit());
+  expect(await times(page, 'parse_links')).toBe(2);
+});
+
+test('a bookmark that cannot be saved says why', async ({ page }) => {
+  await answer(page, { parse_links: { fail: 'the disk is full' } });
+  await linkField(page).fill(`${SITE}/patreon/user/777001`);
+  await add(page).click();
+  await expect(toast(page, 'The disk is full.')).toBeVisible();
+  await expect(add(page)).toBeEnabled();
+});
+
+test('one or several are downloaded', async ({ page }) => {
+  await row(page, 'Brush Pack v3').getByRole('button', { name: 'Download' }).click();
+  await expect(toast(page, 'Queued 1 download')).toBeVisible();
+  expect(await last(page, 'queue_favorites')).toEqual({ keys: ['p:patreon:777001:175580042'] });
+
+  await rows(page).nth(0).getByRole('checkbox').click();
+  await rows(page).nth(1).getByRole('checkbox').click();
+  await expect(page.getByText('2 selected')).toBeVisible();
+  await rows(page).nth(1).getByRole('checkbox').click();
+  await rows(page).nth(1).getByRole('checkbox').click();
+  await button(page, 'Download selected').click();
+  await expect(toast(page, 'Queued 2 downloads')).toBeVisible();
+  await expect(page.getByText('2 selected')).toHaveCount(0);
+  await toast(page, 'Queued 2 downloads').getByRole('button', { name: 'Downloads' }).click();
+  await expect(page).toHaveURL(/#downloads$/);
+});
+
+test('a download that does not start keeps the selection', async ({ page }) => {
+  await answer(page, { queue_favorites: { fail: 'the disk is full' } });
+  await rows(page).nth(0).getByRole('checkbox').click();
+  await button(page, 'Download selected').click();
+  await expect(toast(page, 'The disk is full.')).toBeVisible();
+  await expect(page.getByText('1 selected')).toBeVisible();
+});
+
+test('bookmarks are removed, one or those selected', async ({ page }) => {
+  await linkField(page).fill(`${SITE}/patreon/user/777001`);
+  await add(page).click();
+  await expect(rows(page)).toHaveCount(3);
+  await answer(page, { remove_favorites: { fail: 'the disk is full' } });
+  await row(page, 'Brush Pack v3').getByRole('button', { name: 'Remove' }).click();
+  await expect(toast(page, 'The disk is full.')).toBeVisible();
+  await expect(rows(page)).toHaveCount(3);
+  await usual(page, 'remove_favorites');
+
+  await rows(page).nth(0).getByRole('checkbox').click();
+  await rows(page).nth(1).getByRole('checkbox').click();
+  // Removing another one leaves the selection alone.
+  await row(page, 'Brush Pack v3').getByRole('button', { name: 'Remove' }).click();
+  await expect(rows(page)).toHaveCount(2);
+  await expect(page.getByText('2 selected')).toBeVisible();
+  await page.locator('.bulk').getByRole('button', { name: 'Remove' }).click();
+  await expect(page.getByRole('heading', { name: 'No favorites yet' })).toBeVisible();
+  await expect(page.getByText(/selected$/)).toHaveCount(0);
+  await expect(button(page, 'Export')).toBeDisabled();
+});
+
+test('a title and a note are changed; a failed save keeps the edit open', async ({ page }) => {
+  const edit = row(page, 'Brush Pack v3').getByRole('button', { name: 'Edit favorite' });
+  await edit.click();
+  await editor(page).getByRole('button', { name: 'Cancel' }).click();
+  await expect(editor(page)).toHaveCount(0);
+  expect(await times(page, 'update_favorite')).toBe(0);
+
+  await edit.click();
+  await editor(page).getByRole('textbox', { name: 'Title' }).fill('Brushes');
+  await editor(page).getByPlaceholder('A note for yourself').fill('for inking');
+  await answer(page, { update_favorite: { fail: 'the disk is full' } });
+  await editor(page).getByRole('button', { name: 'Save' }).click();
+  await expect(toast(page, 'The disk is full.')).toBeVisible();
+  await expect(editor(page).getByRole('textbox', { name: 'Title' })).toHaveValue('Brushes');
+  await usual(page, 'update_favorite');
+  await editor(page).getByRole('button', { name: 'Save' }).click();
+  await expect(editor(page)).toHaveCount(0);
+  await expect(row(page, 'Brushes')).toContainText('for inking');
+});
+
+test('a bookmark opens in Browse, a post or a creator', async ({ page }) => {
+  await row(page, 'Brush Pack v3').getByRole('button', { name: 'Brush Pack v3' }).click();
+  await expect(page).toHaveURL(/#browse$/);
+  await expect
+    .poll(async () => (await last(page, 'parse_links'))?.text)
+    .toContain('/user/777001/post/175580042');
+  await page.goBack();
+  await row(page, 'weekly process').getByRole('button', { name: 'Open in Browse' }).click();
+  await expect(page).toHaveURL(/#browse$/);
+});
+
+test('the list is saved to a file', async ({ page }) => {
+  await button(page, 'Export').click();
+  expect(await times(page, 'export_favorites')).toBe(0);
+  await pick(page, 'C:\\favorites.txt');
+  await button(page, 'Export').click();
+  await expect(toast(page, 'Saved 2 favorites')).toBeVisible();
+  expect(await last(page, 'export_favorites')).toEqual({ path: 'C:\\favorites.txt' });
+  await answer(page, { export_favorites: { fail: 'the disk is full' } });
+  await button(page, 'Export').click();
+  await expect(toast(page, 'The disk is full.')).toBeVisible();
+});
+
+test('a list is loaded from a file', async ({ page }) => {
+  await button(page, 'Import').click();
+  expect(await times(page, 'import_favorites')).toBe(0);
+  await pick(page, 'C:\\favorites.txt');
+  await button(page, 'Import').click();
+  await expect(toast(page, 'Added 0 favorites')).toBeVisible();
+  await answer(page, { import_favorites: { value: 4 } });
+  await button(page, 'Import').click();
+  await expect(toast(page, 'Added 4 favorites')).toBeVisible();
+  expect(await last(page, 'import_favorites')).toEqual({ path: 'C:\\favorites.txt' });
+  await answer(page, { import_favorites: { fail: 'not-text' } });
+  await button(page, 'Import').click();
+  await expect(toast(page, 'This file is not a text file')).toBeVisible();
+});
+
+test('a list that cannot be read says why', async ({ page }) => {
+  await answer(page, { list_favorites: { fail: 'timed out' } });
+  await page.reload();
+  await expect(toast(page, 'The server took too long to answer')).toBeVisible();
+  await expect(rows(page)).toHaveCount(0);
+});

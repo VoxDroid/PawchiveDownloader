@@ -31,16 +31,17 @@
   }
   onMount(() => void load());
 
-  const peak = $derived(Math.max(1, ...(stats?.months ?? []).map((m) => m.bytes)));
+  // These are read only once the figures are there.
+  const peak = $derived(Math.max(1, ...stats!.months.map((m) => m.bytes)));
   const kinds = $derived(
-    Object.entries(stats?.categories ?? {})
+    Object.entries(stats!.categories)
       .filter(([, n]) => n > 0)
       .sort((a, b) => b[1] - a[1]),
   );
   const kindPeak = $derived(Math.max(1, ...kinds.map(([, n]) => n)));
   const monthLabel = (month: string) => {
     const [y, m] = month.split('-').map(Number);
-    return new Date(y ?? 2026, (m ?? 1) - 1, 1).toLocaleDateString(undefined, { month: 'short' });
+    return new Date(y!, m! - 1, 1).toLocaleDateString(undefined, { month: 'short' });
   };
 
   async function check() {
@@ -55,10 +56,9 @@
   }
 
   async function repair(redownload: boolean) {
-    if (!report) return;
     repairing = true;
     try {
-      const jobId = await api.repairLibrary(report.posts, redownload);
+      const jobId = await api.repairLibrary(report!.posts, redownload);
       toast(
         redownload ? t('library.requeued') : t('library.forgotten'),
         'success',

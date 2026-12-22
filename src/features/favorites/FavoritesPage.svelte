@@ -61,13 +61,11 @@
       let added = 0;
       let already = 0;
       for (const { ref } of links) {
+        if (ref.kind !== 'post' && ref.kind !== 'creator') continue;
         const key =
           ref.kind === 'post'
             ? `p:${ref.service}:${ref.creatorId}:${ref.postId}`
-            : ref.kind === 'creator'
-              ? `c:${ref.service}:${ref.creatorId}`
-              : null;
-        if (!key) continue;
+            : `c:${ref.service}:${ref.creatorId}`;
         if (have.has(key)) {
           already += 1;
           continue;
@@ -83,7 +81,7 @@
             creatorName: view?.creator?.name ?? null,
           });
           added += 1;
-        } else if (ref.kind === 'creator') {
+        } else {
           const view = await api.getCreator(ref.service, ref.creatorId).catch(() => null);
           await api.addFavorite({
             service: ref.service,
@@ -138,9 +136,9 @@
   }
 
   async function saveEdit() {
-    if (!editing) return;
     try {
-      await api.updateFavorite(editing.key, editTitle, editNote);
+      // Saved from the dialog, which is open only while one is being edited.
+      await api.updateFavorite(editing!.key, editTitle, editNote);
       editing = null;
       await load();
     } catch (e) {

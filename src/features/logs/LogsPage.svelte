@@ -2,6 +2,7 @@
   import { onDestroy, onMount, tick } from 'svelte';
   import { api } from '../../lib/api';
   import { saveTextFile, stamp } from '../../lib/files';
+  import { describeError } from '../../ui/state/errors';
   import type { LogEntry, LogLevel } from '../../lib/types';
   import { app, onLog, t, updateSettings } from '../../ui/state/app.svelte';
   import { toast } from '../../ui/state/toasts.svelte';
@@ -138,7 +139,8 @@
       label={t('logs.record')}
       value={app.settings.logLevel}
       options={LEVELS.map((l) => ({ value: l, label: t(`logs.${l}`) }))}
-      onchange={(v) => updateSettings({ logLevel: v })}
+      onchange={(v) =>
+        updateSettings({ logLevel: v }).catch((e) => toast(describeError(e), 'error'))}
     />
   </label>
 </div>
@@ -146,7 +148,7 @@
 <div class="console">
   <VirtualList bind:this={list} items={shown} rowHeight={30} key={(e) => String(e.id)}>
     {#snippet row(entry)}
-      <div class="line {entry.level}" title={entry.detail ?? entry.message}>
+      <div class={`line ${entry.level}`} title={entry.detail ?? entry.message}>
         <span class="time mono-num">{time(entry.at)}</span>
         <span class="lvl">{entry.level}</span>
         <span class="msg truncate">

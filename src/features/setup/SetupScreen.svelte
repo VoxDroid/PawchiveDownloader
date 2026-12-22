@@ -18,7 +18,7 @@
    * Only access to files is required, since nothing can be saved without it.
    */
   let index = $state(0);
-  const page = $derived(setup.pages[index] ?? 'language');
+  const page = $derived(setup.pages[index]!);
   const last = $derived(index === setup.pages.length - 1);
   let busy = $state<string | null>(null);
 
