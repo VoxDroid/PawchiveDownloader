@@ -1208,7 +1208,7 @@
   "queue.fold": "Replier la liste",
   "queue.unfold": "Déplier la liste",
   "shortcut.selectAll": "Sélectionner toutes les publications",
-  "shortcut.extend": "Se déplacer entre les publications, ou les sélectionner au passage",
+  "shortcut.extend": "Se déplacer entre les publications, avec Maj pour les sélectionner au passage",
   "creator.downloadAllCount_one": "Télécharger {count} publication",
   "creator.downloadAllCount_many": "Télécharger les {count} publications",
   "creator.downloadAllCount_other": "Télécharger les {count} publications",

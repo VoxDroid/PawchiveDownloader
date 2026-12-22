@@ -429,6 +429,7 @@
     .creators {
       position: static;
       max-height: 220px;
+      margin-right: calc(-1 * var(--pad, 0px));
     }
   }
   .creator {

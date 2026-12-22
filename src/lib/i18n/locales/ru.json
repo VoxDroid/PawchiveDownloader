@@ -1275,7 +1275,7 @@
   "queue.fold": "Свернуть список",
   "queue.unfold": "Развернуть список",
   "shortcut.selectAll": "Выбрать все посты",
-  "shortcut.extend": "Переход между постами или их выбор по пути",
+  "shortcut.extend": "Переход между постами, с Shift они выбираются по пути",
   "creator.downloadAllCount_one": "Скачать {count} пост",
   "creator.downloadAllCount_few": "Скачать все {count} поста",
   "creator.downloadAllCount_many": "Скачать все {count} постов",

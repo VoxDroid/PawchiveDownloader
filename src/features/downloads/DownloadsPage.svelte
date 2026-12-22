@@ -557,6 +557,12 @@
     align-items: center;
     gap: 2px;
   }
+  /* Phones: the first words stand under the title. */
+  @media (max-width: 760px) {
+    .job-tools:not(:has(*)) + :global(.btn) {
+      margin-left: -16px;
+    }
+  }
   .job-tools .faint {
     margin-left: 8px;
   }

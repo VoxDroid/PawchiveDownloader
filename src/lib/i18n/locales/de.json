@@ -1141,7 +1141,7 @@
   "queue.fold": "Liste einklappen",
   "queue.unfold": "Liste ausklappen",
   "shortcut.selectAll": "Alle Beiträge auswählen",
-  "shortcut.extend": "Zwischen Beiträgen bewegen oder sie dabei auswählen",
+  "shortcut.extend": "Zwischen Beiträgen bewegen, mit Umschalt dabei auswählen",
   "creator.downloadAllCount_one": "{count} Beitrag herunterladen",
   "creator.downloadAllCount_other": "Alle {count} Beiträge herunterladen",
   "nav.running_one": "{count} läuft",

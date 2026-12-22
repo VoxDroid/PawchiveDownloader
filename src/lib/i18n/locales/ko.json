@@ -1074,7 +1074,7 @@
   "queue.fold": "목록 접기",
   "queue.unfold": "목록 펼치기",
   "shortcut.selectAll": "모든 게시물 선택",
-  "shortcut.extend": "게시물 사이 이동 또는 이동하며 선택",
+  "shortcut.extend": "게시물 사이 이동, Shift를 누르면 이동하며 선택",
   "creator.downloadAllCount_other": "게시물 {count}개 모두 다운로드",
   "nav.running_other": "{count}개 실행 중"
 }

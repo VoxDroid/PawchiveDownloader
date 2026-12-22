@@ -391,9 +391,11 @@
   :global(.phone) .space {
     display: block;
   }
-  /* Narrow phones: the gear alone, so the download button keeps its words. */
-  @media (max-width: 399px) {
+  /* Phones: the gear alone, so the download button keeps its words. */
+  @media (max-width: 480px) {
     .bar .toggle {
+      min-width: 48px;
+      justify-content: center;
       padding: 8px;
     }
     .toggle-label {
@@ -489,6 +491,9 @@
     background: none;
     color: var(--text);
     font-size: var(--fs-md);
+  }
+  :global(.compact) .bar .toggle-label {
+    display: inline;
   }
   :global(.compact) .bar .options {
     order: 0;

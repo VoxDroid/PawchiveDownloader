@@ -1074,7 +1074,7 @@
   "queue.fold": "收起列表",
   "queue.unfold": "展开列表",
   "shortcut.selectAll": "选择所有帖子",
-  "shortcut.extend": "在帖子间移动，或边移动边选择",
+  "shortcut.extend": "在帖子间移动，按住 Shift 可边移动边选择",
   "creator.downloadAllCount_other": "下载全部 {count} 篇帖子",
   "nav.running_other": "{count} 个进行中"
 }

@@ -330,7 +330,7 @@
     ['Alt+Left / Right', 'shortcut.history'],
     ['Ctrl+A', 'shortcut.selectAll'],
     ['Shift+Click', 'shortcut.range'],
-    ['(Shift+) Up / Down', 'shortcut.extend'],
+    ['Up / Down', 'shortcut.extend'],
     ['Enter', 'shortcut.openPost'],
   ] as const;
 </script>
@@ -1258,6 +1258,9 @@
       flex: none;
       padding: 12px 10px;
       white-space: nowrap;
+    }
+    .jump a.here {
+      box-shadow: inset 0 -4px var(--second);
     }
     .find {
       margin-bottom: 18px;

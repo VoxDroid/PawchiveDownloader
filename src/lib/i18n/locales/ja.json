@@ -1074,7 +1074,7 @@
   "queue.fold": "リストを折りたたむ",
   "queue.unfold": "リストを広げる",
   "shortcut.selectAll": "すべての投稿を選択",
-  "shortcut.extend": "投稿間を移動、または移動しながら選択",
+  "shortcut.extend": "投稿間を移動、Shift を押しながらで選択",
   "creator.downloadAllCount_other": "{count}件の投稿をすべてダウンロード",
   "nav.running_other": "{count}件実行中"
 }

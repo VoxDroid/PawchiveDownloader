@@ -1141,7 +1141,7 @@
   "queue.fold": "Fold the list",
   "queue.unfold": "Unfold the list",
   "shortcut.selectAll": "Select all posts",
-  "shortcut.extend": "Move between posts, or select them on the way",
+  "shortcut.extend": "Move between posts, with Shift to select them on the way",
   "creator.downloadAllCount_one": "Download {count} post",
   "creator.downloadAllCount_other": "Download all {count} posts",
   "nav.running_one": "{count} running",

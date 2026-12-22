@@ -1208,7 +1208,7 @@
   "queue.fold": "Recolher a lista",
   "queue.unfold": "Expandir a lista",
   "shortcut.selectAll": "Selecionar todos os posts",
-  "shortcut.extend": "Mover-se entre posts, ou selecioná-los no caminho",
+  "shortcut.extend": "Mover-se entre posts; com Shift, selecioná-los no caminho",
   "creator.downloadAllCount_one": "Baixar {count} post",
   "creator.downloadAllCount_many": "Baixar todos os {count} posts",
   "creator.downloadAllCount_other": "Baixar todos os {count} posts",

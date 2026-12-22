@@ -263,7 +263,7 @@
           >
             {entry.name}
           </a>
-          <span class="faint truncate checked">
+          <span class="faint checked">
             {serviceLabel(entry.service)},
             {entry.lastCheckedAt
               ? t('watch.checked', { time: fmt.relative(entry.lastCheckedAt) })
@@ -281,25 +281,6 @@
                 ? t('watch.hidePosts')
                 : t('watch.showPosts')}
             </button>
-            {#if expanded === entry.key}
-              <ul class="posts" transition:slide={{ duration: 200 }}>
-                {#each entry.newPosts as post, i (`${post.id}:${i}`)}
-                  <li>
-                    <a
-                      class="truncate"
-                      href={pageUrls.post(entry.service, entry.creatorId, post.id)}
-                      onclick={(e) => {
-                        e.preventDefault();
-                        openLink(pageUrls.post(entry.service, entry.creatorId, post.id));
-                      }}
-                    >
-                      {post.title || post.id}
-                    </a>
-                    <span class="faint mono-num">{fmt.date(post.published)}</span>
-                  </li>
-                {/each}
-              </ul>
-            {/if}
           {/if}
         </div>
         <div class="bottom">
@@ -354,6 +335,25 @@
             <span>{t('watch.autoShort')}</span>
           </label>
         </div>
+        {#if expanded === entry.key}
+          <ul class="posts" transition:slide={{ duration: 200 }}>
+            {#each entry.newPosts as post, i (`${post.id}:${i}`)}
+              <li>
+                <a
+                  class="truncate"
+                  href={pageUrls.post(entry.service, entry.creatorId, post.id)}
+                  onclick={(e) => {
+                    e.preventDefault();
+                    openLink(pageUrls.post(entry.service, entry.creatorId, post.id));
+                  }}
+                >
+                  {post.title || post.id}
+                </a>
+                <span class="faint mono-num">{fmt.date(post.published)}</span>
+              </li>
+            {/each}
+          </ul>
+        {/if}
       </article>
     {/each}
   </div>
@@ -455,11 +455,11 @@
   }
   .posts {
     list-style: none;
-    margin: 8px 0 0;
-    padding: 0;
+    margin: 0;
+    padding: 0 0 16px;
     display: grid;
     gap: 6px;
-    width: 100%;
+    grid-column: 2 / -1;
     max-height: 260px;
     overflow-y: auto;
   }
@@ -493,33 +493,19 @@
     display: flex;
     gap: 2px;
   }
-  /* They come up over the end of the row, so it needs no room for them. */
-  @media (hover: hover) and (min-width: 981px) {
-    .bottom {
-      position: relative;
-    }
-    :global(#app:not([data-dense='on'])) .actions {
-      position: absolute;
-      right: 100%;
-      padding: 0 16px;
-      background: var(--bg-elev);
-    }
-  }
   /* No room beside: what can be done goes under who it is. */
-  @media (max-width: 980px) {
+  @media (max-width: 1179px) {
     .card {
       grid-template-columns: auto minmax(0, 1fr);
       padding-bottom: 14px;
     }
     .bottom {
-      grid-column: 1 / -1;
+      grid-column: 2 / -1;
+      flex-wrap: wrap-reverse;
       padding: 0;
     }
-  }
-  /* Phones: the details wrap instead of losing their end. */
-  @media (max-width: 760px) {
-    .checked {
-      white-space: normal;
+    .bottom:has(.quiet) .actions {
+      margin-left: -10px;
     }
   }
 </style>

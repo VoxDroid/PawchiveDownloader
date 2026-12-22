@@ -70,7 +70,7 @@ async function phoneShots() {
   const bar = phone.getByRole('textbox', { name: /Paste a Pawchive/ });
   await bar.fill('https://pawchive.pw/patreon/user/48151623');
   await bar.press('Enter');
-  await phone.getByText('50 of 50 loaded').waitFor();
+  await phone.getByText('50 of 214 loaded').first().waitFor();
   const rows = phone.getByRole('option');
   await rows.nth(1).click();
   await rows.nth(2).click();
@@ -93,10 +93,7 @@ async function phoneShots() {
   await snap('android-settings');
 
   await tab('library');
-  await phone
-    .getByText(/^\d+ images$/)
-    .first()
-    .waitFor();
+  await phone.locator('article.post .grid button').first().waitFor();
   await snap('android-library');
   await phone.close();
 }
@@ -121,8 +118,13 @@ async function layoutShots() {
     const bar = view.getByRole('textbox', { name: /Paste a Pawchive/ });
     await bar.fill('https://pawchive.pw/patreon/user/48151623');
     await bar.press('Enter');
-    await view.getByText('50 of 50 loaded').waitFor();
+    await view.getByText('50 of 214 loaded').first().waitFor();
     for (const i of [1, 2, 4]) await view.getByRole('option').nth(i).click();
+    await view.evaluate(() => {
+      for (const el of document.querySelectorAll('main, main *'))
+        if (el.scrollTop) el.scrollTo(0, 0);
+    });
+    await view.mouse.move(0, 0);
     await view.waitForTimeout(900);
     await view.screenshot({ path: `${OUT}/layout-${name}.png` });
     console.log(`${OUT}/layout-${name}.png`);
@@ -156,6 +158,10 @@ await page.goto(`${BASE}/?layout=standard`);
 await page.getByRole('heading', { name: 'Drop a link on me' }).waitFor();
 
 async function shot(name) {
+  // The menu as it comes, folded again.
+  const more = page.locator('button.more[aria-expanded="true"]');
+  if (await more.count()) await more.click();
+  await page.mouse.move(0, 0);
   await page.waitForTimeout(700);
   await page.screenshot({ path: `${OUT}/${name}.png` });
   console.log(`${OUT}/${name}.png`);
@@ -168,16 +174,17 @@ async function open(url) {
 }
 
 async function nav(name) {
-  await page
-    .getByRole('navigation')
-    .getByRole('link', { name: new RegExp(`^${name}(?![a-z])`) })
-    .click();
+  const menu = page.getByRole('navigation').first();
+  const link = menu.getByRole('link', { name: new RegExp(`^${name}(?![a-z])`) });
+  // Most pages are folded away under More.
+  if (!(await link.isVisible())) await menu.locator('button.more').click();
+  await link.click();
 }
 
 await shot('browse');
 
 await open('https://pawchive.pw/patreon/user/48151623');
-await page.getByText('50 of 50 loaded').waitFor();
+await page.getByText('50 of 214 loaded').first().waitFor();
 const rows = page.getByRole('option');
 await rows.nth(1).click();
 await rows.nth(2).click();
@@ -237,13 +244,10 @@ await page.getByText('To move', { exact: true }).first().waitFor({ timeout: 30_0
 await shot('tools');
 
 await nav('Library');
-await page
-  .getByText(/^\d+ images$/)
-  .first()
-  .waitFor();
+await page.locator('article.post .grid button').first().waitFor();
 await shot('library');
 
-await page.locator('button.tile').nth(1).click();
+await page.locator('article.post .grid button').nth(1).click();
 await page.getByRole('toolbar', { name: 'Zoom' }).waitFor();
 await shot('library-viewer');
 await page.keyboard.press('Escape');
@@ -297,7 +301,7 @@ for (const [id, name] of Object.entries(looks)) {
   }
   await nav('Browse');
   await open('https://pawchive.pw/patreon/user/48151623');
-  await page.getByText('50 of 50 loaded').waitFor();
+  await page.getByText('50 of 214 loaded').first().waitFor();
   // Browse keeps the picked rows, so pick only what is not picked yet.
   for (const i of [1, 2, 4]) {
     if ((await rows.nth(i).getAttribute('aria-selected')) !== 'true') await rows.nth(i).click();
