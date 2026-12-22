@@ -685,3 +685,23 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod merge_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn values_of_the_wrong_shape_fall_back_and_old_defaults_move_on() {
+        let current = Settings::default();
+        let next = merge(&current, &json!({ "proxy": "none", "categories": 3 }));
+        assert_eq!(next.proxy, current.proxy);
+        assert_eq!(next.categories, current.categories);
+        let old = crate::naming::template::OLD_DEFAULT_FOLDER_TEMPLATE;
+        let next = merge(&current, &json!({ "folderTemplate": old }));
+        assert_eq!(next.folder_template, current.folder_template);
+        // A time that is not one leaves the schedule as it was.
+        let next = merge(&current, &json!({ "scheduleStart": "1:xx" }));
+        assert_eq!(next.schedule_start, current.schedule_start);
+    }
+}

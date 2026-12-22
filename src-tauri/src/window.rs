@@ -56,20 +56,20 @@ mod desktop {
     use super::*;
     use parking_lot::Mutex;
     use std::time::{Duration, Instant};
-    use tauri::{PhysicalPosition, PhysicalSize, WebviewWindow};
+    use tauri::{PhysicalPosition, PhysicalSize, Runtime, WebviewWindow};
 
     static LAST_FULL: Mutex<Option<(f64, f64)>> = Mutex::new(None);
     /// One change at a time: a second click waits for the first to end.
     static CHANGING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
     const GLIDE: Duration = Duration::from_millis(320);
 
-    fn place(window: &WebviewWindow, r: Rect) {
+    pub(super) fn place<R: Runtime>(window: &WebviewWindow<R>, r: Rect) {
         // The size first: macOS changes it from the bottom edge.
         let _ = window.set_size(PhysicalSize::new(r.w as u32, r.h as u32));
         let _ = window.set_position(PhysicalPosition::new(r.x as i32, r.y as i32));
     }
 
-    fn rect(window: &WebviewWindow) -> tauri::Result<Rect> {
+    fn rect<R: Runtime>(window: &WebviewWindow<R>) -> tauri::Result<Rect> {
         let (at, size) = (window.outer_position()?, window.inner_size()?);
         Ok(Rect {
             x: at.x.into(),
@@ -79,7 +79,7 @@ mod desktop {
         })
     }
 
-    fn screen(window: &WebviewWindow) -> tauri::Result<Option<Rect>> {
+    fn screen<R: Runtime>(window: &WebviewWindow<R>) -> tauri::Result<Option<Rect>> {
         let monitor = window.current_monitor()?.or(window.primary_monitor()?);
         Ok(monitor.map(|m| {
             let area = m.work_area();
@@ -92,7 +92,11 @@ mod desktop {
         }))
     }
 
-    pub async fn fit_to(window: WebviewWindow, small: bool, animate: bool) -> tauri::Result<()> {
+    pub async fn fit_to<R: Runtime>(
+        window: WebviewWindow<R>,
+        small: bool,
+        animate: bool,
+    ) -> tauri::Result<()> {
         let _one = CHANGING.lock().await;
         let scale = window.scale_factor()?;
         let maximized = window.is_maximized()?;
@@ -104,34 +108,59 @@ mod desktop {
             window.unmaximize()?;
         }
         let from = rect(&window)?;
-        let Some((w, h)) = target(from.w / scale, small, *LAST_FULL.lock()) else {
+        let Some(size) = next_size(from, scale, small, &mut LAST_FULL.lock()) else {
             return Ok(());
         };
-        if small {
-            *LAST_FULL.lock() = Some((from.w / scale, from.h / scale));
-        }
         let Some(screen) = screen(&window)? else {
             return Ok(());
         };
-        let to = fit(from, (w * scale, h * scale), screen);
+        move_to(&window, from, fit(from, size, screen), animate).await;
+        Ok(())
+    }
+
+    /// The size (physical) a window takes for the layout, or None when it
+    /// stays. Leaving the full window remembers its size in `last_full`.
+    pub(super) fn next_size(
+        from: Rect,
+        scale: f64,
+        small: bool,
+        last_full: &mut Option<(f64, f64)>,
+    ) -> Option<(f64, f64)> {
+        let (w, h) = target(from.w / scale, small, *last_full)?;
+        if small {
+            *last_full = Some((from.w / scale, from.h / scale));
+        }
+        Some((w * scale, h * scale))
+    }
+
+    pub(super) async fn move_to<R: Runtime>(
+        window: &WebviewWindow<R>,
+        from: Rect,
+        to: Rect,
+        animate: bool,
+    ) {
         if animate {
             let started = Instant::now();
             while started.elapsed() < GLIDE {
                 let t = started.elapsed().as_secs_f64() / GLIDE.as_secs_f64();
-                place(&window, glide(from, to, t));
+                place(window, glide(from, to, t));
                 tokio::time::sleep(Duration::from_millis(12)).await;
             }
         }
-        place(&window, to);
-        Ok(())
+        place(window, to);
+    }
+
+    /// Where the small window of a first start goes: in the middle of the
+    /// screen.
+    pub(super) fn first_place(scale: f64, screen: Rect) -> Rect {
+        fit(screen, (SMALL.0 * scale, SMALL.1 * scale), screen)
     }
 
     /// The first start, before the window shows: in the middle, and never
     /// larger than the screen, or the title bar would be out of reach.
-    pub fn start_small(window: &WebviewWindow) {
+    pub fn start_small<R: Runtime>(window: &WebviewWindow<R>) {
         if let (Ok(scale), Ok(Some(screen))) = (window.scale_factor(), screen(window)) {
-            let size = (SMALL.0 * scale, SMALL.1 * scale);
-            place(window, fit(screen, size, screen));
+            place(window, first_place(scale, screen));
         }
     }
 }
@@ -141,8 +170,8 @@ pub use desktop::start_small;
 
 /// Takes the size the chosen layout needs (nothing to do on Android).
 #[tauri::command]
-pub async fn fit_window(
-    window: tauri::WebviewWindow,
+pub async fn fit_window<R: tauri::Runtime>(
+    window: tauri::WebviewWindow<R>,
     small: bool,
     animate: bool,
 ) -> Result<(), String> {
@@ -225,5 +254,61 @@ mod tests {
             target(420.0, false, Some((1500.0, 900.0))),
             Some((1500.0, 900.0))
         );
+    }
+
+    #[cfg(desktop)]
+    #[test]
+    fn the_full_size_left_behind_is_the_one_taken_again() {
+        let mut last = None;
+        let full = Rect {
+            x: 0.0,
+            y: 0.0,
+            w: 1500.0,
+            h: 1050.0,
+        };
+        // Sizes are physical; the remembered one is not.
+        assert_eq!(
+            desktop::next_size(full, 1.5, true, &mut last),
+            Some((630.0, 1080.0))
+        );
+        assert_eq!(last, Some((1000.0, 700.0)));
+        let small = Rect {
+            w: 630.0,
+            h: 1080.0,
+            ..full
+        };
+        assert_eq!(desktop::next_size(small, 1.5, true, &mut last), None);
+        assert_eq!(
+            desktop::next_size(small, 1.5, false, &mut last),
+            Some((1500.0, 1050.0))
+        );
+    }
+
+    #[cfg(desktop)]
+    #[test]
+    fn the_first_start_is_small_and_in_the_middle() {
+        let first = desktop::first_place(1.25, SCREEN);
+        assert_eq!((first.w, first.h), (525.0, 900.0));
+        assert_eq!((first.x, first.y), (697.5, 70.0));
+    }
+
+    #[test]
+    fn the_window_changes_size_over_the_command() {
+        let rig = crate::testing::rig();
+        for (small, animate) in [(true, false), (false, true)] {
+            let args = serde_json::json!({ "small": small, "animate": animate });
+            assert_eq!(rig.invoke("fit_window", args), Ok(serde_json::Value::Null));
+        }
+    }
+
+    #[cfg(desktop)]
+    #[test]
+    fn only_an_animated_change_takes_the_time_of_the_glide() {
+        let app = crate::testing::app();
+        let window = crate::testing::window(&app);
+        let to = fit(SCREEN, SMALL, SCREEN);
+        let started = std::time::Instant::now();
+        tauri::async_runtime::block_on(desktop::move_to(&window, SCREEN, to, true));
+        assert!(started.elapsed() >= std::time::Duration::from_millis(320));
     }
 }

@@ -23,9 +23,10 @@ pub mod updates;
 pub mod watch;
 pub mod window;
 
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use tauri::Manager;
+use tauri::{Manager, Runtime};
 
 use crate::core::{Core, CoreOptions};
 
@@ -37,7 +38,11 @@ pub fn portable_dir() -> Option<std::path::PathBuf> {
         return None;
     }
     let exe = std::env::current_exe().ok()?;
-    let dir = exe.parent()?;
+    portable_in(exe.parent()?)
+}
+
+/// The data folder of a portable program in `dir`, if it is one.
+fn portable_in(dir: &Path) -> Option<PathBuf> {
     let data = dir.join("data");
     (data.is_dir() || dir.join("portable").is_file()).then_some(data)
 }
@@ -61,11 +66,7 @@ pub fn run() {
     #[cfg(desktop)]
     let builder = builder
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
-            app::show_main(app);
-            let links = app::links_in_args(&argv[1.min(argv.len())..]);
-            if !links.is_empty() {
-                app::emit(app, "open-links", &links.join("\n"));
-            }
+            second_launch(app, &argv);
         }))
         .plugin(
             tauri_plugin_window_state::Builder::new()
@@ -117,76 +118,18 @@ pub fn run() {
             if let Ok(home) = app.path().home_dir() {
                 settings::set_download_root(home.join("Download"));
             }
-            let (data_dir, log_dir) = match &portable {
-                Some(dir) => (dir.clone(), dir.join("logs")),
-                None => {
-                    let data_dir = app.path().app_data_dir()?;
-                    let log_dir = app
-                        .path()
-                        .app_log_dir()
-                        .unwrap_or_else(|_| data_dir.join("logs"));
-                    (data_dir, log_dir)
-                }
-            };
+            let (data_dir, log_dir) = folders(&handle, portable.as_deref())?;
             install_crash_reporter(log_dir.clone());
-            let core = Core::new(CoreOptions {
-                data_dir,
-                log_file: Some(core::log_file_in(&log_dir)),
-                // Development builds can talk to a local test server
-                // instead of the sites; release builds never do.
-                origin_override: if cfg!(debug_assertions) {
-                    std::env::var("PAWCHIVE_TEST_ORIGIN").ok()
-                } else {
-                    None
-                },
-                in_memory: false,
-                fast_timing: false,
-            })
-            .map_err(Box::<dyn std::error::Error>::from)?;
-            core.log.info(format!(
-                "Pawchive Downloader {} started",
-                env!("CARGO_PKG_VERSION")
-            ));
-            let log = Arc::clone(&core.log);
-            let emit_handle = handle.clone();
-            log.set_sink(Arc::new(move |entry| app::emit(&emit_handle, "log", entry)));
-            core.engine
-                .set_hooks(Arc::new(app::AppHooks::new(handle.clone())));
-            let watch_handle = handle.clone();
-            core.watcher.set_on_change(Arc::new(move |count| {
-                let checking = watch_handle
-                    .try_state::<Arc<Core>>()
-                    .map(|c| {
-                        c.watcher
-                            .checking
-                            .load(std::sync::atomic::Ordering::Relaxed)
-                    })
-                    .unwrap_or(false);
-                app::emit(
-                    &watch_handle,
-                    "watch",
-                    &serde_json::json!({ "newCount": count, "checking": checking }),
-                );
-            }));
-            let queue_handle = handle.clone();
-            core.set_on_queue(Arc::new(move |status| {
-                app::emit(&queue_handle, "queue", &status);
-            }));
-            let quit_handle = handle.clone();
-            core.set_on_quit(Arc::new(move || app::quit(&quit_handle)));
-            let notify_handle = handle.clone();
-            core.watcher.set_notify(Arc::new(move |count, names| {
-                if let Some(core) = notify_handle.try_state::<Arc<Core>>() {
-                    let (title, body) = app::new_posts_text(&core, count, &names);
-                    app::notify(&notify_handle, &title, &body);
-                }
-            }));
-            // Tasks can be started from any thread (menus, commands), so the
-            // engine gets the runtime up front.
-            let tauri::async_runtime::RuntimeHandle::Tokio(runtime) =
-                tauri::async_runtime::handle();
-            core.engine.attach_runtime(runtime);
-            app.manage(Arc::clone(&core));
+            // Development builds can talk to a local test server instead of
+            // the sites; release builds never do.
+            let origin = if cfg!(debug_assertions) {
+                std::env::var("PAWCHIVE_TEST_ORIGIN").ok()
+            } else {
+                None
+            };
+            let core = open_core(data_dir, &log_dir, origin)
+                .map_err(Box::<dyn std::error::Error>::from)?;
+            wire(&handle, &core);
             {
                 let core = Arc::clone(&core);
                 tauri::async_runtime::spawn(async move { core.start() });
@@ -230,99 +173,7 @@ pub fn run() {
             let _ = minimized_arg;
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![
-            commands::app_info,
-            commands::get_settings,
-            commands::update_settings,
-            commands::reset_settings,
-            commands::export_settings,
-            commands::import_settings,
-            commands::preview_templates,
-            commands::check_proxy_url,
-            commands::check_connection,
-            commands::find_proxies,
-            commands::parse_links,
-            commands::get_post,
-            commands::get_creator,
-            commands::get_linked_accounts,
-            commands::search_creators,
-            commands::queue_status,
-            commands::library_stats,
-            commands::check_library,
-            commands::organize_find,
-            commands::organize_scan,
-            commands::organize_status,
-            commands::organize_preview,
-            commands::organize_cancel,
-            commands::organize_apply,
-            commands::organize_undo,
-            commands::repair_library,
-            commands::set_watch_options,
-            commands::export_backup,
-            commands::bridge_status,
-            commands::library_media,
-            commands::open_media,
-            commands::check_media,
-            commands::bridge_pair,
-            commands::bridge_cancel_pairing,
-            commands::bridge_revoke,
-            commands::import_backup,
-            commands::set_when_done,
-            commands::cancel_when_done,
-            commands::get_creator_posts,
-            commands::get_recent_posts,
-            commands::create_job,
-            commands::queue_links,
-            commands::list_jobs,
-            commands::job_items,
-            commands::job_action,
-            commands::jobs_action_all,
-            commands::clear_finished,
-            commands::retry_item,
-            commands::list_history,
-            commands::remove_history,
-            commands::clear_history,
-            commands::export_history_csv,
-            commands::redownload,
-            commands::library_counts,
-            commands::forget_known,
-            commands::list_watch,
-            commands::add_watch,
-            commands::remove_watch,
-            commands::set_watch_auto,
-            commands::mark_watch_seen,
-            commands::check_watch,
-            commands::queue_watch_new,
-            commands::list_favorites,
-            commands::add_favorite,
-            commands::update_favorite,
-            commands::remove_favorites,
-            commands::queue_favorites,
-            commands::export_favorites,
-            commands::import_favorites,
-            commands::get_logs,
-            commands::clear_logs,
-            commands::export_logs,
-            commands::open_path,
-            commands::reveal_path,
-            commands::path_exists,
-            commands::ensure_dir,
-            commands::read_text_file,
-            commands::write_text_file,
-            commands::check_updates,
-            commands::ack_crash,
-            commands::take_opened_links,
-            commands::finish_setup,
-            commands::storage_access,
-            commands::request_storage_access,
-            commands::link_access,
-            commands::open_link_settings,
-            commands::open_notification_settings,
-            commands::set_system_bars,
-            window::fit_window,
-            ui_ready,
-            quit_app,
-        ])
+        .invoke_handler(handler())
         .build(tauri::generate_context!())
         .expect("error while building the app")
         .run(|app, event| match event {
@@ -333,13 +184,210 @@ pub fn run() {
                     links.receive(app, &urls);
                 }
             }
-            tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit => {
-                if let Some(core) = app.try_state::<Arc<Core>>() {
-                    core.shutdown();
-                }
-            }
-            _ => {}
+            other => on_run_event(app, &other),
         });
+}
+
+/// Every command the interface calls.
+fn handler<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static {
+    tauri::generate_handler![
+        commands::app_info,
+        commands::get_settings,
+        commands::update_settings,
+        commands::reset_settings,
+        commands::export_settings,
+        commands::import_settings,
+        commands::preview_templates,
+        commands::check_proxy_url,
+        commands::check_connection,
+        commands::find_proxies,
+        commands::parse_links,
+        commands::get_post,
+        commands::get_creator,
+        commands::get_linked_accounts,
+        commands::search_creators,
+        commands::queue_status,
+        commands::library_stats,
+        commands::check_library,
+        commands::organize_find,
+        commands::organize_scan,
+        commands::organize_status,
+        commands::organize_preview,
+        commands::organize_cancel,
+        commands::organize_apply,
+        commands::organize_undo,
+        commands::repair_library,
+        commands::set_watch_options,
+        commands::export_backup,
+        commands::bridge_status,
+        commands::library_media,
+        commands::open_media,
+        commands::check_media,
+        commands::bridge_pair,
+        commands::bridge_cancel_pairing,
+        commands::bridge_revoke,
+        commands::import_backup,
+        commands::set_when_done,
+        commands::cancel_when_done,
+        commands::get_creator_posts,
+        commands::get_recent_posts,
+        commands::create_job,
+        commands::queue_links,
+        commands::list_jobs,
+        commands::job_items,
+        commands::job_action,
+        commands::jobs_action_all,
+        commands::clear_finished,
+        commands::retry_item,
+        commands::list_history,
+        commands::remove_history,
+        commands::clear_history,
+        commands::export_history_csv,
+        commands::redownload,
+        commands::library_counts,
+        commands::forget_known,
+        commands::list_watch,
+        commands::add_watch,
+        commands::remove_watch,
+        commands::set_watch_auto,
+        commands::mark_watch_seen,
+        commands::check_watch,
+        commands::queue_watch_new,
+        commands::list_favorites,
+        commands::add_favorite,
+        commands::update_favorite,
+        commands::remove_favorites,
+        commands::queue_favorites,
+        commands::export_favorites,
+        commands::import_favorites,
+        commands::get_logs,
+        commands::clear_logs,
+        commands::export_logs,
+        commands::open_path,
+        commands::reveal_path,
+        commands::path_exists,
+        commands::ensure_dir,
+        commands::read_text_file,
+        commands::write_text_file,
+        commands::check_updates,
+        commands::ack_crash,
+        commands::take_opened_links,
+        commands::finish_setup,
+        commands::storage_access,
+        commands::request_storage_access,
+        commands::link_access,
+        commands::open_link_settings,
+        commands::open_notification_settings,
+        commands::set_system_bars,
+        window::fit_window,
+        ui_ready,
+        quit_app,
+    ]
+}
+
+/// Leaving, however it happens, stops the downloads in good order.
+fn on_run_event<R: Runtime>(app: &tauri::AppHandle<R>, event: &tauri::RunEvent) {
+    if matches!(
+        event,
+        tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit
+    ) {
+        if let Some(core) = app.try_state::<Arc<Core>>() {
+            core.shutdown();
+        }
+    }
+}
+
+/// A second launch hands over to this one: the window comes up and site links
+/// given to it open here.
+#[cfg(desktop)]
+fn second_launch<R: Runtime>(app: &tauri::AppHandle<R>, argv: &[String]) {
+    app::show_main(app);
+    let links = app::links_in_args(&argv[1.min(argv.len())..]);
+    if !links.is_empty() {
+        app::emit(app, "open-links", &links.join("\n"));
+    }
+}
+
+/// Where the library and the logs go: next to the program in portable mode,
+/// else where the system keeps an app's files.
+fn folders<R: Runtime>(
+    app: &tauri::AppHandle<R>,
+    portable: Option<&Path>,
+) -> tauri::Result<(PathBuf, PathBuf)> {
+    Ok(match portable {
+        Some(dir) => (dir.to_path_buf(), dir.join("logs")),
+        None => {
+            let data_dir = app.path().app_data_dir()?;
+            let log_dir = app
+                .path()
+                .app_log_dir()
+                .unwrap_or_else(|_| data_dir.join("logs"));
+            (data_dir, log_dir)
+        }
+    })
+}
+
+fn open_core(
+    data_dir: PathBuf,
+    log_dir: &Path,
+    origin: Option<String>,
+) -> Result<Arc<Core>, String> {
+    let core = Core::new(CoreOptions {
+        data_dir,
+        log_file: Some(core::log_file_in(log_dir)),
+        origin_override: origin,
+        in_memory: false,
+        fast_timing: false,
+    })?;
+    core.log.info(format!(
+        "Pawchive Downloader {} started",
+        env!("CARGO_PKG_VERSION")
+    ));
+    Ok(core)
+}
+
+/// Connects the core to the window: what it reports arrives there as events
+/// and notifications, and the commands find it in the app's state.
+fn wire<R: Runtime>(handle: &tauri::AppHandle<R>, core: &Arc<Core>) {
+    let log = Arc::clone(&core.log);
+    let emit_handle = handle.clone();
+    log.set_sink(Arc::new(move |entry| app::emit(&emit_handle, "log", entry)));
+    core.engine
+        .set_hooks(Arc::new(app::AppHooks::new(handle.clone())));
+    let watch_handle = handle.clone();
+    core.watcher.set_on_change(Arc::new(move |count| {
+        let checking = watch_handle
+            .try_state::<Arc<Core>>()
+            .map(|c| {
+                c.watcher
+                    .checking
+                    .load(std::sync::atomic::Ordering::Relaxed)
+            })
+            .unwrap_or(false);
+        app::emit(
+            &watch_handle,
+            "watch",
+            &serde_json::json!({ "newCount": count, "checking": checking }),
+        );
+    }));
+    let queue_handle = handle.clone();
+    core.set_on_queue(Arc::new(move |status| {
+        app::emit(&queue_handle, "queue", &status);
+    }));
+    let quit_handle = handle.clone();
+    core.set_on_quit(Arc::new(move || app::quit(&quit_handle)));
+    let notify_handle = handle.clone();
+    core.watcher.set_notify(Arc::new(move |count, names| {
+        if let Some(core) = notify_handle.try_state::<Arc<Core>>() {
+            let (title, body) = app::new_posts_text(&core, count, &names);
+            app::notify(&notify_handle, &title, &body);
+        }
+    }));
+    // Tasks can be started from any thread (menus, commands), so the
+    // engine gets the runtime up front.
+    let tauri::async_runtime::RuntimeHandle::Tokio(runtime) = tauri::async_runtime::handle();
+    core.engine.attach_runtime(runtime);
+    handle.manage(Arc::clone(core));
 }
 
 /// Writes a report for any panic to `crash-<time>.txt` in the log folder.
@@ -377,20 +425,461 @@ fn install_crash_reporter(dir: std::path::PathBuf) {
 /// Called by the interface after its first paint: shows the window (unless
 /// the app was started hidden in the tray).
 #[tauri::command]
-fn ui_ready(app: tauri::AppHandle, window: tauri::WebviewWindow) {
-    let minimized = started_minimized();
-    let hidden = cfg!(desktop)
-        && app
-            .try_state::<Arc<Core>>()
-            .map(|c| c.settings().start_minimized)
-            .unwrap_or(false);
-    if !(minimized || hidden) {
+fn ui_ready<R: Runtime>(app: tauri::AppHandle<R>, window: tauri::WebviewWindow<R>) {
+    let core = app.try_state::<Arc<Core>>();
+    if !stays_hidden(started_minimized(), core.as_deref().map(|c| &**c)) {
         let _ = window.show();
         let _ = window.set_focus();
     }
 }
 
+/// Whether the app was started to wait in the tray.
+fn stays_hidden(minimized_arg: bool, core: Option<&Core>) -> bool {
+    minimized_arg || (cfg!(desktop) && core.is_some_and(|c| c.settings().start_minimized))
+}
+
 #[tauri::command]
-fn quit_app(app: tauri::AppHandle) {
+fn quit_app<R: Runtime>(app: tauri::AppHandle<R>) {
     app::quit(&app);
+}
+
+/// What the shell's tests share: a mock app with the real command list, a
+/// core on a temp folder and a mock server that stands in for the sites.
+#[cfg(test)]
+pub(crate) mod testing {
+    use std::path::{Path, PathBuf};
+    use std::sync::{mpsc, Arc};
+    use std::time::{Duration, Instant};
+
+    use serde_json::{json, Value};
+    use sha2::{Digest, Sha256};
+    use tauri::test::{get_ipc_response, mock_builder, mock_context, noop_assets, MockRuntime};
+    use tauri::Listener;
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    use crate::core::{self, Core, CoreOptions};
+    use crate::store::Store;
+
+    /// Held by tests that quit the app or replace the panic hook: both are
+    /// shared by the whole process.
+    pub static PROCESS: parking_lot::Mutex<()> = parking_lot::const_mutex(());
+
+    pub fn block<F: std::future::Future>(f: F) -> F::Output {
+        tauri::async_runtime::block_on(f)
+    }
+
+    /// Waits for something that happens in the background.
+    pub fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
+        let start = Instant::now();
+        while !done() {
+            assert!(start.elapsed() < Duration::from_secs(30), "waiting: {what}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// A core on a temp folder whose requests to the sites all go to `origin`:
+    /// no proxy, English, downloads into the temp folder.
+    pub fn core_in(dir: &Path, origin: &str) -> Arc<Core> {
+        let data = dir.join("data");
+        {
+            let store = Store::open(&data.join("library.db")).unwrap();
+            let settings = json!({
+                "proxy": { "mode": "none" },
+                "language": "en",
+                "downloadDir": dir.join("out"),
+                "maxRetries": 1,
+                "autoRetryMinutes": 0,
+                "keepAwake": false,
+                "minFreeSpaceMb": 0,
+            });
+            store.set("settings", &settings).unwrap();
+        }
+        Core::new(CoreOptions {
+            data_dir: data,
+            log_file: Some(core::log_file_in(&dir.join("logs"))),
+            origin_override: Some(origin.into()),
+            in_memory: false,
+            fast_timing: true,
+        })
+        .unwrap()
+    }
+
+    /// A mock app that answers the commands the way the real one does.
+    pub fn app() -> tauri::App<MockRuntime> {
+        mock_builder()
+            .invoke_handler(super::handler())
+            .build(mock_context(noop_assets()))
+            .unwrap()
+    }
+
+    pub fn window(app: &tauri::App<MockRuntime>) -> tauri::WebviewWindow<MockRuntime> {
+        tauri::WebviewWindowBuilder::new(app, "main", Default::default())
+            .build()
+            .unwrap()
+    }
+
+    /// The payloads of an event, as they arrive.
+    pub fn events(app: &tauri::App<MockRuntime>, name: &str) -> mpsc::Receiver<Value> {
+        let (tx, rx) = mpsc::channel();
+        app.listen_any(name, move |e| {
+            let _ = tx.send(serde_json::from_str(e.payload()).unwrap());
+        });
+        rx
+    }
+
+    pub struct Rig {
+        pub app: tauri::App<MockRuntime>,
+        pub web: tauri::WebviewWindow<MockRuntime>,
+        pub core: Arc<Core>,
+        pub server: MockServer,
+        pub dir: tempfile::TempDir,
+    }
+
+    impl Drop for Rig {
+        fn drop(&mut self) {
+            self.core.shutdown();
+        }
+    }
+
+    pub fn rig() -> Rig {
+        use tauri::Manager;
+        let server = block(MockServer::start());
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_in(dir.path(), &server.uri());
+        let app = app();
+        app.manage(Arc::clone(&core));
+        let web = window(&app);
+        Rig {
+            app,
+            web,
+            core,
+            server,
+            dir,
+        }
+    }
+
+    impl Rig {
+        /// Calls a command by name with the arguments the interface sends.
+        pub fn invoke(&self, cmd: &str, args: Value) -> Result<Value, Value> {
+            let url = if cfg!(windows) {
+                "http://tauri.localhost"
+            } else {
+                "tauri://localhost"
+            };
+            get_ipc_response(
+                &self.web,
+                tauri::webview::InvokeRequest {
+                    cmd: cmd.into(),
+                    callback: tauri::ipc::CallbackFn(0),
+                    error: tauri::ipc::CallbackFn(1),
+                    url: url.parse().unwrap(),
+                    body: tauri::ipc::InvokeBody::Json(args),
+                    headers: Default::default(),
+                    invoke_key: tauri::test::INVOKE_KEY.to_string(),
+                },
+            )
+            .map(|body| body.deserialize::<Value>().unwrap())
+        }
+
+        pub fn ok(&self, cmd: &str, args: Value) -> Value {
+            self.invoke(cmd, args)
+                .unwrap_or_else(|e| panic!("{cmd}: {e}"))
+        }
+
+        /// The message the interface gets when a command refuses.
+        pub fn fail(&self, cmd: &str, args: Value) -> String {
+            let error = self.invoke(cmd, args).expect_err(cmd);
+            error.as_str().expect("a message").to_string()
+        }
+
+        pub fn out(&self) -> PathBuf {
+            self.dir.path().join("out")
+        }
+
+        /// The mock site answers `at` with this JSON.
+        pub fn serve(&self, at: &str, body: Value) {
+            block(
+                Mock::given(method("GET"))
+                    .and(path(at))
+                    .respond_with(ResponseTemplate::new(200).set_body_json(body))
+                    .mount(&self.server),
+            );
+        }
+
+        /// The mock site takes its time over `at`: what asks for it is
+        /// still waiting when the test looks.
+        pub fn slow(&self, at: &str) {
+            block(
+                Mock::given(method("GET"))
+                    .and(path(at))
+                    .respond_with(ResponseTemplate::new(404).set_delay(Duration::from_secs(20)))
+                    .mount(&self.server),
+            );
+        }
+
+        /// A post of creator 7 with one file the mock site can deliver.
+        pub fn post(&self, id: &str) -> (Value, String) {
+            let bytes = format!("file of post {id}").into_bytes();
+            let hash = hex::encode(Sha256::digest(&bytes));
+            let file = format!("/{}/{}/{hash}.bin", &hash[0..2], &hash[2..4]);
+            block(
+                Mock::given(method("GET"))
+                    .and(path(format!("/data{file}")))
+                    .respond_with(ResponseTemplate::new(200).set_body_bytes(bytes))
+                    .mount(&self.server),
+            );
+            let post = json!({
+                "id": id,
+                "user": "7",
+                "service": "patreon",
+                "title": format!("Post {id}"),
+                "file": { "name": "a.bin", "path": file, "server": "https://n1.pawchive.pw" },
+            });
+            self.serve(&format!("/api/v1/patreon/user/7/post/{id}"), post.clone());
+            (post, hash)
+        }
+
+        pub fn creator(&self) {
+            self.serve(
+                "/api/v1/patreon/user/7/profile",
+                json!({ "id": "7", "name": "Aster Vale", "service": "patreon" }),
+            );
+        }
+
+        /// Starts the engine, the watchlist timer and the guard.
+        pub fn start(&self) {
+            let core = Arc::clone(&self.core);
+            block(async move { core.start() });
+        }
+
+        pub fn wait_for_job(&self, id: &str) {
+            wait_until("the job to finish", || {
+                self.core
+                    .engine
+                    .summaries()
+                    .iter()
+                    .any(|j| j.id == id && j.status.finished())
+            });
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::testing::*;
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn the_window_shows_after_its_first_paint_unless_started_for_the_tray() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_in(dir.path(), "http://127.0.0.1:9");
+        assert!(!stays_hidden(false, Some(&core)));
+        assert!(!stays_hidden(false, None));
+        assert!(stays_hidden(true, Some(&core)));
+        let mut next = core.settings();
+        next.start_minimized = true;
+        core.apply_settings(next).unwrap();
+        assert_eq!(stays_hidden(false, Some(&core)), cfg!(desktop));
+        assert!(!started_minimized(), "no --minimized was passed");
+
+        let rig = rig();
+        assert_eq!(
+            rig.invoke("ui_ready", json!({})),
+            Ok(serde_json::Value::Null)
+        );
+    }
+
+    #[test]
+    fn quitting_from_the_window_stops_the_downloads() {
+        let _one = PROCESS.lock();
+        let rig = rig();
+        // The mock runtime cannot leave the process: asking it to panics.
+        let left = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            rig.invoke("quit_app", json!({}))
+        }));
+        assert!(left.is_err(), "the runtime was asked to exit");
+        assert!(rig.core.cancel.is_cancelled());
+    }
+
+    #[test]
+    fn leaving_stops_the_downloads_and_other_events_do_not() {
+        let rig = rig();
+        on_run_event(rig.app.handle(), &tauri::RunEvent::Ready);
+        assert!(!rig.core.cancel.is_cancelled());
+        on_run_event(rig.app.handle(), &tauri::RunEvent::Exit);
+        assert!(rig.core.cancel.is_cancelled());
+        // Before there is a core, leaving has nothing to stop.
+        on_run_event(app().handle(), &tauri::RunEvent::Exit);
+    }
+
+    #[cfg(desktop)]
+    #[test]
+    fn a_second_launch_hands_its_site_links_over() {
+        let app = app();
+        let links = events(&app, "open-links");
+        second_launch(app.handle(), &[]);
+        second_launch(app.handle(), &["app".into(), "notes.txt".into()]);
+        assert!(links.try_recv().is_err(), "nothing to open");
+        second_launch(
+            app.handle(),
+            &[
+                "app".into(),
+                "--minimized".into(),
+                "https://pawchive.pw/patreon/user/1".into(),
+                "https://example.com/x".into(),
+                "https://pawchive.pw/patreon/user/2".into(),
+            ],
+        );
+        assert_eq!(
+            links.try_recv().unwrap(),
+            json!("https://pawchive.pw/patreon/user/1\nhttps://pawchive.pw/patreon/user/2")
+        );
+    }
+
+    #[test]
+    fn a_data_folder_or_a_marker_next_to_the_program_makes_it_portable() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(portable_in(dir.path()), None);
+        std::fs::write(dir.path().join("portable"), "").unwrap();
+        assert_eq!(portable_in(dir.path()), Some(dir.path().join("data")));
+        std::fs::remove_file(dir.path().join("portable")).unwrap();
+        std::fs::create_dir(dir.path().join("data")).unwrap();
+        assert_eq!(portable_in(dir.path()), Some(dir.path().join("data")));
+    }
+
+    #[test]
+    fn files_go_next_to_a_portable_program_else_to_the_app_folders() {
+        // Only paths are worked out here: nothing is read or created.
+        let mut context = tauri::test::mock_context(tauri::test::noop_assets());
+        context.config_mut().identifier = "test.pawchive.folders".into();
+        let app = tauri::test::mock_builder().build(context).unwrap();
+        let portable = Path::new("stick").join("data");
+        let (data, logs) = folders(app.handle(), Some(&portable)).unwrap();
+        assert_eq!((data, logs), (portable.clone(), portable.join("logs")));
+        let (data, logs) = folders(app.handle(), None).unwrap();
+        assert!(data.ends_with("test.pawchive.folders"), "{data:?}");
+        assert!(
+            logs.to_string_lossy().contains("test.pawchive.folders"),
+            "{logs:?}"
+        );
+    }
+
+    #[test]
+    fn opening_the_core_writes_the_start_to_the_log() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("data");
+        // A library that uses no proxy, so the system's is not looked up.
+        store::Store::open(&data.join("library.db"))
+            .unwrap()
+            .set("settings", &json!({ "proxy": { "mode": "none" } }))
+            .unwrap();
+        let logs = dir.path().join("logs");
+        let core = open_core(data.clone(), &logs, Some("http://127.0.0.1:9".into())).unwrap();
+        assert_eq!(core.data_dir, data);
+        let text = std::fs::read_to_string(core::log_file_in(&logs)).unwrap();
+        assert!(text.contains(concat!(
+            "Pawchive Downloader ",
+            env!("CARGO_PKG_VERSION"),
+            " started"
+        )));
+    }
+
+    #[test]
+    fn what_the_core_reports_reaches_the_window() {
+        let server = block(wiremock::MockServer::start());
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_in(dir.path(), &server.uri());
+        let app = app();
+        let logs = events(&app, "log");
+        let queue = events(&app, "queue");
+        let watch = events(&app, "watch");
+        wire(app.handle(), &core);
+        assert!(app.try_state::<Arc<Core>>().is_some(), "for the commands");
+
+        core.log.info("hello window");
+        assert_eq!(logs.try_recv().unwrap()["message"], "hello window");
+        core.set_when_done(power::WhenDone::Quit);
+        assert_eq!(queue.try_recv().unwrap()["whenDone"], "quit");
+        core.watcher.add("patreon", "7", "Aster").unwrap();
+        assert_eq!(
+            watch.try_recv().unwrap(),
+            json!({ "newCount": 0, "checking": false })
+        );
+
+        // A first check takes what is there as known; the next one finds the
+        // new post and says so.
+        let page = |ids: &[&str]| {
+            let posts: Vec<_> = ids
+                .iter()
+                .map(|id| json!({ "id": id, "user": "7", "service": "patreon", "title": id }))
+                .collect();
+            wiremock::Mock::given(wiremock::matchers::path("/api/v1/patreon/user/7/posts"))
+                .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(posts))
+        };
+        block(page(&["1"]).up_to_n_times(1).mount(&server));
+        block(page(&["2", "1"]).mount(&server));
+        let cancel = core.cancel.child_token();
+        assert_eq!(block(core.watcher.check(None, &cancel)).found, 0);
+        assert_eq!(block(core.watcher.check(None, &cancel)).found, 1);
+        let counts: Vec<u64> = watch
+            .try_iter()
+            .map(|w| w["newCount"].as_u64().unwrap())
+            .collect();
+        assert_eq!(counts.last(), Some(&1));
+        core.shutdown();
+    }
+
+    #[test]
+    fn quit_when_done_quits_once_the_downloads_are_through() {
+        let _one = PROCESS.lock();
+        let server = block(wiremock::MockServer::start());
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_in(dir.path(), &server.uri());
+        let app = app();
+        wire(app.handle(), &core);
+        let started = Arc::clone(&core);
+        block(async move { started.start() });
+        core.set_when_done(power::WhenDone::Quit);
+        // A post the site does not have: the job ends at once.
+        core.engine.create(jobs::model::JobRequest::Refs {
+            title: None,
+            creator: None,
+            refs: vec![jobs::model::PostRef {
+                service: "patreon".into(),
+                creator_id: "7".into(),
+                post_id: "404".into(),
+            }],
+            options: Default::default(),
+        });
+        wait_until("the app to quit", || core.cancel.is_cancelled());
+    }
+
+    #[test]
+    fn a_crash_leaves_a_report_in_the_log_folder() {
+        let _one = PROCESS.lock();
+        let dir = tempfile::tempdir().unwrap();
+        let logs = dir.path().join("logs");
+        install_crash_reporter(logs.clone());
+        let crashed = std::thread::spawn(|| panic!("the marker of this test")).join();
+        // Back to the hook there was.
+        drop(std::panic::take_hook());
+        assert!(crashed.is_err());
+        let report = std::fs::read_dir(&logs)
+            .unwrap()
+            .flatten()
+            .filter(|e| {
+                let name = e.file_name().to_string_lossy().into_owned();
+                name.starts_with("crash-") && name.ends_with(".txt")
+            })
+            .map(|e| std::fs::read_to_string(e.path()).unwrap())
+            .find(|text| text.contains("the marker of this test"))
+            .expect("a crash report");
+        assert!(report.starts_with(concat!(
+            "Pawchive Downloader ",
+            env!("CARGO_PKG_VERSION"),
+            " ("
+        )));
+    }
 }
