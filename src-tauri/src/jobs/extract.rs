@@ -5,6 +5,8 @@ use std::fs;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
+use super::transfer::numbered;
+
 /// Stops archives that unpack to absurd sizes (zip bombs).
 const MAX_TOTAL: u64 = 64 * 1024 * 1024 * 1024;
 const MAX_ENTRIES: usize = 200_000;
@@ -68,6 +70,45 @@ fn open_entry<'a>(
     }
 }
 
+/// The file being unpacked, until it is whole.
+const PART: &str = ".unpacking.part";
+
+/// Gives an unpacked file its name, or the first free numbered one: a file
+/// that is there (changed since an earlier unpacking, or another entry whose
+/// name is the same on this system) is never replaced. The same file is not
+/// kept twice.
+fn place(part: &Path, out: &Path) -> io::Result<()> {
+    for n in 0..10_000 {
+        let to = numbered(out, n);
+        if fs::symlink_metadata(&to).is_err() {
+            return fs::rename(part, &to);
+        }
+        if same_content(part, &to).unwrap_or(false) {
+            return fs::remove_file(part);
+        }
+    }
+    Err(io::Error::other("no free name for an unpacked file"))
+}
+
+fn same_content(a: &Path, b: &Path) -> io::Result<bool> {
+    let (mut a, mut b) = (fs::File::open(a)?, fs::File::open(b)?);
+    let mut left = a.metadata()?.len();
+    if b.metadata()?.len() != left {
+        return Ok(false);
+    }
+    let (mut x, mut y) = (vec![0; 1 << 16], vec![0; 1 << 16]);
+    while left > 0 {
+        let n = left.min(1 << 16) as usize;
+        a.read_exact(&mut x[..n])?;
+        b.read_exact(&mut y[..n])?;
+        if x[..n] != y[..n] {
+            return Ok(false);
+        }
+        left -= n as u64;
+    }
+    Ok(true)
+}
+
 /// Unpacks `archive` into `folder_for(archive)`. Entries can never land
 /// outside that folder. Blocking: run it off the async threads.
 pub fn extract_zip(archive: &Path, passwords: &[String]) -> io::Result<Extracted> {
@@ -124,16 +165,22 @@ fn extract_within(
         fs::create_dir_all(out.parent().unwrap_or(&target))?;
         // The bytes actually unpacked count, not the size the archive
         // claims: a crafted archive can claim little and unpack to a full
-        // disk.
+        // disk. Under a name of its own until it is whole, so a file that
+        // is there stays as it is.
         let room = max_total - total;
-        let mut writer = fs::File::create(&out)?;
-        let written = io::copy(&mut (&mut entry).take(room + 1), &mut writer)?;
-        total += written;
-        if written > room {
-            drop(writer);
-            let _ = fs::remove_file(&out);
-            return Err(io::Error::other("the archive unpacks to too much"));
+        let part = target.join(PART);
+        let mut writer = fs::File::create(&part)?;
+        let written = io::copy(&mut (&mut entry).take(room + 1), &mut writer).and_then(|n| {
+            (n <= room)
+                .then_some(n)
+                .ok_or_else(|| io::Error::other("the archive unpacks to too much"))
+        });
+        drop(writer);
+        let placed = written.and_then(|n| place(&part, &out).map(|()| n));
+        if placed.is_err() {
+            let _ = fs::remove_file(&part);
         }
+        total += placed?;
     }
     Ok(Extracted::Done(target))
 }
@@ -294,7 +341,7 @@ mod tests {
         fs::write(dir.path().join("taken"), b"mine").unwrap();
         assert!(extract_zip(&taken, &[]).is_err());
         assert_eq!(fs::read(dir.path().join("taken")).unwrap(), b"mine");
-        // A file where a folder is needed, and a folder where a file is.
+        // A file where a folder is needed.
         for (name, entry, block) in [("one", "sub/", "one/sub"), ("two", "sub/a.txt", "two/sub")] {
             let archive = dir.path().join(format!("{name}.zip"));
             zip_of(&archive, &[(entry, b"x")]);
@@ -303,10 +350,12 @@ mod tests {
             assert!(extract_zip(&archive, &[]).is_err(), "{name}");
             assert_eq!(fs::read(dir.path().join(block)).unwrap(), b"mine");
         }
+        // A folder where a file goes: the file goes next to it.
         let three = dir.path().join("three.zip");
         zip_of(&three, &[("a.txt", b"x")]);
         fs::create_dir_all(dir.path().join("three/a.txt")).unwrap();
-        assert!(extract_zip(&three, &[]).is_err());
+        extract_zip(&three, &[]).unwrap();
+        assert_eq!(fs::read(dir.path().join("three/a (1).txt")).unwrap(), b"x");
     }
 
     #[test]
@@ -337,6 +386,51 @@ mod tests {
     }
 
     #[test]
+    fn a_file_that_is_there_is_never_replaced() {
+        let dir = tempfile::tempdir().unwrap();
+        let archive = dir.path().join("pack.zip");
+        let zip = |entries: &[(&str, &[u8])]| {
+            let mut w = zip::ZipWriter::new(fs::File::create(&archive).unwrap());
+            for (name, body) in entries {
+                w.start_file(*name, SimpleFileOptions::default()).unwrap();
+                w.write_all(body).unwrap();
+            }
+            w.finish().unwrap();
+        };
+        let at = |name: &str| dir.path().join("pack").join(name);
+        let big = vec![7u8; 200_000];
+        zip(&[("a.txt", b"hello"), ("big.bin", &big), ("dir", b"file")]);
+        fs::create_dir_all(at("dir")).unwrap();
+        // The same archive again adds nothing.
+        for _ in 0..2 {
+            extract_zip(&archive, &[]).unwrap();
+            assert_eq!(fs::read(at("a.txt")).unwrap(), b"hello");
+            assert_eq!(fs::read(at("big.bin")).unwrap(), big);
+            assert_eq!(fs::read(at("dir (1)")).unwrap(), b"file");
+            assert_eq!(fs::read_dir(dir.path().join("pack")).unwrap().count(), 4);
+        }
+        // One changed since stays as it is, whatever its size.
+        for mine in ["HELLO", "my own notes"] {
+            fs::write(at("a.txt"), mine).unwrap();
+            extract_zip(&archive, &[]).unwrap();
+            assert_eq!(fs::read(at("a.txt")).unwrap(), mine.as_bytes());
+            assert_eq!(fs::read(at("a (1).txt")).unwrap(), b"hello");
+            assert!(!at("a (2).txt").exists());
+        }
+        // Two entries whose names are the same once cleaned both stay.
+        zip(&[("1?.txt", b"one"), ("1*.txt", b"two")]);
+        extract_zip(&archive, &[]).unwrap();
+        let bodies: Vec<Vec<u8>> = fs::read_dir(dir.path().join("pack"))
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .filter(|p| p.file_name().unwrap().to_string_lossy().starts_with('1'))
+            .map(|p| fs::read(p).unwrap())
+            .collect();
+        assert_eq!(bodies.len(), 2, "{bodies:?}");
+        assert!(!at(PART).exists());
+    }
+
+    #[test]
     fn a_damaged_archive_is_an_error_and_is_kept() {
         let dir = tempfile::tempdir().unwrap();
         let archive = dir.path().join("bad.zip");
@@ -352,5 +446,7 @@ mod tests {
         fs::write(&archive, &bytes).unwrap();
         assert!(extract_zip(&archive, &[]).is_err());
         assert_eq!(fs::read(&archive).unwrap(), bytes);
+        // Nor is the damaged file left looking whole.
+        assert_eq!(fs::read_dir(dir.path().join("bad")).unwrap().count(), 0);
     }
 }

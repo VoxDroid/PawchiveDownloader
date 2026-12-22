@@ -88,6 +88,26 @@ All notable changes to Pawchive Downloader. The format follows
 
 - **Undo in the organizer**: when another program held the undo log just as
   a run ended, the log was deleted and the run could not be undone.
+- **The organizer stands being cut off**: an undo interrupted while two files
+  traded names could leave one under a temporary name; a run that stopped
+  before its first move hid the undo of the run before it; and a move made
+  just before the app was closed was missing from the undo. A file moved to
+  another drive is now safely on it before the original goes.
+- One file with a name that cannot be written down no longer stops the whole
+  run of the organizer.
+- **Files from outside links** (Mega, Google Drive and others) replaced a
+  file of the same name but another size. They now follow the setting for
+  files that already exist: keep both, replace or skip.
+- **Undoing the organizer with a USB drive unplugged** threw the undo away.
+  It is kept now, until the drive is back.
+- **Unpacking an archive again** replaced files you had changed in its folder,
+  and two files whose names are the same on your system replaced each other.
+  The new one is numbered instead.
+- Two outside links saved to one folder at the same time could write into the
+  same file.
+- A damaged file in an unpacked archive is no longer left looking whole.
+- Moving on in the picture viewers before a picture had arrived could show the
+  next one as failed, or hide a video, once the first one came.
 - A download added during the countdown to sleep or shut down could freeze
   the queue until the app was restarted.
 - Choosing another action during that countdown, such as Sleep instead of
@@ -99,6 +119,12 @@ All notable changes to Pawchive Downloader. The format follows
 - "Load all" is off while a page of posts is loading, when it did nothing.
 - The full-screen button no longer shows full screen as on when the system
   refused it.
+- A change that could not be saved now says why instead of doing nothing: the
+  watchlist's auto-download, mark as seen and remove; resetting the settings
+  and forgetting files; the browser extension's switch and removing a paired
+  browser; turning on the history; and the log level.
+- Favorites that could not be read have a Retry, and Logs says when its lines
+  could not be copied.
 - A run of the organizer that could not write its undo log counted a file
   twice in its report when two files traded names.
 - A disk that filled up while a thumbnail was saved could leave a cut-off

@@ -35,6 +35,7 @@ pnpm test:rust                                    # Rust unit and integration te
 cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 cargo fmt --manifest-path src-tauri/Cargo.toml --check
 pnpm test:e2e                                     # Playwright (PW_CHANNEL=msedge to use Edge)
+pnpm test:e2e:coverage                            # the same, and every line and branch must be reached
 ```
 
 CI runs all of them on Windows, macOS and Linux, and builds the Android APK
@@ -69,7 +70,8 @@ the disk is in `src-tauri/src`, everything you see is in `src`.
 
 - Keep them focused; one change per pull request.
 - Add or update tests. Engine changes need an integration test in
-  `src-tauri/tests/engine.rs`.
+  `src-tauri/tests/engine.rs`. A line of the interface that no test can reach
+  goes in `tests/e2e/uncovered.json` with the reason.
 - Update `CHANGELOG.md` under Unreleased.
 - Attach screenshots for visible changes (`pnpm screenshots` regenerates the
   README ones).

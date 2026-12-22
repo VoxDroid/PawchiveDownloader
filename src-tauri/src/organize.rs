@@ -1059,20 +1059,14 @@ fn move_file_by(
     }
     // The copy goes to a name nobody else has, then takes its place only if
     // that is still free.
-    let part = (0..1000)
-        .map(|n| {
-            let mut name = numbered(to, n).into_os_string();
-            name.push(".organize.part");
-            PathBuf::from(name)
-        })
-        .find_map(|p| {
-            std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&p)
-                .ok()
-                .map(|f| (p, f))
-        });
+    let part = (0..1000).map(|n| part_of(&numbered(to, n))).find_map(|p| {
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&p)
+            .ok()
+            .map(|f| (p, f))
+    });
     let Some((part, mut out)) = part else {
         return Err(std::io::Error::other("no name free for the copy"));
     };
@@ -1100,19 +1094,39 @@ fn move_file_by(
         let _ = input
             .metadata()
             .and_then(|meta| std::fs::set_permissions(&part, meta.permissions()));
-        rename(&part, to)
+        rename(&part, to)?;
+        settle(to);
+        Ok(())
     })();
     if let Err(e) = copied {
         let _ = std::fs::remove_file(&part);
         return Err(e);
     }
-    // The original could not go (in use, read-only): the copy goes instead,
-    // so the file is never in two places.
-    if let Err(e) = std::fs::remove_file(from) {
-        let _ = std::fs::remove_file(to);
-        return Err(e);
+    drop_original(from, to)
+}
+
+/// Has the new name written to the disk before the original goes, or a power
+/// cut could take both.
+fn settle(to: &Path) {
+    #[cfg(windows)]
+    let named = std::fs::File::options().write(true).open(to);
+    #[cfg(not(windows))]
+    let named = std::fs::File::open(to.parent().unwrap_or(to));
+    let _ = named.and_then(|f| f.sync_all());
+}
+
+/// Deletes the original of a file that is at `to` now. When it cannot go (in
+/// use, read-only) the copy goes instead, so the file is never in two
+/// places; but never when the original did go after all (a network drive can
+/// lose the answer).
+fn drop_original(from: &Path, to: &Path) -> std::io::Result<()> {
+    match std::fs::remove_file(from) {
+        Err(e) if std::fs::symlink_metadata(from).is_ok() => {
+            let _ = std::fs::remove_file(to);
+            Err(e)
+        }
+        _ => Ok(()),
     }
-    Ok(())
 }
 
 /// A path as Windows takes it: long ones need the \\?\ form, which takes
@@ -1165,13 +1179,7 @@ fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
 #[cfg(not(windows))]
 fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
     match std::fs::hard_link(from, to) {
-        Ok(()) => {
-            if let Err(e) = std::fs::remove_file(from) {
-                let _ = std::fs::remove_file(to);
-                return Err(e);
-            }
-            Ok(())
-        }
+        Ok(()) => drop_original(from, to),
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(e),
         Err(_) if same_device(from, to) => {
             if std::fs::symlink_metadata(to).is_ok() {
@@ -1292,6 +1300,25 @@ impl Logged {
             was: if recorded { was } else { None },
         }
     }
+
+    /// The line of a move that was only announced, if the disk shows that it
+    /// was made.
+    fn happened(self) -> Option<Self> {
+        let meta = std::fs::metadata(&self.to).ok()?;
+        let moved = Some(meta.len()) == self.size && std::fs::symlink_metadata(&self.from).is_err();
+        moved.then(|| Logged {
+            modified: Some(modified_ms(&meta)),
+            ..self
+        })
+    }
+
+    /// Whether the file is back where it came from, as it was: an undo cut
+    /// short had done this one.
+    fn is_back(&self) -> bool {
+        self.size
+            .zip(self.modified)
+            .is_some_and(|(size, modified)| unchanged(&self.from, size, modified))
+    }
 }
 
 /// A log's last line: the posts the run marked downloaded.
@@ -1304,6 +1331,23 @@ struct Marked {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Header {
     roots: Vec<PathBuf>,
+}
+
+/// Written before a move: what is about to happen. The line of the move
+/// itself follows; when it does not (the app was closed in between), the
+/// disk tells whether the file moved. None: that move failed.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Next {
+    next: Option<Logged>,
+}
+
+/// How far an undo is, by the number of the line: written before a file goes
+/// back, and once it has. An undo cut short goes on from there.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Back {
+    Undo(usize),
+    Undone(usize),
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
@@ -1350,7 +1394,11 @@ fn new_log(path: &Path, roots: &[&Path]) -> std::io::Result<std::fs::File> {
     let header = Header {
         roots: roots.iter().map(|r| r.to_path_buf()).collect(),
     };
-    write_line(&mut log, &header)?;
+    if let Err(e) = write_line(&mut log, &header) {
+        drop(log);
+        let _ = std::fs::remove_file(path);
+        return Err(e);
+    }
     Ok(log)
 }
 
@@ -1411,8 +1459,18 @@ fn apply_with(
             continue;
         }
         let made = missing_folders(&m.to);
-        let done = if unchanged(&m.from, m.size, m.modified) {
-            mover(&m.from, &m.to).map_err(|e| e.to_string())
+        let record = m.hash.as_ref().zip(m.post.as_ref());
+        let was = record.and_then(|(hash, _)| core.store.file_record(hash));
+        let done = if m.from.to_str().is_none() || m.to.to_str().is_none() {
+            // The undo log is text. Only this file stays; the others go on.
+            Err("its name has characters that cannot be written down".to_string())
+        } else if unchanged(&m.from, m.size, m.modified) {
+            let next = Logged::of(m, &m.to, was.clone(), made.clone());
+            let _ = write_line(&mut log, &Next { next: Some(next) });
+            mover(&m.from, &m.to).map_err(|e| {
+                let _ = write_line(&mut log, &Next { next: None });
+                e.to_string()
+            })
         } else {
             Err("changed or gone since the scan".to_string())
         };
@@ -1429,13 +1487,7 @@ fn apply_with(
             report.failed.push((name, reason));
             continue;
         }
-        let record = m.hash.as_ref().zip(m.post.as_ref());
-        let line = Logged::of(
-            m,
-            &m.to,
-            record.and_then(|(hash, _)| core.store.file_record(hash)),
-            made,
-        );
+        let line = Logged::of(m, &m.to, was, made);
         // A move the log cannot hold could not be undone: it is put back and
         // the run stops.
         if let Err(e) = write_line(&mut log, &line) {
@@ -1505,22 +1557,26 @@ fn apply_with(
     // A run with nothing to undo (no move, or only steps aside put back)
     // leaves no log, so the one before stays the one undo takes back.
     let nothing = |log: Log| log.steps().is_empty();
-    if written == 0 || read_log(&log_path).is_ok_and(nothing) {
+    if read_log(&log_path).is_ok_and(nothing) {
         let _ = std::fs::remove_file(&log_path);
     }
     Ok(report)
 }
 
-/// Removes copies a run cut short (the app closed mid-copy) left in the
-/// folders files go to: the original is still where it was.
+/// Where the copy of a file going to `to` is written first.
+fn part_of(to: &Path) -> PathBuf {
+    let mut name = to.as_os_str().to_owned();
+    name.push(".organize.part");
+    PathBuf::from(name)
+}
+
+/// Removes the copies of these files that a run cut short (the app closed
+/// mid-copy) left. Only those: the one of a file that is not where it was
+/// any more could be all there is of it.
 fn clear_parts(moves: &[Move]) {
-    let dirs: HashSet<&Path> = moves.iter().filter_map(|m| m.to.parent()).collect();
-    for dir in dirs {
-        for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            if name.ends_with(".organize.part") && entry.path().is_file() {
-                let _ = std::fs::remove_file(entry.path());
-            }
+    for m in moves {
+        if unchanged(&m.from, m.size, m.modified) {
+            let _ = std::fs::remove_file(part_of(&m.to));
         }
     }
 }
@@ -1542,8 +1598,9 @@ fn move_near(from: &Path, near: &Path, start: u32, mover: Mover) -> Option<PathB
 /// A file stepped aside whose move on failed (or was never tried) goes
 /// back to its name, or next to it when that is taken (in a circle of
 /// three, a file has moved in): never left under a name of the app's own.
-/// The step is logged; false when it could not be (the file is put back
-/// aside then, where the log has it, if it can be).
+/// The step is logged. When it could not be, a file back under its own name
+/// is fine (undo sees that it is back); one next to it is put back aside,
+/// where the log has it: false when that fails, too.
 fn step_back(m: &Move, log: &mut std::fs::File, written: &mut usize, mover: Mover) -> bool {
     let Some(origin) = &m.origin else {
         return true;
@@ -1568,7 +1625,7 @@ fn step_back(m: &Move, log: &mut std::fs::File, written: &mut usize, mover: Move
         *written += 1;
         return true;
     }
-    mover(&landed, &m.from).is_ok()
+    back || mover(&landed, &m.from).is_ok()
 }
 
 /// The folders that moving a file to `to` will make, outermost first.
@@ -1591,16 +1648,29 @@ pub struct UndoInfo {
     pub files: u32,
 }
 
-fn last_log(data_dir: &Path) -> Option<(PathBuf, i64)> {
-    std::fs::read_dir(logs_dir(data_dir))
-        .ok()?
+/// The logs of all runs that were not undone, the last one first.
+fn logs(data_dir: &Path) -> Vec<(PathBuf, i64)> {
+    let mut all: Vec<(PathBuf, i64)> = std::fs::read_dir(logs_dir(data_dir))
+        .into_iter()
+        .flatten()
         .flatten()
         .filter_map(|e| {
             let name = e.file_name().to_string_lossy().into_owned();
             let at = name.strip_suffix(".jsonl")?.parse::<i64>().ok()?;
             Some((e.path(), at))
         })
-        .max_by_key(|(_, at)| *at)
+        .collect();
+    all.sort_by_key(|(_, at)| std::cmp::Reverse(*at));
+    all
+}
+
+/// The log undo takes back: the last one with a move in it. A run cut short
+/// before its first move does not hide the one before; one that cannot be
+/// read now may well have moves, so it is not passed over.
+fn last_log(data_dir: &Path) -> Option<(PathBuf, i64)> {
+    logs(data_dir)
+        .into_iter()
+        .find(|(path, _)| !read_log(path).is_ok_and(|log| log.steps().is_empty()))
 }
 
 /// What a log holds; lines that cannot be read are left out.
@@ -1609,6 +1679,10 @@ struct Log {
     roots: Vec<PathBuf>,
     lines: Vec<Logged>,
     marked: Vec<String>,
+    /// The last line is a move that was only announced.
+    announced: bool,
+    /// The lines an undo cut short had carried out.
+    undone: HashSet<usize>,
 }
 
 impl Log {
@@ -1659,15 +1733,41 @@ fn read_log(path: &Path) -> std::io::Result<Log> {
     let mut log = Log::default();
     // As bytes: a line cut short by a crash must not hide the ones before.
     let text = std::fs::read(path)?;
+    let mut next = None;
+    let mut undoing = None;
     for line in String::from_utf8_lossy(&text).lines() {
         if let Ok(l) = serde_json::from_str::<Logged>(line) {
             log.lines.push(l);
+            next = None;
         } else if let Ok(h) = serde_json::from_str::<Header>(line) {
             log.roots = h.roots;
         } else if let Ok(m) = serde_json::from_str::<Marked>(line) {
             log.marked.extend(m.marked);
+        } else if let Ok(step) = serde_json::from_str::<Back>(line) {
+            undoing = match step {
+                Back::Undo(i) => {
+                    log.undone.remove(&i);
+                    Some(i)
+                }
+                Back::Undone(i) => {
+                    log.undone.insert(i);
+                    None
+                }
+            };
+        } else if let Ok(n) = serde_json::from_str::<Next>(line) {
+            next = n.next;
         }
     }
+    let happened = next.and_then(Logged::happened);
+    log.announced = happened.is_some();
+    log.lines.extend(happened);
+    // Cut short in the middle of one file: the disk tells where it is.
+    let there = |path: &Path| std::fs::symlink_metadata(path).is_ok();
+    log.undone.extend(undoing.filter(|&i| {
+        log.lines
+            .get(i)
+            .is_some_and(|l| there(&l.from) && !there(&l.to))
+    }));
     Ok(log)
 }
 
@@ -1677,14 +1777,27 @@ pub fn undo_info(data_dir: &Path) -> Option<UndoInfo> {
     (files > 0).then_some(UndoInfo { at, files })
 }
 
-/// A log as it is on disk (path, size, last change), to tell when what is
-/// known of it is out of date.
-type LogStamp = (PathBuf, u64, i64);
+/// The logs as they are on disk (path, size, last change), to tell when what
+/// is known of them is out of date.
+type LogStamp = Vec<(PathBuf, Option<(u64, i64)>)>;
 
-fn log_stamp(data_dir: &Path) -> Option<LogStamp> {
-    let (path, _) = last_log(data_dir)?;
-    let meta = std::fs::metadata(&path).ok()?;
-    Some((path, meta.len(), modified_ms(&meta)))
+fn log_stamp(data_dir: &Path) -> LogStamp {
+    logs(data_dir)
+        .into_iter()
+        .map(|(path, _)| {
+            let meta = std::fs::metadata(&path).ok();
+            (path, meta.map(|m| (m.len(), modified_ms(&m))))
+        })
+        .collect()
+}
+
+/// Whether a file cannot be looked for now: the folder of the run it was in
+/// (or its drive) is not there, as when a USB drive is unplugged.
+fn out_of_reach(path: &Path, roots: &[PathBuf]) -> bool {
+    let root = roots.iter().find(|r| path.starts_with(r));
+    root.map(PathBuf::as_path)
+        .or(path.ancestors().last())
+        .is_some_and(|top| std::fs::metadata(top).is_err())
 }
 
 /// Moves the files of the last run back, newest first. A file changed
@@ -1703,7 +1816,19 @@ pub fn undo(core: &Core, progress: impl Fn(u32)) -> Result<Report, String> {
         roots: logged_roots,
         lines,
         marked,
+        announced,
+        undone: already,
     } = log;
+    if announced {
+        // Written down like the others, before anything moves.
+        rewrite_log(&path, &logged_roots, &lines, &marked).map_err(|e| e.to_string())?;
+    }
+    let mut marks = std::fs::OpenOptions::new()
+        .append(true)
+        .open(&path)
+        .map_err(|e| e.to_string())?;
+    // (On a line of its own, whatever a crash left at the end.)
+    let _ = writeln!(marks);
     // The line that moved on the file each step aside put there.
     let mut from_at: HashMap<String, Vec<usize>> = HashMap::new();
     for &(i, _) in &steps {
@@ -1739,6 +1864,12 @@ pub fn undo(core: &Core, progress: impl Fn(u32)) -> Result<Report, String> {
         let line = &lines[i];
         progress(seen);
         seen += u32::from(n);
+        if already.contains(&i) {
+            report.moved += u32::from(n);
+            undone.push(i);
+            done_at[i] = true;
+            continue;
+        }
         let to = fold_path(&line.to);
         if needed.contains(&to) {
             needed.insert(fold_path(&line.from));
@@ -1754,10 +1885,27 @@ pub fn undo(core: &Core, progress: impl Fn(u32)) -> Result<Report, String> {
                 || line.size.is_some_and(|size| m.len() != size)
                 || line.modified.is_some_and(|at| modified_ms(&m) != at)
         });
-        let done = if changed {
+        if changed && out_of_reach(&line.to, &logged_roots) {
+            // Kept, to be undone when its drive is back.
+            report.failed.push((
+                line.to.to_string_lossy().into_owned(),
+                "its drive or folder is not there now".to_string(),
+            ));
+            needed.insert(fold_path(&line.from));
+            left.push((i, line.clone()));
+            continue;
+        }
+        let done = if changed && line.is_back() {
+            Ok(())
+        } else if changed {
             Err("changed or gone since".to_string())
         } else {
-            move_file(&line.to, &line.from).map_err(|e| e.to_string())
+            let _ = write_line(&mut marks, &Back::Undo(i));
+            move_file(&line.to, &line.from)
+                .map(|()| {
+                    let _ = write_line(&mut marks, &Back::Undone(i));
+                })
+                .map_err(|e| e.to_string())
         };
         let reason = match done {
             Ok(()) => {
@@ -1780,7 +1928,12 @@ pub fn undo(core: &Core, progress: impl Fn(u32)) -> Result<Report, String> {
             }
         };
         if let Some(&k) = onward.get(&i) {
-            if done_at[k] && move_file(&line.to, &lines[k].to).is_ok() {
+            // (Not undone any more, which the log must say first.)
+            let mut on = || {
+                let _ = write_line(&mut marks, &Back::Undo(k));
+                move_file(&line.to, &lines[k].to).is_ok()
+            };
+            if done_at[k] && on() {
                 taken_back(&mut done_at, &mut report);
                 left.push((k, lines[k].clone()));
                 forward = true;
@@ -1815,6 +1968,7 @@ pub fn undo(core: &Core, progress: impl Fn(u32)) -> Result<Report, String> {
             gone.insert(fold_path(&line.from));
         }
     }
+    drop(marks);
     let mut made: Vec<PathBuf> = Vec::new();
     let mut back_posts: HashSet<&str> = HashSet::new();
     // Newest first, so a file's oldest record is the one it ends with.
@@ -2024,7 +2178,7 @@ pub struct Organizer {
     status: Mutex<Status>,
     /// What undo would take back, for the log as it was then: the status
     /// is asked for often, and a big run's log takes a while to read.
-    undo_known: Mutex<Option<(Option<LogStamp>, Option<UndoInfo>)>>,
+    undo_known: Mutex<Option<(LogStamp, UndoInfo)>>,
     ready: Mutex<Option<Ready>>,
     cancel: Mutex<CancellationToken>,
     /// Hashes of files already read this run of the app, by path, size and
@@ -2067,12 +2221,14 @@ impl Organizer {
         let mut known = self.undo_known.lock();
         if let Some((at, info)) = known.as_ref() {
             if *at == stamp {
-                return info.clone();
+                return Some(info.clone());
             }
         }
-        let info = undo_info(data_dir);
+        // Only what was found is kept: a log that cannot be read now is
+        // looked at again.
+        let info = undo_info(data_dir)?;
         *known = Some((stamp, info.clone()));
-        info
+        Some(info)
     }
 
     pub fn preview(&self) -> Option<Preview> {
@@ -3879,6 +4035,11 @@ mod tests {
         .unwrap()
     }
 
+    /// The log of the run going on, or of the last one.
+    fn newest(core: &Core) -> (PathBuf, i64) {
+        logs(&core.data_dir)[0].clone()
+    }
+
     /// Keeps every other program from writing (and reading) a file until
     /// dropped.
     #[cfg(windows)]
@@ -3921,7 +4082,7 @@ mod tests {
         let lock = Mutex::new(None);
         let report = apply(&core, &moves, &[], &[&root], |n| {
             if n == 1 {
-                *lock.lock() = Some(lock_log(&last_log(&core.data_dir).unwrap().0));
+                *lock.lock() = Some(lock_log(&newest(&core).0));
             }
         })
         .unwrap();
@@ -3953,7 +4114,7 @@ mod tests {
         let lock = Mutex::new(None);
         let logs = logs_dir(&core.data_dir);
         let report = apply(&core, &moves, &[], &[&root], |n| match n {
-            1 => *lock.lock() = Some(lock_log(&last_log(&core.data_dir).unwrap().0)),
+            1 => *lock.lock() = Some(lock_log(&newest(&core).0)),
             2 => *lock.lock() = None,
             _ => {}
         })
@@ -3995,7 +4156,7 @@ mod tests {
             let lock = Mutex::new(None);
             let report = apply(&core, &moves, &[], &[&root], |n| {
                 if n == failing {
-                    *lock.lock() = Some(lock_log(&last_log(&core.data_dir).unwrap().0));
+                    *lock.lock() = Some(lock_log(&newest(&core).0));
                 } else if n == 2 {
                     *lock.lock() = None;
                 }
@@ -4025,15 +4186,20 @@ mod tests {
         assert!(step_back(&m, &mut log, &mut written, &move_file));
         assert!(aside.exists());
         m.origin = Some(origin.clone());
-        // A log that cannot be written: the file is where the log has it.
+        // A log that cannot be written: back under its own name all the same.
         #[cfg(windows)]
         {
             let lock = lock_log(&log_path);
             assert!(step_back(&m, &mut log, &mut written, &move_file));
-            drop(lock);
+            assert_eq!(std::fs::read(&origin).unwrap(), b"mine");
+            assert!(!aside.exists());
+            // Next to it, though, is a place only the log could tell of.
+            std::fs::rename(&origin, &aside).unwrap();
+            write(&origin, b"moved in");
+            assert!(step_back(&m, &mut log, &mut written, &move_file));
             assert_eq!(std::fs::read(&aside).unwrap(), b"mine");
-            assert!(!origin.exists());
             assert_eq!(written, 0);
+            drop(lock);
         }
         // Another file has its name by now: it goes next to it.
         write(&origin, b"moved in");
@@ -4095,6 +4261,217 @@ mod tests {
         assert_eq!(undo_info(&core.data_dir), Some(before));
     }
 
+    /// The app was closed, or the computer lost power, while files that had
+    /// traded places went back: undo carries on from any point.
+    #[test]
+    fn an_undo_cut_short_is_finished_by_the_next_one() {
+        let all = (0..=3).flat_map(|n| [(n, false), (n, true)]);
+        for ((steps_done, cut), alike) in all.flat_map(|x| [(x, false), (x, true)]) {
+            let dir = tempfile::tempdir().unwrap();
+            let core = core_in(dir.path());
+            let root = dir.path().join("files");
+            let (a, b) = (root.join("a.png"), root.join("b.png"));
+            write(&a, b"first");
+            write(&b, b"other");
+            if alike {
+                // The same size and time: only the log can tell them apart.
+                let time = std::fs::metadata(&a).unwrap().modified().unwrap();
+                let b = std::fs::File::options().write(true).open(&b).unwrap();
+                b.set_modified(time).unwrap();
+            }
+            let moves = order(
+                vec![step(&a, &b), step(&b, &a)],
+                &HashSet::from([fold_path(&a), fold_path(&b)]),
+            );
+            assert_eq!(moves.len(), 3);
+            apply(&core, &moves, &[], &[&root], |_| {}).unwrap();
+            assert_eq!(std::fs::read(&a).unwrap(), b"other");
+            let mut log = std::fs::OpenOptions::new()
+                .append(true)
+                .open(newest(&core).0)
+                .unwrap();
+            for (n, m) in moves.iter().enumerate().rev().take(steps_done) {
+                write_line(&mut log, &Back::Undo(n)).unwrap();
+                move_file(&m.to, &m.from).unwrap();
+                // The last one was not written down any more.
+                if n + steps_done > moves.len() || !cut {
+                    write_line(&mut log, &Back::Undone(n)).unwrap();
+                }
+            }
+            drop(log);
+            let report = undo(&core, |_| {}).unwrap();
+            let at = format!("{steps_done} {cut} {alike}");
+            assert!(report.failed.is_empty(), "{at}: {report:?}");
+            assert_eq!(report.moved, 2, "{at}");
+            assert_eq!(file_names(&root), ["a.png", "b.png"], "{at}");
+            assert_eq!(std::fs::read(&a).unwrap(), b"first", "{at}");
+            assert_eq!(std::fs::read(&b).unwrap(), b"other", "{at}");
+            assert_eq!(undo_info(&core.data_dir), None);
+        }
+    }
+
+    /// The run itself was cut short after its last move, and then the undo.
+    #[test]
+    fn a_run_and_its_undo_both_cut_short_leave_every_file_in_its_place() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_in(dir.path());
+        let root = dir.path().join("files");
+        let (a, b) = (root.join("a.png"), root.join("b.png"));
+        write(&a, b"first");
+        write(&b, b"other");
+        let moves = order(
+            vec![step(&a, &b), step(&b, &a)],
+            &HashSet::from([fold_path(&a), fold_path(&b)]),
+        );
+        apply(&core, &moves, &[], &[&root], |_| {}).unwrap();
+        // The line of the last move is missing.
+        let (log, _) = newest(&core);
+        let text = std::fs::read_to_string(&log).unwrap();
+        let kept: Vec<&str> = text.lines().take(6).collect();
+        assert!(kept[5].starts_with("{\"next\":{"), "{text}");
+        std::fs::write(&log, kept.join("\n")).unwrap();
+        let before = read_log(&log).unwrap();
+        assert!(before.announced);
+        assert_eq!(before.lines.len(), 3);
+        // An undo that got no further than its last move.
+        rewrite_log(&log, &before.roots, &before.lines, &before.marked).unwrap();
+        let mut marks = std::fs::OpenOptions::new().append(true).open(&log).unwrap();
+        for (n, m) in moves.iter().enumerate().rev() {
+            write_line(&mut marks, &Back::Undo(n)).unwrap();
+            move_file(&m.to, &m.from).unwrap();
+            write_line(&mut marks, &Back::Undone(n)).unwrap();
+        }
+        drop(marks);
+        assert_eq!(undo(&core, |_| {}).unwrap().failed, []);
+        assert_eq!(file_names(&root), ["a.png", "b.png"]);
+        assert_eq!(std::fs::read(&a).unwrap(), b"first");
+        assert_eq!(std::fs::read(&b).unwrap(), b"other");
+    }
+
+    /// Undo with the drive of the files unplugged keeps the way back.
+    #[test]
+    fn undo_waits_for_a_drive_that_is_not_there() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_in(dir.path());
+        let (from, drive) = (dir.path().join("a.png"), dir.path().join("drive"));
+        let to = drive.join("to/a.png");
+        write(&from, b"mine");
+        std::fs::create_dir_all(&drive).unwrap();
+        apply(&core, &[step(&from, &to)], &[], &[&drive], |_| {}).unwrap();
+        let away = dir.path().join("unplugged");
+        std::fs::rename(&drive, &away).unwrap();
+        let undoable = undo_info(&core.data_dir);
+        assert!(undoable.is_some());
+        for _ in 0..2 {
+            let report = undo(&core, |_| {}).unwrap();
+            assert_eq!((report.moved, report.failed.len()), (0, 1), "{report:?}");
+            assert_eq!(undo_info(&core.data_dir), undoable);
+        }
+        std::fs::rename(&away, &drive).unwrap();
+        assert_eq!(undo(&core, |_| {}).unwrap().moved, 1);
+        assert_eq!(std::fs::read(&from).unwrap(), b"mine");
+        // Without a folder named in the log, the drive itself counts.
+        assert!(!out_of_reach(&from, &[]));
+        #[cfg(windows)]
+        assert!(out_of_reach(Path::new(r"\\?\Q:\none\a.png"), &[]));
+    }
+
+    /// The app was closed between moving a file and writing that it did.
+    #[test]
+    fn a_move_that_was_only_announced_is_undone_if_it_happened() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_in(dir.path());
+        let root = dir.path().join("files");
+        let (from, to) = (root.join("a.png"), root.join("to/a.png"));
+        write(&from, b"mine");
+        apply(&core, &[step(&from, &to)], &[], &[&root], |_| {}).unwrap();
+        let (log, _) = newest(&core);
+        let text = std::fs::read_to_string(&log).unwrap();
+        let announced: Vec<&str> = text.lines().take(2).collect();
+        assert!(announced[1].starts_with("{\"next\":{"), "{text}");
+        std::fs::write(&log, announced.join("\n") + "\n{\"from\":\"cut sh").unwrap();
+        assert_eq!(undo_info(&core.data_dir).unwrap().files, 1);
+        assert_eq!(undo(&core, |_| {}).unwrap().moved, 1);
+        assert_eq!(std::fs::read(&from).unwrap(), b"mine");
+        assert!(!root.join("to").exists());
+        // It did not happen: there is nothing to undo.
+        std::fs::write(&log, announced.join("\n")).unwrap();
+        assert_eq!(undo_info(&core.data_dir), None);
+        // Nor when something else is there.
+        write(&to, b"another file");
+        assert_eq!(undo_info(&core.data_dir), None);
+        write(&to, b"mine");
+        assert_eq!(undo_info(&core.data_dir), None);
+    }
+
+    #[test]
+    fn a_run_cut_short_before_its_first_move_does_not_hide_the_one_before() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_in(dir.path());
+        let root = dir.path().join("files");
+        let (from, to) = (root.join("a.png"), root.join("to/a.png"));
+        write(&from, b"mine");
+        apply(&core, &[step(&from, &to)], &[], &[&root], |_| {}).unwrap();
+        let undoable = undo_info(&core.data_dir).unwrap();
+        let later = logs_dir(&core.data_dir).join(format!("{}.jsonl", undoable.at + 1));
+        new_log(&later, &[&root]).unwrap();
+        assert_eq!(undo_info(&core.data_dir), Some(undoable));
+        assert_eq!(undo(&core, |_| {}).unwrap().moved, 1);
+        assert_eq!(std::fs::read(&from).unwrap(), b"mine");
+    }
+
+    /// Another program has the log open just as the page asks for it.
+    #[cfg(windows)]
+    #[test]
+    fn a_log_that_could_not_be_read_is_looked_at_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_in(dir.path());
+        let root = dir.path().join("files");
+        let from = root.join("a.png");
+        write(&from, b"mine");
+        let moves = [step(&from, &root.join("to/a.png"))];
+        apply(&core, &moves, &[], &[&root], |_| {}).unwrap();
+        let lock = lock_log(&newest(&core).0);
+        assert_eq!(core.organizer.status(&core.data_dir).undo, None);
+        drop(lock);
+        let undo = core.organizer.status(&core.data_dir).undo;
+        assert_eq!(undo.unwrap().files, 1);
+    }
+
+    #[test]
+    fn a_copy_goes_only_while_the_original_is_there() {
+        let dir = tempfile::tempdir().unwrap();
+        let (from, to) = (dir.path().join("a.png"), dir.path().join("b.png"));
+        // A network drive deleted the original, though it said it did not.
+        write(&to, b"mine");
+        assert!(drop_original(&from, &to).is_ok());
+        assert_eq!(std::fs::read(&to).unwrap(), b"mine");
+        // One that stays (here a folder, which is no file to delete).
+        std::fs::create_dir(&from).unwrap();
+        assert!(drop_original(&from, &to).is_err());
+        assert!(!to.exists());
+    }
+
+    /// Lost power can leave a finished copy under its first name, with the
+    /// original gone already.
+    #[test]
+    fn a_copy_that_is_all_there_is_left_is_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_in(dir.path());
+        let root = dir.path().join("files");
+        let (gone, other) = (root.join("a.png"), root.join("b.png"));
+        write(&gone, b"mine");
+        write(&other, b"other");
+        let moves = [&gone, &other].map(|f| step(f, &root.join("to").join(f.file_name().unwrap())));
+        std::fs::remove_file(&gone).unwrap();
+        write(&part_of(&moves[0].to), b"mine");
+        apply(&core, &moves, &[], &[&root], |_| {}).unwrap();
+        assert_eq!(
+            file_names(&root.join("to")),
+            ["a.png.organize.part", "b.png"]
+        );
+    }
+
     #[test]
     fn undo_with_nothing_to_undo_says_so() {
         let dir = tempfile::tempdir().unwrap();
@@ -4132,7 +4509,9 @@ mod tests {
             drop(log);
             let before = std::fs::read(logs.join("5.jsonl")).unwrap();
             assert!(undo(&core, |_| {}).is_err(), "{blocked}");
-            assert_eq!(std::fs::read(logs.join("5.jsonl")).unwrap(), before);
+            // (With how far it came, below what was there.)
+            let after = std::fs::read(logs.join("5.jsonl")).unwrap();
+            assert!(after.starts_with(&before), "{blocked}");
             if files_back {
                 assert_eq!(std::fs::read(&from).unwrap(), b"mine");
                 assert!(!to.exists());
@@ -4629,9 +5008,17 @@ mod tests {
         let report = apply(&core, &moves, &[], &[&root], |_| {}).unwrap();
         assert_eq!((report.moved, report.failed.len()), (0, 1), "{report:?}");
         assert_eq!(std::fs::read(&from).unwrap(), b"mine");
+        // It does not keep the files after it from being moved.
+        let other = root.join("b.png");
+        write(&other, b"other");
+        let both = [moves[0].clone(), step(&other, &root.join("to/b.png"))];
+        let report = apply(&core, &both, &[], &[&root], |_| {}).unwrap();
+        assert_eq!((report.moved, report.failed.len()), (1, 1), "{report:?}");
+        assert_eq!(undo(&core, |_| {}).unwrap().moved, 1);
         // Nor can a run start whose folders cannot be written down.
         let odd = root.join(broken_name());
         assert!(apply(&core, &[], &[], &[&odd], |_| {}).is_err());
+        assert_eq!(super::logs(&core.data_dir), []);
         // A log that cannot be rewritten in full is kept as it was.
         let log = dir.path().join("log");
         write(&log, b"before");
@@ -4690,7 +5077,7 @@ mod tests {
             &[&root],
             |n| {
                 if n == 2 {
-                    *lock.lock() = Some(lock_log(&last_log(&core.data_dir).unwrap().0));
+                    *lock.lock() = Some(lock_log(&newest(&core).0));
                 }
             },
             &mover,
@@ -4732,7 +5119,7 @@ mod tests {
                 &[step(&from, &to)],
                 &[],
                 &[dir.path()],
-                |_| *lock.lock() = Some(lock_log(&last_log(&core.data_dir).unwrap().0)),
+                |_| *lock.lock() = Some(lock_log(&newest(&core).0)),
                 &mover,
             )
             .unwrap();
@@ -4761,7 +5148,7 @@ mod tests {
             &[m],
             &[],
             &[&root],
-            |_| *lock.lock() = Some(lock_log(&last_log(&core.data_dir).unwrap().0)),
+            |_| *lock.lock() = Some(lock_log(&newest(&core).0)),
             &mover,
         )
         .unwrap();

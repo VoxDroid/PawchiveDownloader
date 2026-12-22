@@ -73,7 +73,9 @@ const OFFLINE_WAITS: u32 = 240;
 /// file.
 fn fold(path: &Path) -> String {
     let text = path.to_string_lossy();
-    if cfg!(any(windows, target_os = "macos", target_os = "android")) {
+    if cfg!(windows) {
+        text.replace('/', "\\").to_lowercase()
+    } else if cfg!(any(target_os = "macos", target_os = "android")) {
         text.to_lowercase()
     } else {
         text.into_owned()
@@ -131,9 +133,25 @@ struct State {
     /// each. An item waiting to try again keeps its name, and the part file
     /// beside it.
     reserved: HashMap<String, String>,
+    /// The files (folded) an item with an outside link has saved so far, so
+    /// trying it again does not fetch them again.
+    hosted: HashMap<String, HashSet<String>>,
     /// Hash of each job as last saved, so unchanged jobs are not rewritten.
     saved: HashMap<String, u64>,
     speed: HashMap<String, VecDeque<(Instant, u64)>>,
+}
+
+impl State {
+    /// Whether another item than `me` writes to this file now, or will.
+    fn held_by_another(&self, path: &Path, me: &str) -> bool {
+        self.reserved.get(&fold(path)).is_some_and(|o| o != me)
+    }
+
+    /// Lets go of the names these items took.
+    fn release(&mut self, whose: impl Fn(&str) -> bool) {
+        self.reserved.retain(|_, owner| !whose(owner));
+        self.hosted.retain(|owner, _| !whose(owner));
+    }
 }
 
 enum Outcome {
@@ -1637,7 +1655,7 @@ impl Engine {
     /// them into the item's folder. Files already there are kept.
     async fn run_external(
         &self,
-        _job_id: &str,
+        job_id: &str,
         item: &Item,
         link: &str,
         options: &JobOptions,
@@ -1649,13 +1667,38 @@ impl Engine {
             Ok(f) => f,
             Err(e) => return unresolved(e),
         };
-        self.save_hosted(link, files, item, options, cancel, progress)
+        let me = key(job_id, &item.id);
+        self.save_hosted(&me, link, files, item, options, cancel, progress)
             .await
     }
 
-    /// Downloads the files found behind an outside link.
+    /// Downloads the files found behind an outside link for the item `me`
+    /// (`job/item`). It keeps the names it took until it is through, or its
+    /// job is over: a try later goes on with the part files beside them.
+    #[allow(clippy::too_many_arguments)]
     async fn save_hosted(
         &self,
+        me: &str,
+        link: &str,
+        files: Vec<crate::hosts::HostFile>,
+        item: &Item,
+        options: &JobOptions,
+        cancel: &CancellationToken,
+        progress: &Arc<Progress>,
+    ) -> Result<Outcome, FetchError> {
+        let saved = self
+            .fetch_hosted(me, link, files, item, options, cancel, progress)
+            .await;
+        if saved.is_ok() {
+            self.state.lock().release(|owner| owner == me);
+        }
+        saved
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn fetch_hosted(
+        &self,
+        me: &str,
         link: &str,
         files: Vec<crate::hosts::HostFile>,
         item: &Item,
@@ -1686,6 +1729,9 @@ impl Engine {
         // numbered instead of replacing the first. The same order every
         // time, so a retry finds each file under the same name.
         let mut used = std::collections::HashSet::new();
+        let replace = item.force || options.conflict_action == ConflictAction::Overwrite;
+        let skip = !replace && options.conflict_action == ConflictAction::Skip;
+        let mut skipped = 0;
         for (i, f) in files.iter().enumerate() {
             if cancel.is_cancelled() {
                 return Err(FetchError::Cancelled);
@@ -1700,17 +1746,48 @@ impl Engine {
             } else {
                 sanitize_path(&format!("{}/{name}", f.folder))
             };
+            // A file already there with the same size is this one from an
+            // earlier try. So is any when the host does not say the size,
+            // unless files are to be replaced. Any other is not: what happens
+            // to it is the setting for files that exist.
+            let mut there = None;
             let relative = (0..10_000)
                 .map(|n| super::transfer::numbered(Path::new(&relative), n))
-                .find(|p| used.insert(fold(p)))
-                .unwrap_or_else(|| PathBuf::from(&relative));
-            let mut target = folder.join(&relative);
-            if let Ok(meta) = tokio::fs::metadata(&target).await {
-                if f.size.is_none_or(|s| s == meta.len()) {
-                    done += meta.len();
-                    continue;
-                }
+                .find(|p| {
+                    let full = folder.join(p);
+                    // (Found free and taken under one lock.)
+                    let mut state = self.state.lock();
+                    if used.contains(&fold(p)) || state.held_by_another(&full, me) {
+                        return false;
+                    }
+                    let Ok(meta) = std::fs::symlink_metadata(&full) else {
+                        state.reserved.insert(fold(&full), me.to_string());
+                        return true;
+                    };
+                    let saved = || {
+                        let mine = state.hosted.get(me);
+                        !replace || mine.is_some_and(|m| m.contains(&fold(&full)))
+                    };
+                    let same = meta.is_file() && f.size.map_or_else(saved, |s| s == meta.len());
+                    if same {
+                        there = Some(meta.len());
+                    } else if skip && meta.is_file() {
+                        skipped += 1;
+                        there = Some(0);
+                    }
+                    let take = there.is_some() || (replace && meta.is_file());
+                    if take {
+                        state.reserved.insert(fold(&full), me.to_string());
+                    }
+                    take
+                })
+                .ok_or_else(|| FetchError::Disk(format!("no free name for {name}")))?;
+            used.insert(fold(&relative));
+            if let Some(bytes) = there {
+                done += bytes;
+                continue;
             }
+            let mut target = folder.join(&relative);
             let part = part_path(&target);
             progress.base.store(done, Ordering::Relaxed);
             if total > 0 {
@@ -1743,10 +1820,17 @@ impl Engine {
                     let free = (0..10_000)
                         .map(|n| super::transfer::numbered(&wanted, n))
                         .find(|p| {
+                            let mut state = self.state.lock();
                             let ours = p == &target
-                                || !used.contains(&fold(p.strip_prefix(&folder).unwrap_or(p)));
-                            ours && std::fs::symlink_metadata(p)
-                                .map_or(true, |m| m.is_file() && m.len() == bytes)
+                                || !(used.contains(&fold(p.strip_prefix(&folder).unwrap_or(p)))
+                                    || state.held_by_another(p, me));
+                            let take = ours
+                                && std::fs::symlink_metadata(p)
+                                    .map_or(true, |m| m.is_file() && m.len() == bytes);
+                            if take {
+                                state.reserved.insert(fold(p), me.to_string());
+                            }
+                            take
                         });
                     if let Some(free) = free {
                         used.insert(fold(free.strip_prefix(&folder).unwrap_or(&free)));
@@ -1783,12 +1867,21 @@ impl Engine {
             } else {
                 finish(&part, &target).await?;
             }
+            self.state
+                .lock()
+                .hosted
+                .entry(me.to_string())
+                .or_default()
+                .insert(fold(&target));
             self.maybe_extract(&target, item, options).await;
             done += bytes;
         }
         progress.base.store(0, Ordering::Relaxed);
         progress.bytes.store(done, Ordering::Relaxed);
         progress.total.store(done, Ordering::Relaxed);
+        if skipped == files.len() {
+            return Ok(Outcome::Skipped(SkipReason::Exists));
+        }
         Ok(Outcome::Done {
             target: folder,
             bytes: done,
@@ -2187,7 +2280,7 @@ impl Engine {
     fn finalize(&self, state: &mut State, job_id: &str) {
         // Names its waiting items kept are free once the job is over.
         let mine = format!("{job_id}/");
-        state.reserved.retain(|_, owner| !owner.starts_with(&mine));
+        state.release(|owner| owner.starts_with(&mine));
         let Some(job) = state.jobs.iter_mut().find(|j| j.id == job_id) else {
             return;
         };
@@ -2421,9 +2514,8 @@ impl Engine {
                 let job = state.jobs.remove(index);
                 // Its running transfers will not be settled (the job is gone),
                 // so release the names they claimed here.
-                for target in job.items.iter().filter_map(|i| i.target.as_deref()) {
-                    state.reserved.remove(&fold(Path::new(target)));
-                }
+                let mine = format!("{job_id}/");
+                state.release(|owner| owner.starts_with(&mine));
                 state.saved.remove(job_id);
                 if !job.status.finished() {
                     for item in job.items.iter().filter(|i| i.is_open()) {
@@ -3860,7 +3952,15 @@ mod tests {
         match rig
             .core
             .engine
-            .save_hosted(link, files, &folder, &options, cancel, &Progress::new())
+            .save_hosted(
+                "job/links",
+                link,
+                files,
+                &folder,
+                &options,
+                cancel,
+                &Progress::new(),
+            )
             .await
         {
             Ok(outcome) => told(outcome),
@@ -3903,6 +4003,103 @@ mod tests {
             "failed Cancelled"
         );
         assert!(!at("b.txt").exists());
+    }
+
+    /// A file of the same name but another size is not the one from an
+    /// earlier try: the setting for files that exist decides.
+    #[tokio::test]
+    async fn a_file_that_was_there_is_treated_as_the_settings_say() {
+        for (action, first, second) in [
+            (ConflictAction::Uniquify, "my own", Some("fetched")),
+            (ConflictAction::Skip, "my own", None),
+            (ConflictAction::Overwrite, "fetched", None),
+        ] {
+            let rig = rig().await;
+            rig.serve("/1", b"fetched").await;
+            let mut settings = rig.core.settings();
+            settings.conflict_action = action;
+            rig.core.apply_settings(settings).unwrap();
+            let at = |name: &str| rig.out().join("A/Links").join(name);
+            put(&at("a.txt"), b"my own");
+            let mut file = hosted("a.txt", &format!("{}/1", rig.server.uri()));
+            file.size = Some(7);
+            // The second time finds the file of the first, and adds none.
+            for _ in 0..2 {
+                let told = save(&rig, vec![file.clone()]).await;
+                let skip = action == ConflictAction::Skip;
+                assert_eq!(told, if skip { "skipped Exists" } else { "done 7" });
+                assert_eq!(std::fs::read(at("a.txt")).unwrap(), first.as_bytes());
+                assert_eq!(
+                    std::fs::read_to_string(at("a (1).txt")).ok().as_deref(),
+                    second,
+                    "{action:?}"
+                );
+                assert!(!at("a (2).txt").exists());
+            }
+            // A folder of that name is never in the way.
+            std::fs::create_dir_all(at("b.txt")).unwrap();
+            let mut other = hosted("b.txt", &format!("{}/1", rig.server.uri()));
+            other.size = Some(7);
+            assert_eq!(save(&rig, vec![other]).await, "done 7");
+            assert_eq!(std::fs::read(at("b (1).txt")).unwrap(), b"fetched");
+        }
+    }
+
+    /// Two links saved to one folder at the same time never write one file.
+    #[tokio::test]
+    async fn a_name_another_download_holds_is_not_taken() {
+        let rig = rig().await;
+        rig.serve("/1", b"fetched").await;
+        let at = |name: &str| rig.out().join("A/Links").join(name);
+        let holds = |name: &str| {
+            let mut state = rig.core.engine.state.lock();
+            state.reserved.insert(fold(&at(name)), "job/other".into());
+        };
+        holds("a.txt");
+        let file = hosted("a.txt", &format!("{}/1", rig.server.uri()));
+        assert_eq!(save(&rig, vec![file]).await, "done 7");
+        assert!(!at("a.txt").exists());
+        assert_eq!(std::fs::read(at("a (1).txt")).unwrap(), b"fetched");
+        // Its own name is free again, the other one is still held.
+        let held = rig.core.engine.state.lock().reserved.clone();
+        assert_eq!(held.into_values().collect::<Vec<_>>(), ["job/other"]);
+        // Nor when the server names it.
+        rig.on(
+            "/named",
+            ResponseTemplate::new(200)
+                .set_body_bytes(b"named".to_vec())
+                .insert_header("content-disposition", "attachment; filename=\"n.txt\""),
+        )
+        .await;
+        holds("n.txt");
+        let mut named = hosted("guess", &format!("{}/named", rig.server.uri()));
+        named.guessed_name = true;
+        assert_eq!(save(&rig, vec![named]).await, "done 5");
+        assert!(!at("n.txt").exists());
+        assert_eq!(std::fs::read(at("n (1).txt")).unwrap(), b"named");
+    }
+
+    /// A host that does not say how big a file is: with "replace", a file of
+    /// the name is fetched anew, but once only.
+    #[tokio::test]
+    async fn a_file_of_unknown_size_is_replaced_when_asked() {
+        let rig = rig().await;
+        rig.serve("/1", b"fetched").await;
+        let mut settings = rig.core.settings();
+        settings.conflict_action = ConflictAction::Overwrite;
+        rig.core.apply_settings(settings).unwrap();
+        let at = |name: &str| rig.out().join("A/Links").join(name);
+        put(&at("a.txt"), b"my own");
+        let url = |path: &str| format!("{}{path}", rig.server.uri());
+        let files = vec![hosted("a.txt", &url("/1")), hosted("b.txt", &url("/2"))];
+        assert_eq!(save(&rig, files.clone()).await, "failed Status(404)");
+        assert_eq!(std::fs::read(at("a.txt")).unwrap(), b"fetched");
+        // Tried again: the first one is there already.
+        rig.server.reset().await;
+        rig.serve("/2", b"second").await;
+        assert_eq!(save(&rig, files).await, "done 13");
+        assert_eq!(std::fs::read(at("b.txt")).unwrap(), b"second");
+        assert!(rig.core.engine.state.lock().hosted.is_empty());
     }
 
     #[tokio::test]
@@ -4945,26 +5142,32 @@ mod tests {
         let at = |name: &str| rig.out().join("A/Links").join(name);
         let url = |at: &str| format!("{}{at}", rig.server.uri());
         // A file of the name with another size stays when nothing better
-        // arrives.
+        // arrives, even when it may be replaced.
+        let mut settings = rig.core.settings();
+        settings.conflict_action = ConflictAction::Overwrite;
+        rig.core.apply_settings(settings).unwrap();
         put(&at("a.bin"), b"an older one");
         let mut gone = hosted("a.bin", &url("/gone"));
         gone.size = Some(3);
         assert_eq!(save(&rig, vec![gone]).await, "failed Status(404)");
         assert_eq!(std::fs::read(at("a.bin")).unwrap(), b"an older one");
-        // A folder has the name, for a plain file and for a Mega one.
-        put(&at("dir.bin/inside"), b"mine");
+        // A folder has the name, for a plain file and for a Mega one: the
+        // file goes next to it, even when files may be replaced.
         let (key, iv) = ("07".repeat(16), "09".repeat(16));
         for mega in [false, true] {
-            let mut f = hosted("dir.bin", &url("/1"));
+            let name = format!("dir-{mega}");
+            put(&at(&name).join("inside"), b"mine");
+            let mut f = hosted(&name, &url("/1"));
             f.size = Some(3);
             f.mega = mega.then(|| crate::hosts::mega::FileKey {
                 key: key.clone(),
                 iv: iv.clone(),
                 mac: None,
             });
-            let told = save(&rig, vec![f]).await;
-            assert!(told.starts_with("failed Disk"), "{mega}: {told}");
-            assert_eq!(std::fs::read(at("dir.bin/inside")).unwrap(), b"mine");
+            assert_eq!(save(&rig, vec![f]).await, "done 3", "{mega}");
+            assert_eq!(std::fs::read(at(&name).join("inside")).unwrap(), b"mine");
+            let saved = std::fs::read(at(&format!("{name} (1)"))).unwrap();
+            assert_eq!((saved.len(), saved == b"one"), (3, !mega));
         }
         // The server names it, and every name of that kind is taken by
         // something else: it keeps the name it was asked under.
