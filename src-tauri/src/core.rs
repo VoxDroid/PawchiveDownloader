@@ -486,6 +486,10 @@ impl Core {
             let previous = self.engine.hold();
             if self.engine.set_hold(hold.clone()) {
                 match (&previous, &hold) {
+                    // Still full: the free space changes all the time, and
+                    // each change is no news for the log.
+                    (Some(Hold::Disk { folder: before, .. }), Some(Hold::Disk { folder, .. }))
+                        if before == folder => {}
                     (_, Some(Hold::Disk { free, folder, .. })) => self.log.warn(
                         format!(
                             "Downloads wait: only {} MB free in {folder}",
@@ -851,8 +855,17 @@ mod tests {
         assert_eq!(need, u64::from(u32::MAX) * 1024 * 1024);
         assert_eq!(folder, core.settings().download_dir);
         wait_until("the log", || logged(&core, "Downloads wait: only "));
+        // Other numbers for the same full drive are shown, but logged once.
+        let need = u64::from(u32::MAX - 1) * 1024 * 1024;
+        set(&core, |s| s.min_free_space_mb = u32::MAX - 1);
+        wait_until(
+            "the other number",
+            || matches!(core.engine.hold(), Some(Hold::Disk { need: n, .. }) if n == need),
+        );
         set(&core, |s| s.min_free_space_mb = 0);
         wait_until("room again", || core.engine.hold().is_none());
+        let full = |e: &&crate::logs::LogEntry| e.message.starts_with("Downloads wait: only ");
+        assert_eq!(core.log.entries().iter().filter(full).count(), 1);
         wait_until("the window told", || seen.lock().last() == Some(&None));
         assert!(seen
             .lock()

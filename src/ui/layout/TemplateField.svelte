@@ -82,6 +82,11 @@
     font-weight: 600;
     margin-left: auto;
   }
+  @media (pointer: coarse) {
+    .tokens-toggle {
+      min-height: 40px;
+    }
+  }
   .tokens {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));

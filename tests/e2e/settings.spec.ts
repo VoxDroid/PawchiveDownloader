@@ -643,3 +643,17 @@ test.describe('on Android', () => {
     expect((await calls(page, 'update_settings')).length).toBe(1);
   });
 });
+
+test.describe('with a finger', () => {
+  test.use({ hasTouch: true, isMobile: true, viewport: { width: 412, height: 866 } });
+
+  test('a switch is hit just above it too', async ({ page }) => {
+    await page.goto('/#settings');
+    const control = page.getByRole('switch', { name: 'Blur previews' });
+    await control.scrollIntoViewIfNeeded();
+    await expect(control).toHaveAttribute('aria-checked', 'false');
+    const box = (await control.boundingBox())!;
+    await page.touchscreen.tap(box.x + box.width / 2, box.y - 8);
+    await expect(control).toHaveAttribute('aria-checked', 'true');
+  });
+});

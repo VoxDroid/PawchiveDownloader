@@ -39,6 +39,14 @@
       background-color var(--dur) var(--ease),
       border-color var(--dur) var(--ease);
   }
+  /* A finger needs more room than the switch itself takes. */
+  @media (pointer: coarse) {
+    .switch::after {
+      content: '';
+      position: absolute;
+      inset: -12px -6px;
+    }
+  }
   .switch:disabled {
     opacity: 0.45;
     cursor: not-allowed;

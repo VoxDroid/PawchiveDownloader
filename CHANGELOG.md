@@ -133,6 +133,9 @@ All notable changes to Pawchive Downloader. The format follows
   file clicked before was filtered out by then.
 - Space on a button inside a post or a file also picked it.
 - Recent posts say so when more of them cannot be loaded.
+- While downloads wait for room on a full drive, the log says so once instead
+  of every few seconds.
+- On phones and tablets, switches are easier to hit with a finger.
 - A video that has a preview but cannot be played says so instead of loading
   forever.
 - In the Library's viewer, Tab stays inside it, and closing it goes back to
