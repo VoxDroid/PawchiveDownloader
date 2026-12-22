@@ -42,6 +42,39 @@ test('the list is narrowed by kind and by words', async ({ page }) => {
   await expect(rows(page)).toHaveCount(2);
 });
 
+test('a favorite without a creator name is found by its title or note', async ({ page }) => {
+  const nameless = {
+    key: 'p:patreon:1:2',
+    kind: 'post',
+    service: 'patreon',
+    creatorId: '1',
+    postId: '2',
+    title: 'Sketches',
+    creatorName: null,
+    note: 'for inking',
+    addedAt: 0,
+    lastDownloadedAt: null,
+  };
+  await answer(page, { list_favorites: { value: [nameless] } });
+  await page.reload();
+  const search = page.getByRole('textbox', { name: 'Search', exact: true });
+  await search.fill('inking');
+  await expect(rows(page)).toHaveCount(1);
+  await search.fill('null');
+  await expect(rows(page)).toHaveCount(0);
+});
+
+test('a link can be added though the list could not be read', async ({ page }) => {
+  await answer(page, { list_favorites: { fail: 'timed out' } });
+  await page.reload();
+  await expect(toast(page, 'The server took too long to answer')).toBeVisible();
+  await usual(page, 'list_favorites');
+  await linkField(page).fill(`${SITE}/patreon/user/777001`);
+  await add(page).click();
+  await expect(toast(page, 'Added 1 favorite')).toBeVisible();
+  await expect(rows(page)).toHaveCount(3);
+});
+
 test('links are bookmarked, each one once', async ({ page }) => {
   await expect(add(page)).toBeDisabled();
   await linkField(page).fill(

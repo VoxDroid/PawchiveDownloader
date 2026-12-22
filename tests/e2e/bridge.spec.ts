@@ -61,6 +61,18 @@ test('the paired browsers, the one in use first', async ({ page }) => {
   );
 });
 
+test('browsers not seen yet are listed by when they were paired', async ({ page }) => {
+  await answer(page, {
+    bridge_status: {
+      value: status({
+        pairings: [pairing('a', 'opera', null, 7_200_000), pairing('b', 'vivaldi', null, 60_000)],
+      }),
+    },
+  });
+  await switchedOn(page);
+  await expect(paired(page).getByRole('listitem')).toHaveText([/Vivaldi/, /Opera/]);
+});
+
 test('the headline counts who is connected, paired or nobody', async ({ page }) => {
   await answer(page, {
     bridge_status: {

@@ -255,6 +255,37 @@ test('the plan lists each move, and can be filtered', async ({ page }) => {
   expect(await times(page, 'organize_cancel')).toBe(1);
 });
 
+test('going back that fails says why and shows the plan again', async ({ page }) => {
+  await reports(page, status('ready'), {
+    organize_preview: { value: plan() },
+    organize_cancel: { fail: 'the disk is full' },
+  });
+  await expect(moves(page)).toHaveCount(2);
+  await button(page, 'Back').click();
+  await expect(toast(page, 'The disk is full.')).toBeVisible();
+  await expect(moves(page)).toHaveCount(2);
+  expect(await times(page, 'organize_preview')).toBe(2);
+});
+
+test('going back while a link is being added leaves the start as it was', async ({ page }) => {
+  await page.clock.install();
+  await tools(page);
+  await button(page, 'Find creators').click();
+  await expect(creators(page)).toHaveCount(3);
+  await linkField(page).fill('https://pawchive.pw/patreon/user/31337');
+  // Held still, so the link is still being looked up when Back is pressed.
+  await page.clock.pauseAt(Date.now() + 5000);
+  await button(page, 'Add').click();
+  await button(page, 'Back').click();
+  await page.clock.runFor(500);
+  await expect(button(page, 'Find creators')).toBeVisible();
+  await expect(page.locator('.toast')).toHaveCount(0);
+  // Looking again lists what the folder holds, without the late link.
+  await button(page, 'Find creators').click();
+  await page.clock.runFor(500);
+  await expect(creators(page)).toHaveCount(3);
+});
+
 test('with every file in place there is nothing to move', async ({ page }) => {
   await reports(page, status('ready'), { organize_preview: { value: plan({ moves: [] }) } });
   await expect(
@@ -297,10 +328,15 @@ test('the last run can be undone another day', async ({ page }) => {
   await confirm(page).getByRole('button', { name: 'Cancel' }).click();
   await expect(confirm(page)).toHaveCount(0);
   await undo.click();
-  await answer(page, { organize_undo: { fail: 'nothing-to-undo' } });
+  // The run was taken back elsewhere in the meantime.
+  await answer(page, {
+    organize_undo: { fail: 'nothing-to-undo' },
+    organize_status: { value: status('idle') },
+  });
   await confirm(page).getByRole('button', { name: 'Undo' }).click();
   await expect(toast(page, 'There is nothing to undo.')).toBeVisible();
   await expect(confirm(page)).toHaveCount(0);
+  await expect(undo).toHaveCount(0);
 });
 
 test('a run that stopped or failed says so', async ({ page }) => {

@@ -264,6 +264,18 @@ test('a list that cannot be read at first offers to try again', async ({ page })
   await expect(names(page)).toHaveCount(2);
 });
 
+test('a creator can be followed though the list could not be read', async ({ page }) => {
+  await open(page, '/#help', 'Help');
+  await answer(page, { list_watch: { fail: 'database is locked' } });
+  await page.locator('nav a[href="#watchlist"]').click();
+  await expect(page.getByRole('heading', { name: 'Could not load this page' })).toBeVisible();
+  await usual(page, 'list_watch');
+  await linkField(page).fill(LUMEN);
+  await button(page, 'Watch').click();
+  await expect(toast(page, 'Added 1 creator')).toBeVisible();
+  await expect(names(page)).toHaveCount(3);
+});
+
 test('new posts found elsewhere show at once; a failed re-read keeps the list', async ({
   page,
 }) => {

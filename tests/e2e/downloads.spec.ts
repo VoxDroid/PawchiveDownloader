@@ -342,6 +342,23 @@ test('a running download’s files are followed until it ends', async ({ page })
   expect(await times(page, 'job_items')).toBe(read);
 });
 
+test('files that arrive after their download was closed are dropped', async ({ page }) => {
+  await page.clock.install();
+  await queue(page, [job('gone', 'done')], [file('a', 'done')]);
+  // Held still, so the files are still on their way when it is closed.
+  await page.clock.pauseAt(Date.now() + 5000);
+  await show(page, 'gone').click();
+  await expect(page.getByText('Loading...')).toBeVisible();
+  await button(page, 'Hide items').click();
+  await page.clock.runFor(500);
+  await expect(page.locator('.details')).toHaveCount(0);
+  // Opened again, it asks anew instead of showing what came too late.
+  await show(page, 'gone').click();
+  await expect(page.getByText('Loading...')).toBeVisible();
+  await page.clock.runFor(500);
+  await expect(items(page)).toHaveCount(1);
+});
+
 test('the files of the one opened last are shown', async ({ page }) => {
   await queue(page, [job('alpha', 'done'), job('beta', 'done')], [file('a', 'done')]);
   await show(page, 'alpha').click();

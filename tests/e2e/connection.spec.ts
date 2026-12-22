@@ -37,9 +37,15 @@ test.beforeEach(async ({ page }) => {
 });
 
 test('each site says whether it works, and a setup script is mentioned', async ({ page }) => {
+  await page.clock.install();
+  await page.reload();
+  await expect(check(page)).toBeVisible();
   await answer(page, { check_connection: { value: UNREACHABLE } });
+  // Held still, to see it while it checks.
+  await page.clock.pauseAt(Date.now() + 5000);
   await check(page).click();
   await expect(help(page).getByRole('button', { name: 'Checking...' })).toBeDisabled();
+  await page.clock.runFor(200);
   await expect(way(page, 'Kemono')).toContainText('Works, 90 ms');
   await expect(way(page, 'Coomer')).toContainText('Cannot be reached');
   await expect(help(page).getByText('Windows picks its proxy with a setup script.')).toBeVisible();
@@ -87,7 +93,12 @@ test('a way that cannot be set says why and checks nothing again', async ({ page
 test('with a proxy of one’s own, nothing is tried through another program', async ({ page }) => {
   await answer(page, {
     get_settings: { patch: { proxy: { mode: 'custom', url: 'http://mine:8080' } } },
-    find_proxies: { value: [{ port: 9150, url: 'socks5h://127.0.0.1:9150' }] },
+    find_proxies: {
+      value: [
+        { port: 9150, url: 'socks5h://127.0.0.1:9150' },
+        { port: 1080, url: 'socks5h://127.0.0.1:1080' },
+      ],
+    },
     check_connection: { value: UNREACHABLE },
   });
   await page.reload();
@@ -95,6 +106,7 @@ test('with a proxy of one’s own, nothing is tried through another program', as
   await find(page).click();
   await expect(way(page, 'Tor Browser')).toContainText('Not tried, because it would replace');
   await expect(way(page, 'Tor Browser').getByRole('button', { name: 'Use this' })).toBeEnabled();
+  await expect(way(page, 'Not tried')).toHaveText([/Tor Browser/, /Program on port 1080/]);
   expect(await times(page, 'check_connection')).toBe(1);
 });
 
