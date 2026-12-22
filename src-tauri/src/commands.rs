@@ -2740,9 +2740,10 @@ mod tests {
             rig.ok("set_when_done", json!({ "action": action }));
             assert_eq!(chosen(), action);
         }
-        // Calling off is for a running countdown; there is none.
+        // Calling off also counts between two countdowns.
         rig.ok("cancel_when_done", json!({}));
-        assert_eq!(chosen(), "shutdown");
+        assert_eq!(chosen(), "nothing");
+        rig.ok("set_when_done", json!({ "action": "quit" }));
         rig.ok("set_when_done", json!({ "action": "nothing" }));
         assert_eq!(chosen(), "nothing");
     }

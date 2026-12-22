@@ -29,6 +29,17 @@ use crate::settings::{self, Settings, MAX_CONCURRENCY};
 use crate::store::Store;
 use crate::watch::Watcher;
 
+/// What happens once the downloads are through. One lock for all of it, so
+/// calling it off or choosing another can never cross with the action itself.
+#[derive(Default)]
+struct After {
+    action: WhenDone,
+    /// When the action happens (epoch ms), and how to stop counting.
+    countdown: Option<(i64, CancellationToken)>,
+    /// A countdown was stopped for something that comes first.
+    postponed: bool,
+}
+
 pub struct Core {
     pub settings: Arc<RwLock<Settings>>,
     pub store: Arc<Store>,
@@ -58,9 +69,7 @@ pub struct Core {
     pub cancel: CancellationToken,
     fast_timing: bool,
     pub awake: KeepAwake,
-    pub when_done: parking_lot::Mutex<WhenDone>,
-    /// When the when-done action fires (epoch ms), and how to call it off.
-    countdown: parking_lot::Mutex<Option<(i64, CancellationToken)>>,
+    after: parking_lot::Mutex<After>,
     /// Told whenever the queue status changes (the app emits it).
     on_queue: RwLock<Option<OnQueue>>,
     /// Quits the app (for the when-done action).
@@ -269,8 +278,7 @@ impl Core {
             fast_timing: options.fast_timing,
             awake: KeepAwake::new(),
             bridge: Arc::new(crate::bridge::Bridge::default()),
-            when_done: parking_lot::Mutex::new(WhenDone::Nothing),
-            countdown: parking_lot::Mutex::new(None),
+            after: Default::default(),
             on_queue: RwLock::new(None),
             on_quit: RwLock::new(None),
         }))
@@ -296,9 +304,10 @@ impl Core {
     }
 
     pub fn queue_status(&self) -> QueueStatus {
-        // One lock at a time: calling the action off takes both, too.
-        let when_done = *self.when_done.lock();
-        let action_at = self.countdown.lock().as_ref().map(|(at, _)| *at);
+        let (when_done, action_at) = {
+            let after = self.after.lock();
+            (after.action, after.countdown.as_ref().map(|(at, _)| *at))
+        };
         QueueStatus {
             hold: self.engine.hold(),
             when_done,
@@ -314,20 +323,21 @@ impl Core {
         }
     }
 
+    /// Chooses the action. A running countdown goes on, with the new one.
     pub fn set_when_done(&self, action: WhenDone) {
-        *self.when_done.lock() = action;
         if action == WhenDone::Nothing {
-            self.cancel_when_done();
+            return self.cancel_when_done();
         }
+        self.after.lock().action = action;
         self.queue_changed();
     }
 
-    /// Calls off a running when-done countdown and forgets the action.
+    /// Forgets the action, and calls off its countdown when it runs.
     pub fn cancel_when_done(&self) {
-        let running = self.countdown.lock().take();
-        if let Some((_, token)) = running {
+        // Let go of the lock first: whoever is told reads the status too.
+        let before = std::mem::take(&mut *self.after.lock());
+        if let Some((_, token)) = before.countdown {
             token.cancel();
-            *self.when_done.lock() = WhenDone::Nothing;
             self.log
                 .info("The action after the downloads was called off");
         }
@@ -335,26 +345,42 @@ impl Core {
     }
 
     /// Stops a running countdown but keeps the action: it starts again once
-    /// the queue is empty again.
+    /// the downloads, or the files being organized, are through.
     fn postpone_countdown(&self) {
-        // Let go of the lock first: whoever is told reads the countdown too.
-        let running = self.countdown.lock().take();
+        let running = {
+            let mut after = self.after.lock();
+            after.postponed |= after.countdown.is_some();
+            after.countdown.take()
+        };
         if let Some((_, token)) = running {
             token.cancel();
-            self.log
-                .info("New downloads started; the action after the downloads waits for them");
+            self.log.info(if self.organizer.moving() {
+                "Files are being organized; the action after the downloads waits for that"
+            } else {
+                "New downloads started; the action after the downloads waits for them"
+            });
             self.queue_changed();
         }
     }
 
-    fn start_countdown(self: &Arc<Self>, action: WhenDone) {
+    /// Starts counting down to the chosen action, if there is one and it is
+    /// not counting already.
+    fn start_countdown(self: &Arc<Self>) {
         let delay = if self.fast_timing {
             300
         } else {
             WHEN_DONE_DELAY_MS
         };
         let token = self.cancel.child_token();
-        *self.countdown.lock() = Some((now_ms() + delay, token.clone()));
+        let action = {
+            let mut after = self.after.lock();
+            after.postponed = false;
+            if after.action == WhenDone::Nothing || after.countdown.is_some() {
+                return;
+            }
+            after.countdown = Some((now_ms() + delay, token.clone()));
+            after.action
+        };
         self.log.info(format!(
             "Downloads finished; {action:?} in {} s",
             delay / 1000
@@ -366,14 +392,21 @@ impl Core {
                 _ = tokio::time::sleep(Duration::from_millis(delay as u64)) => {}
                 _ = token.cancelled() => return,
             }
-            // Downloads queued since the last look at the queue: they come
-            // first; the countdown starts again when they are done.
-            if core.engine.has_unfinished() {
+            // Downloads queued since the last look at the queue, and files
+            // being moved, come first; the countdown starts again after them.
+            if core.engine.has_unfinished() || core.organizer.moving() {
                 core.postpone_countdown();
                 return;
             }
-            core.countdown.lock().take();
-            *core.when_done.lock() = WhenDone::Nothing;
+            let action = {
+                let mut after = core.after.lock();
+                // Called off at the very last moment.
+                if token.is_cancelled() {
+                    return;
+                }
+                // The one chosen now: it may have changed while counting.
+                std::mem::take(&mut *after).action
+            };
             core.queue_changed();
             match action {
                 WhenDone::Quit => {
@@ -487,16 +520,16 @@ impl Core {
             let finished_any = finished != finished_seen;
             finished_seen = finished;
             // Paused jobs are not done: pausing everything never shuts down.
-            if (was_busy || finished_any) && !busy && !self.engine.has_unfinished() {
-                let action = *self.when_done.lock();
-                if action != WhenDone::Nothing && self.countdown.lock().is_none() {
-                    self.start_countdown(action);
-                }
-            } else if busy {
+            let moving = self.organizer.moving();
+            let through = was_busy || finished_any || self.after.lock().postponed;
+            if busy || moving {
                 // New downloads during the countdown (queued by hand, by the
-                // watchlist or from the browser): the action waits for them
-                // instead of cutting them off, and stays chosen.
+                // watchlist or from the browser), or files being organized:
+                // the action waits for them instead of cutting them off, and
+                // stays chosen.
                 self.postpone_countdown();
+            } else if through && !self.engine.has_unfinished() {
+                self.start_countdown();
             }
             was_busy = busy;
             let status = self.queue_status();
@@ -937,6 +970,43 @@ mod tests {
         assert_eq!(core.queue_status().when_done, WhenDone::Sleep);
         assert_eq!(core.queue_status().action_at, None);
         assert!(!logged(&core, "Could not sleep or shut down"));
+        // Called off while it waits: nothing happens after them either.
+        core.cancel_when_done();
+        assert_eq!(core.queue_status().when_done, WhenDone::Nothing);
+        core.shutdown();
+    }
+
+    /// Someone changes their mind while it counts down.
+    #[test]
+    fn the_action_chosen_last_is_the_one_that_happens() {
+        let (core, _dir, _server) = when_done(WhenDone::Shutdown, |core| {
+            core.set_when_done(WhenDone::Quit)
+        });
+        let (tx, rx) = std::sync::mpsc::channel();
+        core.set_on_quit(Arc::new(move || {
+            let _ = tx.send(());
+        }));
+        rx.recv_timeout(Duration::from_secs(20)).expect("it quits");
+        assert!(!logged(&core, "Could not sleep or shut down"));
+        assert_eq!(core.queue_status().when_done, WhenDone::Nothing);
+        core.shutdown();
+    }
+
+    #[test]
+    fn the_action_waits_for_files_being_organized() {
+        let (core, _dir, _server) = when_done(WhenDone::Sleep, |core| {
+            core.organizer.set_moving(true);
+        });
+        wait_until("postponed", || logged(&core, "Files are being organized"));
+        std::thread::sleep(Duration::from_millis(600));
+        assert_eq!(core.queue_status().when_done, WhenDone::Sleep);
+        assert_eq!(core.queue_status().action_at, None);
+        assert!(!logged(&core, "Could not sleep or shut down"));
+        // It starts again by itself after that.
+        core.organizer.set_moving(false);
+        wait_until("the action", || {
+            logged(&core, "Could not sleep or shut down")
+        });
         core.shutdown();
     }
 

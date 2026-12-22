@@ -2083,6 +2083,11 @@ impl Organizer {
         matches!(self.status.lock().phase, Phase::Applying | Phase::Undoing)
     }
 
+    #[cfg(test)]
+    pub fn set_moving(&self, on: bool) {
+        self.status.lock().phase = if on { Phase::Applying } else { Phase::Idle };
+    }
+
     /// Stops new downloads for a run that moves files, when none is going
     /// on; returns the hold there was, to put back after.
     fn hold_downloads(core: &Core) -> Result<Option<Hold>, String> {
