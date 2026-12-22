@@ -16,7 +16,6 @@ import {
   hash,
   hatch,
   jitter,
-  length,
   parsePath,
   resample,
   rng,
@@ -76,6 +75,39 @@ describe('path flattening', () => {
       // A curve bulging to y=5 (quadratic) or 7.5 (cubic) at its middle.
       expect(Math.max(...c!.pts.map((p) => p[1]))).toBeGreaterThan(4.9);
     }
+  });
+
+  it('carries the bend of a curve on into the next one', () => {
+    const last = (d: string) => parsePath(d)[0]!.pts.at(-1)!;
+    const dip = (d: string) => Math.min(...parsePath(d)[0]!.pts.map((p) => p[1]));
+    // After a curve the smooth forms mirror its handle and swing below.
+    expect(dip('M0 0C0 10 10 10 10 0S20 -10 20 0')).toBeLessThan(-7);
+    expect(dip('M0 0Q5 10 10 0T20 0')).toBeLessThan(-4.9);
+    // After anything else they start straight.
+    expect(dip('M0 0L10 0T20 0')).toBeCloseTo(0);
+    expect(dip('M0 0S10 5 20 0')).toBeCloseTo(0);
+    expect(dip('M0 0Q5 10 10 0S20 5 20 0')).toBeCloseTo(0);
+    expect(dip('M0 0C0 10 10 10 10 0T20 0')).toBeCloseTo(0);
+    expect(last('m1 1s4 0 6 2')).toEqual([7, 3]);
+  });
+
+  it('turns an arc the way its flags say', () => {
+    const middle = (flags: string) => {
+      const { pts } = parsePath(`M0 0A10 10 0 ${flags} 10 10`)[0]!;
+      return pts[Math.floor(pts.length / 2)]!;
+    };
+    // The four arcs through the same two points: short or long, either side.
+    const near = (p: number[], x: number, y: number) => {
+      expect(p[0]).toBeCloseTo(x, 0);
+      expect(p[1]).toBeCloseTo(y, 0);
+    };
+    near(middle('0 1'), 7, 3);
+    near(middle('0 0'), 3, 7);
+    expect(middle('1 1')[0]).toBeGreaterThan(10);
+    expect(middle('1 0')[0]).toBeLessThan(0);
+    // An arc to where it starts draws nothing; straight up is not that.
+    expect(parsePath('M5 5A3 3 0 0 1 5 5')).toEqual([]);
+    expect(parsePath('M5 5A3 3 0 0 1 5 9')[0]!.pts.length).toBeGreaterThan(3);
   });
 
   it('draws arcs as curves, with flags written together or apart', () => {
@@ -189,7 +221,10 @@ describe('hand drawing', () => {
   it('spaces points evenly along a line', () => {
     const P = resample(square(0, 0, 10, 10).pts, true, 1);
     expect(P).toHaveLength(40);
-    expect(length(P, true)).toBeCloseTo(40);
+    P.forEach(([x, y], i) => {
+      const [nx, ny] = P[(i + 1) % P.length]!;
+      expect(Math.hypot(nx - x, ny - y)).toBeCloseTo(1);
+    });
   });
 
   it('is the same for the same seed and differs for another', () => {
@@ -214,6 +249,21 @@ describe('hand drawing', () => {
     expect(P.length).toBeGreaterThan(resample(square(0, 0, 10, 10).pts, true, 0.5).length);
   });
 
+  it('makes nothing of a shape without a size', () => {
+    const dot = { pts: [[3, 3]] as [number, number][], closed: true };
+    expect(stroke(dot, rng(1), 0.2)).toEqual([[3, 3]]);
+    expect(toPath([dot])).toBe('');
+    // Out and back again: no side to drift to.
+    const there: Contour = {
+      pts: [
+        [0, 0],
+        [0.5, 0],
+      ],
+      closed: true,
+    };
+    expect(jitter(there, rng(1), 0.3).pts.flat().every(Number.isFinite)).toBe(true);
+  });
+
   it('hatches inside a shape and leaves its holes empty', () => {
     const outer = square(0, 0, 10, 10);
     const lines = hatch([outer], 2, 0, 0);
@@ -223,6 +273,8 @@ describe('hand drawing', () => {
     const hole: Contour = { pts: [...square(4, 4, 6, 6).pts].reverse(), closed: true };
     const split = hatch([outer, hole], 2, 0, 0);
     expect(split).toHaveLength(6);
+    // One drawn the same way round is part of the shape, not a hole.
+    expect(hatch([outer, square(4, 4, 6, 6)], 2, 0, 0)).toHaveLength(5);
   });
 });
 

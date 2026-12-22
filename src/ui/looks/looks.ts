@@ -135,12 +135,12 @@ function tubes(lines: Contour[], r: Rng, glow: string, scale: number): Layer[] {
   ];
 }
 
-/** Straight runs of an outline, drawn past both ends like drafting guides. */
+/** Straight runs of a closed outline, drawn past both ends like drafting guides. */
 function guides(contours: Contour[], ext: number): Contour[] {
   const out: Contour[] = [];
   for (const c of contours) {
     const n = c.pts.length;
-    for (let i = 0; i < (c.closed ? n : n - 1); i++) {
+    for (let i = 0; i < n; i++) {
       const a = c.pts[i]!;
       const b = c.pts[(i + 1) % n]!;
       const L = Math.hypot(b[0] - a[0], b[1] - a[1]);
@@ -213,7 +213,7 @@ export function iconSketch(name: IconName, look: HandLook): Layer[] {
   if (!layers) {
     let contours = contourCache.get(name);
     if (!contours) {
-      contours = parsePath(ICON_PATHS[name] ?? '');
+      contours = parsePath(ICON_PATHS[name]);
       contourCache.set(name, contours);
     }
     layers = iconLayers(contours, look, rng(hash(key))).filter((l) => l.d);

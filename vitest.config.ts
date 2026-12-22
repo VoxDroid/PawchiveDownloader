@@ -15,7 +15,13 @@ export default defineConfig({
     coverage: {
       provider: 'v8',
       // The logic of the interface. Its components run in the UI tests.
-      include: ['src/lib/**/*.ts', 'src/ui/state/*.ts', 'src/ui/actions/*.ts', 'src/ui/*.ts'],
+      include: [
+        'src/lib/**/*.ts',
+        'src/ui/state/*.ts',
+        'src/ui/actions/*.ts',
+        'src/ui/*.ts',
+        'src/ui/looks/*.ts',
+      ],
       // The demo backend stands in for the Rust side in the UI tests; the
       // icons are generated.
       exclude: ['src/lib/**/*.d.ts', 'src/lib/mock.ts', 'src/ui/*.generated.ts'],
