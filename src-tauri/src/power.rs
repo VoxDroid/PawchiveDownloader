@@ -34,23 +34,12 @@ pub fn free_space(path: &Path) -> Option<u64> {
 
 /// Keeps the computer from sleeping while held. Dropping or `set(false)`
 /// lets it sleep again. The display may still turn off.
+#[derive(Default)]
 pub struct KeepAwake {
     inner: parking_lot::Mutex<imp::Awake>,
 }
 
-impl Default for KeepAwake {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl KeepAwake {
-    pub fn new() -> Self {
-        Self {
-            inner: parking_lot::Mutex::new(imp::Awake::default()),
-        }
-    }
-
     pub fn set(&self, on: bool) {
         let mut inner = self.inner.lock();
         if on {
@@ -339,7 +328,7 @@ mod tests {
 
     #[test]
     fn holds_and_releases_the_awake_state() {
-        let awake = KeepAwake::new();
+        let awake = KeepAwake::default();
         awake.set(true);
         awake.set(true);
         awake.set(false);

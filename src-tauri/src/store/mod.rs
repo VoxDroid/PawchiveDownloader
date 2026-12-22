@@ -92,10 +92,7 @@ impl Store {
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_secs())
             .unwrap_or(0);
-        let name = path
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "library.db".into());
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
         let aside = path.with_file_name(format!("{name}.damaged-{stamp}"));
         std::fs::rename(path, &aside).map_err(err)?;
         for journal in ["-wal", "-shm"] {
@@ -620,8 +617,12 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let db = dir.path().join("library.db");
         std::fs::write(&db, "not a database ".repeat(400)).unwrap();
+        // What belongs to it goes with it.
+        std::fs::write(dir.path().join("library.db-shm"), "its own").unwrap();
         let (store, aside) = Store::open_or_set_aside(&db).unwrap();
         let aside = aside.expect("the damaged file is moved");
+        let with_it = format!("{}-shm", aside.display());
+        assert_eq!(std::fs::read(with_it).unwrap(), b"its own");
         assert!(aside.exists());
         assert!(aside.to_string_lossy().contains("library.db.damaged-"));
         store.set("k", &1).unwrap();
@@ -714,6 +715,13 @@ mod hardening_tests {
             .unwrap();
         assert_eq!(again.note, "keep me");
         assert_eq!(again.added_at, 1);
+        // One that cannot be read reads as it was asked for.
+        store
+            .conn
+            .lock()
+            .execute("UPDATE favorites SET data = 'damaged'", [])
+            .unwrap();
+        assert_eq!(store.add_favorite(&fav).unwrap().added_at, 1);
         store
             .remove_favorites(std::slice::from_ref(&fav.key))
             .unwrap();

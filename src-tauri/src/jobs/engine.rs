@@ -3137,9 +3137,16 @@ mod tests {
             .lock()
             .resolving
             .insert("removed".into(), lookup.clone());
+        // Names its transfers had claimed are free again, those of others not.
+        for owner in ["removed/1", "removed-too/1"] {
+            let mut state = core.engine.state.lock();
+            state.reserved.insert(owner.into(), owner.into());
+        }
         core.engine.act("cancelled", JobAction::Cancel);
         core.engine.act("removed", JobAction::Remove);
         core.engine.act("finished", JobAction::Remove);
+        let claimed: Vec<String> = core.engine.state.lock().reserved.keys().cloned().collect();
+        assert_eq!(claimed, ["removed-too/1"]);
         assert!(lookup.is_cancelled());
         let cancelled = core.engine.job("cancelled").unwrap();
         assert_eq!(cancelled.status, JobStatus::Cancelled);

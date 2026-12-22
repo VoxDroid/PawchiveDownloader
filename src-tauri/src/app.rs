@@ -720,10 +720,12 @@ async fn watch_clipboard<R: Runtime>(
 /// (decoding a big image takes memory as well as time).
 fn thumbnailing() -> &'static tokio::sync::Semaphore {
     static TURNS: std::sync::OnceLock<tokio::sync::Semaphore> = std::sync::OnceLock::new();
-    TURNS.get_or_init(|| {
-        let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
-        tokio::sync::Semaphore::new((cores / 2).clamp(2, 6))
-    })
+    TURNS.get_or_init(|| tokio::sync::Semaphore::new(thumbnails_at_once()))
+}
+
+fn thumbnails_at_once() -> usize {
+    let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
+    (cores / 2).clamp(2, 6)
 }
 
 /// Makes the thumbnail of a recorded image unless it exists; true when it is
@@ -1298,6 +1300,41 @@ mod tests {
         );
     }
 
+    /// (The mock window has no taskbar button: that nothing goes wrong is all
+    /// there is to see.)
+    #[cfg(desktop)]
+    #[test]
+    fn progress_is_shown_with_a_window_and_without() {
+        let bare = app();
+        let running = [summary(JobStatus::Running, 1, 4, 1024.0)];
+        show_progress(bare.handle(), &running);
+        let _window = window(&bare);
+        show_progress(bare.handle(), &running);
+        show_progress(bare.handle(), &[]);
+        // Before the core is there, the tray keeps its menu.
+        refresh_tray_menu(bare.handle());
+    }
+
+    /// Two ask for one thumbnail: the second finds it made.
+    #[test]
+    fn a_thumbnail_made_while_waiting_is_not_made_again() {
+        let rig = rig();
+        let hash = "a".repeat(64);
+        let dest = crate::gallery::thumb_path(&rig.core.data_dir.join("thumbs"), &hash);
+        let all = thumbnails_at_once() as u32;
+        let turns = block(thumbnailing().acquire_many(all)).unwrap();
+        let core = Arc::clone(&rig.core);
+        let asked = tauri::async_runtime::spawn(async move {
+            ensure_thumbnail(&core, &hash, std::path::Path::new("gone.png")).await
+        });
+        std::thread::sleep(Duration::from_millis(100));
+        std::fs::create_dir_all(dest.parent().unwrap()).unwrap();
+        std::fs::write(&dest, b"made").unwrap();
+        drop(turns);
+        assert!(block(asked).unwrap());
+        assert_eq!(std::fs::read(&dest).unwrap(), b"made");
+    }
+
     #[test]
     fn the_job_list_is_pushed_to_the_window_as_it_changes() {
         let rig = rig();
@@ -1308,11 +1345,15 @@ mod tests {
             jobs.recv_timeout(Duration::from_secs(20))
                 .expect("a job list")
         };
-        assert_eq!(next()[0]["id"], Value::String(id.clone()));
+        // (The first list may still be empty.)
+        while next()[0]["id"] != Value::String(id.clone()) {}
         rig.core
             .engine
             .act(&id, crate::jobs::engine::JobAction::Cancel);
         while next()[0]["status"] != "cancelled" {}
+        // Nothing goes on: nothing is sent.
+        while jobs.recv_timeout(Duration::from_millis(900)).is_ok() {}
+        assert!(jobs.recv_timeout(Duration::from_millis(600)).is_err());
         rig.core.shutdown();
     }
 
@@ -1429,7 +1470,10 @@ mod tests {
                 .mount(&rig.server),
         );
         let ask = |address: &str| {
-            let request = get(format!("pdl-site://localhost/?u={address}"), None);
+            let request = get(
+                format!("pdl-site://localhost/?u={address}"),
+                Some("bytes=0-"),
+            );
             block(site_response(rig.app.handle(), &request))
         };
         let ok = ask("https%3A%2F%2Fimg.pawchive.pw%2Ft.png");

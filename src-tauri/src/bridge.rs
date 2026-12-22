@@ -803,6 +803,7 @@ mod tests {
             ("cancel", JobStatus::Cancelled),
             // Nothing was found yet, so there is nothing to try again.
             ("retry", JobStatus::Cancelled),
+            ("redownload", JobStatus::Cancelled),
         ] {
             let path = format!("jobs/{id}/{action}");
             assert_eq!(send(authed(post(&path))).await.0, 204, "{action}");

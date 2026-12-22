@@ -111,7 +111,15 @@ jobs:
       - name: Clippy
         run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
       - name: Unit and integration tests
+        if: runner.os != 'Windows'
         run: cargo test --manifest-path src-tauri/Cargo.toml
+      - uses: taiki-e/install-action@v2
+        if: runner.os == 'Windows'
+        with:
+          tool: cargo-llvm-cov
+      - name: Unit and integration tests, and that they reach all of the code
+        if: runner.os == 'Windows'
+        run: node scripts/rust-coverage.mjs
 
   android:
     name: Android

@@ -4276,6 +4276,22 @@ mod tests {
         assert_eq!(undo_info(&core.data_dir), Some(before));
     }
 
+    /// Moved back by hand before the undo: that is what was wanted.
+    #[test]
+    fn a_file_the_user_moved_back_is_no_failure() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_in(dir.path());
+        let root = dir.path().join("files");
+        let (a, b) = (root.join("a.png"), root.join("sub/b.png"));
+        write(&a, b"first");
+        apply(&core, &[step(&a, &b)], &[], &[&root], |_| {}).unwrap();
+        std::fs::rename(&b, &a).unwrap();
+        let report = undo(&core, |_| {}).unwrap();
+        assert_eq!((report.moved, report.failed.len()), (1, 0));
+        assert_eq!(std::fs::read(&a).unwrap(), b"first");
+        assert_eq!(undo_info(&core.data_dir), None);
+    }
+
     /// The app was closed, or the computer lost power, while files that had
     /// traded places went back: undo carries on from any point.
     #[test]

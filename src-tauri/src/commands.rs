@@ -84,14 +84,16 @@ pub fn app_info(core: State<'_, Core_>) -> AppInfo {
         args: if cfg!(mobile) {
             Vec::new()
         } else {
-            std::env::args()
-                .skip(1)
-                .filter(|a| !a.starts_with("--"))
-                .collect()
+            links_in(std::env::args())
         },
         channel: crate::updates::channel(),
         last_crash: unseen_crash(&core),
     }
+}
+
+/// What the app was started with, without its name and switches.
+fn links_in(args: impl Iterator<Item = String>) -> Vec<String> {
+    args.skip(1).filter(|a| !a.starts_with("--")).collect()
 }
 
 /// The newest crash report written after the last one the user saw.
@@ -1948,6 +1950,11 @@ mod tests {
         );
         assert_eq!(typed[0]["url"], "pawchive.pw/patreon/user/1");
         assert_eq!(typed[0]["ref"]["kind"], "creator");
+        // With a port, as a browser never writes it.
+        let port = "https://pawchive.pw:443/patreon/user/1";
+        let odd = rig.ok("parse_links", json!({ "text": port }));
+        assert_eq!(odd[0]["url"], port);
+        assert_eq!(odd[0]["ref"]["kind"], "creator");
         assert_eq!(len(&rig.ok("parse_links", json!({ "text": "hello" }))), 0);
     }
 
@@ -2369,6 +2376,15 @@ mod tests {
             json!({ "key": "nobody", "options": {} }),
         );
         assert_eq!(entry()["options"]["mode"], "zip");
+        rig.ok(
+            "set_watch_options",
+            json!({ "key": "patreon:7", "options": { "mode": "zip", "filter": { "keywords": [" art ", ""] } } }),
+        );
+        assert_eq!(entry()["options"]["filter"]["keywords"], json!(["art"]));
+        rig.ok(
+            "set_watch_options",
+            json!({ "key": "patreon:7", "options": { "mode": "zip" } }),
+        );
 
         // The first check takes what is there as known.
         let page = |ids: &[&str]| {
@@ -2690,6 +2706,26 @@ mod tests {
     }
 
     #[test]
+    fn what_the_app_is_started_with_is_told_from_its_switches() {
+        let args = [
+            "app.exe",
+            "--minimized",
+            "https://pawchive.pw/patreon/user/1",
+        ];
+        assert_eq!(links_in(args.map(String::from).into_iter()), [args[2]]);
+    }
+
+    /// A server that takes the request and never answers.
+    #[test]
+    fn a_media_server_that_never_answers_counts_as_dead() {
+        let rig = rig();
+        rig.slow("/slow.jpg");
+        let url = format!("{}/slow.jpg", rig.server.uri());
+        let check = rig.ok("check_media", json!({ "url": url }));
+        assert_eq!(check["reachable"], false);
+    }
+
+    #[test]
     fn a_dead_media_server_is_pointed_out() {
         let rig = rig();
         let up = format!("{}/x.jpg", rig.server.uri());
@@ -2817,6 +2853,16 @@ mod tests {
         std::fs::remove_file(path).unwrap();
         // Not recorded: the scan of the download folder finds it.
         std::fs::write(rig.out().join("found.jpg"), "found").unwrap();
+        // Nor this one, in the folder of an earlier download.
+        let earlier = rig.dir.path().join("earlier");
+        std::fs::create_dir_all(&earlier).unwrap();
+        std::fs::write(earlier.join("old.jpg"), "old").unwrap();
+        for (id, folder) in [("h1", text(&earlier)), ("h2", String::new())] {
+            let mut entry = crate::store::records::HistoryEntry::sample(id, 1);
+            entry.folder = folder;
+            rig.core.store.add_history(&entry).unwrap();
+        }
+        rig.core.watcher.add("patreon", "7", "Aster").unwrap();
 
         let gallery = rig.ok("library_media", json!({}));
         let files: Vec<(String, String)> = gallery["posts"]
@@ -2833,6 +2879,7 @@ mod tests {
             .collect();
         let hash_of = |name: &str| files.iter().find(|f| f.0 == name).map(|f| f.1.clone());
         assert_eq!(hash_of("a.png"), Some(picture.clone()), "{files:?}");
+        assert!(hash_of("old.jpg").is_some(), "{files:?}");
         assert_eq!(hash_of("c.png"), None);
         let found = hash_of("found.jpg").expect("the scanned file");
 

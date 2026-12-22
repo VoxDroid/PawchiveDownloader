@@ -276,7 +276,7 @@ impl Core {
             organizer: Default::default(),
             cancel: CancellationToken::new(),
             fast_timing: options.fast_timing,
-            awake: KeepAwake::new(),
+            awake: KeepAwake::default(),
             bridge: Arc::new(crate::bridge::Bridge::default()),
             after: Default::default(),
             on_queue: RwLock::new(None),
@@ -776,6 +776,9 @@ mod tests {
         core.client.set_http(blocked_client());
         core.refresh_connection();
         assert!(!reached());
+        set(&core, |s| s.proxy.mode = ProxyMode::System);
+        core.refresh_connection();
+        assert_eq!(complaints(), 2);
     }
 
     #[test]
@@ -1010,6 +1013,21 @@ mod tests {
         core.shutdown();
     }
 
+    /// Files that begin to move after the last look at the queue, right
+    /// before the action.
+    #[test]
+    fn the_countdown_looks_once_more_before_it_acts() {
+        let dir = tempfile::tempdir().unwrap();
+        // (Not started: nothing else looks at the queue.)
+        let core = open(dir.path(), true);
+        core.set_when_done(WhenDone::Sleep);
+        block(async { core.start_countdown() });
+        core.organizer.set_moving(true);
+        wait_until("postponed", || logged(&core, "Files are being organized"));
+        assert_eq!(core.queue_status().when_done, WhenDone::Sleep);
+        assert!(!logged(&core, "Could not sleep or shut down"));
+    }
+
     /// The same as the app runs it, with a listener for the queue's status,
     /// which reads the countdown while it is told about the change.
     #[test]
@@ -1047,6 +1065,8 @@ mod tests {
             fast_timing: false,
         })
         .unwrap();
+        // What waits is measured in minutes, too.
+        set(&core, |s| s.auto_retry_minutes = 5);
         start(&core);
         core.set_when_done(WhenDone::Quit);
         let before = now_ms();

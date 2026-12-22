@@ -32,6 +32,7 @@ interface, and what the Playwright tests use.
 ```bash
 pnpm check                                        # lint, format, types, translations, Vitest
 pnpm test:rust                                    # Rust unit and integration tests
+pnpm test:rust:coverage                           # the same, and all of the code must be reached (Windows)
 cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 cargo fmt --manifest-path src-tauri/Cargo.toml --check
 pnpm test:e2e                                     # Playwright (PW_CHANNEL=msedge to use Edge)

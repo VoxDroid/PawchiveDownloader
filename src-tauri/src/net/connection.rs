@@ -226,9 +226,14 @@ mod tests {
         port
     }
 
+    /// A port nothing listens on. It stays taken, or a server of another test
+    /// could get it meanwhile.
     async fn closed_port() -> u16 {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        listener.local_addr().unwrap().port()
+        let socket = tokio::net::TcpSocket::new_v4().unwrap();
+        socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+        let port = socket.local_addr().unwrap().port();
+        std::mem::forget(socket);
+        port
     }
 
     fn custom(url: String) -> ProxySettings {

@@ -218,6 +218,12 @@ interface sends exists in the core and takes the arguments it is given.
 browser tests. The few places that only run inside the app are listed in
 `tests/e2e/uncovered.json`, each with the reason.
 
+The Rust code has the same rule: `pnpm test:rust:coverage` fails when a line, a
+function or a part of a line was never reached by the tests (it needs
+`cargo install cargo-llvm-cov`). What cannot be reached in a test, such as the
+real tray icon, putting the computer to sleep or code only for Android, is
+listed in `src-tauri/uncovered.json` with the reason. CI runs it on Windows.
+
 The integration tests run the real engine against a mock Pawchive: whole
 creators, Range resume, rate limits, checksum failures, relay links, ZIP output,
 pause, resume and cancel, and the watchlist.

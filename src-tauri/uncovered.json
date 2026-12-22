@@ -1,0 +1,319 @@
+[
+  {
+    "only": "?",
+    "why": "Handing on an error that needs a failing disk, database, window or system call. What happens to such an error is tested where it is dealt with."
+  },
+  {
+    "code": ".map_err(|e| e.to_string())",
+    "only": "e",
+    "why": "Turning such an error into text."
+  },
+  {
+    "file": "src/lib.rs",
+    "function": "pub fn run()",
+    "why": "The start of the real app: its window, tray, plugins and web view. Everything it calls is tested on its own."
+  },
+  {
+    "file": "src/main.rs",
+    "function": "fn main()",
+    "why": "The start of the real app: its window, tray, plugins and web view. Everything it calls is tested on its own."
+  },
+  {
+    "file": "src/app.rs",
+    "function": "pub fn build_tray(",
+    "why": "Needs the real tray icon."
+  },
+  {
+    "file": "src/app.rs",
+    "code": "tray.set_menu(Some(menu))",
+    "why": "Needs the real tray icon."
+  },
+  {
+    "file": "src/app.rs",
+    "code": "tray.set_tooltip(Some(tip))",
+    "why": "Needs the real tray icon."
+  },
+  {
+    "file": "src/app.rs",
+    "function": "pub fn spawn_clipboard_watch(",
+    "why": "Would read the real clipboard; the watch itself is tested with a stand-in."
+  },
+  {
+    "file": "src/app.rs",
+    "code": "notification.builder()",
+    "why": "Would show a real notification."
+  },
+  {
+    "file": "src/app.rs",
+    "code": "let _ = if on {",
+    "why": "Would change what starts with this computer."
+  },
+  {
+    "file": "src/app.rs",
+    "code": "launcher.enable()",
+    "why": "Would change what starts with this computer."
+  },
+  {
+    "file": "src/app.rs",
+    "code": "launcher.disable()",
+    "why": "Would change what starts with this computer."
+  },
+  {
+    "file": "src/app.rs",
+    "code": "opener.open_path(dir",
+    "why": "Would open a real program or folder."
+  },
+  {
+    "file": "src/commands.rs",
+    "code": ".open_path(path",
+    "why": "Would open a real program or folder."
+  },
+  {
+    "file": "src/commands.rs",
+    "code": ".reveal_item_in_dir(&p)",
+    "why": "Would open a real program or folder."
+  },
+  {
+    "file": "src/commands.rs",
+    "code": "return Ok(p.exists());",
+    "why": "Would open a real program or folder."
+  },
+  {
+    "file": "src/window.rs",
+    "function": "fn screen<R: Runtime>",
+    "why": "The mock window has no screen and is never maximized. The sizes and places are worked out in functions that are tested."
+  },
+  {
+    "file": "src/window.rs",
+    "function": "pub async fn fit_to<R: Runtime>",
+    "why": "The mock window has no screen and is never maximized. The sizes and places are worked out in functions that are tested."
+  },
+  {
+    "file": "src/window.rs",
+    "function": "pub fn start_small<R: Runtime>",
+    "why": "The mock window has no screen and is never maximized. The sizes and places are worked out in functions that are tested."
+  },
+  {
+    "file": "src/gallery.rs",
+    "code": "let Ok(kind) = entry.file_type()",
+    "around": 1,
+    "only": "continue",
+    "why": "A file that is removed in the moment between being listed and being looked at."
+  },
+  {
+    "file": "src/gallery.rs",
+    "code": "let Ok(meta) = entry.metadata()",
+    "around": 1,
+    "only": "continue",
+    "why": "A file that is removed in the moment between being listed and being looked at."
+  },
+  {
+    "file": "src/organize.rs",
+    "code": "let Ok(kind) = entry.file_type()",
+    "around": 1,
+    "only": "continue",
+    "why": "A file that is removed in the moment between being listed and being looked at."
+  },
+  {
+    "file": "src/organize.rs",
+    "code": "let Ok(meta) = entry.metadata()",
+    "around": 1,
+    "only": "continue",
+    "why": "A file that is removed in the moment between being listed and being looked at."
+  },
+  {
+    "file": "src/lib.rs",
+    "code": "cfg!(any(target_os = \"android\", target_os = \"ios\"))",
+    "around": 1,
+    "only": "return None",
+    "why": "Only on Android. The checks run on Windows."
+  },
+  {
+    "file": "src/settings.rs",
+    "code": "return in_shared_storage(path);",
+    "why": "Only on Android. The checks run on Windows."
+  },
+  {
+    "file": "src/commands.rs",
+    "code": "e.kind() == std::io::ErrorKind::PermissionDenied",
+    "why": "Only on Android. The checks run on Windows."
+  },
+  {
+    "file": "src/commands.rs",
+    "code": "!shared_storage_writable()",
+    "only": "!shared_storage_writable()",
+    "why": "Only on Android. The checks run on Windows."
+  },
+  {
+    "file": "src/commands.rs",
+    "code": "\"storage-access\".to_string()",
+    "why": "Only on Android. The checks run on Windows."
+  },
+  {
+    "file": "src/commands.rs",
+    "code": "path.starts_with(\"content://\")",
+    "why": "Only on Android. The checks run on Windows."
+  },
+  {
+    "file": "src/commands.rs",
+    "code": "Some(p.as_path())",
+    "why": "Only on Android. The checks run on Windows."
+  },
+  {
+    "file": "src/commands.rs",
+    "code": "if !crate::power::CAN_POWER_OFF",
+    "why": "Only on Android. The checks run on Windows."
+  },
+  {
+    "file": "src/commands.rs",
+    "code": "Vec::new()",
+    "only": "Vec::new()",
+    "around": 0,
+    "why": "Only on Android. The checks run on Windows."
+  },
+  {
+    "file": "src/power.rs",
+    "code": "\"not-supported\".into()",
+    "why": "Only on Android. The checks run on Windows."
+  },
+  {
+    "file": "src/jobs/engine.rs",
+    "code": "cfg!(any(target_os = \"macos\", target_os = \"android\"))",
+    "why": "Only on another system than Windows."
+  },
+  {
+    "file": "src/jobs/engine.rs",
+    "code": "text.to_lowercase()",
+    "why": "Only on another system than Windows."
+  },
+  {
+    "file": "src/jobs/engine.rs",
+    "code": "text.into_owned()",
+    "why": "Only on another system than Windows."
+  },
+  {
+    "file": "src/gallery.rs",
+    "code": "text.to_string()",
+    "only": "text.to_string()",
+    "why": "Only on another system than Windows."
+  },
+  {
+    "file": "src/app.rs",
+    "code": ".unwrap_or_else(|_| missing())",
+    "why": "Catches a panic in a task of the app, should it ever have one, so the rest goes on."
+  },
+  {
+    "file": "src/jobs/engine.rs",
+    "code": "Looking up posts stopped unexpectedly",
+    "around": 4,
+    "why": "Catches a panic in a task of the app, should it ever have one, so the rest goes on."
+  },
+  {
+    "file": "src/jobs/engine.rs",
+    "code": "Err(error) => Outcome::Failed(FetchError::Internal(panic_message(&error)))",
+    "why": "Catches a panic in a task of the app, should it ever have one, so the rest goes on."
+  },
+  {
+    "file": "src/jobs/engine.rs",
+    "code": "Could not unpack {name}",
+    "around": 2,
+    "why": "Catches a panic in a task of the app, should it ever have one, so the rest goes on."
+  },
+  {
+    "file": "src/jobs/engine.rs",
+    "code": ".map_err(|e| FetchError::Internal(e.to_string()))?",
+    "why": "Catches a panic in a task of the app, should it ever have one, so the rest goes on."
+  },
+  {
+    "file": "src/jobs/engine.rs",
+    "code": ".map_err(|e| FetchError::Disk(e.to_string()))?",
+    "why": "Catches a panic in a task of the app, should it ever have one, so the rest goes on."
+  },
+  {
+    "file": "src/jobs/engine.rs",
+    "code": "format!(\"no free name for {name}\")",
+    "why": "Needs thousands of files that all want the same name."
+  },
+  {
+    "file": "src/jobs/extract.rs",
+    "code": "no free name for an unpacked file",
+    "why": "Needs thousands of files that all want the same name."
+  },
+  {
+    "file": "src/lib.rs",
+    "code": "data_dir.join(\"logs\")",
+    "why": "Needs a computer without this folder."
+  },
+  {
+    "file": "src/settings.rs",
+    "code": "unwrap_or_else(|| \"Pawchive\".into())",
+    "why": "Needs a computer without this folder."
+  },
+  {
+    "file": "src/core.rs",
+    "code": "Called off at the very last moment.",
+    "around": 3,
+    "only": "return",
+    "why": "Something else happens in the very moment between two lines."
+  },
+  {
+    "file": "src/organize.rs",
+    "code": "return release(\"busy\")",
+    "around": 1,
+    "why": "Something else happens in the very moment between two lines."
+  },
+  {
+    "file": "src/organize.rs",
+    "code": "me.begin(Phase::Undoing)",
+    "around": 2,
+    "why": "Something else happens in the very moment between two lines."
+  },
+  {
+    "file": "src/organize.rs",
+    "code": "return Err(\"nothing-to-undo\".into())",
+    "why": "Something else happens in the very moment between two lines."
+  },
+  {
+    "file": "src/organize.rs",
+    "code": "the copy is incomplete",
+    "why": "A copy that ends early without an error, which no system is known to do."
+  },
+  {
+    "file": "src/jobs/transfer.rs",
+    "code": "connection dropped",
+    "why": "The HTTP library reports an answer that ends early itself; this is the second look."
+  },
+  {
+    "file": "src/gallery.rs",
+    "code": "503",
+    "only": "503",
+    "why": "Needs a computer that is out of memory."
+  },
+  {
+    "file": "src/app.rs",
+    "code": "\"en\".into()",
+    "why": "Needs a Windows without PowerShell."
+  },
+  {
+    "file": "src/bridge.rs",
+    "code": "The browser extension bridge stopped",
+    "why": "The server on this computer never stops with an error by itself."
+  },
+  {
+    "file": "src/commands.rs",
+    "code": "system_proxy::uses_script()",
+    "why": "Would reach the real sites through this computer's own proxy."
+  },
+  {
+    "file": "src/power.rs",
+    "code": "start(program, &args)",
+    "why": "Would put this computer to sleep or shut it down."
+  },
+  {
+    "file": "src/jobs/extract.rs",
+    "code": "if !out.starts_with(&target)",
+    "around": 1,
+    "only": "continue",
+    "why": "A second look that nothing is unpacked outside its folder: names that lead there are refused before."
+  }
+]

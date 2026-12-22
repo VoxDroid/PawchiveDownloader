@@ -33,6 +33,7 @@
     "test:e2e": "playwright test",
     "test:e2e:coverage": "node scripts/run-ui-coverage.mjs",
     "test:rust": "cargo test --manifest-path src-tauri/Cargo.toml",
+    "test:rust:coverage": "node scripts/rust-coverage.mjs",
     "check": "pnpm run lint && pnpm run format:check && pnpm run typecheck && pnpm run lint:locales && pnpm run test",
     "screenshots": "node scripts/screenshots.mjs",
     "icons": "node scripts/render-icons.mjs"
