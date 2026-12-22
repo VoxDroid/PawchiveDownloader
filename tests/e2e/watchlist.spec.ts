@@ -119,11 +119,14 @@ test('a link that cannot be read or saved adds nothing', async ({ page }) => {
   await answer(page, { add_watch: { fail: 'the disk is full' } });
   await linkField(page).fill(LUMEN);
   await button(page, 'Watch').click();
-  await expect(toast(page, 'That is not a Pawchive creator or post link')).toBeVisible();
+  const invalid = toast(page, 'That is not a Pawchive creator or post link');
+  await expect(invalid).toBeVisible();
+  await invalid.getByRole('button', { name: 'Close' }).click();
+  await expect(invalid).toHaveCount(0);
   await usual(page, 'add_watch');
   await answer(page, { parse_links: { fail: 'broken' } });
   await button(page, 'Watch').click();
-  await expect(toast(page, 'That is not a Pawchive creator or post link')).toHaveCount(2);
+  await expect(invalid).toBeVisible();
   await expect(page.getByRole('article')).toHaveCount(2);
 });
 

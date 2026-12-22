@@ -145,10 +145,13 @@ test('a creator not recognised is added by their link', async ({ page }) => {
   expect(await times(page, 'parse_links')).toBe(0);
   await linkField(page).fill('https://pawchive.pw/patreon/user/1/post/2');
   await linkField(page).press('Enter');
-  await expect(toast(page, "That is not a creator's link.")).toBeVisible();
+  const refused = toast(page, "That is not a creator's link.");
+  await expect(refused).toBeVisible();
+  await refused.getByRole('button', { name: 'Close' }).click();
+  await expect(refused).toHaveCount(0);
   await linkField(page).fill('nonsense');
   await button(page, 'Add').click();
-  await expect(toast(page, "That is not a creator's link.")).toHaveCount(2);
+  await expect(refused).toBeVisible();
 
   await linkField(page).fill('https://pawchive.pw/patreon/user/31337');
   await button(page, 'Add').click();

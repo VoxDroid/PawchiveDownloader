@@ -189,7 +189,12 @@ test('without a clipboard the code stays on screen', async ({ page }) => {
 test('a browser that pairs is welcomed, and its code is taken back', async ({ page }) => {
   await answer(page, { bridge_status: { value: status() } });
   await switchedOn(page);
-  await bridge(page).getByRole('button', { name: 'Pair a browser' }).click();
+  const pair = bridge(page).getByRole('button', { name: 'Pair a browser' });
+  await expect(pair).toBeEnabled();
+  // Held still from here: the next look would otherwise take the code away.
+  await page.clock.pauseAt(Date.now() + 5000);
+  await pair.click();
+  await page.clock.runFor(100);
   await expect(code(page)).toBeVisible();
 
   const chrome = pairing('p3', 'Chrome: Pawchive Downloader', 500, 500);

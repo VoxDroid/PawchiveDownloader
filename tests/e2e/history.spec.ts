@@ -147,10 +147,14 @@ test('a download is queued again, or says it cannot be', async ({ page }) => {
   const again = row(page, 'partly').getByRole('button', { name: 'Download again' });
   await answer(page, { redownload: { value: null } });
   await again.click();
-  await expect(toast(page, 'This download cannot be repeated.')).toBeVisible();
+  const cannot = toast(page, 'This download cannot be repeated.');
+  await expect(cannot).toBeVisible();
+  // Messages leave by themselves: close it, so the next one is told apart.
+  await cannot.getByRole('button', { name: 'Close' }).click();
+  await expect(cannot).toHaveCount(0);
   await answer(page, { redownload: { fail: 'broken' } });
   await again.click();
-  await expect(toast(page, 'This download cannot be repeated.')).toHaveCount(2);
+  await expect(cannot).toBeVisible();
   await usual(page, 'redownload');
   await again.click();
   expect(await last(page, 'redownload')).toEqual({ id: 'partly' });

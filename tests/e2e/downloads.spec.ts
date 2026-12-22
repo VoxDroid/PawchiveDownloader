@@ -120,11 +120,13 @@ test.describe('the queue', () => {
 
   test('what happens when the downloads are done is chosen', async ({ page }) => {
     const when = page.getByRole('combobox', { name: 'When done' });
-    await when.selectOption('sleep');
-    await expect.poll(() => last(page, 'set_when_done')).toEqual({ action: 'sleep' });
+    // The one that fails goes first: the demo reads its answer late.
     await answer(page, { set_when_done: { fail: 'permission denied' } });
     await when.selectOption('shutdown');
     await expect(toast(page, 'The folder does not take files.')).toBeVisible();
+    await usual(page, 'set_when_done');
+    await when.selectOption('sleep');
+    await expect.poll(() => last(page, 'set_when_done')).toEqual({ action: 'sleep' });
   });
 
   test('the list shows all, the active or the finished ones', async ({ page }) => {
@@ -140,30 +142,33 @@ test.describe('the queue', () => {
 
   test('a download is moved in the queue', async ({ page }) => {
     const sketch = card(page, 'Spring Sketchbook');
+    await answer(page, { job_action: { fail: 'the disk is full' } });
+    await sketch.getByRole('button', { name: 'Move up' }).click();
+    await expect(toast(page, 'The disk is full.')).toBeVisible();
+    await usual(page, 'job_action');
     await sketch.getByRole('button', { name: 'Move down' }).click();
     await sketch.getByRole('button', { name: 'Move up' }).click();
     await sketch.getByRole('button', { name: 'Move to the top' }).click();
     await expect
       .poll(() => calls(page, 'job_action'))
       .toEqual([
+        { jobId: 'j1', action: 'up' },
         { jobId: 'j1', action: 'down' },
         { jobId: 'j1', action: 'up' },
         { jobId: 'j1', action: 'top' },
       ]);
-    await answer(page, { job_action: { fail: 'the disk is full' } });
-    await sketch.getByRole('button', { name: 'Move up' }).click();
-    await expect(toast(page, 'The disk is full.')).toBeVisible();
   });
 
   test('its folder opens, or says it is gone', async ({ page }) => {
     const folder = card(page, 'Night Market').getByRole('button', { name: 'Open folder' });
-    // Not being able to create it does not stop the attempt to open it.
-    await answer(page, { ensure_dir: { fail: 'permission denied' } });
-    await folder.click();
-    await expect.poll(() => last(page, 'open_path')).toEqual({ path: DIR });
     await answer(page, { open_path: { fail: 'gone' } });
     await folder.click();
     await expect(toast(page, 'The files were moved or deleted.')).toBeVisible();
+    await usual(page, 'open_path');
+    // Not being able to create it does not stop the attempt to open it.
+    await answer(page, { ensure_dir: { fail: 'permission denied' } });
+    await folder.click();
+    await expect.poll(() => calls(page, 'open_path')).toEqual([{ path: DIR }, { path: DIR }]);
   });
 });
 
@@ -269,28 +274,32 @@ test.describe('the files of a download', () => {
   test('a saved file is shown in its folder, or said to be gone', async ({ page }) => {
     const reveal = (label: string) =>
       item(page, label).getByRole('button', { name: 'Show in folder' });
+    const gone = toast(page, 'That file is no longer where it was saved.');
     await reveal('lost.png').click();
     expect(await times(page, 'reveal_path')).toBe(0);
+    for (const answered of [{ value: false }, { fail: 'broken' }]) {
+      await answer(page, { reveal_path: answered });
+      await reveal('saved.png').click();
+      await expect(gone).toBeVisible();
+      await gone.getByRole('button', { name: 'Close' }).click();
+      await expect(gone).toHaveCount(0);
+    }
+    await usual(page, 'reveal_path');
     await reveal('saved.png').click();
-    await expect.poll(() => calls(page, 'reveal_path')).toEqual([{ path: 'D:\\saved.png' }]);
+    await expect
+      .poll(() => calls(page, 'reveal_path'))
+      .toEqual(Array(3).fill({ path: 'D:\\saved.png' }));
     await expect(page.locator('.toast')).toHaveCount(0);
-    await answer(page, { reveal_path: { value: false } });
-    await reveal('saved.png').click();
-    await expect(toast(page, 'That file is no longer where it was saved.')).toBeVisible();
-    await answer(page, { reveal_path: { fail: 'broken' } });
-    await reveal('saved.png').click();
-    await expect(toast(page, 'That file is no longer where it was saved.')).toHaveCount(2);
   });
 
   test('a file that failed is tried again', async ({ page }) => {
-    const retry = item(page, 'broken.png').getByRole('button', { name: 'Retry' });
-    await retry.click();
-    await expect
-      .poll(() => calls(page, 'retry_item'))
-      .toEqual([{ jobId: 'mixed', itemId: 'broken' }]);
     await answer(page, { retry_item: { fail: 'the disk is full' } });
     await item(page, 'stopped.png').getByRole('button', { name: 'Retry' }).click();
     await expect(toast(page, 'The disk is full.')).toBeVisible();
+    await usual(page, 'retry_item');
+    await item(page, 'broken.png').getByRole('button', { name: 'Retry' }).click();
+    await expect.poll(async () => (await last(page, 'retry_item'))?.itemId).toBe('broken');
+    expect((await last(page, 'retry_item'))?.jobId).toBe('mixed');
   });
 
   test('they are put away again', async ({ page }) => {

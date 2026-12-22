@@ -160,13 +160,16 @@ test.describe('on a computer', () => {
 
   test('the download folder opens, or says why it cannot', async ({ page }) => {
     const button = section(page, 'downloads').getByRole('button', { name: 'Open', exact: true });
-    // Not being able to create it does not stop the attempt to open it.
-    await answer(page, { ensure_dir: { fail: 'permission denied' } });
-    await button.click();
-    await expect.poll(() => last(page, 'open_path')).toEqual({ path: DOWNLOADS });
     await answer(page, { open_path: { fail: 'no-app' } });
     await button.click();
     await expect(toast(page, 'No app on this device can open this.')).toBeVisible();
+    await usual(page, 'open_path');
+    // Not being able to create it does not stop the attempt to open it.
+    await answer(page, { ensure_dir: { fail: 'permission denied' } });
+    await button.click();
+    await expect
+      .poll(() => calls(page, 'open_path'))
+      .toEqual([{ path: DOWNLOADS }, { path: DOWNLOADS }]);
   });
 
   test('a file name template is saved once it is valid', async ({ page }) => {
