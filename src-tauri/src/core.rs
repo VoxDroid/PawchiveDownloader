@@ -296,10 +296,13 @@ impl Core {
     }
 
     pub fn queue_status(&self) -> QueueStatus {
+        // One lock at a time: calling the action off takes both, too.
+        let when_done = *self.when_done.lock();
+        let action_at = self.countdown.lock().as_ref().map(|(at, _)| *at);
         QueueStatus {
             hold: self.engine.hold(),
-            when_done: *self.when_done.lock(),
-            action_at: self.countdown.lock().as_ref().map(|(at, _)| *at),
+            when_done,
+            action_at,
             awake: self.awake.is_held(),
             down_sites: self.client.down_sites(),
         }
@@ -321,7 +324,8 @@ impl Core {
 
     /// Calls off a running when-done countdown and forgets the action.
     pub fn cancel_when_done(&self) {
-        if let Some((_, token)) = self.countdown.lock().take() {
+        let running = self.countdown.lock().take();
+        if let Some((_, token)) = running {
             token.cancel();
             *self.when_done.lock() = WhenDone::Nothing;
             self.log
@@ -333,7 +337,9 @@ impl Core {
     /// Stops a running countdown but keeps the action: it starts again once
     /// the queue is empty again.
     fn postpone_countdown(&self) {
-        if let Some((_, token)) = self.countdown.lock().take() {
+        // Let go of the lock first: whoever is told reads the countdown too.
+        let running = self.countdown.lock().take();
+        if let Some((_, token)) = running {
             token.cancel();
             self.log
                 .info("New downloads started; the action after the downloads waits for them");
@@ -934,11 +940,9 @@ mod tests {
         core.shutdown();
     }
 
-    /// The same as the app runs it, with a listener for the queue's status.
-    /// It does not pass: `postpone_countdown` tells the listener while it
-    /// still holds the countdown's lock, which reading the status takes too.
+    /// The same as the app runs it, with a listener for the queue's status,
+    /// which reads the countdown while it is told about the change.
     #[test]
-    #[ignore = "bug: postpone_countdown locks up when the queue has a listener"]
     fn new_downloads_during_the_countdown_do_not_lock_up_the_queue() {
         let (core, _dir, server) = when_done(WhenDone::Sleep, |core| {
             queue(core, "slow");
