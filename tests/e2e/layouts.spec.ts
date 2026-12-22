@@ -217,6 +217,8 @@ test('the keys pick posts and reach the search field', async ({ page }) => {
     expect(page.getByRole('complementary', { name: 'Details' })).toContainText(
       `${n} post${n === 1 ? '' : 's'} picked`,
     );
+  // The heading is there before the posts are.
+  await expect(posts(page).first()).toBeVisible();
   // Down starts at the first post; with Shift the posts on the way are picked.
   await page.keyboard.press('ArrowDown');
   await expect(posts(page).first()).toBeFocused();

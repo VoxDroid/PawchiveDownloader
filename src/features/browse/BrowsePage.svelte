@@ -126,8 +126,13 @@
     input = url;
   }
 
+  // Only the newest lookup counts: a slow one replaces neither what was typed
+  // after it nor the page someone went back, forward or home to meanwhile.
+  let openRun = 0;
+
   /** Back to the page before, still loaded; from the first page, the start. */
   function back() {
+    openRun++;
     const leaving = views.at(-1)!;
     ahead = [
       { current: leaving.current, input: leaving.input, title: leaving.title },
@@ -145,6 +150,7 @@
   }
 
   function forward() {
+    openRun++;
     const next = ahead[0]!;
     ahead = ahead.slice(1);
     input = next.input;
@@ -155,10 +161,6 @@
   function backTo(index: number) {
     while (views.length - 1 > index) back();
   }
-
-  // Only the newest lookup counts, so a slow one cannot replace what was
-  // typed after it.
-  let openRun = 0;
 
   async function open(text = input) {
     const run = ++openRun;
@@ -210,6 +212,7 @@
   }
 
   function home() {
+    openRun++;
     keepScroll();
     ahead = [
       ...[...views].reverse().map((v) => ({ current: v.current, input: v.input, title: v.title })),

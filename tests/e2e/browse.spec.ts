@@ -279,6 +279,20 @@ test('the trail and the mouse go back and forth through what was opened', async 
   await expect(now(page)).toHaveText('Moss and Marrow');
 });
 
+test('going back at once drops the link that was just being opened', async ({ page }) => {
+  await page.goto('/?layout=standard');
+  await openAll(page, CREATOR, OTHER);
+  await field(page).fill(POST);
+  await field(page).evaluate((el) => {
+    (el as HTMLInputElement).form!.requestSubmit();
+    for (const type of ['mousedown', 'mouseup'])
+      window.dispatchEvent(new MouseEvent(type, { button: 3, cancelable: true }));
+  });
+  await expect(now(page)).toHaveText('Aster Vale');
+  await page.waitForTimeout(500);
+  await expect(now(page)).toHaveText('Aster Vale');
+});
+
 test('pages without a name of their own are called by what they are', async ({ page }) => {
   await page.goto('/?layout=standard');
   await openAll(page, 'aster', CREATOR, POST);

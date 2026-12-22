@@ -249,7 +249,7 @@
     font-weight: 600;
   }
   .dot {
-    color: var(--text-faint);
+    color: var(--text-dim);
   }
   .actions {
     display: flex;

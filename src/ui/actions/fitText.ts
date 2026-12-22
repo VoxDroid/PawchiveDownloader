@@ -14,12 +14,13 @@ export function fitText(node: HTMLElement, _key?: unknown) {
   let frame = 0;
 
   // Measured to the fraction of a pixel: scrollWidth is rounded, and a word
-  // a third of a pixel too wide still loses its end.
+  // a third of a pixel too wide still loses its end. Boxes are laid out in
+  // steps of 1/64 pixel, so one as wide as its text can be that much less.
   const range = document.createRange();
   const overflows = (labels: HTMLElement[]) =>
     labels.some((l) => {
       range.selectNodeContents(l);
-      return range.getBoundingClientRect().width > l.getBoundingClientRect().width + 0.01;
+      return range.getBoundingClientRect().width > l.getBoundingClientRect().width + 0.05;
     });
 
   const shrink = (labels: HTMLElement[]) => {

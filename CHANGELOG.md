@@ -103,6 +103,8 @@ All notable changes to Pawchive Downloader. The format follows
 
 ### Fixed
 
+- Going back right after opening a link no longer brings the link's page up
+  after all.
 - **Undo in the organizer**: when another program held the undo log just as
   a run ended, the log was deleted and the run could not be undone.
 - **The organizer stands being cut off**: an undo interrupted while two files

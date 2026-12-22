@@ -479,7 +479,8 @@
   --border-strong: color-mix(in oklab, var(--hello-text) 45%, var(--hello));
 }
 #app[data-look] main h1 {
-  font-size: 46px;
+  /* On a phone the longest title, one word of 17 letters, still fits. */
+  font-size: min(46px, 8.6vw);
   font-weight: 800;
   letter-spacing: -0.03em;
   line-height: 1.15;
