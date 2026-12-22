@@ -197,4 +197,61 @@ mod tests {
         assert_eq!(names(&files[1]), ["img.png", "content.txt"]);
         assert!(!crate::jobs::transfer::part_path(&split).exists());
     }
+
+    fn file_entry(name: &str, path: &Path) -> ArchiveEntry {
+        ArchiveEntry {
+            name: name.into(),
+            data: EntryData::File(path.to_path_buf()),
+            category: FileCategory::Image,
+        }
+    }
+
+    #[test]
+    fn repeated_names_without_an_extension_are_numbered() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = dir.path().join("a.bin");
+        std::fs::write(&a, b"abc").unwrap();
+        let entries = [
+            file_entry("readme", &a),
+            file_entry("README", &a),
+            file_entry("readme", &a),
+        ];
+        let target = dir.path().join("x.zip");
+        build(&target, &entries, 0, |_| {}).unwrap();
+        assert_eq!(names(&target), ["readme", "README (1)", "readme (2)"]);
+        assert_eq!(part_name(&target, 1), target);
+    }
+
+    #[test]
+    fn a_failed_build_reports_it_and_makes_no_archive() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = dir.path().join("a.bin");
+        std::fs::write(&a, vec![1u8; 100]).unwrap();
+        let entries = [file_entry("1.png", &a), file_entry("2.png", &a)];
+        // A file the archive needs is gone.
+        let target = dir.path().join("gone.zip");
+        let missing = [file_entry("1.png", &dir.path().join("nothing"))];
+        let err = build(&target, &missing, 0, |_| {}).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::NotFound);
+        assert!(!target.exists());
+        // The folder cannot be made: a file is in the way.
+        assert!(build(&a.join("x.zip"), &entries, 0, |_| {}).is_err());
+        // The first part cannot be started.
+        let target = dir.path().join("first.zip");
+        std::fs::create_dir(dir.path().join("first.zip.part")).unwrap();
+        assert!(build(&target, &entries, 0, |_| {}).is_err());
+        assert!(!target.exists());
+        // Nor the second: the first is complete and stays.
+        let target = dir.path().join("split.zip");
+        std::fs::create_dir(dir.path().join("split (part 2).zip.part")).unwrap();
+        assert!(build(&target, &entries, 150, |_| {}).is_err());
+        assert_eq!(names(&target), ["1.png"]);
+        assert!(!dir.path().join("split (part 2).zip").exists());
+        // A folder has the archive's name.
+        let target = dir.path().join("taken.zip");
+        std::fs::create_dir_all(target.join("inside")).unwrap();
+        assert!(build(&target, &entries, 0, |_| {}).is_err());
+        assert!(target.join("inside").is_dir());
+        assert_eq!(std::fs::read(&a).unwrap().len(), 100);
+    }
 }

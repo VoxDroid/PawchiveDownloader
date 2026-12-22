@@ -332,4 +332,31 @@ mod tests {
         assert_eq!(remove_words("(patreon) Dog_", &words), "Dog");
         assert_eq!(remove_words("keep", &[]), "keep");
     }
+
+    #[test]
+    fn lists_of_terms_stay_bounded() {
+        let many: Vec<String> = (0..MAX_TERMS + 5).map(|i| format!("w{i}")).collect();
+        let cleaned = clean_terms(&many);
+        assert_eq!(cleaned.len(), MAX_TERMS);
+        assert_eq!(cleaned.last().unwrap(), "w99");
+        let exts = clean_extensions(&many);
+        assert_eq!(exts.len(), MAX_TERMS);
+        assert_eq!(
+            clean_extensions(&terms(&["", ".", "seventeen-letters", "a", "A"])),
+            ["a"]
+        );
+        // A broken pattern that was never cleaned matches nothing and takes
+        // nothing out of a name.
+        let broken = PostFilter {
+            skip_words: terms(&["/(/"]),
+            ..Default::default()
+        };
+        assert!(broken.matcher().accepts_post(&post("(", &[], "")));
+        assert_eq!(remove_words("a ( b", &terms(&["/(/"])), "a ( b");
+        assert!(!PostFilter {
+            max_posts: 2,
+            ..Default::default()
+        }
+        .is_empty());
+    }
 }

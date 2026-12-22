@@ -140,9 +140,6 @@ fn fit_path_length(mut segments: Vec<String>) -> String {
                 longest = i;
             }
         }
-        if segments.len() == 1 {
-            longest = 0;
-        }
         let current = segments[longest].clone();
         let excess = total(&segments) - MAX_PATH_LENGTH;
         let target = char_len(&current).saturating_sub(excess).max(8);
@@ -156,18 +153,11 @@ fn fit_path_length(mut segments: Vec<String>) -> String {
             }
             break;
         }
-        segments[longest] = if longest == last {
-            truncate_keeping_extension(&current, target)
-        } else {
-            let cut = take_chars(&current, target)
-                .trim_end_matches(|c: char| c.is_whitespace() || c == '.')
-                .to_string();
-            if cut.is_empty() {
-                "_".into()
-            } else {
-                cut
-            }
-        };
+        // A folder: one name alone is short enough already. A cleaned name
+        // starts with neither a space nor a dot, so something is left.
+        segments[longest] = take_chars(&current, target)
+            .trim_end_matches(|c: char| c.is_whitespace() || c == '.')
+            .to_string();
     }
     segments.join("/")
 }
@@ -235,6 +225,20 @@ mod tests {
         assert!(deep_out.chars().count() <= MAX_PATH_LENGTH, "{deep_out}");
         assert!(deep_out.starts_with("abcdefgh/"));
         assert!(deep_out.ends_with("/abcdefgh/file.png"));
+    }
+
+    #[test]
+    fn short_folders_leave_the_cut_to_the_file_name() {
+        // Folders of 8 characters cannot shrink: the file name does.
+        let path = format!("{}/{}.png", vec!["abcdefgh"; 20].join("/"), "n".repeat(116));
+        let out = sanitize_path(&path);
+        assert!(out.chars().count() <= MAX_PATH_LENGTH, "{out}");
+        assert_eq!(out.matches("abcdefgh").count(), 20);
+        assert!(out.ends_with("n.png"));
+        assert_eq!(truncate_keeping_extension("short.txt", 120), "short.txt");
+        assert_eq!(sanitize_segment("abc", ""), "abc");
+        assert_eq!(sanitize_segment(". .", ""), "");
+        assert_eq!(take_chars("ab", 5), "ab");
     }
 }
 

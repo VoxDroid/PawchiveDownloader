@@ -14,7 +14,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::File;
-use std::io::{BufWriter, Read, Seek, SeekFrom};
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
@@ -149,9 +149,13 @@ const SCAN_ENTRIES: usize = 500_000;
 /// The images and videos under these folders. Hidden folders (the staging
 /// area) and links are skipped. Blocking.
 pub fn scan(roots: &[PathBuf]) -> Vec<Found> {
+    scan_within(roots, SCAN_ENTRIES)
+}
+
+/// `scan`, looking at no more than `budget` entries.
+fn scan_within(roots: &[PathBuf], mut budget: usize) -> Vec<Found> {
     let mut out = Vec::new();
     let mut visited = HashSet::new();
-    let mut budget = SCAN_ENTRIES;
     for root in roots {
         let mut stack = vec![(root.clone(), 0usize)];
         while let Some((dir, depth)) = stack.pop() {
@@ -908,13 +912,12 @@ pub fn make_thumbnail(src: &Path, dest: &Path) -> Result<(), String> {
         dest.file_name().and_then(|n| n.to_str()).unwrap_or("thumb"),
         rand::random::<u32>()
     ));
-    {
-        let mut out = BufWriter::new(File::create(&tmp).map_err(|e| e.to_string())?);
-        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 82)
-            .encode_image(&rgb)
-            .map_err(|e| e.to_string())?;
-    }
-    std::fs::rename(&tmp, dest).map_err(|e| {
+    let mut jpeg = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 82)
+        .encode_image(&rgb)
+        .map_err(|e| e.to_string())?;
+    let saved = std::fs::write(&tmp, jpeg).and_then(|()| std::fs::rename(&tmp, dest));
+    saved.map_err(|e| {
         let _ = std::fs::remove_file(&tmp);
         e.to_string()
     })
@@ -1201,6 +1204,314 @@ mod tests {
         }
         !crc
     }
+
+    fn found(path: &Path, size: u64, modified: i64) -> Found {
+        Found {
+            path: path.to_path_buf(),
+            size,
+            modified,
+        }
+    }
+
+    #[test]
+    fn files_only_in_the_folders_join_recorded_posts_and_known_creators() {
+        let base = Path::new("/dl");
+        let recorded = base.join("Pawchive/Aster (patreon)/2026-01-01 Forest [1]/01.png");
+        let files = vec![(known("h1", "patreon:7:1", &recorded), 5)];
+        let same_post = base.join("Pawchive/Aster (patreon)/2026-01-01 Forest [1]/02.mp4");
+        let new_post = base.join("Pawchive/Aster (patreon)/2026-01-02 Sea [2]/a.png");
+        let watched = base.join("Pawchive/Moss (fanbox)/2026-01-03 Fen [3]/a.png");
+        let stranger = base.join("Pawchive/Nobody (fanbox)/2026-01-04 Hill [4]/a.png");
+        let loose = base.join("misc/wallpapers/w.png");
+        let text = base.join("misc/notes.txt");
+        let all = [
+            found(&recorded, 100, 1),
+            found(&same_post, 2, 20),
+            found(&new_post, 3, 30),
+            found(&watched, 4, 40),
+            found(&stranger, 5, 50),
+            found(&loose, 6, 60),
+            found(&text, 7, 70),
+        ];
+        let watch = vec![("fanbox".to_string(), "8".to_string(), " MOSS ".to_string())];
+        let g = build(&files, &[], &watch, &all, |_| Some(10));
+        // The recorded file is not listed twice, the text file not at all.
+        assert_eq!((g.images, g.videos, g.bytes, g.missing), (5, 1, 30, 0));
+        assert_eq!(g.found.len(), 5);
+        let post = |key: &str| {
+            g.posts
+                .iter()
+                .find(|p| p.key == key)
+                .unwrap_or_else(|| panic!("{key}: {:#?}", g.posts))
+        };
+        // Joined to the recorded post, which is as new as its newest file.
+        let first = post("patreon:7:1");
+        assert_eq!((first.files.len(), first.at), (2, 20));
+        assert_eq!(first.files[1].hash, all[1].id());
+        // Another post of a creator the library knows.
+        assert_eq!(post("patreon:7:2").creator_key, "patreon:7");
+        assert_eq!(post("patreon:7:2").title, "Sea");
+        // A creator only the watchlist knows.
+        assert_eq!(post("fanbox:8:3").creator_id, "8");
+        // A creator nobody knows stands under the folder's name.
+        let odd = post("folder:fanbox:nobody:4");
+        assert_eq!(
+            (odd.creator_key.as_str(), odd.creator_id.as_str()),
+            ("folder:fanbox:nobody", "")
+        );
+        assert_eq!(odd.creator_name, "Nobody");
+        // Not laid out by the app: a group of its folder, under the one above.
+        let other = post(&format!(
+            "folder:{}",
+            fold_path(&base.join("misc/wallpapers"))
+        ));
+        assert_eq!(
+            other.creator_key,
+            format!("folder:{}", fold_path(&base.join("misc")))
+        );
+        assert_eq!(
+            (other.creator_name.as_str(), other.title.as_str()),
+            ("misc", "wallpapers")
+        );
+        assert_eq!(g.creators.len(), 4);
+        assert_eq!(g.creators[0].key, other.creator_key);
+        assert_eq!(g.creators[3].posts, 2);
+    }
+
+    #[test]
+    fn odd_records_and_history_do_not_name_posts_wrongly() {
+        let base = Path::new("/dl");
+        let files = vec![
+            // Not `service:creator:post`: left out.
+            (known("h0", "patreon:7", &base.join("x/a.png")), 1),
+            // A folder named only by its id, without a creator folder.
+            (known("h1", "patreon:7:5", &base.join("[5]/a.png")), 2),
+            (known("h2", "patreon:7:6", &base.join("Six/a.png")), 3),
+        ];
+        // A creator download is named after its creator, and a download of
+        // several posts after none: neither is a post's title.
+        let mut all = HistoryEntry::sample("a", 1);
+        all.title = "Aster".into();
+        all.creator = Some(CreatorInfo {
+            service: "patreon".into(),
+            id: "7".into(),
+            name: "Aster".into(),
+        });
+        all.refs = vec![PostRef {
+            service: "patreon".into(),
+            creator_id: "7".into(),
+            post_id: "5".into(),
+        }];
+        let mut blank = HistoryEntry::sample("b", 2);
+        blank.title = "  ".into();
+        blank.creator = None;
+        blank.refs = vec![PostRef {
+            service: "patreon".into(),
+            creator_id: "7".into(),
+            post_id: "6".into(),
+        }];
+        let g = build(&files, &[all, blank], &[], &[], |_| Some(1));
+        assert_eq!(g.posts.len(), 2);
+        assert_eq!(g.posts[0].title, "Six");
+        assert_eq!(g.posts[1].title, "5");
+        assert_eq!(g.posts[1].creator_name, "Aster");
+    }
+
+    #[test]
+    fn numbers_in_names_sort_as_numbers() {
+        let mut names = vec![
+            "p10.png",
+            "P2.png",
+            "a",
+            "a2",
+            "a10",
+            "99999999999999999999999.png",
+            "3.png",
+        ];
+        names.sort_by(|a, b| natural(a, b));
+        assert_eq!(
+            names,
+            [
+                "3.png",
+                "99999999999999999999999.png",
+                "a",
+                "a2",
+                "a10",
+                "P2.png",
+                "p10.png"
+            ]
+        );
+    }
+
+    #[test]
+    fn each_kind_of_file_is_served_as_its_type() {
+        let dir = tempfile::tempdir().unwrap();
+        let types = [
+            ("png", "image/png"),
+            ("JPG", "image/jpeg"),
+            ("jpeg", "image/jpeg"),
+            ("jfif", "image/jpeg"),
+            ("gif", "image/gif"),
+            ("webp", "image/webp"),
+            ("bmp", "image/bmp"),
+            ("avif", "image/avif"),
+            ("mp4", "video/mp4"),
+            ("m4v", "video/mp4"),
+            ("webm", "video/webm"),
+            ("mov", "video/quicktime"),
+            ("mkv", "video/x-matroska"),
+            ("ogv", "video/ogg"),
+        ];
+        for (ext, mime_type) in types {
+            let path = dir.path().join(format!("f.{ext}"));
+            std::fs::write(&path, b"x").unwrap();
+            let served = serve_file(&path, None);
+            assert_eq!(served.status, 200, "{ext}");
+            assert!(
+                served
+                    .headers
+                    .contains(&("Content-Type", mime_type.to_string())),
+                "{ext}: {:?}",
+                served.headers
+            );
+        }
+        assert_eq!(mime(Path::new("a.txt")), "application/octet-stream");
+        assert_eq!(kind_of(Path::new("no-extension")), None);
+        assert_eq!(serve_file(&dir.path().join("gone.png"), None).status, 404);
+        assert_eq!(serve_thumb(&dir.path().join("gone.jpg")).status, 404);
+    }
+
+    #[test]
+    fn a_long_video_starts_with_one_chunk_and_a_huge_image_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let sized = |name: &str, len: u64| {
+            let path = dir.path().join(name);
+            File::create(&path).unwrap().set_len(len).unwrap();
+            path
+        };
+        let video = sized("long.mp4", WHOLE_VIDEO + 1);
+        for range in [None, Some("lines=1-2")] {
+            let served = serve_file(&video, range);
+            assert_eq!(served.status, 206, "{range:?}");
+            assert_eq!(served.body.len() as u64, CHUNK);
+            assert!(served.headers.contains(&(
+                "Content-Range",
+                format!("bytes 0-{}/{}", CHUNK - 1, WHOLE_VIDEO + 1)
+            )));
+        }
+        let huge = serve_file(&sized("huge.png", WHOLE_MAX + 1), None);
+        assert_eq!((huge.status, huge.body.len()), (413, 0));
+        assert_eq!(read_range("bytes=1", 10), Range::Unreadable);
+        assert_eq!(read_range("bytes=-x", 10), Range::Unreadable);
+        assert_eq!(read_range("bytes=1-x", 10), Range::Unreadable);
+        // A last byte too big for a number is "to the end".
+        assert_eq!(
+            read_range("bytes=1-99999999999999999999999", 10),
+            Range::Span(1, 9)
+        );
+        // More than there is memory for: refused, not an abort.
+        let err = read_exactly(&video, 0, u64::MAX).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::OutOfMemory);
+    }
+
+    #[test]
+    fn big_images_are_read_whole_a_few_at_a_time() {
+        use std::time::Duration;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("big.png");
+        File::create(&path)
+            .unwrap()
+            .set_len(WHOLE_VIDEO + 1)
+            .unwrap();
+        let turns: Vec<BigRead> = (0..BIG_READS_AT_ONCE).map(|_| BigRead::wait()).collect();
+        let (send, receive) = std::sync::mpsc::channel();
+        let reader = std::thread::spawn(move || {
+            let served = serve_file(&path, None);
+            send.send((served.status, served.body.len() as u64))
+                .unwrap();
+        });
+        // Every turn is taken: nothing is answered meanwhile.
+        assert!(receive.recv_timeout(Duration::from_millis(300)).is_err());
+        drop(turns);
+        assert_eq!(
+            receive.recv_timeout(Duration::from_secs(30)).unwrap(),
+            (200, WHOLE_VIDEO + 1)
+        );
+        reader.join().unwrap();
+    }
+
+    /// A file that is there but cannot be read gets an error, whole or in part.
+    #[cfg(windows)]
+    #[test]
+    fn a_file_another_program_holds_is_an_error() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("held.png");
+        std::fs::write(&path, b"12345").unwrap();
+        let held = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&path)
+            .unwrap();
+        for range in [None, Some("bytes=1-2")] {
+            let served = serve_file(&path, range);
+            assert_eq!((served.status, served.body.len()), (500, 0), "{range:?}");
+        }
+        drop(held);
+        assert_eq!(serve_file(&path, Some("bytes=1-2")).body, b"23");
+    }
+
+    #[test]
+    fn a_thumbnail_that_cannot_be_made_leaves_nothing_behind() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("a.png");
+        image::RgbImage::new(4, 4).save(&src).unwrap();
+        let broken = dir.path().join("broken.png");
+        std::fs::write(&broken, b"not a picture").unwrap();
+        let out = dir.path().join("out");
+        assert!(make_thumbnail(&dir.path().join("gone.png"), &out.join("t.jpg")).is_err());
+        assert!(make_thumbnail(&broken, &out.join("t.jpg")).is_err());
+        assert!(!out.exists());
+        assert_eq!(make_thumbnail(&src, Path::new("")), Err("no folder".into()));
+        // The thumbnail folder is a file.
+        assert!(make_thumbnail(&src, &broken.join("t.jpg")).is_err());
+        assert_eq!(std::fs::read(&broken).unwrap(), b"not a picture");
+        // A name too long for the file written aside.
+        assert!(make_thumbnail(&src, &out.join("n".repeat(250))).is_err());
+        // A folder has the thumbnail's name: the file written aside goes.
+        let taken = out.join("t.jpg");
+        std::fs::create_dir_all(taken.join("inside")).unwrap();
+        assert!(make_thumbnail(&src, &taken).is_err());
+        let left: Vec<String> = std::fs::read_dir(&out)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(left, ["t.jpg"]);
+        assert!(taken.join("inside").is_dir());
+    }
+
+    #[test]
+    fn a_scan_stops_at_its_limits() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut deep = dir.path().to_path_buf();
+        for level in 1..=SCAN_DEPTH + 1 {
+            deep = deep.join("d");
+            std::fs::create_dir_all(&deep).unwrap();
+            std::fs::write(deep.join(format!("{level}.png")), b"x").unwrap();
+        }
+        let found = scan(&[dir.path().to_path_buf(), dir.path().join("gone")]);
+        assert_eq!(found.len(), SCAN_DEPTH);
+        assert!(!found
+            .iter()
+            .any(|f| name_of(&f.path) == format!("{}.png", SCAN_DEPTH + 1)));
+        // Only so many entries are looked at.
+        assert_eq!(scan_within(&[dir.path().join("d")], 1).len(), 1);
+        assert_eq!(scan_within(&[dir.path().to_path_buf()], 0).len(), 0);
+        // A root listed twice is read once.
+        let twice = [dir.path().to_path_buf(), dir.path().to_path_buf()];
+        assert_eq!(scan(&twice).len(), SCAN_DEPTH);
+    }
 }
 
 #[cfg(test)]
@@ -1236,5 +1547,38 @@ mod timing {
                 served.body.len() / 1024
             );
         }
+    }
+
+    #[test]
+    fn reads_post_and_creator_names_only_in_the_apps_own_shape() {
+        assert_eq!(post_id_of("2026-01-01 Set [ab-1_2.3] "), Some("ab-1_2.3"));
+        for name in ["Set", "Set []", "Set [a b]", "[1] Set"] {
+            assert_eq!(post_id_of(name), None, "{name}");
+        }
+        assert_eq!(
+            creator_and_service("Aster (vale) (Patreon)"),
+            Some(("Aster (vale)".into(), "patreon".into()))
+        );
+        for name in ["Aster", "Aster (x)", "Aster (two words)", " (patreon)"] {
+            assert_eq!(creator_and_service(name), None, "{name}");
+        }
+    }
+
+    #[test]
+    fn scans_each_folder_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = |rel: &str| dir.path().join(rel);
+        for rel in ["a/b", "ab"] {
+            std::fs::create_dir_all(at(rel)).unwrap();
+        }
+        let kept = roots(vec![
+            at("ab"),
+            at("a/b"),
+            at("a"),
+            at("a"),
+            at("missing"),
+            PathBuf::from("a"),
+        ]);
+        assert_eq!(kept, [at("a"), at("ab")]);
     }
 }

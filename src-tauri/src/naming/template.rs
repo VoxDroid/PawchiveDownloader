@@ -387,6 +387,71 @@ mod tests {
         assert!(parse_date(Some("2026-11-17")).is_some());
         assert!(parse_date(Some("garbage")).is_none());
     }
+
+    #[test]
+    fn missing_values_fall_back_or_stay_empty() {
+        let bare = NameContext {
+            service: "fanbox@kemono".into(),
+            creator_id: "42".into(),
+            post_id: "777".into(),
+            index: 3,
+            count: 120,
+            ..Default::default()
+        };
+        // Without names the ids stand in.
+        assert_eq!(
+            render_template("{site}/{service}/{creator} {creator_id} {title}", &bare),
+            "Kemono/fanbox/42 42 777"
+        );
+        assert_eq!(render_template("[{hash}{published}{added}]", &bare), "[]");
+        assert_eq!(
+            render_template("{index} {index:} {index:x}", &bare),
+            "003 003 003"
+        );
+        let added = NameContext {
+            added: Some("2026-02-03T04:05".into()),
+            hash: Some("abc".into()),
+            ..bare.clone()
+        };
+        assert_eq!(
+            render_template("{ADDED} {added:DD.MM} {hash:0}", &added),
+            "2026-02-03 03.02 abc"
+        );
+        // Without a queue time the date is today's.
+        let before = format_date(&Local::now(), "YYYY-MM-DD");
+        let date = render_template("{date}", &bare);
+        assert!(date == before || date == format_date(&Local::now(), "YYYY-MM-DD"));
+        // A value with nothing usable in it leaves nothing.
+        let dots = NameContext {
+            post_title: "...".into(),
+            ..bare
+        };
+        assert_eq!(render_template("a{title}b", &dots), "ab");
+        assert!(parse_date(Some("  ")).is_none());
+        assert_eq!(stem("noext", ""), "noext");
+    }
+
+    #[test]
+    fn a_file_never_ends_up_without_a_name() {
+        let mut c = ctx();
+        assert_eq!(
+            build_file_path("", "", &c),
+            "07_Pic One.PNG",
+            "an empty template is the default one"
+        );
+        c.ext = "bin".into();
+        assert_eq!(build_file_path("", "{added}", &c), "Pic One.PNG.bin");
+        c.file_name.clear();
+        c.ext.clear();
+        assert_eq!(build_file_path("", "{added}", &c), "777_7");
+        assert_eq!(build_file_path("", ".", &c), "777_7");
+        assert_eq!(build_folder_path("{added}", &c), "");
+        assert_eq!(
+            build_archive_path("{title}", "", &c),
+            "Aster_ Vale - 2026-03-04 Forest _ Studies [777].zip"
+        );
+        assert_eq!(build_archive_path("Flat", "{added}", &c), "Flat/777.zip");
+    }
 }
 
 #[cfg(test)]

@@ -528,3 +528,160 @@ pub fn compute_stats(items: &[Item]) -> JobStats {
     }
     s
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::pawchive::urls::page;
+
+    fn of(service: &str, creator_id: &str, post_id: &str) -> PostRef {
+        PostRef {
+            service: service.into(),
+            creator_id: creator_id.into(),
+            post_id: post_id.into(),
+        }
+    }
+
+    #[test]
+    fn a_download_leads_back_to_its_post_or_creator() {
+        let creator = CreatorInfo {
+            service: "fanbox".into(),
+            id: "5".into(),
+            name: "Cat".into(),
+        };
+        let one = of("patreon", "7", "1");
+        let same = [one.clone(), of("patreon", "7", "2")];
+        let mixed = [one.clone(), of("patreon", "8", "2")];
+        assert_eq!(
+            browse_url(Some(&creator), std::slice::from_ref(&one)),
+            Some(page::post("patreon", "7", "1"))
+        );
+        assert_eq!(
+            browse_url(Some(&creator), &mixed),
+            Some(page::creator("fanbox", "5"))
+        );
+        assert_eq!(browse_url(None, &same), Some(page::creator("patreon", "7")));
+        assert_eq!(browse_url(None, &mixed), None);
+        assert_eq!(browse_url(None, &[]), None);
+    }
+
+    #[test]
+    fn a_job_takes_what_was_asked_over_the_settings() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = |name: &str| dir.path().join(name).to_string_lossy().into_owned();
+        let mut settings = Settings {
+            download_dir: folder("settings"),
+            fast_mode: true,
+            ..Default::default()
+        };
+        settings.categories.insert(FileCategory::Video, false);
+        let none = JobOptions::from_settings(&settings, &JobOverrides::default());
+        // Fast mode takes every kind of file, unless kinds were picked.
+        assert_eq!(none.categories, FileCategory::ALL.to_vec());
+        assert_eq!(none.download_dir, settings.download_dir);
+        let mut request = JobRequest::Refs {
+            title: None,
+            creator: None,
+            refs: vec![],
+            options: JobOverrides::default(),
+        };
+        let asked = request.options_mut();
+        asked.categories = Some(vec![FileCategory::Image]);
+        asked.download_dir = Some(folder("other"));
+        let picked = JobOptions::from_settings(&settings, asked);
+        assert_eq!(picked.categories, [FileCategory::Image]);
+        assert_eq!(picked.download_dir, folder("other"));
+        // A folder that cannot be used is not.
+        asked.download_dir = Some("not/absolute".into());
+        let unusable = JobOptions::from_settings(&settings, asked);
+        assert_eq!(unusable.download_dir, settings.download_dir);
+        // A job saved before archives could be unpacked leaves them.
+        let mut saved = serde_json::to_value(&none).unwrap();
+        saved.as_object_mut().unwrap().remove("extractArchives");
+        let old: JobOptions = serde_json::from_value(saved).unwrap();
+        assert_eq!(old.extract_archives, "off");
+    }
+
+    #[test]
+    fn a_jobs_numbers_add_up_from_its_items() {
+        let creator = CreatorInfo {
+            service: "fanbox".into(),
+            id: "5".into(),
+            name: "Cat".into(),
+        };
+        let options = JobOptions::from_settings(&Settings::default(), &JobOverrides::default());
+        let item = |status, reason, bytes, total_bytes| {
+            let mut item = crate::jobs::plan::announcements_item(&options, &creator, 0);
+            item.status = status;
+            item.skip_reason = reason;
+            item.bytes = bytes;
+            item.total_bytes = total_bytes;
+            item
+        };
+        let items = [
+            item(ItemStatus::Done, None, 10, 10),
+            item(ItemStatus::Failed, None, 3, 0),
+            item(ItemStatus::Skipped, Some(SkipReason::Duplicate), 0, 0),
+            item(ItemStatus::Skipped, Some(SkipReason::Exists), 0, 0),
+            item(ItemStatus::Skipped, Some(SkipReason::Empty), 0, 0),
+            item(ItemStatus::Cancelled, None, 0, 0),
+            item(ItemStatus::Active, None, 5, 20),
+            // Size not known yet.
+            item(ItemStatus::Active, None, 7, 0),
+            item(ItemStatus::Pending, None, 0, 4),
+        ];
+        let s = compute_stats(&items);
+        assert_eq!(
+            (s.total, s.done, s.failed, s.skipped, s.already),
+            (9, 1, 1, 3, 2)
+        );
+        assert_eq!((s.cancelled, s.active, s.partial), (1, 2, 0.25));
+        assert_eq!((s.bytes, s.total_bytes), (25, 44));
+        assert!(items[6].is_open() && items[8].is_open() && !items[0].is_open());
+
+        let mut other = items[0].clone();
+        assert_eq!((other.kind_name(), other.hash()), ("text", None));
+        for (kind, name) in [
+            (
+                ItemKind::File {
+                    source: FileSource {
+                        url: None,
+                        relay: false,
+                        path: String::new(),
+                        name: String::new(),
+                        thumbnail: None,
+                    },
+                    hash: Some("h".into()),
+                    category: FileCategory::Image,
+                },
+                "file",
+            ),
+            (ItemKind::Text { text: "t".into() }, "text"),
+            (
+                ItemKind::Comments {
+                    title: "t".into(),
+                    url: "u".into(),
+                },
+                "text",
+            ),
+            (
+                ItemKind::Zip {
+                    entries: vec![],
+                    parts: 0,
+                },
+                "zip",
+            ),
+            (
+                ItemKind::External {
+                    url: "https://mega.nz/folder/x#k".into(),
+                    host: crate::hosts::detect("https://mega.nz/folder/x#k").unwrap(),
+                },
+                "link",
+            ),
+        ] {
+            other.kind = kind;
+            assert_eq!(other.kind_name(), name);
+            assert_eq!(other.hash(), (name == "file").then_some("h"));
+        }
+    }
+}

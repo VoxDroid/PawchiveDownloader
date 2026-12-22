@@ -65,12 +65,22 @@ pub struct LocalFile {
 /// downloads still in progress and without the folder `skip` (the app's
 /// own data). Blocking.
 pub fn list_files(root: &Path, skip: &Path, cancel: &CancellationToken) -> Vec<LocalFile> {
+    list_files_within(root, skip, cancel, MAX_FILES)
+}
+
+/// `list_files`, reading no further folder once it has `most` files.
+fn list_files_within(
+    root: &Path,
+    skip: &Path,
+    cancel: &CancellationToken,
+    most: usize,
+) -> Vec<LocalFile> {
     let skip = fold_path(skip);
     let mut out = Vec::new();
     let mut stack = vec![(root.to_path_buf(), 0usize)];
     let mut visited = HashSet::new();
     while let Some((dir, depth)) = stack.pop() {
-        if cancel.is_cancelled() || out.len() >= MAX_FILES {
+        if cancel.is_cancelled() || out.len() >= most {
             break;
         }
         if !visited.insert(fold_path(&dir)) {
@@ -1022,6 +1032,15 @@ fn order(moves: Vec<Move>, given: &HashSet<String>) -> Vec<Move> {
 /// Moves one file without ever replacing another: renamed where it can be,
 /// else copied, checked and then deleted (to another drive).
 pub fn move_file(from: &Path, to: &Path) -> std::io::Result<()> {
+    move_file_by(from, to, &rename_new)
+}
+
+/// `move_file` with the rename given, so the copy can be tried on one drive.
+fn move_file_by(
+    from: &Path,
+    to: &Path,
+    rename: &dyn Fn(&Path, &Path) -> std::io::Result<()>,
+) -> std::io::Result<()> {
     let taken = || {
         std::io::Error::new(
             std::io::ErrorKind::AlreadyExists,
@@ -1037,7 +1056,7 @@ pub fn move_file(from: &Path, to: &Path) -> std::io::Result<()> {
     if let Some(dir) = to.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    match rename_new(from, to) {
+    match rename(from, to) {
         Ok(()) => return Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => return Err(taken()),
         // Another drive, or a file in use: copied below.
@@ -1083,7 +1102,7 @@ pub fn move_file(from: &Path, to: &Path) -> std::io::Result<()> {
             #[cfg(unix)]
             let _ = std::fs::set_permissions(&part, meta.permissions());
         }
-        rename_new(&part, to)
+        rename(&part, to)
     })();
     if let Err(e) = copied {
         let _ = std::fs::remove_file(&part);
@@ -1361,7 +1380,9 @@ pub fn apply(
             if !m.hop && m.origin.is_some() {
                 step_back(m, &mut log, &mut written);
             }
-            report.failed.push((name, String::clone(reason)));
+            if !m.hop {
+                report.failed.push((name, String::clone(reason)));
+            }
             continue;
         }
         if let Some(reason) = not_aside.get(&fold_path(&m.from)) {
@@ -1409,7 +1430,10 @@ pub fn apply(
                         .record_file(hash, post, &m.to.to_string_lossy(), m.saved);
                 }
             }
-            report.failed.push((name, reason.clone()));
+            // Its own move, still to come, tells of the file.
+            if !m.hop {
+                report.failed.push((name, reason.clone()));
+            }
             stopped = Some(reason);
             continue;
         }
@@ -1461,7 +1485,8 @@ pub fn apply(
     drop(log);
     // A run with nothing to undo (no move, or only steps aside put back)
     // leaves no log, so the one before stays the one undo takes back.
-    if written == 0 || read_log(&log_path).steps().is_empty() {
+    let nothing = |log: Log| log.steps().is_empty();
+    if written == 0 || read_log(&log_path).is_ok_and(nothing) {
         let _ = std::fs::remove_file(&log_path);
     }
     Ok(report)
@@ -1609,26 +1634,27 @@ impl Log {
     }
 }
 
-fn read_log(path: &Path) -> Log {
+/// What a log holds. One that cannot be read now (another program has it
+/// open) is an error, never an empty log: that would lose the way back.
+fn read_log(path: &Path) -> std::io::Result<Log> {
     let mut log = Log::default();
-    let Ok(file) = std::fs::File::open(path) else {
-        return log;
-    };
-    for line in std::io::BufReader::new(file).lines().map_while(Result::ok) {
-        if let Ok(l) = serde_json::from_str::<Logged>(&line) {
+    // As bytes: a line cut short by a crash must not hide the ones before.
+    let text = std::fs::read(path)?;
+    for line in String::from_utf8_lossy(&text).lines() {
+        if let Ok(l) = serde_json::from_str::<Logged>(line) {
             log.lines.push(l);
-        } else if let Ok(h) = serde_json::from_str::<Header>(&line) {
+        } else if let Ok(h) = serde_json::from_str::<Header>(line) {
             log.roots = h.roots;
-        } else if let Ok(m) = serde_json::from_str::<Marked>(&line) {
+        } else if let Ok(m) = serde_json::from_str::<Marked>(line) {
             log.marked.extend(m.marked);
         }
     }
-    log
+    Ok(log)
 }
 
 pub fn undo_info(data_dir: &Path) -> Option<UndoInfo> {
     let (path, at) = last_log(data_dir)?;
-    let files = read_log(&path).files();
+    let files = read_log(&path).ok()?.files();
     (files > 0).then_some(UndoInfo { at, files })
 }
 
@@ -1649,7 +1675,7 @@ pub fn undo(core: &Core, progress: impl Fn(u32)) -> Result<Report, String> {
     let Some((path, _)) = last_log(&core.data_dir) else {
         return Err("nothing-to-undo".into());
     };
-    let log = read_log(&path);
+    let log = read_log(&path).map_err(|e| e.to_string())?;
     let steps = log.steps();
     if steps.is_empty() {
         return Err("nothing-to-undo".into());
@@ -3578,5 +3604,563 @@ mod tests {
             .map(|f| f.path.file_name().unwrap().to_string_lossy().into_owned())
             .collect();
         assert_eq!(names, ["a.png"]);
+    }
+
+    /// A rename that only works for the copy, as between two drives.
+    fn other_drive(from: &Path, to: &Path) -> std::io::Result<()> {
+        if from.extension().is_some_and(|e| e == "part") {
+            return rename_new(from, to);
+        }
+        Err(std::io::Error::other("another drive"))
+    }
+
+    fn file_names(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(dir)
+            .map(|entries| {
+                entries
+                    .flatten()
+                    .map(|e| e.file_name().to_string_lossy().into_owned())
+                    .collect()
+            })
+            .unwrap_or_default();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn a_move_to_another_drive_copies_checks_and_then_deletes() {
+        let dir = tempfile::tempdir().unwrap();
+        let from = dir.path().join("a/f.txt");
+        write(&from, b"far");
+        let stamp = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_600_000_000);
+        std::fs::File::options()
+            .write(true)
+            .open(&from)
+            .unwrap()
+            .set_modified(stamp)
+            .unwrap();
+        // Someone's file has the first name a copy would take: it stays.
+        let to = dir.path().join("b/f.txt");
+        write(&dir.path().join("b/f.txt.organize.part"), b"theirs");
+        move_file_by(&from, &to, &other_drive).unwrap();
+        assert!(!from.exists());
+        assert_eq!(std::fs::read(&to).unwrap(), b"far");
+        assert_eq!(std::fs::metadata(&to).unwrap().modified().unwrap(), stamp);
+        assert_eq!(
+            file_names(&dir.path().join("b")),
+            ["f.txt", "f.txt.organize.part"]
+        );
+        assert_eq!(
+            std::fs::read(dir.path().join("b/f.txt.organize.part")).unwrap(),
+            b"theirs"
+        );
+    }
+
+    #[test]
+    fn a_copy_that_cannot_take_its_place_keeps_the_original_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let from = dir.path().join("f.txt");
+        write(&from, b"mine");
+        // A file turns up in the new place while the copy is made.
+        let to = dir.path().join("b/f.txt");
+        let late = |a: &Path, b: &Path| -> std::io::Result<()> {
+            if a.extension().is_some_and(|e| e == "part") {
+                std::fs::write(b, b"newer")?;
+                return rename_new(a, b);
+            }
+            other_drive(a, b)
+        };
+        assert!(move_file_by(&from, &to, &late).is_err());
+        assert_eq!(std::fs::read(&from).unwrap(), b"mine");
+        assert_eq!(std::fs::read(&to).unwrap(), b"newer");
+        assert_eq!(file_names(&dir.path().join("b")), ["f.txt"]);
+        // No name is free for the copy.
+        let full = dir.path().join("c/f.txt");
+        for n in 0..1000 {
+            let mut name = numbered(&full, n).into_os_string();
+            name.push(".organize.part");
+            write(Path::new(&name), b"");
+        }
+        let err = move_file_by(&from, &full, &other_drive).unwrap_err();
+        assert_eq!(err.to_string(), "no name free for the copy");
+        assert_eq!(std::fs::read(&from).unwrap(), b"mine");
+        assert!(!full.exists());
+        // A file is where a folder is needed.
+        assert!(move_file(&from, &to.join("g.txt")).is_err());
+        assert_eq!(std::fs::read(&from).unwrap(), b"mine");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_file_that_cannot_be_read_is_not_moved() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let from = dir.path().join("f.txt");
+        write(&from, b"mine");
+        let held = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&from)
+            .unwrap();
+        assert!(move_file(&from, &dir.path().join("b/f.txt")).is_err());
+        assert_eq!(hash_file(&from, &CancellationToken::new()), None);
+        drop(held);
+        assert!(file_names(&dir.path().join("b")).is_empty());
+        assert_eq!(std::fs::read(&from).unwrap(), b"mine");
+    }
+
+    #[test]
+    fn a_folder_is_read_only_so_far() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let mut deep = root.to_path_buf();
+        for level in 1..=MAX_DEPTH + 1 {
+            deep.push("d");
+            write(&deep.join(format!("{level:02}.png")), b"1");
+        }
+        let skip = root.join("data");
+        let cancel = CancellationToken::new();
+        let found = list_files(root, &skip, &cancel);
+        assert_eq!(found.len(), MAX_DEPTH);
+        assert!(found
+            .iter()
+            .all(|f| !f.path.ends_with(format!("{}.png", MAX_DEPTH + 1))));
+        // Past the most files, no further folder is read.
+        assert_eq!(list_files_within(root, &skip, &cancel, 2).len(), 2);
+        assert!(list_files(&root.join("gone"), &skip, &cancel).is_empty());
+        assert_eq!(hash_file(&root.join("gone"), &cancel), None);
+        cancel.cancel();
+        assert!(list_files(root, &skip, &cancel).is_empty());
+        assert_eq!(hash_file(&root.join("d/01.png"), &cancel), None);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn hidden_and_system_files_are_left_alone() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        for (name, attributes) in [("hidden.png", 0x2), ("system.png", 0x4), ("a.png", 0x80)] {
+            std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .attributes(attributes)
+                .open(dir.path().join(name))
+                .unwrap();
+        }
+        let files = list_files(dir.path(), Path::new("x"), &CancellationToken::new());
+        assert_eq!(files.len(), 1, "{files:?}");
+        assert!(files[0].path.ends_with("a.png"));
+    }
+
+    #[test]
+    fn odd_records_and_folders_still_give_the_right_clue() {
+        let root = Path::new("/d");
+        let a = root.join("patreon/4821/a.png");
+        let b = root.join("loose.png");
+        // Records that are not `service:creator:post` say nothing.
+        let known = HashMap::from([
+            (fold_path(&a), "patreon".to_string()),
+            (fold_path(&b), String::new()),
+        ]);
+        assert_eq!(
+            clues(
+                root,
+                &[file(&a), file(&b), file(Path::new("/e/x.png"))],
+                &known
+            ),
+            vec![(
+                Clue::Path {
+                    service: "patreon".into(),
+                    id: "4821".into()
+                },
+                1
+            )]
+        );
+        // KemonoDownloader's single posts are not a creator's id.
+        assert_eq!(
+            folder_clue(root, &root.join("fanbox/12345_Title/a.png")),
+            Some(Clue::Numbered {
+                id: "12345".into(),
+                name: "Title".into()
+            })
+        );
+        assert_eq!(
+            folder_clue(root, &root.join("fanbox/not an id/a.png")),
+            None
+        );
+        assert_eq!(folder_clue(root, &root.join("fanbox/a.png")), None);
+        assert_eq!(numbered_folder("_x"), None);
+    }
+
+    #[test]
+    fn names_that_are_all_taken_are_not_written_over() {
+        let path = Path::new("/d/a.png");
+        assert_eq!(free_name(path, |_| true), (path.to_path_buf(), false));
+        assert_eq!(number_of(path, Path::new("/e/a (1).png")), None);
+        assert_eq!(number_of(path, Path::new("/d/b (1).png")), None);
+        assert_eq!(number_of(path, Path::new("/d/a (0).png")), None);
+        assert_eq!(number_of(path, Path::new("/d/a (1).jpg")), None);
+        assert_eq!(number_of(path, Path::new("/d/a (1).png")), Some(1));
+    }
+
+    fn step(from: &Path, to: &Path) -> Move {
+        let meta = std::fs::metadata(from).ok();
+        Move {
+            from: from.to_path_buf(),
+            to: to.to_path_buf(),
+            hash: None,
+            post: None,
+            title: "Post".into(),
+            creator: "Aster".into(),
+            companion: false,
+            numbered: false,
+            size: meta.as_ref().map_or(1, std::fs::Metadata::len),
+            modified: meta.as_ref().map_or(0, modified_ms),
+            saved: 5,
+            hop: false,
+            origin: None,
+        }
+    }
+
+    #[test]
+    fn a_swap_steps_aside_to_a_name_nothing_has() {
+        let dir = tempfile::tempdir().unwrap();
+        let (a, b) = (dir.path().join("a.png"), dir.path().join("b.png"));
+        write(&a, b"a");
+        write(&b, b"b");
+        let aside = |n: u32| {
+            let mut name = numbered(&a, n).into_os_string();
+            name.push(".organize-swap");
+            PathBuf::from(name)
+        };
+        let moves = || vec![step(&a, &b), step(&b, &a)];
+        let given = HashSet::from([fold_path(&a), fold_path(&b)]);
+        // A file of the app's swap name is there already: the next one.
+        write(&aside(0), b"left");
+        let ordered = order(moves(), &given);
+        let hop = ordered.iter().find(|m| m.hop).unwrap();
+        assert_eq!(hop.to, aside(1));
+        // Even with every number taken, the file steps aside.
+        let mut full = given.clone();
+        full.extend((0..10_000).map(|n| fold_path(&aside(n))));
+        let ordered = order(moves(), &full);
+        let hop = ordered.iter().find(|m| m.hop).unwrap();
+        assert_eq!(hop.to, hop.from.with_extension("organize-swap"));
+    }
+
+    fn core_in(dir: &Path) -> Arc<Core> {
+        Core::new(crate::core::CoreOptions {
+            data_dir: dir.join("data"),
+            log_file: None,
+            origin_override: Some("http://127.0.0.1:9".into()),
+            in_memory: true,
+            fast_timing: true,
+        })
+        .unwrap()
+    }
+
+    /// Keeps every other program from writing (and reading) a file until
+    /// dropped.
+    #[cfg(windows)]
+    fn lock_log(path: &Path) -> std::fs::File {
+        use std::os::windows::io::AsRawHandle;
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn LockFile(
+                file: *mut std::ffi::c_void,
+                offset_low: u32,
+                offset_high: u32,
+                length_low: u32,
+                length_high: u32,
+            ) -> i32;
+        }
+        let file = std::fs::File::options()
+            .read(true)
+            .write(true)
+            .open(path)
+            .unwrap();
+        // SAFETY: the handle is open for as long as the call.
+        let locked = unsafe { LockFile(file.as_raw_handle().cast(), 0, 0, u32::MAX, 0) };
+        assert_ne!(locked, 0, "{}", std::io::Error::last_os_error());
+        file
+    }
+
+    /// Another program (a virus scanner, say) holding the log as the run
+    /// ends does not take the way back.
+    #[cfg(windows)]
+    #[test]
+    fn a_log_that_cannot_be_read_as_the_run_ends_is_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_in(dir.path());
+        let root = dir.path().join("files");
+        let (old, new) = (root.join("old"), root.join("new"));
+        write(&old.join("a.png"), b"a");
+        write(&old.join("b.png"), b"b");
+        let moves = ["a.png", "b.png"].map(|n| step(&old.join(n), &new.join(n)));
+        std::fs::remove_file(old.join("b.png")).unwrap();
+        let lock = Mutex::new(None);
+        let report = apply(&core, &moves, &[], &[&root], |n| {
+            if n == 1 {
+                *lock.lock() = Some(lock_log(&last_log(&core.data_dir).unwrap().0));
+            }
+        })
+        .unwrap();
+        assert_eq!((report.moved, report.failed.len()), (1, 1), "{report:?}");
+        assert_eq!(undo_info(&core.data_dir), None);
+        assert_ne!(undo(&core, |_| {}).unwrap_err(), "nothing-to-undo");
+        *lock.lock() = None;
+        assert_eq!(undo(&core, |_| {}).unwrap().moved, 1);
+        assert_eq!(file_names(&old), ["a.png"]);
+    }
+
+    /// The disk fills, say, part way through a run: a move the undo log
+    /// cannot hold is put back, and nothing more is moved.
+    #[cfg(windows)]
+    #[test]
+    fn a_move_the_undo_log_cannot_hold_is_put_back_and_stops_the_run() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_in(dir.path());
+        let root = dir.path().join("files");
+        let (old, new) = (root.join("old"), root.join("new"));
+        let names = ["a.png", "b.png", "c.png"];
+        for n in names {
+            write(&old.join(n), n.as_bytes());
+        }
+        let moves: Vec<Move> = names
+            .iter()
+            .map(|n| step(&old.join(n), &new.join(n)))
+            .collect();
+        let lock = Mutex::new(None);
+        let logs = logs_dir(&core.data_dir);
+        let report = apply(&core, &moves, &[], &[&root], |n| match n {
+            1 => *lock.lock() = Some(lock_log(&last_log(&core.data_dir).unwrap().0)),
+            2 => *lock.lock() = None,
+            _ => {}
+        })
+        .unwrap();
+        assert_eq!(report.moved, 1, "{report:?}");
+        assert_eq!(report.failed.len(), 2, "{report:?}");
+        assert!(
+            report
+                .failed
+                .iter()
+                .all(|(_, why)| why.starts_with("the undo log could not be written")),
+            "{report:?}"
+        );
+        assert_eq!(file_names(&old), ["b.png", "c.png"]);
+        assert_eq!(file_names(&new), ["a.png"]);
+        // The move that was done can still be undone.
+        assert_eq!(file_names(&logs).len(), 1);
+        assert_eq!(undo(&core, |_| {}).unwrap().moved, 1);
+        assert_eq!(file_names(&old), names);
+    }
+
+    /// The same while files trade places: neither is left under a name of
+    /// the app's own.
+    #[cfg(windows)]
+    #[test]
+    fn a_log_that_fails_on_a_step_aside_leaves_both_files_as_they_were() {
+        for failing in [0u32, 1] {
+            let dir = tempfile::tempdir().unwrap();
+            let core = core_in(dir.path());
+            let root = dir.path().join("files");
+            let (a, b) = (root.join("a.png"), root.join("b.png"));
+            write(&a, b"first");
+            write(&b, b"other");
+            let moves = order(
+                vec![step(&a, &b), step(&b, &a)],
+                &HashSet::from([fold_path(&a), fold_path(&b)]),
+            );
+            assert_eq!(moves.len(), 3);
+            let lock = Mutex::new(None);
+            let report = apply(&core, &moves, &[], &[&root], |n| {
+                if n == failing {
+                    *lock.lock() = Some(lock_log(&last_log(&core.data_dir).unwrap().0));
+                } else if n == 2 {
+                    *lock.lock() = None;
+                }
+            })
+            .unwrap();
+            assert_eq!(report.moved, 0, "{report:?}");
+            let mut failed: Vec<&str> = report.failed.iter().map(|(f, _)| f.as_str()).collect();
+            failed.sort_unstable();
+            assert_eq!(failed, [a.to_string_lossy(), b.to_string_lossy()]);
+            assert_eq!(file_names(&root), ["a.png", "b.png"], "{failing}");
+            assert_eq!(std::fs::read(&a).unwrap(), b"first");
+            assert_eq!(std::fs::read(&b).unwrap(), b"other");
+        }
+    }
+
+    #[test]
+    fn a_step_aside_goes_back_and_never_over_a_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let aside = dir.path().join("a.png.organize-swap");
+        let origin = dir.path().join("a.png");
+        let log_path = dir.path().join("log");
+        let mut log = std::fs::File::create(&log_path).unwrap();
+        let mut written = 0;
+        write(&aside, b"mine");
+        let mut m = step(&aside, &dir.path().join("b.png"));
+        // Not a step after a step aside: nothing to do.
+        assert!(step_back(&m, &mut log, &mut written));
+        assert!(aside.exists());
+        m.origin = Some(origin.clone());
+        // A log that cannot be written: the file is where the log has it.
+        #[cfg(windows)]
+        {
+            let lock = lock_log(&log_path);
+            assert!(step_back(&m, &mut log, &mut written));
+            drop(lock);
+            assert_eq!(std::fs::read(&aside).unwrap(), b"mine");
+            assert!(!origin.exists());
+            assert_eq!(written, 0);
+        }
+        // Another file has its name by now: it goes next to it.
+        write(&origin, b"moved in");
+        assert!(step_back(&m, &mut log, &mut written));
+        assert_eq!(std::fs::read(&origin).unwrap(), b"moved in");
+        let beside = dir.path().join("a (1).png");
+        assert_eq!(std::fs::read(&beside).unwrap(), b"mine");
+        assert_eq!(written, 1);
+        // Gone meanwhile, or no way back: nothing is logged.
+        assert!(step_back(&m, &mut log, &mut written));
+        write(&aside, b"again");
+        m.origin = Some(origin.join("under a file.png"));
+        assert!(step_back(&m, &mut log, &mut written));
+        assert_eq!(std::fs::read(&aside).unwrap(), b"again");
+        assert_eq!(written, 1);
+    }
+
+    #[test]
+    fn a_run_without_a_log_moves_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_in(dir.path());
+        let from = dir.path().join("a.png");
+        write(&from, b"mine");
+        write(&logs_dir(&core.data_dir), b"in the way");
+        let moves = [step(&from, &dir.path().join("x/a.png"))];
+        assert!(apply(&core, &moves, &[], &[dir.path()], |_| {}).is_err());
+        assert_eq!(std::fs::read(&from).unwrap(), b"mine");
+        assert!(!dir.path().join("x").exists());
+    }
+
+    #[test]
+    fn a_run_clears_half_copies_and_keeps_the_log_of_the_run_before() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_in(dir.path());
+        let root = dir.path().join("files");
+        let (old, new) = (root.join("old"), root.join("new"));
+        write(&old.join("a.png"), b"a");
+        write(&new.join("a.png.organize.part"), b"half");
+        write(&new.join("theirs.part"), b"keep");
+        std::fs::create_dir_all(new.join("folder.organize.part")).unwrap();
+        let report = apply(
+            &core,
+            &[step(&old.join("a.png"), &new.join("a.png"))],
+            &[],
+            &[&root],
+            |_| {},
+        )
+        .unwrap();
+        assert_eq!(report.moved, 1);
+        assert_eq!(
+            file_names(&new),
+            ["a.png", "folder.organize.part", "theirs.part"]
+        );
+        let before = undo_info(&core.data_dir).unwrap();
+        // A run that moves nothing leaves no log of its own.
+        let gone = step(&old.join("gone.png"), &new.join("gone.png"));
+        let report = apply(&core, &[gone], &[], &[&root], |_| {}).unwrap();
+        assert_eq!((report.moved, report.failed.len()), (0, 1));
+        assert_eq!(undo_info(&core.data_dir), Some(before));
+    }
+
+    #[test]
+    fn undo_with_nothing_to_undo_says_so() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_in(dir.path());
+        assert_eq!(undo(&core, |_| {}).unwrap_err(), "nothing-to-undo");
+        assert_eq!(undo_info(&core.data_dir), None);
+        let logs = logs_dir(&core.data_dir);
+        write(&logs.join("notes.jsonl"), b"not a run's");
+        write(&logs.join("5.jsonl"), b"{\"roots\":[]}\nnot json\n");
+        assert_eq!(undo_info(&core.data_dir), None);
+        assert_eq!(undo(&core, |_| {}).unwrap_err(), "nothing-to-undo");
+        assert!(logs.join("5.jsonl").exists());
+        assert!(read_log(&logs.join("gone.jsonl")).is_err());
+    }
+
+    /// A log that cannot be rewritten is kept as it was, and undo says so.
+    #[test]
+    fn a_log_that_cannot_be_replaced_is_kept() {
+        for (blocked, files_back) in [("5.jsonl.undone", true), ("5.jsonl.new", false)] {
+            let dir = tempfile::tempdir().unwrap();
+            let core = core_in(dir.path());
+            let (from, to) = (dir.path().join("a.png"), dir.path().join("b.png"));
+            write(&to, b"mine");
+            let logs = logs_dir(&core.data_dir);
+            std::fs::create_dir_all(logs.join(blocked).join("x")).unwrap();
+            let mut entry = line(&from.to_string_lossy(), &to.to_string_lossy(), false, false);
+            if !files_back {
+                // Changed since: the line stays, so the log is rewritten.
+                entry.size = Some(999);
+                write(&from, b"taken");
+                entry.size = None;
+            }
+            let mut log = std::fs::File::create(logs.join("5.jsonl")).unwrap();
+            write_line(&mut log, &entry).unwrap();
+            drop(log);
+            let before = std::fs::read(logs.join("5.jsonl")).unwrap();
+            assert!(undo(&core, |_| {}).is_err(), "{blocked}");
+            assert_eq!(std::fs::read(logs.join("5.jsonl")).unwrap(), before);
+            if files_back {
+                assert_eq!(std::fs::read(&from).unwrap(), b"mine");
+                assert!(!to.exists());
+            } else {
+                assert_eq!(std::fs::read(&from).unwrap(), b"taken");
+                assert_eq!(std::fs::read(&to).unwrap(), b"mine");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn creators_the_app_knows_are_named_without_asking_a_site() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_in(dir.path());
+        let root = dir.path().join("files");
+        let relative = Organizer::find(&core, Some("files".into())).await;
+        assert_eq!(relative.err().as_deref(), Some("folder-missing"));
+        let gone = Organizer::find(&core, Some(root.to_string_lossy().into_owned())).await;
+        assert_eq!(gone.err().as_deref(), Some("folder-missing"));
+
+        for rel in [
+            "Aster (patreon)/a.png",
+            "Aster (patreon)/b.png",
+            "9_Bee/c.png",
+        ] {
+            write(&root.join(rel), rel.as_bytes());
+        }
+        for (job, id, service, name) in
+            [("a", "7", "patreon", "Aster"), ("b", "9", "fanbox", "Bee")]
+        {
+            let mut entry = crate::store::records::HistoryEntry::sample(job, 1);
+            entry.creator = Some(CreatorInfo {
+                service: service.into(),
+                id: id.into(),
+                name: name.into(),
+            });
+            core.store.add_history(&entry).unwrap();
+        }
+        let found = Organizer::find(&core, Some(root.to_string_lossy().into_owned()))
+            .await
+            .unwrap();
+        assert_eq!(found.files, 3);
+        let creators: Vec<_> = found
+            .creators
+            .iter()
+            .map(|c| (c.service.as_str(), c.id.as_str(), c.files))
+            .collect();
+        assert_eq!(creators, [("patreon", "7", 2), ("fanbox", "9", 1)]);
+        assert!(found.unmatched.is_empty(), "{:?}", found.unmatched);
     }
 }
