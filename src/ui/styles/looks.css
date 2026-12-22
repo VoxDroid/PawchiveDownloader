@@ -23,7 +23,19 @@
 
 #app[data-look]:not([data-look='standard'])
   main
-  :is(.card, .job, div.stat, .tile, .topic, .hero, .feature, .update, .console, .creators, .rows),
+  :is(
+    .card,
+    .job,
+    div.stat,
+    .tile,
+    .topic,
+    .hero:not(.creator > .hero),
+    .feature,
+    .update,
+    .console,
+    .creators,
+    .rows
+  ),
 #app[data-look]:not([data-look='standard']) .dialog {
   border-radius: var(--hand-r-lg);
 }
@@ -130,7 +142,19 @@
 
 #app[data-look='sketchbook']
   main
-  :is(.card, .job, div.stat, .tile, .topic, .hero, .feature, .update, .console, .creators, .rows),
+  :is(
+    .card,
+    .job,
+    div.stat,
+    .tile,
+    .topic,
+    .hero:not(.creator > .hero),
+    .feature,
+    .update,
+    .console,
+    .creators,
+    .rows
+  ),
 #app[data-look='sketchbook'] .dialog {
   border: 1.5px solid rgb(44 43 49 / 0.7);
   box-shadow: 3px 4px 0 rgb(44 43 49 / 0.07);
@@ -201,7 +225,19 @@
 
 #app[data-look='riso']
   main
-  :is(.card, .job, div.stat, .tile, .topic, .hero, .feature, .update, .console, .creators, .rows),
+  :is(
+    .card,
+    .job,
+    div.stat,
+    .tile,
+    .topic,
+    .hero:not(.creator > .hero),
+    .feature,
+    .update,
+    .console,
+    .creators,
+    .rows
+  ),
 #app[data-look='riso'] .dialog {
   background: var(--bg);
   border: 2px solid #4636c4;
@@ -312,7 +348,19 @@
 
 #app[data-look='blueprint']
   main
-  :is(.card, .job, div.stat, .tile, .topic, .hero, .feature, .update, .console, .creators, .rows),
+  :is(
+    .card,
+    .job,
+    div.stat,
+    .tile,
+    .topic,
+    .hero:not(.creator > .hero),
+    .feature,
+    .update,
+    .console,
+    .creators,
+    .rows
+  ),
 #app[data-look='blueprint'] .dialog {
   border: 1.5px dashed rgb(238 243 255 / 0.42);
   border-radius: 6px;
@@ -386,7 +434,19 @@
 
 #app[data-look='neon']
   main
-  :is(.card, .job, div.stat, .tile, .topic, .hero, .feature, .update, .console, .creators, .rows),
+  :is(
+    .card,
+    .job,
+    div.stat,
+    .tile,
+    .topic,
+    .hero:not(.creator > .hero),
+    .feature,
+    .update,
+    .console,
+    .creators,
+    .rows
+  ),
 #app[data-look='neon'] .dialog {
   border: 1px solid rgb(139 124 246 / 0.45);
   box-shadow: var(--tube);
@@ -476,7 +536,19 @@
 
 #app[data-look='sticker']
   main
-  :is(.card, .job, div.stat, .tile, .topic, .hero, .feature, .update, .console, .creators, .rows),
+  :is(
+    .card,
+    .job,
+    div.stat,
+    .tile,
+    .topic,
+    .hero:not(.creator > .hero),
+    .feature,
+    .update,
+    .console,
+    .creators,
+    .rows
+  ),
 #app[data-look='sticker'] .dialog {
   border: 3px solid #dcd6ff;
   border-radius: 18px;
@@ -563,4 +635,34 @@
   :is(main :is(.card, .tile, .topic, .feature), .btn, .layout > nav a, .tabs a):focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
+}
+
+/* The standard look: the main button is one stroke of the brush. */
+#app[data-look='standard'] .btn.primary {
+  position: relative;
+  isolation: isolate;
+  padding-inline: 18px;
+  background: none;
+  box-shadow: none;
+  color: var(--ink-text);
+  font-weight: 700;
+}
+#app[data-look='standard'] .btn.primary:focus-visible {
+  box-shadow: var(--focus-ring);
+}
+#app[data-look='standard'] .btn.primary::before {
+  content: '';
+  position: absolute;
+  inset: -2px;
+  z-index: -1;
+  background: var(--ink-fill);
+  mask: var(--brush) center / 100% 100% no-repeat;
+  transition: background-color var(--dur-fast) var(--ease);
+}
+#app[data-look='standard'] .btn.primary:hover:not(:disabled) {
+  background: none;
+  box-shadow: none;
+}
+#app[data-look='standard'] .btn.primary:hover:not(:disabled)::before {
+  background: color-mix(in srgb, var(--ink-fill) 86%, white);
 }

@@ -4,11 +4,11 @@
   import { fade } from 'svelte/transition';
   import { api } from '../../lib/api';
   import { pageUrls, SITES, type SiteId } from '../../lib/urls';
+  import LoadError from '../../ui/components/LoadError.svelte';
   import Segmented from '../../ui/components/Segmented.svelte';
   import type { JobOverrides, Post } from '../../lib/types';
   import { t } from '../../ui/state/app.svelte';
   import Button from '../../ui/components/Button.svelte';
-  import Empty from '../../ui/components/Empty.svelte';
   import IconButton from '../../ui/components/IconButton.svelte';
   import Spinner from '../../ui/components/Spinner.svelte';
   import TextInput from '../../ui/components/TextInput.svelte';
@@ -142,9 +142,7 @@
   </header>
 
   {#if error && !posts.length}
-    <Empty icon="cloudOff" title={t('listing.loadFailed')} body={error}>
-      <Button icon="retry" onclick={loadMore}>{t('common.retry')}</Button>
-    </Empty>
+    <LoadError title={t('listing.loadFailed')} {error} onretry={loadMore} />
   {:else if loading && !posts.length}
     <div class="loading"><Spinner size={22} /><span>{t('common.loading')}</span></div>
   {:else}

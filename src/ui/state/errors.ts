@@ -23,6 +23,9 @@ export function describeError(error: unknown): string {
   if (raw.startsWith('internal error')) return t('error.internal');
   if (raw === 'timed out') return t('error.timeout');
   if (raw === 'could not connect') return t('error.unreachable');
+  if (raw === 'the disk is full') return t('why.full');
+  if (raw === 'permission denied') return t('why.folder');
+  if (raw.includes('media servers are not answering')) return t('why.busy');
   if (raw === 'connection dropped') return t('error.connection');
   const http = /^HTTP (\d{3})$/.exec(raw);
   if (http) {

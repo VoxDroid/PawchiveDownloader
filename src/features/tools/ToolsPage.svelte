@@ -5,10 +5,13 @@
   import Empty from '../../ui/components/Empty.svelte';
   import Icon from '../../ui/components/Icon.svelte';
   import PageHeader from '../../ui/layout/PageHeader.svelte';
+  import ConnectionHelp from '../settings/ConnectionHelp.svelte';
   import OrganizeTool from './OrganizeTool.svelte';
 </script>
 
 <PageHeader title={t('nav.tools')} description={t('tools.description')} />
+
+<div class="box"><ConnectionHelp /></div>
 
 {#if isAndroid()}
   <Empty icon="tools" title={t('tools.desktopOnly')} />
@@ -26,6 +29,12 @@
 {/if}
 
 <style>
+  .box {
+    margin-bottom: 12px;
+    border-radius: var(--radius-lg);
+    border: 1px solid var(--border);
+    background: var(--bg-elev);
+  }
   .card {
     display: flex;
     align-items: center;

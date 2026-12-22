@@ -9,13 +9,15 @@
   import Button from '../../ui/components/Button.svelte';
   import Icon from '../../ui/components/Icon.svelte';
   import IconButton from '../../ui/components/IconButton.svelte';
-  import Logo from '../../ui/components/Logo.svelte';
   import CreatorSearch from './CreatorSearch.svelte';
   import CreatorView from './CreatorView.svelte';
   import ListingView from './ListingView.svelte';
   import PostView from './PostView.svelte';
   import { batch, clearRecent, loadRecent, type RecentLink } from './batch.svelte';
   import { mentionsSite } from '../../lib/urls';
+  import { portal } from '../../ui/actions/portal';
+  import { isCompact, shell } from '../../ui/state/layout.svelte';
+  import Cat from '../../ui/components/Cat.svelte';
 
   let { active = true }: { active?: boolean } = $props();
 
@@ -42,7 +44,18 @@
   let recent = $state<RecentLink[]>(loadRecent());
   const progress = $derived(overallProgress(app.jobs));
 
-  const scroller = () => field?.closest('main') ?? null;
+  // The link field is one form in three places: the title bar, the start of
+  // the small window and, on Android, the top of this page.
+  const compact = $derived(isCompact());
+  let homeSlot = $state<HTMLElement | null>(null);
+  const slot = $derived(shell.barSlot ?? (compact ? homeSlot : null));
+  $effect(() => {
+    shell.atHome = views.length === 0;
+    shell.browseBack = views.length ? back : null;
+  });
+
+  let page = $state<HTMLElement>();
+  const scroller = () => page?.closest('main') ?? null;
 
   function keyOf(c: Current): string {
     switch (c.kind) {
@@ -83,7 +96,7 @@
 
   function keepScroll() {
     const main = scroller();
-    if (top && main) top.scroll = main.scrollTop;
+    if (active && top && main) top.scroll = main.scrollTop;
   }
 
   /** Shows a page: one already loaded comes back as it was, others load. */
@@ -234,7 +247,13 @@
     [...document.querySelectorAll('[aria-modal="true"]')].some((el) => el.checkVisibility());
 
   onMount(() => {
-    const focus = () => field?.focus();
+    const focus = () => {
+      if (compact && views.length) home();
+      void tick().then(() => {
+        field?.focus();
+        field?.select();
+      });
+    };
     // Ctrl+V anywhere on the page (outside text fields) opens the pasted link.
     const onPaste = (event: ClipboardEvent) => {
       if (!active) return;
@@ -273,7 +292,7 @@
     window.addEventListener('keydown', onKey);
     window.addEventListener('mousedown', onMouse);
     window.addEventListener('mouseup', onMouse);
-    if (!current) field?.focus();
+    if (active && !current) field?.focus();
     return () => {
       window.removeEventListener('pdl:focus-link', focus);
       window.removeEventListener('paste', onPaste);
@@ -286,16 +305,49 @@
   const kindIcon = { post: 'document', creator: 'account', listing: 'list' } as const;
 </script>
 
-<div class="browse">
+{#snippet recents()}
+  <div class="recent">
+    <div class="recent-head">
+      <h3>{t('browse.recent')}</h3>
+      <button
+        class="clear"
+        onclick={() => {
+          clearRecent();
+          recent = [];
+        }}
+      >
+        {t('common.clear')}
+      </button>
+    </div>
+    <ul>
+      {#each recent as link (link.url)}
+        <li>
+          <button onclick={() => openLink(link.url)}>
+            <Icon name={kindIcon[link.kind]} />
+            <span class="truncate">{link.title}</span>
+            <span class="faint when">{fmt.relative(link.at)}</span>
+          </button>
+        </li>
+      {/each}
+    </ul>
+  </div>
+{/snippet}
+
+<div class="browse" class:compact class:fill={current?.kind === 'creator'} bind:this={page}>
   <form
+    use:portal={slot}
     class="linkbar"
+    class:in-bar={shell.barSlot !== null}
+    class:in-home={compact}
+    class:hidden={compact && views.length > 0}
     class:invalid
     onsubmit={(e) => {
       e.preventDefault();
-      void open();
+      if (active) void open();
+      else openLink(input);
     }}
   >
-    {#if current}
+    {#if current && active}
       <IconButton icon="chevronLeft" label={t('browse.back')} onclick={back} />
     {:else}
       <span class="lead"><Icon name="link" /></span>
@@ -307,7 +359,7 @@
       type="text"
       spellcheck="false"
       autocomplete="off"
-      placeholder={t('browse.placeholder')}
+      placeholder={compact ? t('home.field') : t('browse.placeholder')}
       aria-label={t('browse.placeholder')}
       oninput={() => (invalid = false)}
       onpaste={(e) => {
@@ -339,7 +391,7 @@
     </Button>
   </form>
 
-  {#if views.length}
+  {#if views.length && !compact}
     <nav class="trail" aria-label={t('browse.trail')}>
       <button class="crumb home" onclick={home} data-tip={t('browse.home')}>
         <Icon name="compass" />
@@ -417,10 +469,30 @@
     </div>
   {/each}
 
-  {#if !views.length}
+  {#if !views.length && compact}
+    <section class="start" in:fade={{ duration: 200 }}>
+      <button class="cat" onclick={paste} aria-label={t('home.paste')}><Cat size={206} /></button>
+      <h1>{t('home.drop')}</h1>
+      <p class="muted">{t('home.or')}</p>
+      <div class="home-slot" bind:this={homeSlot}></div>
+      <div class="big">
+        <Button variant="primary" size="lg" block onclick={paste}>{t('home.paste')}</Button>
+      </div>
+      <div class="ways">
+        <button onclick={() => openLink('https://pawchive.pw/posts')}>
+          {t('browse.recentPosts')}
+        </button>
+        <button onclick={() => show({ kind: 'search', query: '' }, '')}>
+          {t('browse.findCreators')}
+        </button>
+        <button onclick={() => batch.show('')}>{t('browse.batchTitle')}</button>
+      </div>
+    </section>
+    {#if recent.length}{@render recents()}{/if}
+  {:else if !views.length}
     <section class="welcome" in:fade={{ duration: 200 }}>
       <div class="hello">
-        <Logo size={72} />
+        <Cat size={112} />
         <div>
           <h1>{t('browse.welcomeTitle')}</h1>
           <p>{t('browse.welcomeBody')}</p>
@@ -477,33 +549,7 @@
         </Button>
       </div>
 
-      {#if recent.length}
-        <div class="recent">
-          <div class="recent-head">
-            <h3>{t('browse.recent')}</h3>
-            <button
-              class="clear"
-              onclick={() => {
-                clearRecent();
-                recent = [];
-              }}
-            >
-              {t('common.clear')}
-            </button>
-          </div>
-          <ul>
-            {#each recent as link (link.url)}
-              <li>
-                <button onclick={() => openLink(link.url)}>
-                  <Icon name={kindIcon[link.kind]} />
-                  <span class="truncate">{link.title}</span>
-                  <span class="faint when">{fmt.relative(link.at)}</span>
-                </button>
-              </li>
-            {/each}
-          </ul>
-        </div>
-      {/if}
+      {#if recent.length}{@render recents()}{/if}
 
       <p class="tips faint">
         <Icon name="keyboard" />
@@ -515,8 +561,22 @@
 
 <style>
   .browse {
-    display: grid;
+    display: flex;
+    flex-direction: column;
     gap: 22px;
+    min-height: 100%;
+  }
+  /* A creator's posts scroll on their own; the page around them stays. */
+  .browse.fill {
+    height: 100%;
+    gap: 12px;
+  }
+  .fill .view {
+    flex: 1;
+    min-height: 0;
+  }
+  .fill .trail {
+    margin: -8px 0 0 -8px;
   }
   .linkbar {
     position: sticky;
@@ -565,6 +625,102 @@
   }
   .linkbar.invalid {
     border-color: var(--danger);
+  }
+  /* In the title bar and at the start of the small window: a line to write
+     on, not a box. */
+  .linkbar.in-bar,
+  .linkbar.in-home {
+    position: relative;
+    top: 0;
+    width: 100%;
+    margin: 0;
+    padding: 0 0 0 2px;
+    border: 0;
+    border-bottom: 2px solid var(--accent);
+    border-radius: 0;
+    background: none;
+    backdrop-filter: none;
+    box-shadow: none;
+  }
+  .linkbar.in-bar {
+    height: 36px;
+    max-width: 860px;
+  }
+  .linkbar.in-home {
+    height: 44px;
+  }
+  .linkbar.in-bar::before,
+  .linkbar.in-home::before,
+  .in-home > :global(:not(input)) {
+    display: none;
+  }
+  .linkbar.in-bar:focus-within,
+  .linkbar.in-home:focus-within {
+    border-color: var(--second);
+    outline: none;
+  }
+  .linkbar.in-bar.invalid,
+  .linkbar.in-home.invalid {
+    border-color: var(--danger);
+  }
+  .linkbar.hidden {
+    display: none;
+  }
+  .in-home input {
+    text-align: center;
+  }
+  .start {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 12px 10px 8px;
+    text-align: center;
+  }
+  .cat {
+    padding: 0;
+    border: 0;
+    background: none;
+    transform-origin: 50% 100%;
+    transition: transform var(--dur-slow) var(--spring);
+  }
+  .cat:hover {
+    transform: scale(1.05) rotate(-2.5deg);
+  }
+  .cat:active {
+    transform: scale(0.95, 0.88);
+  }
+  .start h1 {
+    margin-top: 20px;
+    font-size: var(--fs-2xl);
+  }
+  .home-slot {
+    width: 100%;
+    max-width: 380px;
+    margin: 14px 0 18px;
+  }
+  .big {
+    width: 100%;
+    max-width: 348px;
+  }
+  .ways {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 2px 18px;
+    margin-top: 16px;
+  }
+  .ways button {
+    padding: 7px 0;
+    border: 0;
+    background: none;
+    color: var(--accent-strong);
+    font-size: var(--fs-sm);
+  }
+  .ways button:hover {
+    text-decoration: underline;
+    text-underline-offset: 4px;
   }
   .lead {
     display: grid;
@@ -657,16 +813,13 @@
   .welcome {
     display: grid;
     gap: 22px;
-    max-width: 900px;
+    max-width: 1000px;
   }
   .hello {
     display: flex;
     align-items: center;
     gap: 20px;
     padding: 8px 4px 0;
-  }
-  .hello :global(.logo) {
-    transform: rotate(-6deg);
   }
   h1 {
     font-size: var(--fs-2xl);
@@ -680,11 +833,12 @@
   }
   .cards {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(172px, 1fr));
     gap: 12px;
   }
   .card {
     display: grid;
+    align-content: start;
     gap: 6px;
     justify-items: start;
     text-align: left;
@@ -844,9 +998,9 @@
       gap: 14px;
       padding: 4px 0 0;
     }
-    .hello :global(.logo) {
-      width: 52px;
-      height: 52px;
+    .hello :global(.mascot) {
+      width: 76px;
+      height: auto;
       flex: none;
     }
     h1 {

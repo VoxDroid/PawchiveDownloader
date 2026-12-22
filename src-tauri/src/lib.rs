@@ -21,6 +21,7 @@ pub mod settings;
 pub mod store;
 pub mod updates;
 pub mod watch;
+pub mod window;
 
 use std::sync::Arc;
 
@@ -69,8 +70,11 @@ pub fn run() {
         .plugin(
             tauri_plugin_window_state::Builder::new()
                 .with_state_flags(
+                    // The window has its own title bar: a frame saved by a
+                    // version before that must not come back.
                     tauri_plugin_window_state::StateFlags::all()
-                        & !tauri_plugin_window_state::StateFlags::VISIBLE,
+                        & !tauri_plugin_window_state::StateFlags::VISIBLE
+                        & !tauri_plugin_window_state::StateFlags::DECORATIONS,
                 )
                 .build(),
         );
@@ -96,6 +100,13 @@ pub fn run() {
             let app = ctx.app_handle().clone();
             tauri::async_runtime::spawn(async move {
                 responder.respond(app::media_response(&app, &request).await);
+            });
+        })
+        // Pictures and videos of the sites (see net/remote.rs).
+        .register_asynchronous_uri_scheme_protocol("pdl-site", |ctx, request, responder| {
+            let app = ctx.app_handle().clone();
+            tauri::async_runtime::spawn(async move {
+                responder.respond(app::site_response(&app, &request).await);
             });
         })
         .setup(move |app| {
@@ -194,6 +205,11 @@ pub fn run() {
             #[cfg(desktop)]
             {
                 app::build_tray(&handle, &core)?;
+                if core.setup_pending() && !core.settings().side_menu {
+                    if let Some(w) = handle.get_webview_window("main") {
+                        window::start_small(&w);
+                    }
+                }
                 app::spawn_clipboard_watch(handle.clone(), Arc::clone(&core));
                 let start_hidden = minimized_arg || core.settings().start_minimized;
                 if !start_hidden {
@@ -223,6 +239,8 @@ pub fn run() {
             commands::import_settings,
             commands::preview_templates,
             commands::check_proxy_url,
+            commands::check_connection,
+            commands::find_proxies,
             commands::parse_links,
             commands::get_post,
             commands::get_creator,
@@ -301,6 +319,7 @@ pub fn run() {
             commands::open_link_settings,
             commands::open_notification_settings,
             commands::set_system_bars,
+            window::fit_window,
             ui_ready,
             quit_app,
         ])

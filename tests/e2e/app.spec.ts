@@ -124,7 +124,7 @@ test('a hand-drawn look redraws the app and Standard brings it back', async ({ p
   await page.getByRole('button', { name: 'Neon' }).click();
   await expect(page.locator('html')).toHaveAttribute('data-look', 'neon');
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'midnight');
-  await page.getByRole('button', { name: 'Standard' }).click();
+  await page.getByRole('button', { name: 'Standard', exact: true }).click();
   await expect(page.locator('html')).toHaveAttribute('data-look', 'standard');
   await expect(nav.locator('svg.hand')).toHaveCount(0);
 });

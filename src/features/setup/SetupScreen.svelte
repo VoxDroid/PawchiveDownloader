@@ -239,8 +239,8 @@
 
 <style>
   .setup {
-    height: 100vh;
-    height: 100dvh;
+    height: calc(100vh - var(--frame-h));
+    height: calc(100dvh - var(--frame-h));
     overflow-y: auto;
     background: var(--bg);
   }

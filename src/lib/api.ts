@@ -1,4 +1,6 @@
 import type {
+  FoundProxy,
+  ConnectionReport,
   AppInfo,
   BatchResult,
   BridgeStatus,
@@ -94,6 +96,8 @@ export const api = {
   appInfo: () => call<AppInfo>('app_info'),
   uiReady: () => call<void>('ui_ready'),
   quit: () => call<void>('quit_app'),
+  /** The window at the size its layout needs (computers only). */
+  fitWindow: (small: boolean, animate: boolean) => call<void>('fit_window', { small, animate }),
 
   getSettings: () => call<Settings>('get_settings'),
   updateSettings: (patch: Partial<Settings>) => call<Settings>('update_settings', { patch }),
@@ -103,6 +107,10 @@ export const api = {
   previewTemplates: (folder: string, file: string, archive: string) =>
     call<TemplatePreview>('preview_templates', { folder, file, archive }),
   checkProxyUrl: (url: string) => call<string | null>('check_proxy_url', { url }),
+  /** Can the sites be reached, as set up now or with this proxy? */
+  checkConnection: (proxy?: Settings['proxy']) =>
+    call<ConnectionReport>('check_connection', { proxy: proxy ?? null }),
+  findProxies: () => call<FoundProxy[]>('find_proxies'),
 
   parseLinks: (text: string) => call<ParsedLink[]>('parse_links', { text }),
   getPost: (service: string, creatorId: string, postId: string) =>

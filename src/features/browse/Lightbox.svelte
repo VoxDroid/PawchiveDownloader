@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { siteSrc } from '../../lib/media';
   import { untrack } from 'svelte';
   import { fade } from 'svelte/transition';
   import { openUrl } from '../../lib/api';
@@ -37,7 +38,7 @@
     file && file.category === 'image' && file.url && !file.previewOnly ? file.url : null,
   );
   const thumb = $derived(file?.thumbnailUrl ?? null);
-  /** A video plays straight from the site's media server. */
+  /** A video plays from the site, fetched by the app (see siteSrc). */
   const clip = $derived(
     file && file.category === 'video' && file.url && !file.previewOnly ? file.url : null,
   );
@@ -166,7 +167,7 @@
         {#if clip}
           <!-- svelte-ignore a11y_media_has_caption -->
           <video
-            src={clip}
+            src={siteSrc(clip)}
             controls
             autoplay
             playsinline
@@ -179,7 +180,7 @@
             <!-- The full image loads out of sight, then replaces the preview. -->
             <img
               class="gone"
-              src={full}
+              src={siteSrc(full)}
               alt=""
               onload={() => (fullState = 'ready')}
               onerror={() => (fullState = 'failed')}
@@ -187,14 +188,14 @@
           {/if}
           {#if showFull && full}
             <ZoomImage
-              src={full}
+              src={siteSrc(full)}
               alt={file.name}
               onerror={() => (fullState = 'failed')}
               onswipe={step}
             />
           {:else if thumb && thumbState !== 'failed'}
             <ZoomImage
-              src={thumb}
+              src={siteSrc(thumb)}
               alt={file.name}
               onload={() => (thumbState = 'ready')}
               onerror={() => (thumbState = 'failed')}
@@ -239,7 +240,7 @@
 <style>
   .lightbox {
     position: fixed;
-    inset: 0;
+    inset: var(--frame-h) 0 0;
     z-index: 100;
     display: grid;
     grid-template-rows: auto 1fr auto auto;

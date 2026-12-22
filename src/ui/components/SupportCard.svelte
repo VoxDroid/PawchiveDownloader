@@ -2,19 +2,18 @@
   import { fade } from 'svelte/transition';
   import { LINKS } from '../../lib/links';
   import { openUrl } from '../../lib/api';
-  import { t } from '../state/app.svelte';
+  import { fmt, t } from '../state/app.svelte';
   import Icon from './Icon.svelte';
   import IconButton from './IconButton.svelte';
   import Logo from './Logo.svelte';
 
   interface Props {
-    /** compact: a single link row, for sidebars and footers; icon: just the
-     * icon, for the collapsed sidebar. */
-    variant?: 'full' | 'compact' | 'icon';
+    /** Says thanks in one line, after a download of this many files. */
+    files?: number;
     ondismiss?: () => void;
   }
 
-  let { variant = 'full', ondismiss }: Props = $props();
+  let { files = 0, ondismiss }: Props = $props();
 
   function external(event: MouseEvent) {
     event.preventDefault();
@@ -22,24 +21,21 @@
   }
 </script>
 
-{#if variant === 'icon'}
-  <a
-    class="compact icon-only"
-    href={LINKS.kofi}
-    target="_blank"
-    rel="noopener noreferrer"
-    onclick={external}
-    aria-label={t('support.kofi')}
-    data-tip={t('support.kofi')}
-  >
-    <Icon name="coffee" />
-  </a>
-{:else if variant === 'compact'}
-  <a class="compact" href={LINKS.kofi} target="_blank" rel="noopener noreferrer" onclick={external}>
-    <Icon name="coffee" />
-    <span>{t('support.kofi')}</span>
-    <Icon name="external" class="ext" />
-  </a>
+{#if files}
+  <p class="thanks" out:fade={{ duration: 180 }}>
+    <Icon name="heart" />
+    <span>{t('support.thanks', { count: fmt.number(files) })}</span>
+    <a href={LINKS.kofi} target="_blank" rel="noopener noreferrer" onclick={external}>
+      {t('support.kofi')}
+    </a>
+    <IconButton
+      icon="close"
+      label={t('support.dismiss')}
+      size="sm"
+      tipSide="left"
+      onclick={ondismiss}
+    />
+  </p>
 {:else}
   <section class="card" aria-label={t('support.title')} out:fade={{ duration: 180 }}>
     <div class="art" aria-hidden="true">
@@ -72,17 +68,6 @@
         </a>
       </div>
     </div>
-    {#if ondismiss}
-      <div class="close">
-        <IconButton
-          icon="close"
-          label={t('support.dismiss')}
-          size="sm"
-          tipSide="left"
-          onclick={ondismiss}
-        />
-      </div>
-    {/if}
   </section>
 {/if}
 
@@ -183,41 +168,15 @@
   .btn.primary:hover {
     background: color-mix(in srgb, var(--accent) 88%, white);
   }
-  .close {
-    position: absolute;
-    top: 10px;
-    right: 10px;
-  }
-  .icon-only {
-    justify-content: center;
-    padding: 8px 0;
-  }
-  .compact {
+  .thanks {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 8px;
-    padding: 8px 10px;
-    border-radius: var(--radius-md);
-    border: 1px dashed color-mix(in srgb, var(--accent) 45%, var(--border-strong));
-    color: var(--text-dim);
-    font-size: var(--fs-sm);
-    font-weight: 600;
-    text-decoration: none;
-    transition:
-      color var(--dur-fast) var(--ease),
-      background-color var(--dur-fast) var(--ease);
+    gap: 4px 10px;
+    max-width: none;
   }
-  .compact:hover {
-    color: var(--text);
-    background: var(--accent-softer);
-    text-decoration: none;
-  }
-  .compact :global(.icon:first-child) {
-    color: var(--accent-strong);
-  }
-  .compact :global(.ext) {
-    margin-left: auto;
-    opacity: 0.6;
+  .thanks > :global(.icon) {
+    color: var(--second);
   }
   @media (max-width: 560px) {
     .card {

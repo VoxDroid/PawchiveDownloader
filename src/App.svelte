@@ -1,7 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { fade, fly } from 'svelte/transition';
-  import { cubicOut } from 'svelte/easing';
+  import { crossfade, fade, fly, slide } from 'svelte/transition';
   import {
     app,
     isAndroid,
@@ -17,7 +16,6 @@
   import Logo from './ui/components/Logo.svelte';
   import Spinner from './ui/components/Spinner.svelte';
   import Toaster from './ui/components/Toaster.svelte';
-  import SupportCard from './ui/components/SupportCard.svelte';
   import QueueBanner from './ui/components/QueueBanner.svelte';
   import SetupScreen from './features/setup/SetupScreen.svelte';
   import { needsSetup, setup, startSetup } from './ui/state/setup.svelte';
@@ -39,10 +37,17 @@
   import HelpPage from './features/help/HelpPage.svelte';
   import AboutPage from './features/about/AboutPage.svelte';
   import { batch } from './features/browse/batch.svelte';
+  import { hasTitleBar, isCompact, isPhone, shell } from './ui/state/layout.svelte';
+  import { spring } from './ui/motion';
+  import Cat from './ui/components/Cat.svelte';
+  import WindowBar from './ui/layout/WindowBar.svelte';
+  import QueuePanel from './ui/layout/QueuePanel.svelte';
   import { api, on } from './lib/api';
+  import { onFullscreen } from './lib/fullscreen';
   import { toast } from './ui/state/toasts.svelte';
 
   themeDocument();
+  onFullscreen((on) => (shell.fullscreen = on));
 
   const progress = $derived(overallProgress(app.jobs));
   let failedToStart = $state<string | null>(null);
@@ -54,8 +59,6 @@
   $effect(() => {
     if (failedToStart || (app.ready && setup.ready)) document.documentElement.dataset.ready = '1';
   });
-
-  const GROUPS = ['main', 'library', 'app'] as const;
 
   onMount(() => {
     startApp()
@@ -108,7 +111,6 @@
   // same post or creator at the same spot instead of loading it again.
   let scroller = $state<HTMLElement>();
   let browsePage = $state<HTMLElement>();
-  let browseSeen = $state(router.route === 'browse');
   let browseScroll = 0;
   const onBrowse = $derived(router.route === 'browse');
 
@@ -123,7 +125,6 @@
   // Browse returns to where it was, once it is shown again.
   $effect(() => {
     if (!onBrowse) return;
-    browseSeen = true;
     const page = browsePage;
     if (!page || !scroller) return;
     scroller.scrollTop = browseScroll;
@@ -132,7 +133,7 @@
         { opacity: 0, transform: 'translateY(8px)' },
         { opacity: 1, transform: 'none' },
       ],
-      { duration: 240, easing: 'cubic-bezier(0.33, 1, 0.68, 1)' },
+      { duration: motion(300), easing: 'cubic-bezier(0.2, 0.9, 0.25, 1)' },
     );
   });
 
@@ -225,13 +226,40 @@
   // Phones: a bar at the bottom with the four pages used most and More for
   // the rest. Tablets and wide windows keep the sidebar.
   const narrowQuery = matchMedia('(max-width: 760px)');
-  let narrow = $state(narrowQuery.matches);
+  shell.narrow = narrowQuery.matches;
   $effect(() => {
-    const update = (e: MediaQueryListEvent) => (narrow = e.matches);
+    const update = (e: MediaQueryListEvent) => (shell.narrow = e.matches);
     narrowQuery.addEventListener('change', update);
     return () => narrowQuery.removeEventListener('change', update);
   });
-  const phone = $derived(isAndroid() && narrow);
+  const phone = $derived(isPhone());
+  const compact = $derived(isCompact());
+  const titleBar = $derived(hasTitleBar());
+  const icons = $derived(collapsed && !phone && !compact);
+  const queuePanel = $derived(app.settings.downloadList && !isAndroid() && !shell.narrow);
+  // The small window has the current download and three pages at its foot,
+  // where there is nothing to pick or download.
+  const foot = $derived(
+    compact && ((router.route === 'browse' && shell.atHome) || router.route === 'downloads'),
+  );
+  // Dialogs and viewers start under the title bar, so the window can always
+  // be moved, minimized or closed.
+  $effect(() => {
+    document.documentElement.style.setProperty('--frame-h', titleBar ? '48px' : '0px');
+  });
+
+  const motion = (ms: number) => (document.documentElement.dataset.motion === 'reduced' ? 0 : ms);
+  // The brush stroke behind the open page glides to the next one.
+  const [send, receive] = crossfade({ duration: () => motion(420), easing: spring });
+  // Pages come in from the side they are on in the menu.
+  let last = router.route;
+  let way = $state(1);
+  $effect.pre(() => {
+    const at = (r: Route) => ROUTES.findIndex((x) => x.id === r);
+    if (router.route === last) return;
+    way = at(router.route) >= at(last) ? 1 : -1;
+    last = router.route;
+  });
   // A narrow phone, or one whose large system text makes it one: Android's
   // text size scales the type but not what CSS widths match, so the layouts
   // for narrow phones also follow this class. It is checked again when the
@@ -300,6 +328,34 @@
   const TABS: Route[] = ['browse', 'downloads', 'library', 'watchlist'];
   const MORE = $derived(NAV.filter((r) => !TABS.includes(r.id)));
   const onMore = $derived(!TABS.includes(router.route));
+  // The side menu: the pages used most, the rest under More, then Settings.
+  // Shrunk to icons it shows them all, since icons take little room.
+  const REST = $derived(MORE.filter((r) => r.id !== 'settings'));
+  const MORE_KEY = 'pdl.menuMore';
+  // Open to begin with, so nobody who knows the app looks for a page.
+  let restUnfolded = $state(
+    (() => {
+      try {
+        return localStorage.getItem(MORE_KEY) !== '0';
+      } catch {
+        return true;
+      }
+    })(),
+  );
+  const restOpen = $derived(icons || restUnfolded);
+  // The page that opens is always in sight in the menu.
+  $effect(() => {
+    if (REST.some((r) => r.id === router.route)) restUnfolded = true;
+  });
+  function toggleRest() {
+    restUnfolded = !restUnfolded;
+    try {
+      localStorage.setItem(MORE_KEY, restUnfolded ? '1' : '0');
+    } catch {
+      // Not saved; it still works for this session.
+    }
+  }
+  const nowJob = $derived(app.jobs.find((j) => j.status === 'running') ?? null);
   let moreOpen = $state(false);
 
   // The open sheet has a history entry of its own, so Android's back closes
@@ -325,13 +381,19 @@
     if (moreOpen && !sheetEntry()) moreOpen = false;
   }
 
-  // Any change of page closes the sheet.
+  // Any change of page closes the sheet and the menu.
   $effect(() => {
     void router.route;
     moreOpen = false;
+    shell.menuOpen = false;
   });
 
   function onwindowkeydown(event: KeyboardEvent) {
+    if (shell.menuOpen && event.key === 'Escape') {
+      event.preventDefault();
+      shell.menuOpen = false;
+      return;
+    }
     if (moreOpen && event.key === 'Escape') {
       event.preventDefault();
       closeMore();
@@ -343,6 +405,38 @@
 
 <svelte:window onkeydown={onwindowkeydown} {onpopstate} />
 
+{#snippet stroke()}
+  <span class="stroke" aria-hidden="true" in:receive={{ key: 'page' }} out:send={{ key: 'page' }}
+  ></span>
+{/snippet}
+
+{#snippet page(item: (typeof NAV)[number])}
+  <a
+    href="#{item.id}"
+    class:active={router.route === item.id}
+    aria-current={router.route === item.id ? 'page' : undefined}
+    aria-label={icons ? label(item.id) : undefined}
+    data-tip={icons ? withShortcut(item) : undefined}
+    data-tip-side="right"
+    onclick={(e) => {
+      e.preventDefault();
+      go(item.id);
+    }}
+  >
+    {#if router.route === item.id && !phone}{@render stroke()}{/if}
+    <Icon name={item.icon} />
+    <span class="label">{label(item.id)}</span>
+    {#if item.id === 'downloads' && progress.active > 0}
+      <span class="badge mono-num">{progress.active}</span>
+    {:else if item.id === 'watchlist' && app.watchNew > 0}
+      <span class="badge mono-num">{app.watchNew}</span>
+    {:else if item.id === 'about' && app.update?.available}
+      <span class="badge ok"><Icon name="update" /></span>
+    {/if}
+  </a>
+{/snippet}
+
+{#if titleBar}<WindowBar />{/if}
 {#if failedToStart}
   <div class="boot">
     <Logo size={56} />
@@ -355,8 +449,9 @@
 {:else}
   <div
     class="layout"
-    class:collapsed={collapsed && !phone}
+    class:collapsed={icons}
     class:phone
+    class:compact
     class:tight
     style:--tabs-h={phone ? `${typing ? 0 : tabsHeight}px` : null}
     role="application"
@@ -367,73 +462,73 @@
     {ondrop}
   >
     {#if !phone}
-      <nav aria-label={t('app.name')}>
-        <div class="brand">
-          <Logo size={34} />
-          <div>
-            <strong>{t('app.name')}</strong>
-            <span class="faint mono-num">v{app.info?.version}</span>
-          </div>
-        </div>
-        {#each GROUPS as group (group)}
-          <ul>
-            {#each NAV.filter((r) => r.group === group) as item, i (item.id)}
-              <li>
-                <a
-                  href="#{item.id}"
-                  class:active={router.route === item.id}
-                  aria-current={router.route === item.id ? 'page' : undefined}
-                  title={collapsed ? undefined : withShortcut(item)}
-                  aria-label={collapsed ? label(item.id) : undefined}
-                  data-tip={collapsed ? withShortcut(item) : undefined}
-                  onclick={(e) => {
-                    e.preventDefault();
-                    go(item.id);
-                  }}
-                  data-index={i}
-                >
-                  <Icon name={item.icon} />
-                  <span class="label">{label(item.id)}</span>
-                  {#if item.id === 'downloads' && progress.active > 0}
-                    <span class="badge mono-num">{progress.active}</span>
-                  {:else if item.id === 'watchlist' && app.watchNew > 0}
-                    <span class="badge ok mono-num">{app.watchNew}</span>
-                  {:else if item.id === 'about' && app.update?.available}
-                    <span class="badge ok"><Icon name="update" /></span>
-                  {/if}
-                </a>
-              </li>
-            {/each}
-          </ul>
-        {/each}
+      <nav aria-label={t('app.name')} inert={compact}>
+        <ul>
+          {#each TABS as id (id)}
+            {@const item = ROUTES.find((r) => r.id === id)!}
+            <li>{@render page(item)}</li>
+          {/each}
+          {#if !icons}
+            <li>
+              <button class="more" aria-expanded={restOpen} onclick={toggleRest}>
+                <Icon name="more" />
+                <span class="label">{t('nav.more')}</span>
+                {#if !restOpen && app.update?.available}
+                  <span class="badge ok"><Icon name="update" /></span>
+                {/if}
+                <span class="turn" class:open={restOpen}><Icon name="chevronDown" /></span>
+              </button>
+            </li>
+          {/if}
+          {#if restOpen}
+            <li class="rest" transition:slide={{ duration: motion(320), easing: spring }}>
+              <ul>
+                {#each REST as item (item.id)}
+                  <li>{@render page(item)}</li>
+                {/each}
+              </ul>
+            </li>
+          {/if}
+          <li>{@render page(ROUTES.find((r) => r.id === 'settings')!)}</li>
+        </ul>
         <div class="nav-foot">
-          {#if progress.active > 0}
+          <!-- The docked download list shows all of this already. -->
+          {#if !queuePanel}
             <button
-              class="mini-progress"
+              class="now"
               style="--p:{progress.ratio}"
               onclick={() => go('downloads')}
-              data-tip={collapsed
+              aria-label={progress.active
+                ? `${t('nav.activeJobs', { count: progress.active })}, ${Math.round(progress.ratio * 100)}%`
+                : t('nav.downloads')}
+              data-tip={icons && progress.active
                 ? `${t('nav.activeJobs', { count: progress.active })}, ${Math.round(progress.ratio * 100)}%`
                 : undefined}
             >
-              <span class="row">
-                <span>{t('nav.activeJobs', { count: progress.active })}</span>
-                <span class="mono-num">{Math.round(progress.ratio * 100)}%</span>
-              </span>
-              <span class="bar"><span></span></span>
+              <!-- The start of Browse has the cat already. -->
+              {#if icons || !onBrowse || !shell.atHome}
+                <span class="cat" transition:slide={{ duration: motion(320), easing: spring }}>
+                  <Cat size={icons ? 42 : 104} />
+                </span>
+              {/if}
+              {#if progress.active > 0}
+                <span class="what truncate">{nowJob?.title || t('common.untitled')}</span>
+                <span class="row mono-num">
+                  <span>{t('nav.activeJobs', { count: progress.active })}</span>
+                  <span>{Math.round(progress.ratio * 100)}%</span>
+                </span>
+                <span class="bar"><span></span></span>
+              {/if}
             </button>
           {/if}
-          <SupportCard variant={collapsed ? 'icon' : 'compact'} />
           <button
             class="collapse"
             onclick={toggleSidebar}
             aria-expanded={!collapsed}
             aria-label={collapsed ? t('nav.expand') : t('nav.collapse')}
-            data-tip={collapsed ? `${t('nav.expand')} (Ctrl+B)` : undefined}
-            title={collapsed ? undefined : `${t('nav.collapse')} (Ctrl+B)`}
+            data-tip={`${collapsed ? t('nav.expand') : t('nav.collapse')} (Ctrl+B)`}
           >
             <Icon name={collapsed ? 'chevronRight' : 'chevronLeft'} />
-            <span class="label">{t('nav.collapse')}</span>
           </button>
         </div>
       </nav>
@@ -443,17 +538,24 @@
       bind:this={scroller}
       {onscroll}
       class:flush={onBrowse}
-      style:--page-width={onBrowse ? '1240px' : '1040px'}
+      style:--page-width={onBrowse ? '1600px' : '1040px'}
     >
       <QueueBanner />
-      {#if browseSeen}
-        <div class="page wide" bind:this={browsePage} hidden={!onBrowse}>
-          <BrowsePage active={onBrowse} />
-        </div>
-      {/if}
+      <!-- Always there: its link field sits in the title bar of every page. -->
+      <div class="page wide" bind:this={browsePage} hidden={!onBrowse}>
+        <BrowsePage active={onBrowse} />
+      </div>
       {#key router.route}
         {#if !onBrowse}
-          <div class="page" in:fly={{ y: 8, duration: 240, easing: cubicOut }}>
+          <div
+            class="page"
+            in:fly={{
+              x: compact || phone ? 40 * way : 0,
+              y: compact || phone ? 0 : 14,
+              duration: motion(420),
+              easing: spring,
+            }}
+          >
             {#if router.route === 'downloads'}
               <DownloadsPage />
             {:else if router.route === 'library'}
@@ -481,6 +583,53 @@
         {/if}
       {/key}
     </main>
+
+    {#if queuePanel}<QueuePanel />{/if}
+
+    {#if foot}
+      <footer class="foot" transition:slide={{ duration: motion(280), easing: spring }}>
+        {#if progress.active > 0}
+          <button class="going" style="--p:{progress.ratio}" onclick={() => go('downloads')}>
+            <span class="row mono-num">
+              <span class="truncate">{nowJob?.title || t('common.untitled')}</span>
+              <span class="pct">{Math.round(progress.ratio * 100)}%</span>
+            </span>
+            <span class="bar"><span></span></span>
+          </button>
+        {/if}
+        <div class="links">
+          {#each ['library', 'watchlist', 'settings'] as const as id (id)}
+            <button onclick={() => go(id)}>
+              {label(id)}
+              {#if id === 'watchlist' && app.watchNew > 0}
+                <span class="pct mono-num">{app.watchNew}</span>
+              {/if}
+            </button>
+          {/each}
+        </div>
+      </footer>
+    {/if}
+
+    {#if compact && shell.menuOpen}
+      <button
+        class="scrim"
+        aria-label={t('common.close')}
+        tabindex="-1"
+        onclick={() => (shell.menuOpen = false)}
+        transition:fade={{ duration: motion(180) }}
+      ></button>
+      <nav
+        class="menu"
+        aria-label={t('window.pages')}
+        transition:fly={{ y: -24, duration: motion(360), easing: spring }}
+      >
+        <ul>
+          {#each NAV as item (item.id)}
+            <li>{@render page(item)}</li>
+          {/each}
+        </ul>
+      </nav>
+    {/if}
 
     {#if phone}
       <nav
@@ -542,7 +691,7 @@
           role="dialog"
           aria-modal="true"
           aria-label={t('nav.more')}
-          transition:fly={{ y: 24, duration: 200, easing: cubicOut }}
+          transition:fly={{ y: 24, duration: motion(320), easing: spring }}
         >
           <ul>
             {#each MORE as item (item.id)}
@@ -565,7 +714,6 @@
               </li>
             {/each}
           </ul>
-          <SupportCard variant="compact" />
         </div>
       {/if}
     {/if}
@@ -584,7 +732,7 @@
 
 <style>
   .boot {
-    height: 100vh;
+    height: calc(100vh - var(--frame-h));
     display: grid;
     place-content: center;
     justify-items: center;
@@ -593,221 +741,322 @@
   }
   .layout {
     display: grid;
-    grid-template-columns: 232px minmax(0, 1fr);
-    height: 100vh;
-    transition: grid-template-columns var(--dur) var(--ease);
+    grid-template-columns: var(--side-w) minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) auto;
+    height: calc(100vh - var(--frame-h));
+    overflow: hidden;
+    transition: grid-template-columns var(--dur-move) var(--spring);
   }
   .layout.collapsed {
     grid-template-columns: 68px minmax(0, 1fr);
   }
-  .collapse {
+  .layout.compact {
+    grid-template-columns: 0 minmax(0, 1fr);
+  }
+  nav {
+    width: var(--side-w);
+    display: flex;
+    flex-direction: column;
+    padding: 10px 10px 12px;
+    background: var(--bg-elev);
+    overflow: hidden auto;
+    transition:
+      width var(--dur-move) var(--spring),
+      opacity var(--dur) var(--ease),
+      visibility 0s;
+  }
+  .collapsed nav {
+    width: 68px;
+  }
+  .compact > nav:not(.menu) {
+    opacity: 0;
+    visibility: hidden;
+    transition-delay: 0s, 0s, var(--dur);
+  }
+  ul {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+    display: grid;
+    gap: 2px;
+  }
+  .rest ul {
+    padding: 0;
+  }
+  a,
+  .more {
     display: flex;
     align-items: center;
     gap: 12px;
-    padding: 7px 10px;
+    width: 100%;
+    height: 38px;
+    padding: 0 12px;
     border: 0;
     border-radius: var(--radius-md);
-    background: transparent;
-    color: var(--text-faint);
-    font: inherit;
-    font-size: var(--fs-sm);
-    font-weight: 600;
+    background: none;
+    color: var(--text-dim);
+    font-weight: 500;
     text-align: left;
+    text-decoration: none;
+    position: relative;
     transition:
-      background-color var(--dur-fast) var(--ease),
-      color var(--dur-fast) var(--ease);
+      color var(--dur-fast) var(--ease),
+      transform var(--dur) var(--spring);
+  }
+  a:hover,
+  .more:hover {
+    color: var(--text);
+    text-decoration: none;
+  }
+  a:active,
+  .more:active {
+    transform: scale(0.96);
+  }
+  a.active {
+    color: var(--text);
+    font-weight: 600;
+  }
+  a > :global(.icon),
+  .label {
+    position: relative;
+  }
+  /* A brush stroke behind the open page. The drawn looks have their own. */
+  .stroke {
+    position: absolute;
+    inset: 0;
+    background: var(--stroke);
+    mask: var(--brush) center / 100% 100% no-repeat;
+  }
+  :global([data-look]:not([data-look='standard'])) .stroke {
+    display: none;
+  }
+  .turn {
+    margin-left: auto;
+    display: flex;
+    transition: transform var(--dur-slow) var(--spring);
+  }
+  .turn.open {
+    transform: rotate(180deg);
+  }
+  .badge {
+    position: relative;
+    margin-left: auto;
+    color: var(--second);
+    font-weight: 600;
+    display: inline-flex;
+    align-items: center;
+  }
+  .badge.ok {
+    color: var(--success);
+  }
+  .badge + .turn {
+    margin-left: 0;
+  }
+  /* Icons only: labels go, badges become dots on the icons. */
+  .collapsed .label {
+    display: none;
+  }
+  .collapsed a {
+    justify-content: center;
+    padding: 0;
+  }
+  .collapsed .badge,
+  .tabs .badge.dot {
+    position: absolute;
+    top: 6px;
+    right: 8px;
+    width: 8px;
+    height: 8px;
+    border-radius: 99px;
+    background: var(--second);
+    font-size: 0;
+  }
+  .collapsed .badge.ok {
+    background: var(--success);
+  }
+  .collapsed .badge :global(.icon) {
+    display: none;
+  }
+  .nav-foot {
+    margin-top: auto;
+    padding-top: 16px;
+    display: flex;
+    align-items: flex-end;
+    gap: 4px;
+  }
+  .now {
+    flex: 1;
+    min-width: 0;
+    display: grid;
+    gap: 3px;
+    padding: 0 0 0 8px;
+    border: 0;
+    background: none;
+    text-align: left;
+  }
+  .cat {
+    display: block;
+    width: fit-content;
+    transform-origin: 50% 100%;
+    transition: transform var(--dur-slow) var(--spring);
+  }
+  .now:hover .cat {
+    transform: rotate(-3deg) scale(1.05);
+  }
+  .now:active .cat {
+    transform: scale(0.95, 0.88);
+  }
+  .what {
+    font-size: var(--fs-sm);
+  }
+  .now .row {
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 4px;
+    font-size: var(--fs-xs);
+    color: var(--text-dim);
+  }
+  .collapse {
+    margin-left: auto;
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: none;
+    color: var(--text-dim);
+    transition: background-color var(--dur-fast) var(--ease);
   }
   .collapse:hover {
     color: var(--text);
     background: var(--bg-hover);
   }
-  /* Icons only: labels, the brand name and the progress text go; badges
-     become dots on the icons. */
-  .collapsed nav {
-    padding-left: 10px;
-    padding-right: 10px;
-    overflow-x: hidden;
-  }
-  .collapsed .label,
-  .collapsed .brand div,
-  .collapsed .mini-progress .row {
-    display: none;
-  }
-  .collapsed .brand {
-    justify-content: center;
-    padding: 0 0 4px;
-  }
-  .collapsed a,
   .collapsed .collapse {
-    justify-content: center;
-    padding: 9px 0;
-  }
-  .collapsed a.active::before {
-    left: -10px;
-  }
-  .collapsed .badge {
-    position: absolute;
-    top: 4px;
-    right: 8px;
-    min-width: 0;
-    width: 8px;
-    height: 8px;
-    padding: 0;
-    font-size: 0;
-    line-height: 0;
-    box-shadow: 0 0 0 2px var(--bg-elev);
-  }
-  .collapsed .badge :global(.icon) {
-    display: none;
+    margin-left: 0;
   }
   .collapsed .nav-foot {
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+  }
+  .collapsed .now {
+    flex: none;
+    width: 44px;
     padding: 0;
   }
-  .collapsed .mini-progress {
-    padding: 4px 6px;
-  }
-  nav {
-    display: flex;
-    flex-direction: column;
-    gap: 14px;
-    padding: 18px 12px 14px;
-    border-right: 1px solid var(--border);
-    background: var(--bg-elev);
-    overflow-y: auto;
-  }
-  .brand {
-    display: flex;
-    align-items: center;
-    gap: 11px;
-    padding: 0 6px 4px;
-  }
-  .brand div {
-    display: grid;
-    line-height: 1.3;
-  }
-  .brand strong {
-    font-size: var(--fs-md);
-  }
-  .brand span {
-    font-size: var(--fs-xs);
-  }
-  ul {
-    list-style: none;
-    padding: 0 0 12px;
-    margin: 0;
-    display: grid;
-    gap: 2px;
-    border-bottom: 1px solid var(--border);
-  }
-  ul:last-of-type {
-    border-bottom: 0;
-  }
-  a {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    padding: 8px 12px;
-    border-radius: var(--radius-md);
-    color: var(--text-dim);
-    font-weight: 600;
-    text-decoration: none;
-    position: relative;
-    transition:
-      background-color var(--dur-fast) var(--ease),
-      color var(--dur-fast) var(--ease);
-  }
-  a:hover {
-    color: var(--text);
-    background: var(--bg-hover);
-    text-decoration: none;
-  }
-  a.active {
-    color: var(--text);
-    background: var(--accent-soft);
-  }
-  a.active::before {
-    content: '';
-    position: absolute;
-    left: -12px;
-    top: 8px;
-    bottom: 8px;
-    width: 3px;
-    border-radius: 0 3px 3px 0;
-    background: var(--accent);
-  }
-  a.active :global(.icon) {
-    color: var(--accent-strong);
-  }
-  .badge {
-    margin-left: auto;
-    min-width: 22px;
-    padding: 0 7px;
-    border-radius: 99px;
-    background: var(--accent);
-    color: var(--accent-contrast);
-    font-size: var(--fs-xs);
-    line-height: 20px;
-    text-align: center;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-  }
-  .badge.ok {
-    background: var(--success);
-    color: #062b1b;
-  }
-  .nav-foot {
-    margin-top: auto;
-    display: grid;
-    gap: 12px;
-    padding: 0 4px;
-    font-size: var(--fs-xs);
-    color: var(--text-faint);
-  }
-  .mini-progress {
-    display: grid;
-    gap: 6px;
-    color: var(--text-dim);
-    background: none;
-    border: 0;
-    padding: 0 2px;
-    text-align: left;
-    font-size: var(--fs-xs);
-  }
-  .mini-progress .row {
-    display: flex;
-    justify-content: space-between;
+  .collapsed .what,
+  .collapsed .now .row {
+    display: none;
   }
   .bar {
-    height: 4px;
-    border-radius: 99px;
+    display: block;
+    height: 6px;
+    border-radius: 3px;
     background: var(--bg-elev-3);
     overflow: hidden;
   }
   .bar span {
     display: block;
     height: 100%;
-    width: 100%;
-    background: var(--accent);
+    background: var(--second);
     transform-origin: left;
     transform: scaleX(var(--p));
     transition: transform 500ms var(--ease-out);
   }
   main {
+    grid-column: 2;
     min-width: 0;
     overflow-y: auto;
     scrollbar-gutter: stable;
-    padding: 28px clamp(20px, 3.4vw, 48px) 56px;
+    padding: 24px clamp(18px, 2.6vw, 36px) 48px;
+    position: relative;
+    display: flex;
+    flex-direction: column;
   }
   main.flush {
+    scrollbar-gutter: auto;
     padding-bottom: 0;
   }
   .page {
+    width: 100%;
     max-width: 1040px;
     margin: 0 auto;
   }
   .page.wide {
-    max-width: 1240px;
+    max-width: none;
+    flex: 1;
+    min-height: 0;
+  }
+  .page[hidden] {
+    display: none;
+  }
+  .compact main {
+    padding: 14px 16px 24px;
+    scrollbar-gutter: auto;
+    overflow-x: hidden;
+  }
+  .compact main.flush {
+    padding-bottom: 0;
+  }
+  /* The foot of the small window. */
+  .foot {
+    grid-column: 1 / -1;
+    background: var(--bg-elev);
+  }
+  .going {
+    display: grid;
+    gap: 7px;
+    width: 100%;
+    padding: 12px 18px 4px;
+    border: 0;
+    background: none;
+    text-align: left;
+  }
+  .going .row {
+    display: flex;
+    gap: 12px;
+    font-size: var(--fs-sm);
+  }
+  .going .row > :first-child {
+    flex: 1;
+  }
+  .pct {
+    color: var(--second);
+  }
+  .links {
+    display: flex;
+    justify-content: space-between;
+    padding: 4px 10px 6px;
+  }
+  .links button {
+    padding: 9px 8px;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: none;
+    font-weight: 500;
+    transition: transform var(--dur) var(--spring);
+  }
+  .links button:hover {
+    color: var(--accent-strong);
+  }
+  .links button:active {
+    transform: scale(0.94);
+  }
+  nav.menu {
+    position: fixed;
+    top: calc(var(--frame-h) + 6px);
+    right: 8px;
+    z-index: 30;
+    width: 244px;
+    max-height: calc(100vh - var(--frame-h) - 20px);
+    padding: 8px;
+    border-radius: var(--radius-lg);
+    background: var(--bg-elev-2);
+    box-shadow: var(--shadow-lg);
   }
   /* Phones: the page above a bar of tabs. */
   .layout.phone {
@@ -815,6 +1064,7 @@
     grid-template-rows: minmax(0, 1fr) auto;
   }
   .phone main {
+    grid-column: 1;
     padding: 16px 14px 28px;
     scrollbar-gutter: auto;
     /* A touch screen pans sideways at the slightest overflow. */
@@ -824,11 +1074,11 @@
     padding-bottom: 0;
   }
   nav.tabs {
+    width: auto;
     position: relative;
     flex-direction: row;
     gap: 0;
     padding: 6px 4px 8px;
-    border-right: 0;
     border-top: 1px solid var(--border);
     background: var(--bg);
     overflow: visible;
@@ -838,6 +1088,7 @@
   .tabs button {
     flex: 1 1 0;
     min-width: 0;
+    height: auto;
     display: grid;
     justify-items: center;
     gap: 4px;
@@ -851,13 +1102,6 @@
     font-weight: 600;
     -webkit-tap-highlight-color: transparent;
   }
-  .tabs a:hover,
-  .tabs button:hover {
-    background: none;
-  }
-  .tabs a.active::before {
-    display: none;
-  }
   .tabs .pill {
     position: relative;
     display: grid;
@@ -865,7 +1109,9 @@
     width: 56px;
     height: 30px;
     border-radius: 99px;
-    transition: background-color var(--dur-fast) var(--ease);
+    transition:
+      background-color var(--dur) var(--ease),
+      transform var(--dur-slow) var(--spring);
   }
   .tabs .active {
     color: var(--text);
@@ -891,21 +1137,23 @@
     left: 32px;
     min-width: 18px;
     padding: 0 5px;
+    border-radius: 99px;
+    justify-content: center;
+    background: var(--second);
+    color: #2a1a00;
     line-height: 17px;
     font-size: 10.5px;
     box-shadow: 0 0 0 2px var(--bg);
   }
   .tabs .badge.dot {
     min-width: 0;
-    width: 8px;
-    height: 8px;
     padding: 0;
     top: 2px;
     left: 36px;
   }
   .scrim {
     position: fixed;
-    inset: 0;
+    inset: var(--frame-h) 0 0;
     border: 0;
     padding: 0;
     background: var(--scrim);
@@ -937,12 +1185,9 @@
   .sheet a {
     padding: 12px;
   }
-  .sheet a.active::before {
-    display: none;
-  }
   .drop {
     position: fixed;
-    inset: 0;
+    inset: var(--frame-h) 0 0;
     display: grid;
     place-items: center;
     background: var(--scrim);

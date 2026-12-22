@@ -54,6 +54,46 @@ async fn an_existing_library_never_shows_the_setup() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn updating_keeps_the_layout_people_know() {
+    let dir = tempfile::tempdir().unwrap();
+    // A fresh install has the simplest layout, now and at the next start.
+    let fresh = dir.path().join("fresh");
+    for _ in 0..2 {
+        let s = open(&fresh).settings();
+        assert!(!s.side_menu && !s.details_panel);
+        assert_eq!(s.post_view, "grid");
+    }
+    // Used before there were layouts, with and without a saved setting.
+    for (name, stored) in [
+        ("saved", Some(serde_json::json!({ "theme": "plum" }))),
+        ("untouched", None),
+    ] {
+        let data = dir.path().join(name);
+        {
+            let store = Store::open(&data.join("library.db")).unwrap();
+            if let Some(v) = &stored {
+                store.set("settings", v).unwrap();
+            }
+        }
+        let core = open(&data);
+        let mut s = core.settings();
+        assert!(s.side_menu && s.details_panel, "{name}");
+        assert_eq!(s.post_view, "list", "{name}");
+        if stored.is_some() {
+            assert_eq!(s.theme, "plum", "the rest is untouched");
+        }
+        // The simple layout chosen later is not undone by a restart.
+        s.side_menu = false;
+        s.post_view = "grid".into();
+        core.apply_settings(s).unwrap();
+        drop(core);
+        let s = open(&data).settings();
+        assert!(!s.side_menu, "{name}");
+        assert_eq!(s.post_view, "grid", "{name}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn tests_in_memory_never_show_the_setup() {
     let dir = tempfile::tempdir().unwrap();
     let core = Core::new(CoreOptions {

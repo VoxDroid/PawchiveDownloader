@@ -17,7 +17,9 @@ use crate::logs::LogEntry;
 use crate::naming::template::{
     build_archive_path, build_file_path, validate_template, NameContext,
 };
-use crate::net::http::{user_agent, validate_proxy_url};
+use crate::net::connection::{self, FoundProxy, Report};
+use crate::net::http::{user_agent, validate_proxy_url, ProxyMode, ProxySettings};
+use crate::net::system_proxy;
 use crate::pawchive::client::{interactive, ApiError, PostsPage};
 use crate::pawchive::types::{Creator, Post};
 use crate::pawchive::urls::{extract_links, parse_page_url, PageRef, Site};
@@ -230,6 +232,37 @@ pub fn preview_templates(
 #[tauri::command(async)]
 pub fn check_proxy_url(url: String) -> Option<String> {
     validate_proxy_url(&url).err()
+}
+
+/// Whether the sites can be reached, with the saved proxy settings or with
+/// others the user is thinking of using. Runs only when asked for.
+#[tauri::command]
+pub async fn check_connection(
+    core: State<'_, Arc<Core>>,
+    proxy: Option<ProxySettings>,
+) -> Result<Report, String> {
+    // The system's proxy may have changed since the app started; what is
+    // checked is what the app uses from then on.
+    if proxy.is_none() {
+        core.refresh_connection();
+    }
+    let proxy = proxy.unwrap_or_else(|| core.settings().proxy);
+    let sites = Site::ALL.map(|s| (s.id(), s.origin()));
+    Ok(Report {
+        sites: connection::check(&proxy, &sites).await,
+        script: proxy.mode == ProxyMode::System && system_proxy::uses_script(),
+    })
+}
+
+/// The proxies running on this computer. Runs only when asked for.
+#[tauri::command]
+pub async fn find_proxies(core: State<'_, Arc<Core>>) -> Result<Vec<FoundProxy>, String> {
+    let target = format!("{}:443", Site::Pawchive.host());
+    let open = matches!(
+        core.settings().proxy.mode,
+        ProxyMode::System | ProxyMode::None
+    );
+    Ok(connection::find_local(open.then_some(target.as_str())).await)
 }
 
 // ------------------------------------------------------------------- browse

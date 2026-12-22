@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { siteSrc } from '../../lib/media';
   import { openUrl } from '../../lib/api';
   import type { PostFile } from '../../lib/types';
   import type { IconName } from '../../ui/icons.generated';
@@ -54,7 +55,7 @@
   <div class="thumb">
     {#if file.thumbnailUrl && !failed}
       <img
-        src={file.thumbnailUrl}
+        src={siteSrc(file.thumbnailUrl)}
         alt=""
         loading="lazy"
         decoding="async"

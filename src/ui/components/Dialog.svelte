@@ -1,7 +1,7 @@
 <script lang="ts">
   import { untrack, type Snippet } from 'svelte';
   import { fade, scale } from 'svelte/transition';
-  import { cubicOut } from 'svelte/easing';
+  import { spring } from '../motion';
   import Button from './Button.svelte';
   import { t } from '../state/app.svelte';
   import { closeOnBack } from '../state/back';
@@ -93,7 +93,8 @@
     aria-modal="true"
     aria-label={title}
     bind:this={dialog}
-    transition:scale={{ start: 0.96, duration: 200, easing: cubicOut }}
+    in:scale={{ start: 0.9, duration: 340, easing: spring }}
+    out:scale={{ start: 0.96, duration: 140 }}
     onkeydown={handleKeydown}
     tabindex="-1"
     style="--w:{width}px"
@@ -117,7 +118,7 @@
 <style>
   .scrim {
     position: fixed;
-    inset: 0;
+    inset: var(--frame-h) 0 0;
     background: var(--scrim);
     backdrop-filter: blur(2px);
     z-index: 1000;
@@ -129,7 +130,7 @@
     translate: -50% -50%;
     z-index: 1001;
     width: min(var(--w), calc(100vw - 32px));
-    max-height: calc(100vh - 48px);
+    max-height: calc(100vh - 2 * var(--frame-h) - 32px);
     overflow-y: auto;
     padding: 20px;
     border-radius: var(--radius-lg);

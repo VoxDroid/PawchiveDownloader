@@ -6,6 +6,8 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
+use super::system_proxy;
+
 pub const CONTACT: &str = "izeno.contact@gmail.com";
 
 pub fn user_agent() -> String {
@@ -18,7 +20,9 @@ pub fn user_agent() -> String {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum ProxyMode {
-    /// Use the system's proxy settings (environment variables).
+    /// Use the system's proxy: the environment variables, then the settings
+    /// of Windows (see system_proxy.rs) or macOS. A proxy setup script is
+    /// not read; the connection check says so.
     #[default]
     System,
     /// Connect directly, ignoring any system proxy.
@@ -45,8 +49,16 @@ pub fn validate_proxy_url(url: &str) -> Result<(), String> {
         "http" | "https" | "socks5" | "socks5h" => {}
         _ => return Err("scheme".into()),
     }
-    if parsed.host_str().unwrap_or("").is_empty() {
+    // The HTTP library quietly connects directly when it cannot read the
+    // address, so one with anything unusual in its host (a full-width dot, an
+    // invisible space from a copied text) is refused here.
+    let host = parsed.host_str().unwrap_or("");
+    let plain = |c: char| c.is_ascii_alphanumeric() || "-._:[]".contains(c);
+    if host.is_empty() || !host.chars().all(plain) || !url.trim().is_ascii() {
         return Err("host".into());
+    }
+    if parsed.as_str().parse::<tauri::http::Uri>().is_err() {
+        return Err("invalid".into());
     }
     Ok(())
 }
@@ -103,7 +115,14 @@ fn base_builder() -> reqwest::ClientBuilder {
 pub fn build_client(proxy: &ProxySettings) -> Result<reqwest::Client, String> {
     let mut builder = base_builder();
     match proxy.mode {
-        ProxyMode::System => {}
+        ProxyMode::System => {
+            if let Some(system) = system_proxy::read() {
+                let system = system?;
+                let except = reqwest::NoProxy::from_string(&system.except);
+                let all = reqwest::Proxy::all(&system.url).map_err(|e| e.to_string())?;
+                builder = builder.proxy(all.no_proxy(except));
+            }
+        }
         ProxyMode::None => builder = builder.no_proxy(),
         ProxyMode::Tor => {
             builder = builder.proxy(reqwest::Proxy::all(TOR_PROXY).map_err(|e| e.to_string())?);
@@ -207,6 +226,23 @@ mod tests {
         assert!(validate_proxy_url("http://proxy:8080").is_ok());
         assert_eq!(validate_proxy_url("ftp://x"), Err("scheme".into()));
         assert_eq!(validate_proxy_url("nope"), Err("invalid".into()));
+        assert!(validate_proxy_url("socks5://user:pa%20ss@[::1]:9").is_ok());
+        for odd in [
+            "socks5h://127\u{3002}0\u{3002}0\u{3002}1:9050",
+            "socks5h://127.0.0.1\u{200b}:9050",
+            "socks5h://a\"b:9050",
+            "socks5h://a{b}:9050",
+        ] {
+            assert!(validate_proxy_url(odd).is_err(), "{odd}");
+            assert!(
+                build_client(&ProxySettings {
+                    mode: ProxyMode::Custom,
+                    url: odd.into()
+                })
+                .is_err(),
+                "never a client that goes around the proxy"
+            );
+        }
         for mode in [ProxyMode::System, ProxyMode::None, ProxyMode::Tor] {
             assert!(build_client(&ProxySettings {
                 mode,

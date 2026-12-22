@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { siteSrc } from '../../lib/media';
   import type { Post } from '../../lib/types';
   import { CATEGORY_ICON } from '../../lib/text';
   import { fmt, t } from '../../ui/state/app.svelte';
@@ -53,7 +54,13 @@
   </span>
   <div class="thumb">
     {#if thumb && !failed}
-      <img src={thumb} alt="" loading="lazy" decoding="async" onerror={() => (failed = true)} />
+      <img
+        src={siteSrc(thumb)}
+        alt=""
+        loading="lazy"
+        decoding="async"
+        onerror={() => (failed = true)}
+      />
     {:else}
       <Icon name={post.files.length ? 'image' : 'text'} />
     {/if}
@@ -116,7 +123,6 @@
     align-items: center;
     gap: 12px;
     padding: 0 10px 0 12px;
-    border-radius: var(--radius-md);
     cursor: pointer;
     outline: none;
     transition: background-color var(--dur-fast) var(--ease);
@@ -138,10 +144,10 @@
     display: flex;
   }
   .thumb {
-    width: 40px;
-    height: 40px;
+    width: 56px;
+    height: 44px;
     flex: none;
-    border-radius: 9px;
+    border-radius: 4px;
     overflow: hidden;
     display: grid;
     place-items: center;

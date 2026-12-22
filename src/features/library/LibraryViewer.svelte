@@ -256,7 +256,7 @@
 <style>
   .viewer {
     position: fixed;
-    inset: 0;
+    inset: var(--frame-h) 0 0;
     z-index: 100;
     display: grid;
     grid-template-rows: auto 1fr auto auto auto;

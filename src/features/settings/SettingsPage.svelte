@@ -55,6 +55,8 @@
   import SettingSection from '../../ui/layout/SettingSection.svelte';
   import FilterEditor from '../../ui/layout/FilterEditor.svelte';
   import BridgeSettings from './BridgeSettings.svelte';
+  import ConnectionHelp from './ConnectionHelp.svelte';
+  import LayoutSettings from './LayoutSettings.svelte';
   import TermsInput from '../../ui/components/TermsInput.svelte';
   import TemplateField from '../../ui/layout/TemplateField.svelte';
 
@@ -62,7 +64,8 @@
   let resetOpen = $state(false);
   let forgetOpen = $state(false);
   let counts = $state<Counts | null>(null);
-  let proxyUrl = $state(app.settings.proxy.url);
+  // Follows the setting: connection help can set the address too.
+  let proxyUrl = $derived(app.settings.proxy.url);
   let proxyError = $state<string | null>(null);
 
   const SAMPLE: NameContext = {
@@ -251,6 +254,7 @@
   }
 
   const ALL_SECTIONS = [
+    ['layout', 'thumbnails'],
     ['appearance', 'palette'],
     ['downloads', 'download'],
     ['naming', 'rename'],
@@ -347,10 +351,12 @@
         document.getElementById(`s-${id}`)?.scrollIntoView({ behavior: 'smooth' });
       }}
     >
-      <Icon name={icon} />{t(`settings.${id}`)}
+      <Icon name={icon} />{id === 'layout' ? t('layout.title') : t(`settings.${id}`)}
     </a>
   {/each}
 </nav>
+
+<LayoutSettings />
 
 <SettingSection id="s-appearance" icon="palette" title={t('settings.appearance')}>
   <SettingRow label={t('settings.language')} description={t('settings.languageHint')}>
@@ -794,6 +800,7 @@
   title={t('settings.network')}
   description={t('settings.networkHint')}
 >
+  <div class="net-help"><ConnectionHelp /></div>
   <SettingRow label={t('settings.proxy')} description={t('settings.proxyHint')}>
     <Select
       label={t('settings.proxy')}
@@ -1139,6 +1146,9 @@
     white-space: nowrap;
     max-width: 320px;
   }
+  .net-help {
+    border-bottom: 1px solid var(--border);
+  }
   .proxy {
     display: flex;
     gap: 8px;
@@ -1326,6 +1336,31 @@
     --p-bg: #130e0c;
     --p-elev: #2b201a;
     --p-border: #33261f;
+  }
+  [data-preview='ocean'] {
+    --p-bg: #08121a;
+    --p-elev: #182e3b;
+    --p-border: #1d3543;
+  }
+  [data-preview='cherry'] {
+    --p-bg: #160b10;
+    --p-elev: #331d26;
+    --p-border: #3b222c;
+  }
+  [data-preview='pitch'] {
+    --p-bg: #000;
+    --p-elev: #1e1e24;
+    --p-border: #222228;
+  }
+  [data-preview='paper'] {
+    --p-bg: #f4efe5;
+    --p-elev: #e5dccb;
+    --p-border: #ddd3c0;
+  }
+  [data-preview='mint'] {
+    --p-bg: #eef6f1;
+    --p-elev: #d6e7dd;
+    --p-border: #cde0d5;
   }
   [data-preview='light'] {
     --p-bg: #f6f7fb;

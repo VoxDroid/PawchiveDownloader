@@ -112,8 +112,22 @@ export interface PostPage {
 
 export const LOCALES = ['en', 'ja', 'ko', 'zh_CN', 'es', 'pt_BR', 'ru', 'de', 'fr'] as const;
 export type Locale = (typeof LOCALES)[number];
-export const THEMES = ['midnight', 'graphite', 'plum', 'forest', 'ember', 'light'] as const;
+export const THEMES = [
+  'midnight',
+  'graphite',
+  'plum',
+  'forest',
+  'ember',
+  'ocean',
+  'cherry',
+  'pitch',
+  'light',
+  'paper',
+  'mint',
+] as const;
 export type Theme = (typeof THEMES)[number];
+/** The themes with dark text on a light background. */
+export const LIGHT_THEMES: readonly string[] = ['light', 'paper', 'mint'];
 /** Hand-drawn looks. Any look but 'standard' brings its own colors. */
 export const LOOKS = [
   'standard',
@@ -144,6 +158,24 @@ export type PreviewOnlyAction = 'relay' | 'thumbnail' | 'skip';
 export type ContentFormat = 'none' | 'txt' | 'html' | 'both';
 export type ProxyMode = 'system' | 'none' | 'custom' | 'tor';
 export type NotificationLevel = 'all' | 'errors' | 'none';
+/** What the connection check found out about a site. */
+export interface SiteCheck {
+  site: SiteId;
+  ms: number;
+  problem: 'proxy' | 'login' | 'timeout' | 'connect' | 'refused' | 'busy' | null;
+}
+export interface ConnectionReport {
+  sites: SiteCheck[];
+  /** Windows picks its proxy with a script, which the app cannot run. */
+  script: boolean;
+}
+/** A proxy running on this computer. */
+export interface FoundProxy {
+  port: number;
+  url: string;
+}
+export const POST_VIEWS = ['grid', 'list', 'table'] as const;
+export type PostViewKind = (typeof POST_VIEWS)[number];
 export type LogLevel = 'debug' | 'info' | 'warn' | 'error';
 
 export type FilterScope = 'title' | 'all';
@@ -187,6 +219,13 @@ export interface Settings {
   look: Look;
   accent: string;
   reduceMotion: 'auto' | 'on' | 'off';
+  /** The four parts of the layout; the presets are in lib/layout.ts. */
+  sideMenu: boolean;
+  /** Preview and download options beside the posts instead of below them. */
+  detailsPanel: boolean;
+  /** The downloads along the bottom of every page. */
+  downloadList: boolean;
+  postView: PostViewKind;
   downloadDir: string;
   downloadMode: DownloadMode;
   concurrency: number;
@@ -253,6 +292,10 @@ export const DEFAULT_SETTINGS: Readonly<Settings> = Object.freeze({
   look: 'standard',
   accent: ACCENTS[0],
   reduceMotion: 'auto',
+  sideMenu: false,
+  detailsPanel: false,
+  downloadList: false,
+  postView: 'grid',
   downloadDir: '',
   downloadMode: 'individual',
   concurrency: 3,

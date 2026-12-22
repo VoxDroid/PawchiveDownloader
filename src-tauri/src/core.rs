@@ -25,6 +25,8 @@ pub struct Core {
     pub store: Arc<Store>,
     pub log: Arc<Logger>,
     pub client: Arc<PawchiveClient>,
+    /// Pictures and videos of the sites, for the window.
+    pub media: crate::net::remote::SiteMedia,
     pub throttle: Arc<Throttle>,
     pub engine: Arc<Engine>,
     pub watcher: Arc<Watcher>,
@@ -76,6 +78,8 @@ pub struct QueueStatus {
 pub const WHEN_DONE_DELAY_MS: i64 = 60_000;
 /// Set once the old default for existing files (Uniquify) moved to Skip.
 const SKIP_DEFAULT_KEY: &str = "migrated.conflictSkip";
+/// Set once it is decided which layout this install starts with.
+const LAYOUT_KEY: &str = "migrated.layout";
 /// Set on a fresh install, until the first-run setup screen is finished.
 const SETUP_KEY: &str = "setupPending";
 
@@ -151,6 +155,15 @@ impl Core {
                 let _ = store.set("settings", &settings);
             }
             let _ = store.set(SKIP_DEFAULT_KEY, &true);
+        }
+        // An app in use before there were layouts keeps the arrangement its
+        // people know, decided once.
+        if store.get::<bool>(LAYOUT_KEY).is_none() {
+            if !fresh && !options.in_memory {
+                settings.use_familiar_layout();
+                let _ = store.set("settings", &settings);
+            }
+            let _ = store.set(LAYOUT_KEY, &true);
         }
         let log = Logger::new();
         if let Some(file) = &options.log_file {
@@ -230,6 +243,7 @@ impl Core {
             store,
             log,
             client,
+            media: Default::default(),
             throttle,
             engine,
             watcher,
@@ -528,21 +542,29 @@ impl Core {
             .set_rate(u64::from(next.speed_limit_kbps) * 1024);
         self.log.set_level(Level::parse(&next.log_level));
         if previous.proxy != next.proxy {
-            match build_client(&next.proxy) {
-                Ok(http) => {
-                    self.client.set_http(http);
-                    self.log.info("Network settings changed");
-                }
-                Err(e) => {
-                    self.client.set_http(blocked_client());
-                    self.log.error(
-                        "The proxy settings are not usable; nothing connects until they are fixed",
-                        Some(e),
-                    );
-                }
-            }
+            self.connect_with(&next.proxy);
+            self.log.info("Network settings changed");
         }
         Ok(next)
+    }
+
+    fn connect_with(&self, proxy: &crate::net::http::ProxySettings) {
+        self.client
+            .set_http(build_client(proxy).unwrap_or_else(|e| {
+                self.log.error(
+                    "The proxy settings are not usable; nothing connects until they are fixed",
+                    Some(e),
+                );
+                blocked_client()
+            }));
+    }
+
+    /// Reads the system's proxy again, when that is what the app uses.
+    pub fn refresh_connection(&self) {
+        let proxy = self.settings().proxy;
+        if proxy.mode == crate::net::http::ProxyMode::System {
+            self.connect_with(&proxy);
+        }
     }
 
     pub fn shutdown(&self) {

@@ -1,0 +1,329 @@
+//! Pictures and videos of the sites, for the window. The web view never
+//! connects anywhere itself (its content security policy allows no site): it
+//! asks the app through the `pdl-site` protocol, and the app fetches with the
+//! same client as everything else, so previews use the proxy or Tor too.
+
+use std::collections::VecDeque;
+use std::sync::Arc;
+
+use futures_util::StreamExt;
+use parking_lot::Mutex;
+use tokio::sync::Semaphore;
+
+use crate::gallery::Served;
+use crate::pawchive::client::PawchiveClient;
+use crate::pawchive::urls::Site;
+
+/// Previews fetched at the same time, about what a browser does.
+const AT_ONCE: usize = 8;
+/// A video goes to the player in pieces of this size.
+const PIECE: u64 = 4 * 1024 * 1024;
+/// The largest answer that is held in memory.
+const LARGEST: u64 = 64 * 1024 * 1024;
+/// Small pictures stay in memory, so scrolling back does not fetch again.
+const KEEP_EACH: usize = 1024 * 1024;
+const KEEP_ALL: usize = 48 * 1024 * 1024;
+
+type Kept = VecDeque<(String, String, Arc<Vec<u8>>)>;
+
+pub struct SiteMedia {
+    slots: Semaphore,
+    /// Address, type and content, the ones used last at the end.
+    kept: Mutex<Kept>,
+}
+
+impl Default for SiteMedia {
+    fn default() -> Self {
+        SiteMedia {
+            slots: Semaphore::new(AT_ONCE),
+            kept: Mutex::new(VecDeque::new()),
+        }
+    }
+}
+
+fn failed(status: u16) -> Served {
+    Served {
+        status,
+        headers: vec![],
+        body: vec![],
+    }
+}
+
+fn picture(kind: String, body: Vec<u8>) -> Served {
+    Served {
+        status: 200,
+        headers: vec![
+            ("Content-Type", kind),
+            ("Cache-Control", "max-age=86400".into()),
+        ],
+        body,
+    }
+}
+
+/// The address in a request of the window: `?u=<address>`, and only one of
+/// the sites, over https.
+fn wanted(query: Option<&str>) -> Option<String> {
+    let (_, address) = url::form_urlencoded::parse(query?.as_bytes()).find(|(k, _)| k == "u")?;
+    let url = url::Url::parse(&address).ok()?;
+    (url.scheme() == "https" && Site::from_host(url.host_str()?).is_some()).then(|| url.into())
+}
+
+/// The part of a video to ask for: from where the player wants it, at most
+/// one piece.
+fn piece(range: Option<&str>) -> String {
+    let span = range.and_then(|r| r.trim().strip_prefix("bytes="));
+    let (start, end) = span.and_then(|s| s.split_once('-')).unwrap_or(("0", ""));
+    let start: u64 = start.trim().parse().unwrap_or(0);
+    let last = start.saturating_add(PIECE - 1);
+    let end = end.trim().parse().map_or(last, |e: u64| e.min(last));
+    format!("bytes={start}-{end}")
+}
+
+impl SiteMedia {
+    fn recall(&self, address: &str) -> Option<Served> {
+        let mut kept = self.kept.lock();
+        let at = kept.iter().position(|(a, _, _)| a == address)?;
+        let entry = kept.remove(at)?;
+        let served = picture(entry.1.clone(), entry.2.to_vec());
+        kept.push_back(entry);
+        Some(served)
+    }
+
+    fn keep(&self, address: &str, kind: &str, body: &[u8]) {
+        if body.len() > KEEP_EACH {
+            return;
+        }
+        let mut kept = self.kept.lock();
+        kept.retain(|(a, _, _)| a != address);
+        kept.push_back((address.into(), kind.into(), Arc::new(body.to_vec())));
+        let mut size: usize = kept.iter().map(|(_, _, b)| b.len()).sum();
+        while size > KEEP_ALL {
+            size -= kept.pop_front().map_or(size, |(_, _, b)| b.len());
+        }
+    }
+
+    pub async fn serve(
+        &self,
+        client: &PawchiveClient,
+        query: Option<&str>,
+        range: Option<&str>,
+    ) -> Served {
+        let Some(address) = wanted(query) else {
+            return failed(403);
+        };
+        if let Some(served) = self.recall(&address) {
+            return served;
+        }
+        let Ok(_slot) = self.slots.acquire().await else {
+            return failed(503);
+        };
+        self.fetch(client, &address, range)
+            .await
+            .unwrap_or_else(|_| failed(502))
+    }
+
+    async fn fetch(
+        &self,
+        client: &PawchiveClient,
+        address: &str,
+        range: Option<&str>,
+    ) -> reqwest::Result<Served> {
+        let ask = |range: Option<String>| {
+            let request = client.http().get(client.target(address));
+            match range {
+                Some(r) => request.header("Range", r),
+                None => request,
+            }
+            .send()
+        };
+        let mut answer = ask(range.map(|_| piece(range))).await?;
+        if !answer.status().is_success() {
+            return Ok(failed(answer.status().as_u16()));
+        }
+        let header = |a: &reqwest::Response, name: &str| {
+            a.headers()
+                .get(name)
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_string)
+        };
+        let kind = header(&answer, "content-type").unwrap_or_default();
+        let moving = kind.starts_with("video/") || kind.starts_with("audio/");
+        // Only what the window can show: never a page or a script.
+        if !moving && (!kind.starts_with("image/") || kind.contains("svg")) {
+            return Ok(failed(415));
+        }
+        if moving && range.is_none() {
+            answer = ask(Some(piece(None))).await?;
+        }
+        if answer.content_length().is_some_and(|n| n > LARGEST) {
+            return Ok(failed(413));
+        }
+        let part = (answer.status().as_u16() == 206)
+            .then(|| header(&answer, "content-range"))
+            .flatten();
+        let mut body = Vec::new();
+        let mut stream = answer.bytes_stream();
+        while let Some(bytes) = stream.next().await {
+            body.extend_from_slice(&bytes?);
+            if body.len() as u64 > LARGEST {
+                return Ok(failed(413));
+            }
+        }
+        if let Some(part) = part {
+            return Ok(Served {
+                status: 206,
+                headers: vec![
+                    ("Content-Type", kind),
+                    ("Accept-Ranges", "bytes".into()),
+                    ("Content-Range", part),
+                ],
+                body,
+            });
+        }
+        if !moving {
+            self.keep(address, &kind, &body);
+        }
+        Ok(picture(kind, body))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::net::limiter::SiteLimiter;
+    use std::time::Duration;
+    use wiremock::matchers::{header, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    fn query(address: &str) -> String {
+        url::form_urlencoded::Serializer::new(String::new())
+            .append_pair("u", address)
+            .finish()
+    }
+
+    async fn site() -> (MockServer, PawchiveClient, SiteMedia) {
+        let server = MockServer::start().await;
+        let http = reqwest::Client::builder().no_proxy().build().unwrap();
+        let client = PawchiveClient::new(http, SiteLimiter::new(5, Duration::ZERO))
+            .with_origin_override(server.uri());
+        (server, client, SiteMedia::default())
+    }
+
+    #[test]
+    fn only_the_sites_and_only_https() {
+        let ok = "https://n1.pawchive.pw/thumbnail/data/a b.jpg?x=1&y=2";
+        assert_eq!(
+            wanted(Some(&query(ok))).as_deref(),
+            Some("https://n1.pawchive.pw/thumbnail/data/a%20b.jpg?x=1&y=2")
+        );
+        for bad in [
+            "http://pawchive.pw/a.jpg",
+            "https://example.com/a.jpg",
+            "https://pawchive.pw.example.com/a.jpg",
+            "https://127.0.0.1/a.jpg",
+            "file:///c:/a.jpg",
+            "nonsense",
+        ] {
+            assert_eq!(wanted(Some(&query(bad))), None, "{bad}");
+        }
+        assert_eq!(wanted(Some("v=1")), None);
+        assert_eq!(wanted(None), None);
+    }
+
+    #[test]
+    fn a_video_is_asked_for_in_pieces() {
+        assert_eq!(piece(None), "bytes=0-4194303");
+        assert_eq!(piece(Some("bytes=0-")), "bytes=0-4194303");
+        assert_eq!(piece(Some("bytes=100-")), "bytes=100-4194403");
+        assert_eq!(piece(Some("bytes=100-199")), "bytes=100-199");
+        assert_eq!(piece(Some("bytes=5-99999999")), "bytes=5-4194308");
+        assert_eq!(piece(Some("lines=1")), "bytes=0-4194303");
+    }
+
+    #[tokio::test]
+    async fn pictures_are_fetched_once() {
+        let (server, client, media) = site().await;
+        Mock::given(path("/a.jpg"))
+            .respond_with(ResponseTemplate::new(200).set_body_raw("pic", "image/jpeg"))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let q = query("https://pawchive.pw/a.jpg");
+        for _ in 0..2 {
+            let served = media.serve(&client, Some(&q), None).await;
+            assert_eq!((served.status, &served.body[..]), (200, &b"pic"[..]));
+            assert_eq!(served.headers[0], ("Content-Type", "image/jpeg".into()));
+        }
+    }
+
+    #[tokio::test]
+    async fn pages_errors_and_strangers_are_turned_away() {
+        let (server, client, media) = site().await;
+        for (at, kind) in [("/page", "text/html"), ("/x.svg", "image/svg+xml")] {
+            Mock::given(path(at))
+                .respond_with(ResponseTemplate::new(200).set_body_raw("<script>", kind))
+                .mount(&server)
+                .await;
+        }
+        for (address, status) in [
+            ("https://pawchive.pw/page", 415),
+            ("https://pawchive.pw/x.svg", 415),
+            ("https://pawchive.pw/gone", 404),
+            ("https://example.com/a.jpg", 403),
+        ] {
+            let served = media.serve(&client, Some(&query(address)), None).await;
+            assert_eq!(served.status, status, "{address}");
+            assert!(served.body.is_empty());
+        }
+        // Nothing listens on a port that was just given back.
+        let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let origin = format!("http://{}", closed.local_addr().unwrap());
+        drop(closed);
+        let client = client.with_origin_override(origin);
+        let q = query("https://pawchive.pw/later.jpg");
+        assert_eq!(media.serve(&client, Some(&q), None).await.status, 502);
+    }
+
+    #[tokio::test]
+    async fn a_player_gets_the_part_it_asks_for() {
+        let (server, client, media) = site().await;
+        for range in ["bytes=0-4194303", "bytes=7-9"] {
+            Mock::given(path("/v.mp4"))
+                .and(header("range", range))
+                .respond_with(
+                    ResponseTemplate::new(206)
+                        .insert_header("Content-Range", "bytes 7-9/100")
+                        .set_body_raw("abc", "video/mp4"),
+                )
+                .with_priority(1)
+                .mount(&server)
+                .await;
+        }
+        Mock::given(path("/v.mp4"))
+            .respond_with(ResponseTemplate::new(200).set_body_raw("whole", "video/mp4"))
+            .mount(&server)
+            .await;
+        let q = query("https://pawchive.pw/v.mp4");
+        for range in [None, Some("bytes=7-9")] {
+            let served = media.serve(&client, Some(&q), range).await;
+            assert_eq!((served.status, &served.body[..]), (206, &b"abc"[..]));
+            assert!(served
+                .headers
+                .contains(&("Content-Range", "bytes 7-9/100".into())));
+        }
+    }
+
+    #[test]
+    fn the_oldest_pictures_make_room() {
+        let media = SiteMedia::default();
+        let body = vec![0u8; KEEP_EACH];
+        for i in 0..50 {
+            media.keep(&i.to_string(), "image/png", &body);
+        }
+        media.keep("large", "image/png", &vec![0u8; KEEP_EACH + 1]);
+        assert!(media.recall("0").is_none());
+        assert!(media.recall("large").is_none());
+        assert!(media.recall("49").is_some());
+        assert_eq!(media.kept.lock().len(), KEEP_ALL / KEEP_EACH);
+    }
+}

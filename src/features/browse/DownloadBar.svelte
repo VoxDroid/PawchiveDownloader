@@ -24,6 +24,8 @@
     extra?: Snippet;
     /** Offer filters; `posts` adds the post rules (creator downloads). */
     filters?: 'files' | 'posts';
+    /** In the column beside the posts instead of below them. */
+    panel?: boolean;
   }
 
   let {
@@ -34,6 +36,7 @@
     ondownload,
     extra,
     filters,
+    panel = false,
   }: Props = $props();
 
   let filter = $state<PostFilter>(structuredClone($state.snapshot(app.settings.filter)));
@@ -109,7 +112,7 @@
   }
 </script>
 
-<footer class="bar" class:open={optionsOpen} bind:offsetHeight={barHeight}>
+<footer class="bar" class:panel class:open={optionsOpen} bind:offsetHeight={barHeight}>
   <!-- Phones: the options fold away behind this, leaving one row. -->
   <button
     type="button"
@@ -213,6 +216,50 @@
     border-top: 1px solid var(--border);
     z-index: 5;
   }
+  /* Beside the posts: one option a line, the button at the bottom. */
+  .bar.panel {
+    position: static;
+    flex: none;
+    display: grid;
+    gap: 16px;
+    margin: 0;
+    padding: 0 0 18px;
+    border: 0;
+    background: none;
+    backdrop-filter: none;
+  }
+  .panel .options {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 11px;
+  }
+  .panel .options :global(.segmented) {
+    width: 100%;
+  }
+  .panel .options :global(.segmented .icon) {
+    display: none;
+  }
+  .panel .go {
+    display: grid;
+    margin: 0;
+  }
+  .panel .summary {
+    display: none;
+  }
+  .panel .go :global(.btn) {
+    --h: 48px;
+    width: 100%;
+  }
+  /* The button shares the last row of options when there is room for it. */
+  @media (min-width: 761px) and (min-height: 601px) {
+    .bar:not(.panel) {
+      justify-content: flex-start;
+      gap: 10px 18px;
+    }
+    .bar:not(.panel) .options {
+      display: contents;
+    }
+  }
   .options {
     display: flex;
     align-items: center;
@@ -312,7 +359,7 @@
   }
   /* Phones, and short screens such as a phone held sideways: the options
      fold behind one button, so the bar takes a single row. */
-  @media (max-width: 760px), (max-height: 500px) {
+  @media (max-width: 760px), (max-height: 600px) {
     .bar {
       display: grid;
       grid-template-columns: auto minmax(0, 1fr);
@@ -346,6 +393,10 @@
     }
     /* The count goes above the button rather than beside it, so the
        button keeps its words. */
+    /* Room for the words of the button. */
+    .go :global(.btn .icon) {
+      display: none;
+    }
     .go {
       min-width: 0;
       margin-left: 0;

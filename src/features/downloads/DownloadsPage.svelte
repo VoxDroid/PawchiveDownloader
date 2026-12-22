@@ -1,11 +1,12 @@
 <script lang="ts">
+  import FailedHelp from './FailedHelp.svelte';
   import { describeError } from '../../ui/state/errors';
   import { onMount } from 'svelte';
   import { flip } from 'svelte/animate';
   import { slide } from 'svelte/transition';
   import { cubicOut } from 'svelte/easing';
   import { api } from '../../lib/api';
-  import { SUPPORT_PROMPT_AFTER } from '../../lib/links';
+  import { BIG_DOWNLOAD, SUPPORT_PROMPT_AFTER } from '../../lib/links';
   import type { ItemView, JobAction, WhenDone } from '../../lib/types';
   import { saveTextFile, stamp } from '../../lib/files';
   import { pageUrls } from '../../lib/urls';
@@ -171,7 +172,16 @@
     await api.openPath(path).catch(() => toast(t('history.folderMissing'), 'warning'));
   }
 
-  // A one-time thank-you once someone has finished a few downloads.
+  // One line of thanks, below the list, after a download that was really big
+  // for someone who has used the app a few times. Closed once, it stays away.
+  const big = $derived(
+    Math.max(
+      0,
+      ...app.jobs
+        .filter((j) => j.status === 'done' && j.stats.done >= BIG_DOWNLOAD)
+        .map((j) => j.stats.done),
+    ),
+  );
   let showSupport = $state(false);
   onMount(async () => {
     let dismissed: boolean;
@@ -230,9 +240,6 @@
 
 <!-- Above the downloads on wide screens; under them on phones, where it
      would otherwise fill the first screen. -->
-{#if showSupport}
-  <div class="support top"><SupportCard ondismiss={dismissSupport} /></div>
-{/if}
 
 <div class="stats">
   <div class="stat">
@@ -357,6 +364,7 @@
                 {:else if !detail}
                   <p class="muted pad">{t('common.loading')}</p>
                 {:else}
+                  <FailedHelp items={detail} onretry={() => act(job.id, 'retry')} />
                   <div class="item-tools">
                     <Segmented
                       label={t('downloads.filter')}
@@ -447,8 +455,8 @@
   </div>
 {/if}
 
-{#if showSupport}
-  <div class="support bottom"><SupportCard ondismiss={dismissSupport} /></div>
+{#if showSupport && big}
+  <div class="support"><SupportCard files={big} ondismiss={dismissSupport} /></div>
 {/if}
 
 <style>
@@ -460,19 +468,7 @@
     font-size: var(--fs-sm);
   }
   .support {
-    margin-bottom: 20px;
-  }
-  .support.bottom {
-    display: none;
-    margin: 20px 0 0;
-  }
-  @media (max-width: 760px) {
-    .support.top {
-      display: none;
-    }
-    .support.bottom {
-      display: block;
-    }
+    margin-top: 20px;
   }
   .stats {
     display: grid;

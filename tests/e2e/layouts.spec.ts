@@ -1,0 +1,229 @@
+import { expect, test, type Page } from '@playwright/test';
+
+const CREATOR = 'https://pawchive.pw/patreon/user/48151623';
+
+async function open(page: Page, layout: string) {
+  await page.goto(`/?layout=${layout}`);
+  const field = page.locator('.linkbar input');
+  await field.fill(CREATOR);
+  await field.press('Enter');
+  await expect(page.getByRole('heading', { name: 'Aster Vale' })).toBeVisible();
+}
+
+const posts = (page: Page) => page.getByRole('option');
+
+test('the title bar has the window buttons on every screen', async ({ page }) => {
+  for (const address of ['/', '/?setup=1', '/?layout=simple']) {
+    await page.goto(address);
+    for (const name of ['Minimize', 'Maximize', 'Close window']) {
+      await expect(page.getByRole('button', { name, exact: true })).toBeInViewport();
+    }
+  }
+  await page.goto('/?platform=android');
+  await expect(page.getByRole('heading', { name: 'Allow what the app needs' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Close window' })).toHaveCount(0);
+});
+
+test('the simple layout reaches every page and comes back', async ({ page }) => {
+  await page.setViewportSize({ width: 420, height: 720 });
+  await page.goto('/?layout=simple');
+  await expect(page.getByRole('heading', { name: 'Drop a link on me' })).toBeVisible();
+  const menu = page.getByRole('navigation', { name: 'All pages' });
+  await page.getByRole('button', { name: 'All pages' }).click();
+  await expect(menu.getByRole('link')).toHaveCount(12);
+  await page.keyboard.press('Escape');
+  await expect(menu).toHaveCount(0);
+  await page.getByRole('button', { name: 'All pages' }).click();
+  await menu.getByRole('link', { name: 'History' }).click();
+  await expect(page.getByRole('heading', { level: 1, name: 'History' })).toBeVisible();
+  await expect(menu).toHaveCount(0);
+  await page.getByRole('button', { name: 'Back', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Drop a link on me' })).toBeVisible();
+});
+
+test('the simple layout picks pictures and downloads them', async ({ page }) => {
+  await page.setViewportSize({ width: 420, height: 720 });
+  await open(page, 'simple');
+  // The link field makes room; Ctrl+L goes back to it.
+  await expect(page.locator('.linkbar')).toBeHidden();
+  await posts(page).nth(1).click();
+  await expect(posts(page).nth(1)).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('button', { name: 'Download 1 post' })).toBeInViewport();
+  await page.keyboard.press('Control+l');
+  await expect(page.locator('.linkbar input')).toBeFocused();
+});
+
+test('posts show as pictures, a list and a table, and the keys move in each', async ({ page }) => {
+  await open(page, 'gallery');
+  const show = async (name: string) => {
+    await page.keyboard.press('Control+,');
+    await page.getByRole('radio', { name, exact: true }).click();
+    await page.keyboard.press('Control+1');
+  };
+  await posts(page).first().focus();
+  await page.keyboard.press('ArrowRight');
+  await expect(posts(page).nth(1)).toBeFocused();
+  await page.keyboard.press('Space');
+  await expect(posts(page).nth(1)).toHaveAttribute('aria-selected', 'true');
+  await page.keyboard.press('ArrowLeft');
+  await expect(posts(page).first()).toBeFocused();
+  // What was picked stays picked in the other ways of showing posts.
+  for (const name of ['List', 'Table']) {
+    await show(name);
+    await expect(posts(page).nth(1)).toHaveAttribute('aria-selected', 'true');
+    await posts(page).first().focus();
+    await page.keyboard.press('ArrowDown');
+    await expect(posts(page).nth(1)).toBeFocused();
+  }
+});
+
+test('the table sorts by its columns', async ({ page }) => {
+  await open(page, 'power');
+  const first = posts(page).first();
+  const before = await first.textContent();
+  const header = page.getByRole('button', { name: /^Post(,|$)/ });
+  await header.click();
+  await expect(first).toContainText('Behind the Scenes');
+  await expect(header).toHaveAccessibleName('Post, ascending');
+  await header.click();
+  await expect(header).toHaveAccessibleName('Post, descending');
+  await header.click();
+  await expect(header).toHaveAccessibleName('Post');
+  expect(await first.textContent()).toBe(before);
+});
+
+test('the details show the post picked last, with the download beside', async ({ page }) => {
+  await open(page, 'standard');
+  const details = page.getByRole('complementary', { name: 'Details' });
+  await expect(details.getByText('Nothing picked yet')).toBeVisible();
+  await posts(page).nth(1).click();
+  await expect(details.getByText('Lighthouse Keeper, Final Colors')).toBeVisible();
+  await expect(details.getByText('1 post picked')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Download 1 post' })).toBeInViewport();
+  await details.getByRole('button', { name: 'Open post' }).click();
+  await expect(
+    page.getByRole('heading', { name: 'Lighthouse Keeper, Final Colors' }),
+  ).toBeVisible();
+});
+
+test('a layout changes at once, part by part, and the bar switches back', async ({ page }) => {
+  await page.goto('/');
+  await page.keyboard.press('Control+,');
+  const preset = (name: string) => page.locator('.preset', { hasText: name });
+  await expect(preset('Standard')).toHaveAttribute('aria-pressed', 'true');
+  await preset('Power').click();
+  const list = page.getByRole('region', { name: 'Download list' });
+  await expect(list).toBeVisible();
+  // A mix of one's own is no preset.
+  await page.getByRole('switch', { name: 'Details beside posts' }).click();
+  await expect(page.locator('.preset[aria-pressed="true"]')).toHaveCount(0);
+  await page.getByRole('switch', { name: 'Details beside posts' }).click();
+  await page.getByRole('button', { name: 'Small window', exact: true }).click();
+  await expect(preset('Simple')).toHaveAttribute('aria-pressed', 'true');
+  await expect(list).toHaveCount(0);
+  await page.getByRole('button', { name: 'Full window', exact: true }).click();
+  await expect(preset('Power')).toHaveAttribute('aria-pressed', 'true');
+  await expect(list).toBeVisible();
+});
+
+test('the docked download list pauses and resumes', async ({ page }) => {
+  await page.goto('/?layout=power');
+  const list = page.getByRole('region', { name: 'Download list' });
+  await list.getByRole('button', { name: 'Pause all' }).click();
+  await expect(list.getByText('Paused').first()).toBeVisible();
+  await list.getByRole('button', { name: 'Resume all' }).click();
+  await expect(list.getByRole('button', { name: 'Pause all' })).toBeVisible();
+});
+
+test('More folds, stays folded, and opens for a page in it', async ({ page }) => {
+  await page.goto('/');
+  const nav = page.getByRole('navigation').first();
+  const more = nav.getByRole('button', { name: 'More' });
+  await expect(nav.getByRole('link', { name: 'Tools' })).toBeVisible();
+  await more.click();
+  await expect(nav.getByRole('link', { name: 'Tools' })).toHaveCount(0);
+  await page.reload();
+  await expect(more).toHaveAttribute('aria-expanded', 'false');
+  await page.keyboard.press('Control+4');
+  await expect(more).toHaveAttribute('aria-expanded', 'true');
+});
+
+test('a link typed on another page opens in Browse', async ({ page }) => {
+  await page.goto('/#library');
+  const field = page.locator('.linkbar input');
+  await field.fill(CREATOR);
+  await field.press('Enter');
+  await expect(page).toHaveURL(/#browse$/);
+  await expect(page.getByRole('heading', { name: 'Aster Vale' })).toBeVisible();
+});
+
+test('connection help explains the problem and sets up a way through', async ({ page }) => {
+  await page.goto('/#settings');
+  const help = page.getByRole('region', { name: 'Connection help' });
+  await help.getByRole('button', { name: 'Check my connection' }).click();
+  await expect(help.getByText('Everything can be reached.', { exact: false })).toBeVisible();
+  await expect(help.getByRole('button', { name: 'Find a way through' })).toHaveCount(0);
+
+  // Tor is chosen but not running.
+  const proxy = page.getByRole('combobox', { name: 'Proxy', exact: true });
+  await proxy.selectOption('tor');
+  await help.getByRole('button', { name: 'Check my connection' }).click();
+  await expect(help.getByText('The proxy does not answer')).toHaveCount(3);
+  await help.getByRole('button', { name: 'Find a way through' }).click();
+  await expect(help.getByText('Tor Browser')).toBeVisible();
+  // Nothing has changed until the person says so.
+  await expect(proxy).toHaveValue('tor');
+  await help.getByRole('button', { name: 'Use this' }).click();
+  await expect(page.getByRole('textbox', { name: 'Proxy address' })).toHaveValue(
+    'socks5h://127.0.0.1:9150',
+  );
+  await expect(help.getByText('Everything can be reached.', { exact: false })).toBeVisible();
+});
+
+test('a dropdown works with the mouse and the keys', async ({ page }) => {
+  await page.goto('/#settings');
+  const proxy = page.getByRole('combobox', { name: 'Proxy', exact: true });
+  const list = page.getByRole('listbox', { name: 'Proxy' });
+  await proxy.click();
+  await expect(list.getByRole('option')).toHaveCount(4);
+  await list.getByRole('option', { name: 'No proxy' }).click();
+  await expect(list).toHaveCount(0);
+  await expect(proxy).toHaveValue('none');
+  await expect(proxy).toBeFocused();
+  // Letters, arrows and Enter choose; Escape leaves everything as it was.
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('t');
+  await page.keyboard.press('Enter');
+  await expect(proxy).toHaveValue('tor');
+  await page.keyboard.press('Space');
+  await page.keyboard.press('Home');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Escape');
+  await expect(list).toHaveCount(0);
+  await expect(proxy).toHaveValue('tor');
+  // A click beside it only closes it.
+  await proxy.click();
+  await expect(list).toBeVisible();
+  await page.mouse.click(700, 70);
+  await expect(list).toHaveCount(0);
+});
+
+test('tips show the keys as keys, and stay under the title bar', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Collapse sidebar' }).hover();
+  const tip = page.locator('.tooltip.visible');
+  await expect(tip.locator('kbd')).toHaveText(['Ctrl', 'B']);
+  await page.getByRole('button', { name: 'Small window', exact: true }).hover();
+  await expect(tip).toContainText('Small window');
+  await expect(tip).toHaveClass(/bottom/);
+});
+
+test('failed files come with the reason and what to do', async ({ page }) => {
+  await page.goto('/#downloads');
+  await page.getByRole('button', { name: /14 (files|items)/ }).click();
+  const why = page.getByRole('region', { name: 'What went wrong' });
+  await expect(why.getByRole('listitem')).toHaveCount(2);
+  await expect(why).toContainText('No longer on the server.');
+  await why.getByRole('button', { name: 'Connection help' }).click();
+  await expect(page.getByRole('button', { name: 'Check my connection' })).toBeVisible();
+});

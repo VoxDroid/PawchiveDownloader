@@ -732,6 +732,10 @@ pub async fn media_response(
             body: vec![],
         },
     };
+    answer(served)
+}
+
+fn answer(served: crate::gallery::Served) -> tauri::http::Response<Vec<u8>> {
     let mut response = tauri::http::Response::builder().status(served.status);
     for (name, value) in served.headers {
         response = response.header(name, value);
@@ -739,6 +743,24 @@ pub async fn media_response(
     response
         .body(served.body)
         .unwrap_or_else(|_| tauri::http::Response::new(Vec::new()))
+}
+
+/// Answers the `pdl-site` protocol: a picture or video of one of the sites,
+/// fetched with the app's own client.
+pub async fn site_response(
+    app: &AppHandle,
+    request: &tauri::http::Request<Vec<u8>>,
+) -> tauri::http::Response<Vec<u8>> {
+    let Some(core) = app.try_state::<Arc<Core>>() else {
+        return answer(crate::gallery::Served {
+            status: 503,
+            headers: vec![],
+            body: vec![],
+        });
+    };
+    let range = request.headers().get("range").and_then(|v| v.to_str().ok());
+    let query = request.uri().query();
+    answer(core.media.serve(&core.client, query, range).await)
 }
 
 async fn serve_media(

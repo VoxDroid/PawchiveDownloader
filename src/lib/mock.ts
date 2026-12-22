@@ -1,5 +1,6 @@
 import type { Backend } from './api';
 import pkg from '../../package.json';
+import { PRESETS, PRESET_NAMES, type Preset } from './layout';
 import {
   DEFAULT_SETTINGS,
   LOCALES,
@@ -301,6 +302,8 @@ function demoStart(): Partial<Settings> {
   if (lang && (LOCALES as readonly string[]).includes(lang)) start.language = lang as Locale;
   const look = params.get('look');
   if (look && (LOOKS as readonly string[]).includes(look)) start.look = look as Look;
+  const layout = params.get('layout') as Preset | null;
+  if (layout && PRESET_NAMES.includes(layout)) Object.assign(start, PRESETS[layout]);
   return start;
 }
 
@@ -318,6 +321,7 @@ export function createMockBackend(): Backend {
         ? '/storage/emulated/0/Download/Pawchive'
         : 'C:\\Users\\you\\Downloads\\Pawchive',
     onboarded: true,
+    ...PRESETS.standard,
     // The website's live demo opens in the visitor's language and the
     // site's look: ?lang=ja&look=sticker.
     ...demoStart(),
@@ -684,6 +688,7 @@ export function createMockBackend(): Backend {
     },
     ui_ready: () => undefined,
     quit_app: () => undefined,
+    fit_window: () => undefined,
     get_settings: () => settings,
     update_settings: ({ patch }) => {
       settings = { ...settings, ...(patch as Partial<Settings>) };
@@ -694,6 +699,21 @@ export function createMockBackend(): Backend {
       (settings = { ...DEFAULT_SETTINGS, downloadDir: settings.downloadDir, onboarded: true }),
     check_proxy_url: ({ url }) =>
       /^(https?|socks5h?):\/\/[^/]+/.test(String(url)) ? null : 'invalid',
+    check_connection: async ({ proxy }) => {
+      await new Promise((r) => setTimeout(r, 300));
+      // In the demo only Tor is not running; everything else gets through.
+      const off = ((proxy as Settings['proxy'] | null) ?? settings.proxy).mode === 'tor';
+      const sites = (['pawchive', 'kemono', 'coomer'] as const).map((site, i) => ({
+        site,
+        ms: off ? 0 : 140 + i * 65,
+        problem: off ? 'proxy' : null,
+      }));
+      return { sites, script: false };
+    },
+    find_proxies: async () => {
+      await new Promise((r) => setTimeout(r, 300));
+      return [{ port: 9150, url: 'socks5h://127.0.0.1:9150' }];
+    },
     parse_links: ({ text }) => {
       // As the app: links of all three sites, other sites' services marked
       // with their site, each link once.
@@ -869,7 +889,12 @@ export function createMockBackend(): Backend {
         bytes: 4_200_000,
         totalBytes: 9_600_000,
         attempts: 0,
-        error: i >= (job?.stats.total ?? 0) - (job?.stats.failed ?? 0) ? 'HTTP 503' : null,
+        error:
+          i >= (job?.stats.total ?? 0) - (job?.stats.failed ?? 0)
+            ? i % 2
+              ? 'HTTP 404'
+              : 'connection dropped'
+            : null,
         skipReason: null,
         fallback: false,
         building: false,

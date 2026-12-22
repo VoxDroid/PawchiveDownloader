@@ -17,16 +17,17 @@
         "title": "Pawchive Downloader",
         "width": 1240,
         "height": 800,
-        "minWidth": 900,
-        "minHeight": 600,
+        "minWidth": 380,
+        "minHeight": 560,
         "center": true,
         "visible": false,
+        "decorations": false,
         "backgroundColor": "#0c0e13",
         "dragDropEnabled": false
       }
     ],
     "security": {
-      "csp": "default-src 'self'; img-src 'self' data: blob: https://pawchive.pw https://*.pawchive.pw https://kemono.cr https://*.kemono.cr https://coomer.st https://*.coomer.st pdl-media: http://pdl-media.localhost; media-src 'self' blob: https://pawchive.pw https://*.pawchive.pw https://kemono.cr https://*.kemono.cr https://coomer.st https://*.coomer.st pdl-media: http://pdl-media.localhost; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src ipc: http://ipc.localhost"
+      "csp": "default-src 'self'; img-src 'self' data: blob: pdl-media: http://pdl-media.localhost pdl-site: http://pdl-site.localhost; media-src 'self' blob: pdl-media: http://pdl-media.localhost pdl-site: http://pdl-site.localhost; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src ipc: http://ipc.localhost"
     }
   },
   "bundle": {

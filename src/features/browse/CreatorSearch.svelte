@@ -6,8 +6,8 @@
   import { fmt, t } from '../../ui/state/app.svelte';
   import { openLink } from '../../ui/state/router.svelte';
   import { describeError } from '../../ui/state/errors';
+  import LoadError from '../../ui/components/LoadError.svelte';
   import Avatar from '../../ui/components/Avatar.svelte';
-  import Button from '../../ui/components/Button.svelte';
   import Empty from '../../ui/components/Empty.svelte';
   import Icon from '../../ui/components/Icon.svelte';
   import IconButton from '../../ui/components/IconButton.svelte';
@@ -154,9 +154,7 @@
   </header>
 
   {#if error}
-    <Empty icon="cloudOff" title={t('search.failed')} body={error}>
-      <Button icon="retry" onclick={() => search()}>{t('common.retry')}</Button>
-    </Empty>
+    <LoadError title={t('search.failed')} {error} onretry={() => search()} />
   {:else if !result}
     <div class="loading">
       <Spinner />

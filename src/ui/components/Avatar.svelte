@@ -4,6 +4,7 @@
    * removed picture, a site that is down), the creator's initials show on a
    * color made from their name, instead of a broken-image symbol.
    */
+  import { siteSrc } from '../../lib/media';
   let {
     src,
     name,
@@ -49,7 +50,7 @@
     <img
       class="avatar"
       class:loaded
-      {src}
+      src={siteSrc(src)}
       alt=""
       loading="lazy"
       decoding="async"

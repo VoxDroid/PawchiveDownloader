@@ -73,11 +73,12 @@
       border-color var(--dur-fast) var(--ease),
       color var(--dur-fast) var(--ease),
       box-shadow var(--dur-fast) var(--ease),
-      transform var(--dur-fast) var(--ease),
+      transform var(--dur) var(--spring),
       opacity var(--dur-fast) var(--ease);
   }
   .btn:active:not(:disabled) {
-    transform: scale(0.97);
+    transform: scale(0.94);
+    transition-duration: 70ms;
   }
   .btn:disabled {
     opacity: 0.5;

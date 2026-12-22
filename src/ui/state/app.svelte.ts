@@ -13,6 +13,7 @@ import {
 import { api, on } from '../../lib/api';
 import {
   DEFAULT_SETTINGS,
+  LIGHT_THEMES,
   resolveLocale,
   type AppInfo,
   type JobSummary,
@@ -220,7 +221,7 @@ export function themeDocument(): void {
     if (isAndroid()) {
       const color = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim();
       if (/^#[0-9a-f]{6}$/i.test(color)) {
-        void api.setSystemBars(attrs.theme !== 'light', color).catch(() => undefined);
+        void api.setSystemBars(!LIGHT_THEMES.includes(attrs.theme), color).catch(() => undefined);
       }
     }
   });

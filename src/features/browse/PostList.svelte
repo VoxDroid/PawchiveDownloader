@@ -1,10 +1,23 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import type { Post } from '../../lib/types';
-  import { t } from '../../ui/state/app.svelte';
+  import {
+    chunk,
+    gridColumns,
+    nextSort,
+    sortPosts,
+    type Sort,
+    type SortKey,
+  } from '../../lib/layout';
+  import { app, t } from '../../ui/state/app.svelte';
   import { openLink } from '../../ui/state/router.svelte';
+  import { shell } from '../../ui/state/layout.svelte';
   import Empty from '../../ui/components/Empty.svelte';
+  import Icon from '../../ui/components/Icon.svelte';
   import VirtualList from '../../ui/components/VirtualList.svelte';
+  import PostLine from './PostLine.svelte';
   import PostRow from './PostRow.svelte';
+  import PostTile from './PostTile.svelte';
 
   interface Props {
     posts: Post[];
@@ -16,6 +29,8 @@
     /** What selection is keyed by: the post id, or more where ids repeat. */
     keyOf?: (post: Post) => string;
     onchange: (next: Set<string>) => void;
+    /** Told which post was picked or reached last, for the details beside. */
+    onfocus?: (post: Post) => void;
   }
 
   let {
@@ -26,54 +41,223 @@
     showCreator = false,
     keyOf = (p: Post) => p.id,
     onchange,
+    onfocus,
   }: Props = $props();
   let last: string | null = null;
 
-  function select(id: string, event: MouseEvent | KeyboardEvent) {
+  let list = $state<HTMLElement>();
+  let width = $state(0);
+  // A table has no room in a window as narrow as a phone: a list there.
+  const kind = $derived(
+    app.settings.postView === 'table' && shell.narrow ? 'list' : app.settings.postView,
+  );
+  let sort = $state<Sort | null>(null);
+  const shown = $derived(
+    kind === 'table' ? sortPosts(posts, sort, app.locale.replace('_', '-')) : posts,
+  );
+  // Recent posts mix services, and two services can use the same post id.
+  const id = (p: Post) => `${p.service}:${p.creatorId}:${p.id}`;
+
+  const GAP = $derived(shell.narrow ? 4 : 8);
+  const columns = $derived(gridColumns(width));
+  const side = $derived(Math.max(80, Math.floor((width - 10 + GAP) / columns)));
+  const tiles = $derived(kind === 'grid' ? chunk(posts, columns) : []);
+
+  const COLUMNS: Array<[SortKey, string]> = [
+    ['title', 'table.post'],
+    ['published', 'table.posted'],
+    ['files', 'table.files'],
+  ];
+
+  function select(post: Post, event: MouseEvent | KeyboardEvent) {
+    const key = keyOf(post);
     const next = new Set(selected);
     if (event.shiftKey && last !== null) {
-      const a = posts.findIndex((p) => keyOf(p) === last);
-      const b = posts.findIndex((p) => keyOf(p) === id);
+      const a = shown.findIndex((p) => keyOf(p) === last);
+      const b = shown.findIndex((p) => keyOf(p) === key);
       const [from, to] = a < b ? [a, b] : [b, a];
-      const on = !selected.has(id);
-      for (const p of posts.slice(from, to + 1)) {
+      const on = !selected.has(key);
+      for (const p of shown.slice(Math.max(0, from), to + 1)) {
         if (on) next.add(keyOf(p));
         else next.delete(keyOf(p));
       }
-    } else if (next.has(id)) next.delete(id);
-    else next.add(id);
-    last = id;
+    } else if (next.has(key)) next.delete(key);
+    else next.add(key);
+    last = key;
+    onfocus?.(post);
     onchange(next);
   }
+
+  /** The arrow keys move from post to post, in every way of showing them. */
+  function move(event: KeyboardEvent) {
+    const across = kind === 'grid' ? columns : 1;
+    const steps: Record<string, number> = {
+      ArrowDown: across,
+      ArrowUp: -across,
+      ...(kind === 'grid' ? { ArrowRight: 1, ArrowLeft: -1 } : {}),
+    };
+    const step = steps[event.key];
+    if (!step || event.altKey || event.ctrlKey || event.metaKey) return;
+    const all = [...(list?.querySelectorAll<HTMLElement>('[role="option"]') ?? [])];
+    const at = all.indexOf(event.target as HTMLElement);
+    if (at < 0) return;
+    event.preventDefault();
+    const next = all[at + step];
+    next?.focus();
+    next?.scrollIntoView({ block: 'nearest' });
+  }
+
+  // Another way of showing them, or a new width, starts at a fresh list.
+  const layout = $derived(kind === 'grid' ? `grid${columns}` : kind);
+  $effect(() => {
+    void layout;
+    untrack(() => (last = null));
+  });
 </script>
 
-<div class="list" role="listbox" aria-multiselectable="true">
-  <!-- Recent posts mix services, and two services can use the same post id. -->
-  <VirtualList items={posts} rowHeight={58} key={(p) => `${p.service}:${p.creatorId}:${p.id}`}>
-    {#snippet row(post)}
-      <PostRow
-        {post}
-        {showCreator}
-        selected={selected.has(keyOf(post))}
-        seen={seen.has(post.id)}
-        downloaded={downloaded.has(post.id)}
-        onselect={(e) => select(keyOf(post), e)}
-        onopen={() => openLink(post.url)}
-      />
-    {/snippet}
-    {#snippet empty()}
-      <Empty compact icon="filter" title={t('creator.noMatches')} />
-    {/snippet}
-  </VirtualList>
+{#snippet empty()}
+  <Empty compact icon="filter" title={t('creator.noMatches')} />
+{/snippet}
+
+<div class="posts {kind}">
+  {#if kind === 'table'}
+    <div class="head columns">
+      <span></span>
+      <span></span>
+      {#each COLUMNS as [key, name] (key)}
+        <button
+          class:num={key === 'files'}
+          aria-label="{t(name)}{sort?.key === key
+            ? `, ${t(sort.down ? 'table.down' : 'table.up')}`
+            : ''}"
+          data-tip={t('table.sort')}
+          onclick={() => (sort = nextSort(sort, key))}
+        >
+          {t(name)}
+          {#if sort?.key === key}<Icon name={sort.down ? 'arrowDown' : 'arrowUp'} size={12} />{/if}
+        </button>
+      {/each}
+      <span>{t('table.kind')}</span>
+      <span>{t('table.state')}</span>
+      <span></span>
+    </div>
+  {/if}
+  <!-- svelte-ignore a11y_interactive_supports_focus (the posts in it take the focus) -->
+  <div
+    class="list"
+    role="listbox"
+    aria-multiselectable="true"
+    bind:this={list}
+    bind:clientWidth={width}
+    onkeydown={move}
+  >
+    {#key layout}
+      <div class="come">
+        {#if kind === 'grid'}
+          <VirtualList items={tiles} rowHeight={side} key={(row) => id(row[0]!)} {empty}>
+            {#snippet row(posts)}
+              <div class="tiles" style:gap="{GAP}px" style:--n={columns} style:--gap="{GAP}px">
+                {#each posts as post, i (`${id(post)}#${i}`)}
+                  <PostTile
+                    {post}
+                    selected={selected.has(keyOf(post))}
+                    seen={seen.has(post.id)}
+                    downloaded={downloaded.has(post.id)}
+                    onselect={(e) => select(post, e)}
+                    onopen={() => openLink(post.url)}
+                  />
+                {/each}
+              </div>
+            {/snippet}
+          </VirtualList>
+        {:else if kind === 'table'}
+          <VirtualList items={shown} rowHeight={36} key={id} {empty}>
+            {#snippet row(post)}
+              <PostLine
+                {post}
+                selected={selected.has(keyOf(post))}
+                seen={seen.has(post.id)}
+                downloaded={downloaded.has(post.id)}
+                onselect={(e) => select(post, e)}
+                onopen={() => openLink(post.url)}
+              />
+            {/snippet}
+          </VirtualList>
+        {:else}
+          <VirtualList items={posts} rowHeight={60} key={id} {empty}>
+            {#snippet row(post)}
+              <PostRow
+                {post}
+                {showCreator}
+                selected={selected.has(keyOf(post))}
+                seen={seen.has(post.id)}
+                downloaded={downloaded.has(post.id)}
+                onselect={(e) => select(post, e)}
+                onopen={() => openLink(post.url)}
+              />
+            {/snippet}
+          </VirtualList>
+        {/if}
+      </div>
+    {/key}
+  </div>
 </div>
 
 <style>
-  .list {
-    height: min(62vh, calc(100vh - 360px));
+  .posts {
+    display: grid;
+    grid-template-rows: minmax(0, 1fr);
     min-height: 280px;
-    border-radius: var(--radius-lg);
-    border: 1px solid var(--border);
-    background: var(--bg-elev);
-    padding: 4px;
+    height: min(62vh, calc(100vh - 360px));
+  }
+  .table {
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  .list,
+  .come {
+    min-height: 0;
+    height: 100%;
+  }
+  .come {
+    animation: come var(--dur-slow) var(--spring);
+  }
+  @keyframes come {
+    from {
+      opacity: 0;
+      transform: translateY(12px);
+    }
+  }
+  .tiles {
+    display: grid;
+    grid-template-columns: repeat(var(--n), minmax(0, 1fr));
+    height: 100%;
+    padding-bottom: var(--gap);
+  }
+  .posts :global(.columns) {
+    display: grid;
+    grid-template-columns: 20px 38px minmax(0, 1fr) 104px 48px 62px 96px 28px;
+    gap: 12px;
+    padding: 0 10px;
+  }
+  .head {
+    align-items: center;
+    height: 30px;
+    color: var(--text-dim);
+    font-size: var(--fs-xs);
+  }
+  .head button {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 4px 0;
+    border: 0;
+    background: none;
+    color: inherit;
+  }
+  .head button:hover {
+    color: var(--text);
+  }
+  .head .num {
+    justify-content: flex-end;
   }
 </style>

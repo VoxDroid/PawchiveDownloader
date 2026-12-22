@@ -638,35 +638,20 @@ mod tests {
         assert_eq!(file_url(Site::Kemono, &f), None);
     }
 
-    /// Previews are shown straight from the sites, so the window's content
-    /// security policy has to let every site's images and videos in, media
-    /// servers too, and the Library's own files.
+    /// The window connects nowhere itself: whatever it shows comes from the
+    /// app, which uses the proxy or Tor the user chose.
     #[test]
-    fn the_window_can_show_images_and_videos_from_every_site() {
+    fn the_window_reaches_no_server() {
         let conf: serde_json::Value =
             serde_json::from_str(include_str!("../../tauri.conf.json")).unwrap();
         let csp = conf["app"]["security"]["csp"].as_str().unwrap();
-        for directive in ["img-src", "media-src"] {
-            let line = csp
-                .split(';')
-                .map(str::trim)
-                .find(|d| d.starts_with(directive))
-                .unwrap();
-            let sources: Vec<&str> = line.split_whitespace().collect();
-            let mut wanted = vec![
-                "pdl-media:".to_string(),
-                "http://pdl-media.localhost".into(),
-            ];
-            for site in Site::ALL {
-                wanted.push(format!("https://{}", site.host()));
-                wanted.push(format!("https://*.{}", site.host()));
-            }
-            for source in wanted {
-                assert!(
-                    sources.contains(&source.as_str()),
-                    "{source} missing from {line}"
-                );
-            }
+        assert!(csp.starts_with("default-src 'self';"));
+        for source in csp.split([' ', ';']).filter(|s| s.contains(':')) {
+            assert!(
+                source.ends_with(".localhost")
+                    || ["data:", "blob:", "ipc:", "pdl-media:", "pdl-site:"].contains(&source),
+                "{source} is reached around the proxy"
+            );
         }
     }
 }

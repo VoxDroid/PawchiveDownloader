@@ -13,6 +13,7 @@
   import { app, fmt, t } from '../../ui/state/app.svelte';
   import { openLink } from '../../ui/state/router.svelte';
   import { toast } from '../../ui/state/toasts.svelte';
+  import LoadError from '../../ui/components/LoadError.svelte';
   import Avatar from '../../ui/components/Avatar.svelte';
   import Button from '../../ui/components/Button.svelte';
   import Chip from '../../ui/components/Chip.svelte';
@@ -274,13 +275,7 @@
 </script>
 
 {#if error}
-  <Empty
-    icon="cloudOff"
-    title={t('post.loadFailed')}
-    body={error === 'not-found' ? t('error.notFound') : error}
-  >
-    <Button icon="retry" onclick={load}>{t('common.retry')}</Button>
-  </Empty>
+  <LoadError title={t('post.loadFailed')} {error} onretry={load} />
 {:else if !post || !view}
   <div class="loading"><Spinner size={22} /><span>{t('post.loading')}</span></div>
 {:else}

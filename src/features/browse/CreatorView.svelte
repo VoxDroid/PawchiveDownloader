@@ -1,22 +1,25 @@
 <script lang="ts">
+  import { siteSrc } from '../../lib/media';
   import { serviceLabel } from '../../lib/urls';
   import { describeError } from '../../ui/state/errors';
   import { fade } from 'svelte/transition';
   import { api, openUrl } from '../../lib/api';
   import type { Creator, CreatorView, JobOverrides, Post } from '../../lib/types';
-  import { fmt, t } from '../../ui/state/app.svelte';
+  import { app, fmt, t } from '../../ui/state/app.svelte';
+  import { shell } from '../../ui/state/layout.svelte';
   import { toast } from '../../ui/state/toasts.svelte';
   import { openLink } from '../../ui/state/router.svelte';
+  import LoadError from '../../ui/components/LoadError.svelte';
   import Avatar from '../../ui/components/Avatar.svelte';
   import Button from '../../ui/components/Button.svelte';
   import Chip from '../../ui/components/Chip.svelte';
-  import Empty from '../../ui/components/Empty.svelte';
   import Icon from '../../ui/components/Icon.svelte';
   import IconButton from '../../ui/components/IconButton.svelte';
   import Spinner from '../../ui/components/Spinner.svelte';
   import TextInput from '../../ui/components/TextInput.svelte';
   import DownloadBar from './DownloadBar.svelte';
   import { queueJob, sampleFile } from './queue';
+  import PostDetails from './PostDetails.svelte';
   import PostList from './PostList.svelte';
   import { rememberRecent } from './batch.svelte';
 
@@ -51,6 +54,10 @@
   let hideDownloaded = $state(false);
   let busy = $state(false);
   let linked = $state<Creator[]>([]);
+  /** The post picked last, shown beside the others. */
+  let focused = $state<Post | null>(null);
+  let room = $state(0);
+  const beside = $derived(app.settings.detailsPanel && !shell.narrow && room >= 760);
 
   const shown = $derived(
     posts.filter((p) => {
@@ -90,6 +97,7 @@
     offset = 0;
     end = false;
     selected = new Set();
+    focused = null;
     linked = [];
     query = initialQuery ?? '';
     appliedQuery = initialQuery;
@@ -246,28 +254,22 @@
 </script>
 
 {#if error}
-  <Empty
-    icon="cloudOff"
-    title={t('creator.loadFailed')}
-    body={error === 'not-found' ? t('error.notFound') : error}
-  >
-    <Button icon="retry" onclick={loadCreator}>{t('common.retry')}</Button>
-  </Empty>
+  <LoadError title={t('creator.loadFailed')} {error} onretry={loadCreator} />
 {:else if !view}
   <div class="loading"><Spinner size={22} /><span>{t('common.loading')}</span></div>
 {:else}
   {@const creator = view.creator}
-  <section class="creator" in:fade={{ duration: 200 }}>
+  <section class="creator" class:beside in:fade={{ duration: 200 }} bind:clientWidth={room}>
     <header class="hero">
       <img
         class="banner"
-        src={creator.bannerUrl}
+        src={siteSrc(creator.bannerUrl)}
         alt=""
         onerror={(e) => ((e.currentTarget as HTMLImageElement).style.opacity = '0')}
       />
       <div class="hero-row">
         <span class="avatar">
-          <Avatar src={creator.iconUrl} name={creator.name} size={76} radius="18px" />
+          <Avatar src={creator.iconUrl} name={creator.name} size={52} radius="13px 9px 14px 8px" />
         </span>
         <div class="who">
           <h2 class="selectable">{creator.name}</h2>
@@ -414,6 +416,7 @@
       {selected}
       {downloaded}
       seen={opened}
+      onfocus={(post) => (focused = post)}
       onchange={(next) => (selected = next)}
     />
 
@@ -439,17 +442,28 @@
       {/if}
     </div>
 
-    <DownloadBar
-      filters="posts"
-      label={selected.size
-        ? t('creator.download', { count: selected.size })
-        : filtered || appliedQuery
-          ? t('creator.downloadMatching')
-          : t('creator.downloadAll')}
-      summary={selected.size ? t('creator.selectedFiles', { count: selectedFiles }) : undefined}
-      {busy}
-      ondownload={download}
-    />
+    <div class="side">
+      {#if beside}
+        <PostDetails
+          post={focused ?? shown[0] ?? null}
+          count={selected.size}
+          files={selectedFiles}
+        />
+      {/if}
+
+      <DownloadBar
+        panel={beside}
+        filters="posts"
+        label={selected.size
+          ? t('creator.download', { count: selected.size })
+          : filtered || appliedQuery
+            ? t('creator.downloadMatching')
+            : t('creator.downloadAll')}
+        summary={selected.size ? t('creator.selectedFiles', { count: selectedFiles }) : undefined}
+        {busy}
+        ondownload={download}
+      />
+    </div>
     {#if !selected.size && !end && (onlyFiles || hideDownloaded || titleFilter.trim())}
       <p class="hint faint"><Icon name="info" /> {t('creator.filterHint')}</p>
     {/if}
@@ -490,51 +504,73 @@
     padding: 80px 0;
     color: var(--text-dim);
   }
+  /* Fills the page: the posts take the room that is left and scroll. */
   .creator {
     display: grid;
     /* One column no wider than the window, whatever a row would like. */
     grid-template-columns: minmax(0, 1fr);
-    gap: 14px;
+    grid-template-rows: auto auto auto minmax(280px, 1fr);
+    gap: 12px;
+    height: 100%;
+  }
+  .creator > :global(.posts) {
+    height: 100%;
+  }
+  /* The preview and the download options in a column of their own. */
+  .beside {
+    grid-template-columns: minmax(0, 1fr) 304px;
+    column-gap: 24px;
+  }
+  .beside > :global(:not(.side)) {
+    grid-column: 1;
+  }
+  .side {
+    display: contents;
+  }
+  .beside > .side {
+    grid-column: 2;
+    grid-row: 1 / span 6;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    min-height: 0;
+  }
+  .beside > .more {
+    padding-bottom: 12px;
   }
   .hero {
     position: relative;
-    border-radius: var(--radius-xl);
-    overflow: hidden;
-    border: 1px solid var(--border);
-    background: var(--bg-elev);
   }
+  /* The creator's banner is a faint backdrop that ends in the page. */
   .banner {
+    position: absolute;
+    inset: -24px 0 auto;
     display: block;
     width: 100%;
-    height: 150px;
+    height: 132px;
     object-fit: cover;
-    background: linear-gradient(120deg, var(--accent-soft), var(--bg-elev-2));
+    opacity: 0.32;
+    mask:
+      linear-gradient(90deg, transparent, #000 45%, #000 70%, transparent),
+      linear-gradient(transparent, #000 45%, transparent);
+    mask-composite: intersect;
+    pointer-events: none;
     transition: opacity var(--dur) var(--ease);
   }
-  /* Only the avatar reaches into the banner; the name and details sit
-     below it, so they never cover the picture. */
   .hero-row {
     display: flex;
-    align-items: flex-start;
-    gap: 16px;
-    padding: 0 18px 16px;
+    align-items: center;
+    gap: 14px;
     position: relative;
   }
-  /* The picture with a frame in the card's color, reaching into the banner. */
   .avatar {
     flex: none;
     display: block;
-    margin-top: -42px;
-    padding: 4px;
-    border-radius: 22px;
-    background: var(--bg-elev);
-    box-shadow: var(--shadow-md);
     line-height: 0;
   }
   .who {
     flex: 1;
     min-width: 0;
-    padding-top: 12px;
   }
   .who h2 {
     font-size: var(--fs-xl);
@@ -552,7 +588,6 @@
     display: flex;
     gap: 4px;
     align-items: center;
-    padding-top: 12px;
   }
   .toolbar {
     display: flex;
@@ -605,26 +640,12 @@
     font-size: var(--fs-sm);
     margin-right: 4px;
   }
-  /* Short screens (a phone held sideways): a lower banner leaves room for
-     the posts. */
-  @media (max-height: 500px) {
-    .banner {
-      height: 80px;
-    }
-  }
   /* Phones: the picture and the buttons on one line, the name and details
      below at full width; search, dates and filter each take a line. */
   @media (max-width: 760px) {
-    .banner {
-      height: 110px;
-    }
     .hero-row {
       flex-wrap: wrap;
-      gap: 4px 12px;
-      padding: 0 14px 14px;
-    }
-    .avatar {
-      margin-top: -36px;
+      gap: 8px 12px;
     }
     .hero-actions {
       margin-left: auto;
@@ -632,7 +653,6 @@
     .who {
       order: 1;
       flex-basis: 100%;
-      padding-top: 0;
     }
     .who h2 {
       overflow-wrap: anywhere;

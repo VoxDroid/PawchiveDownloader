@@ -23,6 +23,26 @@
   --dur-fast: 120ms;
   --dur: 200ms;
   --dur-slow: 340ms;
+  --dur-move: 560ms;
+  /* The same movement as spring() in ui/motion.ts. */
+  --spring: linear(
+    0,
+    0.122 2%,
+    0.293 5%,
+    0.447 8%,
+    0.621 12%,
+    0.759 16%,
+    0.864 20%,
+    0.954 25%,
+    1.008 30%,
+    1.039 36%,
+    1.047 42%,
+    1.041 50%,
+    1.024 60%,
+    1.008 72%,
+    1 86%,
+    1
+  );
 
   --fs-xs: 11px;
   --fs-sm: 12px;
@@ -36,6 +56,21 @@
   --accent-soft: color-mix(in srgb, var(--accent) 16%, transparent);
   --accent-softer: color-mix(in srgb, var(--accent) 9%, transparent);
   --accent-strong: color-mix(in srgb, var(--accent) 82%, white);
+  /* The main button, and the brush stroke behind the open page. */
+  --ink-fill: color-mix(in srgb, var(--accent) 78%, white);
+  --ink-text: color-mix(in srgb, var(--accent) 18%, black);
+  --stroke: color-mix(in srgb, var(--accent) 46%, var(--bg-elev));
+  /* The second color: ticks, progress and what is new. */
+  --second: #f5a524;
+  --brush: url('data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 200 40%22 preserveAspectRatio=%22none%22%3E%3Cpath d=%22M2 5.7 L18 6.7 L35 6.9 L51 6.8 L67 6 L84 3.9 L100 3.6 L116 4.2 L133 4.3 L149 5.5 L165 5.7 L182 5.8 L198 4.5 L198 36 L182 37 L165 38 L149 37 L133 36 L116 34 L100 34 L84 35 L67 36 L51 36 L35 37 L18 36 L2 35Z%22/%3E%3C/svg%3E');
+  /* The cat, where no drawn look sets its colors. */
+  --look-hatch: var(--accent);
+  --look-2: var(--second);
+  --look-a: color-mix(in srgb, var(--accent) 52%, var(--bg));
+  --look-b: color-mix(in srgb, var(--second) 62%, var(--bg));
+  --look-b2: var(--look-b);
+  --look-line: var(--text);
+  --look-core: #ffffff;
   --focus-ring: 0 0 0 2px var(--bg), 0 0 0 4px color-mix(in srgb, var(--accent) 70%, transparent);
 
   /* midnight (default) */
@@ -59,6 +94,14 @@
   --shadow-lg: 0 24px 64px -12px rgb(0 0 0 / 0.7), 0 4px 16px rgb(0 0 0 / 0.4);
   --scrim: rgb(5 6 10 / 0.55);
   color-scheme: dark;
+}
+
+/* The title bar's height (0 without one) and the side menu's width. Not with
+   the colors above: those are set on the app as well as on the page, and
+   would put the height back to 0 inside the app. */
+html {
+  --frame-h: 0px;
+  --side-w: 212px;
 }
 
 [data-theme='graphite'] {
@@ -109,7 +152,44 @@
   --text-faint: #846f63;
 }
 
-[data-theme='light'] {
+[data-theme='ocean'] {
+  --bg: #08121a;
+  --bg-elev: #0c1922;
+  --bg-elev-2: #11222d;
+  --bg-elev-3: #182e3b;
+  --border: #1d3543;
+  --border-strong: #2b4a5b;
+  --text: #e1eef5;
+  --text-dim: #98b3c1;
+  --text-faint: #64808f;
+}
+
+[data-theme='cherry'] {
+  --bg: #160b10;
+  --bg-elev: #1d1016;
+  --bg-elev-2: #27161d;
+  --bg-elev-3: #331d26;
+  --border: #3b222c;
+  --border-strong: #51313d;
+  --text: #f6e6eb;
+  --text-dim: #c0a0aa;
+  --text-faint: #8d6b76;
+}
+
+/* For OLED screens: black that is switched off. */
+[data-theme='pitch'] {
+  --bg: #000000;
+  --bg-elev: #0a0a0c;
+  --bg-elev-2: #141418;
+  --bg-elev-3: #1e1e24;
+  --border: #222228;
+  --border-strong: #37373f;
+  --text: #f0f0f3;
+  --text-dim: #a6a6af;
+  --text-faint: #6f6f79;
+}
+
+:is([data-theme='light'], [data-theme='paper'], [data-theme='mint']) {
   --bg: #f6f7fb;
   --bg-elev: #ffffff;
   --bg-elev-2: #f1f3f8;
@@ -127,14 +207,43 @@
   --shadow-md: 0 8px 24px -6px rgb(16 24 40 / 0.14), 0 2px 6px rgb(16 24 40 / 0.06);
   --shadow-lg: 0 24px 64px -12px rgb(16 24 40 / 0.22), 0 4px 16px rgb(16 24 40 / 0.08);
   --scrim: rgb(20 24 34 / 0.28);
-  --accent-strong: color-mix(in srgb, var(--accent) 85%, black);
+  --accent-strong: color-mix(in srgb, var(--accent) 72%, black);
+  --stroke: color-mix(in srgb, var(--accent) 24%, var(--bg-elev));
+  --second: #a85f00;
+  --look-a: color-mix(in srgb, var(--accent) 55%, white);
+  --look-b: #f0a93c;
   color-scheme: light;
+}
+
+[data-theme='paper'] {
+  --bg: #f4efe5;
+  --bg-elev: #fcf9f2;
+  --bg-elev-2: #efe8da;
+  --bg-elev-3: #e5dccb;
+  --border: #ddd3c0;
+  --border-strong: #c4b8a1;
+  --text: #2b261e;
+  --text-dim: #655c4d;
+  --text-faint: #91866f;
+}
+
+[data-theme='mint'] {
+  --bg: #eef6f1;
+  --bg-elev: #fafdfb;
+  --bg-elev-2: #e4f0e9;
+  --bg-elev-3: #d6e7dd;
+  --border: #cde0d5;
+  --border-strong: #abc7b7;
+  --text: #15241c;
+  --text-dim: #4a6156;
+  --text-faint: #7b9387;
 }
 
 [data-motion='reduced'] {
   --dur-fast: 0ms;
   --dur: 0ms;
   --dur-slow: 0ms;
+  --dur-move: 0ms;
 }
 
 [data-motion='reduced'] *,

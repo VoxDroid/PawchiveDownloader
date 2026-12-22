@@ -14,7 +14,10 @@ use crate::net::http::{ProxyMode, ProxySettings};
 use crate::pawchive::types::FileCategory;
 
 pub const LOCALES: [&str; 9] = ["en", "ja", "ko", "zh_CN", "es", "pt_BR", "ru", "de", "fr"];
-pub const THEMES: [&str; 6] = ["midnight", "graphite", "plum", "forest", "ember", "light"];
+pub const THEMES: [&str; 11] = [
+    "midnight", "graphite", "plum", "forest", "ember", "ocean", "cherry", "pitch", "light",
+    "paper", "mint",
+];
 /// Hand-drawn looks. A look other than "standard" brings its own colors.
 pub const LOOKS: [&str; 7] = [
     "standard",
@@ -25,6 +28,8 @@ pub const LOOKS: [&str; 7] = [
     "neon",
     "sticker",
 ];
+/// How the posts of a creator or a listing are shown.
+pub const POST_VIEWS: [&str; 3] = ["grid", "list", "table"];
 /// Pawchive asks for at most five downloads at once...
 pub const MAX_CONCURRENCY: u32 = 5;
 /// ...and at most one new request a second.
@@ -85,6 +90,15 @@ pub struct Settings {
     pub look: String,
     pub accent: String,
     pub reduce_motion: String,
+    // Layout. The presets in Settings are combinations of these four.
+    /// The menu at the side; without it, pages open from the window bar.
+    pub side_menu: bool,
+    /// Preview and download options beside the posts instead of below them.
+    pub details_panel: bool,
+    /// The downloads docked along the bottom of every page.
+    pub download_list: bool,
+    /// Posts as pictures ("grid"), a "list" or a "table".
+    pub post_view: String,
     // Downloads
     pub download_dir: String,
     pub download_mode: DownloadMode,
@@ -221,6 +235,11 @@ impl Default for Settings {
             look: LOOKS[0].into(),
             accent: ACCENTS[0].into(),
             reduce_motion: "auto".into(),
+            // The simplest layout: one small window.
+            side_menu: false,
+            details_panel: false,
+            download_list: false,
+            post_view: POST_VIEWS[0].into(),
             download_dir: default_download_dir(),
             download_mode: DownloadMode::Individual,
             concurrency: 3,
@@ -378,6 +397,10 @@ pub fn coerce(input: &Value) -> Settings {
         look: one_of(g("look"), &LOOKS, &d.look),
         accent,
         reduce_motion: one_of(g("reduceMotion"), &["auto", "on", "off"], &d.reduce_motion),
+        side_menu: boolean(g("sideMenu"), d.side_menu),
+        details_panel: boolean(g("detailsPanel"), d.details_panel),
+        download_list: boolean(g("downloadList"), d.download_list),
+        post_view: one_of(g("postView"), &POST_VIEWS, &d.post_view),
         download_dir,
         download_mode: enum_of(g("downloadMode"), d.download_mode),
         concurrency: int_in(g("concurrency"), 1, MAX_CONCURRENCY, d.concurrency),
@@ -491,6 +514,16 @@ pub fn merge(current: &Settings, patch: &Value) -> Settings {
 }
 
 impl Settings {
+    /// The layout from before there was a choice: the side menu and a list, now with
+    /// the details beside it. People who update keep what they know; only a
+    /// fresh install starts with the simplest layout.
+    pub fn use_familiar_layout(&mut self) {
+        self.side_menu = true;
+        self.details_panel = true;
+        self.download_list = false;
+        self.post_view = "list".into();
+    }
+
     pub fn enabled_categories(&self) -> Vec<FileCategory> {
         FileCategory::ALL
             .into_iter()
@@ -542,6 +575,22 @@ mod tests {
         }
         assert_eq!(coerce(&json!({ "look": "crayon" })).look, "standard");
         assert_eq!(coerce(&json!({ "look": 3 })).look, "standard");
+    }
+
+    #[test]
+    fn layouts_are_kept_or_reset() {
+        let mut s = Settings::default();
+        assert!(!s.side_menu && !s.details_panel && !s.download_list);
+        assert_eq!(s.post_view, "grid");
+        s.use_familiar_layout();
+        assert!(s.side_menu && s.details_panel && !s.download_list);
+        assert_eq!(s.post_view, "list");
+        assert_eq!(coerce(&serde_json::to_value(&s).unwrap()), s);
+        for view in POST_VIEWS {
+            assert_eq!(coerce(&json!({ "postView": view })).post_view, view);
+        }
+        assert_eq!(coerce(&json!({ "postView": "pile" })).post_view, "grid");
+        assert!(!coerce(&json!({ "sideMenu": "yes" })).side_menu);
     }
 
     #[test]
