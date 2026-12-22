@@ -27,7 +27,7 @@
     const header =
       'finished,title,creator,service,status,mode,posts,files_done,files_failed,files_skipped,bytes,folder';
     const esc = (v: unknown) => {
-      const text = String(v ?? '');
+      const text = String(v);
       return /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
     };
     const rows = list.map((e) =>
@@ -128,7 +128,7 @@
   async function remove(entry: HistoryEntry) {
     try {
       await api.removeHistory([entry.id]);
-      entries = (entries ?? []).filter((e) => e.id !== entry.id);
+      entries = entries!.filter((e) => e.id !== entry.id);
     } catch (e) {
       toast(describeError(e), 'error');
     }
@@ -273,12 +273,12 @@
             <span class="title truncate">{entry.title || t('common.untitled')}</span>
             <span class="meta">
               {#if entry.creator}
+                {@const url = pageUrls.creator(entry.creator.service, entry.creator.id)}
                 <a
-                  href={pageUrls.creator(entry.creator.service, entry.creator.id)}
+                  href={url}
                   onclick={(e) => {
                     e.preventDefault();
-                    if (entry.creator)
-                      openLink(pageUrls.creator(entry.creator.service, entry.creator.id));
+                    openLink(url);
                   }}
                   target="_blank"
                   rel="noreferrer"

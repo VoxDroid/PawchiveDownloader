@@ -47,10 +47,10 @@
   }
 
   async function save() {
-    if (!entry) return;
     saving = true;
     try {
-      await api.setWatchOptions(entry.key, {
+      // Saved from the dialog, which is open only for an entry.
+      await api.setWatchOptions(entry!.key, {
         downloadDir: folder,
         mode: mode === 'default' ? null : mode,
         filter: useFilter ? $state.snapshot(filter) : null,
@@ -68,7 +68,7 @@
 
 <Dialog
   open={entry !== null}
-  title={t('watch.optionsTitle', { name: entry?.name ?? '' })}
+  title={t('watch.optionsTitle', { name: String(entry?.name) })}
   width={580}
   confirmLabel={t('common.save')}
   busy={saving}

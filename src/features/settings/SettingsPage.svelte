@@ -289,11 +289,11 @@
     };
     let shown = 0;
     for (const section of document.querySelectorAll<HTMLElement>('[data-section]')) {
-      const header = section.querySelector('header')?.textContent ?? '';
+      const header = section.querySelector('header')!.textContent!;
       const whole = words.length === 0 || matches(header);
       let any = false;
       for (const child of section.querySelectorAll<HTMLElement>(':scope > .card > *')) {
-        const show = whole || matches(child.textContent ?? '');
+        const show = whole || matches(child.textContent!);
         child.style.display = show ? '' : 'none';
         any ||= show;
       }
@@ -435,7 +435,7 @@
           onclick={() => set('accent', color)}
         ></button>
       {/each}
-      <label class="accent custom" style="--c:{s.accent}" data-tip={t('settings.customColor')}>
+      <label class="accent custom" style={`--c:${s.accent}`} data-tip={t('settings.customColor')}>
         <input
           type="color"
           value={s.accent}
@@ -837,7 +837,7 @@
       {#if proxyError}<span class="error">{t('proxy.invalid')}</span>{/if}
     </SettingRow>
   {:else if s.proxy.mode === 'tor'}
-    <p class="note"><Icon name="shieldLock" /> {t('proxy.torHint')}</p>
+    <p class="note"><Icon name="shieldLock" />{` ${t('proxy.torHint')}`}</p>
   {/if}
   <SettingRow label={t('settings.userAgent')} description={t('settings.userAgentHint')}>
     <code class="ua selectable">{app.info?.userAgent}</code>

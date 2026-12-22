@@ -59,8 +59,9 @@
     return () => clearInterval(timer);
   });
 
+  // Read only while there is a code, which always comes with when it ends.
   const secondsLeft = $derived(
-    status?.codeExpiresAt ? Math.max(0, Math.ceil((status.codeExpiresAt - now) / 1000)) : 0,
+    Math.max(0, Math.ceil((Number(status?.codeExpiresAt) - now) / 1000)),
   );
   const showingCode = $derived(!!status?.code && secondsLeft > 0);
   const pairings = $derived(
@@ -83,7 +84,7 @@
   /** "Edge: Pawchive Downloader", as the extension names itself when pairing. */
   function browserOf(p: BridgePairing): { name: string; extension: string } {
     const [head, ...rest] = p.name.split(':');
-    const browser = BROWSERS[(head ?? '').trim().toLowerCase()];
+    const browser = BROWSERS[head!.trim().toLowerCase()];
     if (browser && rest.length) return { name: browser, extension: rest.join(':').trim() };
     return { name: BROWSERS[p.name.trim().toLowerCase()] ?? p.name, extension: '' };
   }
@@ -117,7 +118,8 @@
 
   async function pair() {
     welcomed = null;
-    known = new Set(status?.pairings.map((p) => p.id) ?? []);
+    // Pairing is offered only while the bridge is known to run.
+    known = new Set(status!.pairings.map((p) => p.id));
     waiting = true;
     status = await api.bridgePair();
   }
@@ -135,9 +137,8 @@
   }
 
   async function copyCode() {
-    if (!status?.code) return;
     try {
-      await navigator.clipboard.writeText(status.code);
+      await navigator.clipboard.writeText(status!.code!);
       toast(t('common.copied'), 'success');
     } catch {
       // The clipboard may be unavailable; the code is on screen anyway.

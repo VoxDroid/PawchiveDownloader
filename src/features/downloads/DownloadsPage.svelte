@@ -61,9 +61,7 @@
   );
   const anyPaused = $derived(app.jobs.some((j) => j.status === 'paused'));
   const failedCount = $derived(app.jobs.reduce((n, j) => n + j.stats.failed, 0));
-  const items = $derived(
-    (detail ?? []).filter((i) => itemFilter === 'all' || i.status === 'failed'),
-  );
+  const items = $derived(detail!.filter((i) => itemFilter === 'all' || i.status === 'failed'));
 
   /** Reads the open job's items; a failure shows only while nothing is shown yet. */
   async function loadItems(id: string) {
@@ -378,7 +376,7 @@
                   </div>
                   <div
                     class="items"
-                    style="height:{Math.min(360, Math.max(1, items.length) * 40)}px"
+                    style={`height:${Math.min(360, Math.max(1, items.length) * 40)}px`}
                   >
                     <VirtualList {items} rowHeight={40} key={(i) => i.id}>
                       {#snippet row(item)}
@@ -397,7 +395,7 @@
                           {#if item.status === 'active' && item.totalBytes > 0}
                             <span
                               class="item-bar"
-                              style="--p:{Math.min(1, item.bytes / item.totalBytes)}"
+                              style={`--p:${Math.min(1, item.bytes / item.totalBytes)}`}
                             >
                               <span></span>
                             </span>

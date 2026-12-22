@@ -25,7 +25,7 @@
   // Whoever chose Tor or a proxy gets nothing tried through another program:
   // it could connect directly and give them away.
   const careful = $derived(['tor', 'custom'].includes(app.settings.proxy.mode));
-  const wrong = $derived(sites?.some((s) => s.problem) ?? false);
+  const wrong = $derived(!!sites?.some((s) => s.problem));
 
   async function run(what: 'check' | 'find', work: () => Promise<void>) {
     busy = what;
@@ -133,7 +133,7 @@
                 ? t('net.untried')
                 : t('net.reaches', {
                     count: String(way.reached),
-                    total: String(sites?.length ?? 0),
+                    total: String(sites!.length),
                   })}
             </span>
             {#if way.reached !== 0}

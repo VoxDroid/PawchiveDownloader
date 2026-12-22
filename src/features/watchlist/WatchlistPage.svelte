@@ -35,7 +35,7 @@
     Boolean(e.options?.downloadDir || e.options?.mode || e.options?.filter);
 
   const sorted = $derived(
-    [...(entries ?? [])].sort(
+    [...entries!].sort(
       (a, b) => b.newPosts.length - a.newPosts.length || a.name.localeCompare(b.name),
     ),
   );
@@ -156,7 +156,7 @@
   function exportList() {
     void saveTextFile(
       `pawchive-watchlist-${stamp()}.txt`,
-      `${(entries ?? []).map((e) => pageUrls.creator(e.service, e.creatorId)).join('\n')}\n`,
+      `${entries!.map((e) => pageUrls.creator(e.service, e.creatorId)).join('\n')}\n`,
       t('common.export'),
     );
   }
