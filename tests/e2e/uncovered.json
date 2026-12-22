@@ -1,0 +1,22 @@
+[
+  {
+    "file": "src/features/downloads/DownloadsPage.svelte",
+    "code": "if (path)",
+    "why": "Closing the save dialog without a name: a browser has no such dialog and always saves."
+  },
+  {
+    "file": "src/features/settings/SettingsPage.svelte",
+    "code": "if (path)",
+    "why": "The same."
+  },
+  {
+    "file": "src/features/settings/SettingsPage.svelte",
+    "code": "allowNotifications()",
+    "why": "Asking Android for notifications: outside the app they always count as allowed."
+  },
+  {
+    "file": "src/features/settings/SettingsPage.svelte",
+    "code": "set('launchAtLogin', v)",
+    "why": "Starting with the computer: the switch is off limits outside the app."
+  }
+]

@@ -1,5 +1,5 @@
 import { expect, test, type Page } from './test';
-import { answer, calls, pick, usual } from './demo';
+import { answer, calls, late, pick, usual } from './demo';
 import { clickTwice, last, open, times, toast } from './pages';
 
 const DOWNLOADS = 'C:\\Users\\you\\Downloads\\Pawchive';
@@ -428,5 +428,20 @@ test('leaving the page stops following the run', async ({ page }) => {
   await expect(page.getByRole('heading', { level: 1, name: 'Help' })).toBeVisible();
   const before = await times(page, 'organize_status');
   await page.clock.runFor(3000);
+  expect(await times(page, 'organize_status')).toBe(before);
+});
+
+test('leaving the page while it looks at the run ends that, too', async ({ page }) => {
+  await reports(page, status('posts', { current: 'Aster Vale' }));
+  await expect(running(page)).toBeVisible();
+  const come = await late(page, 'organize_status', { value: status('posts') });
+  // Longer than it is between two looks: one of them is waiting now.
+  await page.waitForTimeout(1000);
+  await page.locator('nav a[href="#help"]').click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Help' })).toBeVisible();
+  await expect(running(page)).toHaveCount(0);
+  await come();
+  const before = await times(page, 'organize_status');
+  await page.waitForTimeout(1200);
   expect(await times(page, 'organize_status')).toBe(before);
 });

@@ -214,8 +214,9 @@ Interface logic (`src/lib/`, `src/ui/state/`, `src/ui/actions/`) has to be
 covered completely: `pnpm test:coverage` fails below 100% of lines, branches
 and functions. `tests/unit/api.test.ts` checks that every command the
 interface sends exists in the core and takes the arguments it is given.
-`pnpm test:e2e:coverage` records which parts of the pages and components the
-browser tests reach and lists what they do not.
+`pnpm test:e2e:coverage` does the same for the pages and components with the
+browser tests. The few places that only run inside the app are listed in
+`tests/e2e/uncovered.json`, each with the reason.
 
 The integration tests run the real engine against a mock Pawchive: whole
 creators, Range resume, rate limits, checksum failures, relay links, ZIP output,

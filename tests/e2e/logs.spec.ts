@@ -1,5 +1,5 @@
 import { expect, test, type Page } from './test';
-import { answer, emit, usual } from './demo';
+import { answer, emit, late, usual } from './demo';
 import { last, open, saved, times, toast } from './pages';
 
 const lines = (page: Page) => page.locator('.console .line');
@@ -57,6 +57,11 @@ test('what is shown is copied or saved', async ({ page, context }) => {
   const file = await saved(page, () => button(page, 'Save').click());
   expect(file.name).toMatch(/^pawchive-downloader-.*\.log$/);
   expect(file.text).toBe(`${text}\n`);
+  await page.evaluate(() => {
+    navigator.clipboard.writeText = () => Promise.reject(new Error('The clipboard is in use'));
+  });
+  await button(page, 'Copy').click();
+  await expect(toast(page, 'The clipboard is in use')).toBeVisible();
 });
 
 /** Sends a run of new lines, as the core does while it works. */
@@ -99,6 +104,18 @@ test('the log is cleared', async ({ page }) => {
   await expect(page.getByRole('heading', { name: 'No log lines' })).toBeVisible();
   expect(await times(page, 'clear_logs')).toBe(1);
   await expect(button(page, 'Clear')).toBeDisabled();
+});
+
+test('a line written while the log is read is there once', async ({ page }) => {
+  await page.locator('nav a[href="#help"]').click();
+  const come = await late(page, 'get_logs', { value: [entry(20), entry(21)] });
+  await page.locator('nav a[href="#logs"]').click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Logs' })).toBeVisible();
+  await emit(page, 'log', entry(21));
+  await emit(page, 'log', entry(22));
+  await come();
+  await expect(lines(page)).toHaveCount(3);
+  await expect(lines(page).last()).toContainText('line 22');
 });
 
 test('leaving the page stops taking new lines', async ({ page }) => {

@@ -13,12 +13,11 @@
 
   interface Props {
     job: JobSummary;
-    compact?: boolean;
-    details?: Snippet;
-    onopen?: () => void;
+    details: Snippet;
+    onopen: () => void;
   }
 
-  let { job, compact = false, details, onopen }: Props = $props();
+  let { job, details, onopen }: Props = $props();
 
   const s = $derived(job.stats);
   const finished = $derived(
@@ -83,19 +82,15 @@
   }
 </script>
 
-<article class="job {tone}" class:compact class:finished>
+<article class={`job ${tone}`} class:finished>
   <div class="head">
     <span class="status-dot" data-tip={statusLabel}>
       <Icon name={statusIcon} spin={job.status === 'resolving'} />
     </span>
     <div class="titles">
-      {#if onopen}
-        <button type="button" class="title truncate link" onclick={onopen}>
-          {job.title || t('common.untitled')}
-        </button>
-      {:else}
-        <span class="title truncate">{job.title || t('common.untitled')}</span>
-      {/if}
+      <button type="button" class="title truncate link" onclick={onopen}>
+        {job.title || t('common.untitled')}
+      </button>
       <span class="sub truncate">
         {statusLabel}
         {#if job.subtitle}<span class="dot">/</span>{job.subtitle}{/if}
@@ -145,16 +140,14 @@
     </div>
   </div>
 
-  {#if !finished || !compact}
-    <Progress
-      value={progress}
-      indeterminate={(job.status === 'resolving' && s.total === 0) ||
-        (job.status === 'queued' && settled === 0)}
-      tone={tone === 'accent' ? 'accent' : tone}
-      height={compact ? 4 : 6}
-      label={job.title}
-    />
-  {/if}
+  <Progress
+    value={progress}
+    indeterminate={(job.status === 'resolving' && s.total === 0) ||
+      (job.status === 'queued' && settled === 0)}
+    {tone}
+    height={6}
+    label={job.title}
+  />
 
   <div class="meta mono-num">
     {#if job.status === 'resolving' && job.scan && s.total === 0}
@@ -180,10 +173,10 @@
         >
           {fmt.bytes(job.speed)}/s
         </span>{/if}
-      {#if eta > 0 && !compact}<span>{t('jobs.eta', { time: fmt.duration(eta) })}</span>{/if}
+      {#if eta > 0}<span>{t('jobs.eta', { time: fmt.duration(eta) })}</span>{/if}
     {/if}
   </div>
-  {#if finished && already > 0 && !compact}
+  {#if finished && already > 0}
     <div class="notice" class:quiet={!nothingNew}>
       <Icon name="fileCheck" />
       <span>
@@ -202,7 +195,7 @@
   {:else if job.error === 'nothing-found'}
     <p class="error">{t('error.nothingFound')}</p>
   {/if}
-  {#if !compact && job.current.length && job.status === 'running'}
+  {#if job.current.length && job.status === 'running'}
     <ul class="current">
       {#each job.current as name, i (`${name}:${i}`)}<li class="truncate">
           <Icon name="downloadOutline" />
@@ -210,7 +203,7 @@
         </li>{/each}
     </ul>
   {/if}
-  {#if details}{@render details()}{/if}
+  {@render details()}
 </article>
 
 <style>
@@ -229,11 +222,6 @@
   }
   .job:hover {
     border-color: var(--border-strong);
-  }
-  .compact {
-    padding: 10px 12px;
-    gap: 7px;
-    border-radius: var(--radius-md);
   }
   .success {
     --tone: var(--success);
@@ -262,11 +250,6 @@
     border-radius: 9px;
     color: var(--tone);
     background: color-mix(in srgb, var(--tone) 14%, transparent);
-  }
-  .compact .status-dot {
-    width: 26px;
-    height: 26px;
-    border-radius: 8px;
   }
   .titles {
     display: grid;

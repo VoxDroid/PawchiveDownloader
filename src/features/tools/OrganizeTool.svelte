@@ -90,11 +90,14 @@
       toast(describeError(e), 'error');
     }
     // A failed look is tried again while something runs.
-    if (status && BUSY.includes(status.phase)) timer = setTimeout(refresh, 400);
+    if (!left && status && BUSY.includes(status.phase)) timer = setTimeout(refresh, 400);
   }
 
   onMount(() => void refresh());
+  /** The page was left, maybe while a look at the run is on its way. */
+  let left = false;
   onDestroy(() => {
+    left = true;
     if (timer) clearTimeout(timer);
   });
 

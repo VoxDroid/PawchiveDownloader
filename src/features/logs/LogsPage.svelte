@@ -31,7 +31,6 @@
   let query = $state('');
   let follow = $state(true);
   let list = $state<ReturnType<typeof VirtualList<LogEntry>>>();
-  let unsubscribe: (() => void) | null = null;
 
   const shown = $derived(
     entries.filter(
@@ -46,13 +45,17 @@
     ) as Record<LogLevel, number>,
   );
 
-  onMount(async () => {
-    entries = await api.getLogs();
-    unsubscribe = onLog((entry) => {
+  onDestroy(
+    onLog((entry) => {
       entries = [...entries.slice(-1999), entry];
-    });
+    }),
+  );
+  onMount(async () => {
+    const before = await api.getLogs();
+    // A line written while these were read is in both.
+    const known = new Set(before.map((e) => e.id));
+    entries = [...before, ...entries.filter((e) => !known.has(e.id))];
   });
-  onDestroy(() => unsubscribe?.());
 
   $effect(() => {
     if (!follow) return;
@@ -68,8 +71,12 @@
   }
 
   async function copy() {
-    await navigator.clipboard.writeText(formatLog(shown));
-    toast(t('common.copied'), 'success');
+    try {
+      await navigator.clipboard.writeText(formatLog(shown));
+      toast(t('common.copied'), 'success');
+    } catch (e) {
+      toast(describeError(e), 'error');
+    }
   }
 
   async function clear() {

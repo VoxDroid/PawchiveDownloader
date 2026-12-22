@@ -440,7 +440,9 @@ test.describe('the viewer', () => {
     await page.keyboard.press('ArrowRight');
     const video = viewer(page).locator('video');
     // The one here is broken: it comes only as far as the test says.
-    await expect(viewer(page)).toContainText('This video could not be played');
+    await expect(viewer(page)).toContainText('This video could not be played', {
+      timeout: 30_000,
+    });
     await video.dispatchEvent('loadeddata');
     await expect(video).not.toHaveClass(/gone/);
   });

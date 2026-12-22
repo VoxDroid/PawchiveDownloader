@@ -67,7 +67,7 @@ test('a favorite without a creator name is found by its title or note', async ({
 test('a link can be added though the list could not be read', async ({ page }) => {
   await answer(page, { list_favorites: { fail: 'timed out' } });
   await page.reload();
-  await expect(toast(page, 'The server took too long to answer')).toBeVisible();
+  await expect(page.locator('.empty')).toContainText('The server took too long to answer');
   await usual(page, 'list_favorites');
   await linkField(page).fill(`${SITE}/patreon/user/777001`);
   await add(page).click();
@@ -241,9 +241,18 @@ test('a list is loaded from a file', async ({ page }) => {
   await expect(toast(page, 'This file is not a text file')).toBeVisible();
 });
 
-test('a list that cannot be read says why', async ({ page }) => {
+test('a list that cannot be read says why, and is tried again', async ({ page }) => {
   await answer(page, { list_favorites: { fail: 'timed out' } });
   await page.reload();
-  await expect(toast(page, 'The server took too long to answer')).toBeVisible();
+  await expect(page.locator('.empty')).toContainText('The server took too long to answer');
   await expect(rows(page)).toHaveCount(0);
+  await usual(page, 'list_favorites');
+  await button(page, 'Retry').click();
+  await expect(rows(page)).toHaveCount(2);
+  // One that was read before stays on show.
+  await answer(page, { list_favorites: { fail: 'timed out' } });
+  await linkField(page).fill(`${SITE}/patreon/user/777001`);
+  await add(page).click();
+  await expect(toast(page, 'The server took too long to answer')).toBeVisible();
+  await expect(rows(page)).toHaveCount(2);
 });

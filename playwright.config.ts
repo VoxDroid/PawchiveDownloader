@@ -8,9 +8,11 @@ const url = `http://localhost:${process.env.UI_PORT ?? 1420}`;
 // Playwright's own Chromium.
 export default defineConfig({
   testDir: 'tests/e2e',
-  timeout: 30_000,
+  timeout: 60_000,
   retries: process.env.CI ? 1 : 0,
-  workers: 1,
+  // Each test has a page of its own, so they can run side by side.
+  fullyParallel: true,
+  workers: 3,
   reporter: process.env.CI ? [['github'], ['html', { open: 'never' }]] : 'list',
   use: {
     baseURL: url,

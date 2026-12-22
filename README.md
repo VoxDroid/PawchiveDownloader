@@ -339,6 +339,7 @@ pnpm check          # lint, format, types, translations, interface tests
 pnpm test:rust      # Rust unit and integration tests
 pnpm test:e2e       # interface tests in a browser (Playwright)
 pnpm test:coverage  # interface tests that must reach every line and branch
+pnpm test:e2e:coverage  # the same for the pages, in a browser
 pnpm screenshots    # README screenshots from the demo data (SHOTS=android: phone only)
 pnpm icons          # render the icon with Blender
 ```

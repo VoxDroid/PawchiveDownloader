@@ -172,6 +172,142 @@ test.describe('the queue', () => {
   });
 });
 
+test.describe('a download', () => {
+  const act = (page: Page, title: string, name: string) =>
+    card(page, title).getByRole('button', { name, exact: true }).click();
+
+  test('is paused, resumed, cancelled, tried again and removed', async ({ page }) => {
+    await queue(page, [
+      job('Runs', 'running'),
+      job('Waits', 'paused'),
+      job('Failed', 'failed', { done: 0, failed: 2 }),
+      job('Stopped', 'cancelled', { cancelled: 3 }),
+    ]);
+    await answer(page, { job_action: { value: null } });
+    await act(page, 'Runs', 'Pause');
+    await act(page, 'Runs', 'Cancel');
+    await act(page, 'Waits', 'Resume');
+    await act(page, 'Failed', 'Retry');
+    await act(page, 'Stopped', 'Retry');
+    await act(page, 'Stopped', 'Remove');
+    await expect
+      .poll(async () => (await calls(page, 'job_action')).map((a) => `${a.jobId} ${a.action}`))
+      .toEqual([
+        'Runs pause',
+        'Runs cancel',
+        'Waits resume',
+        'Failed retry',
+        'Stopped retry',
+        'Stopped remove',
+      ]);
+    await answer(page, { job_action: { fail: 'the disk is full' } });
+    await act(page, 'Runs', 'Pause');
+    await expect(toast(page, 'The disk is full.')).toBeVisible();
+  });
+
+  test('says how it goes, and why it ended', async ({ page }) => {
+    await queue(page, [
+      job('First', 'resolving', { total: 0, done: 0 }, { scan: { pages: 3, posts: 120 } }),
+      job(
+        'Both',
+        'resolving',
+        { active: 1 },
+        { scan: { pages: 4, posts: 200 }, speed: 2048, subtitle: 'Aster Vale', mode: 'zip' },
+      ),
+      job(
+        'Ends soon',
+        'running',
+        { done: 3, active: 1, bytes: 1024, totalBytes: 3072, partial: undefined },
+        { speed: 1024, current: ['a.png', 'a.png'] },
+      ),
+      job('', 'queued', { done: 0 }),
+      job('Mixed', 'failed', { failed: 1, done: 3 }, { error: 'timed out' }),
+      job('Broken', 'failed', { failed: 4, done: 0 }),
+      job('Empty', 'done', { total: 0, done: 0 }, { error: 'nothing-found' }),
+    ]);
+    await expect(card(page, 'First')).toContainText('Page 3, 120 posts found');
+    await expect(card(page, 'Both')).toContainText('still looking up posts, 200 so far');
+    await expect(card(page, 'Both')).toContainText(/Aster Vale\s*\/\s*ZIP/);
+    await expect(card(page, 'Ends soon')).toContainText('left');
+    await expect(card(page, 'Ends soon').locator('.current li')).toHaveCount(2);
+    await expect(card(page, 'Untitled')).toContainText('Queued');
+    await expect(card(page, 'Mixed')).toContainText('Completed with errors');
+    await expect(card(page, 'Mixed')).toContainText('The server took too long to answer');
+    await expect(card(page, 'Broken')).toContainText('4 failed');
+    await expect(card(page, 'Empty')).toContainText('No posts matched');
+  });
+
+  test('with files that were there says so, and fetches them again if asked', async ({ page }) => {
+    await queue(page, [
+      job('All there', 'done', { done: 0, skipped: 4, already: 4 }),
+      job('Some there', 'done', { done: 1, skipped: 3, already: 2 }),
+    ]);
+    await expect(card(page, 'All there')).toContainText('Nothing new: all 4 files');
+    await expect(card(page, 'Some there')).toContainText('2 files were already');
+    await expect(card(page, 'Some there')).toContainText('1 skipped');
+    await act(page, 'All there', 'Download again');
+    expect(await last(page, 'job_action')).toEqual({ jobId: 'All there', action: 'redownload' });
+  });
+
+  test('opens its files with its title, and its page in Browse', async ({ page }) => {
+    const browseUrl = 'https://pawchive.pw/patreon/user/48151623';
+    await queue(page, [job('Aster', 'done', {}, { browseUrl })], [file('one', 'done')]);
+    await act(page, 'Aster', 'Aster');
+    await expect(items(page)).toHaveCount(1);
+    await act(page, 'Aster', 'Open in Browse');
+    await expect(page).toHaveTitle(/^Browse/);
+    await expect(page.locator('.linkbar input')).toHaveValue(browseUrl);
+  });
+});
+
+test.describe('the bar above the pages', () => {
+  const bar = (page: Page) => page.locator('.banner');
+  const status = (more: object) => ({
+    hold: null,
+    whenDone: 'nothing',
+    actionAt: null,
+    awake: false,
+    downSites: [],
+    ...more,
+  });
+
+  test('counts down to what happens when done, and calls it off', async ({ page }) => {
+    await queue(page, [job('Done', 'done')]);
+    await expect(bar(page)).toHaveCount(0);
+    await emit(page, 'queue', status({ whenDone: 'sleep', actionAt: Date.now() + 60_000 }));
+    await expect(bar(page)).toContainText(/The computer sleeps in (60|5\d) s\./);
+    const first = await bar(page).textContent();
+    await expect(bar(page)).not.toHaveText(first!);
+    // Another action chosen meanwhile is the one that is announced.
+    await emit(page, 'queue', status({ whenDone: 'quit', actionAt: Date.now() - 1000 }));
+    await expect(bar(page)).toContainText('The app quits in 0 s.');
+    await bar(page).getByRole('button', { name: 'Cancel' }).click();
+    await expect(bar(page)).toHaveCount(0);
+    expect(await times(page, 'cancel_when_done')).toBe(1);
+  });
+
+  test('says why downloads wait, and leads to where that is changed', async ({ page }) => {
+    await queue(page, [job('Waits', 'queued')]);
+    const opensAt = new Date(2026, 0, 2, 22, 30).getTime();
+    await emit(page, 'queue', status({ hold: { kind: 'schedule', opensAt } }));
+    await expect(bar(page)).toContainText(/opens at 10:30\sPM/);
+    await bar(page).getByRole('button', { name: 'Change' }).click();
+    await expect(page).toHaveURL(/#settings\/downloads$/);
+    await emit(page, 'queue', status({ hold: { kind: 'organizing' } }));
+    await expect(bar(page)).toContainText('while files are being organized');
+    await bar(page).getByRole('button', { name: 'Tools' }).click();
+    await expect(page).toHaveTitle(/^Tools/);
+    const disk = { kind: 'disk', free: 1024 ** 3, need: 5 * 1024 ** 3, folder: DIR };
+    await emit(page, 'queue', status({ hold: disk }));
+    await expect(bar(page)).toContainText(/only 1\.00 GB free .* \(keeping 5\.00 GB\)/);
+    await bar(page).getByRole('button', { name: 'Change' }).click();
+    await expect(page).toHaveURL(/#settings\/downloads$/);
+    // Nothing waits: nothing to say.
+    await emit(page, 'jobs', []);
+    await expect(bar(page)).toHaveCount(0);
+  });
+});
+
 test('an empty queue leads to Browse', async ({ page }) => {
   await queue(page, []);
   await expect(page.getByRole('heading', { name: 'The queue is empty' })).toBeVisible();

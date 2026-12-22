@@ -71,7 +71,8 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec playwright install --with-deps chromium
-      - run: pnpm test:e2e
+      - name: Playwright, and every line and branch of the interface
+        run: pnpm test:e2e:coverage
       - name: Upload the report
         if: failure()
         uses: actions/upload-artifact@v7

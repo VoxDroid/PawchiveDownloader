@@ -113,8 +113,13 @@ describe('Chip and Progress', () => {
 });
 
 describe('JobCard', () => {
+  const rest = {
+    onopen: () => undefined,
+    details: createRawSnippet(() => ({ render: () => '<span></span>' })),
+  };
+
   it('summarises a running job', () => {
-    render(JobCard, { job: job() });
+    render(JobCard, { job: job(), ...rest });
     expect(screen.getByText('Early access')).toBeInTheDocument();
     expect(screen.getByText('1 of 4 done')).toBeInTheDocument();
     expect(screen.getByText('1 failed')).toBeInTheDocument();
@@ -129,7 +134,7 @@ describe('JobCard', () => {
   it('offers retry and remove for finished jobs, and sends the action', async () => {
     const send = vi.fn(async () => null as never);
     setBackend({ invoke: send, listen: async () => () => undefined });
-    render(JobCard, { job: job({ status: 'failed', finishedAt: 10 }) });
+    render(JobCard, { job: job({ status: 'failed', finishedAt: 10 }), ...rest });
     expect(screen.getAllByText(/Completed with errors/).length).toBeGreaterThan(0);
     await fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     expect(send).toHaveBeenCalledWith('job_action', { jobId: 'job-1', action: 'retry' });
@@ -141,7 +146,7 @@ describe('JobCard', () => {
     const send = vi.fn(async () => null as never);
     setBackend({ invoke: send, listen: async () => () => undefined });
     const stats = { ...job().stats, total: 3, done: 0, failed: 0, skipped: 3, already: 3 };
-    render(JobCard, { job: job({ status: 'done', finishedAt: 10, stats }) });
+    render(JobCard, { job: job({ status: 'done', finishedAt: 10, stats }), ...rest });
     expect(screen.getByText('3 already downloaded')).toBeInTheDocument();
     expect(
       screen.getByText('Nothing new: all 3 files are already in your download folder.'),
@@ -160,6 +165,7 @@ describe('JobCard', () => {
         scan: { pages: 2, posts: 100, matched: 0 },
         error: 'nothing-found',
       }),
+      ...rest,
     });
     expect(screen.getByText('Page 2, 100 posts found')).toBeInTheDocument();
     expect(screen.getByText('No posts matched, so nothing was downloaded.')).toBeInTheDocument();
@@ -168,13 +174,14 @@ describe('JobCard', () => {
   it('shows downloads while a creator is still being scanned', () => {
     render(JobCard, {
       job: job({ status: 'resolving', scan: { pages: 3, posts: 150, matched: 40 } }),
+      ...rest,
     });
     expect(screen.getByText('1 of 4 done')).toBeInTheDocument();
     expect(screen.getByText(/still looking up posts, 150 so far/)).toBeInTheDocument();
   });
 
   it('describes backend errors in words', () => {
-    render(JobCard, { job: job({ status: 'failed', error: 'HTTP 404' }) });
+    render(JobCard, { job: job({ status: 'failed', error: 'HTTP 404' }), ...rest });
     expect(screen.getByText('Not on the server (HTTP 404)')).toBeInTheDocument();
   });
 });

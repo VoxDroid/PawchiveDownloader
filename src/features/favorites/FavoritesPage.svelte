@@ -24,6 +24,7 @@
   import PageHeader from '../../ui/layout/PageHeader.svelte';
 
   let items = $state<Favorite[] | null>(null);
+  let loadError = $state<string | null>(null);
   let kind = $state<'all' | 'creator' | 'post'>('all');
   let query = $state('');
   let link = $state('');
@@ -44,8 +45,10 @@
   async function load() {
     try {
       items = await api.listFavorites();
+      loadError = null;
     } catch (e) {
-      toast(describeError(e), 'error');
+      if (items === null) loadError = describeError(e);
+      else toast(describeError(e), 'error');
     }
   }
   onMount(load);
@@ -247,7 +250,11 @@
   {/if}
 </div>
 
-{#if items && items.length === 0}
+{#if items === null && loadError}
+  <Empty icon="error" title={t('common.loadFailed')} body={loadError}>
+    <Button icon="retry" onclick={load}>{t('common.retry')}</Button>
+  </Empty>
+{:else if items && items.length === 0}
   <Empty icon="starOutline" title={t('favorites.emptyTitle')} body={t('favorites.emptyBody')} />
 {:else if items && shown.length === 0}
   <Empty compact icon="search" title={t('history.noMatches')} />
