@@ -72,9 +72,8 @@ pub fn build(
     max_part_bytes: u64,
     mut on_bytes: impl FnMut(u64),
 ) -> std::io::Result<(Vec<PathBuf>, u64)> {
-    if let Some(dir) = target.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
+    // (An empty path has no parent; making "" does nothing.)
+    std::fs::create_dir_all(target.parent().unwrap_or(Path::new("")))?;
     let mut written = Vec::new();
     let mut total = 0u64;
     let mut part = 1u32;
@@ -253,5 +252,102 @@ mod tests {
         assert!(build(&target, &entries, 0, |_| {}).is_err());
         assert!(target.join("inside").is_dir());
         assert_eq!(std::fs::read(&a).unwrap().len(), 100);
+    }
+
+    /// Keeps every other handle from reading or writing a file from this byte
+    /// on, until dropped.
+    #[cfg(windows)]
+    fn locked_from(path: &Path, from: u32) -> std::fs::File {
+        use std::os::windows::io::AsRawHandle;
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn LockFile(
+                file: *mut std::ffi::c_void,
+                offset_low: u32,
+                offset_high: u32,
+                length_low: u32,
+                length_high: u32,
+            ) -> i32;
+        }
+        let file = std::fs::File::options()
+            .read(true)
+            .write(true)
+            .open(path)
+            .unwrap();
+        // SAFETY: the handle is open for as long as the call.
+        let done = unsafe { LockFile(file.as_raw_handle().cast(), from, 0, u32::MAX, 0) };
+        assert_ne!(done, 0, "{}", std::io::Error::last_os_error());
+        file
+    }
+
+    #[test]
+    fn a_part_that_cannot_take_its_name_stops_the_split() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = dir.path().join("a.bin");
+        std::fs::write(&a, vec![1u8; 100]).unwrap();
+        let entries = [file_entry("1.png", &a), file_entry("2.png", &a)];
+        let target = dir.path().join("x.zip");
+        std::fs::create_dir_all(target.join("inside")).unwrap();
+        assert!(build(&target, &entries, 150, |_| {}).is_err());
+        assert!(target.join("inside").is_dir());
+        assert!(!dir.path().join("x (part 2).zip").exists());
+    }
+
+    #[test]
+    fn a_name_no_archive_can_hold_is_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let entries = [ArchiveEntry {
+            name: "n".repeat(70_000),
+            data: EntryData::Text("x".into()),
+            category: FileCategory::Text,
+        }];
+        let target = dir.path().join("x.zip");
+        assert!(build(&target, &entries, 0, |_| {}).is_err());
+        assert!(!target.exists());
+    }
+
+    /// A disk that refuses the bytes part way through the writing leaves no
+    /// archive under its name.
+    #[cfg(windows)]
+    #[test]
+    fn a_disk_that_refuses_the_bytes_makes_no_archive() {
+        let dir = tempfile::tempdir().unwrap();
+        // Stored as it is, and larger than what is gathered before writing.
+        let big = dir.path().join("big.bin");
+        std::fs::write(&big, vec![7u8; 3 << 20]).unwrap();
+        let small = dir.path().join("small.bin");
+        std::fs::write(&small, b"x").unwrap();
+        let mut noise = String::new();
+        let mut seed = 1u64;
+        while noise.len() < 6 << 20 {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            noise.push_str(&format!("{seed:016x}"));
+        }
+        let text = |text: String| ArchiveEntry {
+            name: "t.txt".into(),
+            data: EntryData::Text(text),
+            category: FileCategory::Text,
+        };
+        // What goes in after the first file, and from which byte on the disk
+        // refuses (after that first file is in).
+        let cases = [
+            ("text", vec![text(noise)], 2 << 20),
+            ("file", vec![file_entry("2.png", &big)], 2 << 20),
+            ("patch", vec![text("x".into())], 0),
+            ("end", vec![], 80),
+        ];
+        for (name, after, from) in cases {
+            let target = dir.path().join(format!("{name}.zip"));
+            let part = crate::jobs::transfer::part_path(&target);
+            let mut entries = vec![file_entry("1.png", &small)];
+            entries.extend(after);
+            let mut lock = None;
+            let built = build(&target, &entries, 0, |_| {
+                lock.get_or_insert_with(|| locked_from(&part, from));
+            });
+            assert!(built.is_err(), "{name}");
+            drop(lock);
+            assert!(!target.exists(), "{name}");
+        }
     }
 }

@@ -447,9 +447,7 @@ impl Engine {
 
     /// Runs the scheduler and the autosave until shutdown.
     pub async fn run(self: Arc<Self>) {
-        if let Ok(handle) = tokio::runtime::Handle::try_current() {
-            self.attach_runtime(handle);
-        }
+        let _ = tokio::runtime::Handle::try_current().map(|h| self.attach_runtime(h));
         let saver = Arc::clone(&self);
         self.spawn(async move {
             let mut saved = 0;
@@ -491,25 +489,28 @@ impl Engine {
             let state = &mut *state;
             let mut changed = Vec::new();
             let mut hashes = HashMap::new();
-            for job in &state.jobs {
+            let saved = &state.saved;
+            let active = &state.active;
+            // (Turning a job into text cannot fail.)
+            let written = state.jobs.iter().filter_map(|job| {
                 let mut job = job.clone();
                 for item in &mut job.items {
-                    if let Some(a) = state.active.get(&key(&job.id, &item.id)) {
+                    if let Some(a) = active.get(&key(&job.id, &item.id)) {
                         let (bytes, total) = a.progress.get();
                         item.bytes = bytes;
                         item.total_bytes = total;
                     }
                 }
-                let Ok(json) = serde_json::to_string(&job) else {
-                    continue;
-                };
+                serde_json::to_string(&job).ok().map(|json| (job.id, json))
+            });
+            for (id, json) in written {
                 let mut hasher = std::collections::hash_map::DefaultHasher::new();
                 json.hash(&mut hasher);
                 let hash = hasher.finish();
-                if state.saved.get(&job.id) != Some(&hash) {
-                    changed.push((job.id.clone(), json));
+                if saved.get(&id) != Some(&hash) {
+                    changed.push((id.clone(), json));
                 }
-                hashes.insert(job.id.clone(), hash);
+                hashes.insert(id, hash);
             }
             state.saved = hashes;
             let order: Vec<String> = state.jobs.iter().map(|j| j.id.clone()).collect();
@@ -1236,9 +1237,7 @@ impl Engine {
                         let fresh = self.known_for_options(&options, [&post]);
                         known.extend(fresh);
                         self.with_job(job_id, |job| {
-                            if let Some(s) = job.scan.as_mut() {
-                                s.matched += 1;
-                            }
+                            job.scan.get_or_insert_with(Scan::default).matched += 1;
                             self.plan_into(job, &[(post, None)], &mut known);
                         });
                         self.changed();
@@ -1431,9 +1430,8 @@ impl Engine {
                 // Another download holds the name (after a restart, say):
                 // this item takes a new one instead of writing the same file.
                 Some(owner) if *owner != me => {
-                    if let Some(i) = find_item_mut(&mut state, job_id, &item.id) {
-                        i.target = None;
-                    }
+                    // (Just found above, under the same lock.)
+                    find_item_mut(&mut state, job_id, &item.id).map(|i| i.target.take());
                 }
                 _ => {
                     state.reserved.insert(fold(&t), me);
@@ -2111,12 +2109,13 @@ impl Engine {
                             "Retrying {} ({}/{}): {error}",
                             item.label, item.attempts, max_retries
                         ));
-                    } else if can_fallback && (error.missing() || error.retryable()) {
-                        if let ItemKind::File { source, hash, .. } = &mut item.kind {
-                            source.url = source.thumbnail.take();
-                            source.relay = false;
-                            *hash = None;
-                        }
+                    } else if let (true, ItemKind::File { source, hash, .. }) = (
+                        can_fallback && (error.missing() || error.retryable()),
+                        &mut item.kind,
+                    ) {
+                        source.url = source.thumbnail.take();
+                        source.relay = false;
+                        *hash = None;
                         cleanup = Some(item.clone());
                         item.fallback = true;
                         item.attempts = 0;
@@ -4198,5 +4197,897 @@ mod tests {
         );
         assert_eq!(run(&rig.core, "j", "z.zip").await, "done 5");
         assert_eq!(item_of(&rig.core, "j", "z.zip").error, None);
+    }
+
+    /// The same rig with the pauses of the real app, for stopping a download
+    /// while it waits.
+    async fn slow_rig() -> Rig {
+        let server = MockServer::start().await;
+        let dir = tempfile::tempdir().unwrap();
+        let core = Core::new(CoreOptions {
+            data_dir: dir.path().join("data"),
+            log_file: None,
+            origin_override: Some(server.uri()),
+            in_memory: true,
+            fast_timing: false,
+        })
+        .unwrap();
+        {
+            let mut s = core.settings.write();
+            s.download_dir = dir.path().join("out").to_string_lossy().into_owned();
+            s.max_retries = 1;
+        }
+        Rig { server, core, dir }
+    }
+
+    /// Waits until the server has been asked for `at` this many times.
+    async fn asked(server: &MockServer, at: &str, times: usize) {
+        tokio::time::timeout(Duration::from_secs(60), async {
+            loop {
+                let requests = server.received_requests().await.unwrap();
+                if requests.iter().filter(|r| r.url.path() == at).count() >= times {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("the server is asked");
+    }
+
+    /// Runs an item and stops it once the server has had `times` requests for
+    /// `at` and `after` has passed.
+    async fn run_and_stop(rig: &Rig, id: &str, at: &str, times: usize, after: Duration) -> String {
+        let cancel = CancellationToken::new();
+        let stop = async {
+            asked(&rig.server, at, times).await;
+            tokio::time::sleep(after).await;
+            cancel.cancel();
+        };
+        tokio::join!(run_with(&rig.core, "j", id, &cancel), stop).0
+    }
+
+    fn overrides(change: impl FnOnce(&mut JobOverrides)) -> JobOverrides {
+        let mut options = JobOverrides::default();
+        change(&mut options);
+        options
+    }
+
+    fn relayed(id: &str) -> FileSource {
+        FileSource {
+            url: None,
+            relay: true,
+            path: format!("/aa/bb/{id}"),
+            name: id.into(),
+            thumbnail: None,
+        }
+    }
+
+    fn messages(core: &Core) -> Vec<String> {
+        core.log.entries().into_iter().map(|e| e.message).collect()
+    }
+
+    #[test]
+    fn no_folder_is_shared_by_no_files() {
+        assert_eq!(common_folder(&[]), None);
+        assert_eq!(common_folder(&[PathBuf::new()]), None);
+    }
+
+    #[tokio::test]
+    async fn restoring_an_empty_queue_says_nothing() {
+        let rig = rig().await;
+        rig.core.engine.restore();
+        assert!(rig.core.engine.summaries().is_empty());
+        assert!(!messages(&rig.core).iter().any(|m| m.contains("Restored")));
+        // Nothing is made of a job that is not there.
+        let engine = &rig.core.engine;
+        let mut state = engine.state.lock();
+        engine.check_finished(&mut state, "gone");
+        engine.finalize(&mut state, "gone");
+        drop(state);
+        assert!(rig.core.store.list_history().is_empty());
+        assert_eq!(engine.finished_total(), 0);
+    }
+
+    /// A library that refuses writes (a full disk, a damaged file): it is
+    /// said in the log, and the next save writes everything again.
+    #[test]
+    fn a_library_that_refuses_writes_is_reported_and_tried_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("data");
+        let core = Core::new(CoreOptions {
+            data_dir: data.clone(),
+            log_file: None,
+            origin_override: Some("http://127.0.0.1:9".into()),
+            in_memory: false,
+            fast_timing: true,
+        })
+        .unwrap();
+        core.settings.write().download_dir = dir.path().join("out").to_string_lossy().into_owned();
+        let other = rusqlite::Connection::open(data.join("library.db")).unwrap();
+        other
+            .execute_batch(
+                "CREATE TRIGGER no_jobs BEFORE INSERT ON jobs
+                 BEGIN SELECT RAISE(ABORT, 'full'); END;
+                 CREATE TRIGGER no_history BEFORE INSERT ON history
+                 BEGIN SELECT RAISE(ABORT, 'full'); END;",
+            )
+            .unwrap();
+        queue(&core, "j", vec![file("a.png", None)]);
+        core.engine.save();
+        assert!(messages(&core).contains(&"Could not save the download queue".to_string()));
+        assert!(core.store.load_jobs().is_empty());
+        core.engine.settle(
+            "j",
+            "a.png",
+            Outcome::Done {
+                target: dir.path().join("out/A/a.png"),
+                bytes: 3,
+            },
+        );
+        assert!(messages(&core).contains(&"Could not write the history".to_string()));
+        assert_eq!(core.engine.job("j").unwrap().status, JobStatus::Done);
+        other.execute_batch("DROP TRIGGER no_jobs;").unwrap();
+        core.engine.save();
+        assert_eq!(core.store.load_jobs().len(), 1);
+    }
+
+    #[test]
+    fn history_can_be_switched_off() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_at(dir.path(), "http://127.0.0.1:9");
+        core.settings.write().record_history = false;
+        queue(&core, "j", vec![file("a.png", None)]);
+        core.engine.settle(
+            "j",
+            "a.png",
+            Outcome::Done {
+                target: dir.path().join("out/A/a.png"),
+                bytes: 3,
+            },
+        );
+        assert_eq!(core.engine.job("j").unwrap().status, JobStatus::Done);
+        assert!(core.store.list_history().is_empty());
+    }
+
+    #[test]
+    fn speed_is_measured_over_the_last_seconds() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_at(dir.path(), "http://127.0.0.1:9");
+        let mut running = file("a.png", None);
+        running.status = ItemStatus::Active;
+        queue(&core, "j", vec![running]);
+        // Marked active with no transfer behind it: counted, nothing shown.
+        let summary = core.engine.summaries().remove(0);
+        assert_eq!(summary.stats.active, 1);
+        assert!(summary.current.is_empty());
+
+        let progress = Progress::new();
+        progress.bytes.store(3000, Ordering::Relaxed);
+        let now = Instant::now();
+        let ago = |secs| now.checked_sub(Duration::from_secs(secs)).unwrap_or(now);
+        {
+            let mut state = core.engine.state.lock();
+            state.active.insert(
+                key("j", "a.png"),
+                Active {
+                    cancel: CancellationToken::new(),
+                    stop: None,
+                    progress,
+                    label: "a.png".into(),
+                    job_id: "j".into(),
+                },
+            );
+            let samples = state.speed.entry("j".into()).or_default();
+            samples.clear();
+            samples.extend([(ago(5), 0), (ago(2), 1000)]);
+        }
+        // The old sample goes: 2000 bytes in two seconds, not 3000 in five.
+        let speed = core.engine.summaries().remove(0).speed;
+        assert!(speed > 700.0 && speed <= 1100.0, "{speed}");
+    }
+
+    #[test]
+    fn a_post_picked_twice_is_saved_once_and_a_known_file_only_when_asked_to_skip() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_at(dir.path(), "http://127.0.0.1:9");
+        let hash = "a".repeat(64);
+        let there = dir.path().join("kept.png");
+        put(&there, b"x");
+        core.store
+            .record_file(&hash, "patreon:7:0", &there.to_string_lossy(), 1)
+            .unwrap();
+        let mut one = post("7", "1", "One");
+        one.files = vec![serde_json::from_value(json!({
+            "index": 1, "role": "file", "name": "a.png", "ext": "png",
+            "hash": hash, "path": "/aa/bb/a.png",
+            "url": "https://n1.pawchive.pw/data/a.png",
+            "thumbnailUrl": null, "previewOnly": false, "category": "image",
+        }))
+        .unwrap()];
+        let mut request = posts_request(None, vec![one.clone(), one]);
+        *request.options_mut() = overrides(|o| o.skip_downloaded = Some(false));
+        let id = core.engine.create(request);
+        let job = core.engine.job(&id).unwrap();
+        assert_eq!(job.post_count, 1);
+        let files: Vec<_> = job.items.iter().filter(|i| i.hash().is_some()).collect();
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].status, ItemStatus::Pending);
+    }
+
+    #[tokio::test]
+    async fn a_job_removed_or_paused_while_looking_up_stays_so() {
+        let rig = rig().await;
+        let posts = ResponseTemplate::new(200)
+            .set_body_json(creator_posts(&["1"]))
+            .set_delay(Duration::from_millis(300));
+        rig.on("/api/v1/patreon/user/7/profile", ResponseTemplate::new(500))
+            .await;
+        rig.on("/api/v1/patreon/user/7/posts", posts).await;
+        let engine = &rig.core.engine;
+        let removed = engine.create(creator_request(|_| {}));
+        asked(&rig.server, "/api/v1/patreon/user/7/posts", 1).await;
+        engine.act(&removed, JobAction::Remove);
+        assert!(engine.job(&removed).is_none());
+        assert!(!engine.state.lock().resolving.contains_key(&removed));
+
+        let paused = engine.create(creator_request(|_| {}));
+        engine.act(&paused, JobAction::Pause);
+        let job = resolved(&rig.core, &paused).await;
+        assert_eq!(job.status, JobStatus::Paused);
+        assert_eq!(job.post_count, 1);
+        assert!(engine.job(&removed).is_none());
+    }
+
+    #[tokio::test]
+    async fn quitting_during_a_lookup_keeps_it_for_next_time() {
+        let rig = rig().await;
+        rig.on("/api/v1/patreon/user/7/profile", ResponseTemplate::new(500))
+            .await;
+        rig.on(
+            "/api/v1/patreon/user/7/posts",
+            ResponseTemplate::new(200)
+                .set_body_json(creator_posts(&["1"]))
+                .set_delay(Duration::from_secs(30)),
+        )
+        .await;
+        let engine = &rig.core.engine;
+        let id = engine.create(creator_request(|_| {}));
+        asked(&rig.server, "/api/v1/patreon/user/7/posts", 1).await;
+        engine.shutdown();
+        let job = resolved(&rig.core, &id).await;
+        assert_eq!(job.status, JobStatus::Resolving);
+        let saved = rig.core.store.load_jobs();
+        assert_eq!(saved.len(), 1);
+        assert!(saved[0].request.is_some());
+    }
+
+    #[tokio::test]
+    async fn a_listing_is_enough_until_the_text_is_wanted() {
+        let rig = rig().await;
+        {
+            let mut s = rig.core.settings.write();
+            s.save_links = false;
+            s.save_metadata = false;
+        }
+        rig.on("/api/v1/patreon/user/7/profile", ResponseTemplate::new(500))
+            .await;
+        rig.on(
+            "/api/v1/patreon/user/7/posts",
+            ResponseTemplate::new(200).set_body_json(creator_posts(&["1"])),
+        )
+        .await;
+        let mut full = creator_posts(&["1"])[0].clone();
+        full["content"] = json!("<p>the rare word</p>");
+        rig.on(
+            "/api/v1/patreon/user/7/post/1",
+            ResponseTemplate::new(200).set_body_json(full),
+        )
+        .await;
+        let engine = &rig.core.engine;
+        let id = engine.create(creator_request(|_| {}));
+        assert_eq!(resolved(&rig.core, &id).await.post_count, 1);
+        let full_reads = || async {
+            let requests = rig.server.received_requests().await.unwrap();
+            requests
+                .iter()
+                .filter(|r| r.url.path().ends_with("/post/1"))
+                .count()
+        };
+        assert_eq!(full_reads().await, 0);
+        // A word looked for in the text needs the whole post.
+        let id = engine.create(creator_request(|r| {
+            r.options_mut().filter = Some(crate::jobs::filter::PostFilter {
+                keywords: vec!["rare".into()],
+                scope: crate::jobs::filter::FilterScope::All,
+                ..Default::default()
+            });
+        }));
+        assert_eq!(resolved(&rig.core, &id).await.post_count, 1);
+        assert_eq!(full_reads().await, 1);
+    }
+
+    #[tokio::test]
+    async fn a_lookup_can_be_stopped_while_it_reads_a_whole_post() {
+        let rig = rig().await;
+        rig.on("/api/v1/patreon/user/7/profile", ResponseTemplate::new(500))
+            .await;
+        let mut listed = creator_posts(&["1"]);
+        listed[0]["content"] = json!("<img src=\"/x\">");
+        rig.on(
+            "/api/v1/patreon/user/7/posts",
+            ResponseTemplate::new(200).set_body_json(listed),
+        )
+        .await;
+        rig.on(
+            "/api/v1/patreon/user/7/post/1",
+            ResponseTemplate::new(200)
+                .set_body_json(creator_posts(&["1"])[0].clone())
+                .set_delay(Duration::from_secs(30)),
+        )
+        .await;
+        let engine = &rig.core.engine;
+        let id = engine.create(creator_request(|_| {}));
+        asked(&rig.server, "/api/v1/patreon/user/7/post/1", 1).await;
+        engine.act(&id, JobAction::Cancel);
+        let job = resolved(&rig.core, &id).await;
+        assert_eq!(job.status, JobStatus::Cancelled);
+        assert_eq!(job.post_count, 0);
+    }
+
+    /// A lookup that failed half way goes on where it was when tried again.
+    #[tokio::test]
+    async fn a_lookup_tried_again_takes_no_post_twice() {
+        let rig = rig().await;
+        rig.on("/api/v1/patreon/user/7/profile", ResponseTemplate::new(500))
+            .await;
+        let page = |from: u32, many: u32| -> serde_json::Value {
+            (from..from + many)
+                .map(|id| {
+                    json!({
+                        "id": id.to_string(), "user": "7", "service": "patreon",
+                        "title": "", "content": "", "attachments": [],
+                        "published": "2026-05-01T10:00:00",
+                        "file": {"name": "a.png", "path": format!("/aa/bb/{id}.png")},
+                    })
+                })
+                .collect()
+        };
+        Mock::given(method("GET"))
+            .and(path("/api/v1/patreon/user/7/posts"))
+            .and(wiremock::matchers::query_param("o", "50"))
+            .respond_with(ResponseTemplate::new(400))
+            .up_to_n_times(1)
+            .mount(&rig.server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/api/v1/patreon/user/7/posts"))
+            .and(wiremock::matchers::query_param("o", "50"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(page(51, 1)))
+            .mount(&rig.server)
+            .await;
+        rig.on(
+            "/api/v1/patreon/user/7/posts",
+            ResponseTemplate::new(200).set_body_json(page(1, 50)),
+        )
+        .await;
+        let engine = &rig.core.engine;
+        let announcements = |job: &Job| {
+            job.items
+                .iter()
+                .filter(|i| i.id == "creator:announcements")
+                .count()
+        };
+        let id = engine.create(creator_request(|r| {
+            r.options_mut().save_announcements = Some(true);
+        }));
+        let job = resolved(&rig.core, &id).await;
+        assert_eq!((job.status, job.post_count), (JobStatus::Failed, 50));
+        assert!(job.error.as_deref().unwrap().contains("400"), "{job:?}");
+        engine.act(&id, JobAction::Retry);
+        let job = resolved(&rig.core, &id).await;
+        assert_eq!(job.post_count, 51);
+        assert_eq!(announcements(&job), 1);
+        let ids: HashSet<&str> = job.refs.iter().map(|r| r.post_id.as_str()).collect();
+        assert_eq!(ids.len(), 51);
+
+        // Picked posts are looked for on every page until all are found.
+        let id = engine.create(creator_request(|r| {
+            if let JobRequest::Creator { post_ids, .. } = r {
+                *post_ids = Some(vec!["2".into(), "51".into()]);
+            }
+        }));
+        let job = resolved(&rig.core, &id).await;
+        assert_eq!(post_ids(&job), ["2", "51"]);
+    }
+
+    #[tokio::test]
+    async fn one_link_to_a_post_without_a_title_is_named_after_it() {
+        let rig = rig().await;
+        rig.on("/api/v1/patreon/user/7/profile", ResponseTemplate::new(500))
+            .await;
+        let mut plain = creator_posts(&["1"])[0].clone();
+        plain["title"] = json!("");
+        rig.on(
+            "/api/v1/patreon/user/7/post/1",
+            ResponseTemplate::new(200).set_body_json(plain),
+        )
+        .await;
+        let id = rig.core.engine.create(JobRequest::Refs {
+            title: None,
+            creator: None,
+            refs: vec![PostRef {
+                service: "patreon".into(),
+                creator_id: "7".into(),
+                post_id: "1".into(),
+            }],
+            options: JobOverrides::default(),
+        });
+        assert_eq!(resolved(&rig.core, &id).await.title, "1");
+    }
+
+    /// A stored job that asks for posts it already holds (written by another
+    /// version, say) has nothing to look up.
+    #[tokio::test]
+    async fn a_restored_job_with_its_posts_has_nothing_to_look_up() {
+        let rig = rig().await;
+        queue(&rig.core, "j", vec![file("a.png", None)]);
+        rig.core.engine.state.lock().jobs[0].request = Some(posts_request(None, vec![]));
+        rig.core.engine.save();
+        rig.core.engine.state.lock().jobs.clear();
+        rig.core.engine.restore();
+        let job = resolved(&rig.core, "j").await;
+        assert_eq!((job.request, job.items.len()), (None, 1));
+        assert!(rig.server.received_requests().await.unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_name_taken_for_a_job_that_is_gone_can_be_let_go() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_at(dir.path(), "http://127.0.0.1:9");
+        let engine = &core.engine;
+        let options = options_of(&core);
+        let taken = item("a.png", ItemKind::Text { text: "x".into() });
+        let first = engine.ensure_target("gone", &taken, &options).unwrap();
+        let second = engine.ensure_target("other", &taken, &options).unwrap();
+        assert_ne!(first, second);
+        engine.drop_target("gone", "a.png", &first);
+        let third = engine.ensure_target("third", &taken, &options).unwrap();
+        assert_eq!(third, first);
+    }
+
+    #[tokio::test]
+    async fn a_file_under_the_name_that_is_something_else_is_not_recorded() {
+        let rig = rig().await;
+        let mine = sha(b"the file of the post");
+        queue(&rig.core, "j", vec![file("a.png", Some(&mine))]);
+        rig.core.engine.state.lock().jobs[0].options.conflict_action = ConflictAction::Skip;
+        put(&rig.out().join("A/a.png"), b"another picture");
+        assert_eq!(run(&rig.core, "j", "a.png").await, "skipped Exists");
+        assert!(rig
+            .core
+            .store
+            .known_hashes(std::slice::from_ref(&mine))
+            .is_empty());
+        // Saved by another job meanwhile: not fetched again.
+        let elsewhere = rig.dir.path().join("elsewhere.png");
+        put(&elsewhere, b"the file of the post");
+        rig.core
+            .store
+            .record_file(&mine, "patreon:7:9", &elsewhere.to_string_lossy(), 1)
+            .unwrap();
+        rig.core.engine.state.lock().jobs[0].options.skip_downloaded = true;
+        assert_eq!(run(&rig.core, "j", "a.png").await, "skipped Duplicate");
+        assert_eq!(
+            std::fs::read(rig.out().join("A/a.png")).unwrap(),
+            b"another picture"
+        );
+        assert!(rig.server.received_requests().await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_relay_that_fails_or_a_folder_in_the_way_fails_the_file() {
+        let rig = rig().await;
+        rig.core.client.configure(0, Duration::ZERO);
+        rig.on("/patreon/user/7/post/1", ResponseTemplate::new(503))
+            .await;
+        rig.serve("/data/b.png", b"bytes").await;
+        let mut hidden = file("a.png", None);
+        hidden.kind = ItemKind::File {
+            source: relayed("a.png"),
+            hash: None,
+            category: FileCategory::Image,
+        };
+        queue(&rig.core, "j", vec![hidden, file("b.png", None)]);
+        assert_eq!(run(&rig.core, "j", "a.png").await, "failed Status(503)");
+        // A folder has the name the file should take.
+        rig.core.engine.state.lock().jobs[0].options.conflict_action = ConflictAction::Overwrite;
+        put(&rig.out().join("A/b.png/inside"), b"mine");
+        let told = run(&rig.core, "j", "b.png").await;
+        assert!(told.starts_with("failed Disk"), "{told}");
+        assert_eq!(
+            std::fs::read(rig.out().join("A/b.png/inside")).unwrap(),
+            b"mine"
+        );
+        let part = rig.out().join("A/b.png.part");
+        assert_eq!(std::fs::read(part).unwrap(), b"bytes");
+    }
+
+    #[tokio::test]
+    async fn a_file_waiting_for_its_turn_can_be_stopped() {
+        let rig = slow_rig().await;
+        let url = "https://n1.pawchive.pw/data/a.png";
+        rig.core.client.limiter.note(url, 429, Some("60"));
+        queue(&rig.core, "j", vec![file("a.png", None)]);
+        let cancel = CancellationToken::new();
+        cancel.cancel();
+        assert_eq!(
+            run_with(&rig.core, "j", "a.png", &cancel).await,
+            "failed Cancelled"
+        );
+        assert!(!rig.out().join("A/a.png").exists());
+        assert!(rig.server.received_requests().await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn text_and_archives_that_cannot_be_written_are_disk_errors() {
+        let rig = rig().await;
+        rig.serve("/one", b"one").await;
+        let text = item(
+            "t.txt",
+            ItemKind::Text {
+                text: "words".into(),
+            },
+        );
+        let packed = zip(
+            "z.zip",
+            vec![entry("1.png", Some("https://n1.pawchive.pw/one"))],
+        );
+        queue(&rig.core, "j", vec![text, packed]);
+        rig.core.engine.state.lock().jobs[0].options.conflict_action = ConflictAction::Overwrite;
+        put(&rig.out().join("A/t.txt/inside"), b"mine");
+        put(&rig.out().join("A/z.zip/inside"), b"mine");
+        for id in ["t.txt", "z.zip"] {
+            let told = run(&rig.core, "j", id).await;
+            assert!(told.starts_with("failed Disk"), "{id}: {told}");
+            let inside = rig.out().join("A").join(id).join("inside");
+            assert_eq!(std::fs::read(inside).unwrap(), b"mine");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_archive_without_hash_checks_takes_what_it_gets() {
+        let rig = rig().await;
+        rig.serve("/one", b"one").await;
+        let mut unchecked = entry("1.png", Some("https://n1.pawchive.pw/one"));
+        unchecked.hash = Some("0".repeat(64));
+        queue(&rig.core, "j", vec![zip("z.zip", vec![unchecked])]);
+        rig.core.engine.state.lock().jobs[0].options.verify_hashes = false;
+        assert_eq!(run(&rig.core, "j", "z.zip").await, "done 3");
+        assert_eq!(item_of(&rig.core, "j", "z.zip").error, None);
+    }
+
+    /// The queue's item can differ from the one being run (the job was
+    /// changed meanwhile): it is left as it is, and the archive still built.
+    #[tokio::test]
+    async fn an_archive_leaves_a_changed_queue_item_alone() {
+        let rig = rig().await;
+        rig.serve("/one", b"one").await;
+        let running = zip(
+            "z.zip",
+            vec![entry("1.png", Some("https://n1.pawchive.pw/one"))],
+        );
+        for (job, queued) in [
+            ("fewer", zip("z.zip", vec![])),
+            ("other", file("z.zip", None)),
+        ] {
+            queue(&rig.core, job, vec![queued]);
+            let mut options = options_of(&rig.core);
+            options.download_dir = rig.dir.path().join(job).to_string_lossy().into_owned();
+            let outcome = rig
+                .core
+                .engine
+                .run_item(
+                    job,
+                    &running,
+                    &options,
+                    &CancellationToken::new(),
+                    &Progress::new(),
+                )
+                .await;
+            assert_eq!(told(outcome), "done 3");
+            assert!(rig.dir.path().join(job).join("A/z.zip").is_file());
+            assert_eq!(item_of(&rig.core, job, "z.zip").error, None);
+        }
+    }
+
+    #[tokio::test]
+    async fn an_archive_stops_while_it_fetches_or_waits() {
+        // Waiting for the answer.
+        let rig = rig().await;
+        rig.on(
+            "/slow",
+            ResponseTemplate::new(200).set_delay(Duration::from_secs(30)),
+        )
+        .await;
+        let slow = entry("1.png", Some("https://n1.pawchive.pw/slow"));
+        queue(&rig.core, "j", vec![zip("z.zip", vec![slow])]);
+        let told = run_and_stop(&rig, "z.zip", "/slow", 1, Duration::ZERO).await;
+        assert_eq!(told, "failed Cancelled");
+        // Looking for the relay link.
+        let mut hidden = entry("2.png", Some("https://n1.pawchive.pw/x"));
+        hidden.source = Some(relayed("2.png"));
+        queue(&rig.core, "relay", vec![zip("z.zip", vec![hidden])]);
+        let cancel = CancellationToken::new();
+        cancel.cancel();
+        assert_eq!(
+            run_with(&rig.core, "relay", "z.zip", &cancel).await,
+            "failed Cancelled"
+        );
+        assert!(!rig.out().join("A/z.zip").exists());
+    }
+
+    #[tokio::test]
+    async fn an_archive_stops_while_it_waits_out_a_rate_limit() {
+        let rig = slow_rig().await;
+        rig.on(
+            "/busy",
+            ResponseTemplate::new(429).insert_header("retry-after", "60"),
+        )
+        .await;
+        let busy = entry("1.png", Some("https://n1.pawchive.pw/busy"));
+        queue(&rig.core, "j", vec![zip("z.zip", vec![busy])]);
+        let told = run_and_stop(&rig, "z.zip", "/busy", 1, Duration::from_millis(500)).await;
+        assert_eq!(told, "failed Cancelled");
+    }
+
+    #[tokio::test]
+    async fn an_archive_stops_before_its_next_file_waits_its_turn() {
+        let rig = slow_rig().await;
+        rig.serve("/one", b"one").await;
+        // The second file's site asked everyone to wait.
+        let later = "http://127.0.0.2:9/two";
+        rig.core.client.limiter.note(later, 429, Some("60"));
+        let entries = vec![
+            entry("1.png", Some("https://n1.pawchive.pw/one")),
+            entry("2.png", Some(later)),
+        ];
+        queue(&rig.core, "j", vec![zip("z.zip", entries)]);
+        let told = run_and_stop(&rig, "z.zip", "/one", 1, Duration::from_millis(500)).await;
+        assert_eq!(told, "failed Cancelled");
+        // The first file is kept for next time.
+        let staged = rig.out().join(STAGING).join("j/z_zip/0.bin");
+        assert_eq!(std::fs::read(staged).unwrap(), b"one");
+    }
+
+    #[tokio::test]
+    async fn an_archive_stops_while_it_waits_to_try_again() {
+        let rig = slow_rig().await;
+        rig.core.client.configure(0, Duration::ZERO);
+        rig.on("/down", ResponseTemplate::new(503)).await;
+        rig.on("/patreon/user/7/post/1", ResponseTemplate::new(503))
+            .await;
+        let down = entry("1.png", Some("https://n1.pawchive.pw/down"));
+        let mut hidden = entry("2.png", Some("https://n1.pawchive.pw/x"));
+        hidden.source = Some(relayed("2.png"));
+        queue(&rig.core, "j", vec![zip("z.zip", vec![down])]);
+        queue(&rig.core, "relay", vec![zip("z.zip", vec![hidden])]);
+        // The pause before the next try lasts seconds.
+        let after = Duration::from_millis(500);
+        for (job, at) in [("j", "/down"), ("relay", "/patreon/user/7/post/1")] {
+            let cancel = CancellationToken::new();
+            let stop = async {
+                asked(&rig.server, at, 1).await;
+                tokio::time::sleep(after).await;
+                cancel.cancel();
+            };
+            let told = tokio::join!(run_with(&rig.core, job, "z.zip", &cancel), stop).0;
+            assert_eq!(told, "failed Cancelled", "{job}");
+        }
+        assert!(!rig.out().join("A/z.zip").exists());
+    }
+
+    /// No connection at all: the archive waits for the network, and stopping
+    /// it does not wait that out.
+    #[tokio::test]
+    async fn an_archive_waiting_for_the_network_can_be_stopped() {
+        let rig = rig().await;
+        // Nothing listens there.
+        let gone = entry("1.png", Some("http://127.0.0.1:1/file"));
+        queue(&rig.core, "j", vec![zip("z.zip", vec![gone])]);
+        let cancel = CancellationToken::new();
+        let stop = async {
+            // A refused connection takes a couple of seconds to be told.
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            cancel.cancel();
+        };
+        let started = Instant::now();
+        let told = tokio::join!(run_with(&rig.core, "j", "z.zip", &cancel), stop).0;
+        assert_eq!(told, "failed Cancelled");
+        assert!(started.elapsed() < Duration::from_secs(14));
+    }
+
+    #[tokio::test]
+    async fn a_failure_the_thumbnail_cannot_mend_stays_a_failure() {
+        let rig = rig().await;
+        let mut pictured = file("a.png", None);
+        if let ItemKind::File { source, .. } = &mut pictured.kind {
+            source.thumbnail = Some("https://img.pawchive.pw/a.jpg".into());
+        }
+        queue(&rig.core, "j", vec![pictured]);
+        rig.core.engine.state.lock().jobs[0]
+            .options
+            .thumbnail_fallback = true;
+        let full = FetchError::Disk("the disk is full".into());
+        rig.core.engine.settle("j", "a.png", Outcome::Failed(full));
+        let after = item_of(&rig.core, "j", "a.png");
+        assert_eq!(after.status, ItemStatus::Failed);
+        assert!(!after.fallback);
+        // Putting one file back in a job that still runs leaves the job so.
+        rig.core.engine.state.lock().jobs[0].status = JobStatus::Running;
+        rig.core.engine.retry_item("j", "a.png");
+        assert_eq!(item_of(&rig.core, "j", "a.png").status, ItemStatus::Pending);
+        assert_eq!(rig.core.engine.job("j").unwrap().status, JobStatus::Running);
+    }
+
+    #[tokio::test]
+    async fn an_outside_file_never_takes_a_place_that_is_not_free() {
+        let rig = rig().await;
+        rig.serve("/1", b"one").await;
+        rig.on(
+            "/2",
+            ResponseTemplate::new(200)
+                .set_body_bytes(b"one".to_vec())
+                .insert_header("content-disposition", "attachment; filename=\"x.bin\""),
+        )
+        .await;
+        rig.on("/gone", ResponseTemplate::new(404)).await;
+        let at = |name: &str| rig.out().join("A/Links").join(name);
+        let url = |at: &str| format!("{}{at}", rig.server.uri());
+        // A file of the name with another size stays when nothing better
+        // arrives.
+        put(&at("a.bin"), b"an older one");
+        let mut gone = hosted("a.bin", &url("/gone"));
+        gone.size = Some(3);
+        assert_eq!(save(&rig, vec![gone]).await, "failed Status(404)");
+        assert_eq!(std::fs::read(at("a.bin")).unwrap(), b"an older one");
+        // A folder has the name, for a plain file and for a Mega one.
+        put(&at("dir.bin/inside"), b"mine");
+        let (key, iv) = ("07".repeat(16), "09".repeat(16));
+        for mega in [false, true] {
+            let mut f = hosted("dir.bin", &url("/1"));
+            f.size = Some(3);
+            f.mega = mega.then(|| crate::hosts::mega::FileKey {
+                key: key.clone(),
+                iv: iv.clone(),
+                mac: None,
+            });
+            let told = save(&rig, vec![f]).await;
+            assert!(told.starts_with("failed Disk"), "{mega}: {told}");
+            assert_eq!(std::fs::read(at("dir.bin/inside")).unwrap(), b"mine");
+        }
+        // The server names it, and every name of that kind is taken by
+        // something else: it keeps the name it was asked under.
+        put(&at("x.bin"), b"other");
+        for n in 1..10_000 {
+            std::fs::write(at(&format!("x ({n}).bin")), b"other").unwrap();
+        }
+        let mut guessed = hosted("guess", &url("/2"));
+        guessed.guessed_name = true;
+        assert_eq!(save(&rig, vec![guessed]).await, "done 3");
+        assert_eq!(std::fs::read(at("guess")).unwrap(), b"one");
+        assert_eq!(std::fs::read(at("x.bin")).unwrap(), b"other");
+        assert_eq!(std::fs::read(at("x (9999).bin")).unwrap(), b"other");
+    }
+
+    /// A post page that fails once is asked again, and the file comes.
+    #[tokio::test]
+    async fn an_archive_asks_again_for_a_link_the_site_did_not_give() {
+        let rig = rig().await;
+        rig.core.client.configure(0, Duration::ZERO);
+        Mock::given(method("GET"))
+            .and(path("/patreon/user/7/post/1"))
+            .respond_with(ResponseTemplate::new(503))
+            .up_to_n_times(1)
+            .with_priority(1)
+            .mount(&rig.server)
+            .await;
+        rig.on(
+            "/patreon/user/7/post/1",
+            ResponseTemplate::new(200).set_body_raw(
+                "<a href=\"https://t4.pawchive.pw/f/1/a.png?e=4102444800&s=x\" \
+                 download=\"a.png\">a</a>",
+                "text/html",
+            ),
+        )
+        .await;
+        rig.serve("/f/1/a.png", b"full").await;
+        let mut hidden = entry("a.png", Some("https://n1.pawchive.pw/x"));
+        hidden.source = Some(relayed("a.png"));
+        queue(&rig.core, "j", vec![zip("z.zip", vec![hidden])]);
+        assert_eq!(run(&rig.core, "j", "z.zip").await, "done 4");
+        asked(&rig.server, "/patreon/user/7/post/1", 2).await;
+    }
+
+    /// A cancelled lookup does not wait for the post it is reading.
+    #[tokio::test]
+    async fn a_lookup_is_cancelled_while_it_reads_a_post_in_full() {
+        let rig = rig().await;
+        rig.on(
+            "/api/v1/patreon/user/7/profile",
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"id": "7", "name": "Cat", "service": "patreon"})),
+        )
+        .await;
+        rig.on(
+            "/api/v1/patreon/user/7/posts",
+            ResponseTemplate::new(200).set_body_json(creator_posts(&["1"])),
+        )
+        .await;
+        rig.on(
+            "/api/v1/patreon/user/7/post/1",
+            ResponseTemplate::new(200).set_delay(Duration::from_secs(60)),
+        )
+        .await;
+        rig.core.settings.write().save_metadata = true;
+        queue(&rig.core, "j", vec![]);
+        rig.core.engine.state.lock().jobs[0].request = Some(creator_request(|_| {}));
+        let cancel = CancellationToken::new();
+        let stop = async {
+            asked(&rig.server, "/api/v1/patreon/user/7/post/1", 1).await;
+            cancel.cancel();
+        };
+        let result = tokio::join!(rig.core.engine.resolve("j", &cancel), stop).0;
+        assert!(matches!(result, Err(ApiError::Cancelled)), "{result:?}");
+        assert!(rig.core.engine.job("j").unwrap().items.is_empty());
+    }
+
+    /// A file of the same name that cannot be read is left alone and is not
+    /// taken to be the one wanted.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn an_unreadable_file_in_the_way_is_not_counted_as_downloaded() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let rig = rig().await;
+        let hash = sha(b"abc");
+        queue(&rig.core, "j", vec![file("a.png", Some(&hash))]);
+        rig.core.engine.state.lock().jobs[0].options.conflict_action = ConflictAction::Skip;
+        let there = rig.out().join("A/a.png");
+        put(&there, b"abc");
+        let lock = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&there)
+            .unwrap();
+        assert_eq!(run(&rig.core, "j", "a.png").await, "skipped Exists");
+        drop(lock);
+        assert!(rig
+            .core
+            .store
+            .known_hashes(std::slice::from_ref(&hash))
+            .is_empty());
+        assert_eq!(std::fs::read(&there).unwrap(), b"abc");
+    }
+
+    /// The running engine writes the queue to disk by itself, a tick or two
+    /// after it changes.
+    #[tokio::test(start_paused = true)]
+    async fn the_running_engine_saves_the_queue_by_itself() {
+        let rig = rig().await;
+        queue(&rig.core, "j", vec![]);
+        rig.core.engine.state.lock().jobs[0].status = JobStatus::Done;
+        let running = tokio::spawn(Arc::clone(&rig.core.engine).run());
+        let saved = || -> Vec<String> {
+            let jobs = rig.core.store.load_jobs();
+            jobs.into_iter().map(|j| j.title).collect()
+        };
+        for title in ["j", "new"] {
+            rig.core.engine.state.lock().jobs[0].title = title.into();
+            rig.core.engine.changed();
+            tokio::time::sleep(Duration::from_secs(3)).await;
+            assert_eq!(saved(), [title]);
+        }
+        rig.core.engine.shutdown.cancel();
+        running.await.unwrap();
     }
 }

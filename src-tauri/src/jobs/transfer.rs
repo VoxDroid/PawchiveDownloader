@@ -190,17 +190,14 @@ fn disk(e: std::io::Error) -> FetchError {
 
 fn content_range_start(value: &str) -> Option<u64> {
     // "bytes 100-199/200"
-    value
-        .strip_prefix("bytes ")?
-        .split('-')
-        .next()?
-        .trim()
-        .parse()
-        .ok()
+    let range = value.strip_prefix("bytes ")?;
+    let start = range.find('-').map_or(range, |end| &range[..end]);
+    start.trim().parse().ok()
 }
 
 fn content_range_total(value: &str) -> Option<u64> {
-    value.rsplit('/').next()?.trim().parse().ok()
+    let total = value.rsplit_once('/').map_or(value, |(_, total)| total);
+    total.trim().parse().ok()
 }
 
 pub struct Fetcher {
@@ -311,7 +308,7 @@ impl Fetcher {
                     append = true;
                 } else {
                     // The server sent a different piece than asked: start over.
-                    return self.restart(part).await.map(|b| (b, None));
+                    return Err(self.restart(part).await);
                 }
             }
             200 => existing = 0,
@@ -324,7 +321,7 @@ impl Fetcher {
                     progress.bytes.store(existing, Ordering::Relaxed);
                     return Ok((existing, offered));
                 }
-                return self.restart(part).await.map(|b| (b, None));
+                return Err(self.restart(part).await);
             }
             s => return Err(FetchError::Status(s)),
         }
@@ -381,9 +378,10 @@ impl Fetcher {
         Ok((written, offered))
     }
 
-    async fn restart(&self, part: &Path) -> Result<u64, FetchError> {
+    /// Drops what is there; the error makes the next try start over.
+    async fn restart(&self, part: &Path) -> FetchError {
         let _ = tokio::fs::remove_file(part).await;
-        Err(FetchError::Network("resume refused, starting over".into()))
+        FetchError::Network("resume refused, starting over".into())
     }
 }
 
@@ -408,9 +406,9 @@ pub async fn finish(part: &Path, target: &Path) -> Result<(), FetchError> {
 
 /// Writes a small text file in one go (via a part file, so it is never half written).
 pub async fn write_text(target: &Path, text: &str) -> Result<u64, FetchError> {
-    if let Some(dir) = target.parent() {
-        tokio::fs::create_dir_all(dir).await.map_err(disk)?;
-    }
+    // (An empty path has no parent; making "" does nothing.)
+    let dir = target.parent().unwrap_or(Path::new(""));
+    tokio::fs::create_dir_all(dir).await.map_err(disk)?;
     let part = part_path(target);
     tokio::fs::write(&part, text.as_bytes())
         .await
@@ -830,5 +828,73 @@ mod tests {
             choose_target(&wanted, ConflictAction::Overwrite, move |p| p == held),
             Some(dir.path().join("x (1).txt"))
         );
+    }
+
+    /// Keeps every other handle from reading or writing a file until dropped,
+    /// though it can still be opened.
+    #[cfg(windows)]
+    fn locked(path: &Path) -> std::fs::File {
+        use std::os::windows::io::AsRawHandle;
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn LockFile(
+                file: *mut std::ffi::c_void,
+                offset_low: u32,
+                offset_high: u32,
+                length_low: u32,
+                length_high: u32,
+            ) -> i32;
+        }
+        let file = std::fs::File::options()
+            .read(true)
+            .write(true)
+            .open(path)
+            .unwrap();
+        // SAFETY: the handle is open for as long as the call.
+        let done = unsafe { LockFile(file.as_raw_handle().cast(), 0, 0, u32::MAX, 0) };
+        assert_ne!(done, 0, "{}", std::io::Error::last_os_error());
+        file
+    }
+
+    #[test]
+    fn ranges_that_are_none_give_no_numbers() {
+        assert_eq!(content_range_start("items 1-2/3"), None);
+        assert_eq!(content_range_start("bytes */200"), None);
+        assert_eq!(content_range_start("bytes 7"), Some(7));
+        assert_eq!(content_range_total("bytes 0-1/*"), None);
+        assert_eq!(content_range_total("12"), Some(12));
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_part_file_that_cannot_be_read_or_written_is_a_disk_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let part = dir.path().join("f.part");
+        std::fs::write(&part, b"abc").unwrap();
+        let lock = locked(&part);
+        assert!(sha256_file(part.clone()).await.is_err());
+        // More than is written at once, and less.
+        for more in [8 << 20, 3] {
+            let answer = wiremock::ResponseTemplate::new(206)
+                .insert_header(
+                    "content-range",
+                    format!("bytes 3-{}/{}", more + 2, more + 3).as_str(),
+                )
+                .set_body_bytes(vec![b'd'; more]);
+            let server = answering(answer).await;
+            let got = get(&fetcher(0), &server.uri(), &part).await;
+            assert!(matches!(got, Err(FetchError::Disk(_))), "{more}: {got:?}");
+        }
+        drop(lock);
+        // What was there is kept for another try.
+        assert_eq!(std::fs::read(&part).unwrap(), b"abc");
+    }
+
+    #[tokio::test]
+    async fn a_part_file_with_no_name_is_an_error() {
+        let server =
+            answering(wiremock::ResponseTemplate::new(200).set_body_bytes(b"x".to_vec())).await;
+        let got = get(&fetcher(0), &server.uri(), Path::new("")).await;
+        assert!(matches!(got, Err(FetchError::Disk(_))), "{got:?}");
     }
 }

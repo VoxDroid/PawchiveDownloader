@@ -120,9 +120,8 @@ fn extract_within(
             fs::create_dir_all(&out)?;
             continue;
         }
-        if let Some(parent) = out.parent() {
-            fs::create_dir_all(parent)?;
-        }
+        // (Always in the folder: it is the folder with a name added.)
+        fs::create_dir_all(out.parent().unwrap_or(&target))?;
         // The bytes actually unpacked count, not the size the archive
         // claims: a crafted archive can claim little and unpack to a full
         // disk.
@@ -308,5 +307,50 @@ mod tests {
         zip_of(&three, &[("a.txt", b"x")]);
         fs::create_dir_all(dir.path().join("three/a.txt")).unwrap();
         assert!(extract_zip(&three, &[]).is_err());
+    }
+
+    #[test]
+    fn names_that_read_as_neither_encoding_are_kept_as_the_library_read_them() {
+        // Half of a pair in Shift-JIS, and no UTF-8.
+        let raw = [b'a', 0x82];
+        assert_eq!(entry_name(&raw, Some("a?")), "a?");
+        assert_eq!(entry_name(&raw, None), "a\u{FFFD}");
+        assert_eq!(folder_for(Path::new("..")), Path::new("..").join("archive"));
+    }
+
+    #[test]
+    fn files_locked_with_different_passwords_stop_the_unpacking() {
+        let dir = tempfile::tempdir().unwrap();
+        let archive = dir.path().join("two.zip");
+        let mut w = zip::ZipWriter::new(fs::File::create(&archive).unwrap());
+        for (name, password) in [("a.txt", "one"), ("b.txt", "two")] {
+            let options =
+                SimpleFileOptions::default().with_aes_encryption(zip::AesMode::Aes256, password);
+            w.start_file(name, options).unwrap();
+            w.write_all(b"hello").unwrap();
+        }
+        w.finish().unwrap();
+        assert!(extract_zip(&archive, &["one".into()]).is_err());
+        assert_eq!(fs::read(dir.path().join("two/a.txt")).unwrap(), b"hello");
+        assert!(!dir.path().join("two/b.txt").exists());
+        assert!(archive.exists());
+    }
+
+    #[test]
+    fn a_damaged_archive_is_an_error_and_is_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let archive = dir.path().join("bad.zip");
+        let mut w = zip::ZipWriter::new(fs::File::create(&archive).unwrap());
+        let stored =
+            SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+        w.start_file("a.txt", stored).unwrap();
+        w.write_all(b"the right bytes").unwrap();
+        w.finish().unwrap();
+        let mut bytes = fs::read(&archive).unwrap();
+        let at = bytes.windows(5).position(|w| w == b"right").unwrap();
+        bytes[at] = b'w';
+        fs::write(&archive, &bytes).unwrap();
+        assert!(extract_zip(&archive, &[]).is_err());
+        assert_eq!(fs::read(&archive).unwrap(), bytes);
     }
 }

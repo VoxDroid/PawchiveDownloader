@@ -1512,6 +1512,134 @@ mod tests {
         let twice = [dir.path().to_path_buf(), dir.path().to_path_buf()];
         assert_eq!(scan(&twice).len(), SCAN_DEPTH);
     }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_name_that_is_not_text_is_no_picture() {
+        use std::os::windows::ffi::OsStringExt;
+        // "a." and half of a character pair.
+        let name = std::ffi::OsString::from_wide(&[0x61, 0x2e, 0xd800]);
+        assert_eq!(kind_of(Path::new(&name)), None);
+        assert_eq!(post_id_of("2026 no opening bracket]"), None);
+    }
+
+    #[test]
+    fn files_without_names_to_go_by_are_still_listed() {
+        let base = Path::new("/dl/Pawchive/Aster (patreon)");
+        // A post folder that is only the post's id, and a file at the very
+        // top of a drive.
+        let only_id = base.join("[12]/a.png");
+        let top = PathBuf::from("/w.png");
+        let all = [found(&only_id, 1, 2), found(&top, 1, 1)];
+        let g = build(&[], &[], &[], &all, |_| Some(1));
+        assert_eq!((g.images, g.posts.len()), (2, 2));
+        assert_eq!(g.posts[0].title, "[12]");
+        assert_eq!(g.posts[1].files[0].name, "w.png");
+
+        // A recorded file with no folder that names its creator.
+        let recorded = [(known("h", "patreon:7:1", Path::new("/a.png")), 1)];
+        let g = build(&recorded, &[], &[], &[], |_| Some(1));
+        assert_eq!(g.posts[0].creator_name, "7");
+    }
+
+    #[test]
+    fn a_creator_download_of_one_post_does_not_name_the_post() {
+        let path = Path::new("/dl/Aster (patreon)/2026-01-01 Forest [1]/a.png");
+        let mut h = HistoryEntry::sample("a", 1);
+        h.title = "Aster".into();
+        h.creator = Some(CreatorInfo {
+            service: "patreon".into(),
+            id: "7".into(),
+            name: "Aster".into(),
+        });
+        h.refs = vec![PostRef {
+            service: "patreon".into(),
+            creator_id: "7".into(),
+            post_id: "1".into(),
+        }];
+        let files = [(known("h", "patreon:7:1", path), 1)];
+        // A download of several posts names none of them either.
+        let mut several = HistoryEntry::sample("b", 2);
+        several.title = "Two posts".into();
+        several.refs = vec![h.refs[0].clone(), h.refs[0].clone()];
+        let g = build(&files, &[h, several], &[], &[], |_| Some(1));
+        assert_eq!(g.posts[0].title, "Forest");
+    }
+
+    #[test]
+    fn posts_and_creators_of_one_moment_keep_a_steady_order() {
+        let files: Vec<(KnownFile, i64)> = [("b", "2"), ("a", "1")]
+            .iter()
+            .map(|(creator, post)| {
+                let path = PathBuf::from(format!("/dl/{creator} (patreon)/P [{post}]/a.png"));
+                (known(post, &format!("patreon:{creator}:{post}"), &path), 5)
+            })
+            .collect();
+        let g = build(&files, &[], &[], &[], |_| Some(1));
+        let posts: Vec<&str> = g.posts.iter().map(|p| p.key.as_str()).collect();
+        assert_eq!(posts, ["patreon:a:1", "patreon:b:2"]);
+        let creators: Vec<&str> = g.creators.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(creators, ["a", "b"]);
+    }
+
+    /// Keeps every other program from reading a file until dropped, though it
+    /// can still be opened.
+    #[cfg(windows)]
+    fn locked(path: &Path) -> File {
+        use std::os::windows::io::AsRawHandle;
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn LockFile(
+                file: *mut std::ffi::c_void,
+                offset_low: u32,
+                offset_high: u32,
+                length_low: u32,
+                length_high: u32,
+            ) -> i32;
+        }
+        let file = std::fs::File::options()
+            .read(true)
+            .write(true)
+            .open(path)
+            .unwrap();
+        // SAFETY: the handle is open for as long as the call.
+        let done = unsafe { LockFile(file.as_raw_handle().cast(), 0, 0, u32::MAX, 0) };
+        assert_ne!(done, 0, "{}", std::io::Error::last_os_error());
+        file
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_file_that_opens_but_cannot_be_read_is_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.png");
+        std::fs::write(&path, b"12345").unwrap();
+        let held = locked(&path);
+        assert!(read_exactly(&path, 0, 5).is_err());
+        assert!(make_thumbnail(&path, &dir.path().join("out/t.jpg")).is_err());
+        drop(held);
+        assert!(!dir.path().join("out").exists());
+        // A place no file can have.
+        assert!(read_exactly(&path, u64::MAX, 1).is_err());
+    }
+
+    /// A read that panicked must not stop the big pictures after it.
+    #[test]
+    fn turns_go_on_after_a_reader_panicked() {
+        use std::time::Duration;
+        let turns: Vec<BigRead> = (0..BIG_READS_AT_ONCE).map(|_| BigRead::wait()).collect();
+        let waiter = std::thread::spawn(|| drop(BigRead::wait()));
+        std::thread::sleep(Duration::from_millis(100));
+        let panicked = std::thread::spawn(|| {
+            let _busy = BIG_READS.lock().unwrap_or_else(|e| e.into_inner());
+            panic!("a reader fails");
+        });
+        assert!(panicked.join().is_err());
+        drop(turns);
+        waiter.join().unwrap();
+        drop(BigRead::wait());
+        BIG_READS.clear_poison();
+    }
 }
 
 #[cfg(test)]
