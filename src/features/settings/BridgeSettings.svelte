@@ -127,6 +127,8 @@
     status = await api.bridgeCancelPairing();
   }
 
+  const showError = (e: unknown) => toast(describeError(e), 'error');
+
   async function revoke(p: BridgePairing) {
     if (welcomed?.id === p.id) welcomed = null;
     status = await api.bridgeRevoke(p.id);
@@ -149,7 +151,7 @@
   <Switch
     label={t('bridge.enable')}
     checked={app.settings.bridgeEnabled}
-    onchange={(v) => updateSettings({ bridgeEnabled: v })}
+    onchange={(v) => updateSettings({ bridgeEnabled: v }).catch(showError)}
   />
 </SettingRow>
 
@@ -269,7 +271,7 @@
               icon="trash"
               label={t('bridge.revoke')}
               tipSide="left"
-              onclick={() => revoke(p)}
+              onclick={() => revoke(p).catch(showError)}
             />
           </li>
         {/each}

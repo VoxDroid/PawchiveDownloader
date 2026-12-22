@@ -239,6 +239,8 @@
     }
   }
 
+  const showError = (e: unknown) => toast(describeError(e), 'error');
+
   async function reset() {
     replaceSettings(await api.resetSettings());
     resetOpen = false;
@@ -1045,7 +1047,7 @@
   title={t('settings.resetTitle')}
   confirmLabel={t('settings.reset')}
   danger
-  onconfirm={reset}
+  onconfirm={() => reset().catch(showError)}
   oncancel={() => (resetOpen = false)}
 >
   <p>{t('settings.resetBody')}</p>
@@ -1056,7 +1058,7 @@
   title={t('settings.forgetTitle')}
   confirmLabel={t('settings.forget')}
   danger
-  onconfirm={forget}
+  onconfirm={() => forget().catch(showError)}
   oncancel={() => (forgetOpen = false)}
 >
   <p>{t('settings.forgetBody')}</p>

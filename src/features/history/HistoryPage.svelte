@@ -151,6 +151,8 @@
     if (ok) toast(t('history.cleared'), 'success');
   }
 
+  const showError = (e: unknown) => toast(describeError(e), 'error');
+
   function exportCsv() {
     void saveTextFile(
       `pawchive-history-${stamp()}.csv`,
@@ -187,7 +189,11 @@
   <div class="banner" in:fade>
     <Icon name="pause" />
     <span>{t('history.recordingOff')}</span>
-    <Button size="sm" variant="subtle" onclick={() => updateSettings({ recordHistory: true })}>
+    <Button
+      size="sm"
+      variant="subtle"
+      onclick={() => updateSettings({ recordHistory: true }).catch(showError)}
+    >
       {t('history.turnOn')}
     </Button>
   </div>

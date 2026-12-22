@@ -151,6 +151,8 @@
     }
   }
 
+  const showError = (e: unknown) => toast(describeError(e), 'error');
+
   function exportList() {
     void saveTextFile(
       `pawchive-watchlist-${stamp()}.txt`,
@@ -281,7 +283,7 @@
             <Switch
               label={t('watch.auto')}
               checked={entry.autoDownload}
-              onchange={(on) => api.setWatchAuto(entry.key, on).then(load)}
+              onchange={(on) => api.setWatchAuto(entry.key, on).catch(showError).finally(load)}
             />
             <span>{t('watch.auto')}</span>
           </label>
@@ -290,7 +292,7 @@
               <IconButton
                 icon="check"
                 label={t('watch.markSeen')}
-                onclick={() => api.markWatchSeen(entry.key).then(load)}
+                onclick={() => api.markWatchSeen(entry.key).then(load).catch(showError)}
               />
             {/if}
             <IconButton
@@ -314,7 +316,7 @@
               icon="trash"
               label={t('common.remove')}
               tipSide="left"
-              onclick={() => api.removeWatch([entry.key]).then(load)}
+              onclick={() => api.removeWatch([entry.key]).then(load).catch(showError)}
             />
           </div>
         </div>
