@@ -229,6 +229,18 @@
   const modalOpen = () =>
     [...document.querySelectorAll('[aria-modal="true"]')].some((el) => el.checkVisibility());
 
+  // Android's Back button asks here first (MainActivity): it goes from page to
+  // page like the arrow does, and only then back in the window's own history.
+  // (This page stays for as long as the app is open.)
+  onMount(() => {
+    if (!isAndroid()) return;
+    window.pdlBack = () => {
+      if (!active || !views.length || modalOpen()) return false;
+      back();
+      return true;
+    };
+  });
+
   onMount(() => {
     const focus = () => {
       if (compact && views.length) home();
@@ -880,6 +892,20 @@
   }
   /* Phones: the link bar keeps the field wide (the buttons show icons, their
      names stay for screen readers) and the welcome cards go two by two. */
+  /* A phone on its side: the cat makes room for the link field. */
+  @media (max-height: 520px) {
+    .hello {
+      justify-content: flex-start;
+      padding-block: 14px;
+    }
+    .cat :global(svg) {
+      width: auto;
+      height: 76px;
+    }
+    .hello h1 {
+      margin-top: 4px;
+    }
+  }
   @media (max-width: 760px) {
     .browse {
       grid-template-columns: minmax(0, 1fr);

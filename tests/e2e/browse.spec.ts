@@ -498,3 +498,57 @@ test('on a phone the dots of the trail step back past the last two pages', async
   await page.locator('.trail .fold button').click();
   await expect(now(page)).toHaveText('Aster Vale');
 });
+
+test("Android's Back goes through the opened pages, then to where one came from", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 420, height: 800 });
+  await page.goto('/?platform=android#downloads');
+  await page.getByRole('button', { name: 'Not now' }).click();
+  const tab = (name: string) => page.locator('nav').getByRole('link', { name }).last().click();
+  // What MainActivity does with the button.
+  const back = () =>
+    page.evaluate(() => {
+      if (window.pdlBack?.() !== true) history.back();
+    });
+  const start = page.getByRole('heading', { name: 'What would you like to download?' });
+  const viewer = page.getByRole('dialog');
+  await tab('Browse');
+  await expect(start).toBeVisible();
+  await openAll(page, CREATOR, OTHER, POST);
+  // An open picture comes first, the page under it stays.
+  await page.getByRole('button', { name: 'View', exact: true }).first().click();
+  await expect(viewer).toBeVisible();
+  await back();
+  await expect(viewer).toHaveCount(0);
+  await expect(field(page)).toHaveValue(POST);
+  await back();
+  await expect(now(page)).toHaveText('Moss and Marrow');
+  // Another tab and back: still there, and no Back is spent on nothing.
+  await tab('Library');
+  await expect(page).toHaveTitle(/^Library/);
+  await back();
+  await expect(now(page)).toHaveText('Moss and Marrow');
+  await back();
+  await expect(field(page)).toHaveValue(CREATOR);
+  // The arrow of the page itself takes the entry along.
+  await open(page, OTHER);
+  await expect(now(page)).toHaveText('Moss and Marrow');
+  await page.locator('.linkbar').getByRole('button', { name: /^Back/ }).click();
+  await expect(field(page)).toHaveValue(CREATOR);
+  await back();
+  await expect(start).toBeVisible();
+  await back();
+  await expect(page).toHaveTitle(/^Downloads/);
+});
+
+test('the start is not opened twice: Back leaves the app there', async ({ page }) => {
+  await page.goto('/?platform=android');
+  await page.getByRole('button', { name: 'Not now' }).click();
+  const before = await page.evaluate(() => history.length);
+  await page.locator('nav').getByRole('link', { name: 'Browse' }).last().click();
+  await open(page, CREATOR);
+  await expect(now(page)).toHaveText('Aster Vale');
+  expect(await page.evaluate(() => [window.pdlBack!(), window.pdlBack!()])).toEqual([true, false]);
+  expect(await page.evaluate(() => history.length)).toBe(before);
+});

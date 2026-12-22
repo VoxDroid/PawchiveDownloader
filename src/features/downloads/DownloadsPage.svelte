@@ -498,7 +498,8 @@
   .details-toggle {
     display: flex;
     align-items: center;
-    flex: none;
+    flex-wrap: wrap;
+    max-width: 100%;
     gap: 4px 12px;
   }
   .details {

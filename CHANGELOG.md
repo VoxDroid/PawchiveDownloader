@@ -103,6 +103,19 @@ All notable changes to Pawchive Downloader. The format follows
 
 ### Fixed
 
+- **Back on Android** goes from a post to its creator and on to the start, as
+  the arrow in the app does, and from the start it always leaves the app
+  running, so downloads go on. It used to leave the app from any post, and
+  could close it.
+- **Trying a cancelled download again** goes on looking through the creator where
+  it was stopped. It used to fetch only the posts found until then and say it
+  was done. It also no longer leaves out the file that was just being saved
+  when tried again at once, and lets no two files write to the same name.
+- A lookup that ended just after its job was cancelled no longer brings the job
+  back as failed, and removing a job right after cancelling it leaves no partial
+  file behind.
+- The buttons of the picture viewers are light on their dark ground in the light
+  themes too.
 - Going back right after opening a link no longer brings the link's page up
   after all.
 - **Undo in the organizer**: when another program held the undo log just as

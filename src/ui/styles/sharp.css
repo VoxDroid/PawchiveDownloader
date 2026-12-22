@@ -312,6 +312,14 @@
   background: var(--text);
   color: var(--bg);
 }
+/* The picture viewers are dark in every theme. */
+#app[data-look] :is(.lightbox, .viewer) .icon-btn:not(:hover) {
+  color: #fff;
+}
+#app[data-look] :is(.lightbox, .viewer) .icon-btn:hover:not(:disabled) {
+  background: #fff;
+  color: #08070c;
+}
 #app[data-look] .icon-btn.solid {
   background: var(--bg);
   color: var(--text);
@@ -554,6 +562,12 @@
   border: 0;
   background: var(--frame);
   color: var(--frame-text);
+}
+/* On its side a phone shows the words, which need room at the edge. */
+@media (min-width: 761px) {
+  #app[data-look] main .linkbar:not(.in-bar, .in-home) {
+    padding-right: 20px;
+  }
 }
 #app[data-look] main .linkbar:not(.in-bar, .in-home) .btn[type='submit'] {
   height: 100%;

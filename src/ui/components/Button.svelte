@@ -107,6 +107,12 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
+  /* A width of its own: a long label takes a second line. */
+  .block .label {
+    white-space: normal;
+    line-height: 1.15;
+    text-align: center;
+  }
   .primary {
     background: var(--accent);
     color: var(--accent-contrast);

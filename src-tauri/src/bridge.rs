@@ -801,9 +801,9 @@ mod tests {
             ("pause", JobStatus::Paused),
             ("resume", JobStatus::Resolving),
             ("cancel", JobStatus::Cancelled),
-            // Nothing was found yet, so there is nothing to try again.
-            ("retry", JobStatus::Cancelled),
-            ("redownload", JobStatus::Cancelled),
+            // The lookup goes on.
+            ("retry", JobStatus::Resolving),
+            ("redownload", JobStatus::Resolving),
         ] {
             let path = format!("jobs/{id}/{action}");
             assert_eq!(send(authed(post(&path))).await.0, 204, "{action}");

@@ -444,6 +444,11 @@ describe('small pieces', () => {
     history.replaceState(null, '', '#nonsense');
     dispatchEvent(new PopStateEvent('popstate'));
     expect([router.route, router.section]).toEqual(['browse', '']);
+    // Opened without a page in the address, the start is there already.
+    history.replaceState(null, '', location.pathname);
+    const start = history.length;
+    go('browse');
+    expect([location.hash, history.length]).toEqual(['', start]);
     openLink('https://pawchive.pw/x');
     expect({ ...browse }).toEqual({ input: 'https://pawchive.pw/x', nonce: 1 });
   });

@@ -453,8 +453,14 @@ impl Engine {
         let mut resolve = Vec::new();
         for job in &mut jobs {
             for item in &mut job.items {
-                if item.status == ItemStatus::Active {
-                    item.status = ItemStatus::Pending;
+                if item.status != ItemStatus::Active {
+                    continue;
+                }
+                item.status = ItemStatus::Pending;
+                // The app closed before the transfer heard of the cancelling.
+                if job.status == JobStatus::Cancelled {
+                    item.status = ItemStatus::Cancelled;
+                    remove_partial(&job.options, &job.id, item);
                 }
             }
             if job.request.is_some() && !job.status.finished() {
@@ -946,8 +952,11 @@ impl Engine {
                 }
             };
             let mut state = engine.state.lock();
-            state.resolving.remove(&job_id);
-            let Some(job) = state.jobs.iter_mut().find(|j| j.id == job_id) else {
+            // Called off: nothing of its end counts, and by now the job may
+            // be gone or have another lookup.
+            let ended = (!cancel.is_cancelled()).then(|| state.resolving.remove(&job_id));
+            let job = state.jobs.iter_mut().find(|j| j.id == job_id);
+            let (Some(_), Some(job)) = (ended, job) else {
                 return;
             };
             match result {
@@ -967,7 +976,6 @@ impl Engine {
                     ));
                     engine.check_finished(&mut state, &job_id);
                 }
-                Err(ApiError::Cancelled) => {}
                 Err(error) => {
                     job.status = JobStatus::Failed;
                     job.error = Some(error.to_string());
@@ -989,6 +997,17 @@ impl Engine {
     fn with_job<R>(&self, job_id: &str, f: impl FnOnce(&mut Job) -> R) -> Option<R> {
         let mut state = self.state.lock();
         state.jobs.iter_mut().find(|j| j.id == job_id).map(f)
+    }
+
+    /// Writes what a lookup found into its job, unless it was called off.
+    fn found(&self, job_id: &str, lookup: &CancellationToken, f: impl FnOnce(&mut Job)) {
+        let mut state = self.state.lock();
+        if lookup.is_cancelled() {
+            return;
+        }
+        if let Some(job) = state.jobs.iter_mut().find(|j| j.id == job_id) {
+            f(job);
+        }
     }
 
     /// Fetches the full post when the listing left files or text out.
@@ -1115,7 +1134,7 @@ impl Engine {
                         .map(|p| self.known_for_options(&options, [p]))
                         .unwrap_or_default();
                     job_known.extend(fresh.drain());
-                    self.with_job(job_id, |job| {
+                    self.found(job_id, cancel, |job| {
                         if single && job.creator.is_none() {
                             job.creator = creator.clone();
                             job.subtitle =
@@ -1164,7 +1183,7 @@ impl Engine {
                     .as_ref()
                     .map(|c| c.name.clone())
                     .unwrap_or_else(|| creator_id.clone());
-                self.with_job(job_id, |job| {
+                self.found(job_id, cancel, |job| {
                     let info = CreatorInfo {
                         service: service.clone(),
                         id: creator_id.clone(),
@@ -1241,7 +1260,7 @@ impl Engine {
                             stop = true;
                         }
                     }
-                    self.with_job(job_id, |job| {
+                    self.found(job_id, cancel, |job| {
                         job.scan = Some(Scan {
                             pages,
                             posts: seen,
@@ -1264,7 +1283,7 @@ impl Engine {
                         taken += 1;
                         let fresh = self.known_for_options(&options, [&post]);
                         known.extend(fresh);
-                        self.with_job(job_id, |job| {
+                        self.found(job_id, cancel, |job| {
                             job.scan.get_or_insert_with(Scan::default).matched += 1;
                             self.plan_into(job, &[(post, None)], &mut known);
                         });
@@ -2129,6 +2148,11 @@ impl Engine {
         if let Some(t) = state.jobs[job_index].items[item_index].target.clone() {
             state.reserved.remove(&fold(Path::new(&t)));
         }
+        // Stopped: what broke off on the way is no failure of the file.
+        let outcome = match outcome {
+            Outcome::Failed(_) if stop.is_some() => Outcome::Failed(FetchError::Cancelled),
+            other => other,
+        };
         let limiter = Arc::clone(&self.client.limiter);
         let mut record: Option<(String, String, String)> = None;
         let mut cleanup: Option<Item> = None;
@@ -2173,7 +2197,8 @@ impl Engine {
                     item.skip_reason = Some(reason);
                 }
                 Outcome::Failed(FetchError::Cancelled) => match stop {
-                    Some(Stop::Cancel) => {
+                    // (A job tried again meanwhile still wants the file.)
+                    Some(Stop::Cancel) if job.status == JobStatus::Cancelled => {
                         item.status = ItemStatus::Cancelled;
                         cleanup = Some(item.clone());
                     }
@@ -2259,6 +2284,10 @@ impl Engine {
         if let Some((hash, post, path)) = record {
             let _ = self.store.record_file(&hash, &post, &path, now_ms());
         }
+        if state.jobs[job_index].items[item_index].status == ItemStatus::Cancelled {
+            let me = key(job_id, item_id);
+            state.release(|owner| owner == me);
+        }
         if let Some(item) = cleanup {
             remove_partial(&options, job_id, &item);
         }
@@ -2288,9 +2317,12 @@ impl Engine {
     }
 
     fn finalize(&self, state: &mut State, job_id: &str) {
-        // Names its waiting items kept are free once the job is over.
+        // Names its waiting items kept are free once the job is over. What a
+        // transfer still writes to until it notices the end is not: the job
+        // may be tried again before that, and another file take the name.
         let mine = format!("{job_id}/");
-        state.release(|owner| owner.starts_with(&mine));
+        let writing: HashSet<String> = state.active.keys().cloned().collect();
+        state.release(|owner| owner.starts_with(&mine) && !writing.contains(owner));
         let Some(job) = state.jobs.iter_mut().find(|j| j.id == job_id) else {
             return;
         };
@@ -2425,8 +2457,9 @@ impl Engine {
                     c.cancel();
                 }
                 stop_active(&mut state, job_id, Stop::Cancel);
+                // A lookup it was in the middle of stays known, so trying the
+                // job again goes on with it.
                 let job = &mut state.jobs[index];
-                job.request = None;
                 let options = job.options.clone();
                 let mut leftovers = Vec::new();
                 for item in job
@@ -2508,6 +2541,8 @@ impl Engine {
                 // scanning; only a finished one is queued again.
                 if job.status.finished() {
                     job.status = JobStatus::Queued;
+                    // Only these are wanted, not a lookup that was given up.
+                    job.request = None;
                 }
                 job.finished_at = None;
                 job.error = None;
@@ -2527,10 +2562,14 @@ impl Engine {
                 let mine = format!("{job_id}/");
                 state.release(|owner| owner.starts_with(&mine));
                 state.saved.remove(job_id);
-                if !job.status.finished() {
-                    for item in job.items.iter().filter(|i| i.is_open()) {
+                // (A job just cancelled may still have a transfer ending.)
+                let finished = job.status.finished();
+                for item in &job.items {
+                    if item.status == ItemStatus::Active || (item.is_open() && !finished) {
                         remove_partial(&job.options, job_id, item);
                     }
+                }
+                if !finished {
                     let staging = Path::new(&job.options.download_dir)
                         .join(STAGING)
                         .join(&job.id);
@@ -2594,6 +2633,8 @@ impl Engine {
         if job.status.finished() {
             job.status = JobStatus::Queued;
             job.finished_at = None;
+            // Only this one is wanted, not a lookup that was given up.
+            job.request = None;
         }
         drop(state);
         self.changed();
@@ -3176,6 +3217,9 @@ mod tests {
             i.status = ItemStatus::Active;
             i.target = Some(target.to_string_lossy().into_owned());
             queue(&core, id, vec![i]);
+            if id.starts_with("cancelled") {
+                engine.state.lock().jobs.last_mut().unwrap().status = JobStatus::Cancelled;
+            }
             put(&part_path(&target), b"half");
             engine.state.lock().active.insert(
                 key(id, "a.png"),
@@ -3197,6 +3241,15 @@ mod tests {
         assert_eq!((i.status, part), (ItemStatus::Pending, true));
         let (i, part) = settle("cancelled", Some(Stop::Cancel), cancelled());
         assert_eq!((i.status, part), (ItemStatus::Cancelled, false));
+        // Tried again before the transfer came to its end: still wanted.
+        let (i, part) = settle("again", Some(Stop::Cancel), cancelled());
+        assert_eq!((i.status, part), (ItemStatus::Pending, true));
+        // An error on the way to a stop is no failure of the file.
+        let broke = || Outcome::Failed(FetchError::Status(404));
+        let (i, _) = settle("cancelled as it broke", Some(Stop::Cancel), broke());
+        assert_eq!((i.status, i.error), (ItemStatus::Cancelled, None));
+        let (i, _) = settle("paused as it broke", Some(Stop::Pause), broke());
+        assert_eq!((i.status, i.error), (ItemStatus::Pending, None));
         let (_, part) = settle("removed", Some(Stop::Remove), cancelled());
         assert!(!part);
 
@@ -4408,6 +4461,149 @@ mod tests {
         }
     }
 
+    /// Cancelled while a creator is looked through, and tried again: the
+    /// lookup goes on where it stopped, so no post is left out.
+    #[tokio::test]
+    async fn trying_again_goes_on_with_a_cancelled_lookup() {
+        let rig = rig().await;
+        rig.on(
+            "/api/v1/patreon/user/7/profile",
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"id": "7", "name": "Cat", "service": "patreon"})),
+        )
+        .await;
+        rig.on(
+            "/api/v1/patreon/user/7/posts",
+            ResponseTemplate::new(200).set_body_json(creator_posts(&["1", "2"])),
+        )
+        .await;
+        let second = "/api/v1/patreon/user/7/post/2";
+        Mock::given(method("GET"))
+            .and(path(second))
+            .respond_with(ResponseTemplate::new(200).set_delay(Duration::from_secs(60)))
+            .up_to_n_times(1)
+            .mount(&rig.server)
+            .await;
+        rig.core.settings.write().save_metadata = true;
+        let engine = &rig.core.engine;
+        let id = engine.create(creator_request(|_| {}));
+        asked(&rig.server, second, 1).await;
+        engine.act(&id, JobAction::Cancel);
+        let job = engine.job(&id).unwrap();
+        assert_eq!((job.status, job.refs.len()), (JobStatus::Cancelled, 1));
+        engine.act(&id, JobAction::Retry);
+        let job = resolved(&rig.core, &id).await;
+        assert_eq!((job.refs.len(), job.post_count), (2, 2));
+        assert_eq!((job.request, job.error), (None, None));
+        assert_eq!(job.status, JobStatus::Queued);
+        assert!(job.items.iter().all(|i| i.status == ItemStatus::Pending));
+    }
+
+    #[test]
+    fn a_lookup_called_off_writes_nothing_any_more() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_at(dir.path(), "http://127.0.0.1:9");
+        queue(&core, "j", vec![]);
+        let lookup = CancellationToken::new();
+        let write = |id: &str, title: &str| {
+            core.engine
+                .found(id, &lookup, |job| job.title = title.into());
+            core.engine.job("j").unwrap().title
+        };
+        assert_eq!(write("j", "Found"), "Found");
+        assert_eq!(write("nobody", "Lost"), "Found");
+        lookup.cancel();
+        assert_eq!(write("j", "Late"), "Found");
+    }
+
+    /// The name of a file still being written stays taken after cancelling, so
+    /// that another one does not write to it once the job is tried again.
+    #[test]
+    fn a_name_is_free_only_once_its_transfer_has_ended() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_at(dir.path(), "http://127.0.0.1:9");
+        let engine = &core.engine;
+        let target = dir.path().join("out/a.png");
+        let owner = || engine.state.lock().reserved.get(&fold(&target)).cloned();
+        let run = |id: &str| {
+            let mut item = file("a.png", None);
+            item.status = ItemStatus::Active;
+            item.target = Some(target.to_string_lossy().into_owned());
+            queue(&core, id, vec![item, file("b.png", None)]);
+            put(&part_path(&target), b"half");
+            let mut state = engine.state.lock();
+            state.reserved.insert(fold(&target), key(id, "a.png"));
+            state.active.insert(
+                key(id, "a.png"),
+                Active {
+                    cancel: CancellationToken::new(),
+                    stop: None,
+                    progress: Progress::new(),
+                    label: "a.png".into(),
+                    job_id: id.into(),
+                },
+            );
+        };
+        let end = |id: &str| engine.settle(id, "a.png", Outcome::Failed(FetchError::Cancelled));
+
+        run("again");
+        engine.act("again", JobAction::Cancel);
+        assert_eq!(owner(), Some(key("again", "a.png")));
+        engine.act("again", JobAction::Retry);
+        end("again");
+        assert_eq!(owner(), Some(key("again", "a.png")));
+        assert!(part_path(&target).exists());
+        engine.act("again", JobAction::Remove);
+        assert_eq!(owner(), None);
+
+        run("over");
+        engine.act("over", JobAction::Cancel);
+        end("over");
+        assert_eq!(owner(), None);
+        assert!(!part_path(&target).exists());
+
+        // Removed right after cancelling, before the transfer has ended.
+        run("removed");
+        engine.act("removed", JobAction::Cancel);
+        assert!(part_path(&target).exists());
+        engine.act("removed", JobAction::Remove);
+        assert_eq!(owner(), None);
+        assert!(!part_path(&target).exists());
+
+        // The app closed before the transfer had ended.
+        run("closed");
+        engine.act("closed", JobAction::Cancel);
+        engine.state.lock().jobs.clear();
+        engine.restore();
+        assert_eq!(
+            item_of(&core, "closed", "a.png").status,
+            ItemStatus::Cancelled
+        );
+        assert!(!part_path(&target).exists());
+    }
+
+    #[test]
+    fn picking_files_of_a_cancelled_job_does_not_take_up_its_lookup() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_at(dir.path(), "http://127.0.0.1:9");
+        for id in ["one", "again"] {
+            let mut had = file("a.png", None);
+            had.status = ItemStatus::Skipped;
+            had.skip_reason = Some(SkipReason::Exists);
+            queue(&core, id, vec![had]);
+            let mut state = core.engine.state.lock();
+            let job = state.jobs.last_mut().unwrap();
+            job.status = JobStatus::Cancelled;
+            job.request = Some(creator_request(|_| {}));
+        }
+        core.engine.retry_item("one", "a.png");
+        core.engine.act("again", JobAction::Redownload);
+        for id in ["one", "again"] {
+            let job = core.engine.job(id).unwrap();
+            assert_eq!((job.status, job.request), (JobStatus::Queued, None), "{id}");
+        }
+    }
+
     #[tokio::test]
     async fn a_file_of_an_archive_is_tried_again_after_a_passing_error() {
         let rig = rig().await;
@@ -4686,8 +4882,9 @@ mod tests {
         let id = engine.create(creator_request(|_| {}));
         asked(&rig.server, "/api/v1/patreon/user/7/posts", 1).await;
         engine.shutdown();
-        let job = resolved(&rig.core, &id).await;
-        assert_eq!(job.status, JobStatus::Resolving);
+        // Long enough for the lookup to end, which changes nothing.
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert_eq!(engine.job(&id).unwrap().status, JobStatus::Resolving);
         let saved = rig.core.store.load_jobs();
         assert_eq!(saved.len(), 1);
         assert!(saved[0].request.is_some());
