@@ -1,0 +1,599 @@
+import { expect, test, type Page } from './test';
+import { answer, calls, emit, pick, usual } from './demo';
+import { last, open, saved, times, toast } from './pages';
+
+const DOWNLOADS = 'C:\\Users\\you\\Downloads\\Pawchive';
+
+const section = (page: Page, id: string) => page.locator(`#s-${id}`);
+const toggle = (page: Page, name: string) => page.getByRole('switch', { name, exact: true });
+const select = (page: Page, name: string) => page.getByRole('combobox', { name, exact: true });
+const field = (page: Page, name: string) => page.getByRole('textbox', { name, exact: true });
+const radio = (page: Page, group: string, name: string) =>
+  page.getByRole('radiogroup', { name: group, exact: true }).getByRole('radio', { name });
+/** What the last change sent to be saved. */
+const sent = (page: Page) => async () => (await last(page, 'update_settings'))?.patch;
+const sends = (page: Page, patch: object) => expect.poll(sent(page)).toEqual(patch);
+
+/** Changes the demo's settings as the app's own window would see it. */
+async function withSettings(page: Page, patch: object) {
+  await answer(page, { get_settings: { patch } });
+}
+
+test.describe('on a computer', () => {
+  test.beforeEach(async ({ page }) => {
+    await open(page, '/#settings', 'Settings');
+  });
+
+  test('looks, themes and colors are saved as they are picked', async ({ page }) => {
+    const here = section(page, 'appearance');
+    await toggle(page, 'Blur previews').click();
+    await sends(page, { blurPreviews: true });
+    await expect(toast(page, 'Saved')).toBeVisible();
+    await radio(page, 'Animations', 'Reduced').click();
+    await sends(page, { reduceMotion: 'on' });
+    await expect(page.locator('html')).toHaveAttribute('data-motion', 'reduced');
+    await here.getByRole('button', { name: 'Plum', exact: true }).click();
+    await sends(page, { theme: 'plum' });
+    await here.getByRole('button', { name: '#3ccf91' }).click();
+    await sends(page, { accent: '#3ccf91' });
+    await here.locator('input[type=color]').fill('#123456');
+    await sends(page, { accent: '#123456' });
+    await here.getByRole('button', { name: 'Sketchbook', exact: true }).click();
+    await sends(page, { look: 'sketchbook' });
+    await expect(here.getByText('Sketchbook brings its own colors.')).toBeVisible();
+    await select(page, 'Language').selectOption('de');
+    await sends(page, { language: 'de' });
+    await expect(page.getByRole('heading', { level: 1, name: 'Einstellungen' })).toBeVisible();
+  });
+
+  test('every choice about downloads is saved', async ({ page }) => {
+    const switches: Array<[string, string, boolean]> = [
+      ['Fast mode', 'fastMode', true],
+      ['Keep the computer awake', 'keepAwake', false],
+      ['Skip files already downloaded', 'skipDownloaded', false],
+      ['Verify downloaded files', 'verifyHashes', false],
+      ['Download outside links', 'downloadOutsideLinks', true],
+      ['Fall back to thumbnails', 'thumbnailFallback', true],
+      ['Save metadata', 'saveMetadata', true],
+      ['Save outside links', 'saveLinks', false],
+      ['Save comments', 'saveComments', true],
+      ['Save announcements', 'saveAnnouncements', true],
+    ];
+    for (const [name, key, value] of switches) {
+      await toggle(page, name).click();
+      await sends(page, { [key]: value });
+    }
+    const selects: Array<[string, string, string, unknown]> = [
+      ['Time between requests', '3000', 'requestIntervalMs', 3000],
+      ['Speed limit', '1024', 'speedLimitKbps', 1024],
+      ['Try failed files again', '60', 'autoRetryMinutes', 60],
+      ['Keep free on the drive', '2048', 'minFreeSpaceMb', 2048],
+      ['Retries per file', '10', 'maxRetries', 10],
+      ['If a file already exists', 'overwrite', 'conflictAction', 'overwrite'],
+      ['Preview-only files', 'thumbnail', 'previewOnly', 'thumbnail'],
+      ['Unpack ZIP archives', 'keep', 'extractArchives', 'keep'],
+      ['Post text', 'both', 'saveContent', 'both'],
+    ];
+    for (const [name, option, key, value] of selects) {
+      await select(page, name).selectOption(option);
+      await sends(page, { [key]: value });
+    }
+    await radio(page, 'Default format', 'ZIP').click();
+    await sends(page, { downloadMode: 'zip' });
+    await radio(page, 'Simultaneous downloads', '5').click();
+    await sends(page, { concurrency: 5 });
+    await section(page, 'downloads').getByRole('button', { name: 'Videos' }).click();
+    await expect.poll(sent(page)).toMatchObject({ categories: { video: false, image: true } });
+    await select(page, 'Largest archive').selectOption('4096');
+    await sends(page, { zipMaxSizeMb: 4096 });
+    await toggle(page, 'Save videos next to the archive').click();
+    await expect.poll(sent(page)).toHaveProperty('zipVideosSeparately');
+  });
+
+  test('the download window shows its times only while it is on', async ({ page }) => {
+    await expect(page.getByRole('textbox', { name: 'Start', exact: true })).toHaveCount(0);
+    await toggle(page, 'Download window').click();
+    await sends(page, { scheduleEnabled: true });
+    await page.getByLabel('Start', { exact: true }).fill('22:30');
+    await sends(page, { scheduleStart: '22:30' });
+    await page.getByLabel('End', { exact: true }).fill('06:15');
+    await sends(page, { scheduleEnd: '06:15' });
+    // A cleared time is not a time: what was set stays.
+    const before = await times(page, 'update_settings');
+    await page.getByLabel('Start', { exact: true }).fill('');
+    await page.getByLabel('End', { exact: true }).fill('');
+    expect(await times(page, 'update_settings')).toBe(before);
+  });
+
+  test('startup, notifications and logging are saved', async ({ page }) => {
+    const switches: Array<[string, string]> = [
+      ['Keep running in the tray when closed', 'closeToTray'],
+      ['Start in the tray', 'startMinimized'],
+      ['Notice copied links', 'watchClipboard'],
+      ['Private notifications', 'privateNotifications'],
+      ['Check for updates', 'checkUpdates'],
+      ['Keep download history', 'recordHistory'],
+    ];
+    for (const [name, key] of switches) {
+      await toggle(page, name).click();
+      await expect.poll(sent(page)).toHaveProperty(key);
+    }
+    await select(page, 'Notifications').selectOption('errors');
+    await sends(page, { notifications: 'errors' });
+    await select(page, 'Check watched creators').selectOption('1440');
+    await sends(page, { watchIntervalMinutes: 1440 });
+    await radio(page, 'Log detail', 'Errors').click();
+    await sends(page, { logLevel: 'error' });
+    // Starting at sign-in needs the installed app.
+    await expect(toggle(page, 'Start when you sign in')).toBeDisabled();
+  });
+
+  test('a setting that cannot be saved says why and goes back', async ({ page }) => {
+    await answer(page, { update_settings: { fail: 'the disk is full' } });
+    await toggle(page, 'Fast mode').click();
+    await expect(toast(page, 'The disk is full.')).toBeVisible();
+    await expect(toggle(page, 'Fast mode')).not.toBeChecked();
+    await expect(toast(page, 'Saved')).toHaveCount(0);
+  });
+
+  test('another download folder is checked before it is saved', async ({ page }) => {
+    const here = section(page, 'downloads');
+    const change = here.getByRole('button', { name: 'Change' });
+    // The dialog closed without a folder.
+    await change.click();
+    expect(await times(page, 'ensure_dir')).toBe(0);
+
+    await pick(page, 'C:\\Program Files\\Locked');
+    await answer(page, { ensure_dir: { fail: 'folder-unwritable: denied' } });
+    await change.click();
+    await expect(toast(page, 'The download folder cannot be written to.')).toBeVisible();
+    expect(await times(page, 'update_settings')).toBe(0);
+    await expect(here.locator('.path')).toHaveText(DOWNLOADS);
+
+    await usual(page, 'ensure_dir');
+    await pick(page, 'D:\\Art');
+    await change.click();
+    await sends(page, { downloadDir: 'D:\\Art' });
+    await expect(here.locator('.path')).toHaveText('D:\\Art');
+    await expect(page.locator('.example code').first()).toContainText('D:\\Art\\');
+  });
+
+  test('the download folder opens, or says why it cannot', async ({ page }) => {
+    const button = section(page, 'downloads').getByRole('button', { name: 'Open', exact: true });
+    // Not being able to create it does not stop the attempt to open it.
+    await answer(page, { ensure_dir: { fail: 'permission denied' } });
+    await button.click();
+    await expect.poll(() => last(page, 'open_path')).toEqual({ path: DOWNLOADS });
+    await answer(page, { open_path: { fail: 'no-app' } });
+    await button.click();
+    await expect(toast(page, 'No app on this device can open this.')).toBeVisible();
+  });
+
+  test('a file name template is saved once it is valid', async ({ page }) => {
+    const here = section(page, 'naming');
+    const folder = field(page, 'Folder');
+    await folder.fill('{creator}/{nothing}');
+    await expect(here.getByText('Contains an unknown token.')).toBeVisible();
+    await folder.press('Enter');
+    expect(await times(page, 'update_settings')).toBe(0);
+    await folder.fill('{creator}/{title}');
+    await folder.press('Enter');
+    await sends(page, { folderTemplate: '{creator}/{title}' });
+    await expect(here.locator('.example code').first()).toContainText('Aster Vale\\Spring');
+    expect(await times(page, 'update_settings')).toBe(1);
+
+    await field(page, 'File name').fill('{hash}');
+    await field(page, 'File name').blur();
+    await sends(page, { fileTemplate: '{hash}' });
+    await field(page, 'File name').fill('');
+    await expect(here.getByText('This cannot be empty.')).toBeVisible();
+
+    await here.getByRole('button', { name: 'Post ID' }).click();
+    await sends(page, { archiveTemplate: '{post_id}' });
+    await expect(here.locator('.example code').last()).toHaveText(/\\175580645\.zip$/);
+  });
+
+  test('templates are built from presets and tokens', async ({ page }) => {
+    const here = section(page, 'naming');
+    await here.getByRole('button', { name: 'One folder' }).click();
+    await sends(page, { folderTemplate: 'Pawchive' });
+    await here.getByRole('button', { name: 'Content hash' }).click();
+    await sends(page, { fileTemplate: '{hash}.{ext}' });
+    // The preset in use is marked, and picking it again saves nothing.
+    await expect(here.getByRole('button', { name: 'One folder' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    const before = await times(page, 'update_settings');
+    await here.getByRole('button', { name: 'One folder' }).click();
+    expect(await times(page, 'update_settings')).toBe(before);
+
+    const show = here.getByRole('button', { name: 'Show tokens' }).first();
+    await show.click();
+    await here.getByRole('button', { name: /^\{creator_id\}/ }).click();
+    await sends(page, { folderTemplate: 'Pawchive{creator_id}' });
+    await here.getByRole('button', { name: 'Hide tokens' }).click();
+    await expect(here.getByRole('button', { name: /^\{creator_id\}/ })).toHaveCount(0);
+
+    await field(page, 'Remove from names').fill('Sketchbook');
+    await field(page, 'Remove from names').press('Enter');
+    await sends(page, { nameRemove: ['Sketchbook'] });
+  });
+
+  test('the default filters are saved', async ({ page }) => {
+    const here = section(page, 'filters');
+    await here.getByRole('textbox', { name: 'Only posts with' }).fill('comic');
+    await here.getByRole('textbox', { name: 'Only posts with' }).press('Enter');
+    await expect.poll(sent(page)).toMatchObject({ filter: { keywords: ['comic'] } });
+    await here.getByRole('textbox', { name: 'Skip posts with' }).fill('wip');
+    await here.getByRole('textbox', { name: 'Skip posts with' }).press('Enter');
+    await expect.poll(sent(page)).toMatchObject({ filter: { skipWords: ['wip'] } });
+    await here.getByRole('radio', { name: 'Also the text' }).click();
+    await expect.poll(sent(page)).toMatchObject({ filter: { scope: 'all' } });
+    await select(page, 'Posts to take').selectOption('25');
+    await expect.poll(sent(page)).toMatchObject({ filter: { maxPosts: 25 } });
+    await here.getByRole('textbox', { name: 'Only file types' }).fill('.PNG');
+    await here.getByRole('textbox', { name: 'Only file types' }).press('Enter');
+    await expect.poll(sent(page)).toMatchObject({ filter: { extensions: ['png'] } });
+    await here.getByRole('textbox', { name: 'Skip file types' }).fill('psd');
+    await here.getByRole('textbox', { name: 'Skip file types' }).press('Enter');
+    await expect.poll(sent(page)).toMatchObject({ filter: { skipExtensions: ['psd'] } });
+    await here.getByRole('textbox', { name: 'Skip files named with' }).fill('censored');
+    await here.getByRole('textbox', { name: 'Skip files named with' }).press('Enter');
+    await expect.poll(sent(page)).toMatchObject({
+      filter: { keywords: ['comic'], fileSkipWords: ['censored'], maxPosts: 25 },
+    });
+  });
+
+  test('the proxy is chosen, and an address is saved only when it is whole', async ({ page }) => {
+    const here = section(page, 'network');
+    await select(page, 'Proxy').selectOption('tor');
+    await sends(page, { proxy: { mode: 'tor', url: '' } });
+    await expect(here.getByText('Tor must be running on this computer.')).toBeVisible();
+    await select(page, 'Proxy').selectOption('custom');
+    await sends(page, { proxy: { mode: 'custom', url: '' } });
+
+    const address = field(page, 'Proxy address');
+    const save = here.getByRole('button', { name: 'Save' });
+    const before = await times(page, 'update_settings');
+    await address.fill('localhost');
+    await save.click();
+    await expect(here.getByText('Enter a full address')).toBeVisible();
+    await answer(page, { check_proxy_url: { fail: 'broken' } });
+    await address.fill('http://proxy:8080');
+    await address.press('Enter');
+    await expect(here.getByText('Enter a full address')).toBeVisible();
+    expect(await times(page, 'update_settings')).toBe(before);
+
+    await usual(page, 'check_proxy_url');
+    await address.fill('socks5h://127.0.0.1:1080  ');
+    await save.click();
+    await sends(page, { proxy: { mode: 'custom', url: 'socks5h://127.0.0.1:1080' } });
+    await expect(here.getByText('Enter a full address')).toHaveCount(0);
+  });
+
+  test('the search shows only what matches, and the section links step aside', async ({ page }) => {
+    const search = field(page, 'Search settings (Ctrl+F)');
+    await page.keyboard.press('Control+f');
+    await expect(search).toBeFocused();
+    await search.fill('speed limit');
+    await expect(toggle(page, 'Fast mode')).toBeHidden();
+    await expect(select(page, 'Speed limit')).toBeVisible();
+    await expect(page.locator('.jump')).toBeHidden();
+    await search.fill('zzz nothing');
+    await expect(page.getByText('No setting matches')).toBeVisible();
+    await search.press('Escape');
+    await expect(search).toHaveValue('');
+    await expect(toggle(page, 'Fast mode')).toBeVisible();
+    // Other keys leave the search alone.
+    await search.fill('tray');
+    await search.press('ArrowLeft');
+    await expect(search).toHaveValue('tray');
+  });
+
+  test('the links at the top scroll to their section', async ({ page }) => {
+    const data = section(page, 'data');
+    await expect(data).not.toBeInViewport();
+    await page.locator('.jump').getByRole('link', { name: 'Data' }).click();
+    await expect(data).toBeInViewport();
+    await page.locator('.jump').getByRole('link', { name: 'Layout' }).click();
+    await expect(section(page, 'layout')).toBeInViewport();
+    await expect(page).toHaveURL(/#settings$/);
+  });
+
+  test('the shortcuts are listed key by key', async ({ page }) => {
+    const row = section(page, 'shortcuts').locator('.row', { hasText: 'Ctrl' }).first();
+    await expect(row.locator('kbd')).toHaveText(['Ctrl', 'L']);
+  });
+
+  test('settings are saved to a file', async ({ page }) => {
+    const file = await saved(page, () =>
+      section(page, 'data').getByRole('button', { name: 'Export' }).first().click(),
+    );
+    expect(file.name).toMatch(/^pawchive-downloader-settings-.*\.json$/);
+    expect(JSON.parse(file.text)).toMatchObject({ downloadDir: DOWNLOADS, theme: 'midnight' });
+    await expect(toast(page, 'Settings saved to a file')).toBeVisible();
+  });
+
+  test('settings are loaded from a file, and another file is refused', async ({ page }) => {
+    const button = section(page, 'data').getByRole('button', { name: 'Import' });
+    // The dialog closed without a file.
+    await button.click();
+    expect(await times(page, 'read_text_file')).toBe(0);
+
+    await pick(page, 'C:\\settings.json');
+    for (const text of ['not json', 'null', '42', '[1]', '{"watch": []}']) {
+      await answer(page, { read_text_file: { value: text } });
+      await button.click();
+      await expect(toast(page, 'That file does not contain')).toBeVisible();
+      await toast(page, 'That file does not contain').getByRole('button').click();
+      await expect(toast(page, 'That file does not contain')).toHaveCount(0);
+    }
+    await answer(page, { read_text_file: { fail: 'not-text' } });
+    await button.click();
+    await expect(toast(page, 'That file does not contain')).toBeVisible();
+    expect(await times(page, 'update_settings')).toBe(0);
+
+    await answer(page, { read_text_file: { value: '{"theme": "forest"}' } });
+    await button.click();
+    await sends(page, { theme: 'forest' });
+    await expect(toast(page, 'Settings imported')).toBeVisible();
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'forest');
+  });
+
+  test('a backup is saved and restored', async ({ page }) => {
+    const here = section(page, 'data');
+    const save = here.getByRole('button', { name: 'Save backup' });
+    const restore = here.getByRole('button', { name: 'Restore' });
+    await save.click();
+    await restore.click();
+    expect(await times(page, 'export_backup')).toBe(0);
+    expect(await times(page, 'import_backup')).toBe(0);
+
+    await pick(page, 'C:\\backup.json');
+    await answer(page, { export_backup: { value: null } });
+    await save.click();
+    await expect(toast(page, 'Backup saved')).toBeVisible();
+    expect(await last(page, 'export_backup')).toEqual({ path: 'C:\\backup.json' });
+    await answer(page, { export_backup: { fail: 'the disk is full' } });
+    await save.click();
+    await expect(toast(page, 'The disk is full.')).toBeVisible();
+
+    await answer(page, { import_backup: { value: { watch: 2, favorites: 3, history: 4 } } });
+    await restore.click();
+    await expect(
+      toast(page, 'Restored. Watched creators: 2, favorites: 3, downloads: 4.'),
+    ).toBeVisible();
+    await answer(page, { import_backup: { fail: 'damaged' } });
+    await restore.click();
+    await expect(toast(page, 'That file is not a Pawchive Downloader backup')).toBeVisible();
+  });
+
+  test('the app data folder opens', async ({ page }) => {
+    await section(page, 'data').getByRole('button', { name: 'Open', exact: true }).click();
+    await expect
+      .poll(async () => (await last(page, 'open_path'))?.path)
+      .toContain('pawchivedownloader');
+  });
+
+  test('the remembered files can be forgotten', async ({ page }) => {
+    const here = section(page, 'data');
+    await expect(here).toContainText('1,342 files and 187 posts are recognised');
+    const button = here.getByRole('button', { name: 'Forget' });
+    const dialog = page.getByRole('dialog', { name: 'Forget downloaded files?' });
+    await button.click();
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(dialog).toHaveCount(0);
+    expect(await times(page, 'forget_known')).toBe(0);
+
+    await button.click();
+    await answer(page, { library_counts: { patch: { files: 0, posts: 0 } } });
+    await dialog.getByRole('button', { name: 'Forget' }).click();
+    await expect(toast(page, 'Remembered files cleared')).toBeVisible();
+    expect(await times(page, 'forget_known')).toBe(1);
+    await expect(here).toContainText('0 files and 0 posts');
+    await expect(button).toBeDisabled();
+    await expect(dialog).toHaveCount(0);
+  });
+
+  test('a reset puts every setting back after a question', async ({ page }) => {
+    await select(page, 'Proxy').selectOption('custom');
+    await field(page, 'Proxy address').fill('http://proxy:8080');
+    const button = section(page, 'data').getByRole('button', { name: 'Reset settings' });
+    const dialog = page.getByRole('dialog', { name: 'Reset all settings?' });
+    await button.click();
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    expect(await times(page, 'reset_settings')).toBe(0);
+    await button.click();
+    await dialog.getByRole('button', { name: 'Reset settings' }).click();
+    await expect(toast(page, 'Settings reset')).toBeVisible();
+    await expect(dialog).toHaveCount(0);
+    await expect(select(page, 'Proxy')).toHaveValue('system');
+    await select(page, 'Proxy').selectOption('custom');
+    await expect(field(page, 'Proxy address')).toHaveValue('');
+  });
+
+  test('a reset or a clean-up that fails says why', async ({ page }) => {
+    await answer(page, {
+      reset_settings: { fail: 'the disk is full' },
+      forget_known: { fail: 'permission denied' },
+    });
+    const here = section(page, 'data');
+    await here.getByRole('button', { name: 'Reset settings' }).click();
+    const reset = page.getByRole('dialog', { name: 'Reset all settings?' });
+    await reset.getByRole('button', { name: 'Reset settings' }).click();
+    await expect(toast(page, 'The disk is full.')).toBeVisible();
+    await expect(toast(page, 'Settings reset')).toHaveCount(0);
+    await reset.getByRole('button', { name: 'Cancel' }).click();
+    await here.getByRole('button', { name: 'Forget' }).click();
+    const forget = page.getByRole('dialog', { name: 'Forget downloaded files?' });
+    await forget.getByRole('button', { name: 'Forget' }).click();
+    await expect(toast(page, 'The folder does not take files.')).toBeVisible();
+    await expect(toast(page, 'Remembered files cleared')).toHaveCount(0);
+  });
+
+  test('a layout that cannot be saved says why', async ({ page }) => {
+    await answer(page, { update_settings: { fail: 'permission denied' } });
+    await page.locator('.preset', { hasText: 'Power' }).click();
+    await expect(toast(page, 'The folder does not take files.')).toBeVisible();
+    await expect(page.locator('.preset', { hasText: 'Standard' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    await answer(page, { update_settings: { fail: 'the disk is full' } });
+    await toggle(page, 'Side menu').click();
+    await expect(toast(page, 'The disk is full.')).toBeVisible();
+    await expect(toggle(page, 'Side menu')).toBeChecked();
+  });
+
+  test('a change from elsewhere shows at once', async ({ page }) => {
+    const settings = await page.evaluate(() => {
+      const w = window as unknown as { __demo: { calls: unknown[] } };
+      return w.__demo.calls.length;
+    });
+    expect(settings).toBeGreaterThan(0);
+    await toggle(page, 'Fast mode').click();
+    await expect(toggle(page, 'Fast mode')).toBeChecked();
+    await emit(page, 'queue', {
+      hold: null,
+      whenDone: 'nothing',
+      actionAt: null,
+      awake: false,
+      downSites: [],
+    });
+    await expect(toggle(page, 'Fast mode')).toBeChecked();
+  });
+});
+
+test('a number of posts of one’s own is offered among the others', async ({ page }) => {
+  await answer(page, {
+    get_settings: {
+      patch: {
+        filter: {
+          keywords: [],
+          skipWords: [],
+          scope: 'title',
+          maxPosts: 7,
+          extensions: [],
+          skipExtensions: [],
+          fileSkipWords: [],
+        },
+      },
+    },
+  });
+  await open(page, '/#settings', 'Settings');
+  await expect(select(page, 'Posts to take')).toHaveValue('7');
+  const options = await select(page, 'Posts to take').locator('option').allTextContents();
+  expect(options.slice(0, 5)).toEqual([
+    'All posts',
+    'Newest 1 post',
+    'Newest 5 posts',
+    'Newest 7 posts',
+    'Newest 10 posts',
+  ]);
+});
+
+test('with nothing remembered there is nothing to forget', async ({ page }) => {
+  await answer(page, { library_counts: { fail: 'database is locked' } });
+  await open(page, '/#settings', 'Settings');
+  await expect(section(page, 'data').getByRole('button', { name: 'Forget' })).toBeDisabled();
+});
+
+test.describe('on Android', () => {
+  test.use({ viewport: { width: 412, height: 892 } });
+
+  /** Settings on a phone that may or may not save files yet. */
+  async function phone(page: Page, storage: boolean) {
+    if (storage) await answer(page, { storage_access: { value: true } });
+    await page.goto('/?platform=android#settings');
+    if (!storage) await page.getByRole('button', { name: 'Not now' }).click();
+    await expect(page.getByRole('heading', { level: 1, name: 'Settings' })).toBeVisible();
+  }
+
+  test('there are no shortcuts, extension, tray or data folder', async ({ page }) => {
+    await phone(page, true);
+    await expect(section(page, 'shortcuts')).toHaveCount(0);
+    await expect(section(page, 'bridge')).toHaveCount(0);
+    await expect(page.locator('.jump').getByRole('link')).toHaveCount(9);
+    await expect(section(page, 'background')).toContainText('Background and permissions');
+    await expect(toggle(page, 'Keep running in the tray when closed')).toHaveCount(0);
+    await expect(section(page, 'data').getByText('App data folder')).toHaveCount(0);
+    await expect(page.locator('.preset')).toHaveCount(0);
+    await expect(page.locator('.example code').first()).toContainText(
+      '/storage/emulated/0/Download/Pawchive/',
+    );
+    await expect(section(page, 'background')).toContainText('Access to files');
+    await expect(section(page, 'background').getByText('Allowed').first()).toBeVisible();
+  });
+
+  test('the folder is typed, and must be in the device storage', async ({ page }) => {
+    await phone(page, true);
+    const change = section(page, 'downloads').getByRole('button', { name: 'Change' });
+    const dialog = page.getByRole('dialog', { name: 'Download folder' });
+    const path = dialog.getByRole('textbox', { name: 'Folder path' });
+    const save = dialog.getByRole('button', { name: 'Save' });
+    const refused = dialog.getByText('Choose a folder in the device storage');
+    await change.click();
+    await expect(path).toHaveValue('/storage/emulated/0/Download/Pawchive');
+    for (const wrong of ['/data/local/Pawchive', '/storage/emulated/../secret', 'Download']) {
+      await path.fill(wrong);
+      await expect(refused).toHaveCount(0);
+      await save.click();
+      await expect(refused).toBeVisible();
+    }
+    expect(await times(page, 'ensure_dir')).toBe(0);
+
+    await answer(page, { ensure_dir: { fail: 'storage-access' } });
+    await path.fill('/storage/emulated/0/Art');
+    await save.click();
+    await expect(dialog.getByText('The app cannot save files yet.')).toBeVisible();
+    expect(await times(page, 'update_settings')).toBe(0);
+
+    await usual(page, 'ensure_dir');
+    await path.fill(' /sdcard/Art// ');
+    await path.press('Enter');
+    await sends(page, { downloadDir: '/sdcard/Art' });
+    await expect(toast(page, 'Saved')).toBeVisible();
+    await expect(dialog).toHaveCount(0);
+
+    await change.click();
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(section(page, 'downloads').locator('.path')).toHaveText('/sdcard/Art');
+  });
+
+  test('access to files is asked for from here', async ({ page }) => {
+    await phone(page, false);
+    const here = section(page, 'background').locator('.row', { hasText: 'Access to files' });
+    const allow = here.getByRole('button', { name: 'Allow' });
+    await answer(page, { request_storage_access: { fail: 'no-app' } });
+    await allow.click();
+    await expect(toast(page, 'No app on this device can open this.')).toBeVisible();
+    await usual(page, 'request_storage_access');
+    await allow.click();
+    await expect(here.getByText('Allowed')).toBeVisible();
+  });
+
+  test('site links are allowed in the system settings', async ({ page }) => {
+    await phone(page, true);
+    const here = section(page, 'background').locator('.row', { hasText: 'Open site links' });
+    const button = here.getByRole('button', { name: 'Open settings' });
+    await answer(page, { open_link_settings: { fail: 'no-app' } });
+    await button.click();
+    await expect(toast(page, 'No app on this device can open this.')).toBeVisible();
+    await usual(page, 'open_link_settings');
+    await button.click();
+    await expect.poll(() => times(page, 'open_link_settings')).toBe(2);
+    // Back from the system settings.
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    await expect(here.getByText('Allowed')).toBeVisible();
+  });
+
+  test('a choice about downloads is saved on a phone too', async ({ page }) => {
+    await phone(page, true);
+    await withSettings(page, {});
+    await toggle(page, 'Keep the device awake').click();
+    await sends(page, { keepAwake: false });
+    expect((await calls(page, 'update_settings')).length).toBe(1);
+  });
+});

@@ -1,0 +1,479 @@
+import { expect, test, type Page } from './test';
+import { answer, calls, emit, usual } from './demo';
+import { clickTwice, last, open, saved, times, toast } from './pages';
+
+const DIR = 'C:\\Users\\you\\Downloads\\Pawchive';
+
+const card = (page: Page, title: string) => page.getByRole('article').filter({ hasText: title });
+const titles = (page: Page) => page.getByRole('article').locator('.title');
+const button = (page: Page, name: string | RegExp) =>
+  page.getByRole('button', { name, exact: typeof name === 'string' });
+const show = (page: Page, title: string) =>
+  card(page, title).getByRole('button', { name: /^Show \d+ items?$/ });
+const items = (page: Page) => page.locator('.details .item');
+const item = (page: Page, label: string) => items(page).filter({ hasText: label });
+const stat = (page: Page, label: string) =>
+  page.locator('.stat').filter({ hasText: label }).locator('.value');
+const why = (page: Page) => page.getByRole('region', { name: 'What went wrong' });
+
+const job = (id: string, status: string, stats: object = {}, more: object = {}) => ({
+  id,
+  title: id,
+  subtitle: '',
+  creator: null,
+  status,
+  mode: 'individual',
+  createdAt: Date.now() - 60_000,
+  startedAt: null,
+  finishedAt: ['done', 'failed', 'cancelled'].includes(status) ? Date.now() - 3_600_000 : null,
+  postCount: 1,
+  stats: {
+    total: 4,
+    done: 1,
+    failed: 0,
+    skipped: 0,
+    cancelled: 0,
+    active: 0,
+    bytes: 0,
+    totalBytes: 0,
+    partial: 0,
+    ...stats,
+  },
+  scan: null,
+  error: null,
+  speed: 0,
+  current: [],
+  folder: DIR,
+  ...more,
+});
+
+const file = (id: string, status: string, more: object = {}) => ({
+  id,
+  kind: 'file',
+  label: `${id}.png`,
+  path: `Pawchive/${id}.png`,
+  target: null,
+  status,
+  bytes: 0,
+  totalBytes: 0,
+  attempts: 0,
+  error: null,
+  skipReason: null,
+  fallback: false,
+  building: false,
+  postId: '7',
+  ...more,
+});
+
+/** Opens Downloads with these jobs, which then stay as they are. */
+async function queue(page: Page, jobs: object[], files?: object[]) {
+  await page.addInitScript(() => {
+    // The demo moves its own jobs along every quarter second.
+    const every = window.setInterval.bind(window);
+    window.setInterval = ((run: () => void, ms?: number) =>
+      ms === 250 ? 0 : every(run, ms)) as typeof window.setInterval;
+  });
+  await answer(page, {
+    list_jobs: { value: jobs },
+    ...(files ? { job_items: { value: files } } : {}),
+  });
+  await open(page, '/#downloads', 'Downloads');
+}
+
+test.describe('the queue', () => {
+  test.beforeEach(async ({ page }) => {
+    await open(page, '/#downloads', 'Downloads');
+    await expect(titles(page).first()).toBeVisible();
+  });
+
+  test('all downloads are paused and resumed together', async ({ page }) => {
+    await button(page, 'Pause all').click();
+    await expect(button(page, 'Resume all')).toBeVisible();
+    await expect(stat(page, 'Speed')).toHaveText('-');
+    await button(page, 'Resume all').click();
+    await expect(button(page, 'Resume all')).toHaveCount(0);
+    expect((await calls(page, 'jobs_action_all')).map((a) => a.action)).toEqual([
+      'pause',
+      'resume',
+    ]);
+  });
+
+  test('a command for all that fails says why', async ({ page }) => {
+    await answer(page, { jobs_action_all: { fail: 'the disk is full' } });
+    await button(page, 'Retry 2 failed').click();
+    await expect(toast(page, 'The disk is full.')).toBeVisible();
+    expect(await last(page, 'jobs_action_all')).toEqual({ action: 'retry' });
+  });
+
+  test('finished downloads are cleared once, or stay when that fails', async ({ page }) => {
+    const clear = button(page, 'Clear finished');
+    await answer(page, { clear_finished: { fail: 'the disk is full' } });
+    await clear.click();
+    await expect(toast(page, 'The disk is full.')).toBeVisible();
+    await expect(card(page, 'Night Market')).toBeVisible();
+    await usual(page, 'clear_finished');
+    await clickTwice(clear);
+    await expect(card(page, 'Night Market')).toHaveCount(0);
+    expect(await times(page, 'clear_finished')).toBe(2);
+    await expect(clear).toBeDisabled();
+  });
+
+  test('what happens when the downloads are done is chosen', async ({ page }) => {
+    const when = page.getByRole('combobox', { name: 'When done' });
+    await when.selectOption('sleep');
+    await expect.poll(() => last(page, 'set_when_done')).toEqual({ action: 'sleep' });
+    await answer(page, { set_when_done: { fail: 'permission denied' } });
+    await when.selectOption('shutdown');
+    await expect(toast(page, 'The folder does not take files.')).toBeVisible();
+  });
+
+  test('the list shows all, the active or the finished ones', async ({ page }) => {
+    await page.getByRole('radio', { name: 'Active' }).click();
+    await expect(card(page, 'Night Market')).toHaveCount(0);
+    await expect(page.getByRole('article')).toHaveCount(2);
+    await page.getByRole('radio', { name: 'Finished' }).click();
+    await expect(page.getByRole('article')).toHaveCount(3);
+    // The newest of the finished ones is first.
+    await expect(titles(page).first()).toHaveText(/Ink Studies|Wallpapers|Night Market/);
+    await expect(card(page, 'Night Market')).toContainText('2 hours ago');
+  });
+
+  test('a download is moved in the queue', async ({ page }) => {
+    const sketch = card(page, 'Spring Sketchbook');
+    await sketch.getByRole('button', { name: 'Move down' }).click();
+    await sketch.getByRole('button', { name: 'Move up' }).click();
+    await sketch.getByRole('button', { name: 'Move to the top' }).click();
+    await expect
+      .poll(() => calls(page, 'job_action'))
+      .toEqual([
+        { jobId: 'j1', action: 'down' },
+        { jobId: 'j1', action: 'up' },
+        { jobId: 'j1', action: 'top' },
+      ]);
+    await answer(page, { job_action: { fail: 'the disk is full' } });
+    await sketch.getByRole('button', { name: 'Move up' }).click();
+    await expect(toast(page, 'The disk is full.')).toBeVisible();
+  });
+
+  test('its folder opens, or says it is gone', async ({ page }) => {
+    const folder = card(page, 'Night Market').getByRole('button', { name: 'Open folder' });
+    // Not being able to create it does not stop the attempt to open it.
+    await answer(page, { ensure_dir: { fail: 'permission denied' } });
+    await folder.click();
+    await expect.poll(() => last(page, 'open_path')).toEqual({ path: DIR });
+    await answer(page, { open_path: { fail: 'gone' } });
+    await folder.click();
+    await expect(toast(page, 'The files were moved or deleted.')).toBeVisible();
+  });
+});
+
+test('an empty queue leads to Browse', async ({ page }) => {
+  await queue(page, []);
+  await expect(page.getByRole('heading', { name: 'The queue is empty' })).toBeVisible();
+  await expect(button(page, 'Clear finished')).toBeDisabled();
+  await expect(button(page, 'Pause all')).toHaveCount(0);
+  await expect(stat(page, 'Progress')).toHaveText('-');
+  await button(page, 'Go to Browse').click();
+  await expect(page).toHaveURL(/#browse$/);
+});
+
+test('live downloads keep their order above the finished ones', async ({ page }) => {
+  await queue(page, [
+    job('older', 'done', {}, { createdAt: 1000 }),
+    job('first', 'queued'),
+    job('newer', 'cancelled', {}, { createdAt: 2000 }),
+    job('second', 'paused'),
+  ]);
+  await expect(titles(page)).toHaveText(['first', 'second', 'newer', 'older']);
+  await expect(stat(page, 'Active')).toHaveText('1');
+  await expect(stat(page, 'Progress')).toHaveText('25%');
+  await expect(stat(page, 'Finished')).toHaveText('2');
+  await expect(button(page, 'Resume all')).toBeVisible();
+});
+
+test('with one download live there is nothing to reorder', async ({ page }) => {
+  await queue(page, [job('only', 'resolving')]);
+  await expect(button(page, 'Pause all')).toBeVisible();
+  await expect(button(page, 'Move up')).toHaveCount(0);
+});
+
+test('the failed files of every download are saved to one list', async ({ page }) => {
+  const creator = { service: 'patreon', id: '48151623', name: 'Aster Vale' };
+  await queue(
+    page,
+    [
+      job('known', 'failed', { failed: 1 }, { creator }),
+      job('loose', 'failed', { failed: 1 }),
+      job('fine', 'done'),
+    ],
+    [file('a', 'done'), file('b', 'failed', { error: 'HTTP 404' }), file('c', 'failed')],
+  );
+  const list = await saved(page, () => clickTwice(button(page, 'Export failed')));
+  expect(list.name).toMatch(/^pawchive-failed-.*\.txt$/);
+  const post = 'https://pawchive.pw/patreon/user/48151623/post/7';
+  expect(list.text).toBe(
+    `${post}\tb.png\tHTTP 404\n${post}\tc.png\t\n7\tb.png\tHTTP 404\n7\tc.png\t\n`,
+  );
+  await expect(toast(page, 'Saved 4 failed files to the list')).toBeVisible();
+  expect(await times(page, 'job_items')).toBe(2);
+});
+
+test('nothing is saved when no file is listed as failed, and a failure is told', async ({
+  page,
+}) => {
+  await queue(page, [job('odd', 'failed', { failed: 1 })], [file('a', 'done')]);
+  await button(page, 'Export failed').click();
+  await expect.poll(() => times(page, 'job_items')).toBe(1);
+  await expect(button(page, 'Export failed')).toBeEnabled();
+  await expect(page.locator('.toast')).toHaveCount(0);
+  await answer(page, { job_items: { fail: 'database is locked' } });
+  await button(page, 'Export failed').click();
+  await expect(toast(page, 'database is locked')).toBeVisible();
+});
+
+test.describe('the files of a download', () => {
+  const FILES = [
+    file('saved', 'done', { target: 'D:\\saved.png', bytes: 2_000_000, fallback: true }),
+    file('lost', 'done'),
+    file('moving', 'active', { bytes: 1_048_576, totalBytes: 2_097_152 }),
+    file('starting', 'active', { building: true, bytes: 1_048_576 }),
+    file('waiting', 'pending'),
+    file('broken', 'failed', { error: 'HTTP 404' }),
+    file('stopped', 'cancelled'),
+    file('had', 'skipped', { skipReason: 'duplicate' }),
+  ];
+
+  test.beforeEach(async ({ page }) => {
+    await queue(page, [job('mixed', 'paused', { total: 8, failed: 1 })], FILES);
+    await show(page, 'mixed').click();
+    await expect(items(page)).toHaveCount(8);
+  });
+
+  test('each says how it stands', async ({ page }) => {
+    await expect(item(page, 'saved.png')).toContainText('1.91 MB');
+    await expect(item(page, 'saved.png')).toContainText('Preview');
+    await expect(item(page, 'moving.png')).toContainText('1.00 MB / 2.00 MB');
+    await expect(item(page, 'moving.png').locator('.item-bar')).toBeVisible();
+    await expect(item(page, 'starting.png')).toContainText('Building archive');
+    await expect(item(page, 'starting.png').locator('.item-bar')).toHaveCount(0);
+    await expect(item(page, 'broken.png')).toContainText('Not on the server (HTTP 404)');
+    await expect(item(page, 'had.png')).toContainText('Already downloaded');
+    await expect(item(page, 'waiting.png').getByRole('button')).toHaveCount(0);
+  });
+
+  test('only the failed ones can be shown', async ({ page }) => {
+    await page.getByRole('radio', { name: 'Failed only' }).click();
+    await expect(items(page)).toHaveCount(1);
+  });
+
+  test('a saved file is shown in its folder, or said to be gone', async ({ page }) => {
+    const reveal = (label: string) =>
+      item(page, label).getByRole('button', { name: 'Show in folder' });
+    await reveal('lost.png').click();
+    expect(await times(page, 'reveal_path')).toBe(0);
+    await reveal('saved.png').click();
+    await expect.poll(() => calls(page, 'reveal_path')).toEqual([{ path: 'D:\\saved.png' }]);
+    await expect(page.locator('.toast')).toHaveCount(0);
+    await answer(page, { reveal_path: { value: false } });
+    await reveal('saved.png').click();
+    await expect(toast(page, 'That file is no longer where it was saved.')).toBeVisible();
+    await answer(page, { reveal_path: { fail: 'broken' } });
+    await reveal('saved.png').click();
+    await expect(toast(page, 'That file is no longer where it was saved.')).toHaveCount(2);
+  });
+
+  test('a file that failed is tried again', async ({ page }) => {
+    const retry = item(page, 'broken.png').getByRole('button', { name: 'Retry' });
+    await retry.click();
+    await expect
+      .poll(() => calls(page, 'retry_item'))
+      .toEqual([{ jobId: 'mixed', itemId: 'broken' }]);
+    await answer(page, { retry_item: { fail: 'the disk is full' } });
+    await item(page, 'stopped.png').getByRole('button', { name: 'Retry' }).click();
+    await expect(toast(page, 'The disk is full.')).toBeVisible();
+  });
+
+  test('they are put away again', async ({ page }) => {
+    await button(page, 'Hide items').click();
+    await expect(items(page)).toHaveCount(0);
+    await card(page, 'mixed').getByRole('button', { name: 'mixed', exact: true }).click();
+    await expect(items(page)).toHaveCount(8);
+  });
+});
+
+test('a download without files says there is nothing to show', async ({ page }) => {
+  await queue(page, [job('bare', 'done', { total: 0 })], []);
+  await show(page, 'bare').click();
+  await expect(page.getByText('Nothing to show')).toBeVisible();
+});
+
+test('files that cannot be read say why and can be asked for again', async ({ page }) => {
+  await queue(page, [job('locked', 'done')], [file('a', 'done')]);
+  await answer(page, { job_items: { fail: 'database is locked' } });
+  await show(page, 'locked').click();
+  await expect(page.locator('.load-error')).toContainText('database is locked');
+  await usual(page, 'job_items');
+  await answer(page, { job_items: { value: [file('a', 'done')] } });
+  await page.locator('.load-error').getByRole('button', { name: 'Retry' }).click();
+  await expect(items(page)).toHaveCount(1);
+});
+
+test('a running download’s files are followed until it ends', async ({ page }) => {
+  await page.clock.install();
+  const running = job('live', 'running');
+  await queue(page, [running], [file('a', 'active')]);
+  await show(page, 'live').click();
+  await expect(items(page)).toHaveClass(/active/);
+
+  await answer(page, { job_items: { value: [file('a', 'active'), file('b', 'pending')] } });
+  await page.clock.runFor(800);
+  await expect(items(page)).toHaveCount(2);
+  // A read that fails now keeps what is shown.
+  await answer(page, { job_items: { fail: 'database is locked' } });
+  await page.clock.runFor(800);
+  await expect(items(page)).toHaveCount(2);
+  await expect(page.locator('.load-error')).toHaveCount(0);
+
+  await answer(page, { job_items: { value: [file('a', 'done'), file('b', 'done')] } });
+  await emit(page, 'jobs', [job('live', 'done')]);
+  await expect(items(page).nth(1)).toHaveClass(/done/);
+  const read = await times(page, 'job_items');
+  await page.clock.runFor(3000);
+  expect(await times(page, 'job_items')).toBe(read);
+});
+
+test('the files of the one opened last are shown', async ({ page }) => {
+  await queue(page, [job('alpha', 'done'), job('beta', 'done')], [file('a', 'done')]);
+  await show(page, 'alpha').click();
+  await show(page, 'beta').click();
+  await expect(page.locator('.details')).toHaveCount(1);
+  await expect(card(page, 'alpha').getByRole('button', { name: /^Show/ })).toBeVisible();
+  await expect(card(page, 'beta').getByRole('button', { name: 'Hide items' })).toBeVisible();
+  await expect(items(page)).toHaveCount(1);
+});
+
+test.describe('why files failed', () => {
+  const failed = (...errors: string[]) =>
+    errors.map((error, i) => file(`f${i}`, 'failed', { error }));
+
+  async function openWith(page: Page, errors: string[]) {
+    await queue(page, [job('bad', 'failed', { failed: errors.length })], failed(...errors));
+    await show(page, 'bad').click();
+    await expect(why(page)).toBeVisible();
+  }
+
+  test('each reason is counted and said with what helps', async ({ page }) => {
+    await openWith(page, [
+      'HTTP 404',
+      'HTTP 404',
+      'HTTP 403',
+      'HTTP 503',
+      'the file does not match its checksum',
+    ]);
+    const reasons = why(page).getByRole('listitem');
+    await expect(reasons).toHaveCount(4);
+    await expect(reasons.first()).toHaveText(
+      /2\s*No longer on the server\.\s*Trying again will not bring it back\./,
+    );
+    await why(page).getByRole('button', { name: 'Retry' }).click();
+    await expect.poll(() => last(page, 'job_action')).toEqual({ jobId: 'bad', action: 'retry' });
+  });
+
+  test('nothing to retry when the files cannot come back', async ({ page }) => {
+    await openWith(page, ['HTTP 410', 'the key in the Mega link does not open its files']);
+    await expect(why(page)).toContainText('The key in this Mega link does not open its files.');
+    await expect(why(page).getByRole('button')).toHaveCount(0);
+  });
+
+  test('a used-up Mega limit explains itself', async ({ page }) => {
+    await openWith(page, ["Mega's free transfer quota is used up"]);
+    await expect(why(page)).toContainText('free transfer limit is used up');
+    await expect(why(page).getByRole('button', { name: 'Retry' })).toBeVisible();
+  });
+
+  test('an unknown reason is shown with the way to the logs', async ({ page }) => {
+    await openWith(page, ['the node said no']);
+    await expect(why(page)).toContainText('the node said no');
+    await expect(why(page)).toContainText('the logs say more');
+    await why(page).getByRole('button', { name: 'Logs' }).click();
+    await expect(page.getByRole('heading', { level: 1, name: 'Logs' })).toBeVisible();
+  });
+
+  test('a failure without a message is still a problem', async ({ page }) => {
+    await openWith(page, ['']);
+    await expect(why(page)).toContainText('An unknown problem');
+  });
+
+  test('a broken connection leads to connection help', async ({ page }) => {
+    await openWith(page, ['connection dropped']);
+    await why(page).getByRole('button', { name: 'Connection help' }).click();
+    await expect(page.getByRole('heading', { level: 1, name: 'Settings' })).toBeVisible();
+    await expect(page.locator('#s-network')).toBeInViewport();
+  });
+
+  test('a full disk leads to the download folder', async ({ page }) => {
+    await openWith(page, ['the disk is full']);
+    await why(page).getByRole('button', { name: 'Choose a folder' }).click();
+    await expect(page.locator('#s-downloads')).toBeInViewport();
+    await expect(page).toHaveURL(/#settings\/downloads$/);
+  });
+
+  test('a download without failures explains nothing', async ({ page }) => {
+    await queue(page, [job('good', 'done')], [file('a', 'done')]);
+    await show(page, 'good').click();
+    await expect(items(page)).toHaveCount(1);
+    await expect(why(page)).toHaveCount(0);
+  });
+});
+
+test.describe('thanks after a big download', () => {
+  const thanks = (page: Page) => page.locator('.support');
+  const big = [job('huge', 'done', { total: 80, done: 80 }), job('small', 'done')];
+
+  test('is shown once dismissed never again', async ({ page }) => {
+    await queue(page, big);
+    await expect(thanks(page)).toContainText('Files saved: 80.');
+    await thanks(page).getByRole('button', { name: "Don't show this again" }).click();
+    await expect(thanks(page)).toHaveCount(0);
+    await page.reload();
+    await expect(titles(page)).toHaveCount(2);
+    await expect.poll(() => times(page, 'library_counts')).toBeGreaterThan(0);
+    await expect(thanks(page)).toHaveCount(0);
+  });
+
+  test('is kept to people who have used the app a while', async ({ page }) => {
+    await answer(page, { library_counts: { patch: { history: 2 } } });
+    await queue(page, big);
+    await expect.poll(() => times(page, 'library_counts')).toBeGreaterThan(0);
+    await expect(thanks(page)).toHaveCount(0);
+  });
+
+  test('is left out when the history cannot be counted', async ({ page }) => {
+    await answer(page, { library_counts: { fail: 'database is locked' } });
+    await queue(page, big);
+    await expect.poll(() => times(page, 'library_counts')).toBeGreaterThan(0);
+    await expect(thanks(page)).toHaveCount(0);
+  });
+
+  test('works where nothing can be remembered', async ({ page }) => {
+    await page.addInitScript(() => {
+      const refuse = () => {
+        throw new Error('blocked');
+      };
+      const real = Storage.prototype.getItem;
+      Storage.prototype.getItem = function (key: string) {
+        return key === 'pdl.supportDismissed' ? refuse() : real.call(this, key);
+      };
+      Storage.prototype.setItem = refuse;
+    });
+    await queue(page, big);
+    await thanks(page).getByRole('button', { name: "Don't show this again" }).click();
+    await expect(thanks(page)).toHaveCount(0);
+  });
+});
+
+test('on Android there is nothing to do when done', async ({ page }) => {
+  await answer(page, { storage_access: { value: true } });
+  await open(page, '/?platform=android#downloads', 'Downloads');
+  await expect(page.getByRole('combobox', { name: 'When done' })).toHaveCount(0);
+});
