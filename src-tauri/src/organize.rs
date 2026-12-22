@@ -1679,7 +1679,8 @@ struct Log {
     roots: Vec<PathBuf>,
     lines: Vec<Logged>,
     marked: Vec<String>,
-    /// The last line is a move that was only announced.
+    /// The last move was only announced; if it happened, it is the last
+    /// line.
     announced: bool,
     /// The lines an undo cut short had carried out.
     undone: HashSet<usize>,
@@ -1758,9 +1759,8 @@ fn read_log(path: &Path) -> std::io::Result<Log> {
             next = n.next;
         }
     }
-    let happened = next.and_then(Logged::happened);
-    log.announced = happened.is_some();
-    log.lines.extend(happened);
+    log.announced = next.is_some();
+    log.lines.extend(next.and_then(Logged::happened));
     // Cut short in the middle of one file: the disk tells where it is.
     let there = |path: &Path| std::fs::symlink_metadata(path).is_ok();
     log.undone.extend(undoing.filter(|&i| {
@@ -1791,13 +1791,27 @@ fn log_stamp(data_dir: &Path) -> LogStamp {
         .collect()
 }
 
-/// Whether a file cannot be looked for now: the folder of the run it was in
-/// (or its drive) is not there, as when a USB drive is unplugged.
+/// Whether a file cannot be looked for now, as when a USB drive is unplugged:
+/// the folder of the run is not there, nor what it was in. (A folder that was
+/// deleted or renamed is gone: waiting for it would keep the runs before from
+/// being undone.)
 fn out_of_reach(path: &Path, roots: &[PathBuf]) -> bool {
+    let missing = |p: &Path| std::fs::metadata(p).is_err();
     let root = roots.iter().find(|r| path.starts_with(r));
-    root.map(PathBuf::as_path)
-        .or(path.ancestors().last())
-        .is_some_and(|top| std::fs::metadata(top).is_err())
+    let top = root.map(PathBuf::as_path).or(path.ancestors().last());
+    top.is_some_and(|top| {
+        missing(top) && top.parent().is_none_or(|p| missing(p) || holds_drives(p))
+    })
+}
+
+/// The folders in which macOS, Linux and Android show drives.
+fn holds_drives(folder: &Path) -> bool {
+    ["/Volumes", "/mnt", "/media", "/storage"]
+        .iter()
+        .any(|d| folder == Path::new(d))
+        || ["/media", "/run/media"]
+            .iter()
+            .any(|d| folder.parent() == Some(Path::new(d)))
 }
 
 /// Moves the files of the last run back, newest first. A file changed
@@ -1820,7 +1834,8 @@ pub fn undo(core: &Core, progress: impl Fn(u32)) -> Result<Report, String> {
         undone: already,
     } = log;
     if announced {
-        // Written down like the others, before anything moves.
+        // Settled before anything moves: a line like the others if it
+        // happened, gone if not. (Later the disk would tell something else.)
         rewrite_log(&path, &logged_roots, &lines, &marked).map_err(|e| e.to_string())?;
     }
     let mut marks = std::fs::OpenOptions::new()
@@ -4354,10 +4369,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let core = core_in(dir.path());
         let (from, drive) = (dir.path().join("a.png"), dir.path().join("drive"));
-        let to = drive.join("to/a.png");
+        let (root, to) = (drive.join("Pawchive"), drive.join("Pawchive/to/a.png"));
         write(&from, b"mine");
-        std::fs::create_dir_all(&drive).unwrap();
-        apply(&core, &[step(&from, &to)], &[], &[&drive], |_| {}).unwrap();
+        std::fs::create_dir_all(&root).unwrap();
+        apply(&core, &[step(&from, &to)], &[], &[&root], |_| {}).unwrap();
         let away = dir.path().join("unplugged");
         std::fs::rename(&drive, &away).unwrap();
         let undoable = undo_info(&core.data_dir);
@@ -4370,10 +4385,62 @@ mod tests {
         std::fs::rename(&away, &drive).unwrap();
         assert_eq!(undo(&core, |_| {}).unwrap().moved, 1);
         assert_eq!(std::fs::read(&from).unwrap(), b"mine");
+        // A folder deleted for good does not keep the run before from being
+        // undone.
+        let (first, other) = (dir.path().join("b.png"), dir.path().join("in/b.png"));
+        write(&first, b"other");
+        apply(&core, &[step(&first, &other)], &[], &[dir.path()], |_| {}).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        apply(&core, &[step(&from, &to)], &[], &[&root], |_| {}).unwrap();
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!(undo(&core, |_| {}).unwrap().moved, 0);
+        assert_eq!(undo(&core, |_| {}).unwrap().moved, 1);
+        assert_eq!(std::fs::read(&first).unwrap(), b"other");
         // Without a folder named in the log, the drive itself counts.
         assert!(!out_of_reach(&from, &[]));
         #[cfg(windows)]
         assert!(out_of_reach(Path::new(r"\\?\Q:\none\a.png"), &[]));
+        for (folder, drives) in [
+            ("/Volumes", true),
+            ("/media/someone", true),
+            ("/run/media/someone", true),
+            ("/home/someone", false),
+            ("/", false),
+        ] {
+            assert_eq!(holds_drives(Path::new(folder)), drives, "{folder}");
+        }
+    }
+
+    /// The run was cut short before its last move, and its undo right before
+    /// it was done: the move that never happened must not look as if it had.
+    #[test]
+    fn a_move_that_never_happened_does_not_come_back_with_a_second_undo() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_in(dir.path());
+        let root = dir.path().join("files");
+        let (a, b) = (root.join("a.png"), root.join("b.png"));
+        write(&a, b"first");
+        write(&b, b"other");
+        let moves = order(
+            vec![step(&a, &b), step(&b, &a)],
+            &HashSet::from([fold_path(&a), fold_path(&b)]),
+        );
+        apply(&core, &moves, &[], &[&root], |_| {}).unwrap();
+        let (log, _) = newest(&core);
+        let text = std::fs::read_to_string(&log).unwrap();
+        let kept: Vec<&str> = text.lines().take(6).collect();
+        std::fs::write(&log, kept.join("\n")).unwrap();
+        move_file(&moves[2].to, &moves[2].from).unwrap();
+        // The log cannot be put away at first.
+        let mut undone = log.clone().into_os_string();
+        undone.push(".undone");
+        std::fs::create_dir_all(Path::new(&undone).join("x")).unwrap();
+        assert!(undo(&core, |_| {}).is_err());
+        std::fs::remove_dir_all(&undone).unwrap();
+        assert_eq!(undo(&core, |_| {}).unwrap().failed, []);
+        assert_eq!(file_names(&root), ["a.png", "b.png"]);
+        assert_eq!(std::fs::read(&a).unwrap(), b"first");
+        assert_eq!(std::fs::read(&b).unwrap(), b"other");
     }
 
     /// The app was closed between moving a file and writing that it did.

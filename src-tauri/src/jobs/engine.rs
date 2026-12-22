@@ -9,6 +9,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use parking_lot::{Mutex, RwLock};
+use sha2::{Digest, Sha256};
 use tokio::sync::Notify;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
@@ -139,6 +140,15 @@ struct State {
     /// Hash of each job as last saved, so unchanged jobs are not rewritten.
     saved: HashMap<String, u64>,
     speed: HashMap<String, VecDeque<(Instant, u64)>>,
+}
+
+/// The part file of a file behind an outside link: named after the link too,
+/// so what one link left is never continued with the file of another.
+fn hosted_part_path(target: &Path, link: &str) -> PathBuf {
+    let of = hex::encode(&Sha256::digest(link.as_bytes())[..4]);
+    let mut name = target.file_name().unwrap_or_default().to_os_string();
+    name.push(format!(".{of}"));
+    part_path(&target.with_file_name(name))
 }
 
 impl State {
@@ -1788,7 +1798,7 @@ impl Engine {
                 continue;
             }
             let mut target = folder.join(&relative);
-            let part = part_path(&target);
+            let part = hosted_part_path(&target, link);
             progress.base.store(done, Ordering::Relaxed);
             if total > 0 {
                 progress
@@ -4043,6 +4053,23 @@ mod tests {
             assert_eq!(save(&rig, vec![other]).await, "done 7");
             assert_eq!(std::fs::read(at("b (1).txt")).unwrap(), b"fetched");
         }
+    }
+
+    /// What a failed link left half done is no start for another link's file
+    /// of the same name.
+    #[tokio::test]
+    async fn a_part_file_is_only_continued_by_its_own_link() {
+        let target = Path::new("/a/x.zip");
+        let mine = hosted_part_path(target, "https://mega.nz/folder/x#k");
+        assert_ne!(mine, hosted_part_path(target, "https://mega.nz/folder/y#k"));
+        assert!(mine.to_string_lossy().ends_with(".part"));
+        let rig = rig().await;
+        rig.serve("/1", b"fetched").await;
+        let at = |name: &str| rig.out().join("A/Links").join(name);
+        put(&at("a.txt.part"), b"of another");
+        let file = hosted("a.txt", &format!("{}/1", rig.server.uri()));
+        assert_eq!(save(&rig, vec![file]).await, "done 7");
+        assert_eq!(std::fs::read(at("a.txt")).unwrap(), b"fetched");
     }
 
     /// Two links saved to one folder at the same time never write one file.

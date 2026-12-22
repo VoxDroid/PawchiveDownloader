@@ -4,6 +4,7 @@
 use std::fs;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use super::transfer::numbered;
 
@@ -70,8 +71,13 @@ fn open_entry<'a>(
     }
 }
 
-/// The file being unpacked, until it is whole.
-const PART: &str = ".unpacking.part";
+/// The name of the file being unpacked, until it is whole: one of its own for
+/// each archive, should two go to one folder.
+fn part_name() -> String {
+    static UNPACKED: AtomicU32 = AtomicU32::new(0);
+    let n = UNPACKED.fetch_add(1, Ordering::Relaxed);
+    format!(".unpacking-{n}.part")
+}
 
 /// Gives an unpacked file its name, or the first free numbered one: a file
 /// that is there (changed since an earlier unpacking, or another entry whose
@@ -146,6 +152,7 @@ fn extract_within(
     }
     let target = folder_for(archive);
     fs::create_dir_all(&target)?;
+    let part = target.join(part_name());
     let mut total = 0u64;
     for i in 0..zip.len() {
         let mut entry = open_entry(&mut zip, i, password.as_deref()).map_err(io::Error::other)?;
@@ -168,7 +175,6 @@ fn extract_within(
         // disk. Under a name of its own until it is whole, so a file that
         // is there stays as it is.
         let room = max_total - total;
-        let part = target.join(PART);
         let mut writer = fs::File::create(&part)?;
         let written = io::copy(&mut (&mut entry).take(room + 1), &mut writer).and_then(|n| {
             (n <= room)
@@ -427,7 +433,9 @@ mod tests {
             .map(|p| fs::read(p).unwrap())
             .collect();
         assert_eq!(bodies.len(), 2, "{bodies:?}");
-        assert!(!at(PART).exists());
+        let left =
+            |e: io::Result<fs::DirEntry>| e.unwrap().path().extension() == Some("part".as_ref());
+        assert!(!fs::read_dir(at("")).unwrap().any(left));
     }
 
     #[test]
