@@ -72,12 +72,13 @@
   function select(post: Post, event: MouseEvent | KeyboardEvent) {
     const key = keyOf(post);
     const next = new Set(selected);
-    if (event.shiftKey && last !== null) {
-      const a = shown.findIndex((p) => keyOf(p) === last);
+    // The last one clicked may be filtered out by now: then it is a click.
+    const a = shown.findIndex((p) => keyOf(p) === last);
+    if (event.shiftKey && a >= 0) {
       const b = shown.findIndex((p) => keyOf(p) === key);
       const [from, to] = a < b ? [a, b] : [b, a];
       const on = !selected.has(key);
-      for (const p of shown.slice(Math.max(0, from), to + 1)) {
+      for (const p of shown.slice(from, to + 1)) {
         if (on) next.add(keyOf(p));
         else next.delete(keyOf(p));
       }

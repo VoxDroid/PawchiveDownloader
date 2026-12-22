@@ -606,7 +606,7 @@ export function createMockBackend(): Backend {
       s.done = Math.min(s.total - s.active, Math.floor((s.bytes / s.totalBytes) * s.total));
       return { ...job, stats: s, speed: job.speed * (0.9 + Math.random() * 0.2) };
     });
-    if (changed) emit('jobs', jobs);
+    if (changed && !demo.answers?.list_jobs) emit('jobs', jobs);
   }, 250);
 
   const posts = (id: string) => POSTS.get(id) ?? [];

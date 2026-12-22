@@ -8,6 +8,7 @@
   import Segmented from '../../ui/components/Segmented.svelte';
   import type { JobOverrides, Post } from '../../lib/types';
   import { t } from '../../ui/state/app.svelte';
+  import { toast } from '../../ui/state/toasts.svelte';
   import Button from '../../ui/components/Button.svelte';
   import IconButton from '../../ui/components/IconButton.svelte';
   import Spinner from '../../ui/components/Spinner.svelte';
@@ -64,7 +65,10 @@
       // were dropped; older backends leave it out.
       if (!(page.full ?? page.posts.length >= PAGE)) end = true;
     } catch (e) {
-      if (current === generation) error = describeError(e);
+      if (current !== generation) return;
+      // With posts on screen already they stay, and a note says it.
+      if (posts.length) toast(describeError(e), 'error');
+      else error = describeError(e);
     } finally {
       if (current === generation) loading = false;
     }
@@ -141,7 +145,7 @@
     </form>
   </header>
 
-  {#if error && !posts.length}
+  {#if error}
     <LoadError title={t('listing.loadFailed')} {error} onretry={loadMore} />
   {:else if loading && !posts.length}
     <div class="loading"><Spinner size={22} /><span>{t('common.loading')}</span></div>

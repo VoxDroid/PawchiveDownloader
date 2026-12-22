@@ -46,6 +46,8 @@
   onclick={onselect}
   ondblclick={() => onpreview?.()}
   onkeydown={(e) => {
+    // The keys of the buttons in it are theirs.
+    if (e.target !== e.currentTarget) return;
     if (e.key === ' ' || e.key === 'Enter') {
       e.preventDefault();
       onselect(e as unknown as MouseEvent);

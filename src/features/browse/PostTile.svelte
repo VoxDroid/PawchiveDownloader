@@ -32,6 +32,8 @@
   onclick={onselect}
   ondblclick={onopen}
   onkeydown={(e) => {
+    // The keys of the button in it are the button's.
+    if (e.target !== e.currentTarget) return;
     if (e.key === ' ') {
       e.preventDefault();
       onselect(e);

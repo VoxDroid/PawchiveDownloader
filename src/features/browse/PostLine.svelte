@@ -32,13 +32,15 @@
   onclick={onselect}
   ondblclick={onopen}
   onkeydown={(e) => {
+    // The keys of the button in it are the button's.
+    if (e.target !== e.currentTarget) return;
     if (e.key === ' ') {
       e.preventDefault();
       onselect(e);
     } else if (e.key === 'Enter') onopen();
   }}
 >
-  <span class="check" aria-hidden="true">
+  <span class="check" aria-hidden="true" inert>
     <Checkbox checked={selected} label={post.title || post.id} />
   </span>
   <span class="thumb">

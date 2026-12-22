@@ -185,8 +185,7 @@
     selected = next;
   }
 
-  async function toggleWatch() {
-    if (!view) return;
+  async function toggleWatch(view: CreatorView) {
     try {
       if (view.watched) {
         await api.removeWatch([`${service}:${creatorId}`]);
@@ -202,8 +201,7 @@
     }
   }
 
-  async function toggleFavorite() {
-    if (!view) return;
+  async function toggleFavorite(view: CreatorView) {
     try {
       if (view.favorite) {
         await api.removeFavorites([`c:${service}:${creatorId}`]);
@@ -219,8 +217,7 @@
     }
   }
 
-  async function download(options: JobOverrides) {
-    if (!view) return;
+  async function download(view: CreatorView, options: JobOverrides) {
     busy = true;
     const clientFiltered = onlyFiles || hideDownloaded || Boolean(titleFilter.trim());
     const ids = selected.size
@@ -259,6 +256,7 @@
 {:else if !view}
   <div class="loading"><Spinner size={22} /><span>{t('common.loading')}</span></div>
 {:else}
+  {@const loaded = view}
   {@const creator = view.creator}
   <section class="creator" class:beside in:fade={{ duration: 200 }} bind:clientWidth={room}>
     <header class="hero">
@@ -303,7 +301,7 @@
             size="sm"
             variant={view.watched ? 'subtle' : 'secondary'}
             icon={view.watched ? 'bellRing' : 'bell'}
-            onclick={toggleWatch}
+            onclick={() => toggleWatch(loaded)}
           >
             {view.watched ? t('creator.watching') : t('creator.watch')}
           </Button>
@@ -311,7 +309,7 @@
             icon={view.favorite ? 'star' : 'starOutline'}
             active={view.favorite}
             label={view.favorite ? t('favorites.remove') : t('favorites.add')}
-            onclick={toggleFavorite}
+            onclick={() => toggleFavorite(loaded)}
           />
           <IconButton
             icon="external"
@@ -462,7 +460,7 @@
             : t('creator.downloadAll')}
         summary={selected.size ? t('creator.selectedFiles', { count: selectedFiles }) : undefined}
         {busy}
-        ondownload={download}
+        ondownload={(options) => download(loaded, options)}
       />
     </div>
     {#if !selected.size && !end && (onlyFiles || hideDownloaded || titleFilter.trim())}

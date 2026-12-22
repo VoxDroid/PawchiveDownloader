@@ -1,0 +1,411 @@
+import { expect, test, type Page } from './test';
+import { answer, calls } from './demo';
+
+const POST = 'https://pawchive.pw/patreon/user/48151623/post/175580008';
+const PNG = 'https://n1.pawchive.pw/data/a.svg';
+const SVG =
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 30"><rect width="40" height="30" fill="teal"/></svg>';
+
+type File = Record<string, unknown>;
+const file = (index: number, category: string, patch: File = {}): File => ({
+  index,
+  role: 'attachment',
+  name: `${category}-${index}.x`,
+  ext: 'x',
+  hash: `h${index}`,
+  path: `/h${index}`,
+  url: PNG,
+  thumbnailUrl: PNG,
+  previewOnly: false,
+  category,
+  ...patch,
+});
+const FILES = [
+  file(1, 'image'),
+  file(2, 'image'),
+  file(3, 'video', { thumbnailUrl: null, url: 'data:video/mp4;base64,AAAA' }),
+  file(4, 'archive', { thumbnailUrl: null, ext: '' }),
+  file(5, 'image', { previewOnly: true, url: null }),
+  file(6, 'image'),
+];
+
+/** A post as the site would send it. */
+const post = (patch: object = {}, around: object = {}) => ({
+  get_post: {
+    value: {
+      post: {
+        id: '175580008',
+        service: 'patreon',
+        creatorId: '48151623',
+        title: 'Test post',
+        contentHtml: '<p>Hello there</p>',
+        published: '2026-11-01T08:00:00',
+        added: null,
+        edited: null,
+        tags: ['one', 'two'],
+        files: FILES,
+        url: POST,
+        nextId: null,
+        prevId: null,
+        links: [],
+        passwords: [],
+        ...patch,
+      },
+      creator: null,
+      known: ['h1'],
+      favorite: false,
+      ...around,
+    },
+  },
+});
+
+async function show(page: Page, answers: Parameters<typeof answer>[1] = post()) {
+  await page.route(PNG, (route) => route.fulfill({ contentType: 'image/svg+xml', body: SVG }));
+  await answer(page, answers);
+  await page.goto('/?layout=standard');
+  await page.locator('.linkbar input').fill(POST);
+  await page.locator('.linkbar input').press('Enter');
+}
+
+const tile = (page: Page, name: string) => page.getByRole('option').filter({ hasText: name });
+const picked = (page: Page, count: number) =>
+  expect(page.getByText(`${count} of 6 selected`)).toBeVisible();
+const toast = (page: Page, words: string) => page.locator('.toast').filter({ hasText: words });
+
+/** Keeps what is copied, so a test can look at it. */
+const catchCopies = (page: Page) =>
+  page.addInitScript(() => {
+    const w = window as unknown as { copied: string[] };
+    w.copied = [];
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText: async (text: string) => void w.copied.push(text) },
+    });
+  });
+const copied = (page: Page) =>
+  page.evaluate(() => (window as unknown as { copied: string[] }).copied);
+
+/** Keeps the addresses opened outside the app. */
+const catchOpened = (page: Page) =>
+  page.addInitScript(() => {
+    const w = window as unknown as { opened: string[] };
+    w.opened = [];
+    window.open = (url) => (w.opened.push(String(url)), null);
+  });
+const opened = (page: Page) =>
+  page.evaluate(() => (window as unknown as { opened: string[] }).opened);
+
+test('files are picked one by one, in a row, all or the others', async ({ page }) => {
+  await show(page);
+  await picked(page, 6);
+  await page.getByRole('button', { name: 'Select none' }).click();
+  await picked(page, 0);
+  await tile(page, 'image-1').click();
+  await tile(page, 'archive-4').click({ modifiers: ['Shift'] });
+  await picked(page, 4);
+  // The other way round, and off again.
+  await tile(page, 'image-6').click();
+  await tile(page, 'image-6').click();
+  await tile(page, 'archive-4').click({ modifiers: ['Shift'] });
+  await picked(page, 3);
+  await page.getByRole('button', { name: 'Invert selection' }).click();
+  await picked(page, 3);
+  await page.getByRole('button', { name: 'Select all' }).click();
+  await picked(page, 6);
+  // The keys do the same on a tile.
+  await tile(page, 'image-2').press('Space');
+  await tile(page, 'video-3').press('Enter');
+  await tile(page, 'video-3').press('x');
+  await picked(page, 4);
+});
+
+test('filters hide files, and Shift+click does not reach for a hidden one', async ({ page }) => {
+  await show(page);
+  await page.getByRole('button', { name: 'Select none' }).click();
+  await tile(page, 'image-1').click();
+  const chip = (name: string) => page.locator('.filters').getByRole('button', { name });
+  await chip('Hide files already downloaded').click();
+  await expect(page.getByRole('option')).toHaveCount(5);
+  await tile(page, 'image-6').click({ modifiers: ['Shift'] });
+  await picked(page, 2);
+  await chip('Videos').click();
+  await expect(page.getByRole('option')).toHaveCount(1);
+  await chip('Images').click();
+  await expect(page.getByRole('option')).toHaveCount(4);
+  await chip('Videos').click();
+  await chip('Images').click();
+  await expect(page.getByRole('option')).toHaveCount(5);
+});
+
+test('a tile opens its picture with a double click, its button or the keys', async ({ page }) => {
+  await catchOpened(page);
+  await show(page);
+  const viewer = page.getByRole('dialog');
+  await tile(page, 'image-1').dblclick();
+  await expect(viewer).toHaveAccessibleName('image-1.x');
+  await page.keyboard.press('Escape');
+  await tile(page, 'image-2').getByRole('button', { name: 'View' }).press('Enter');
+  await expect(viewer).toHaveAccessibleName('image-2.x');
+  await page.keyboard.press('Escape');
+  await tile(page, 'video-3').hover();
+  await tile(page, 'video-3').getByRole('button', { name: 'Play' }).click();
+  await expect(viewer).toHaveAccessibleName('video-3.x');
+  await page.keyboard.press('Escape');
+  await tile(page, 'image-6').getByRole('link', { name: 'Open in a new tab' }).press('Enter');
+  expect(await opened(page)).toEqual([PNG]);
+  // None of that changed what is picked.
+  await picked(page, 6);
+  // A file without a picture has no viewer.
+  await tile(page, 'archive-4').dblclick();
+  await expect(viewer).toHaveCount(0);
+});
+
+test('files that are only previews say so, and what happens to them', async ({ page }) => {
+  const relay = 'Its full version is fetched through a temporary link';
+  await show(page);
+  await expect(page.locator('.notice')).toContainText(relay);
+  await expect(tile(page, 'image-5')).toContainText('Temporary');
+  await answer(page, { get_settings: { patch: { previewOnly: 'thumbnail' } } });
+  await show(page);
+  await expect(page.locator('.notice')).not.toContainText(relay);
+  await expect(tile(page, 'image-5')).toContainText('Preview');
+});
+
+test('outside links are copied, opened and downloaded', async ({ page }) => {
+  await catchCopies(page);
+  await catchOpened(page);
+  const links = [
+    'https://mega.nz/folder/a#k',
+    'https://db.tt/x',
+    'https://drive.google.com/file/d/a',
+    'https://www.example.com/brushes.zip',
+    'https://example.com/page',
+    'ftp://example.com/a.zip',
+    'not a link',
+  ];
+  const creator = { id: '48151623', service: 'patreon', name: 'Aster Vale', iconUrl: PNG };
+  await show(page, post({ links, passwords: ['fox'], title: '' }, { creator }));
+  await page.getByRole('radio', { name: '8 links' }).or(page.getByText('8 links')).first().click();
+  const row = (text: string) => page.locator('.links li').filter({ hasText: text });
+  await expect(page.getByRole('button', { name: "Download into the post's folder" })).toHaveCount(
+    4,
+  );
+  await page.getByRole('button', { name: 'Copy all' }).click();
+  await row('db.tt').getByRole('button', { name: 'Copy' }).click();
+  await row('fox').getByRole('button', { name: 'Copy' }).click();
+  await row('/page')
+    .getByRole('button', { name: /^Open on/ })
+    .click();
+  expect(await copied(page)).toEqual([[...links, '', 'fox'].join('\n'), links[1], 'fox']);
+  expect(await opened(page)).toEqual(['https://example.com/page']);
+  await row('mega.nz').getByRole('button', { name: "Download into the post's folder" }).click();
+  await expect(toast(page, 'Queued the files behind the link')).toBeVisible();
+  expect(await calls(page, 'create_job')).toMatchObject([
+    {
+      request: {
+        title: '175580008',
+        creator: { name: 'Aster Vale' },
+        posts: [{ post: { links: [links[0]] }, fileIndexes: [] }],
+        options: { downloadLinks: true, saveContent: 'none' },
+      },
+    },
+  ]);
+});
+
+test('a link is downloaded from a post whose creator is unknown', async ({ page }) => {
+  await catchCopies(page);
+  await show(page, post({ links: ['https://mega.nz/folder/a#k'] }));
+  await page.getByText('1 link', { exact: true }).first().click();
+  await page.getByRole('button', { name: 'Copy all' }).click();
+  expect(await copied(page)).toEqual(['https://mega.nz/folder/a#k']);
+  await page.getByRole('button', { name: "Download into the post's folder" }).click();
+  await expect
+    .poll(() => calls(page, 'create_job'))
+    .toMatchObject([{ request: { title: 'Test post', creator: null } }]);
+});
+
+test('the text is shown and copied; a post without files or text says so', async ({ page }) => {
+  await catchCopies(page);
+  await show(page);
+  await page.getByText('Text', { exact: true }).first().click();
+  await expect(page.locator('pre.text')).toHaveText('Hello there');
+  await page.getByRole('button', { name: 'Copy', exact: true }).click();
+  expect(await copied(page)).toEqual(['Hello there']);
+
+  await show(page, post({ files: [], contentHtml: '', tags: [], published: null }));
+  await expect(page.getByText('This post has no files')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Save post text only' })).toBeDisabled();
+  await page.getByText('Text', { exact: true }).first().click();
+  await expect(page.getByText('This post has no text')).toBeVisible();
+});
+
+test('only the text is saved when no file is picked', async ({ page }) => {
+  await show(page, post({ title: '' }));
+  await page.getByRole('button', { name: 'Select none' }).click();
+  await page.getByRole('button', { name: 'Save post text only' }).click();
+  await expect(toast(page, 'Added the post to the queue')).toBeVisible();
+  expect(await calls(page, 'create_job')).toMatchObject([
+    { request: { title: '175580008', posts: [{ fileIndexes: [] }] } },
+  ]);
+});
+
+test('the star adds and removes the post, and says when it cannot', async ({ page }) => {
+  await show(page, post({ title: '' }));
+  const add = page.getByRole('button', { name: 'Add to favorites' });
+  const remove = page.getByRole('button', { name: 'Remove from favorites' });
+  await add.click();
+  await expect(remove).toBeVisible();
+  expect(await calls(page, 'add_favorite')).toEqual([
+    {
+      input: {
+        service: 'patreon',
+        creatorId: '48151623',
+        postId: '175580008',
+        title: '175580008',
+        creatorName: '48151623',
+      },
+    },
+  ]);
+  await remove.click();
+  await expect(add).toBeVisible();
+  expect(await calls(page, 'remove_favorites')).toEqual([
+    { keys: ['p:patreon:48151623:175580008'] },
+  ]);
+  await answer(page, { add_favorite: { fail: 'timed out' } });
+  await add.click();
+  await expect(page.locator('.toast')).toHaveCount(3);
+  await expect(add).toBeVisible();
+});
+
+test('the post leads to the ones around it, its creator and the site', async ({ page }) => {
+  await catchOpened(page);
+  await show(page, post({ prevId: '900', nextId: '800' }));
+  await page.getByRole('button', { name: 'Open on pawchive.pw' }).click();
+  expect(await opened(page)).toEqual([POST]);
+  // Quick clicks: the answer that comes late does not replace the last one.
+  await page.getByRole('button', { name: 'Newer post' }).click();
+  await expect.poll(async () => (await calls(page, 'get_post')).at(-1)?.postId).toBe('900');
+  await page.getByRole('button', { name: 'Older post' }).click();
+  await expect.poll(async () => (await calls(page, 'get_post')).at(-1)?.postId).toBe('800');
+  const creator = page.getByRole('heading', { name: 'Aster Vale' });
+  await page.locator('.view:not([hidden]) .part.creator button').click();
+  await expect(creator).toBeVisible();
+  await page.keyboard.press('Alt+ArrowLeft');
+  await page.locator('.view:not([hidden]) .avatar-btn').click();
+  await expect(creator).toBeVisible();
+});
+
+test('a post that cannot be loaded can be tried again', async ({ page }) => {
+  await show(page, { get_post: { fail: 'no connection' } });
+  await expect(page.getByText('Could not load this post')).toBeVisible();
+  await answer(page, post());
+  await page.getByRole('button', { name: 'Retry' }).click();
+  await expect(page.getByRole('heading', { name: 'Test post' })).toBeVisible();
+});
+
+test('a picture that is gone leaves its kind in its place', async ({ page }) => {
+  const gone = 'data:image/png;base64,AAAA';
+  await show(page, post({ files: [file(1, 'image', { thumbnailUrl: gone, url: gone })] }));
+  await expect(tile(page, 'image-1').locator('.placeholder')).toBeVisible();
+  await tile(page, 'image-1').dblclick();
+  await expect(page.getByText('This image could not be loaded')).toBeVisible();
+});
+
+test.describe('the viewer', () => {
+  const viewer = (page: Page) => page.getByRole('dialog');
+
+  test('moves with its buttons and keys, and picks files', async ({ page }) => {
+    await catchOpened(page);
+    await show(page);
+    await tile(page, 'image-1').dblclick();
+    await expect(viewer(page).locator('.count')).toHaveText('1 / 5');
+    for (const [key, name] of [
+      ['ArrowRight', 'image-2.x'],
+      ['ArrowLeft', 'image-1.x'],
+      ['ArrowLeft', 'image-6.x'],
+      ['Control+ArrowRight', 'image-6.x'],
+      ['x', 'image-6.x'],
+    ] as const) {
+      await page.keyboard.press(key);
+      await expect(viewer(page)).toHaveAccessibleName(name);
+    }
+    const pick = viewer(page).locator('.pick');
+    await expect(pick).toHaveText(/Selected/);
+    await page.keyboard.press('Space');
+    await expect(pick).toHaveText(/Select$/);
+    await pick.click();
+    await expect(pick).toHaveText(/Selected/);
+    await viewer(page).getByRole('button', { name: 'Next' }).click();
+    await expect(viewer(page)).toHaveAccessibleName('image-1.x');
+    await viewer(page).getByRole('button', { name: 'Previous' }).click();
+    await viewer(page).getByRole('button', { name: 'Open in a new tab' }).click();
+    expect(await opened(page)).toEqual([PNG]);
+    // Only a preview: the picture opens as that.
+    await page.keyboard.press('ArrowLeft');
+    await expect(viewer(page)).toHaveAccessibleName('image-5.x');
+    await viewer(page).getByRole('button', { name: 'Open in a new tab' }).click();
+    expect(await opened(page)).toHaveLength(2);
+  });
+
+  test('keeps Tab inside, and gives the focus back when it closes', async ({ page }) => {
+    await show(page);
+    const view = tile(page, 'image-2').getByRole('button', { name: 'View' });
+    await view.press('Enter');
+    const at = () => page.evaluate(() => document.activeElement?.getAttribute('aria-label'));
+    await expect(viewer(page)).toBeFocused();
+    await page.keyboard.press('Shift+Tab');
+    const last = await at();
+    await page.keyboard.press('Tab');
+    expect(await at()).toBe('Close');
+    await page.keyboard.press('Tab');
+    expect(await at()).not.toBe(last);
+    await page.keyboard.press('Shift+Tab');
+    await page.keyboard.press('Shift+Tab');
+    expect(await at()).toBe(last);
+    await page.keyboard.press('Escape');
+    await expect(viewer(page)).toHaveCount(0);
+    await expect(view).toBeFocused();
+    // Beside the picture, its button and Back close it too.
+    await view.press('Enter');
+    await viewer(page).locator('header').getByRole('button', { name: 'Close' }).click();
+    await expect(viewer(page)).toHaveCount(0);
+    await view.press('Enter');
+    await viewer(page)
+      .locator('.scrim')
+      .click({ position: { x: 5, y: 300 } });
+    await expect(viewer(page)).toHaveCount(0);
+    await view.press('Enter');
+    await page.goBack();
+    await expect(viewer(page)).toHaveCount(0);
+    await expect(page.getByRole('heading', { name: 'Test post' })).toBeVisible();
+  });
+
+  test('shows the preview when the full picture or video does not come', async ({ page }) => {
+    const gone = 'data:image/png;base64,AAAA';
+    await show(
+      page,
+      post({
+        files: [
+          file(1, 'image', { url: gone }),
+          file(2, 'video', { url: 'data:video/mp4;base64,AAAA' }),
+        ],
+      }),
+    );
+    await tile(page, 'image-1').dblclick();
+    await expect(viewer(page)).toContainText('The full image is not available right now');
+    await page.keyboard.press('ArrowRight');
+    await expect(viewer(page)).toContainText('This video could not be played');
+    // A viewer on a page out of sight leaves the keys alone.
+    await page.evaluate(() => {
+      location.hash = '#downloads';
+    });
+    await page.keyboard.press('Escape');
+    await expect(page).toHaveTitle(/^Downloads/);
+  });
+
+  test('has no arrows for a single picture', async ({ page }) => {
+    await show(page, post({ files: [file(1, 'image')] }));
+    await tile(page, 'image-1').dblclick();
+    await expect(viewer(page)).toBeVisible();
+    await expect(viewer(page).getByRole('button', { name: 'Next' })).toHaveCount(0);
+  });
+});

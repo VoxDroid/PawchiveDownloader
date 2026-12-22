@@ -86,6 +86,20 @@ All notable changes to Pawchive Downloader. The format follows
 
 ### Fixed
 
+- **Undo in the organizer**: when another program held the undo log just as
+  a run ended, the log was deleted and the run could not be undone.
+- A run of the organizer that could not write its undo log counted a file
+  twice in its report when two files traded names.
+- A disk that filled up while a thumbnail was saved could leave a cut-off
+  one in the Library.
+- Shift+click picked everything from the top of the list when the post or
+  file clicked before was filtered out by then.
+- Space on a button inside a post or a file also picked it.
+- Recent posts say so when more of them cannot be loaded.
+- A video that has a preview but cannot be played says so instead of loading
+  forever.
+- In the Library's viewer, Tab stays inside it, and closing it goes back to
+  the file it was opened from.
 - **Big pictures in the Library**: pictures and short videos are shown whole
   up to 1 GB; a bigger file is refused, since no window could show it and it
   may not be what its name says. Big files are read two at a time, and when

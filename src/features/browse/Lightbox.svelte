@@ -4,6 +4,7 @@
   import { fade } from 'svelte/transition';
   import { openUrl } from '../../lib/api';
   import type { PostFile } from '../../lib/types';
+  import { keepTab, takeFocus } from '../../ui/actions/focus';
   import { t } from '../../ui/state/app.svelte';
   import { closeOnBack } from '../../ui/state/back';
   import Icon from '../../ui/components/Icon.svelte';
@@ -37,11 +38,12 @@
   const full = $derived(
     file && file.category === 'image' && file.url && !file.previewOnly ? file.url : null,
   );
-  const thumb = $derived(file?.thumbnailUrl ?? null);
   /** A video plays from the site, fetched by the app (see siteSrc). */
   const clip = $derived(
     file && file.category === 'video' && file.url && !file.previewOnly ? file.url : null,
   );
+  /** Never beside a video: its failing would then wait on a picture. */
+  const thumb = $derived(clip ? null : (file?.thumbnailUrl ?? null));
   type Load = 'loading' | 'ready' | 'failed';
   let fullState = $state<Load>('loading');
   let thumbState = $state<Load>('loading');
@@ -67,19 +69,11 @@
     onindex((index + delta + files.length) % files.length);
   }
 
-  const FOCUSABLE =
-    'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
-
   let box = $state<HTMLDivElement>();
   const open = $derived(Boolean(file && (full || thumb || clip)));
 
   $effect(() => {
-    if (!open || !box) return;
-    const prev = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    box.focus({ preventScroll: true });
-    return () => {
-      if (prev?.isConnected) prev.focus();
-    };
+    if (open && box) return takeFocus(box);
   });
 
   function onkeydown(e: KeyboardEvent) {
@@ -87,22 +81,7 @@
     // Browse keeps pages loaded out of sight; a viewer there has no say.
     if (box && !box.checkVisibility()) return;
     if (e.key === 'Tab' && box) {
-      const items = [...box.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(
-        (el) => el.offsetParent !== null,
-      );
-      if (items.length === 0) {
-        e.preventDefault();
-        return;
-      }
-      const first = items[0]!;
-      const last = items[items.length - 1]!;
-      if (e.shiftKey && (document.activeElement === first || document.activeElement === box)) {
-        e.preventDefault();
-        last.focus();
-      } else if (!e.shiftKey && document.activeElement === last) {
-        e.preventDefault();
-        first.focus();
-      }
+      keepTab(box, e);
       e.stopPropagation();
       return;
     }

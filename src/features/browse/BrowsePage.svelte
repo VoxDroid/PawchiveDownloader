@@ -174,10 +174,6 @@
   async function open(text = input) {
     const run = ++openRun;
     const value = text.trim();
-    if (!value) {
-      home();
-      return;
-    }
     const links = await api.parseLinks(value).catch(() => []);
     if (run !== openRun) return;
     if (links.length > 1) {

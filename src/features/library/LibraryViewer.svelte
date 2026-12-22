@@ -17,6 +17,7 @@
   import { describeError } from '../../ui/state/errors';
   import { openLink } from '../../ui/state/router.svelte';
   import { toast } from '../../ui/state/toasts.svelte';
+  import { keepTab, takeFocus } from '../../ui/actions/focus';
   import Icon from '../../ui/components/Icon.svelte';
   import IconButton from '../../ui/components/IconButton.svelte';
   import Spinner from '../../ui/components/Spinner.svelte';
@@ -66,6 +67,11 @@
     if (shown) return untrack(() => closeOnBack(close));
   });
 
+  // The keys belong to the viewer while it is open, not to the page under it.
+  $effect(() => {
+    if (shown && box) return takeFocus(box);
+  });
+
   // The images on both sides are fetched and decoded ahead, so moving on is
   // instant either way.
   $effect(() => {
@@ -89,6 +95,11 @@
   function onkeydown(e: KeyboardEvent) {
     if (index === null || e.altKey || e.ctrlKey || e.metaKey) return;
     if (box && !box.checkVisibility()) return;
+    if (e.key === 'Tab') {
+      if (box) keepTab(box, e);
+      e.stopPropagation();
+      return;
+    }
     if (e.key === 'Escape') close();
     else if (e.key === 'ArrowRight') step(1);
     else if (e.key === 'ArrowLeft') step(-1);
@@ -222,10 +233,10 @@
 
     {#if strip.length > 1}
       <div class="strip" role="group" aria-label={item.post.title}>
-        {#each strip as s (s.file.hash)}
+        {#each strip as s (s.file.path)}
           <button
             class="thumb"
-            class:on={s.file.hash === file.hash}
+            class:on={s.file.path === file.path}
             aria-label={s.file.name}
             onclick={() => onindex(items.indexOf(s))}
           >

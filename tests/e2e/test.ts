@@ -10,9 +10,21 @@ export const test = base.extend<{ recorded: void }>({
   recorded: [
     async ({ page }, use) => {
       if (!process.env.COVERAGE) return use();
-      await page.coverage.startJSCoverage({ resetOnNavigation: false });
+      const start = () => page.coverage.startJSCoverage({ resetOnNavigation: false });
+      const save = async () =>
+        new CoverageReport(coverage).add(await page.coverage.stopJSCoverage());
+      await start();
+      // The browser forgets what ran on a page once another one loads.
+      for (const name of ['goto', 'reload'] as const) {
+        const load = page[name].bind(page) as (...args: unknown[]) => Promise<never>;
+        page[name] = async (...args: unknown[]) => {
+          await save();
+          await start();
+          return load(...args);
+        };
+      }
       await use();
-      await new CoverageReport(coverage).add(await page.coverage.stopJSCoverage());
+      await save();
     },
     { auto: true },
   ],

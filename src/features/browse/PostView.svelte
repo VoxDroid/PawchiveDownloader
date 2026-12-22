@@ -8,6 +8,7 @@
     FILE_CATEGORIES,
     type FileCategory,
     type JobOverrides,
+    type Post,
     type PostView,
   } from '../../lib/types';
   import { app, fmt, t } from '../../ui/state/app.svelte';
@@ -108,8 +109,7 @@
   }
 
   /** Downloads the files behind one outside link into the post's folder. */
-  async function downloadLink(url: string) {
-    if (!post) return;
+  async function downloadLink(post: Post, url: string) {
     await queueJob(
       {
         kind: 'posts',
@@ -191,8 +191,9 @@
   function onselect(index: number, event: MouseEvent) {
     const next = new Set(selected);
     const position = visible.findIndex((f) => f.index === index);
-    if (event.shiftKey && lastIndex !== null) {
-      const from = visible.findIndex((f) => f.index === lastIndex);
+    // The last one clicked may be filtered out by now: then it is a click.
+    const from = visible.findIndex((f) => f.index === lastIndex);
+    if (event.shiftKey && from >= 0) {
       const [a, b] = from < position ? [from, position] : [position, from];
       const on = !selected.has(index);
       for (const f of visible.slice(a, b + 1)) {
@@ -220,8 +221,7 @@
     selected = next;
   }
 
-  async function download(options: JobOverrides) {
-    if (!post) return;
+  async function download(post: Post, options: JobOverrides) {
     const fileIndexes = [...selected].sort((a, b) => a - b);
     // No file picked and the text unticked: there is nothing to save.
     if (!fileIndexes.length && options.saveContent === 'none') {
@@ -245,8 +245,7 @@
     busy = false;
   }
 
-  async function toggleFavorite() {
-    if (!post) return;
+  async function toggleFavorite(post: Post) {
     try {
       if (favorite) {
         await api.removeFavorites([`p:${post.service}:${post.creatorId}:${post.id}`]);
@@ -341,7 +340,7 @@
           icon={favorite ? 'star' : 'starOutline'}
           active={favorite}
           label={favorite ? t('favorites.remove') : t('favorites.add')}
-          onclick={toggleFavorite}
+          onclick={() => toggleFavorite(post)}
         />
         <IconButton
           icon="external"
@@ -457,7 +456,7 @@
                 size="sm"
                 icon="download"
                 label={t('post.downloadLink')}
-                onclick={() => downloadLink(url)}
+                onclick={() => downloadLink(post, url)}
               />
             {/if}
             <IconButton
@@ -513,7 +512,7 @@
         : t('post.downloadNothing')}
       disabled={selected.size === 0 && !text}
       {busy}
-      ondownload={download}
+      ondownload={(options) => download(post, options)}
     />
   </article>
 {/if}
