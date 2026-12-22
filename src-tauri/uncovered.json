@@ -25,6 +25,7 @@
   },
   {
     "file": "src/app.rs",
+    "around": 1,
     "code": "tray.set_menu(Some(menu))",
     "why": "Needs the real tray icon."
   },

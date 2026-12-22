@@ -424,6 +424,9 @@ test.describe('the files of a download', () => {
     const gone = toast(page, 'That file is no longer where it was saved.');
     await reveal('lost.png').click();
     expect(await times(page, 'reveal_path')).toBe(0);
+    // Found: nothing to say, also not once the next answers are there.
+    await reveal('saved.png').click();
+    await expect.poll(() => times(page, 'reveal_path')).toBe(1);
     for (const answered of [{ value: false }, { fail: 'broken' }]) {
       await answer(page, { reveal_path: answered });
       await reveal('saved.png').click();
@@ -431,11 +434,7 @@ test.describe('the files of a download', () => {
       await gone.getByRole('button', { name: 'Close' }).click();
       await expect(gone).toHaveCount(0);
     }
-    await usual(page, 'reveal_path');
-    await reveal('saved.png').click();
-    await expect
-      .poll(() => calls(page, 'reveal_path'))
-      .toEqual(Array(3).fill({ path: 'D:\\saved.png' }));
+    expect(await calls(page, 'reveal_path')).toEqual(Array(3).fill({ path: 'D:\\saved.png' }));
     await expect(page.locator('.toast')).toHaveCount(0);
   });
 

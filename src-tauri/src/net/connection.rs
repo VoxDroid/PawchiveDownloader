@@ -226,15 +226,10 @@ mod tests {
         port
     }
 
-    /// A port nothing listens on. It stays taken, or a server of another test
-    /// could get it meanwhile.
-    async fn closed_port() -> u16 {
-        let socket = tokio::net::TcpSocket::new_v4().unwrap();
-        socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
-        let port = socket.local_addr().unwrap().port();
-        std::mem::forget(socket);
-        port
-    }
+    /// A port nothing listens on, and too low for a server of another test to
+    /// get. (One taken without listening would not do: macOS then says nothing
+    /// at all instead of refusing.)
+    const CLOSED_PORT: u16 = 1;
 
     fn custom(url: String) -> ProxySettings {
         ProxySettings {
@@ -255,8 +250,7 @@ mod tests {
         let http = answers(b"HTTP/1.1 200 Connection established\r\n\r\n").await;
         let web = answers(b"HTTP/1.1 405 Method Not Allowed\r\n\r\n").await;
         let short = answers(b"hi").await;
-        let closed = closed_port().await;
-        let ports = [socks, locked, http, web, short, closed];
+        let ports = [socks, locked, http, web, short, CLOSED_PORT];
         let found = find_on(&ports, Some("example.com:443")).await;
         assert_eq!(
             found,
@@ -293,7 +287,7 @@ mod tests {
             let found = check(&DIRECT, &[("pawchive", server.uri())]).await;
             assert_eq!(found[0].problem, problem, "{status}");
         }
-        let nobody = format!("http://127.0.0.1:{}", closed_port().await);
+        let nobody = format!("http://127.0.0.1:{CLOSED_PORT}");
         let found = check(&DIRECT, &[("pawchive", nobody)]).await;
         assert_eq!(found[0].problem, Some(Problem::Connect));
     }
@@ -306,7 +300,7 @@ mod tests {
             .mount(&server)
             .await;
         let sites = [("pawchive", server.uri()), ("kemono", server.uri())];
-        let off = custom(format!("http://127.0.0.1:{}", closed_port().await));
+        let off = custom(format!("http://127.0.0.1:{CLOSED_PORT}"));
         for proxy in [off, custom("nonsense".into())] {
             let found = check(&proxy, &sites).await;
             assert_eq!(found.len(), 2);

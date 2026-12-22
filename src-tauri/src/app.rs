@@ -352,7 +352,10 @@ pub fn refresh_tray_menu<R: Runtime>(app: &AppHandle<R>) {
     let Some(core) = app.try_state::<Arc<Core>>() else {
         return;
     };
-    if let (Some(tray), Ok(menu)) = (app.tray_by_id(TRAY_ID), tray_menu(app, &language(&core))) {
+    let Some(tray) = app.tray_by_id(TRAY_ID) else {
+        return;
+    };
+    if let Ok(menu) = tray_menu(app, &language(&core)) {
         let _ = tray.set_menu(Some(menu));
     }
 }
@@ -1082,7 +1085,9 @@ mod tests {
         assert_eq!(hooks.batch.lock().jobs, 0);
     }
 
-    #[cfg(desktop)]
+    /// (Not on macOS, where a menu can only be made on the main thread, and
+    /// tests run on others.)
+    #[cfg(all(desktop, not(target_os = "macos")))]
     #[test]
     fn the_tray_menu_is_in_the_chosen_language() {
         let app = app();

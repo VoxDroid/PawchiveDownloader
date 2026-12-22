@@ -1506,7 +1506,11 @@ mod tests {
             .iter()
             .any(|f| name_of(&f.path) == format!("{}.png", SCAN_DEPTH + 1)));
         // Only so many entries are looked at.
-        assert_eq!(scan_within(&[dir.path().join("d")], 1).len(), 1);
+        let flat = tempfile::tempdir().unwrap();
+        for name in ["a.png", "b.png"] {
+            std::fs::write(flat.path().join(name), b"x").unwrap();
+        }
+        assert_eq!(scan_within(&[flat.path().to_path_buf()], 1).len(), 1);
         assert_eq!(scan_within(&[dir.path().to_path_buf()], 0).len(), 0);
         // A root listed twice is read once.
         let twice = [dir.path().to_path_buf(), dir.path().to_path_buf()];
