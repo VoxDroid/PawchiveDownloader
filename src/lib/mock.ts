@@ -1214,6 +1214,8 @@ export function createMockBackend(): Backend {
     get_logs: () => logs,
     clear_logs: () => undefined,
     export_logs: () => undefined,
+    export_backup: () => undefined,
+    import_backup: () => ({ watch: 0, favorites: 0, history: 0 }),
     open_path: () => undefined,
     reveal_path: () => true,
     path_exists: () => true,
