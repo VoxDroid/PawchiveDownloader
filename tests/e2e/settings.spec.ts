@@ -90,6 +90,27 @@ test.describe('on a computer', () => {
     await expect.poll(sent(page)).toHaveProperty('zipVideosSeparately');
   });
 
+  test('posts go into folders of their own or one for each creator', async ({ page }) => {
+    const folders = select(page, 'Folders');
+    await expect(folders.locator('option')).toHaveText([
+      'Folder per post',
+      'Folder per creator',
+      'One folder',
+      'By year and month',
+    ]);
+    await folders.selectOption({ label: 'Folder per creator' });
+    await sends(page, { folderTemplate: '{site}/{creator} ({service})' });
+    // One written by hand is named, too, and can be left for a ready one.
+    const own = page.getByRole('textbox', { name: 'Folder', exact: true });
+    await own.fill('{creator}/{title}');
+    await own.press('Enter');
+    await sends(page, { folderTemplate: '{creator}/{title}' });
+    await expect(folders.locator('option:checked')).toHaveText('Your own template');
+    await folders.selectOption({ label: 'One folder' });
+    await sends(page, { folderTemplate: 'Pawchive' });
+    await expect(own).toHaveValue('Pawchive');
+  });
+
   test('the download window shows its times only while it is on', async ({ page }) => {
     await expect(page.getByRole('textbox', { name: 'Start', exact: true })).toHaveCount(0);
     await toggle(page, 'Download window').click();

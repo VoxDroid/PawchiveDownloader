@@ -269,6 +269,41 @@ fn file_item(post: &Post, p: &Planned) -> Item {
     item
 }
 
+/// Adds something to the name of a file, before its extension:
+/// `A/b.png` and ` (1)` give `A/b (1).png`.
+pub fn add_to_name(path: &str, what: &str) -> String {
+    let name = path.rfind('/').map_or(0, |i| i + 1);
+    match path[name..].rfind('.') {
+        Some(dot) if dot > 0 => {
+            let (stem, ext) = path.split_at(name + dot);
+            format!("{stem}{what}{ext}")
+        }
+        _ => format!("{path}{what}"),
+    }
+}
+
+/// The name for a file of a post, numbered when another file of the post has
+/// it. The same content twice keeps one name: it is one file.
+fn free_name<'a>(
+    path: &str,
+    hash: Option<&'a str>,
+    names: &mut HashMap<String, Option<&'a str>>,
+) -> String {
+    let mut name = path.to_string();
+    let mut n = 0;
+    loop {
+        match names.get(&name.to_lowercase()) {
+            Some(other) if other.is_none() || *other != hash => {
+                n += 1;
+                name = add_to_name(path, &format!(" ({n})"));
+            }
+            _ => break,
+        }
+    }
+    names.insert(name.to_lowercase(), hash);
+    name
+}
+
 /// Turns one post into download items: a file item per file (or a single ZIP
 /// item holding them), plus the post text and metadata when asked for.
 ///
@@ -297,10 +332,19 @@ pub fn plan_post(
         }
     };
     let thumbnails = options.mode == DownloadMode::Thumbnails;
-    let planned: Vec<Planned> = chosen
-        .into_iter()
+    // Named with all files of the post in mind: which of two with the same
+    // name gets a number does not depend on which are downloaded now.
+    let mut names = HashMap::new();
+    let planned: Vec<Planned> = post
+        .files
+        .iter()
         .filter(|f| !thumbnails || f.thumbnail_url.is_some())
-        .map(|f| plan_file(post, creator, f, options, known, now_ms))
+        .map(|f| {
+            let mut planned = plan_file(post, creator, f, options, known, now_ms);
+            planned.path = free_name(&planned.path, f.hash.as_deref(), &mut names);
+            planned
+        })
+        .filter(|p| chosen.iter().any(|f| f.index == p.file.index))
         .collect();
     let folder_ctx = cleaned_context(post, creator, None, options, now_ms);
     let folder = build_folder_path(&options.folder_template, &folder_ctx);
@@ -403,6 +447,8 @@ pub fn plan_post(
                 &folder_ctx,
             );
             sanitize_path(&format!("{} - links", archive.trim_end_matches(".zip")))
+        } else if shared_folder {
+            in_folder(&format!("{safe_id}_Links"))
         } else {
             in_folder("Links")
         };
@@ -792,6 +838,47 @@ mod tests {
         assert_eq!(text.path, "Pawchive/9/1_content.txt");
         assert!(per_post_folder("x/{published:YYYY} y"));
         assert!(!per_post_folder("Pawchive/{creator} ({service})"));
+    }
+
+    /// Two files of one post with the same name are both saved, under names
+    /// that stay the same when only one of them is wanted.
+    #[test]
+    fn files_of_one_name_in_a_post_are_numbered() {
+        let mut p = post();
+        p.links = vec!["https://mega.nz/folder/abc#key".into()];
+        p.files.truncate(1);
+        for (n, hash) in [(2, "b"), (3, "a"), (4, "c")] {
+            let mut f = p.files[0].clone();
+            f.index = n;
+            f.name = "A.png".into();
+            f.hash = Some(hash.repeat(64));
+            p.files.push(f);
+        }
+        let mut opts = options(|s| {
+            s.file_template = "{filename}".into();
+            s.folder_template = "All".into();
+            s.save_content = ContentFormat::None;
+            s.save_links = false;
+        });
+        opts.download_links = true;
+        let paths = |indexes: Option<&[u32]>| -> Vec<String> {
+            let items = plan_post(&p, None, &opts, indexes, &HashSet::new(), 0);
+            items.into_iter().map(|i| i.path).collect()
+        };
+        // (The third is the first again.)
+        assert_eq!(
+            paths(None),
+            [
+                "All/a.png",
+                "All/A (1).png",
+                "All/A.png",
+                "All/A (2).png",
+                "All/1_Links/Mega"
+            ]
+        );
+        assert_eq!(paths(Some(&[4])), ["All/A (2).png", "All/1_Links/Mega"]);
+        assert_eq!(add_to_name("A.b/c", " (1)"), "A.b/c (1)");
+        assert_eq!(add_to_name("A/.c", " (1)"), "A/.c (1)");
     }
 
     #[test]

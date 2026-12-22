@@ -143,6 +143,17 @@
   let folderError = $state<string | null>(null);
   let folderBusy = $state(false);
 
+  /** The ready-made folders, and the template in use when it is another. */
+  const folderChoices = $derived.by(() => {
+    const ready = Object.entries(FOLDER_TEMPLATE_PRESETS).map(([name, value]) => ({
+      value: value as string,
+      label: t(`preset.${name}`),
+    }));
+    return ready.some((c) => c.value === s.folderTemplate)
+      ? ready
+      : [...ready, { value: s.folderTemplate, label: t('preset.custom') }];
+  });
+
   async function saveFolder() {
     const path = folderInput.trim().replace(/\/+$/, '');
     if (!/^\/(storage|sdcard)(\/|$)/.test(path) || path.split('/').includes('..')) {
@@ -503,6 +514,14 @@
         </Button>
       </div>
     </SettingRow>
+    <SettingRow label={t('settings.folders')} description={t('settings.foldersHint')}>
+      <Select
+        label={t('settings.folders')}
+        value={s.folderTemplate}
+        onchange={(v) => set('folderTemplate', v)}
+        options={folderChoices}
+      />
+    </SettingRow>
     <SettingRow label={t('settings.mode')} description={t('settings.modeHint')}>
       <Segmented
         label={t('settings.mode')}
@@ -615,7 +634,7 @@
         }))}
       />
     </SettingRow>
-    <SettingRow label={t('settings.conflict')}>
+    <SettingRow label={t('settings.conflict')} description={t('settings.conflictHint')}>
       <Select
         label={t('settings.conflict')}
         value={s.conflictAction}

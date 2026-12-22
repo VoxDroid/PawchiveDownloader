@@ -38,6 +38,8 @@ All notable changes to Pawchive Downloader. The format follows
   languages: the live demo, a short narrated film, a full comparison page, a
   build-and-develop guide, site search and a switcher for every look. Its
   source is in `site/`.
+- **Folders** in Settings > Downloads: a folder for each post, or everything
+  of a creator in one, without looking for the templates (#66).
 
 ### Changed
 
@@ -103,6 +105,11 @@ All notable changes to Pawchive Downloader. The format follows
 
 ### Fixed
 
+- **Files of different posts in one folder are all kept.** With a folder for
+  each creator, a file with the same name as one of another post was left out,
+  or written over it with "Replace it". Now the second gets the ID of its post
+  in the name. Two files with one name in the same post are numbered, and what
+  a post shares elsewhere has a folder of its own there (`<post ID>_Links`).
 - **Back on Android** goes from a post to its creator and on to the start, as
   the arrow in the app does, and from the start it always leaves the app
   running, so downloads go on. It used to leave the app from any post, and

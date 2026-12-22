@@ -42,6 +42,7 @@ const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY, position INTEGER NOT NULL, data TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS files (hash TEXT PRIMARY KEY, post TEXT NOT NULL, path TEXT NOT NULL, at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS files_path ON files (path);
 CREATE TABLE IF NOT EXISTS posts (key TEXT PRIMARY KEY, title TEXT NOT NULL, at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS history (id TEXT PRIMARY KEY, finished_at INTEGER NOT NULL, data TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS history_finished ON history (finished_at);
@@ -256,6 +257,19 @@ impl Store {
             )
             .map(|_| ())
             .map_err(err)
+    }
+
+    /// The post whose file was saved last under one of these paths (one path,
+    /// as its ways to be written).
+    pub fn post_of_file(&self, paths: [&str; 2]) -> Option<String> {
+        self.conn
+            .lock()
+            .query_row(
+                "SELECT post FROM files WHERE path IN (?1, ?2) ORDER BY at DESC, rowid DESC LIMIT 1",
+                paths,
+                |r| r.get(0),
+            )
+            .ok()
     }
 
     /// Remembers that a post was opened (read markers).
