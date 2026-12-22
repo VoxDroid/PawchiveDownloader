@@ -128,17 +128,18 @@ fn build_with(
             if let Some(system) = system_proxy() {
                 let system = system?;
                 let except = reqwest::NoProxy::from_string(&system.except);
-                let all = reqwest::Proxy::all(&system.url).map_err(|e| e.to_string())?;
+                let all = reqwest::Proxy::all(&system.url).map_err(text_of)?;
                 builder = builder.proxy(all.no_proxy(except));
             }
         }
         ProxyMode::None => builder = builder.no_proxy(),
-        ProxyMode::Tor => {
-            builder = builder.proxy(reqwest::Proxy::all(TOR_PROXY).expect("a valid proxy address"));
-        }
-        ProxyMode::Custom => {
-            validate_proxy_url(&proxy.url)?;
-            let all = reqwest::Proxy::all(proxy.url.trim()).expect("an address checked above");
+        ProxyMode::Tor | ProxyMode::Custom => {
+            let address = match proxy.mode {
+                ProxyMode::Tor => TOR_PROXY,
+                _ => proxy.url.trim(),
+            };
+            let all = validate_proxy_url(address)
+                .and_then(|()| reqwest::Proxy::all(address).map_err(text_of))?;
             builder = builder.proxy(all);
         }
     }
@@ -146,7 +147,11 @@ fn build_with(
 }
 
 fn finish(builder: reqwest::ClientBuilder) -> Result<reqwest::Client, String> {
-    builder.build().map_err(|e| e.to_string())
+    builder.build().map_err(text_of)
+}
+
+fn text_of(error: reqwest::Error) -> String {
+    error.to_string()
 }
 
 #[cfg(test)]
