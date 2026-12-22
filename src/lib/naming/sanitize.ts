@@ -51,7 +51,7 @@ export function sanitizeSegment(input: string, fallback = '_'): string {
   value = value.replace(/\s+/g, ' ').trim();
   value = value.replace(/^[.~\s]+/, '').replace(/[.\s]+$/, '');
   if (!value) value = fallback;
-  const stem = value.split('.')[0] ?? value;
+  const stem = value.split('.')[0]!;
   if (RESERVED.test(stem)) value = `_${value}`;
   if (SHELL_EXTENSIONS.test(value)) value = `${value}_`;
   value = truncateKeepingExtension(value, MAX_SEGMENT_LENGTH);
@@ -78,9 +78,8 @@ function fitPathLength(segments: string[]): string {
   while (total() > MAX_PATH_LENGTH) {
     let longest = 0;
     for (let i = 1; i < segments.length - 1; i++) {
-      if ((segments[i]?.length ?? 0) > (segments[longest]?.length ?? 0)) longest = i;
+      if (segments[i]!.length > segments[longest]!.length) longest = i;
     }
-    if (segments.length === 1) longest = 0;
     const current = segments[longest] as string;
     const excess = total() - MAX_PATH_LENGTH;
     const target = Math.max(8, current.length - excess);
@@ -96,10 +95,8 @@ function fitPathLength(segments: string[]): string {
       }
       break;
     }
-    segments[longest] =
-      longest === segments.length - 1
-        ? truncateKeepingExtension(current, target)
-        : current.slice(0, target).replace(/[\s.]+$/, '') || '_';
+    // Always a folder: one name alone is never this long.
+    segments[longest] = current.slice(0, target).replace(/[\s.]+$/, '');
   }
   return segments.join('/');
 }

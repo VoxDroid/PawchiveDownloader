@@ -18,6 +18,7 @@
     { id: 'batch', icon: 'playlistPlus', group: 'basics' },
     { id: 'search', icon: 'search', group: 'basics' },
     { id: 'sites', icon: 'earth', group: 'basics' },
+    { id: 'layouts', icon: 'grid', group: 'features' },
     { id: 'formats', icon: 'folderZip', group: 'features' },
     { id: 'queue', icon: 'queue', group: 'features' },
     { id: 'resume', icon: 'fileCheck', group: 'features' },

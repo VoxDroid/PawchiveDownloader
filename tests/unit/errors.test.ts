@@ -23,6 +23,22 @@ describe('describeError', () => {
     expect(describeError('timed out')).toMatch(/too long/);
   });
 
+  it('knows every other code the Rust side sends', () => {
+    for (const [code, text] of [
+      ['storage-access', /cannot save files yet/],
+      ['no-app', /No app on this device/],
+      ['too-large', /too big/],
+      ['not-text', /not a text file/],
+      ['file-type', /cannot be opened here/],
+      ['could not connect', /Could not reach the server/],
+      ['connection dropped', /interrupted/],
+      ['the disk is full', /disk is full/],
+      ['permission denied', /does not take files/],
+      ["the site's media servers are not answering (n1.pawchive.pw)", /overloaded/],
+    ] as const)
+      expect(describeError(code), code).toMatch(text);
+  });
+
   it('explains HTTP statuses', () => {
     expect(describeError('HTTP 404')).toBe('Not on the server (HTTP 404)');
     expect(describeError('HTTP 403')).toMatch(/denied/);

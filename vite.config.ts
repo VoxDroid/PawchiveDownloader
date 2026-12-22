@@ -59,7 +59,7 @@ export default defineConfig({
   css: { postcss: { plugins: [hoverOnly] } },
   clearScreen: false,
   server: {
-    port: 1420,
+    port: Number(process.env.UI_PORT ?? 1420),
     strictPort: true,
     host: host || false,
     hmr: host ? { protocol: 'ws', host, port: 1421 } : undefined,

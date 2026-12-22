@@ -3,7 +3,8 @@
 //
 // Usage: pnpm screenshots   (starts `pnpm dev` itself if it is not running)
 // Set PW_CHANNEL=msedge to use an installed Edge, SHOTS=android for the
-// phone screenshots only (the Android layout, from `?platform=android`).
+// phone screenshots only (the Android layout, from `?platform=android`) or
+// SHOTS=layouts for the layouts only.
 import { spawn } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import { chromium } from '@playwright/test';
@@ -107,6 +108,34 @@ if (process.env.SHOTS === 'android') {
   process.exit(0);
 }
 
+/** The same creator in each layout; Standard is the `creator` picture. */
+async function layoutShots() {
+  const sizes = {
+    simple: { width: 420, height: 720 },
+    power: { width: 1280, height: 800 },
+    gallery: { width: 1280, height: 800 },
+  };
+  for (const [name, viewport] of Object.entries(sizes)) {
+    const view = await browser.newPage({ viewport, deviceScaleFactor: 1.5 });
+    await view.goto(`${BASE}/?layout=${name}`);
+    const bar = view.getByRole('textbox', { name: /Paste a Pawchive/ });
+    await bar.fill('https://pawchive.pw/patreon/user/48151623');
+    await bar.press('Enter');
+    await view.getByText('50 of 50 loaded').waitFor();
+    for (const i of [1, 2, 4]) await view.getByRole('option').nth(i).click();
+    await view.waitForTimeout(900);
+    await view.screenshot({ path: `${OUT}/layout-${name}.png` });
+    console.log(`${OUT}/layout-${name}.png`);
+    await view.close();
+  }
+}
+if (process.env.SHOTS === 'layouts') {
+  await layoutShots();
+  await browser.close();
+  server?.kill();
+  process.exit(0);
+}
+
 // The welcome screen of a first start.
 const welcome = await browser.newPage({
   viewport: { width: 1280, height: 800 },
@@ -123,7 +152,7 @@ const page = await browser.newPage({
   viewport: { width: 1280, height: 800 },
   deviceScaleFactor: 1.5,
 });
-await page.goto(BASE);
+await page.goto(`${BASE}/?layout=standard`);
 await page.getByRole('heading', { name: 'What would you like to download?' }).waitFor();
 
 async function shot(name) {
@@ -291,6 +320,7 @@ await page
 await noToast();
 await shot('batch-light');
 
+await layoutShots();
 await phoneShots();
 await browser.close();
 server?.kill();

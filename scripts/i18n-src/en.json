@@ -205,7 +205,7 @@
   "help.formats.title": "Separate files, ZIP and thumbnails",
   "help.formats.body": "Separate files saves each post into its own folder, named by the templates in Settings. ZIP writes one archive per post, with no size limit; Settings can split very large posts into parts.\nThumbnails saves only the previews and post text. It is the fallback for when Pawchive's media servers are down.",
   "help.queue.title": "The download queue",
-  "help.queue.body": "Downloads run in queue order, up to the number of simultaneous downloads set in Settings. Move a waiting download up or to the top to run it sooner.\nPause keeps partly downloaded files; Resume continues them. Failed files are retried automatically with growing pauses, and you can retry them by hand from the item list.",
+  "help.queue.body": "Downloads run in queue order, up to the number of simultaneous downloads set in Settings. Move a waiting download up or to the top to run it sooner.\nPause keeps partly downloaded files; Resume continues them. Failed files are retried automatically with growing pauses, and you can retry them by hand from the item list. Show items on a download with failed files says why they failed and what to do about it.",
   "help.resume.title": "Resuming and checksums",
   "help.resume.body": "Files are written as .part files and continue where they stopped after a pause, a dropped connection or a restart of the app. Each finished file is checked against the SHA-256 checksum in its Pawchive address, and downloaded again if it does not match.",
   "help.preview.title": "Preview-only files",
@@ -217,7 +217,7 @@
   "help.naming.title": "File and folder names",
   "help.naming.body": "Templates in Settings decide where files go inside the download folder, for example Pawchive/{creator}/{published:YYYY-MM-DD} {title}. Every value is cleaned so it is valid on Windows, macOS and Linux and cannot leave the download folder.",
   "help.network.title": "Proxy and Tor",
-  "help.network.body": "Settings, Network can send every request through a proxy (http, https or socks5) or through Tor running on this computer. A speed limit keeps downloads from taking all your bandwidth.",
+  "help.network.body": "Settings, Network can send every request through a proxy (http, https or socks5) or through Tor running on this computer. A speed limit keeps downloads from taking all your bandwidth.\nIf a site cannot be reached, press Check my connection there: it says what is wrong and looks for Tor or a VPN program that can be used. Pictures and videos in the app go through the proxy too.",
   "help.tray.title": "Tray and background",
   "help.tray.body": "Closing the window keeps the app in the tray, where downloads and watchlist checks continue. The tray menu pauses or resumes everything, checks the watchlist and quits. Progress also shows on the taskbar button.",
   "help.polite.title": "Why downloads are paced",
@@ -501,7 +501,7 @@
   "settings.outsideLinksHint.android": "Also downloads what posts share on Mega (decrypted on this device), Google Drive, Dropbox, Pixeldrain, GoFile, MediaFire and direct file links, into a Links folder in the post.",
   "help.outside.body.android": "Turn on Settings > Downloads > Download outside links (or the Outside links box when downloading) and the files posts share on Mega, Google Drive, Dropbox, Pixeldrain, GoFile, MediaFire and direct links are downloaded into a Links folder in the post.\nMega files are decrypted on this device with the key in the link; the key is never sent anywhere.\nEach link in a post's Links tab also has its own download button.\nSettings > Downloads > Unpack ZIP archives unpacks ZIPs next to themselves, trying the passwords the post mentions.",
   "settings.search.android": "Search settings",
-  "help.network.body.android": "Settings, Network can send every request through a proxy (http, https or socks5) or through Tor running on this device. A speed limit keeps downloads from taking all your bandwidth.",
+  "help.network.body.android": "Settings, Network can send every request through a proxy (http, https or socks5) or through Tor running on this device. A speed limit keeps downloads from taking all your bandwidth.\nIf a site cannot be reached, press Check my connection there: it says what is wrong and looks for Tor or a VPN program that can be used. Pictures and videos in the app go through the proxy too.",
   "help.post.body.android": "A post shows every file with a thumbnail. Tap files to select them and use the type chips to filter. Files you already have are marked Saved.\nThe Text tab shows the post's description. Save post text stores it next to the files as content.txt.",
   "help.gallery.body.android": "Library shows the images and videos the app downloaded, by creator and post, straight from the device's storage: no site and no network needed. Search, show only images or videos, and pick the tile size.\nIt also shows images and videos already in your download folders that the app has no record of (saved by another install, the browser extension, or before the history was cleared), placed by their folder names.\nTap a file to look at it: swipe or use the arrows to move, the play button starts a slideshow, pinch or the + and - buttons zoom, a double tap shows the actual size, and a zoomed image moves with one finger. Videos play with seeking.\nThumbnails are made once and kept in the app's data folder. Files deleted or moved since are left out and counted, and Statistics can fetch them again.\nIn Browse, videos from the site play in the viewer too, with the play button on their tile.",
   "settings.blurPreviewsHint.android": "Thumbnails, avatars, banners and the Library stay blurred until you touch them, for sharing the screen or using the app in public.",
@@ -615,5 +615,7 @@
   "fix.full": "Free some space or choose another folder, then retry.",
   "why.folder": "The folder does not take files.",
   "fix.folder": "It is protected, or another program holds the file. Choose another folder, then retry.",
-  "fix.other": "Retry once. If it fails again, the logs say more."
+  "fix.other": "Retry once. If it fails again, the logs say more.",
+  "help.layouts.title": "Layouts",
+  "help.layouts.body": "Settings, Layout changes how the window is arranged, never what the app can do. Simple is one small window: paste, pick, done. Standard has the menu, the posts and their details side by side. Power shows posts as a table you can sort, with the download list always in view. Gallery puts the pictures first.\nBelow the four you can switch each part on or off and make your own. The button beside Minimize goes to the small window and back."
 }

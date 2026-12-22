@@ -8,6 +8,22 @@ All notable changes to Pawchive Downloader. The format follows
 
 ### Added
 
+- **Layouts**: Settings > Layout arranges the window in one of four ways.
+  Simple is one small window (paste, pick, done); Standard has the menu, the
+  posts and their details side by side; Power shows posts in a table that
+  sorts, with the download list always in view; Gallery puts the pictures
+  first. Each part can also be switched by itself. Only the arrangement
+  changes: every feature is in all of them. New installs start in Simple,
+  existing ones stay in Standard.
+- **Connection help** in Settings > Network, and wherever a site cannot be
+  reached: it tries each site, says in plain words what is wrong, and finds
+  Tor or a VPN program running on the computer that can be used with one
+  press.
+- **Why files failed**: a download with failed files says the reasons in
+  plain words and what helps with each.
+- Posts as pictures, a list or a table, with the details of the post you
+  picked beside them, and arrow keys that move through all three.
+- Five more themes: Ocean, Cherry, Pitch black, Paper and Mint.
 - A website at https://voxdroid.github.io/PawchiveDownloader/ in all nine
   languages: the live demo, a short narrated film, a full comparison page, a
   build-and-develop guide, site search and a switcher for every look. Its
@@ -15,6 +31,11 @@ All notable changes to Pawchive Downloader. The format follows
 
 ### Changed
 
+- The app draws its own title bar, dropdowns and tooltips (with the keys
+  shown as keys), and pages, buttons and lists move more smoothly. Animations
+  still follow the setting and the system's reduced motion.
+- The request to support the project is a line after a larger download and on
+  the About page instead of a card in Downloads.
 - docs/COMPARISON.md checked again on 11 December 2026 against each
   project's own pages. Several tools changed since November: whyamihere773's
   app now has an offline gallery and retries failed files by itself, and
@@ -26,6 +47,15 @@ All notable changes to Pawchive Downloader. The format follows
 
 ### Security
 
+- **Pictures and videos go through your proxy**: previews of the sites were
+  loaded by the window itself, around the proxy or Tor set in the app. The
+  app now fetches them like everything else, and the window is not allowed to
+  reach any site.
+- **System proxy**: "Use system settings" now uses the proxy set in Windows
+  and macOS; it was ignored before. A setup script (PAC) cannot be read, and
+  Connection help says so.
+- **No silent direct connections**: a proxy address the app cannot use is
+  refused when you enter it, instead of leading to a direct connection.
 - **The browser bridge checks every address it is sent**: links found in a
   post's text, file addresses and thumbnail addresses are all checked before
   anything is fetched. Before, only links sent without any post text were

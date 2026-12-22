@@ -40,7 +40,10 @@ Your downloads go to the folder you choose.
   and their subdomains), only the ones you use: to read posts and creators
   and to download files. The app identifies itself as
   `PawchiveDownloader/<version>` with a contact address, as the sites ask of
-  programs. Requests go through the proxy or Tor if you set one.
+  programs. Requests go through the proxy or Tor if you set one, and so do
+  the pictures and videos shown in the app: the window itself is not allowed
+  to reach any site. Connection help, only when you press it, asks each site
+  for one small answer and looks for Tor and proxy programs on this computer.
 - **File hosts** (Mega, Google Drive, Dropbox, Pixeldrain, GoFile,
   MediaFire), only when you download a post's outside links. GoFile is used
   through a guest account it creates for every visitor. Mega keys stay on

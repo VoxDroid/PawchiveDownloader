@@ -358,7 +358,7 @@ export function resolveLocale(preference: Settings['language'], uiLanguage: stri
   const lang = uiLanguage.replace('-', '_').toLowerCase();
   if (lang.startsWith('zh')) return 'zh_CN';
   if (lang.startsWith('pt')) return 'pt_BR';
-  const base = lang.split('_')[0] ?? 'en';
+  const base = lang.split('_')[0]!;
   return (LOCALES as readonly string[]).includes(base) ? (base as Locale) : 'en';
 }
 

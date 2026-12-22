@@ -10,12 +10,17 @@ export default defineConfig({
     include: ['tests/unit/**/*.test.ts'],
     setupFiles: ['tests/setup.ts'],
     restoreMocks: true,
+    // Loading the modules afresh takes a while on a busy computer.
+    testTimeout: 20_000,
     coverage: {
       provider: 'v8',
-      include: ['src/lib/**/*.ts'],
-      // The demo backend and thin Tauri wrappers are exercised by the UI tests.
-      exclude: ['src/lib/**/*.d.ts', 'src/lib/mock.ts', 'src/lib/files.ts'],
+      // The logic of the interface. Its components run in the UI tests.
+      include: ['src/lib/**/*.ts', 'src/ui/state/*.ts', 'src/ui/actions/*.ts', 'src/ui/*.ts'],
+      // The demo backend stands in for the Rust side in the UI tests; the
+      // icons are generated.
+      exclude: ['src/lib/**/*.d.ts', 'src/lib/mock.ts', 'src/ui/*.generated.ts'],
       reporter: ['text', 'text-summary', 'lcov', 'html'],
+      thresholds: { 100: true },
     },
   },
 });

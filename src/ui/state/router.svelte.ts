@@ -51,12 +51,10 @@ export function go(route: Route, section = '', replace = false): void {
   router.section = section;
 }
 
-if (typeof window !== 'undefined') {
-  window.addEventListener('popstate', () => {
-    router.route = fromHash();
-    router.section = location.hash.split('/')[1] ?? '';
-  });
-}
+window.addEventListener('popstate', () => {
+  router.route = fromHash();
+  router.section = location.hash.split('/')[1] ?? '';
+});
 
 /** What Browse should show; set by links, history, favorites and the watchlist. */
 export const browse = $state({ input: '', nonce: 0 });

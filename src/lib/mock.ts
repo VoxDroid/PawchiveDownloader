@@ -40,6 +40,13 @@ import {
 
 type Handler = (args: Record<string, unknown>) => unknown;
 
+/** What a test may set before or while the demo runs. */
+interface Demo {
+  answers?: Record<string, { value?: unknown; fail?: unknown; patch?: object }>;
+  calls?: Array<[string, Record<string, unknown>]>;
+  emit?: (event: string, payload: unknown) => void;
+}
+
 const ORIGIN = 'https://pawchive.pw';
 /** The demo shows the app's real version (screenshots, the About page). */
 const VERSION = pkg.version;
@@ -1231,12 +1238,20 @@ export function createMockBackend(): Backend {
     }),
   };
 
+  // For the UI tests (tests/e2e/demo.ts): answers and failures of their own.
+  const demo = ((window as { __demo?: Demo }).__demo ??= {});
+  demo.emit = (event, payload) => listeners.get(event)?.forEach((handler) => handler(payload));
+
   return {
     async invoke<T>(command: string, args: Record<string, unknown> = {}): Promise<T> {
       const handler = handlers[command];
       if (!handler) throw new Error(`Demo backend has no "${command}"`);
+      (demo.calls ??= []).push([command, args]);
       await new Promise((r) => setTimeout(r, 40));
-      return handler(args) as T;
+      const own = demo.answers?.[command];
+      if (own?.fail) throw own.fail;
+      if (own && 'value' in own) return structuredClone(own.value) as T;
+      return (own?.patch ? { ...(handler(args) as object), ...own.patch } : handler(args)) as T;
     },
     async listen<T>(event: string, handler: (payload: T) => void) {
       const set = listeners.get(event) ?? new Set();

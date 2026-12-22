@@ -17,13 +17,15 @@ Linux, Android System WebView on Android) and talks to the core through typed co
                                              |     `-- jobs/archive.rs   ZIP64 writer
                                              |-- pawchive/        API client, normalizing, relay links
                                              |-- hosts/           Mega, Drive, Dropbox, Pixeldrain, GoFile, MediaFire
-                                             |-- net/             HTTP client, limiter, speed limit
+                                             |-- net/             HTTP client, limiter, speed limit, proxies,
+                                             |                    pictures of the sites (pdl-site protocol)
                                              |-- naming/          templates, safe file names
                                              |-- store/           SQLite library
                                              |-- gallery.rs       the Library and the pdl-media protocol
                                              |-- library.rs       statistics, missing-file check
                                              |-- organize.rs      Tools: organize downloaded files, undo
                                              |-- bridge.rs        the browser extension's local server
+                                             |-- window.rs        the desktop window: size, layout changes
                                              |-- power.rs         keep awake, free space, sleep, shut down
                                              |-- watch.rs         watchlist scheduler
                                              |-- android.rs       Android shell (with Kotlin in gen/android/)
@@ -103,8 +105,22 @@ Videos are served in byte ranges (at most 4 MB per answer), so they start and
 seek without being read whole. Thumbnails are made on first request with the
 `image` crate, by up to half the processor's cores at a time (two to six),
 and cached in `thumbs/`. The content
-security policy allows `pdl-media:` for `img-src` and `media-src`, next to the
-three sites' hosts; a test keeps every site in it.
+security policy allows `pdl-media:` and `pdl-site:` for `img-src` and
+`media-src`, and no site.
+
+**`net/remote.rs`** answers the `pdl-site` protocol: the window asks it for
+the pictures and videos of the sites, and the core fetches them with the
+app's own client, so they take the proxy or Tor like every other request. It
+serves only images and videos of the three sites' hosts, and passes byte
+ranges on so videos seek. `siteSrc()` in `src/lib/media.ts` makes the
+addresses.
+
+**`net/connection.rs`** is Connection help: it asks each site for one small
+answer, sorts what comes back into a few plain problems, and looks for SOCKS
+and HTTP proxies on the usual local ports (Tor, Tor Browser, common VPN
+programs). While Tor or a proxy of your own is set, what it finds is not tried
+on the sites. **`net/system_proxy.rs`** reads the proxy set in Windows and
+macOS.
 
 **`watch.rs`** checks followed creators on the interval from Settings; the
 first good check of a creator only records a baseline (also after checks that
@@ -161,6 +177,16 @@ theme and accent.
 `src/features/` holds one folder per page. State lives in small rune stores in
 `src/ui/state/`.
 
+A layout (`src/lib/layout.ts`) is four settings: the side menu, the details
+beside the posts, the download list along the bottom, and how posts are shown
+(pictures, list or table). Simple, Standard, Power and Gallery are names for
+four mixes of them, and nothing else depends on the layout: pages ask for the
+parts, never for the name. A fresh install starts in Simple, and a library
+from before layouts existed gets Standard, the arrangement it already had.
+The window has no system frame; `WindowBar.svelte` draws the title bar and
+`window.rs` sizes the window when the small one and the large one change
+places, keeping it on the screen.
+
 On Android, `html.android` is set and phones (narrower than 760 px) get the
 `.phone` layout: a bottom bar with a More sheet instead of the sidebar, and
 page styles in `max-width: 760px` media queries (the desktop window is never
@@ -183,6 +209,13 @@ from compact sources in `scripts/i18n-src/` (see
 | Engine end to end              | `cargo test` + wiremock        | `src-tauri/tests/engine.rs`             |
 | Interface logic and components | Vitest + Testing Library       | `tests/unit/`                           |
 | Interface flows                | Playwright on the demo backend | `tests/e2e/`                            |
+
+Interface logic (`src/lib/`, `src/ui/state/`, `src/ui/actions/`) has to be
+covered completely: `pnpm test:coverage` fails below 100% of lines, branches
+and functions. `tests/unit/api.test.ts` checks that every command the
+interface sends exists in the core and takes the arguments it is given.
+`pnpm test:e2e:coverage` records which parts of the pages and components the
+browser tests reach and lists what they do not.
 
 The integration tests run the real engine against a mock Pawchive: whole
 creators, Range resume, rate limits, checksum failures, relay links, ZIP output,

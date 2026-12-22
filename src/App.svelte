@@ -640,7 +640,7 @@
         use:fitText={app.locale}
       >
         {#each TABS as id (id)}
-          {@const item = ROUTES.find((r) => r.id === id)}
+          {@const item = ROUTES.find((r) => r.id === id)!}
           <a
             href="#{id}"
             class:active={router.route === id && !moreOpen}
@@ -652,7 +652,7 @@
             }}
           >
             <span class="pill">
-              <Icon name={item?.icon ?? 'compass'} />
+              <Icon name={item.icon} />
               {#if id === 'downloads' && progress.active > 0}
                 <span class="badge mono-num">{progress.active}</span>
               {:else if id === 'watchlist' && app.watchNew > 0}
