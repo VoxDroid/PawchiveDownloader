@@ -18,7 +18,11 @@ pub const KOFI_PAGE: &str = "https://ko-fi.com/izeno";
 
 /// "official" for builds from the release repository, "source" otherwise.
 pub fn channel() -> &'static str {
-    match option_env!("PAWCHIVE_BUILD_CHANNEL") {
+    channel_of(option_env!("PAWCHIVE_BUILD_CHANNEL"))
+}
+
+fn channel_of(built_as: Option<&str>) -> &'static str {
+    match built_as {
         Some("official") => "official",
         _ => "source",
     }
@@ -87,9 +91,14 @@ pub fn evaluate(current: &str, body: &str) -> UpdateInfo {
 }
 
 pub async fn check(http: &reqwest::Client) -> UpdateInfo {
+    check_at(http, RELEASES_API, LATEST_RELEASE_API).await
+}
+
+/// `check` with the addresses given (tests use a local server).
+async fn check_at(http: &reqwest::Client, releases: &str, latest: &str) -> UpdateInfo {
     let current = env!("CARGO_PKG_VERSION");
     let response = http
-        .get(RELEASES_API)
+        .get(releases)
         .header("Accept", "application/vnd.github+json")
         .header("X-GitHub-Api-Version", "2022-11-28")
         .send()
@@ -110,7 +119,7 @@ pub async fn check(http: &reqwest::Client) -> UpdateInfo {
     };
     if list_result.error.as_deref() == Some("no-release") {
         if let Ok(r) = http
-            .get(LATEST_RELEASE_API)
+            .get(latest)
             .header("Accept", "application/vnd.github+json")
             .header("X-GitHub-Api-Version", "2022-11-28")
             .send()
@@ -152,5 +161,121 @@ mod tests {
             Some("unexpected")
         );
         assert_eq!(channel(), "source");
+    }
+
+    use wiremock::matchers::{header, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    #[test]
+    fn only_release_builds_call_themselves_official() {
+        assert_eq!(channel_of(Some("official")), "official");
+        assert_eq!(channel_of(Some("fork")), "source");
+        assert_eq!(channel_of(None), "source");
+    }
+
+    async fn answers(server: &MockServer, at: &str, status: u16, body: &str) {
+        Mock::given(path(at))
+            .and(header("accept", "application/vnd.github+json"))
+            .respond_with(ResponseTemplate::new(status).set_body_string(body))
+            .mount(server)
+            .await;
+    }
+
+    /// What the check says when the repository answers like this.
+    async fn said(list: (u16, &str), latest: (u16, &str)) -> UpdateInfo {
+        let server = MockServer::start().await;
+        answers(&server, "/releases", list.0, list.1).await;
+        answers(&server, "/latest", latest.0, latest.1).await;
+        let http = reqwest::Client::builder().no_proxy().build().unwrap();
+        check_at(
+            &http,
+            &format!("{}/releases", server.uri()),
+            &format!("{}/latest", server.uri()),
+        )
+        .await
+    }
+
+    #[tokio::test]
+    async fn finds_a_newer_release() {
+        let newer = r#"[{"tag_name":"v999.0.0"}]"#;
+        let info = said((200, newer), (404, "")).await;
+        assert!(info.available);
+        assert_eq!(info.latest.as_deref(), Some("999.0.0"));
+        assert_eq!(info.current, env!("CARGO_PKG_VERSION"));
+        assert_eq!(info.error, None);
+    }
+
+    #[tokio::test]
+    async fn asks_for_the_latest_release_when_the_list_has_none() {
+        let one = r#"{"tag_name":"v999.0.0"}"#;
+        for list in [(200, "[]"), (404, "")] {
+            let info = said(list, (200, one)).await;
+            assert!(info.available, "{list:?}");
+            assert_eq!(info.latest.as_deref(), Some("999.0.0"));
+        }
+        for latest in [
+            (404, ""),
+            (200, "soon"),
+            (200, r#"{"tag_name":"v999.0.0","draft":true}"#),
+            (200, r#"{"tag_name":"v999.0.0","prerelease":true}"#),
+        ] {
+            let info = said((404, ""), latest).await;
+            assert!(!info.available, "{latest:?}");
+            assert_eq!(info.error.as_deref(), Some("no-release"));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_failed_check_says_why() {
+        let info = said((500, ""), (200, "")).await;
+        assert_eq!(info.error.as_deref(), Some("HTTP 500"));
+        assert_eq!(info.url, KOFI_PAGE);
+        let http = reqwest::Client::builder().no_proxy().build().unwrap();
+        let nobody = "http://127.0.0.1:0";
+        let info = check_at(&http, nobody, nobody).await;
+        assert_eq!(info.error.as_deref(), Some("could not connect"));
+        assert!(!info.available);
+        // With no way out at all, the real check says so too.
+        let info = check(&crate::net::http::blocked_client()).await;
+        assert!(info.error.is_some() && info.latest.is_none());
+    }
+
+    /// Answers every request with the start of an answer and hangs up: a
+    /// whole 404 for paths that have "gone" in them.
+    async fn cuts_answers_short() -> String {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            loop {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                tokio::spawn(async move {
+                    let mut buffer = [0u8; 2048];
+                    let read = stream.read(&mut buffer).await.unwrap_or(0);
+                    let gone = buffer[..read].windows(4).any(|w| w == b"gone");
+                    let reply: &[u8] = if gone {
+                        b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    } else {
+                        b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n[{"
+                    };
+                    let _ = stream.write_all(reply).await;
+                });
+            }
+        });
+        url
+    }
+
+    #[tokio::test]
+    async fn a_connection_lost_in_the_answer_is_not_a_release() {
+        let server = cuts_answers_short().await;
+        let http = reqwest::Client::builder().no_proxy().build().unwrap();
+        let info = check_at(&http, &server, &server).await;
+        assert!(info.error.is_some() && !info.available, "{info:?}");
+        // The list is missing and the latest release does not arrive.
+        let info = check_at(&http, &format!("{server}/gone"), &server).await;
+        assert_eq!(info.error.as_deref(), Some("no-release"));
+        // Or cannot be asked for at all.
+        let info = check_at(&http, &format!("{server}/gone"), "http://127.0.0.1:0").await;
+        assert_eq!(info.error.as_deref(), Some("no-release"));
     }
 }

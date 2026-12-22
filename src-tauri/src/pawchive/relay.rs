@@ -36,18 +36,22 @@ fn attributes(source: &str) -> HashMap<String, String> {
 }
 
 pub fn is_relay_url(url: &str) -> bool {
-    let Ok(parsed) = Url::parse(url) else {
-        return false;
-    };
+    relay_url(url).is_some()
+}
+
+/// The address, when it is one of a relay.
+fn relay_url(url: &str) -> Option<Url> {
+    let parsed = Url::parse(url).ok()?;
     let host = parsed.host_str().unwrap_or("").to_ascii_lowercase();
-    parsed.scheme() == "https"
+    let relay = parsed.scheme() == "https"
         && is_site_host(&host)
         && host.starts_with('t')
         && host
             .split('.')
             .next()
             .is_some_and(|label| label[1..].chars().all(|c| c.is_ascii_digit()))
-        && parsed.path().starts_with("/f/")
+        && parsed.path().starts_with("/f/");
+    relay.then_some(parsed)
 }
 
 fn expiry_of(url: &Url) -> Option<i64> {
@@ -70,10 +74,12 @@ pub fn parse_relay_links(html: &str) -> RelayIndex {
     let mut index = RelayIndex::default();
     for caps in ANCHOR_RE.captures_iter(html) {
         let attrs = attributes(&caps[1]);
-        let Some(href) = attrs.get("href").filter(|h| is_relay_url(h)) else {
+        let relay = attrs
+            .get("href")
+            .and_then(|h| relay_url(h).map(|url| (h, url)));
+        let Some((href, url)) = relay else {
             continue;
         };
-        let Ok(url) = Url::parse(href) else { continue };
         let name = attrs
             .get("download")
             .map(|d| d.trim().to_string())
@@ -159,5 +165,22 @@ mod tests {
         assert!(!is_relay_url("https://n4.pawchive.pw/f/1/a"));
         assert!(!is_relay_url("https://t4.pawchive.pw/data/1"));
         assert!(!is_relay_url("https://t4.evil.com/f/1"));
+    }
+
+    #[test]
+    fn a_link_is_still_offered_by_name_without_a_usable_thumbnail() {
+        let html = r#"<a href="https://t1.pawchive.pw/f/1/a.zip"><img alt="none"></a>
+            <a href="https://t1.pawchive.pw/f/2/b.zip"><img src="http://["></a>
+            <a href="https://t1.pawchive.pw/f/3/c.zip"><img data-src="" src="/thumbnail/x.jpg"></a>
+            <a href="https://t1.pawchive.pw/f/4/">no file name</a>
+            <a href="nonsense">x</a><a name="top">y</a>"#;
+        let index = parse_relay_links(html);
+        assert!(index.by_path.is_empty());
+        assert_eq!(index.by_name.len(), 3);
+        // Without an expiry a link stays good.
+        let link = find_relay(&index, "/x", "c.zip", i64::MAX).unwrap();
+        assert_eq!(link.expires_at, None);
+        assert_eq!(find_relay(&index, "/x", "d.zip", 0), None);
+        assert!(!is_relay_url("nonsense"));
     }
 }

@@ -283,4 +283,28 @@ mod tests {
         let text = links_text("T", "u", &["https://mega.nz/a".into()], &["pw".into()]).unwrap();
         assert_eq!(text, "T\nu\n\nLinks\nhttps://mega.nz/a\n\nPasswords\npw\n");
     }
+
+    #[test]
+    fn stops_collecting_from_an_endless_post() {
+        let links: String = (0..210)
+            .map(|i| format!("<p>https://mega.nz/folder/f{i}#k</p>"))
+            .collect();
+        assert_eq!(file_host_links(&links).len(), 200);
+        let words: String = (0..30).map(|i| format!("<p>pass: word{i}</p>")).collect();
+        assert_eq!(passwords(&words).len(), 20);
+    }
+
+    #[test]
+    fn an_address_without_a_host_is_no_file_host() {
+        assert!(!is_file_host(&Url::parse("data:text/plain,x").unwrap()));
+    }
+
+    #[test]
+    fn a_links_file_names_only_what_there_is() {
+        let one = ["x".to_string()];
+        let links = links_text("T", "u", &one, &[]).unwrap();
+        assert_eq!(links, "T\nu\n\nLinks\nx\n");
+        let words = links_text("T", "u", &[], &one).unwrap();
+        assert_eq!(words, "T\nu\n\nPasswords\nx\n");
+    }
 }

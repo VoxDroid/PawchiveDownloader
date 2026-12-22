@@ -65,7 +65,8 @@ fn picture(kind: String, body: Vec<u8>) -> Served {
 fn wanted(query: Option<&str>) -> Option<String> {
     let (_, address) = url::form_urlencoded::parse(query?.as_bytes()).find(|(k, _)| k == "u")?;
     let url = url::Url::parse(&address).ok()?;
-    (url.scheme() == "https" && Site::from_host(url.host_str()?).is_some()).then(|| url.into())
+    let site = url.host_str().and_then(Site::from_host);
+    (url.scheme() == "https" && site.is_some()).then(|| url.into())
 }
 
 /// The part of a video to ask for: from where the player wants it, at most
@@ -83,10 +84,11 @@ impl SiteMedia {
     fn recall(&self, address: &str) -> Option<Served> {
         let mut kept = self.kept.lock();
         let at = kept.iter().position(|(a, _, _)| a == address)?;
-        let entry = kept.remove(at)?;
-        let served = picture(entry.1.clone(), entry.2.to_vec());
-        kept.push_back(entry);
-        Some(served)
+        kept.remove(at).map(|entry| {
+            let served = picture(entry.1.clone(), entry.2.to_vec());
+            kept.push_back(entry);
+            served
+        })
     }
 
     fn keep(&self, address: &str, kind: &str, body: &[u8]) {
@@ -325,5 +327,88 @@ mod tests {
         assert!(media.recall("large").is_none());
         assert!(media.recall("49").is_some());
         assert_eq!(media.kept.lock().len(), KEEP_ALL / KEEP_EACH);
+    }
+
+    /// A server that gives each connection the next reply (the last one from
+    /// then on), then `more` bytes of nothing, and hangs up.
+    async fn raw(replies: Vec<String>, more: usize) -> (PawchiveClient, SiteMedia) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            let mut i = 0;
+            loop {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let reply = replies[replies.len().min(i + 1) - 1].clone();
+                i += 1;
+                tokio::spawn(async move {
+                    let mut buffer = [0u8; 2048];
+                    let _ = stream.read(&mut buffer).await;
+                    let _ = stream.write_all(reply.as_bytes()).await;
+                    let _ = stream.write_all(&vec![0; more]).await;
+                    let _ = stream.shutdown().await;
+                });
+            }
+        });
+        let http = reqwest::Client::builder().no_proxy().build().unwrap();
+        let client = PawchiveClient::new(http, SiteLimiter::new(5, Duration::ZERO))
+            .with_origin_override(origin);
+        (client, SiteMedia::default())
+    }
+
+    fn head(kind: &str, extra: &str) -> String {
+        format!("HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\nConnection: close\r\n{extra}\r\n")
+    }
+
+    async fn status_of(replies: Vec<String>, more: usize, range: Option<&str>) -> u16 {
+        let (client, media) = raw(replies, more).await;
+        let q = query("https://pawchive.pw/a");
+        media.serve(&client, Some(&q), range).await.status
+    }
+
+    #[tokio::test]
+    async fn too_much_to_hold_is_not_fetched() {
+        let said = head("image/png", "Content-Length: 100000000\r\n");
+        assert_eq!(status_of(vec![said], 0, None).await, 413);
+        // No length given: counted as it comes.
+        let endless = head("image/png", "");
+        let large = LARGEST as usize + 1;
+        assert_eq!(status_of(vec![endless], large, None).await, 413);
+    }
+
+    #[tokio::test]
+    async fn an_answer_that_breaks_off_is_not_shown() {
+        let short = head("image/png", "Content-Length: 100\r\n") + "abc";
+        assert_eq!(status_of(vec![short], 0, None).await, 502);
+        // A video asked for again, in pieces, to a server that is gone by then.
+        let video = head("video/mp4", "Content-Length: 100\r\n");
+        assert_eq!(status_of(vec![video, String::new()], 0, None).await, 502);
+        // No type at all is not a picture.
+        let unnamed = "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n".to_string();
+        assert_eq!(status_of(vec![unnamed], 0, None).await, 415);
+    }
+
+    #[tokio::test]
+    async fn a_whole_video_is_passed_on_and_not_kept() {
+        let (server, client, media) = site().await;
+        Mock::given(path("/v.mp4"))
+            .respond_with(ResponseTemplate::new(200).set_body_raw("whole", "video/mp4"))
+            .expect(2)
+            .mount(&server)
+            .await;
+        let q = query("https://pawchive.pw/v.mp4");
+        for _ in 0..2 {
+            let served = media.serve(&client, Some(&q), Some("bytes=0-")).await;
+            assert_eq!((served.status, &served.body[..]), (200, &b"whole"[..]));
+        }
+    }
+
+    #[tokio::test]
+    async fn nothing_is_fetched_once_the_app_is_closing() {
+        let (server, client, media) = site().await;
+        media.slots.close();
+        let q = query("https://pawchive.pw/a.jpg");
+        assert_eq!(media.serve(&client, Some(&q), None).await.status, 503);
+        assert!(server.received_requests().await.unwrap().is_empty());
     }
 }

@@ -177,10 +177,9 @@ pub fn inline_images(content_html: &str, site: Site) -> Vec<RawFile> {
             });
             continue;
         }
-        if !is_site_url(&src) {
+        let Some(url) = Url::parse(&src).ok().filter(|_| is_site_url(&src)) else {
             continue;
-        }
-        let Ok(url) = Url::parse(&src) else { continue };
+        };
         let path = url.path().trim_start_matches("/data").to_string();
         if hash_from_path(&path).is_none() {
             continue;
@@ -460,6 +459,78 @@ mod tests {
         assert_eq!(c.name, "5");
         assert_eq!(c.updated.as_deref(), Some("2023-11-14T22:13:20"));
         assert_eq!(c.icon_url, "https://pawchive.pw/icons/fanbox/5");
+    }
+
+    #[test]
+    fn sorts_files_into_every_kind() {
+        for (ext, category) in [
+            ("flac", FileCategory::Audio),
+            ("7z", FileCategory::Archive),
+            ("epub", FileCategory::Document),
+            ("srt", FileCategory::Text),
+        ] {
+            assert_eq!(category_of(ext), category, "{ext}");
+        }
+        assert_eq!(decode_entities("it&apos;s"), "it's");
+    }
+
+    #[test]
+    fn a_file_without_a_name_is_named_from_what_there_is() {
+        let h = hash('c');
+        let post = normalize_post(raw(serde_json::json!({
+            "id": "1", "user": "7", "service": "patreon",
+            "published": "", "added": "2024-01-02", "edited": "",
+            "next": "", "prev": "0",
+            "attachments": [
+                { "path": "/aa/bb/from-path.zip" },
+                { "path": "/aa/bb/" },
+                { "path": format!("/cc/cc/{h}.png"), "name": "no extension" },
+            ],
+        })));
+        let names: Vec<_> = post.files.iter().map(|f| f.name.as_str()).collect();
+        assert_eq!(names, ["from-path.zip", "file-2", "no extension"]);
+        assert_eq!(post.files[1].ext, "");
+        assert_eq!(post.files[2].ext, "png");
+        assert_eq!(post.published, None);
+        assert_eq!(post.added.as_deref(), Some("2024-01-02"));
+        assert_eq!(post.edited, None);
+        assert_eq!(post.next_id, None);
+        assert_eq!(post.prev_id.as_deref(), Some("0"));
+    }
+
+    #[test]
+    fn takes_only_the_sites_own_pictures_from_the_text() {
+        let h = hash('d');
+        let html = format!(
+            r#"<img src="  "><img src="/assets/logo.png">
+               <img src="/data/dd/dd/{h}.jpg?f=ignored">
+               <img src="https://example.com/data/dd/dd/{h}.jpg">
+               <img src="https://n1.pawchive.pw/banner.png">
+               <img src="https://n1.pawchive.pw/data/dd/dd/{h}.gif">"#
+        );
+        let found = inline_images(&html, Site::Pawchive);
+        let path = format!("/dd/dd/{h}.jpg");
+        assert_eq!(found.len(), 2);
+        assert_eq!(found[0].path.as_deref(), Some(path.as_str()));
+        assert_eq!(found[0].name, Some(format!("{h}.jpg")));
+        assert_eq!(found[0].preview_only, Some(true));
+        assert_eq!(found[0].server, None);
+        assert_eq!(found[1].name, Some(format!("{h}.gif")));
+        assert_eq!(found[1].server.as_deref(), Some("https://n1.pawchive.pw"));
+        let kemono = inline_images(&html, Site::Kemono);
+        assert_eq!(kemono[0].preview_only, None);
+    }
+
+    #[test]
+    fn keeps_the_date_a_creator_was_updated_as_written() {
+        let creator = |updated: serde_json::Value| {
+            let raw = serde_json::json!({ "id": "1", "service": "fanbox", "updated": updated });
+            normalize_creator(serde_json::from_value(raw).unwrap()).updated
+        };
+        let written = "2024-05-06T07:08:09";
+        assert_eq!(creator(written.into()).as_deref(), Some(written));
+        assert_eq!(creator("".into()), None);
+        assert_eq!(creator(true.into()), None);
     }
 }
 

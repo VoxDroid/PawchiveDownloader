@@ -84,6 +84,18 @@ fn problem_of(status: reqwest::StatusCode) -> Option<Problem> {
     }
 }
 
+/// What went wrong with one site, if anything did.
+fn problem_in(
+    answer: Result<reqwest::Result<reqwest::Response>, tokio::time::error::Elapsed>,
+) -> Option<Problem> {
+    match answer {
+        Ok(Ok(answer)) => problem_of(answer.status()),
+        Ok(Err(e)) if e.is_timeout() => Some(Problem::Timeout),
+        Ok(Err(_)) => Some(Problem::Connect),
+        Err(_) => Some(Problem::Timeout),
+    }
+}
+
 /// Asks every site for its front page through these settings.
 pub async fn check(proxy: &ProxySettings, sites: &[(&'static str, String)]) -> Vec<SiteCheck> {
     let all = |problem: Problem| {
@@ -111,12 +123,7 @@ pub async fn check(proxy: &ProxySettings, sites: &[(&'static str, String)]) -> V
         let client = client.clone();
         async move {
             let start = Instant::now();
-            let problem = match timeout(SITE_TIME, client.get(url).send()).await {
-                Ok(Ok(answer)) => problem_of(answer.status()),
-                Ok(Err(e)) if e.is_timeout() => Some(Problem::Timeout),
-                Ok(Err(_)) => Some(Problem::Connect),
-                Err(_) => Some(Problem::Timeout),
-            };
+            let problem = problem_in(timeout(SITE_TIME, client.get(url).send()).await);
             SiteCheck {
                 site,
                 ms: start.elapsed().as_millis() as u64,
@@ -134,16 +141,19 @@ async fn open(port: u16) -> Option<TcpStream> {
         .ok()
 }
 
+/// Sends `ask` and fills `reply` with what comes back.
+async fn exchange(stream: &mut TcpStream, ask: &[u8], reply: &mut [u8]) -> std::io::Result<()> {
+    stream.write_all(ask).await?;
+    stream.read_exact(reply).await.map(drop)
+}
+
 /// A SOCKS5 proxy that lets anyone in answers a greeting with 5, 0.
 async fn is_socks(port: u16) -> bool {
     let Some(mut stream) = open(port).await else {
         return false;
     };
     let mut reply = [0u8; 2];
-    let talk = async {
-        stream.write_all(&[5, 1, 0]).await?;
-        stream.read_exact(&mut reply).await
-    };
+    let talk = exchange(&mut stream, &[5, 1, 0], &mut reply);
     matches!(timeout(PORT_TIME, talk).await, Ok(Ok(_))) && reply == [5, 0]
 }
 
@@ -153,11 +163,8 @@ async fn is_http_proxy(port: u16, target: &str) -> bool {
         return false;
     };
     let mut reply = [0u8; 12];
-    let talk = async {
-        let ask = format!("CONNECT {target} HTTP/1.1\r\nHost: {target}\r\n\r\n");
-        stream.write_all(ask.as_bytes()).await?;
-        stream.read_exact(&mut reply).await
-    };
+    let ask = format!("CONNECT {target} HTTP/1.1\r\nHost: {target}\r\n\r\n");
+    let talk = exchange(&mut stream, ask.as_bytes(), &mut reply);
     matches!(timeout(REPLY_TIME, talk).await, Ok(Ok(_)))
         && reply.starts_with(b"HTTP/1.")
         && reply.ends_with(b" 200")
@@ -207,7 +214,8 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         tokio::spawn(async move {
-            while let Ok((mut stream, _)) = listener.accept().await {
+            loop {
+                let (mut stream, _) = listener.accept().await.unwrap();
                 tokio::spawn(async move {
                     let mut buffer = [0u8; 512];
                     let _ = stream.read(&mut buffer).await;
@@ -320,11 +328,48 @@ mod tests {
         assert_eq!(address("http://h"), Some(("h".into(), 80)));
         assert_eq!(address("http://[::1]:8"), Some(("::1".into(), 8)));
         assert_eq!(address("nope"), None);
+        assert_eq!(address("mailto:someone"), None);
         assert_eq!(proxy_address(&DIRECT), None);
         let tor = ProxySettings {
             mode: ProxyMode::Tor,
             ..DIRECT
         };
         assert_eq!(proxy_address(&tor), Some(("127.0.0.1".into(), 9050)));
+    }
+
+    #[tokio::test]
+    async fn a_site_that_never_answers_has_timed_out() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let http = reqwest::Client::builder().no_proxy().build().unwrap();
+        let slow = http.get(&url).timeout(Duration::from_millis(50)).send();
+        let in_time = timeout(SITE_TIME, slow).await;
+        assert_eq!(problem_in(in_time), Some(Problem::Timeout));
+        let never = std::future::pending();
+        let too_late = timeout(Duration::from_millis(1), never).await;
+        assert_eq!(problem_in(too_late), Some(Problem::Timeout));
+    }
+
+    #[tokio::test]
+    async fn looks_for_proxies_on_the_usual_ports_without_leaving_the_computer() {
+        // Without a target only a SOCKS greeting is sent, to this computer.
+        assert_eq!(find_local(None).await, find_on(&PORTS, None).await);
+    }
+
+    #[tokio::test]
+    async fn a_program_that_hangs_up_is_no_proxy() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            loop {
+                drop(listener.accept().await.unwrap());
+            }
+        });
+        // Nor is it one when not even the question can be sent.
+        let mut stream = open(port).await.unwrap();
+        stream.shutdown().await.unwrap();
+        let mut reply = [0u8; 2];
+        assert!(exchange(&mut stream, &[5], &mut reply).await.is_err());
+        assert_eq!(probe(port, Some("example.com:443")).await, None);
     }
 }
