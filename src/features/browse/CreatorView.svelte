@@ -2,6 +2,7 @@
   import { siteSrc } from '../../lib/media';
   import { serviceLabel } from '../../lib/urls';
   import { describeError } from '../../ui/state/errors';
+  import { onMount } from 'svelte';
   import { fade } from 'svelte/transition';
   import { api, openUrl } from '../../lib/api';
   import type { Creator, CreatorView, JobOverrides, Post } from '../../lib/types';
@@ -84,28 +85,15 @@
     [from || to, onlyFiles, hideDownloaded, titleFilter.trim()].filter(Boolean).length,
   );
 
-  // Bumped when the page starts over (another creator, a new search): an
-  // answer for the earlier one that arrives late is dropped.
+  // Bumped by a new search: a late answer for the one before is dropped.
   let generation = 0;
 
   async function loadCreator() {
-    const current = ++generation;
-    stopAll = true;
-    loading = false;
     error = null;
-    view = null;
-    posts = [];
-    offset = 0;
-    end = false;
-    selected = new Set();
-    focused = null;
-    linked = [];
     query = initialQuery ?? '';
     appliedQuery = initialQuery;
     try {
-      const found = await api.getCreator(service, creatorId);
-      if (current !== generation) return;
-      view = found;
+      view = await api.getCreator(service, creatorId);
       rememberRecent({
         url: view.creator.url,
         title: view.creator.name,
@@ -117,22 +105,16 @@
       // Other accounts of the same creator; quietly absent when unavailable.
       void api
         .linkedAccounts(service, creatorId)
-        .then((list) => {
-          if (current === generation) linked = list;
-        })
+        .then((list) => (linked = list))
         .catch(() => {});
     } catch (e) {
-      if (current === generation) error = describeError(e);
+      error = describeError(e);
     }
   }
 
-  $effect(() => {
-    void [service, creatorId, initialQuery];
-    void loadCreator();
-  });
+  onMount(loadCreator);
 
   async function loadMore(): Promise<boolean> {
-    if (loading || end) return false;
     const current = generation;
     loading = true;
     try {
@@ -430,7 +412,13 @@
         </Button>
       {:else if !end}
         <Button size="sm" icon="plus" {loading} onclick={loadMore}>{t('creator.loadMore')}</Button>
-        <Button size="sm" variant="ghost" icon="downloadMultiple" onclick={loadAll}>
+        <Button
+          size="sm"
+          variant="ghost"
+          icon="downloadMultiple"
+          disabled={loading}
+          onclick={loadAll}
+        >
           {t('creator.loadAll')}
         </Button>
       {:else}
@@ -464,7 +452,7 @@
       />
     </div>
     {#if !selected.size && !end && (onlyFiles || hideDownloaded || titleFilter.trim())}
-      <p class="hint faint"><Icon name="info" /> {t('creator.filterHint')}</p>
+      <p class="hint faint"><Icon name="info" /><span>{t('creator.filterHint')}</span></p>
     {/if}
   </section>
 {/if}

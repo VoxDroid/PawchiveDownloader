@@ -7,6 +7,7 @@
    * pinch to zoom, one moves a zoomed image, and a swipe across an image
    * that fits moves to the next or previous one (onswipe).
    */
+  import { onDestroy } from 'svelte';
   import { t } from '../state/app.svelte';
   import Icon from './Icon.svelte';
 
@@ -24,8 +25,8 @@
   let { src, alt, keys = true, onload, onerror, onswipe }: Props = $props();
 
   const MAX = 10;
-  let box = $state<HTMLDivElement>();
-  let img = $state<HTMLImageElement>();
+  let box: HTMLDivElement;
+  let img: HTMLImageElement;
   let loaded = $state(false);
   let zoom = $state(1);
   let x = $state(0);
@@ -57,17 +58,13 @@
    * phone or a high-resolution display.
    */
   function actualScale(): number {
-    if (!img || !img.naturalWidth) return 1;
-    const shown = (img.getBoundingClientRect().width / zoom) * (devicePixelRatio || 1);
-    return shown > 0 ? img.naturalWidth / shown : 1;
+    return (img.naturalWidth * zoom) / (img.getBoundingClientRect().width * devicePixelRatio);
   }
 
   /** Keeps a zoomed image covering the box instead of drifting off. */
   function clamp() {
-    if (!img || !box) return;
     const b = box.getBoundingClientRect();
-    const w = (img.getBoundingClientRect().width / zoom) * zoom;
-    const h = (img.getBoundingClientRect().height / zoom) * zoom;
+    const { width: w, height: h } = img.getBoundingClientRect();
     const maxX = Math.max(0, (w - b.width) / 2);
     const maxY = Math.max(0, (h - b.height) / 2);
     x = Math.min(maxX, Math.max(-maxX, x));
@@ -76,7 +73,6 @@
 
   /** Zooms to `next`, keeping the point under (cx, cy) where it is. */
   function zoomTo(next: number, cx?: number, cy?: number) {
-    if (!box) return;
     const target = Math.min(MAX, Math.max(1, next));
     const b = box.getBoundingClientRect();
     const px = (cx ?? b.left + b.width / 2) - (b.left + b.width / 2);
@@ -89,8 +85,11 @@
       x = 0;
       y = 0;
     }
-    requestAnimationFrame(clamp);
+    cancelAnimationFrame(frame);
+    frame = requestAnimationFrame(clamp);
   }
+  let frame = 0;
+  onDestroy(() => cancelAnimationFrame(frame));
 
   function onwheel(e: WheelEvent) {
     if (!loaded) return;
@@ -163,13 +162,14 @@
   }
 
   function ondblclick(e: MouseEvent) {
+    if (!loaded) return;
     if (zoom > 1) zoomTo(1);
     else zoomTo(Math.max(2, actualScale()), e.clientX, e.clientY);
   }
 
   function onkeydown(e: KeyboardEvent) {
     if (!keys || !loaded || e.altKey || e.ctrlKey || e.metaKey) return;
-    if (box && !box.checkVisibility()) return;
+    if (!box.checkVisibility()) return;
     if (e.key === '+' || e.key === '=') zoomTo(zoom * 1.4);
     else if (e.key === '-') zoomTo(zoom / 1.4);
     else if (e.key === '0') zoomTo(1);

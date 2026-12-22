@@ -65,8 +65,7 @@
   const thumbOnly = $derived(showThumb && !!full && fullState === 'failed');
 
   function step(delta: number) {
-    if (index === null || files.length === 0) return;
-    onindex((index + delta + files.length) % files.length);
+    onindex((index! + delta + files.length) % files.length);
   }
 
   let box = $state<HTMLDivElement>();
@@ -77,10 +76,9 @@
   });
 
   function onkeydown(e: KeyboardEvent) {
-    if (index === null || e.altKey || e.ctrlKey || e.metaKey) return;
     // Browse keeps pages loaded out of sight; a viewer there has no say.
-    if (box && !box.checkVisibility()) return;
-    if (e.key === 'Tab' && box) {
+    if (!file || !box?.checkVisibility() || e.altKey || e.ctrlKey || e.metaKey) return;
+    if (e.key === 'Tab') {
       keepTab(box, e);
       e.stopPropagation();
       return;
@@ -88,7 +86,7 @@
     if (e.key === 'Escape') onindex(null);
     else if (e.key === 'ArrowRight') step(1);
     else if (e.key === 'ArrowLeft') step(-1);
-    else if (e.key === ' ' && file) {
+    else if (e.key === ' ') {
       e.preventDefault();
       ontoggle(file.index);
     } else return;
@@ -111,7 +109,7 @@
     <button class="scrim" aria-label={t('common.close')} onclick={() => onindex(null)}></button>
     <header>
       <span class="name truncate selectable">{file.name}</span>
-      <span class="count mono-num">{(index ?? 0) + 1} / {files.length}</span>
+      <span class="count mono-num">{index! + 1} / {files.length}</span>
       <button
         class="pick"
         class:on={selected.has(file.index)}
@@ -155,7 +153,7 @@
             onerror={() => (fullState = 'failed')}
           ></video>
         {:else}
-          {#if full && !showFull}
+          {#if full && fullState === 'loading'}
             <!-- The full image loads out of sight, then replaces the preview. -->
             <img
               class="gone"

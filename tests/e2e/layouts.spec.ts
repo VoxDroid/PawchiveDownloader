@@ -146,6 +146,10 @@ test('More folds, stays folded, and opens for a page in it', async ({ page }) =>
   await expect(more).toHaveAttribute('aria-expanded', 'false');
   await page.keyboard.press('Control+4');
   await expect(more).toHaveAttribute('aria-expanded', 'true');
+  await more.click();
+  await more.click();
+  await page.reload();
+  await expect(more).toHaveAttribute('aria-expanded', 'true');
 });
 
 test('a link typed on another page opens in Browse', async ({ page }) => {

@@ -1,6 +1,8 @@
 import type { Page } from '@playwright/test';
 
-type Answer = { value: unknown } | { patch: object } | { fail: unknown };
+type Answer = ({ value: unknown } | { patch: object } | { fail: unknown }) & {
+  wait?: Promise<void>;
+};
 interface Demo {
   answers: Record<string, Answer>;
   calls: Array<[string, Record<string, unknown>]>;
@@ -23,6 +25,23 @@ export async function answer(page: Page, answers: Record<string, Answer>): Promi
   };
   await page.addInitScript(set, answers);
   await page.evaluate(set, answers);
+}
+
+/**
+ * As `answer` on the page there is, but it comes only once the returned
+ * function is called, however long that takes.
+ */
+export async function late(page: Page, command: string, reply: Answer) {
+  type Held = DemoWindow & { held?: Record<string, () => void> };
+  await page.evaluate(
+    ([name, more]) => {
+      const w = window as unknown as Held;
+      const wait = new Promise<void>((done) => ((w.held ??= {})[name] = done));
+      w.__demo.answers[name] = { ...more, wait };
+    },
+    [command, reply] as const,
+  );
+  return () => page.evaluate((name) => (window as unknown as Held).held![name]!(), command);
 }
 
 /** Puts the demo's own answers back. */

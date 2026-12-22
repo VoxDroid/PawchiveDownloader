@@ -39,7 +39,7 @@
 
   async function show() {
     const r = control!.getBoundingClientRect();
-    const frame = parseFloat(getComputedStyle(control!).getPropertyValue('--frame-h')) || 0;
+    const frame = parseFloat(getComputedStyle(control!).getPropertyValue('--frame-h'));
     const wanted = options.length * ROW + 10;
     const below = innerHeight - r.bottom - 4 - MARGIN;
     const above = r.top - 4 - MARGIN - frame;
@@ -71,9 +71,8 @@
   const reveal = () => list?.children[active]?.scrollIntoView({ block: 'nearest' });
 
   function pick(index: number) {
-    const option = options[index];
     close();
-    if (option) choose(option.value);
+    choose(options[index]!.value);
   }
 
   /** Letters go to the next choice that starts with them. */
@@ -130,18 +129,16 @@
     onmousedown={(e) => {
       if (isAndroid() || e.button !== 0) return;
       e.preventDefault();
-      if (open) close();
-      else void show();
+      void show();
     }}
     onkeydown={oncontrol}
     onchange={(e) => {
       const raw = (e.currentTarget as HTMLSelectElement).value;
-      const match = options.find((o) => String(o.value) === raw);
-      if (match) choose(match.value);
+      choose(options.find((o) => String(o.value) === raw)!.value);
     }}
   >
     {#each options as option (option.value)}
-      <option value={String(option.value)}>{option.label}</option>
+      <option value={`${option.value}`}>{option.label}</option>
     {/each}
   </select>
   <span class="chevron" class:open><Icon name="chevronDown" /></span>

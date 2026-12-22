@@ -107,8 +107,7 @@
 
   /** The posts on show, with only the files of the chosen kind. */
   const posts = $derived.by(() => {
-    if (!gallery) return [];
-    const list = gallery.posts
+    const list = gallery!.posts
       .filter((p) => creator === 'all' || p.creatorKey === creator)
       .filter(matches)
       .map((p) => (kind === 'all' ? p : { ...p, files: p.files.filter((f) => f.kind === kind) }))
@@ -126,7 +125,7 @@
   // Gone from the list (deleted, or filtered out): the viewer closes.
   const viewing = $derived(viewingPath === null ? null : (indexOf.get(viewingPath) ?? null));
   const creators = $derived(
-    (gallery?.creators ?? []).filter(
+    gallery!.creators.filter(
       (c) =>
         !words.length || words.every((w) => c.name.toLowerCase().includes(w)) || creator === c.key,
     ),
@@ -332,7 +331,7 @@
   <LibraryViewer
     {items}
     index={viewing}
-    onindex={(i) => (viewingPath = i === null ? null : (items[i]?.file.path ?? null))}
+    onindex={(i) => (viewingPath = i === null ? null : items[i]!.file.path)}
   />
 {/if}
 

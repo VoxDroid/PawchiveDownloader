@@ -23,24 +23,11 @@
   );
 
   $effect(() => {
-    shell.barSlot = inside && !compact ? (slot ?? null) : null;
+    shell.barSlot = inside && !compact ? slot! : null;
     return () => (shell.barSlot = null);
   });
 
-  onMount(() => {
-    let stop: (() => void) | undefined;
-    let gone = false;
-    void watchMaximized((on) => (maximized = on))
-      .then((off) => {
-        if (gone) off();
-        else stop = off;
-      })
-      .catch(() => undefined);
-    return () => {
-      gone = true;
-      stop?.();
-    };
-  });
+  onMount(() => watchMaximized((on) => (maximized = on)));
 
   function back() {
     if (router.route !== 'browse') go('browse');

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { on as listen } from 'svelte/events';
   import { crossfade, fade, fly, slide } from 'svelte/transition';
   import {
     app,
@@ -64,7 +65,7 @@
     startApp()
       .then(async () => {
         await startSetup();
-        const links = app.info?.args.filter((a) => mentionsSite(a)) ?? [];
+        const links = app.info!.args.filter((a) => mentionsSite(a));
         if (links.length === 1) openLink(links[0] as string);
         else if (links.length > 1) batch.show(links.join('\n'));
         // Links copied anywhere while the clipboard watcher is on.
@@ -228,9 +229,7 @@
   const narrowQuery = matchMedia('(max-width: 760px)');
   shell.narrow = narrowQuery.matches;
   $effect(() => {
-    const update = (e: MediaQueryListEvent) => (shell.narrow = e.matches);
-    narrowQuery.addEventListener('change', update);
-    return () => narrowQuery.removeEventListener('change', update);
+    return listen(narrowQuery, 'change', () => (shell.narrow = narrowQuery.matches));
   });
   const phone = $derived(isPhone());
   const compact = $derived(isCompact());
@@ -274,7 +273,7 @@
     probe.style.cssText = 'position:absolute;visibility:hidden;font-size:100px';
     const update = () => {
       document.body.append(probe);
-      const scale = parseFloat(getComputedStyle(probe).fontSize) / 100 || 1;
+      const scale = parseFloat(getComputedStyle(probe).fontSize) / 100;
       probe.remove();
       tight = innerWidth / scale < 400;
     };
@@ -549,7 +548,7 @@
         {#if !onBrowse}
           <div
             class="page"
-            in:fly={{
+            in:fly|global={{
               x: compact || phone ? 40 * way : 0,
               y: compact || phone ? 0 : 14,
               duration: motion(420),
@@ -589,7 +588,7 @@
     {#if foot}
       <footer class="foot" transition:slide={{ duration: motion(280), easing: spring }}>
         {#if progress.active > 0}
-          <button class="going" style="--p:{progress.ratio}" onclick={() => go('downloads')}>
+          <button class="going" style={`--p:${progress.ratio}`} onclick={() => go('downloads')}>
             <span class="row mono-num">
               <span class="truncate">{nowJob?.title || t('common.untitled')}</span>
               <span class="pct">{Math.round(progress.ratio * 100)}%</span>

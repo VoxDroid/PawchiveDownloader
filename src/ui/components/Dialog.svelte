@@ -82,7 +82,7 @@
       {/if}
       {#if onconfirm}
         <Button variant={danger ? 'danger' : 'primary'} loading={busy} onclick={onconfirm}>
-          {confirmLabel ?? t('common.confirm')}
+          {confirmLabel}
         </Button>
       {/if}
     </div>

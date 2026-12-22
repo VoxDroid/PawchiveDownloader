@@ -21,7 +21,7 @@
           <img
             src={siteSrc(picture)}
             alt=""
-            in:fade={{ duration: 220 }}
+            in:fade|global={{ duration: 220 }}
             onerror={() => (failed = picture)}
           />
         {:else}

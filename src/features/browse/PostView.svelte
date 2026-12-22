@@ -1,5 +1,6 @@
 <script lang="ts">
   import { describeError } from '../../ui/state/errors';
+  import { onMount } from 'svelte';
   import { fade } from 'svelte/transition';
   import { api, copyText, openUrl } from '../../lib/api';
   import { htmlToText } from '../../lib/text';
@@ -53,15 +54,16 @@
   let lastIndex: number | null = null;
 
   const post = $derived(view?.post ?? null);
-  const known = $derived(new Set(view?.known ?? []));
+  // The rest is only read once the post is there.
+  const files = $derived(view!.post.files);
+  const known = $derived(new Set(view!.known));
   const counts = $derived.by(() => {
     const result = new Map<FileCategory, number>();
-    for (const file of post?.files ?? [])
-      result.set(file.category, (result.get(file.category) ?? 0) + 1);
+    for (const file of files) result.set(file.category, (result.get(file.category) ?? 0) + 1);
     return result;
   });
   const visible = $derived(
-    (post?.files ?? []).filter(
+    files.filter(
       (f) =>
         (filter.size === 0 || filter.has(f.category)) &&
         !(hideDownloaded && f.hash && known.has(f.hash)),
@@ -70,9 +72,9 @@
   const allVisibleSelected = $derived(
     visible.length > 0 && visible.every((f) => selected.has(f.index)),
   );
-  const text = $derived(post ? htmlToText(post.contentHtml) : '');
-  const outside = $derived(post?.links ?? []);
-  const passwords = $derived(post?.passwords ?? []);
+  const text = $derived(htmlToText(view!.post.contentHtml));
+  const outside = $derived(view!.post.links ?? []);
+  const passwords = $derived(view!.post.passwords ?? []);
   const FILE_EXT_RE =
     /\.(zip|rar|7z|png|jpe?g|gif|webp|mp4|webm|mkv|mov|mp3|wav|flac|pdf|psd|clip|txt)$/i;
   /** Hosts the app can download from (the Rust side decides for real). */
@@ -128,20 +130,13 @@
     await copyText(value);
     toast(t('common.copied'), 'success', { duration: 1400 });
   }
-  const previewOnly = $derived((post?.files ?? []).filter((f) => f.previewOnly).length);
-  const creatorName = $derived(view?.creator?.name ?? post?.creatorId ?? '');
-
-  // Bumped for every post opened: a late answer for an earlier one (quick
-  // taps on the next and previous buttons) is dropped.
-  let generation = 0;
+  const previewOnly = $derived(files.filter((f) => f.previewOnly).length);
+  const creatorName = $derived(view!.creator?.name ?? view!.post.creatorId);
 
   async function load() {
-    const current = ++generation;
     error = null;
-    view = null;
     try {
       const loaded = await api.getPost(service, creatorId, postId);
-      if (current !== generation) return;
       view = loaded;
       favorite = loaded.favorite;
       const fast = app.settings.fastMode;
@@ -158,14 +153,11 @@
       });
       ontitle?.(loaded.post.title || loaded.post.id);
     } catch (e) {
-      if (current === generation) error = describeError(e);
+      error = describeError(e);
     }
   }
 
-  $effect(() => {
-    void [service, creatorId, postId];
-    void load();
-  });
+  onMount(load);
 
   function toggleFilter(category: FileCategory) {
     const next = new Set(filter);
@@ -217,7 +209,7 @@
 
   function invert() {
     const next = new Set<number>();
-    for (const f of post?.files ?? []) if (!selected.has(f.index)) next.add(f.index);
+    for (const f of files) if (!selected.has(f.index)) next.add(f.index);
     selected = next;
   }
 
@@ -433,7 +425,7 @@
               {file}
               selected={selected.has(file.index)}
               downloaded={Boolean(file.hash && known.has(file.hash))}
-              relay={file.previewOnly ? app.settings.previewOnly === 'relay' : null}
+              relay={app.settings.previewOnly === 'relay'}
               onselect={(e) => onselect(file.index, e)}
               onpreview={() => (viewing = viewable.findIndex((f) => f.index === file.index))}
             />

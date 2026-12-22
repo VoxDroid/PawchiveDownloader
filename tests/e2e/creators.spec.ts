@@ -1,5 +1,5 @@
 import { expect, test, type Page } from './test';
-import { answer, calls, emit, pick, usual } from './demo';
+import { answer, calls, emit, late, pick, usual } from './demo';
 import { DEFAULT_SETTINGS } from '../../src/lib/types';
 
 const CREATOR = 'https://pawchive.pw/patreon/user/48151623';
@@ -101,9 +101,11 @@ test.describe('a creator', () => {
 
     // What fails changes nothing and says so.
     await answer(page, { add_watch: { fail: 'timed out' }, add_favorite: { fail: 'timed out' } });
-    await hero.getByRole('button', { name: 'Watch', exact: true }).click();
-    await hero.getByRole('button', { name: 'Add to favorites' }).click();
-    await expect(page.locator('.toast.error')).toHaveCount(2);
+    for (const name of ['Watch', 'Add to favorites']) {
+      await hero.getByRole('button', { name, exact: true }).click();
+      await page.locator('.toast.error .close').click();
+      await expect(page.locator('.toast.error')).toHaveCount(0);
+    }
     await expect(hero.getByRole('button', { name: 'Watch', exact: true })).toBeVisible();
     await expect(hero.getByRole('button', { name: 'Add to favorites' })).toBeVisible();
   });
@@ -326,11 +328,27 @@ test.describe('its posts', () => {
     await expect(go(page)).toHaveText(/Download matching posts/);
     await go(page).click();
     await expect.poll(() => queued(page)).toMatchObject([{ query: 'fog' }]);
+    await page.getByRole('button', { name: 'Load 50 more' }).click();
     // The site stops answering: the posts there stay, and it says so.
     await answer(page, { get_creator_posts: { fail: 'timed out' } });
     await page.getByRole('button', { name: 'Load all' }).click();
     await expect(page.locator('.toast.error')).toBeVisible();
     await expect(loaded).toHaveText('5 of 5 loaded');
+  });
+
+  test('show even when the site sends one twice, and stay in sight when filtered', async ({
+    page,
+  }) => {
+    const many = Array.from({ length: 120 }, (_, i) =>
+      post(String(600 + (i === 1 ? 0 : i)), `Row ${i}`, '05', []),
+    );
+    await show(page, { get_creator_posts: page5({ posts: many }) });
+    await expect(row(page, 'Row 1').first()).toBeVisible();
+    const list = page.locator('.posts .viewport');
+    await list.evaluate((el) => (el.scrollTop = el.scrollHeight));
+    await expect(row(page, 'Row 119')).toBeInViewport();
+    await page.getByRole('textbox', { name: 'Filter by title or ID' }).fill('Row 7');
+    await expect(row(page, 'Row 79')).toBeVisible();
   });
 
   test('of the last search win over an answer that comes late', async ({ page }) => {
@@ -476,6 +494,9 @@ test.describe('the recent posts', () => {
     await recent(page, { get_settings: { patch: { postView: 'list' } } });
     await expect(list(page).getByRole('heading', { name: 'Recent posts' })).toBeVisible();
     await expect(go(page)).toBeDisabled();
+    await page.locator('footer.bar').getByRole('button', { name: 'Filters' }).click();
+    await expect(page.getByRole('dialog')).toContainText('For this download only');
+    await page.getByRole('dialog').getByRole('button', { name: 'Close' }).click();
     await list(page).getByRole('button', { name: 'Load 50 more' }).click();
     await expect(list(page).locator('.bar .mono-num')).not.toHaveText('50 of 50 loaded');
     await list(page).getByRole('button', { name: 'Select all' }).click();
@@ -601,6 +622,31 @@ test.describe('the creator search', () => {
     await expect(results(page)).toContainText('newplace');
     await expect(results(page)).toContainText('some.one');
     await expect(results(page)).not.toContainText('list of');
+  });
+
+  test('shows only the last answer, however late the one before comes', async ({ page }) => {
+    await search(page, 'aster');
+    const names = results(page).getByRole('listitem');
+    await expect(names.first()).toContainText('Aster Vale');
+    const order = results(page).getByRole('combobox', { name: 'Order' });
+    const found = (name: string) => ({
+      value: { creators: [hit({ name, iconUrl: null })], total: 1, fetchedAt: null, size: 1 },
+    });
+    let come = await late(page, 'search_creators', found('Too late'));
+    await order.selectOption('name');
+    // A name without letters has a sign in place of its initials.
+    await answer(page, { search_creators: found('!!!') });
+    await order.selectOption('relevance');
+    await expect(names).toContainText('?');
+    await come();
+    await expect(names).toContainText('!!!');
+    come = await late(page, 'search_creators', { fail: 'timed out' });
+    await order.selectOption('name');
+    await answer(page, { search_creators: found('Someone') });
+    await order.selectOption('relevance');
+    await expect(names).toContainText('Someone');
+    await come();
+    await expect(names).toContainText('Someone');
   });
 
   test('says when there is no one, or when the list does not load', async ({ page }) => {

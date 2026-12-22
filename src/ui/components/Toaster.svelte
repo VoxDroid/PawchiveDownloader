@@ -7,8 +7,6 @@
   import Icon from './Icon.svelte';
   import { t } from '../state/app.svelte';
 
-  let { position = 'bottom' }: { position?: 'bottom' | 'top' } = $props();
-
   const ICON: Record<ToastKind, IconName> = {
     info: 'info',
     success: 'success',
@@ -17,13 +15,13 @@
   };
 </script>
 
-<div class="toaster {position}" role="region" aria-live="polite" aria-label="Notifications">
+<div class="toaster" role="region" aria-live="polite" aria-label="Notifications">
   {#each toasts as item (item.id)}
     <div
       class="toast {item.kind}"
       role={item.kind === 'error' ? 'alert' : 'status'}
       animate:flip={{ duration: 220, easing: cubicOut }}
-      transition:fly={{ y: position === 'bottom' ? 16 : -16, duration: 220, easing: cubicOut }}
+      transition:fly={{ y: 16, duration: 220, easing: cubicOut }}
     >
       <Icon name={item.icon ?? ICON[item.kind]} class="toast-icon" />
       <span class="message">{item.message}</span>
@@ -32,7 +30,7 @@
           type="button"
           class="action"
           onclick={() => {
-            item.action?.run();
+            item.action!.run();
             dismissToast(item.id);
           }}
         >
@@ -55,20 +53,14 @@
   .toaster {
     position: fixed;
     left: 50%;
+    bottom: 20px;
     transform: translateX(-50%);
     z-index: 2147483647;
     display: flex;
-    flex-direction: column;
+    flex-direction: column-reverse;
     gap: 8px;
     width: min(420px, calc(100vw - 32px));
     pointer-events: none;
-  }
-  .bottom {
-    bottom: 20px;
-    flex-direction: column-reverse;
-  }
-  .top {
-    top: 16px;
   }
   .toast {
     pointer-events: auto;

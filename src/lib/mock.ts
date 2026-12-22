@@ -42,7 +42,10 @@ type Handler = (args: Record<string, unknown>) => unknown;
 
 /** What a test may set before or while the demo runs. */
 interface Demo {
-  answers?: Record<string, { value?: unknown; fail?: unknown; patch?: object }>;
+  answers?: Record<
+    string,
+    { value?: unknown; fail?: unknown; patch?: object; wait?: Promise<void> }
+  >;
   calls?: Array<[string, Record<string, unknown>]>;
   emit?: (event: string, payload: unknown) => void;
 }
@@ -1247,8 +1250,9 @@ export function createMockBackend(): Backend {
       const handler = handlers[command];
       if (!handler) throw new Error(`Demo backend has no "${command}"`);
       (demo.calls ??= []).push([command, args]);
-      await new Promise((r) => setTimeout(r, 40));
       const own = demo.answers?.[command];
+      await new Promise((r) => setTimeout(r, 40));
+      await own?.wait;
       if (own?.fail) throw own.fail;
       if (own && 'value' in own) return structuredClone(own.value) as T;
       return (own?.patch ? { ...(handler(args) as object), ...own.patch } : handler(args)) as T;

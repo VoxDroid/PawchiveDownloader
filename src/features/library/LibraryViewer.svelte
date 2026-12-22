@@ -34,7 +34,7 @@
   let { items, index, onindex }: Props = $props();
 
   const SLIDE_MS = 4000;
-  const item = $derived(index === null ? null : (items[index] ?? null));
+  const item = $derived(index === null ? null : items[index]!);
   const file = $derived(item?.file ?? null);
   const src = $derived(file ? mediaSrc(file) : '');
   let loading = $state(true);
@@ -50,11 +50,10 @@
   });
 
   /** The files of the post on show, for the strip at the bottom. */
-  const strip = $derived(item ? items.filter((i) => i.post.key === item.post.key) : []);
+  const strip = $derived(items.filter((i) => i.post.key === item!.post.key));
 
   function step(delta: number) {
-    if (index === null || items.length === 0) return;
-    onindex((index + delta + items.length) % items.length);
+    onindex((index! + delta + items.length) % items.length);
   }
   const close = () => {
     playing = false;
@@ -93,10 +92,9 @@
   });
 
   function onkeydown(e: KeyboardEvent) {
-    if (index === null || e.altKey || e.ctrlKey || e.metaKey) return;
-    if (box && !box.checkVisibility()) return;
+    if (!box?.checkVisibility() || e.altKey || e.ctrlKey || e.metaKey) return;
     if (e.key === 'Tab') {
-      if (box) keepTab(box, e);
+      keepTab(box, e);
       e.stopPropagation();
       return;
     }
@@ -139,10 +137,10 @@
       <div class="what">
         <span class="name truncate selectable">{file.name}</span>
         <span class="where truncate">
-          {item.post.title} · {item.post.creatorName} · {fmt.bytes(file.size)}
+          {`${item.post.title} · ${item.post.creatorName} · ${fmt.bytes(file.size)}`}
         </span>
       </div>
-      <span class="count mono-num">{(index ?? 0) + 1} / {items.length}</span>
+      <span class="count mono-num">{index! + 1} / {items.length}</span>
       {#if file.kind === 'image'}
         <IconButton
           icon={playing ? 'pause' : 'play'}

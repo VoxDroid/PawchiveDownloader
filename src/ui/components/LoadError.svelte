@@ -12,10 +12,10 @@
   }
   let { title, error, onretry }: Props = $props();
   /** The site answered: the connection is fine. */
-  const missing = $derived(error === 'not-found');
+  const missing = $derived(error === t('error.notFound'));
 </script>
 
-<Empty icon="cloudOff" {title} body={missing ? t('error.notFound') : error}>
+<Empty icon="cloudOff" {title} body={error}>
   <Button icon="retry" onclick={onretry}>{t('common.retry')}</Button>
   {#if !missing}
     <Button variant="ghost" icon="network" onclick={() => go('settings', 'network')}>

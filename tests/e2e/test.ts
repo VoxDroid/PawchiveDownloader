@@ -8,16 +8,25 @@ import { coverage } from './coverage';
  */
 export const test = base.extend<{ recorded: void }>({
   recorded: [
-    async ({ page }, use) => {
+    async ({ page, baseURL }, use) => {
       if (!process.env.COVERAGE) return use();
       const start = () => page.coverage.startJSCoverage({ resetOnNavigation: false });
       const save = async () =>
         new CoverageReport(coverage).add(await page.coverage.stopJSCoverage());
       await start();
+      // Another part of the same page (#settings): nothing loads. Starting
+      // over there would lose the branches of what has run already.
+      const stays = (to: unknown) => {
+        const bare = (url: string) => url.split('#')[0];
+        return (
+          String(to).includes('#') && bare(new URL(String(to), baseURL).href) === bare(page.url())
+        );
+      };
       // The browser forgets what ran on a page once another one loads.
       for (const name of ['goto', 'reload'] as const) {
         const load = page[name].bind(page) as (...args: unknown[]) => Promise<never>;
         page[name] = async (...args: unknown[]) => {
+          if (name === 'goto' && stays(args[0])) return load(...args);
           await save();
           await start();
           return load(...args);

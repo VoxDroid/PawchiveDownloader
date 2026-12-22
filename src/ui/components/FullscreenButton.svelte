@@ -8,10 +8,13 @@
   let entered = false;
 
   async function toggle() {
-    const next = !(await isFullscreen().catch(() => on));
-    await setFullscreen(next).catch(() => undefined);
-    on = next;
-    entered = next;
+    try {
+      const next = !(await isFullscreen());
+      await setFullscreen(next);
+      on = entered = next;
+    } catch {
+      // Refused: the window stays as it is, and so does the button.
+    }
   }
 
   function onkeydown(e: KeyboardEvent) {

@@ -231,7 +231,17 @@ test('the text is shown and copied; a post without files or text says so', async
   await page.getByRole('button', { name: 'Copy', exact: true }).click();
   expect(await copied(page)).toEqual(['Hello there']);
 
-  await show(page, post({ files: [], contentHtml: '', tags: [], published: null }));
+  await show(
+    page,
+    post({
+      files: [],
+      contentHtml: '',
+      tags: [],
+      published: null,
+      links: undefined,
+      passwords: undefined,
+    }),
+  );
   await expect(page.getByText('This post has no files')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Save post text only' })).toBeDisabled();
   await page.getByText('Text', { exact: true }).first().click();
@@ -300,6 +310,20 @@ test('a post that cannot be loaded can be tried again', async ({ page }) => {
   await answer(page, post());
   await page.getByRole('button', { name: 'Retry' }).click();
   await expect(page.getByRole('heading', { name: 'Test post' })).toBeVisible();
+});
+
+test('the files picked are downloaded, and nothing is said when there are none', async ({
+  page,
+}) => {
+  await show(page);
+  await page.getByRole('button', { name: 'Select none' }).click();
+  await tile(page, 'archive-4').click();
+  await tile(page, 'image-1').click();
+  await page.locator('footer.bar .go button').click();
+  await expect(toast(page, '2 files')).toBeVisible();
+  expect(await calls(page, 'create_job')).toMatchObject([
+    { request: { creator: { name: '48151623' }, posts: [{ fileIndexes: [1, 4] }] } },
+  ]);
 });
 
 test('a picture that is gone leaves its kind in its place', async ({ page }) => {
@@ -394,12 +418,41 @@ test.describe('the viewer', () => {
     await expect(viewer(page)).toContainText('The full image is not available right now');
     await page.keyboard.press('ArrowRight');
     await expect(viewer(page)).toContainText('This video could not be played');
+    await page.keyboard.press('ArrowLeft');
+    await expect(viewer(page).getByRole('toolbar')).toBeVisible();
     // A viewer on a page out of sight leaves the keys alone.
     await page.evaluate(() => {
       location.hash = '#downloads';
     });
-    await page.keyboard.press('Escape');
+    for (const key of ['Escape', '+']) await page.keyboard.press(key);
     await expect(page).toHaveTitle(/^Downloads/);
+  });
+
+  test('says when a picture that was there goes, and plays a video that comes', async ({
+    page,
+  }) => {
+    await show(page);
+    await tile(page, 'image-1').dblclick();
+    await expect(viewer(page).getByRole('toolbar')).toBeVisible();
+    await viewer(page).locator('.zoom img').dispatchEvent('error');
+    await expect(viewer(page)).toContainText('The full image is not available right now');
+    await page.keyboard.press('ArrowRight');
+    await page.keyboard.press('ArrowRight');
+    const video = viewer(page).locator('video');
+    // The one here is broken: it comes only as far as the test says.
+    await expect(viewer(page)).toContainText('This video could not be played');
+    await video.dispatchEvent('loadeddata');
+    await expect(video).not.toHaveClass(/gone/);
+  });
+
+  test('has its buttons under the picture on a phone', async ({ page }) => {
+    await page.setViewportSize({ width: 420, height: 800 });
+    await show(page);
+    await tile(page, 'image-1').dblclick();
+    await viewer(page).locator('.pager .page').last().click();
+    await expect(viewer(page)).toHaveAccessibleName('image-2.x');
+    await viewer(page).locator('.pager .page').first().click();
+    await expect(viewer(page)).toHaveAccessibleName('image-1.x');
   });
 
   test('has no arrows for a single picture', async ({ page }) => {

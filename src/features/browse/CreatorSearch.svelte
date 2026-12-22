@@ -49,6 +49,7 @@
     fansly: 'Fansly',
     candfans: 'CandFans',
   };
+  const nameOf = (service: string) => NAMES[service] ?? service;
   let sort = $state<CreatorSort>('relevance');
   let result = $state<CreatorSearchResult | null>(null);
   let error = $state<string | null>(null);
@@ -88,14 +89,14 @@
     refreshing = false;
   }
 
-  const hidden = $derived(result ? Math.max(0, result.total - result.creators.length) : 0);
+  const hidden = $derived(Math.max(0, result!.total - result!.creators.length));
 
   function open(c: CreatorHit) {
     openLink(c.url);
   }
 </script>
 
-<section class="search" in:fade={{ duration: 160 }}>
+<section class="search" in:fade|global={{ duration: 160 }}>
   <header class="head">
     <div class="title">
       <h2>
@@ -130,7 +131,7 @@
         bind:value={service}
         options={[
           { value: '', label: t('search.allServices') },
-          ...SITE_SERVICES[site].map((s) => ({ value: s, label: NAMES[s] ?? s })),
+          ...SITE_SERVICES[site].map((s) => ({ value: s, label: nameOf(s) })),
         ]}
       />
       <Select
@@ -171,7 +172,7 @@
             <span class="who">
               <span class="name truncate">{c.name}</span>
               <span class="meta faint truncate">
-                {NAMES[splitService(c.service).service] ?? splitService(c.service).service}
+                {nameOf(splitService(c.service).service)}
                 <span class="sep">/</span><span class="mono-num">{c.id}</span>
                 {#if c.publicId && c.publicId !== c.name}<span class="sep">/</span>{c.publicId}{/if}
               </span>

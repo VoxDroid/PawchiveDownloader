@@ -1,5 +1,5 @@
 import { expect, test, type Page } from './test';
-import { answer, calls, emit, usual } from './demo';
+import { answer, calls, emit, late, usual } from './demo';
 
 const SVG =
   'data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 300"><rect width="400" height="300" fill="teal"/></svg>';
@@ -136,7 +136,8 @@ test('many posts come a part at a time, and files that are gone are told', async
   const many = Array.from({ length: 60 }, (_, i) => post(i, [media(`f${i}`)]));
   await show(page, gallery(many, { missing: 3 }));
   await expect(posts(page)).toHaveCount(16);
-  await page.getByRole('button', { name: 'Show more' }).click();
+  // It also loads more by itself once it is in sight.
+  await page.getByRole('button', { name: 'Show more' }).dispatchEvent('click');
   await expect(posts(page)).not.toHaveCount(16);
   const before = await posts(page).count();
   await posts(page).last().scrollIntoViewIfNeeded();
@@ -183,8 +184,12 @@ test('a download that ends brings its files in, also twice at once', async ({ pa
   });
   await answer(page, { ...gallery([post(1, [media('new')])]), list_jobs: { value: [] } });
   const before = (await calls(page, 'library_media')).length;
+  // The second ends while the first is still being read in.
+  const come = await late(page, 'library_media', gallery([post(1, [media('new')])]).library_media);
   await emit(page, 'jobs', [job('a')]);
-  await emit(page, 'jobs', [job('a'), job('b', 'failed')]);
+  await emit(page, 'jobs', [job('a'), { ...job('b', 'failed'), finishedAt: null }]);
+  await expect.poll(async () => (await calls(page, 'library_media')).length).toBe(before + 1);
+  await come();
   await expect(posts(page)).toHaveCount(1);
   await expect.poll(async () => (await calls(page, 'library_media')).length).toBe(before + 2);
 });
@@ -424,6 +429,22 @@ test.describe('a picture', () => {
     await larger();
     await zoom(page).dblclick();
     await fits();
+  });
+
+  test('waits until it is there', async ({ page }) => {
+    await page.keyboard.press('Escape');
+    await page.evaluate(() => {
+      document.addEventListener('load', (e) => e.stopImmediatePropagation(), true);
+    });
+    await open(page, 'two');
+    await expect(viewer(page)).toBeVisible();
+    await zoom(page).dispatchEvent('dblclick');
+    await zoom(page).dispatchEvent('wheel', { deltaY: -400 });
+    await page.keyboard.press('+');
+    for (const pointerId of [1, 2])
+      await zoom(page).dispatchEvent('pointerdown', { pointerId, pointerType: 'touch' });
+    await expect(viewer(page).getByRole('toolbar')).toHaveCount(0);
+    expect(await page.locator('.zoom img').getAttribute('style')).toContain('scale(1)');
   });
 
   test('is moved while it is larger than the window', async ({ page }) => {

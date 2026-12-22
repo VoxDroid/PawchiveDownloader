@@ -24,7 +24,7 @@
     selected: Set<string>;
     downloaded: Set<string>;
     /** Posts opened before. */
-    seen?: Set<string>;
+    seen: Set<string>;
     showCreator?: boolean;
     /** What selection is keyed by: the post id, or more where ids repeat. */
     keyOf?: (post: Post) => string;
@@ -37,7 +37,7 @@
     posts,
     selected,
     downloaded,
-    seen = new Set(),
+    seen,
     showCreator = false,
     keyOf = (p: Post) => p.id,
     onchange,
@@ -61,7 +61,7 @@
   const GAP = $derived(shell.narrow ? 4 : 8);
   const columns = $derived(gridColumns(width));
   const side = $derived(Math.max(80, Math.floor((width - 10 + GAP) / columns)));
-  const tiles = $derived(kind === 'grid' ? chunk(posts, columns) : []);
+  const tiles = $derived(chunk(posts, columns));
 
   const COLUMNS: Array<[SortKey, string]> = [
     ['title', 'table.post'],
@@ -99,7 +99,7 @@
     };
     const step = steps[event.key];
     if (!step || event.altKey || event.ctrlKey || event.metaKey) return;
-    const all = [...(list?.querySelectorAll<HTMLElement>('[role="option"]') ?? [])];
+    const all = [...list!.querySelectorAll<HTMLElement>('[role="option"]')];
     const at = all.indexOf(event.target as HTMLElement);
     if (at < 0) return;
     event.preventDefault();
@@ -128,9 +128,9 @@
       {#each COLUMNS as [key, name] (key)}
         <button
           class:num={key === 'files'}
-          aria-label="{t(name)}{sort?.key === key
-            ? `, ${t(sort.down ? 'table.down' : 'table.up')}`
-            : ''}"
+          aria-label={sort?.key === key
+            ? `${t(name)}, ${t(sort.down ? 'table.down' : 'table.up')}`
+            : t(name)}
           data-tip={t('table.sort')}
           onclick={() => (sort = nextSort(sort, key))}
         >

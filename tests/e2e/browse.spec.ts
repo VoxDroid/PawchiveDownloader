@@ -267,6 +267,27 @@ test('the trail and the mouse go back and forth through what was opened', async 
   await expect(now(page)).toHaveText('Moss and Marrow');
 });
 
+test('pages without a name of their own are called by what they are', async ({ page }) => {
+  await page.goto('/?layout=standard');
+  await open(page, 'aster');
+  await open(page, CREATOR);
+  await open(page, POST);
+  await expect(page.locator('.trail .fold button')).toHaveAttribute('aria-label', '"aster"');
+  await page.locator('.trail button.crumb:not(.home)').first().click();
+  await expect(now(page)).toHaveText('"aster"');
+  await page.keyboard.press('Alt+ArrowRight');
+  await expect(now(page)).toHaveText('Aster Vale');
+  await open(page, 'https://pawchive.pw/posts');
+  await expect(now(page)).toHaveText('Recent posts');
+  await page.keyboard.press('Alt+ArrowLeft');
+  await expect(page.locator('.trail').getByRole('button', { name: /^Forward to/ })).toHaveAttribute(
+    'aria-label',
+    /^Forward to Recent posts/,
+  );
+  await page.locator('.linkbar').getByRole('button', { name: 'Batch' }).click();
+  await expect(dialog(page)).toBeVisible();
+});
+
 test.describe('the batch', () => {
   test.beforeEach(async ({ page }) => {
     await page.goto('/?layout=standard');
@@ -395,6 +416,31 @@ test.describe('queueing', () => {
     await all(page).click();
     await expect.poll(async () => (await calls(page, 'create_job')).length).toBe(4);
     expect(await calls(page, 'check_media')).toHaveLength(asked);
+  });
+
+  test('posts without files, or with an address that is none, need no asking', async ({ page }) => {
+    const list = ['', 'nowhere'].map((url, i) => ({
+      id: String(i),
+      service: 'patreon',
+      creatorId: '48151623',
+      title: `Post ${i}`,
+      published: null,
+      tags: [],
+      files: url ? [{ index: 1, name: 'a.png', ext: 'png', url, category: 'image' }] : [],
+      url: `${KEMONO}/post/${i}`,
+    }));
+    await page.goto('/?layout=standard');
+    await answer(page, {
+      get_creator_posts: { value: { posts: list, downloaded: [], full: false } },
+    });
+    await open(page, KEMONO);
+    for (const name of ['Post 0', 'Post 1']) {
+      await page.getByRole('option').filter({ hasText: name }).click();
+      await page.getByRole('button', { name: 'Download 1 post' }).click();
+      await expect(all(page)).toBeVisible();
+    }
+    expect(await calls(page, 'create_job')).toHaveLength(2);
+    expect(await calls(page, 'check_media')).toEqual([]);
   });
 
   test('a failed start says why, a second one is not queued twice', async ({ page }) => {

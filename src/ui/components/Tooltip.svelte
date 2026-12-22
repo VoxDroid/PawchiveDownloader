@@ -6,7 +6,7 @@
    * the window. The first one waits a moment; after that the next ones come
    * at once, and glide over from the one before.
    */
-  import { onMount, tick } from 'svelte';
+  import { tick } from 'svelte';
   import { placeTip, splitTip, type TipSide } from '../../lib/tips';
 
   const DELAY_MS = 400;
@@ -21,20 +21,21 @@
   let arrow = $state(0);
   let glide = $state(false);
   const parts = $derived(splitTip(text));
-  let tip = $state<HTMLDivElement>();
+  let tip: HTMLDivElement;
   let target: HTMLElement | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let last = -Infinity;
 
   function anchorOf(node: EventTarget | null): HTMLElement | null {
-    return node instanceof Element ? (node.closest('[data-tip]') as HTMLElement | null) : null;
+    return node instanceof Element
+      ? node.closest<HTMLElement>('[data-tip]:not([data-tip=""])')
+      : null;
   }
 
-  function place() {
-    if (!target || !tip) return;
+  function place(target: HTMLElement) {
     // The size before any scaling: the tip is still small when it is placed.
     const size = { width: tip.offsetWidth, height: tip.offsetHeight };
-    const top = parseFloat(getComputedStyle(tip).getPropertyValue('--frame-h')) || 0;
+    const top = parseFloat(getComputedStyle(tip).getPropertyValue('--frame-h'));
     const wanted = target.dataset.tipSide as TipSide | undefined;
     // What is in the title bar has no room above it.
     const inBar = target.getBoundingClientRect().top < top;
@@ -48,8 +49,7 @@
   }
 
   function show(el: HTMLElement) {
-    const label = el.dataset.tip?.trim();
-    if (!label) return;
+    const label = el.dataset.tip!;
     target = el;
     clearTimeout(timer);
     const warm = visible || performance.now() - last < WARM_MS;
@@ -59,8 +59,7 @@
         glide = visible;
         // Measure with the new text in place, then show it.
         void tick().then(() => {
-          if (target !== el) return;
-          place();
+          place(el);
           visible = true;
         });
       },
@@ -76,45 +75,32 @@
     last = performance.now();
   }
 
-  onMount(() => {
-    const over = (e: Event) => {
-      const el = anchorOf(e.target);
-      if (el && el !== target) show(el);
-      else if (!el && target) hide();
-    };
-    const out = (e: Event) => {
-      const next = anchorOf((e as PointerEvent).relatedTarget);
-      if (next !== target && !next?.dataset.tip) hide();
-    };
-    const focus = (e: FocusEvent) => {
-      const el = anchorOf(e.target);
-      if (el && (e.target as HTMLElement).matches(':focus-visible')) show(el);
-    };
-    const away = () => hide();
-    // Removing a focused element fires focusout while Svelte is still taking
-    // the page apart, where state must not change: hide right after instead.
-    const blurred = () => queueMicrotask(hide);
-    document.addEventListener('pointerover', over);
-    document.addEventListener('pointerout', out);
-    document.addEventListener('focusin', focus);
-    document.addEventListener('focusout', blurred);
-    document.addEventListener('pointerdown', away, true);
-    document.addEventListener('scroll', away, true);
-    window.addEventListener('blur', away);
-    window.addEventListener('resize', away);
-    return () => {
-      clearTimeout(timer);
-      document.removeEventListener('pointerover', over);
-      document.removeEventListener('pointerout', out);
-      document.removeEventListener('focusin', focus);
-      document.removeEventListener('focusout', blurred);
-      document.removeEventListener('pointerdown', away, true);
-      document.removeEventListener('scroll', away, true);
-      window.removeEventListener('blur', away);
-      window.removeEventListener('resize', away);
-    };
-  });
+  function onpointerover(e: Event) {
+    const el = anchorOf(e.target);
+    if (el && el !== target) show(el);
+    else if (!el) hide();
+  }
+  function onpointerout(e: PointerEvent) {
+    // To another one with a tip, that one takes over.
+    if (!anchorOf(e.relatedTarget)) hide();
+  }
+  function onfocusin(e: FocusEvent) {
+    const el = anchorOf(e.target);
+    if (el && (e.target as HTMLElement).matches(':focus-visible')) show(el);
+  }
 </script>
+
+<!-- Removing a focused element fires focusout while Svelte is still taking
+     the page apart, where state must not change: hide right after instead. -->
+<svelte:document
+  {onpointerover}
+  {onpointerout}
+  {onfocusin}
+  onfocusout={() => queueMicrotask(hide)}
+  onpointerdowncapture={hide}
+  onscrollcapture={hide}
+/>
+<svelte:window onblur={hide} onresize={hide} />
 
 <div
   bind:this={tip}

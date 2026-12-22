@@ -110,9 +110,14 @@ describe('in a plain browser', () => {
     vi.unstubAllGlobals();
     expect(await pickSavePath('t', 'n', [])).toBeNull();
     await windowAction('close');
+    await windowAction('toggleMaximize');
+    // Maximize only changes its look there.
     const tell = vi.fn();
-    (await watchMaximized(tell))();
-    expect(tell).not.toHaveBeenCalled();
+    const stop = watchMaximized(tell);
+    await windowAction('toggleMaximize');
+    await windowAction('toggleMaximize');
+    expect(tell.mock.calls).toEqual([[false], [true]]);
+    stop();
   });
 
   it('uses the full screen of the page', async () => {
@@ -250,8 +255,17 @@ describe('inside the app', () => {
     await windowAction('minimize');
     expect(win.minimize).toHaveBeenCalled();
     const tell = vi.fn();
-    await watchMaximized(tell);
+    const stopped = vi.fn();
+    win.onResized.mockImplementationOnce(async (heard) => (heard(), stopped));
+    const stop = watchMaximized(tell);
     await vi.waitFor(() => expect(tell).toHaveBeenCalledTimes(2));
+    stop();
+    await vi.waitFor(() => expect(stopped).toHaveBeenCalled());
+    // A window that cannot be asked leaves the button as it is.
+    win.isMaximized.mockRejectedValueOnce(new Error('gone'));
+    watchMaximized(tell)();
+    await vi.waitFor(() => expect(win.isMaximized).toHaveBeenCalledTimes(3));
+    expect(tell).toHaveBeenCalledTimes(2);
     await setFullscreen(true);
     expect(win.setFullscreen).toHaveBeenCalledWith(true);
     expect(await isFullscreen()).toBe(true);

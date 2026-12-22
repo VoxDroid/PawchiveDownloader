@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { onMount, tick } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
+  import { on } from 'svelte/events';
   import { fade } from 'svelte/transition';
   import { api } from '../../lib/api';
   import type { PageRef } from '../../lib/types';
@@ -22,7 +23,7 @@
   let { active = true }: { active?: boolean } = $props();
 
   let input = $state(browse.input);
-  type Current = PageRef | { kind: 'search'; query: string };
+  type Current = Exclude<PageRef, { kind: 'other' }> | { kind: 'search'; query: string };
   /** One page opened in Browse. Earlier ones stay loaded underneath. */
   interface View {
     id: number;
@@ -55,7 +56,7 @@
   });
 
   let page = $state<HTMLElement>();
-  const scroller = () => page?.closest('main') ?? null;
+  const scroller = () => page?.closest('main');
 
   function keyOf(c: Current): string {
     switch (c.kind) {
@@ -67,8 +68,6 @@
         return `listing/${c.site ?? 'pawchive'}/${c.query ?? ''}`;
       case 'search':
         return `search/${c.query}`;
-      default:
-        return 'other';
     }
   }
 
@@ -82,16 +81,11 @@
         return t('browse.recentPosts');
       case 'search':
         return c.query ? `"${c.query}"` : t('browse.findCreators');
-      default:
-        return '';
     }
   }
 
   function scrollTo(y: number) {
-    void tick().then(() => {
-      const main = scroller();
-      if (main) main.scrollTop = y;
-    });
+    void tick().then(() => scroller()?.scrollTo(0, y));
   }
 
   function keepScroll() {
@@ -122,23 +116,15 @@
     scrollTo(0);
   }
 
-  function setTitle(id: number, title: string) {
-    const view = views.find((v) => v.id === id);
-    if (view) view.title = title;
-  }
-
   /** A page that changed what it shows (another site, a search) says where. */
-  function setAddress(id: number, url: string) {
-    const view = views.find((v) => v.id === id);
-    if (!view || view.input === url) return;
+  function setAddress(view: View, url: string) {
     view.input = url;
-    if (view === views.at(-1)) input = url;
+    input = url;
   }
 
   /** Back to the page before, still loaded; from the first page, the start. */
   function back() {
-    const leaving = views.at(-1);
-    if (!leaving) return;
+    const leaving = views.at(-1)!;
     ahead = [
       { current: leaving.current, input: leaving.input, title: leaving.title },
       ...ahead,
@@ -155,9 +141,8 @@
   }
 
   function forward() {
-    const [next, ...rest] = ahead;
-    if (!next) return;
-    ahead = rest;
+    const next = ahead[0]!;
+    ahead = ahead.slice(1);
     input = next.input;
     show(next.current, next.input, next.title, false);
   }
@@ -180,8 +165,8 @@
       batch.show(value);
       return;
     }
-    const ref = links[0]?.ref;
-    if (!ref || ref.kind === 'other') {
+    const link = links[0];
+    if (!link || link.ref.kind === 'other') {
       // Plain words search creators by name; other web addresses are wrong.
       if (/^([a-z][a-z\d+.-]*:\/\/|www\.)|\.[a-z]{2,}\//i.test(value) || value.length > 120) {
         invalid = true;
@@ -193,20 +178,19 @@
       return;
     }
     invalid = false;
-    input = links[0]?.url ?? value;
-    show(ref, input);
+    input = link.url;
+    show(link.ref, input);
   }
 
   // Links opened from elsewhere (history, favorites, watchlist, drops).
-  let handled = -1;
   $effect(() => {
-    if (browse.nonce !== handled) {
-      handled = browse.nonce;
-      if (browse.input) {
-        input = browse.input;
-        void open(browse.input);
-      }
-    }
+    void browse.nonce;
+    const text = browse.input;
+    if (!text) return;
+    untrack(() => {
+      input = text;
+      void open(text);
+    });
   });
 
   async function paste() {
@@ -222,15 +206,11 @@
   }
 
   function home() {
-    if (views.length) {
-      keepScroll();
-      ahead = [
-        ...[...views]
-          .reverse()
-          .map((v) => ({ current: v.current, input: v.input, title: v.title })),
-        ...ahead,
-      ].slice(0, MAX_VIEWS);
-    }
+    keepScroll();
+    ahead = [
+      ...[...views].reverse().map((v) => ({ current: v.current, input: v.input, title: v.title })),
+      ...ahead,
+    ].slice(0, MAX_VIEWS);
     views = [];
     input = '';
     invalid = false;
@@ -250,56 +230,50 @@
         field?.select();
       });
     };
-    // Ctrl+V anywhere on the page (outside text fields) opens the pasted link.
-    const onPaste = (event: ClipboardEvent) => {
-      if (!active) return;
-      const target = event.target as HTMLElement | null;
-      if (target?.closest('input, textarea, [contenteditable]')) return;
-      const text = event.clipboardData?.getData('text')?.trim() ?? '';
-      if (!mentionsSite(text)) return;
-      event.preventDefault();
-      input = text;
-      void open(text);
-    };
-    // Alt+Left and Alt+Right, and the mouse's back and forward buttons, move
-    // through the pages opened here, like a web browser.
-    const onKey = (event: KeyboardEvent) => {
-      if (!active || !event.altKey || event.ctrlKey || event.metaKey || modalOpen()) return;
-      if (event.key === 'ArrowLeft' && views.length) {
-        event.preventDefault();
-        back();
-      } else if (event.key === 'ArrowRight' && ahead.length) {
-        event.preventDefault();
-        forward();
-      }
-    };
-    const onMouse = (event: MouseEvent) => {
-      if (!active || modalOpen()) return;
-      if (event.button === 3 && views.length) {
-        event.preventDefault();
-        if (event.type === 'mouseup') back();
-      } else if (event.button === 4 && ahead.length) {
-        event.preventDefault();
-        if (event.type === 'mouseup') forward();
-      }
-    };
-    window.addEventListener('pdl:focus-link', focus);
-    window.addEventListener('paste', onPaste);
-    window.addEventListener('keydown', onKey);
-    window.addEventListener('mousedown', onMouse);
-    window.addEventListener('mouseup', onMouse);
     if (active && !current) field?.focus();
-    return () => {
-      window.removeEventListener('pdl:focus-link', focus);
-      window.removeEventListener('paste', onPaste);
-      window.removeEventListener('keydown', onKey);
-      window.removeEventListener('mousedown', onMouse);
-      window.removeEventListener('mouseup', onMouse);
-    };
+    return on(window, 'pdl:focus-link', focus);
   });
+
+  // Ctrl+V anywhere on the page (outside text fields) opens the pasted link.
+  function onpaste(event: ClipboardEvent) {
+    if (!active) return;
+    const target = event.target as HTMLElement | null;
+    if (target?.closest('input, textarea, [contenteditable]')) return;
+    const text = event.clipboardData?.getData('text')?.trim() ?? '';
+    if (!mentionsSite(text)) return;
+    event.preventDefault();
+    input = text;
+    void open(text);
+  }
+
+  // Alt+Left and Alt+Right, and the mouse's back and forward buttons, move
+  // through the pages opened here, like a web browser.
+  function onkeydown(event: KeyboardEvent) {
+    if (!active || !event.altKey || event.ctrlKey || event.metaKey || modalOpen()) return;
+    if (event.key === 'ArrowLeft' && views.length) {
+      event.preventDefault();
+      back();
+    } else if (event.key === 'ArrowRight' && ahead.length) {
+      event.preventDefault();
+      forward();
+    }
+  }
+
+  function onmouse(event: MouseEvent) {
+    if (!active || modalOpen()) return;
+    if (event.button === 3 && views.length) {
+      event.preventDefault();
+      if (event.type === 'mouseup') back();
+    } else if (event.button === 4 && ahead.length) {
+      event.preventDefault();
+      if (event.type === 'mouseup') forward();
+    }
+  }
 
   const kindIcon = { post: 'document', creator: 'account', listing: 'list' } as const;
 </script>
+
+<svelte:window {onpaste} {onkeydown} onmousedown={onmouse} onmouseup={onmouse} />
 
 {#snippet recents()}
   <div class="recent">
@@ -427,7 +401,7 @@
           icon="chevronRight"
           size="sm"
           label={t('browse.forward', {
-            title: ahead[0]?.title || fallbackTitle(ahead[0]!.current),
+            title: ahead[0]!.title || fallbackTitle(ahead[0]!.current),
           })}
           tipSide="left"
           onclick={forward}
@@ -444,22 +418,22 @@
           service={c.service}
           creatorId={c.creatorId}
           postId={c.postId}
-          ontitle={(title) => setTitle(view.id, title)}
+          ontitle={(title) => (view.title = title)}
         />
       {:else if c.kind === 'creator'}
         <CreatorView
           service={c.service}
           creatorId={c.creatorId}
           initialQuery={c.query}
-          ontitle={(title) => setTitle(view.id, title)}
+          ontitle={(title) => (view.title = title)}
         />
       {:else if c.kind === 'listing'}
         <ListingView
           initialQuery={c.query}
           initialSite={c.site ?? 'pawchive'}
-          onaddress={(url) => setAddress(view.id, url)}
+          onaddress={(url) => setAddress(view, url)}
         />
-      {:else if c.kind === 'search'}
+      {:else}
         <CreatorSearch query={c.query} />
       {/if}
     </div>

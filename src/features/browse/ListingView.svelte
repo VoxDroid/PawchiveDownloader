@@ -1,6 +1,6 @@
 <script lang="ts">
   import { describeError } from '../../ui/state/errors';
-  import { untrack } from 'svelte';
+  import { onMount } from 'svelte';
   import { fade } from 'svelte/transition';
   import { api } from '../../lib/api';
   import { pageUrls, SITES, type SiteId } from '../../lib/urls';
@@ -49,7 +49,6 @@
   let generation = 0;
 
   async function loadMore() {
-    if (loading || end) return;
     const current = generation;
     loading = true;
     error = null;
@@ -87,15 +86,9 @@
     void loadMore();
   }
 
-  // Only a new query starts over. `reset` reads the loading state, and
-  // tracking that here restarted the list after every page, forever.
-  $effect(() => {
-    const q = initialQuery;
-    const s = initialSite;
-    untrack(() => {
-      site = s;
-      reset(q);
-    });
+  onMount(() => {
+    site = initialSite;
+    reset(initialQuery);
   });
 
   async function download(options: JobOverrides) {
@@ -113,12 +106,12 @@
   }
 </script>
 
-<section class="listing" in:fade={{ duration: 200 }}>
+<section class="listing" in:fade|global={{ duration: 200 }}>
   <header>
     <div>
       <h2>{applied ? t('listing.searchTitle', { query: applied }) : t('listing.recentTitle')}</h2>
       <p class="faint">
-        {t('listing.body', { site: SITES.find((s) => s.id === site)?.name ?? '' })}
+        {t('listing.body', { site: SITES.find((s) => s.id === site)!.name })}
       </p>
     </div>
     <Segmented

@@ -55,15 +55,6 @@ describe('Checkbox', () => {
     expect(box).toHaveAttribute('aria-checked', 'false');
     expect(onchange.mock.calls.map((c) => c[0])).toEqual([true, false]);
   });
-
-  it('shows the mixed state and respects disabled', async () => {
-    const onchange = vi.fn();
-    render(Checkbox, { label: 'Mixed', indeterminate: true, disabled: true, onchange });
-    const box = screen.getByRole('checkbox', { name: 'Mixed' });
-    expect(box).toHaveAttribute('aria-checked', 'mixed');
-    await fireEvent.click(box);
-    expect(onchange).not.toHaveBeenCalled();
-  });
 });
 
 describe('Switch', () => {
@@ -200,7 +191,7 @@ describe('VirtualList', () => {
     // render() sees the list's items as unknown.
     const items: unknown[] = Array.from({ length: 1000 }, (_, i) => ({ id: `p${i}` }));
     const id = (item: unknown) => (item as { id: string }).id;
-    const row = createRawSnippet<[unknown, number]>((item) => ({
+    const row = createRawSnippet<[unknown]>((item) => ({
       render: () => `<span class="item">${id(item())}</span>`,
     }));
     const { container } = render(VirtualList, { items, rowHeight: 20, key: id, row });

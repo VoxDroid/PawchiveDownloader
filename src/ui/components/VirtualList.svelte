@@ -1,5 +1,5 @@
 <script lang="ts" generics="T">
-  import type { Snippet } from 'svelte';
+  import { onMount, type Snippet } from 'svelte';
 
   /**
    * Renders only the part of a long list around the view, so lists with
@@ -16,7 +16,7 @@
     items: T[];
     rowHeight: number;
     key: (item: T) => string;
-    row: Snippet<[T, number]>;
+    row: Snippet<[T]>;
     empty?: Snippet;
   }
 
@@ -24,7 +24,7 @@
 
   const BLOCK = 50;
 
-  let viewport = $state<HTMLDivElement>();
+  let viewport: HTMLDivElement;
   let scrollTop = $state(0);
   let height = $state(400);
 
@@ -48,9 +48,8 @@
     }),
   );
 
-  $effect(() => {
-    if (!viewport) return;
-    const observer = new ResizeObserver(() => (height = viewport?.clientHeight ?? height));
+  onMount(() => {
+    const observer = new ResizeObserver(() => (height = viewport.clientHeight));
     observer.observe(viewport);
     return () => observer.disconnect();
   });
@@ -58,15 +57,15 @@
   // Keep the scroll position valid when the list shrinks (e.g. filtering).
   $effect(() => {
     const max = Math.max(0, items.length * rowHeight - height);
-    if (viewport && scrollTop > max) viewport.scrollTop = max;
+    if (scrollTop > max) viewport.scrollTop = max;
   });
 
   export function scrollToIndex(index: number) {
-    viewport?.scrollTo({ top: index * rowHeight, behavior: 'smooth' });
+    viewport.scrollTo({ top: index * rowHeight, behavior: 'smooth' });
   }
 </script>
 
-<div class="viewport" bind:this={viewport} onscroll={() => (scrollTop = viewport?.scrollTop ?? 0)}>
+<div class="viewport" bind:this={viewport} onscroll={() => (scrollTop = viewport.scrollTop)}>
   {#if items.length === 0 && empty}
     {@render empty()}
   {:else}
@@ -76,9 +75,9 @@
           class="block"
           style="top:{block.start * rowHeight}px;height:{block.rows.length * rowHeight}px"
         >
-          {#each block.rows as entry, i (entry.id)}
-            <div class="row" style="height:{rowHeight}px">
-              {@render row(entry.item, block.start + i)}
+          {#each block.rows as entry (entry.id)}
+            <div class="row" style={`height:${rowHeight}px`}>
+              {@render row(entry.item)}
             </div>
           {/each}
         </div>

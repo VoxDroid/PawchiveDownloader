@@ -10,7 +10,7 @@
     file: PostFile;
     selected: boolean;
     downloaded: boolean;
-    relay: boolean | null;
+    relay: boolean;
     onselect: (event: MouseEvent) => void;
     /** Opens the image in the viewer. */
     onpreview?: () => void;

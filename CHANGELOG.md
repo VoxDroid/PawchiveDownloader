@@ -88,6 +88,17 @@ All notable changes to Pawchive Downloader. The format follows
 
 - **Undo in the organizer**: when another program held the undo log just as
   a run ended, the log was deleted and the run could not be undone.
+- A download added during the countdown to sleep or shut down could freeze
+  the queue until the app was restarted.
+- Choosing another action during that countdown, such as Sleep instead of
+  Shut down, still did the first one. Cancel now works up to the last moment,
+  and the computer no longer sleeps or shuts down, nor the app quits, while
+  files are being organized.
+- Searching a creator's posts right after opening the page could leave out
+  the accounts linked to that creator.
+- "Load all" is off while a page of posts is loading, when it did nothing.
+- The full-screen button no longer shows full screen as on when the system
+  refused it.
 - A run of the organizer that could not write its undo log counted a file
   twice in its report when two files traded names.
 - A disk that filled up while a thumbnail was saved could leave a cut-off
