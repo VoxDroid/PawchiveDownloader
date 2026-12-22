@@ -324,4 +324,13 @@ mod reserved_tests {
         }
         assert_eq!(sanitize_segment("COM10", "_"), "COM10");
     }
+
+    #[test]
+    fn the_longest_folder_is_shortened_first() {
+        let long = "m".repeat(110);
+        let path = sanitize_path(&format!("short/{long}/{long}{long}/name.png"));
+        assert!(char_len(&path) <= MAX_PATH_LENGTH, "{path}");
+        assert!(path.starts_with("short/"), "{path}");
+        assert!(path.ends_with("/name.png"), "{path}");
+    }
 }
