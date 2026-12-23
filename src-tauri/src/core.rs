@@ -122,7 +122,7 @@ pub fn closed_until(now: chrono::DateTime<chrono::Local>, start: &str, end: &str
     if open {
         return None;
     }
-    let today = now.date_naive().and_hms_opt(sh, sm, 0)?;
+    let today = now.date_naive().and_time(chrono::NaiveTime::MIN) + Days::minutes(start.into());
     let opens = if minute < start {
         today
     } else {
@@ -398,6 +398,7 @@ impl Core {
                 core.postpone_countdown();
                 return;
             }
+            seam!("countdown-over", core.data_dir.display());
             let action = {
                 let mut after = core.after.lock();
                 // Called off at the very last moment.
@@ -1043,6 +1044,25 @@ mod tests {
 
     /// The same as the app runs it, with a listener for the queue's status,
     /// which reads the countdown while it is told about the change.
+    #[test]
+    fn calling_off_as_the_countdown_ends_still_counts() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = open(dir.path(), true);
+        core.set_when_done(WhenDone::Sleep);
+        let asked = Arc::downgrade(&core);
+        let _step =
+            crate::seam::testing::at("countdown-over", core.data_dir.display(), move |_| {
+                asked.upgrade().unwrap().cancel_when_done();
+            });
+        block(async { core.start_countdown() });
+        wait_until("called off", || {
+            logged(&core, "The action after the downloads was called off")
+        });
+        std::thread::sleep(Duration::from_millis(200));
+        assert_eq!(core.queue_status().when_done, WhenDone::Nothing);
+        assert!(!logged(&core, "Could not sleep or shut down"));
+    }
+
     #[test]
     fn new_downloads_during_the_countdown_do_not_lock_up_the_queue() {
         let (core, _dir, server) = when_done(WhenDone::Sleep, |core| {

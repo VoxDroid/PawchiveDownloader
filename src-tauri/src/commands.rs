@@ -486,6 +486,7 @@ pub async fn library_media(core: State<'_, Core_>) -> R<crate::gallery::Gallery>
             .map(|h| PathBuf::from(&h.folder)),
     );
     let mut gallery = tauri::async_runtime::spawn_blocking(move || {
+        seam!("gallery", candidates[0].display());
         let found = crate::gallery::scan(&crate::gallery::roots(candidates));
         crate::gallery::build(&files, &history, &known, &found, |p| {
             std::fs::metadata(p)
@@ -591,9 +592,15 @@ pub async fn organize_undo(core: State<'_, Core_>) -> R<()> {
 #[tauri::command]
 pub async fn check_library(core: State<'_, Core_>) -> R<crate::library::LibraryCheck> {
     let known = core.store.list_known_files();
-    tauri::async_runtime::spawn_blocking(move || crate::library::check(&known))
-        .await
-        .map_err(|e| e.to_string())
+    tauri::async_runtime::spawn_blocking(move || {
+        seam!(
+            "library-check",
+            known.iter().map(|k| &*k.path).collect::<String>()
+        );
+        crate::library::check(&known)
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 /// Forgets the missing files and, when asked, downloads their posts again
@@ -3043,5 +3050,25 @@ mod tests {
         rig.ok("organize_undo", json!({}));
         wait_until("the way back", || loose.exists() && phase() == "done");
         rig.ok("organize_cancel", json!({}));
+    }
+
+    #[test]
+    fn a_fault_while_reading_the_library_is_an_error_and_nothing_more() {
+        let rig = rig();
+        let out = rig.out();
+        std::fs::create_dir_all(&out).unwrap();
+        let file = out.join("a.png");
+        std::fs::write(&file, "x").unwrap();
+        rig.core
+            .store
+            .record_file("h", "patreon:7:1", &text(&file), 1)
+            .unwrap();
+        let _scan = crate::seam::testing::at("gallery", out.display(), |_| panic!("broke"));
+        let _check = crate::seam::testing::at("library-check", file.display(), |_| panic!("broke"));
+        for command in ["library_media", "check_library"] {
+            let error = rig.fail(command, json!({}));
+            assert!(error.contains("panicked"), "{command}: {error}");
+        }
+        assert_eq!(rig.core.store.counts().files, 1);
     }
 }

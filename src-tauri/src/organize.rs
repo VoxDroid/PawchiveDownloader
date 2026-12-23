@@ -1069,6 +1069,7 @@ fn move_file_by(
     let copied = (|| {
         let mut input = std::fs::File::open(from)?;
         let expected = input.metadata()?.len();
+        seam!("organize-copy", from.display());
         let n = std::io::copy(&mut input, &mut out)?;
         out.sync_all()?;
         drop(out);
@@ -1817,6 +1818,7 @@ pub fn undo(core: &Core, progress: impl Fn(u32)) -> Result<Report, String> {
     let Some((path, _)) = last_log(&core.data_dir) else {
         return Err("nothing-to-undo".into());
     };
+    seam!("undo-read", path.display());
     let log = read_log(&path).map_err(|e| e.to_string())?;
     let steps = log.steps();
     if steps.is_empty() {
@@ -2364,6 +2366,7 @@ impl Organizer {
             let data_dir = core.data_dir.clone();
             let cancel = cancel.clone();
             tokio::task::spawn_blocking(move || {
+                seam!("organize-find", root.display());
                 let files = list_files(&root, &data_dir, &cancel);
                 let found = clues(&root, &files, &known);
                 (files.len() as u32, found)
@@ -2698,6 +2701,7 @@ impl Organizer {
             let cancel = cancel.clone();
             let core = Arc::clone(core);
             tokio::task::spawn_blocking(move || {
+                seam!("organize-plan", root.display());
                 let me = &core.organizer;
                 let now = now_ms();
                 let today = targets(&lists, &options, now);
@@ -2883,6 +2887,7 @@ impl Organizer {
             Self::release_downloads(core, previous.clone());
             Err(e.to_string())
         };
+        seam!("organize-held", core.data_dir.display());
         let ready = {
             let mut status = me.status.lock();
             if status.phase.busy() {
@@ -2917,6 +2922,7 @@ impl Organizer {
         Ok(async move {
             let worker = Arc::clone(&core);
             let result = tokio::task::spawn_blocking(move || {
+                seam!("organize-apply", ready.target.display());
                 let roots = [ready.source.as_path(), ready.target.as_path()];
                 apply(
                     &worker,
@@ -2946,6 +2952,7 @@ impl Organizer {
             return Err("nothing-to-undo".into());
         }
         let previous = Self::hold_downloads(core)?;
+        seam!("organize-held", core.data_dir.display());
         if let Err(e) = me.begin(Phase::Undoing) {
             Self::release_downloads(core, previous);
             return Err(e);
@@ -2956,6 +2963,7 @@ impl Organizer {
         Ok(async move {
             let worker = Arc::clone(&core);
             let result = tokio::task::spawn_blocking(move || {
+                seam!("organize-undo", worker.data_dir.display());
                 undo(&worker, |n| worker.organizer.set(|s| s.done = n))
             })
             .await
@@ -5933,5 +5941,110 @@ mod tests {
         assert_eq!(std::fs::read(&from).unwrap(), b"mine");
         assert!(!root.join("new").exists());
         assert!(dirs::home_dir().unwrap().is_dir());
+    }
+
+    // ------------------------------------- what happens between two lines
+
+    #[test]
+    fn a_file_still_being_written_is_not_moved_to_another_drive() {
+        let dir = tempfile::tempdir().unwrap();
+        let from = dir.path().join("f.txt");
+        write(&from, b"half");
+        let _writing = crate::seam::testing::at("organize-copy", from.display(), |from| {
+            let mut file = std::fs::File::options().append(true).open(from).unwrap();
+            std::io::Write::write_all(&mut file, b" and more").unwrap();
+        });
+        let to = dir.path().join("b/f.txt");
+        let error = move_file_by(&from, &to, &other_drive).unwrap_err();
+        assert_eq!(error.to_string(), "the copy is incomplete");
+        assert_eq!(std::fs::read(&from).unwrap(), b"half and more");
+        assert_eq!(file_names(&dir.path().join("b")), Vec::<String>::new());
+    }
+
+    /// Another run begins while this one holds the downloads: this one steps
+    /// back and lets them go on.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_run_that_another_beat_to_it_says_busy() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_at(dir.path(), "http://127.0.0.1:9");
+        let from = dir.path().join("out/a.png");
+        write(&from, b"mine");
+        let other = Arc::downgrade(&core);
+        let _other =
+            crate::seam::testing::at("organize-held", core.data_dir.display(), move |_| {
+                let core = other.upgrade().unwrap();
+                core.organizer.begin(Phase::Posts).unwrap();
+            });
+        ready(&core, vec![step(&from, &dir.path().join("out/to/a.png"))]);
+        assert_eq!(Organizer::start_apply(&core).err().as_deref(), Some("busy"));
+        assert_eq!(core.engine.hold(), None);
+
+        core.organizer.set(|s| s.phase = Phase::Done);
+        let moves = [step(&from, &dir.path().join("out/to/a.png"))];
+        apply(&core, &moves, &[], &[dir.path()], |_| {}).unwrap();
+        assert_eq!(Organizer::start_undo(&core).err().as_deref(), Some("busy"));
+        assert_eq!(core.engine.hold(), None);
+        assert!(dir.path().join("out/to/a.png").exists());
+    }
+
+    #[test]
+    fn a_log_emptied_as_it_is_taken_up_has_nothing_to_undo() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_in(dir.path());
+        let from = dir.path().join("a.png");
+        write(&from, b"mine");
+        let moves = [step(&from, &dir.path().join("to/a.png"))];
+        apply(&core, &moves, &[], &[dir.path()], |_| {}).unwrap();
+        let _emptied = crate::seam::testing::at("undo-read", dir.path().display(), |log| {
+            std::fs::write(log, "").unwrap();
+        });
+        assert_eq!(undo(&core, |_| {}).unwrap_err(), "nothing-to-undo");
+        assert!(dir.path().join("to/a.png").exists());
+    }
+
+    /// A fault in any step of the organizer ends that run with a message and
+    /// lets the downloads go on; no file is lost.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_fault_ends_a_run_with_a_message() {
+        let server = MockServer::start().await;
+        creator_with(&server, Vec::new()).await;
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_at(dir.path(), &server.uri());
+        let root = dir.path().join("out");
+        let (from, to) = (root.join("a.png"), root.join("to/a.png"));
+        write(&from, b"mine");
+        let fault = |name: &'static str, whose: &Path| {
+            crate::seam::testing::at(name, whose.display(), move |_| panic!("broke: {name}"))
+        };
+        {
+            let _fault = fault("organize-find", &root);
+            let error = Organizer::find(&core, Some(text_of(&root))).await;
+            assert!(error.err().unwrap().contains("panicked"));
+        }
+        let failed = || {
+            let status = core.organizer.status(&core.data_dir);
+            assert_eq!(status.phase, Phase::Failed);
+            let error = status.error.unwrap();
+            assert!(error.contains("panicked"), "{error}");
+            assert_eq!(core.engine.hold(), None);
+            assert_eq!(std::fs::read(&from).unwrap(), b"mine");
+        };
+        {
+            let _fault = fault("organize-plan", &root);
+            scan(&core, &root, vec![wanted("7")]).await;
+            failed();
+        }
+        {
+            let _fault = fault("organize-apply", &root);
+            ready(&core, vec![step(&from, &to)]);
+            Organizer::start_apply(&core).unwrap().await;
+            failed();
+        }
+        apply(&core, &[step(&from, &to)], &[], &[&root], |_| {}).unwrap();
+        let _fault = fault("organize-undo", &core.data_dir);
+        Organizer::start_undo(&core).unwrap().await;
+        let status = core.organizer.status(&core.data_dir);
+        assert_eq!(status.phase, Phase::Failed);
+        assert_eq!(std::fs::read(&to).unwrap(), b"mine");
     }
 }
