@@ -26,6 +26,7 @@ use crate::store::KnownFile;
 const IMAGES: &[&str] = &["png", "jpg", "jpeg", "jfif", "gif", "webp", "bmp", "avif"];
 const VIDEOS: &[&str] = &["mp4", "m4v", "webm", "mov", "mkv", "ogv"];
 /// Images the thumbnailer can read; others are shown as they are.
+#[cfg(not(target_os = "android"))]
 const THUMBNAILED: &[&str] = &["png", "jpg", "jpeg", "jfif", "gif", "webp", "bmp"];
 /// Longest side of a thumbnail, in pixels (sharp at 2x in the grid).
 pub const THUMB_SIZE: u32 = 480;
