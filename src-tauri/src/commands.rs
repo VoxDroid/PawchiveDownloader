@@ -739,26 +739,26 @@ pub fn import_backup<Rt: Runtime>(
             }
         }
     })?;
-    let have: std::collections::HashSet<String> = core
+    let mut have: std::collections::HashSet<String> = core
         .store
         .list_favorites()
         .into_iter()
         .map(|f| f.key)
         .collect();
     for f in backup.favorites {
-        if !have.contains(&f.key) {
+        if have.insert(f.key.clone()) {
             core.store.put_favorite(&f)?;
             report.favorites += 1;
         }
     }
-    let have: std::collections::HashSet<String> = core
+    let mut have: std::collections::HashSet<String> = core
         .store
         .list_history()
         .into_iter()
         .map(|h| h.id)
         .collect();
     for h in backup.history {
-        if !have.contains(&h.id) {
+        if have.insert(h.id.clone()) {
             core.store.add_history(&h)?;
             report.history += 1;
         }
@@ -797,8 +797,11 @@ pub async fn check_media(core: State<'_, Core_>, url: String) -> R<MediaCheck> {
         .timeout(std::time::Duration::from_secs(10));
     match request.send().await {
         Err(e) if e.is_connect() || e.is_timeout() => {
-            core.client
-                .mark_media_down(&url, crate::jobs::transfer::MEDIA_DOWN_FOR);
+            // (Not when it is the connection that is lost.)
+            if core.client.site_answers(&url).await {
+                core.client
+                    .mark_media_down(&url, crate::jobs::transfer::MEDIA_DOWN_FOR);
+            }
             Ok(MediaCheck {
                 reachable: false,
                 host,
@@ -1045,6 +1048,8 @@ pub fn queue_links(
     let options = options.unwrap_or_default();
     check_folder(&folder_of(&core, &options))?;
     let mut results = Vec::new();
+    // The links of each job.
+    let mut wanted: Vec<(Vec<String>, JobRequest)> = Vec::new();
     let mut posts: Vec<(String, PostRef)> = Vec::new();
     for (url, page) in extract_links(&text) {
         match page {
@@ -1066,7 +1071,7 @@ pub fn queue_links(
                 query,
                 ..
             } => {
-                let (id, duplicate) = core.engine.create_checked(JobRequest::Creator {
+                let request = JobRequest::Creator {
                     service,
                     creator_id,
                     query,
@@ -1074,13 +1079,8 @@ pub fn queue_links(
                     since: None,
                     until: None,
                     options: options.clone(),
-                });
-                results.push(BatchResult {
-                    url,
-                    job_id: Some(id),
-                    error: None,
-                    duplicate,
-                });
+                };
+                wanted.push((vec![url], request));
             }
             _ => results.push(BatchResult {
                 url,
@@ -1099,21 +1099,24 @@ pub fn queue_links(
         }
     }
     for (_, list) in groups {
-        let refs: Vec<PostRef> = list.iter().map(|(_, r)| r.clone()).collect();
-        let (id, duplicate) = core.engine.create_checked(JobRequest::Refs {
+        let (urls, refs) = list.into_iter().unzip();
+        let request = JobRequest::Refs {
             title: None,
             creator: None,
             refs,
             options: options.clone(),
-        });
-        for (url, _) in list {
-            results.push(BatchResult {
-                url,
-                job_id: Some(id.clone()),
-                error: None,
-                duplicate,
-            });
-        }
+        };
+        wanted.push((urls, request));
+    }
+    let (urls, requests): (Vec<_>, Vec<_>) = wanted.into_iter().unzip();
+    let made = core.engine.create_all(requests);
+    for (urls, (id, duplicate)) in urls.into_iter().zip(made) {
+        results.extend(urls.into_iter().map(|url| BatchResult {
+            url,
+            job_id: Some(id.clone()),
+            error: None,
+            duplicate,
+        }));
     }
     Ok(results)
 }
@@ -2557,6 +2560,11 @@ mod tests {
         assert_eq!(backup["app"], "Pawchive Downloader");
         backup["settings"]["downloadDir"] = json!(blocked_folder(&new));
         backup["watch"][0]["options"]["downloadDir"] = json!(text(&new.dir.path().join("a-file")));
+        // An entry that is in it twice counts once.
+        for list in ["favorites", "history"] {
+            let first = backup[list][0].clone();
+            backup[list].as_array_mut().unwrap().push(first);
+        }
         std::fs::write(&file, backup.to_string()).unwrap();
 
         let announced = events(&new.app, "settings");
@@ -2739,7 +2747,10 @@ mod tests {
         let down = format!("http://127.0.0.1:{port}/x.jpg");
         let expected = json!({ "reachable": false, "host": format!("127.0.0.1:{port}") });
         assert_eq!(rig.ok("check_media", json!({ "url": &down })), expected);
-        // Remembered, and shown with the queue.
+        assert!(rig.core.client.media_down(&down).is_none());
+        // The site itself answers: remembered, and shown with the queue.
+        rig.core.client.note_site_ok(&up);
+        assert_eq!(rig.ok("check_media", json!({ "url": &down })), expected);
         assert_eq!(rig.ok("check_media", json!({ "url": &down })), expected);
         assert!(rig.core.client.media_down(&down).is_some());
     }

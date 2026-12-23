@@ -63,6 +63,9 @@ pub struct KnownFile {
     pub path: String,
 }
 
+/// The end of the year 9999, in milliseconds.
+const LAST_TIME: i64 = 253_402_300_799_999;
+
 impl Store {
     pub fn open(path: &Path) -> Result<Self> {
         if let Some(dir) = path.parent() {
@@ -267,6 +270,18 @@ impl Store {
             )
             .map_err(err)?;
         self.own(Path::new(path), post)
+    }
+
+    /// Forgets what was saved at `path`: it is not there any more.
+    pub fn forget_files_at(&self, path: &Path) -> Result<()> {
+        self.conn
+            .lock()
+            .execute(
+                "DELETE FROM files WHERE path = ?1",
+                [path.to_string_lossy()],
+            )
+            .map(|_| ())
+            .map_err(err)
     }
 
     /// The post a file name belongs to: the one that took it last. Whether
@@ -477,7 +492,13 @@ impl Store {
     }
 
     pub fn list_history(&self) -> Vec<HistoryEntry> {
-        self.list_json("SELECT data FROM history ORDER BY finished_at DESC")
+        let mut all: Vec<HistoryEntry> =
+            self.list_json("SELECT data FROM history ORDER BY finished_at DESC");
+        for entry in &mut all {
+            // (A damaged backup can hold a time no calendar has.)
+            entry.finished_at = entry.finished_at.clamp(0, LAST_TIME);
+        }
+        all
     }
 
     pub fn get_history(&self, id: &str) -> Option<HistoryEntry> {
@@ -777,6 +798,16 @@ mod tests {
             list.iter().map(|e| e.id.as_str()).collect::<Vec<_>>(),
             ["b", "a"]
         );
+        // A time no calendar has (a damaged backup) can still be shown.
+        for (id, at, shown) in [("late", i64::MAX, LAST_TIME), ("early", i64::MIN, 0)] {
+            e.id = id.into();
+            e.finished_at = at;
+            store.add_history(&e).unwrap();
+            let all = store.list_history();
+            let found = all.iter().find(|e| e.id == id).unwrap();
+            assert_eq!(found.finished_at, shown);
+            store.remove_history(std::slice::from_ref(&e.id)).unwrap();
+        }
         assert!(store.get_history("a").is_some());
         store.remove_history(&["a".into()]).unwrap();
         assert_eq!(store.list_history().len(), 1);

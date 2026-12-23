@@ -141,6 +141,8 @@ describe('templates', () => {
     expect(validateTemplate('../{name}', 'folder')).toBe('parent');
     expect(validateTemplate('{oops}', 'file')).toBe('unknown');
     expect(validateTemplate('{name', 'file')).toBe('braces');
+    expect(validateTemplate('é'.repeat(300), 'folder')).toBeNull();
+    expect(validateTemplate('é'.repeat(301), 'folder')).toBe('long');
   });
 
   it('formats dates', () => {

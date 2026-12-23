@@ -197,8 +197,12 @@ export function unknownTokens(template: string): string[] {
   return [...unknown];
 }
 
+/** The most characters a template can have. */
+const MAX_TEMPLATE = 300;
+
 export function validateTemplate(template: string, kind: 'folder' | 'file'): string | null {
   if (!template.trim()) return kind === 'file' ? 'empty' : null;
+  if ([...template.trim()].length > MAX_TEMPLATE) return 'long';
   if (/(^|[\\/])\.\.([\\/]|$)/.test(template)) return 'parent';
   if (unknownTokens(template).length) return 'unknown';
   if ((template.match(/\{/g)?.length ?? 0) !== (template.match(/\}/g)?.length ?? 0))

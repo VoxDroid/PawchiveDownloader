@@ -185,8 +185,9 @@
     }
   }
 
-  async function setProxyMode(mode: ProxyMode) {
-    set('proxy', { mode, url: proxyUrl });
+  /** With the saved address: one still being typed is checked first. */
+  function setProxyMode(mode: ProxyMode) {
+    set('proxy', { mode, url: s.proxy.url });
   }
 
   async function saveProxyUrl() {

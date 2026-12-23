@@ -21,6 +21,8 @@ describe('why files failed', () => {
       ["Mega's free transfer quota is used up; it resets", 'megaQuota'],
       ['the key in the Mega link does not open its files', 'megaKey'],
       ['HTTP 418', 'other'],
+      ['no connection (missing: a (1).png, b.png)', 'connection'],
+      ["the site's media servers are not answering (n1) (missing: a.png)", 'busy'],
       ['', 'other'],
     ])
       expect(failureKind(error!), error).toBe(kind);

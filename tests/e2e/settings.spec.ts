@@ -370,6 +370,11 @@ test.describe('on a computer', () => {
     await address.press('Enter');
     await expect(here.getByText('Enter a full address')).toBeVisible();
     expect(await times(page, 'update_settings')).toBe(before);
+    // Nor does it slip in with another choice.
+    await select(page, 'Proxy').selectOption('none');
+    await sends(page, { proxy: { mode: 'none', url: '' } });
+    await select(page, 'Proxy').selectOption('custom');
+    await sends(page, { proxy: { mode: 'custom', url: '' } });
 
     await usual(page, 'check_proxy_url');
     await address.fill('socks5h://127.0.0.1:1080  ');
@@ -630,6 +635,12 @@ test.describe('on Android', () => {
     );
     await expect(section(page, 'background')).toContainText('Access to files');
     await expect(section(page, 'background').getByText('Allowed').first()).toBeVisible();
+  });
+
+  test("a color of one's own comes from the phone's picker", async ({ page }) => {
+    await phone(page, true);
+    await section(page, 'appearance').locator('input[type="color"]').fill('#a1b2c3');
+    await sends(page, { accent: '#a1b2c3' });
   });
 
   test('the folder is typed, and must be in the device storage', async ({ page }) => {

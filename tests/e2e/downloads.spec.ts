@@ -179,6 +179,30 @@ test.describe('the queue', () => {
   });
 });
 
+test('the folder of a download that is over opens', async ({ page }) => {
+  await answer(page, { list_jobs: { value: [job('Over', 'cancelled')] } });
+  await open(page, '/#downloads', 'Downloads');
+  await card(page, 'Over').getByRole('button', { name: 'Open folder' }).click();
+  await expect.poll(() => times(page, 'open_path')).toBe(1);
+});
+
+test('a list of a thousand downloads stays quick and shows more when asked', async ({ page }) => {
+  const many = Array.from({ length: 1000 }, (_, n) => job(`Job ${n}`, 'queued'));
+  await answer(page, { list_jobs: { value: many } });
+  await open(page, '/#downloads', 'Downloads');
+  await expect(titles(page)).toHaveCount(60);
+  await button(page, /940/).click();
+  await expect(titles(page)).toHaveCount(160);
+  // A change in one of them shows, the others are not drawn again.
+  await page
+    .getByRole('article')
+    .nth(1)
+    .evaluate((el) => (el.dataset.kept = 'yes'));
+  await emit(page, 'jobs', [{ ...many[0]!, title: 'First' }, ...many.slice(1)]);
+  await expect(titles(page).first()).toHaveText('First');
+  await expect(page.locator('[data-kept]')).toHaveCount(1);
+});
+
 test.describe('a download', () => {
   const act = (page: Page, title: string, name: string) =>
     card(page, title).getByRole('button', { name, exact: true }).click();

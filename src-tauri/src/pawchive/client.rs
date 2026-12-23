@@ -92,6 +92,8 @@ pub struct ScanProgress {
 /// How long and how often to wait for a lost connection to come back.
 const OFFLINE_WAIT: Duration = Duration::from_secs(15);
 const OFFLINE_WAITS: u32 = 240;
+/// How long a site has to answer when a media server of it does not.
+const SITE_ANSWER_TIME: Duration = Duration::from_secs(10);
 /// The most one API answer may be once unpacked: the full creator lists are
 /// tens of megabytes; more than this is not an answer the app can use.
 const MAX_BODY: usize = 256 * 1024 * 1024;
@@ -153,7 +155,7 @@ pub struct PawchiveClient {
     next_call_at: tokio::sync::Mutex<Instant>,
     on_retry: Option<RetryHook>,
     /// When each site last answered an API request.
-    site_ok: Mutex<std::collections::HashMap<String, Instant>>,
+    site_ok: Mutex<std::collections::HashMap<String, String>>,
     /// Sites whose media servers stopped answering, and until when to skip them.
     media_down: Mutex<std::collections::HashMap<String, Instant>>,
 }
@@ -171,18 +173,29 @@ pub fn host_key(url: &str) -> String {
 }
 
 impl PawchiveClient {
-    /// The site answered an API request just now.
+    /// The site answered an API request.
     pub fn note_site_ok(&self, url: &str) {
-        self.site_ok.lock().insert(site_key(url), Instant::now());
+        let Ok(home) = url::Url::parse(&self.target(url)).and_then(|u| u.join("/")) else {
+            return;
+        };
+        self.site_ok.lock().insert(site_key(url), home.into());
     }
 
-    /// Whether the site behind `url` answered an API request lately, which
-    /// tells a down media server apart from a lost connection.
-    pub fn site_answered_within(&self, url: &str, within: Duration) -> bool {
-        self.site_ok
-            .lock()
-            .get(&site_key(url))
-            .is_some_and(|at| at.elapsed() <= within)
+    /// Whether the site behind a media address answers right now, which tells
+    /// a media server that is down apart from a lost connection. Only asked
+    /// about a site that answered before.
+    pub async fn site_answers(&self, url: &str) -> bool {
+        let Some(asked) = self.site_ok.lock().get(&site_key(url)).cloned() else {
+            return false;
+        };
+        let request = self.http().get(asked).timeout(SITE_ANSWER_TIME);
+        // (An answer of any kind will do.)
+        request.send().await.is_ok()
+    }
+
+    /// Lets every media server be asked again.
+    pub fn forget_media_down(&self) {
+        self.media_down.lock().clear();
     }
 
     /// Remembers that the media server behind `url` is not answering, so
@@ -805,7 +818,7 @@ mod tests {
         let gone = client.get_post("patreon", "7", "9", &cancel).await;
         let gone = gone.unwrap_err();
         assert!(gone.not_found() && !gone.is_cancelled(), "{gone:?}");
-        assert!(client.site_answered_within(PAGE_URL, Duration::from_secs(60)));
+        assert!(client.site_answers("https://n1.pawchive.pw/x").await);
     }
 
     #[tokio::test]
@@ -1289,7 +1302,6 @@ mod tests {
         let (client, _) = client_of("http://127.0.0.1:0", quick());
         let url = "https://N2.pawchive.pw/data/x";
         assert_eq!(client.media_down(url), None);
-        assert!(!client.site_answered_within(url, Duration::from_secs(1)));
         client.mark_media_down(url, Duration::from_secs(30));
         client.mark_media_down("http://127.0.0.1:81/x", Duration::from_secs(90));
         assert_eq!(client.media_down(url).as_deref(), Some("n2.pawchive.pw"));
@@ -1298,9 +1310,28 @@ mod tests {
         sleep(Duration::from_secs(31)).await;
         assert_eq!(client.down_sites(), ["127.0.0.1:81"]);
         assert_eq!(client.media_down(url), None);
-        client.note_site_ok(url);
-        // The whole site counts, not the one server.
-        assert!(client.site_answered_within(PAGE_URL, Duration::from_secs(1)));
+        assert!(!client.down_sites().is_empty());
+        client.forget_media_down();
+        assert!(client.down_sites().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_site_is_asked_whether_it_answers_now() {
+        let (server, client, _) = mock_site().await;
+        let file = "https://n2.pawchive.pw/data/x.png";
+        // Nobody knows a site that never answered.
+        assert!(!client.site_answers(file).await);
+        client.note_site_ok("nonsense");
+        // The whole site counts, not the one server, and any answer does.
+        client.note_site_ok(PAGE_URL);
+        assert!(client.site_answers(file).await);
+        assert!(!client.site_answers("https://n2.example.com/x").await);
+        let asked = server.received_requests().await.unwrap();
+        assert_eq!(asked.len(), 1);
+        assert_eq!(asked[0].url.path(), "/");
+        // The connection is lost.
+        client.note_site_ok("http://127.0.0.1:9/a/b?c");
+        assert!(!client.site_answers("http://127.0.0.1:9/x").await);
     }
 
     #[test]

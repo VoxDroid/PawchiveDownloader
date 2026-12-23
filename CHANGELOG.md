@@ -110,6 +110,24 @@ All notable changes to Pawchive Downloader. The format follows
 
 ### Fixed
 
+- **A ZIP archive never loses files.** Downloading a post again as a ZIP with
+  "Replace it" and "Skip files I have" could write a new archive without the
+  files the old one had. An archive that is there now gets what it lacks and
+  keeps the rest, a lost part of a split archive is made again, and one that
+  cannot be read is kept under another name.
+- **A ZIP archive that lacks files is not done.** It used to count as
+  downloaded, with no way to get the rest. Now it says which files are missing
+  and why, and Retry adds only those.
+- **A short loss of the connection** made every file fail for five minutes as
+  if the site's servers were down. The app now asks the site first and waits
+  for the connection; Retry always tries the servers again.
+- **Hundreds of downloads at once** no longer slow the app down or freeze it.
+- The History opens again when a damaged backup gave it an impossible date.
+- A folder or file name template that is too long is refused while you type,
+  instead of being replaced by the default; and a setting that cannot be saved
+  stays as it was.
+- A proxy address you were still typing is no longer saved unchecked when you
+  choose another kind of proxy.
 - The Library showed files kept in one folder per creator under a creator
   that does not exist when it had no record of them. They now stand with
   their posts.

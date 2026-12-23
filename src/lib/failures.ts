@@ -18,8 +18,15 @@ export interface FailureGroup {
   error: string;
 }
 
+/** What an archive that could not get all its files says: why, and which. */
+export function archiveLacks(message: string): { reason: string; files: string } | null {
+  const found = /^(.*?) \(missing: (.*)\)$/s.exec(message);
+  return found && { reason: found[1]!, files: found[2]! };
+}
+
 /** The messages come from the Rust side (FetchError in transfer.rs). */
-export function failureKind(error: string): FailureKind {
+export function failureKind(message: string): FailureKind {
+  const error = archiveLacks(message)?.reason ?? message;
   const status = Number(/^HTTP (\d{3})$/.exec(error)?.[1] ?? 0);
   if (status === 404 || status === 410) return 'gone';
   if (status === 401 || status === 403) return 'denied';

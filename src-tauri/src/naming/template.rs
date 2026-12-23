@@ -210,12 +210,18 @@ pub fn unknown_tokens(template: &str) -> Vec<String> {
     out
 }
 
+/// The most characters a template can have.
+const MAX_TEMPLATE: usize = 300;
+
 /// Problems with a template, as a short code the UI translates.
 pub fn validate_template(template: &str, kind: &str) -> Option<&'static str> {
     static PARENT: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"(^|[\\/])\.\.([\\/]|$)").unwrap());
     if template.trim().is_empty() {
         return if kind == "file" { Some("empty") } else { None };
+    }
+    if template.trim().chars().count() > MAX_TEMPLATE {
+        return Some("long");
     }
     if PARENT.is_match(template) {
         return Some("parent");
@@ -375,6 +381,8 @@ mod tests {
         assert_eq!(validate_template("a/../b", "folder"), Some("parent"));
         assert_eq!(validate_template("{wat}", "file"), Some("unknown"));
         assert_eq!(validate_template("{title", "file"), Some("braces"));
+        assert_eq!(validate_template(&"é".repeat(300), "folder"), None);
+        assert_eq!(validate_template(&"é".repeat(301), "folder"), Some("long"));
         assert_eq!(validate_template(DEFAULT_FOLDER_TEMPLATE, "folder"), None);
         assert_eq!(unknown_tokens("{a}{B}{a}{title}"), vec!["a", "B"]);
     }

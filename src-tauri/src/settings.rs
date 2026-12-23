@@ -335,9 +335,8 @@ fn enum_of<T: for<'de> Deserialize<'de>>(value: Option<&Value>, fallback: T) -> 
 fn template(value: Option<&Value>, kind: &str, fallback: &str) -> String {
     match value.and_then(Value::as_str) {
         Some(t) => {
-            let t: String = t.trim().chars().take(300).collect();
-            if validate_template(&t, kind).is_none() {
-                t
+            if validate_template(t, kind).is_none() {
+                t.trim().to_string()
             } else {
                 fallback.to_string()
             }
@@ -349,7 +348,12 @@ fn template(value: Option<&Value>, kind: &str, fallback: &str) -> String {
 /// Builds valid settings from anything (stored data from an older version, an
 /// imported file, a partial update).
 pub fn coerce(input: &Value) -> Settings {
-    let d = Settings::default();
+    coerce_or(input, Settings::default())
+}
+
+/// Like `coerce`, with the settings to use where the input has none that are
+/// valid.
+fn coerce_or(input: &Value, d: Settings) -> Settings {
     let empty = serde_json::Map::new();
     let s = input.as_object().unwrap_or(&empty);
     let g = |k: &str| s.get(k);
@@ -510,7 +514,8 @@ pub fn merge(current: &Settings, patch: &Value) -> Settings {
             base.insert(k.clone(), v.clone());
         }
     }
-    coerce(&base)
+    // What makes no sense in the patch stays as it is.
+    coerce_or(&base, current.clone())
 }
 
 impl Settings {
@@ -690,6 +695,22 @@ mod tests {
 mod merge_tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn what_cannot_be_saved_leaves_the_setting_as_it_was() {
+        let current = Settings {
+            folder_template: "{creator}/{title}".into(),
+            theme: "plum".into(),
+            download_dir: std::env::temp_dir().to_string_lossy().into_owned(),
+            ..Default::default()
+        };
+        let patch = json!({
+            "folderTemplate": "x".repeat(301),
+            "theme": "nothing",
+            "downloadDir": "not/a/whole/path",
+        });
+        assert_eq!(merge(&current, &patch), current);
+    }
 
     #[test]
     fn values_of_the_wrong_shape_fall_back_and_old_defaults_move_on() {

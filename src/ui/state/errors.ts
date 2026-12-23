@@ -1,4 +1,5 @@
 import { errorText } from '../../lib/api';
+import { archiveLacks } from '../../lib/failures';
 import { t } from './app.svelte';
 
 /**
@@ -7,6 +8,8 @@ import { t } from './app.svelte';
  */
 export function describeError(error: unknown): string {
   const raw = errorText(error).trim();
+  const lacks = archiveLacks(raw);
+  if (lacks) return t('error.lacks', { ...lacks, reason: describeError(lacks.reason) });
   if (raw === 'not-found') return t('error.notFound');
   if (raw.startsWith('folder-unwritable')) return t('error.folderUnwritable');
   // Android: no access to shared storage yet; nothing can open a file.

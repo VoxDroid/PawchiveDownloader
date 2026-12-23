@@ -35,6 +35,8 @@
   let detailError = $state<string | null>(null);
   let exporting = $state(false);
   let clearing = $state(false);
+  // Hundreds of jobs at once would make the page slow; the rest is one button away.
+  let limit = $state(60);
 
   const isLive = (status: string) =>
     status === 'running' || status === 'queued' || status === 'resolving' || status === 'paused';
@@ -274,7 +276,7 @@
   </Empty>
 {:else}
   <div class="list">
-    {#each jobs as job (job.id)}
+    {#each jobs.slice(0, limit) as job (job.id)}
       <div animate:flip={{ duration: 260, easing: cubicOut }}>
         <JobCard {job} onopen={() => toggle(job.id)}>
           {#snippet tools()}
@@ -438,6 +440,11 @@
     {/each}
   </div>
   <div class="after">
+    {#if jobs.length > limit}
+      <Button variant="ghost" onclick={() => (limit += 100)}>
+        {t('history.more', { count: jobs.length - limit })}
+      </Button>
+    {/if}
     {#if failedCount}
       <Button variant="ghost" icon="export" loading={exporting} onclick={exportFailed}>
         {t('downloads.exportFailed')}

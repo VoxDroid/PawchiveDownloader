@@ -426,17 +426,9 @@ impl Engine {
                         && i.auto_retries < max
                         && i.failed_at.is_some_and(|t| now - t >= after_ms)
                 }) {
-                    item.status = ItemStatus::Pending;
-                    item.attempts = 0;
-                    item.error = None;
-                    item.not_before = None;
+                    try_again(item);
                     item.failed_at = None;
                     item.auto_retries += 1;
-                    if let ItemKind::Zip { entries, .. } = &mut item.kind {
-                        for e in entries.iter_mut() {
-                            e.failed = false;
-                        }
-                    }
                     any = true;
                     count += 1;
                 }
@@ -790,6 +782,21 @@ impl Engine {
     /// Queues a request, or returns the job already doing exactly the same
     /// (true) so a double click does not download everything twice.
     pub fn create_checked(self: &Arc<Self>, request: JobRequest) -> (String, bool) {
+        let made = self.add(request);
+        self.changed();
+        self.save();
+        made
+    }
+
+    /// Queues many requests; the list is saved once, after the last.
+    pub fn create_all(self: &Arc<Self>, requests: Vec<JobRequest>) -> Vec<(String, bool)> {
+        let made = requests.into_iter().map(|r| self.add(r)).collect();
+        self.changed();
+        self.save();
+        made
+    }
+
+    fn add(self: &Arc<Self>, request: JobRequest) -> (String, bool) {
         let sig = signature(&request);
         if let Some(existing) = self
             .state
@@ -918,8 +925,6 @@ impl Engine {
         if resolve {
             self.spawn_resolve(id.clone());
         }
-        self.changed();
-        self.save();
         (id, false)
     }
 
@@ -1628,6 +1633,10 @@ impl Engine {
         } else {
             options.conflict_action
         };
+        // An archive that is there gets what it lacks, and loses nothing.
+        if matches!(item.kind, ItemKind::Zip { .. }) && conflict == ConflictAction::Skip {
+            conflict = ConflictAction::Overwrite;
+        }
         let mut path = item.path.clone();
         // (With numbering, both files are kept anyway.)
         if conflict != ConflictAction::Uniquify {
@@ -2156,6 +2165,33 @@ impl Engine {
         let Some(target) = self.ensure_target(job_id, item, options).await else {
             return Ok(Outcome::Skipped(SkipReason::Exists));
         };
+        let (parts, kept, damaged) = self.archived(&target, item).await?;
+        // What of this is in the archive already, and where.
+        let replace = item.force || options.conflict_action == ConflictAction::Overwrite;
+        let there: Vec<Option<&archive::Kept>> = entries
+            .iter()
+            .map(|e| {
+                let named = |k: &&archive::Kept| k.name.eq_ignore_ascii_case(&e.name);
+                let is = |k: &archive::Kept, hash: &str| {
+                    k.hash
+                        .as_deref()
+                        .is_some_and(|h| h.eq_ignore_ascii_case(hash))
+                };
+                match (&e.hash, &e.text) {
+                    (Some(hash), _) => kept.iter().find(|k| is(k, hash)),
+                    (None, Some(text)) if replace => {
+                        let hash = hex::encode(Sha256::digest(text.as_bytes()));
+                        kept.iter().find(|k| named(k) && is(k, &hash))
+                    }
+                    // Without a known content only the name tells, when it
+                    // is the only one of that name.
+                    _ => kept.iter().find(named).filter(|k| {
+                        let same = entries.iter().filter(|o| o.name == e.name);
+                        !k.broken && (!replace || e.fetched) && same.count() == 1
+                    }),
+                }
+            })
+            .collect();
         let staging = Self::staging_dir(options, job_id, &item.id);
         tokio::fs::create_dir_all(&staging)
             .await
@@ -2173,11 +2209,22 @@ impl Engine {
             })
             .sum();
         let mut status: Vec<(bool, bool)> = entries.iter().map(|e| (e.fetched, e.failed)).collect();
+        // Why files are missing: a reason that may pass goes first.
+        let mut reason: Option<FetchError> = None;
+        let mut because = |e: FetchError| {
+            if reason.as_ref().is_none_or(FetchError::missing) {
+                reason = Some(e);
+            }
+        };
         for (i, entry) in entries.iter().enumerate() {
             let Some(source) = &entry.source else {
                 continue;
             };
             let done_file = staging.join(format!("{i}.bin"));
+            if there[i].is_some() {
+                status[i] = (true, false);
+                continue;
+            }
             if status[i].0 && done_file.exists() {
                 continue;
             }
@@ -2190,14 +2237,20 @@ impl Engine {
             let ok = loop {
                 let url = match self.source_url(&item.post, source, cancel).await {
                     Ok(Some(u)) => u,
-                    Ok(None) => break false,
+                    Ok(None) => {
+                        because(FetchError::Status(404));
+                        break false;
+                    }
                     Err(FetchError::Cancelled) => return Err(FetchError::Cancelled),
                     Err(e) if e.retryable() && attempt < max_retries => {
                         attempt += 1;
                         sleep_cancel(self.client.limiter.backoff(attempt), cancel).await?;
                         continue;
                     }
-                    Err(_) => break false,
+                    Err(e) => {
+                        because(e);
+                        break false;
+                    }
                 };
                 if permit.is_none() {
                     permit = Some(self.client.limiter.acquire(&url, cancel).await?);
@@ -2239,6 +2292,7 @@ impl Engine {
                             format!("Left {} out of {}", entry.name, item.label),
                             Some(e.to_string()),
                         );
+                        because(e);
                         break false;
                     }
                 }
@@ -2259,65 +2313,157 @@ impl Engine {
         progress.total.store(fetched_bytes, Ordering::Relaxed);
         drop(permit);
 
-        let archive_entries: Vec<ArchiveEntry> = entries
+        let failed: Vec<&str> = entries
             .iter()
-            .enumerate()
-            .filter_map(|(i, e)| {
-                let data = match (&e.source, &e.text) {
-                    (Some(_), _) if status[i].0 => {
-                        EntryData::File(staging.join(format!("{i}.bin")))
-                    }
-                    (None, Some(t)) => EntryData::Text(t.clone()),
-                    _ => return None,
-                };
-                Some(ArchiveEntry {
-                    name: e.name.clone(),
-                    data,
-                    category: e.category,
-                })
-            })
+            .zip(&status)
+            .filter(|(_, s)| s.1)
+            .map(|(e, _)| e.name.as_str())
             .collect();
-        if !archive_entries
-            .iter()
-            .any(|e| matches!(e.data, EntryData::File(_)))
-        {
+        // What goes in, by its number.
+        let mut new = Vec::new();
+        for (i, e) in entries.iter().enumerate() {
+            let data = match (&e.source, &e.text) {
+                _ if there[i].is_some() => continue,
+                (Some(_), _) if status[i].0 => {
+                    let file = staging.join(format!("{i}.bin"));
+                    // A preview has no known content, and with the check off a
+                    // file can be another than the site says: it may be there
+                    // after all.
+                    if !kept.is_empty() {
+                        let hash = super::transfer::sha256_file(file.clone()).await.ok();
+                        if hash.is_some() && kept.iter().any(|k| k.hash == hash) {
+                            continue;
+                        }
+                    }
+                    EntryData::File(file)
+                }
+                (None, Some(t)) => EntryData::Text(t.clone()),
+                _ => continue,
+            };
+            let entry = ArchiveEntry {
+                name: e.name.clone(),
+                data,
+                category: e.category,
+            };
+            new.push((i, entry));
+        }
+        let files = |(_, e): &(usize, ArchiveEntry)| matches!(e.data, EntryData::File(_));
+        if kept.is_empty() && !new.iter().any(files) {
             let _ = tokio::fs::remove_dir_all(&staging).await;
             return Err(FetchError::Network(
                 "no file of this post could be fetched".into(),
             ));
         }
-        progress.building.store(true, Ordering::Relaxed);
-        let max_part = u64::from(options.zip_max_size_mb) * 1024 * 1024;
-        let target_for_build = target.clone();
-        let built = tokio::task::spawn_blocking(move || {
-            archive::build(&target_for_build, &archive_entries, max_part, |_| {})
-        })
-        .await
-        .map_err(|e| FetchError::Disk(e.to_string()))?
-        .map_err(|e| FetchError::Disk(e.to_string()))?;
-        let _ = tokio::fs::remove_dir_all(&staging).await;
-        let parts = built.0.len() as u32;
-        for part in &built.0 {
-            let _ = self.store.own(part, &item.post.key());
-        }
-        let failed: Vec<String> = entries
+        let mut places: Vec<(usize, PathBuf)> = there
             .iter()
             .enumerate()
-            .filter(|(i, _)| status[*i].1)
-            .map(|(_, e)| e.name.clone())
+            .filter_map(|(i, k)| Some((i, k.as_ref()?.archive.clone())))
             .collect();
-        self.with_item(job_id, &item.id, |it| {
-            if let ItemKind::Zip { parts: p, .. } = &mut it.kind {
-                *p = parts;
+        let mut bytes = None;
+        let mut count = parts.len();
+        if !new.is_empty() {
+            progress.building.store(true, Ordering::Relaxed);
+            if damaged {
+                let aside =
+                    archive::set_aside(&target).map_err(|e| FetchError::Disk(e.to_string()))?;
+                let _ = self.store.forget_files_at(&target);
+                self.log.warn(
+                    format!("{} cannot be read", target.display()),
+                    Some(format!("kept as {}", aside.display())),
+                );
             }
-            if !failed.is_empty() {
-                it.error = Some(format!("missing: {}", failed.join(", ")));
+            let max_part = u64::from(options.zip_max_size_mb) * 1024 * 1024;
+            let (at, new): (Vec<usize>, Vec<ArchiveEntry>) = new.into_iter().unzip();
+            // A single archive is written anew with what it has; a split one
+            // gets more parts.
+            let whole = max_part == 0 && parts.first() == Some(&target) && parts.len() == 1;
+            let stay: Vec<archive::Kept> = kept
+                .iter()
+                .filter(|k| {
+                    // Only a damaged file, or an older text of the app (not
+                    // a file of the post by that name), makes room.
+                    let old = k.hash.as_ref().map(|h| self.store.path_of(h).is_none());
+                    !new.iter()
+                        .filter(|e| k.name.eq_ignore_ascii_case(&e.name))
+                        .any(|e| {
+                            k.broken || matches!(e.data, EntryData::Text(_)) && old == Some(true)
+                        })
+                })
+                .cloned()
+                .collect();
+            let to = target.clone();
+            let built = tokio::task::spawn_blocking(move || {
+                let kept = whole.then_some(stay.as_slice());
+                archive::build(&to, kept, &new, max_part, |_| {})
+            })
+            .await
+            .map_err(|e| FetchError::Disk(e.to_string()))?
+            .map_err(|e| FetchError::Disk(e.to_string()))?;
+            for file in &built.files {
+                let _ = self.store.own(file, &item.post.key());
+            }
+            count = built.files.len() + if whole { 0 } else { count };
+            bytes = Some(built.bytes);
+            let into = built.places.iter().map(|n| built.files[*n].clone());
+            places.extend(at.into_iter().zip(into));
+        }
+        let _ = tokio::fs::remove_dir_all(&staging).await;
+        // The library knows each file by the part it is in.
+        for (i, place) in places {
+            if let Some(h) = &entries[i].hash {
+                let place = place.to_string_lossy();
+                let _ = self
+                    .store
+                    .record_file(h, &item.post.key(), &place, now_ms());
+            }
+        }
+        self.with_item(job_id, &item.id, |it| {
+            if let ItemKind::Zip { parts, .. } = &mut it.kind {
+                *parts = count as u32;
             }
         });
-        Ok(Outcome::Done {
-            target,
-            bytes: built.1,
+        if !failed.is_empty() {
+            return Err(FetchError::Incomplete {
+                names: failed.join(", "),
+                reason: reason.map_or("failed before".into(), |e| e.to_string()),
+            });
+        }
+        Ok(match bytes {
+            Some(bytes) => Outcome::Done { target, bytes },
+            None => Outcome::Skipped(SkipReason::Exists),
         })
+    }
+
+    /// The parts of the archive `target` that are there, what is in them,
+    /// and whether the file of that name is no archive (any more): it makes
+    /// room for a new one, but stays.
+    async fn archived(
+        &self,
+        target: &Path,
+        item: &Item,
+    ) -> Result<(Vec<PathBuf>, Vec<archive::Kept>, bool), FetchError> {
+        let mine = owner(item);
+        let (mut parts, mut kept, mut damaged) = (Vec::new(), Vec::new(), false);
+        for part in archive::parts(target) {
+            // `Name (part 2).zip` can be the archive of a post called so.
+            // (Earlier versions did not remember whose the parts are.)
+            if part != target && self.store.owner_of(&part).is_some_and(|o| o != mine) {
+                continue;
+            }
+            let file = part.clone();
+            let found = tokio::task::spawn_blocking(move || archive::contents(&file))
+                .await
+                .map_err(|e| FetchError::Internal(e.to_string()))?
+                .map_err(|e| FetchError::Disk(e.to_string()))?;
+            match found {
+                Some(found) => {
+                    kept.extend(found);
+                    parts.push(part);
+                }
+                None => damaged |= part == target,
+            }
+        }
+        Ok((parts, kept, damaged))
     }
 
     fn with_item(&self, job_id: &str, item_id: &str, f: impl FnOnce(&mut Item)) {
@@ -2378,27 +2524,13 @@ impl Engine {
                     item.total_bytes = bytes;
                     item.not_before = None;
                     item.target = Some(target.to_string_lossy().into_owned());
-                    if !matches!(item.kind, ItemKind::Zip { .. }) {
-                        item.error = None;
-                    }
+                    item.error = None;
                     if let Some(hash) = item.hash() {
                         record = Some((
                             hash.to_string(),
                             item.post.key(),
                             target.to_string_lossy().into_owned(),
                         ));
-                    }
-                    if let ItemKind::Zip { entries, .. } = &item.kind {
-                        for e in entries.iter().filter(|e| e.fetched) {
-                            if let Some(h) = &e.hash {
-                                let _ = self.store.record_file(
-                                    h,
-                                    &item.post.key(),
-                                    &target.to_string_lossy(),
-                                    now_ms(),
-                                );
-                            }
-                        }
                     }
                 }
                 Outcome::Skipped(reason) => {
@@ -2621,15 +2753,39 @@ impl Engine {
     // ------------------------------------------------------------- actions
 
     pub fn act(self: &Arc<Self>, job_id: &str, action: JobAction) {
+        self.act_on(&[job_id.to_string()], action);
+    }
+
+    /// Does this with several jobs; the list is saved once, after the last.
+    pub fn act_on(self: &Arc<Self>, job_ids: &[String], action: JobAction) {
+        if action == JobAction::Retry {
+            // Asked for by hand: servers that were down are tried again, too.
+            self.client.forget_media_down();
+        }
+        let mut any = false;
+        for id in job_ids {
+            any |= self.act_one(id, action);
+        }
+        if !any {
+            return;
+        }
+        self.changed();
+        // Saved right away, so even a hard kill does not bring a removed or
+        // cancelled job back.
+        self.save();
+    }
+
+    /// Whether there was something to do.
+    fn act_one(self: &Arc<Self>, job_id: &str, action: JobAction) -> bool {
         let mut state = self.state.lock();
         let Some(index) = state.jobs.iter().position(|j| j.id == job_id) else {
-            return;
+            return false;
         };
         match action {
             JobAction::Pause => {
                 let job = &mut state.jobs[index];
                 if job.status.finished() || job.status == JobStatus::Paused {
-                    return;
+                    return false;
                 }
                 job.status = JobStatus::Paused;
                 stop_active(&mut state, job_id, Stop::Pause);
@@ -2640,7 +2796,7 @@ impl Engine {
                 let resolving = state.resolving.contains_key(job_id);
                 let job = &mut state.jobs[index];
                 if job.status != JobStatus::Paused {
-                    return;
+                    return false;
                 }
                 job.status = if job.request.is_some() {
                     JobStatus::Resolving
@@ -2653,13 +2809,12 @@ impl Engine {
                 if restart {
                     drop(state);
                     self.spawn_resolve(job_id.to_string());
-                    self.changed();
-                    return;
+                    return true;
                 }
             }
             JobAction::Cancel => {
                 if state.jobs[index].status.finished() {
-                    return;
+                    return false;
                 }
                 if let Some(c) = state.resolving.remove(job_id) {
                     c.cancel();
@@ -2693,20 +2848,12 @@ impl Engine {
                     .iter_mut()
                     .filter(|i| matches!(i.status, ItemStatus::Failed | ItemStatus::Cancelled))
                 {
-                    item.status = ItemStatus::Pending;
-                    item.attempts = 0;
-                    item.error = None;
-                    item.not_before = None;
-                    if let ItemKind::Zip { entries, .. } = &mut item.kind {
-                        for e in entries.iter_mut() {
-                            e.failed = false;
-                        }
-                    }
+                    try_again(item);
                     any = true;
                 }
                 let rescan = job.request.is_some();
                 if !any && !rescan {
-                    return;
+                    return false;
                 }
                 job.status = if rescan {
                     JobStatus::Resolving
@@ -2719,8 +2866,7 @@ impl Engine {
                 if rescan && !state.resolving.contains_key(job_id) {
                     drop(state);
                     self.spawn_resolve(job_id.to_string());
-                    self.changed();
-                    return;
+                    return true;
                 }
             }
             JobAction::Redownload => {
@@ -2743,7 +2889,7 @@ impl Engine {
                     count += 1;
                 }
                 if count == 0 {
-                    return;
+                    return false;
                 }
                 // A paused job stays paused and a job still scanning keeps
                 // scanning; only a finished one is queued again.
@@ -2756,8 +2902,7 @@ impl Engine {
                 if lookup {
                     drop(state);
                     self.spawn_resolve(job_id.to_string());
-                    self.changed();
-                    return;
+                    return true;
                 }
             }
             JobAction::Remove => {
@@ -2791,13 +2936,9 @@ impl Engine {
             }
             JobAction::Up if index > 0 => state.jobs.swap(index, index - 1),
             JobAction::Down if index + 1 < state.jobs.len() => state.jobs.swap(index, index + 1),
-            _ => {}
+            _ => return false,
         }
-        drop(state);
-        self.changed();
-        // Saved right away, so even a hard kill does not bring a removed or
-        // cancelled job back. Saves are incremental, so this is cheap.
-        self.save();
+        true
     }
 
     /// Does this with every job. "Retry" is meant for what failed: what was
@@ -2814,9 +2955,7 @@ impl Engine {
                 files.push((job.id.clone(), item.id.clone()));
             }
         }
-        for id in jobs {
-            self.act(&id, action);
-        }
+        self.act_on(&jobs, action);
         for (job, item) in files {
             self.retry_item(&job, &item);
         }
@@ -2830,6 +2969,7 @@ impl Engine {
 
     /// Retries one item (from the job details).
     pub fn retry_item(self: &Arc<Self>, job_id: &str, item_id: &str) {
+        self.client.forget_media_down();
         let mut state = self.state.lock();
         let Some(job) = state.jobs.iter_mut().find(|j| j.id == job_id) else {
             return;
@@ -2843,17 +2983,27 @@ impl Engine {
         ) {
             return;
         }
-        item.status = ItemStatus::Pending;
-        item.attempts = 0;
-        item.error = None;
+        try_again(item);
         item.skip_reason = None;
-        item.not_before = None;
         let lookup = job.status.finished() && reopen(job);
         drop(state);
         if lookup {
             self.spawn_resolve(job_id.to_string());
         }
         self.changed();
+    }
+}
+
+/// Puts an item back in the line, an archive with the files it lacks.
+fn try_again(item: &mut Item) {
+    item.status = ItemStatus::Pending;
+    item.attempts = 0;
+    item.error = None;
+    item.not_before = None;
+    if let ItemKind::Zip { entries, .. } = &mut item.kind {
+        for e in entries.iter_mut() {
+            e.failed = false;
+        }
     }
 }
 
@@ -3302,6 +3452,35 @@ mod tests {
         );
         engine.clear_finished();
         assert_eq!(ids(engine), "bc");
+    }
+
+    /// The whole list is written after each change, so a change of many jobs
+    /// must be one.
+    #[tokio::test]
+    async fn many_jobs_are_added_and_changed_in_one_go() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_at(dir.path(), "http://127.0.0.1:9");
+        let requests: Vec<JobRequest> = (0..1500)
+            .map(|n| JobRequest::Creator {
+                service: "patreon".into(),
+                creator_id: (n % 1499).to_string(),
+                query: None,
+                post_ids: None,
+                since: None,
+                until: None,
+                options: JobOverrides::default(),
+            })
+            .collect();
+        let started = Instant::now();
+        let made = core.engine.create_all(requests);
+        assert_eq!(made.iter().filter(|m| m.1).count(), 1);
+        assert_eq!(made[0].0, made[1499].0);
+        let ids: Vec<String> = made.into_iter().take(1499).map(|m| m.0).collect();
+        core.engine.act_on(&ids, JobAction::Cancel);
+        core.engine.act_on(&ids, JobAction::Remove);
+        assert!(core.engine.state.lock().jobs.is_empty());
+        assert!(core.store.load_jobs().is_empty());
+        assert!(started.elapsed() < Duration::from_secs(20));
     }
 
     #[test]
@@ -3879,7 +4058,12 @@ mod tests {
         rig.core.engine.state.lock().jobs[0].options.conflict_action = ConflictAction::Skip;
         for name in ["a.png", "t.txt", "z.zip"] {
             put(&rig.out().join("A [1]").join(name), b"mine");
-            assert_eq!(run(&rig.core, "j", name).await, "skipped Exists", "{name}");
+            // (An archive looks whether it lacks something: nothing is had.)
+            let told = match name {
+                "z.zip" => "failed Network(\"no file of this post could be fetched\")",
+                _ => "skipped Exists",
+            };
+            assert_eq!(run(&rig.core, "j", name).await, told, "{name}");
             assert_eq!(
                 std::fs::read(rig.out().join("A [1]").join(name)).unwrap(),
                 b"mine"
@@ -4633,24 +4817,300 @@ mod tests {
                 ],
             )],
         );
-        assert!(run(&rig.core, "j", "z.zip").await.starts_with("done"));
-        let archive = rig.out().join("A/z.zip");
-        let mut names: Vec<String> = {
-            let mut a = zip::ZipArchive::new(std::fs::File::open(&archive).unwrap()).unwrap();
-            (0..a.len())
-                .map(|i| a.by_index(i).unwrap().name().unwrap().to_string())
-                .collect()
-        };
-        names.sort();
-        assert_eq!(names, ["content.txt", "ok.png"]);
-        let item = item_of(&rig.core, "j", "z.zip");
+        // (The reason that may pass, not the file that is gone.)
         assert_eq!(
-            item.error.as_deref(),
-            Some(
-                "missing: gone.png, busy.png, wrong.png, relay.png, nolink.png, failed-before.png"
-            )
+            run(&rig.core, "j", "z.zip").await,
+            "failed Incomplete { names: \"gone.png, busy.png, wrong.png, relay.png, nolink.png, \
+             failed-before.png\", reason: \"HTTP 503\" }"
         );
+        let archive = rig.out().join("A/z.zip");
+        assert_eq!(inside(&archive), ["content.txt words", "ok.png picture"]);
         assert!(!rig.out().join(STAGING).join("j/z_zip").exists());
+    }
+
+    /// What an archive holds: names and contents, sorted.
+    fn inside(archive: &Path) -> Vec<String> {
+        use std::io::Read;
+        let mut zip = zip::ZipArchive::new(std::fs::File::open(archive).unwrap()).unwrap();
+        let mut all: Vec<String> = (0..zip.len())
+            .map(|i| {
+                let mut entry = zip.by_index(i).unwrap();
+                let mut text = format!("{} ", entry.name().unwrap());
+                entry.read_to_string(&mut text).unwrap();
+                text
+            })
+            .collect();
+        all.sort();
+        all
+    }
+
+    /// A picture of the site that has its name as content.
+    fn pic(name: &str) -> ZipEntry {
+        let mut e = entry(name, Some(&format!("https://n1.pawchive.pw/{name}")));
+        e.hash = Some(sha(name.as_bytes()));
+        e
+    }
+
+    /// Runs the archive `z.zip` of post 1 with these entries as a job of its
+    /// own.
+    async fn archived(
+        rig: &Rig,
+        job: &str,
+        entries: Vec<ZipEntry>,
+        set: impl Fn(&mut JobOptions, &mut Item),
+    ) -> String {
+        queue(&rig.core, job, vec![zip("z.zip", entries)]);
+        {
+            let mut state = rig.core.engine.state.lock();
+            let j = state.jobs.iter_mut().find(|j| j.id == job).unwrap();
+            set(&mut j.options, &mut j.items[0]);
+        }
+        let told = run(&rig.core, job, "z.zip").await;
+        rig.core.engine.state.lock().reserved.clear();
+        told
+    }
+
+    async fn asked_for(rig: &Rig) -> Vec<String> {
+        let all = rig.server.received_requests().await.unwrap();
+        all.iter().map(|r| r.url.path().to_string()).collect()
+    }
+
+    #[tokio::test]
+    async fn an_archive_that_is_there_only_gets_what_it_lacks() {
+        for conflict in [ConflictAction::Skip, ConflictAction::Overwrite] {
+            let rig = rig().await;
+            for name in ["1.png", "2.png", "3.png"] {
+                rig.serve(&format!("/{name}"), name.as_bytes()).await;
+            }
+            let set = |o: &mut JobOptions, _: &mut Item| o.conflict_action = conflict;
+            let text = || entry("content.txt", None);
+            let first = vec![pic("1.png"), pic("2.png"), text()];
+            assert_eq!(archived(&rig, "a", first, set).await, "done 15");
+            // Only what is new is asked for: the others stay in the archive.
+            let new = vec![pic("3.png"), text()];
+            assert_eq!(archived(&rig, "b", new, set).await, "done 20");
+            let archive = rig.out().join("A/z.zip");
+            let all = [
+                "1.png 1.png",
+                "2.png 2.png",
+                "3.png 3.png",
+                "content.txt words",
+            ];
+            assert_eq!(inside(&archive), all);
+            // All of it there: nothing to do, also when downloaded again.
+            let again = || vec![pic("3.png"), pic("1.png"), text()];
+            let written = std::fs::read(&archive).unwrap();
+            assert_eq!(archived(&rig, "c", again(), set).await, "skipped Exists");
+            let forced = |o: &mut JobOptions, i: &mut Item| {
+                set(o, i);
+                i.force = true;
+            };
+            assert_eq!(archived(&rig, "d", again(), forced).await, "skipped Exists");
+            assert_eq!(std::fs::read(&archive).unwrap(), written);
+            assert_eq!(asked_for(&rig).await, ["/1.png", "/2.png", "/3.png"]);
+            let known = ["1.png", "2.png", "3.png"].map(|n| sha(n.as_bytes()));
+            assert_eq!(rig.core.store.known_hashes(&known).len(), 3);
+        }
+    }
+
+    #[tokio::test]
+    async fn an_archive_that_lacks_files_is_not_done_and_can_be_completed() {
+        let rig = rig().await;
+        rig.serve("/1.png", b"1.png").await;
+        let gone = Mock::given(method("GET"))
+            .and(path("/2.png"))
+            .respond_with(ResponseTemplate::new(404))
+            .up_to_n_times(1);
+        gone.mount(&rig.server).await;
+        rig.serve("/2.png", b"2.png").await;
+        let both = vec![pic("1.png"), pic("2.png"), entry("content.txt", None)];
+        let as_is = |_: &mut JobOptions, _: &mut Item| {};
+        assert_eq!(
+            archived(&rig, "j", both, as_is).await,
+            "failed Incomplete { names: \"2.png\", reason: \"HTTP 404\" }"
+        );
+        let archive = rig.out().join("A/z.zip");
+        assert_eq!(inside(&archive), ["1.png 1.png", "content.txt words"]);
+        let engine = &rig.core.engine;
+        let error = FetchError::Incomplete {
+            names: "2.png".into(),
+            reason: "HTTP 404".into(),
+        };
+        engine.settle("j", "z.zip", Outcome::Failed(error));
+        let job = engine.job("j").unwrap();
+        assert_eq!(job.status, JobStatus::Failed);
+        assert_eq!(
+            job.items[0].error.as_deref(),
+            Some("HTTP 404 (missing: 2.png)")
+        );
+        let post = [job.items[0].post.key()];
+        assert!(rig.core.store.known_posts(&post).is_empty());
+        // Tried again, alone or with its job, it only gets the missing one.
+        engine.retry_item("j", "z.zip");
+        assert_eq!(run(&rig.core, "j", "z.zip").await, "done 15");
+        let all = ["1.png 1.png", "2.png 2.png", "content.txt words"];
+        assert_eq!(inside(&archive), all);
+        assert_eq!(asked_for(&rig).await, ["/1.png", "/2.png", "/2.png"]);
+    }
+
+    #[tokio::test]
+    async fn a_lost_part_of_a_split_archive_is_made_again() {
+        let rig = rig().await;
+        let big = |c: u8| vec![c; 700 * 1024];
+        let mut entries = Vec::new();
+        for (name, c) in [("1.png", b'a'), ("2.png", b'b'), ("3.png", b'c')] {
+            rig.serve(&format!("/{name}"), &big(c)).await;
+            let mut e = pic(name);
+            e.hash = Some(sha(&big(c)));
+            entries.push(e);
+        }
+        let split = |o: &mut JobOptions, _: &mut Item| o.zip_max_size_mb = 1;
+        assert!(archived(&rig, "a", entries.clone(), split)
+            .await
+            .starts_with("done"));
+        let part = |n: u32| archive::part_name(&rig.out().join("A/z.zip"), n);
+        let ItemKind::Zip { parts, .. } = item_of(&rig.core, "a", "z.zip").kind else {
+            panic!();
+        };
+        assert_eq!(parts, 3);
+        // Each file is known by the part it is in.
+        let hashes: Vec<String> = entries.iter().filter_map(|e| e.hash.clone()).collect();
+        for (n, hash) in (1..).zip(&hashes) {
+            let at = rig.core.store.path_of(hash).unwrap();
+            assert_eq!(Path::new(&at), part(n));
+        }
+        let (one, three) = (
+            std::fs::read(part(1)).unwrap(),
+            std::fs::read(part(3)).unwrap(),
+        );
+        std::fs::remove_file(part(2)).unwrap();
+        let known = rig.core.store.known_hashes(&hashes);
+        assert!(!known.contains(&hashes[1]) && known.len() == 2);
+        assert!(archived(&rig, "b", entries.clone(), split)
+            .await
+            .starts_with("done"));
+        assert_eq!(
+            asked_for(&rig).await,
+            ["/1.png", "/2.png", "/3.png", "/2.png"]
+        );
+        assert_eq!(
+            archive::contents(&part(2)).unwrap().unwrap()[0].name,
+            "2.png"
+        );
+        assert_eq!(std::fs::read(part(1)).unwrap(), one);
+        assert_eq!(std::fs::read(part(3)).unwrap(), three);
+        // The first one, too, and a part of another post is not looked at.
+        std::fs::remove_file(part(1)).unwrap();
+        rig.core.store.own(&part(3), "patreon:7:other").unwrap();
+        assert!(archived(&rig, "c", entries, split)
+            .await
+            .starts_with("done"));
+        assert_eq!(
+            archive::contents(&part(1)).unwrap().unwrap()[0].name,
+            "1.png"
+        );
+        assert_eq!(
+            archive::contents(&part(4)).unwrap().unwrap()[0].name,
+            "3.png"
+        );
+        assert_eq!(std::fs::read(part(3)).unwrap(), three);
+    }
+
+    #[tokio::test]
+    async fn a_damaged_archive_is_put_aside_and_a_locked_one_left_alone() {
+        let rig = rig().await;
+        for name in ["1.png", "2.png"] {
+            rig.serve(&format!("/{name}"), name.as_bytes()).await;
+        }
+        let as_is = |_: &mut JobOptions, _: &mut Item| {};
+        archived(&rig, "a", vec![pic("1.png")], as_is).await;
+        let archive = rig.out().join("A/z.zip");
+        put(&archive, b"cut off");
+        // (Nor is a part that cannot be read in the way.)
+        put(&archive::part_name(&archive, 2), b"cut off, too");
+        assert_eq!(
+            archived(&rig, "b", vec![pic("2.png")], as_is).await,
+            "done 5"
+        );
+        assert_eq!(inside(&archive), ["2.png 2.png"]);
+        let aside = rig.out().join("A/z (damaged).zip");
+        assert_eq!(std::fs::read(aside).unwrap(), b"cut off");
+        let part = std::fs::read(archive::part_name(&archive, 2)).unwrap();
+        assert_eq!(part, b"cut off, too");
+        // What was in it does not count as downloaded any more.
+        let hashes = [sha(b"1.png"), sha(b"2.png")];
+        let known = rig.core.store.known_hashes(&hashes);
+        assert!(known.len() == 1 && known.contains(&hashes[1]));
+        let warned = rig.core.log.entries();
+        assert!(warned
+            .iter()
+            .any(|e| e.message.ends_with("z.zip cannot be read")));
+    }
+
+    #[tokio::test]
+    async fn a_file_unlike_its_checksum_is_in_the_archive_once() {
+        let rig = rig().await;
+        rig.serve("/1.png", b"changed on the server").await;
+        let unchecked = |o: &mut JobOptions, _: &mut Item| o.verify_hashes = false;
+        let one = || vec![pic("1.png")];
+        assert_eq!(archived(&rig, "a", one(), unchecked).await, "done 21");
+        assert_eq!(
+            archived(&rig, "b", one(), unchecked).await,
+            "skipped Exists"
+        );
+        let all = ["1.png changed on the server"];
+        assert_eq!(inside(&rig.out().join("A/z.zip")), all);
+    }
+
+    #[tokio::test]
+    async fn files_without_a_known_content_and_texts_are_kept_too() {
+        let rig = rig().await;
+        rig.serve("/p", b"preview").await;
+        let preview = |name: &str| entry(name, Some("https://n1.pawchive.pw/p"));
+        let text = |t: &str| {
+            let mut e = entry("content.txt", None);
+            e.text = Some(t.into());
+            e
+        };
+        let as_is = |_: &mut JobOptions, _: &mut Item| {};
+        let forced = |_: &mut JobOptions, i: &mut Item| i.force = true;
+        let archive = rig.out().join("A/z.zip");
+        let first = vec![preview("a_preview.png"), text("old")];
+        archived(&rig, "a", first, as_is).await;
+        // By its name, when only one has it.
+        let same = vec![preview("a_preview.png"), text("new")];
+        assert_eq!(
+            archived(&rig, "b", same.clone(), as_is).await,
+            "skipped Exists"
+        );
+        assert_eq!(asked_for(&rig).await.len(), 1);
+        let twice = vec![preview("a_preview.png"), preview("a_preview.png")];
+        assert_eq!(archived(&rig, "c", twice, as_is).await, "skipped Exists");
+        assert_eq!(asked_for(&rig).await.len(), 3);
+        // Downloaded again: the same preview is not added, the text is new.
+        assert_eq!(archived(&rig, "d", same.clone(), forced).await, "done 10");
+        assert_eq!(
+            inside(&archive),
+            ["a_preview.png preview", "content.txt new"]
+        );
+        assert_eq!(archived(&rig, "e", same, forced).await, "skipped Exists");
+        // A file of the post that is called like the text stays.
+        let post = item_of(&rig.core, "a", "z.zip").post.key();
+        let at = archive.to_string_lossy();
+        rig.core
+            .store
+            .record_file(&sha(b"new"), &post, &at, 1)
+            .unwrap();
+        assert_eq!(
+            archived(&rig, "f", vec![text("last")], forced).await,
+            "done 14"
+        );
+        let all = [
+            "a_preview.png preview",
+            "content (1).txt last",
+            "content.txt new",
+        ];
+        assert_eq!(inside(&archive), all);
     }
 
     #[tokio::test]

@@ -68,12 +68,6 @@
     };
   });
 
-  // Keep the scroll position valid when the list shrinks (e.g. filtering).
-  $effect(() => {
-    const max = Math.max(0, items.length * rowHeight - height);
-    if (!flow && scrollTop > max) viewport.scrollTop = max;
-  });
-
   export function scrollToIndex(index: number) {
     viewport.scrollTo({ top: index * rowHeight, behavior: 'smooth' });
   }

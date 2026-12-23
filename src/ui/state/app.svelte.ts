@@ -11,6 +11,7 @@ import {
   type Params,
 } from '../../lib/i18n';
 import { api, on } from '../../lib/api';
+import { jobRefresher } from '../../lib/jobs';
 import {
   DEFAULT_SETTINGS,
   LIGHT_THEMES,
@@ -51,6 +52,8 @@ export const app = $state({
   } as QueueStatus,
 });
 
+const refreshed = jobRefresher();
+
 const logListeners = new Set<(entry: LogEntry) => void>();
 const linkListeners = new Set<(text: string) => void>();
 
@@ -83,7 +86,7 @@ export function startApp(): Promise<void> {
     forced.addEventListener('change', (e) => (app.forcedColors = e.matches));
     await Promise.all([
       on<JobSummary[]>('jobs', (jobs) => {
-        app.jobs = jobs;
+        app.jobs = refreshed(app.jobs, jobs);
       }),
       on<Settings>('settings', applySettings),
       on<QueueStatus>('queue', (q) => {
