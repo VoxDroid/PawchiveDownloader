@@ -129,11 +129,22 @@ export async function driveApp(exe, base) {
   const theirs = [process.env.APPDATA, process.env.LOCALAPPDATA].map((dir) =>
     join(dir, IDENTIFIER),
   );
-  const clean = () => {
-    for (const dir of [data, ...theirs])
-      rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 500 });
+  // The web view's helper programs let go of their files a while after the
+  // app, longer on a busy computer.
+  const clean = async () => {
+    for (const dir of [data, ...theirs]) {
+      for (let tries = 1; ; tries++) {
+        try {
+          rmSync(dir, { recursive: true, force: true });
+          break;
+        } catch (error) {
+          if (tries === 120) throw error;
+          await sleep(500);
+        }
+      }
+    }
   };
-  clean();
+  await clean();
   mkdirSync(data);
 
   const server = site();
@@ -231,8 +242,6 @@ export async function driveApp(exe, base) {
     await exited;
     server.closeAllConnections();
     server.close();
-    // The web view lets go of its files a moment after the app.
-    await sleep(1000);
-    clean();
+    await clean();
   }
 }

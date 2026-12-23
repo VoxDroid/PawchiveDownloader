@@ -7194,6 +7194,9 @@ mod tests {
         done.status = ItemStatus::Done;
         done.target = Some(wanted.to_string_lossy().into_owned());
         queue(&rig.core, "j", vec![done]);
+        // As the download did when it took the name.
+        let post = owner(&file("a.png", None));
+        rig.core.store.own(&wanted, &post).unwrap();
         // The same post writes over its own file, another one next to it.
         let mut theirs = file("a.png", None);
         theirs.post.post_id = "2".into();

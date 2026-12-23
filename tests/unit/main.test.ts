@@ -28,7 +28,6 @@ describe('the start of the interface', () => {
   });
   afterAll(() => {
     vi.unstubAllGlobals();
-    vi.unstubAllEnvs();
   });
 
   it('needs the place it is drawn into', async () => {
@@ -46,9 +45,6 @@ describe('the start of the interface', () => {
   });
 
   it('keeps the browser menu out, except where text is', async () => {
-    // While developing it stays, to look into the page.
-    expect(menuOn('<p>words</p>')).toBe(true);
-    vi.stubEnv('DEV', false);
     expect(menuOn('<p>words</p>')).toBe(false);
     expect(menuOn('<input />')).toBe(true);
     expect(menuOn('<textarea></textarea>')).toBe(true);

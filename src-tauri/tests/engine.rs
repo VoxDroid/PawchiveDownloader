@@ -1531,7 +1531,7 @@ async fn a_down_media_server_falls_back_to_the_thumbnail_at_once() {
     let env = env().await;
     // The site answers; its media server (port 1) refuses every connection.
     let dead = "https://127.0.0.1:1";
-    env.core.client.note_site_ok(dead);
+    env.core.client.note_site_ok(&env.server.uri());
     Mock::given(method("GET"))
         .and(path("/thumb.png"))
         .respond_with(ResponseTemplate::new(200).set_body_bytes(b"thumbnail".to_vec()))

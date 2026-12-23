@@ -290,6 +290,8 @@ describe('layouts', () => {
     const pc = await start();
     const state = (m: typeof pc) => [m.isPhone(), m.isCompact(), m.hasTitleBar()];
     expect(state(pc)).toEqual([false, false, true]);
+    // Until Browse is there, going to its start does nothing.
+    expect(pc.shell.browseHome()).toBeUndefined();
     pc.shell.narrow = true;
     expect(state(pc)).toEqual([false, true, true]);
     pc.shell.narrow = false;

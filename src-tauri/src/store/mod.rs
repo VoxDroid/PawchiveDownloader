@@ -1206,7 +1206,7 @@ mod failure_tests {
         let db = dir.path().join("library.db");
         rusqlite::Connection::open(&db)
             .unwrap()
-            .execute_batch("CREATE TABLE files (other TEXT)")
+            .execute_batch("CREATE TABLE history (other TEXT)")
             .unwrap();
         assert!(Store::open(&db).is_err());
         assert!(Store::open_or_set_aside(&db).is_err());
