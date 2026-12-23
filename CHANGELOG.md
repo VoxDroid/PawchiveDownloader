@@ -6,7 +6,29 @@ All notable changes to Pawchive Downloader. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Posts by tag**: a creator link with `?tag=` shows and downloads only the
+  posts with that tag. The tags on a post can be pressed, and open that
+  creator's posts with the tag.
+- **Older versions of edited posts** (Settings > Downloads, off at first):
+  saves the files and texts an edited post had before in a folder "Older
+  versions", with a list of what the site keeps in `versions.txt`. A file that
+  is only a preview now is taken in full where an older version has it.
+- **Files get the post's date** (Settings > Downloads, off at first), so they
+  sort in the order they were posted.
+- **Smallest and largest file** in the filters. The size is asked first, so a
+  file that is not wanted is not downloaded.
+- The link of a video embedded in a post (YouTube, Vimeo and others) is listed
+  with the post's links and saved with its text.
+- The watchlist finds posts a site adds late, which stand further down the
+  creator's list than the newest ones. When more than 25 turn up at once, they
+  are shown but not downloaded unasked.
+
 ### Changed
+
+- Files behind a temporary link go first in the queue, before the link
+  expires.
 
 - docs/COMPARISON.md checked again on 23 December 2026, this time against each
   project's source code as well as its pages. whyamihere773's app now sorts
@@ -15,6 +37,13 @@ All notable changes to Pawchive Downloader. The format follows
   ahead.
 - The README and the website say more exactly what is checked: files from the
   sites have a SHA-256 to compare with, files from outside hosts do not.
+
+### Fixed
+
+- The filters of a download were squeezed into each other.
+- A search in a creator's posts said "50 of 50 loaded" while there were more.
+- The filters "Only posts with" and "Skip posts with" find words in the tags of
+  Pawchive posts, too: its lists write them in a form the app did not read.
 
 ## [2.4.0] - 2026-12-24
 

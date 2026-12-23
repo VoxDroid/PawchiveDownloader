@@ -231,7 +231,7 @@
           {
             "icon": "filter",
             "title": "Filter",
-            "body": "Nur Beiträge mit bestimmten Wörtern, Beiträge oder Dateien mit anderen überspringen (als Text oder `/regex/`), die neuesten N Beiträge, welche Dateitypen behalten oder übersprungen werden."
+            "body": "Nur Beiträge mit bestimmten Wörtern, Beiträge oder Dateien mit anderen überspringen (als Text oder `/regex/`), die neuesten N Beiträge, welche Dateitypen behalten oder übersprungen werden. Auch nach Dateigröße lässt sich filtern, und ein Tag nimmt nur seine Beiträge."
           },
           {
             "icon": "external",
@@ -266,7 +266,7 @@
           {
             "icon": "eyeOff",
             "title": "Dateien nur mit Vorschau",
-            "body": "Wenn Pawchive nur eine Vorschau aufbewahrt, holt die App die vollständige Datei über den befristeten Link, den die Beitragsseite anbietet."
+            "body": "Wenn Pawchive nur eine Vorschau aufbewahrt, holt die App die vollständige Datei über den befristeten Link, den die Beitragsseite anbietet. Diese Dateien kommen zuerst dran, bevor der Link abläuft."
           },
           {
             "icon": "warning",
@@ -281,7 +281,7 @@
           {
             "icon": "text",
             "title": "Beitragstext und Metadaten",
-            "body": "Speichere die Beschreibung als `content.txt` oder `content.html`, dazu eine `post.json`, `links.txt` mit externen Links und Passwörtern, Kommentare und Ankündigungen."
+            "body": "Speichere die Beschreibung als `content.txt` oder `content.html`, dazu eine `post.json`, `links.txt` mit externen Links und Passwörtern, Kommentare und Ankündigungen. Auf Wunsch auch, was ältere Fassungen bearbeiteter Beiträge enthielten."
           },
           {
             "icon": "rename",
@@ -342,7 +342,7 @@
           {
             "icon": "bell",
             "title": "Beobachtungsliste",
-            "body": "Folge Creatorn auf jeder Seite. Sie werden nach Plan geprüft; neue Beiträge bekommen eine Markierung und eine Benachrichtigung und können von selbst heruntergeladen werden."
+            "body": "Folge Creatorn auf jeder Seite. Sie werden nach Plan geprüft; neue Beiträge bekommen eine Markierung und eine Benachrichtigung und können von selbst heruntergeladen werden. Auch Beiträge, die eine Seite erst spät hinzufügt, werden gefunden."
           },
           {
             "icon": "starOutline",

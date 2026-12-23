@@ -8,7 +8,7 @@ Downloader stands, where others are ahead, and what it deliberately leaves out.
 
 The tools:
 
-- **Pawchive Downloader** (this app, 2.4.0): desktop app for Windows, macOS
+- **Pawchive Downloader** (this app, 2.5.0): desktop app for Windows, macOS
   and Linux, and an Android app built from the same code.
 - **[Pawchive-Downloader](https://github.com/whyamihere773/Pawchive-Downloader)**
   by whyamihere773: Python desktop app for Pawchive, Cum.st, Telegram and
@@ -80,7 +80,7 @@ Sizes are the Windows download of each project's latest release, checked on
 | Comments                                                 | Yes                                                                  | Yes                                     | Python API only | Yes               | Yes             | Yes         |
 | Announcements                                            | Yes                                                                  | -                                       | Python API only | Yes               | -               | Kemono only |
 | Creators' direct messages                                | -                                                                    | Yes                                     | -               | -                 | -               | Kemono only |
-| Older versions of edited posts                           | -                                                                    | Partly                                  | Yes             | Yes               | Yes             | Yes         |
+| Older versions of edited posts                           | Yes                                                                  | Partly                                  | Yes             | Yes               | Yes             | Yes         |
 | Discord servers                                          | -                                                                    | -                                       | -               | Yes               | Yes             | Kemono only |
 | Outside links (Mega, Drive...) and passwords             | Saved, listed, downloaded                                            | Downloads them                          | Links saved     | Downloads them    | Downloads them  | Metadata    |
 | Downloads from outside hosts                             | Yes: Mega (decrypted), Drive, Dropbox, Pixeldrain, GoFile, MediaFire | Yes: also OneDrive, Proton Drive, Bunkr | -               | Yes               | Yes             | Some        |
@@ -93,7 +93,7 @@ Sizes are the Windows download of each project's latest release, checked on
 | ----------------------------------------------- | ---------------------- | ---------------------- | ----------------- | ----------------- | --------------- | ----------------- |
 | File types by category                          | Yes                    | Yes                    | Yes               | Yes               | Yes             | Yes               |
 | Exact extensions to keep or skip                | Yes                    | Partly                 | Yes               | -                 | Partly          | Yes               |
-| Skip files by size                              | -                      | Yes                    | Yes               | Smallest only     | Smallest only   | Yes               |
+| Skip files by size                              | Yes                    | Yes                    | Yes               | Smallest only     | Smallest only   | Yes               |
 | Keywords a post must have                       | Yes                    | Yes                    | Yes (title)       | Yes               | Yes             | Yes (expressions) |
 | Words that skip a post or a file                | Yes                    | Yes                    | Yes               | Yes               | Yes             | Yes               |
 | Regular expressions in filters                  | Yes                    | -                      | Yes               | -                 | -               | Yes               |
@@ -123,8 +123,8 @@ Sizes are the Windows download of each project's latest release, checked on
 | Notices dead media servers, falls back to thumbnails | Yes                  | Partly             | -             | -                   | -                   | -              |
 | Unpacks ZIP archives with the post's passwords       | Yes                  | Yes (zip, rar, 7z) | -             | -                   | -                   | -              |
 | Retries failed files later by itself                 | Yes                  | Yes                | -             | At the end of a run | At the end of a run | -              |
-| Temporary files first, before they expire            | -                    | Yes                | -             | -                   | -                   | -              |
-| File dates set to the post's date                    | -                    | Yes                | Server's date | -                   | -                   | Yes            |
+| Temporary files first, before they expire            | Yes                  | Yes                | -             | -                   | -                   | -              |
+| File dates set to the post's date                    | Yes                  | Yes                | Server's date | -                   | -                   | Yes            |
 
 ## Keeping up and looking back
 

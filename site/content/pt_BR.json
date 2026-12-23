@@ -231,7 +231,7 @@
           {
             "icon": "filter",
             "title": "Filtros",
-            "body": "Só publicações com certas palavras, pular publicações ou arquivos com outras (texto simples ou `/regex/`), as N publicações mais recentes, tipos de arquivo para manter ou pular."
+            "body": "Só publicações com certas palavras, pular publicações ou arquivos com outras (texto simples ou `/regex/`), as N publicações mais recentes, tipos de arquivo para manter ou pular. Também dá para pular arquivos pelo tamanho ou baixar só as publicações com uma tag."
           },
           {
             "icon": "external",
@@ -266,7 +266,7 @@
           {
             "icon": "eyeOff",
             "title": "Arquivos só com prévia",
-            "body": "Quando o Pawchive só guarda uma prévia, o arquivo completo é obtido pelo link temporário que a página da publicação oferece."
+            "body": "Quando o Pawchive só guarda uma prévia, o arquivo completo é obtido pelo link temporário que a página da publicação oferece. Esses arquivos vão primeiro, antes que o link expire."
           },
           {
             "icon": "warning",
@@ -281,7 +281,7 @@
           {
             "icon": "text",
             "title": "Texto e metadados",
-            "body": "Salve a descrição como `content.txt` ou `content.html`, um `post.json`, `links.txt` com os links externos e as senhas, os comentários e os avisos."
+            "body": "Salve a descrição como `content.txt` ou `content.html`, um `post.json`, `links.txt` com os links externos e as senhas, os comentários e os avisos. Se quiser, também o que havia nas versões antigas de publicações editadas."
           },
           {
             "icon": "rename",
@@ -342,7 +342,7 @@
           {
             "icon": "bell",
             "title": "Acompanhamento",
-            "body": "Acompanhe criadores de qualquer site. Eles são verificados periodicamente; publicações novas ganham um selo e uma notificação e podem ser baixadas sozinhas."
+            "body": "Acompanhe criadores de qualquer site. Eles são verificados periodicamente; publicações novas ganham um selo e uma notificação e podem ser baixadas sozinhas. Também encontra as publicações que um site adiciona com atraso."
           },
           {
             "icon": "starOutline",

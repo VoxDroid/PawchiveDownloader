@@ -231,7 +231,7 @@
           {
             "icon": "filter",
             "title": "Filters",
-            "body": "Only posts with certain words, skip posts or files with others (plain or `/regex/`), the newest N posts, file types to keep or skip."
+            "body": "Only posts with certain words, skip posts or files with others (plain or `/regex/`), the newest N posts, file types to keep or skip. Files can be skipped by size, and a tag takes only its posts."
           },
           {
             "icon": "external",
@@ -266,7 +266,7 @@
           {
             "icon": "eyeOff",
             "title": "Preview-only files",
-            "body": "When Pawchive only keeps a preview, the full file is fetched through the temporary link the post page offers."
+            "body": "When Pawchive only keeps a preview, the full file is fetched through the temporary link the post page offers. These files go first, before the link expires."
           },
           {
             "icon": "warning",
@@ -281,7 +281,7 @@
           {
             "icon": "text",
             "title": "Post text and metadata",
-            "body": "Save the description as `content.txt` or `content.html`, a `post.json`, `links.txt` with outside links and passwords, comments and announcements."
+            "body": "Save the description as `content.txt` or `content.html`, a `post.json`, `links.txt` with outside links and passwords, comments and announcements. If you like, also what older versions of edited posts had."
           },
           {
             "icon": "rename",
@@ -342,7 +342,7 @@
           {
             "icon": "bell",
             "title": "Watchlist",
-            "body": "Follow creators on any site. They're checked on a schedule; new posts raise a badge and a notification and can be downloaded by themselves."
+            "body": "Follow creators on any site. They're checked on a schedule; new posts raise a badge and a notification and can be downloaded by themselves. Posts a site adds late are found too."
           },
           {
             "icon": "starOutline",

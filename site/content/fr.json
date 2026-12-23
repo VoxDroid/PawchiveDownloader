@@ -231,7 +231,7 @@
           {
             "icon": "filter",
             "title": "Filtres",
-            "body": "Seulement les publications contenant certains mots, ignorer les publications ou fichiers qui en contiennent d’autres (texte simple ou `/regex/`), les N publications les plus récentes, les types de fichiers à garder ou à ignorer."
+            "body": "Seulement les publications contenant certains mots, ignorer les publications ou fichiers qui en contiennent d’autres (texte simple ou `/regex/`), les N publications les plus récentes, les types de fichiers à garder ou à ignorer. Les fichiers peuvent aussi être ignorés selon leur taille, et un tag ne prend que ses publications."
           },
           {
             "icon": "external",
@@ -266,7 +266,7 @@
           {
             "icon": "eyeOff",
             "title": "Fichiers en aperçu seul",
-            "body": "Quand Pawchive ne garde qu’un aperçu, le fichier complet est récupéré via le lien temporaire que propose la page de la publication."
+            "body": "Quand Pawchive ne garde qu’un aperçu, le fichier complet est récupéré via le lien temporaire que propose la page de la publication. Ces fichiers passent en premier, avant que le lien expire."
           },
           {
             "icon": "warning",
@@ -281,7 +281,7 @@
           {
             "icon": "text",
             "title": "Texte et métadonnées",
-            "body": "Enregistrez la description en `content.txt` ou `content.html`, un `post.json`, un `links.txt` avec les liens externes et les mots de passe, les commentaires et les annonces."
+            "body": "Enregistrez la description en `content.txt` ou `content.html`, un `post.json`, un `links.txt` avec les liens externes et les mots de passe, les commentaires et les annonces. Au choix, aussi ce que contenaient les anciennes versions des publications modifiées."
           },
           {
             "icon": "rename",
@@ -342,7 +342,7 @@
           {
             "icon": "bell",
             "title": "Liste de suivi",
-            "body": "Suivez des créateurs sur n’importe quel site. Ils sont vérifiés à intervalles réguliers ; les nouvelles publications affichent un badge et une notification, et peuvent se télécharger toutes seules."
+            "body": "Suivez des créateurs sur n’importe quel site. Ils sont vérifiés à intervalles réguliers ; les nouvelles publications affichent un badge et une notification, et peuvent se télécharger toutes seules. Les publications qu’un site ajoute tardivement sont trouvées aussi."
           },
           {
             "icon": "starOutline",
