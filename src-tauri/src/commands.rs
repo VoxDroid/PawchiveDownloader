@@ -480,8 +480,12 @@ pub async fn library_media(core: State<'_, Core_>) -> R<crate::gallery::Gallery>
             .filter(|h| !h.folder.is_empty())
             .map(|h| PathBuf::from(&h.folder)),
     );
+    let store = core.inner().clone();
     let mut gallery = tauri::async_runtime::spawn_blocking(move || {
-        let found = crate::gallery::scan(&crate::gallery::roots(candidates));
+        let mut found = crate::gallery::scan(&crate::gallery::roots(candidates));
+        for f in &mut found {
+            f.post = store.store.owner_of(&f.path);
+        }
         crate::gallery::build(&files, &history, &known, &found, |p| {
             std::fs::metadata(p)
                 .ok()
