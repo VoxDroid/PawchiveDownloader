@@ -123,9 +123,10 @@ test('a phone keeps its own date picker', async ({ page }) => {
   const field = page.getByRole('textbox', { name: /Paste a Pawchive/ });
   await field.fill('https://pawchive.pw/patreon/user/48151623');
   await field.press('Enter');
-  await page
-    .getByRole('button', { name: /^Filters/ })
-    .first()
-    .click();
+  // The filters are still open from before.
+  await expect(page.getByRole('button', { name: /^Filters/ }).first()).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
   await expect(page.locator('.range input[type="date"]')).toHaveCount(2);
 });
