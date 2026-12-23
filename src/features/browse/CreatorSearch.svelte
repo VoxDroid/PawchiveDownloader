@@ -13,9 +13,17 @@
   import IconButton from '../../ui/components/IconButton.svelte';
   import Segmented from '../../ui/components/Segmented.svelte';
   import Select from '../../ui/components/Select.svelte';
+  import TextInput from '../../ui/components/TextInput.svelte';
+  import Button from '../../ui/components/Button.svelte';
   import Spinner from '../../ui/components/Spinner.svelte';
 
-  let { query }: { query: string } = $props();
+  interface Props {
+    query: string;
+    /** Looks for another name; without it the field in the title bar does. */
+    onsearch?: (query: string) => void;
+  }
+  let { query, onsearch }: Props = $props();
+  let typed = $derived(query);
 
   let site = $state<SiteId>('pawchive');
   let service = $state('');
@@ -155,6 +163,25 @@
     </div>
   </header>
 
+  {#if onsearch}
+    <form
+      class="name"
+      onsubmit={(e) => {
+        e.preventDefault();
+        onsearch(typed.trim());
+      }}
+    >
+      <TextInput
+        icon="search"
+        label={t('search.byName')}
+        placeholder={t('search.byName')}
+        bind:value={typed}
+        clearable
+      />
+      <Button type="submit">{t('common.search')}</Button>
+    </form>
+  {/if}
+
   {#if error}
     <LoadError title={t('search.failed')} {error} onretry={() => search()} />
   {:else if !result}
@@ -168,7 +195,7 @@
     <ul class="list" class:dim={loading}>
       {#each result.creators as c, i (`${c.service}:${c.id}:${i}`)}
         <li>
-          <button class="row" onclick={() => open(c)} title={c.url}>
+          <button class="row" onclick={() => open(c)} data-tip={c.url}>
             <Avatar src={c.iconUrl} name={c.name} size={64} radius="10px" />
             <span class="who">
               <span class="name truncate">{c.name}</span>
@@ -200,6 +227,11 @@
     display: grid;
     gap: 14px;
     padding-top: 8px;
+  }
+  .name {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 10px;
   }
   .head {
     display: flex;

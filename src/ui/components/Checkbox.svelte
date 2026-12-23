@@ -51,7 +51,7 @@
     display: inline-flex;
     align-items: center;
     gap: 9px;
-    cursor: pointer;
+    cursor: default;
     user-select: none;
     border-radius: var(--radius-xs);
     color: var(--text);

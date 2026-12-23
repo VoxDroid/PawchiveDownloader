@@ -291,7 +291,7 @@
         />
       </button>
       <div class="meta">
-        <h2 class="title selectable" title={post.title}>{post.title || t('common.untitled')}</h2>
+        <h2 class="title selectable" data-tip={post.title}>{post.title || t('common.untitled')}</h2>
         <!-- Parts wrap as a whole, each separator ending its line. -->
         <p class="sub">
           <span class="part creator">
@@ -438,7 +438,7 @@
           <li>
             <Icon name="link" />
             <span class="host">{hostOf(url)}</span>
-            <span class="url truncate selectable" title={url}>{url}</span>
+            <span class="url truncate selectable" data-tip={url}>{url}</span>
             {#if canDownload(url)}
               <IconButton
                 size="sm"

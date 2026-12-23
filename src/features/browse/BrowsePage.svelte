@@ -57,6 +57,7 @@
   $effect(() => {
     shell.atHome = views.length === 0;
     shell.browseBack = views.length ? back : null;
+    shell.browseHome = home;
   });
 
   let page = $state<HTMLElement>();
@@ -118,6 +119,11 @@
     const view: View = { id: nextId++, current: next, input: text, title, scroll: 0 };
     views = [...views, view].slice(-MAX_VIEWS);
     scrollTo(0);
+    // What was pressed to get here is gone: the keys go on in the new page.
+    void tick().then(() => {
+      if (active && document.activeElement === document.body)
+        page!.querySelector<HTMLElement>('.view:not([hidden])')!.focus({ preventScroll: true });
+    });
   }
 
   /** A page that changed what it shows (another site, a search) says where. */
@@ -435,7 +441,7 @@
 
   {#each views as view, i (view.id)}
     {@const c = view.current}
-    <div class="view" hidden={i !== views.length - 1}>
+    <div class="view" tabindex="-1" hidden={i !== views.length - 1}>
       {#if c.kind === 'post'}
         <PostView
           service={c.service}
@@ -457,7 +463,15 @@
           onaddress={(url) => setAddress(view, url)}
         />
       {:else}
-        <CreatorSearch query={c.query} />
+        <CreatorSearch
+          query={c.query}
+          onsearch={compact
+            ? (query) => {
+                view.current = { kind: 'search', query };
+                setAddress(view, query);
+              }
+            : undefined}
+        />
       {/if}
     </div>
   {/each}
@@ -465,23 +479,27 @@
   {#if !views.length}
     <div class="start" in:fade={{ duration: 200 }}>
       <section class="hello">
-        <button class="cat" onclick={paste} aria-label={t('home.paste')}><Cat size={220} /></button>
-        <!-- Nothing can be dropped on a phone. -->
-        {#if isAndroid()}
-          <h1>{t('browse.welcomeTitle')}</h1>
-        {:else}
-          <h1>{t('home.drop')}</h1>
-          <p>{t('home.or')}</p>
-        {/if}
-        <div class="home-slot" bind:this={homeSlot}></div>
-        <div class="big">
-          {#if input.trim()}
-            <Button variant="primary" size="lg" block onclick={() => void open()}>
-              {t('browse.open')}
-            </Button>
+        <div class="greet">
+          <button class="cat" onclick={paste} aria-label={t('home.paste')}>
+            <Cat size={220} />
+          </button>
+          <!-- Nothing can be dropped on a phone. -->
+          {#if isAndroid()}
+            <h1>{t('browse.welcomeTitle')}</h1>
           {:else}
-            <Button variant="primary" size="lg" block onclick={paste}>{t('home.paste')}</Button>
+            <h1>{t('home.drop')}</h1>
+            <p>{t('home.or')}</p>
           {/if}
+          <div class="home-slot" bind:this={homeSlot}></div>
+          <div class="big">
+            {#if input.trim()}
+              <Button variant="primary" size="lg" block onclick={() => void open()}>
+                {t('browse.open')}
+              </Button>
+            {:else}
+              <Button variant="primary" size="lg" block onclick={paste}>{t('home.paste')}</Button>
+            {/if}
+          </div>
         </div>
       </section>
       <div class="rest">
@@ -528,17 +546,19 @@
   }
   /* A creator's posts scroll on their own; the page around them stays. */
   .browse.fill {
-    height: 100%;
     gap: 12px;
+  }
+  .browse.fill:has(:global(.view:not([hidden]) .creator.beside)) {
+    height: 100%;
   }
   .view:not([hidden]) {
     flex: 1;
     display: flex;
     flex-direction: column;
     min-width: 0;
+    outline: none;
   }
-  .fill .view {
-    flex: 1;
+  .fill .view:has(:global(.creator.beside)) {
     min-height: 0;
   }
   .fill {
@@ -663,14 +683,24 @@
   }
   .hello {
     --look-line: var(--hello-text);
+    background: var(--hello);
+    color: var(--hello-text);
+    text-align: center;
+  }
+  /* In the middle of the window, however long the list beside it is. */
+  .greet {
+    position: sticky;
+    top: 0;
     display: flex;
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    padding: 32px clamp(20px, 4vw, 56px);
-    background: var(--hello);
-    color: var(--hello-text);
-    text-align: center;
+    min-height: var(--main-h);
+    padding: 24px clamp(20px, 4vw, 56px);
+  }
+  .cat :global(svg) {
+    width: auto;
+    height: clamp(76px, calc(var(--main-h) - 400px), 220px);
   }
   .hello h1 {
     margin-top: 18px;
@@ -818,6 +848,10 @@
     color: var(--text);
     font-weight: 600;
   }
+  /* It takes the keys, but it is no control to point out. */
+  .view:focus-visible {
+    box-shadow: none;
+  }
   .view[hidden] {
     display: none;
   }
@@ -887,20 +921,18 @@
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto 1fr;
   }
-  :global(.compact) .hello {
-    min-height: min(560px, calc(100vh - 150px));
+  :global(.compact) .greet,
+  :global(.phone) .greet {
+    position: static;
+    min-height: min(560px, var(--main-h));
   }
   /* Phones: the link bar keeps the field wide (the buttons show icons, their
      names stay for screen readers) and the welcome cards go two by two. */
   /* A phone on its side: the cat makes room for the link field. */
   @media (max-height: 520px) {
-    .hello {
+    .greet {
       justify-content: flex-start;
       padding-block: 14px;
-    }
-    .cat :global(svg) {
-      width: auto;
-      height: 76px;
     }
     .hello h1 {
       margin-top: 4px;

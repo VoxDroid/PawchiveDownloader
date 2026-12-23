@@ -390,9 +390,10 @@ test.describe('its posts', () => {
     );
     await show(page, { get_creator_posts: page5({ posts: many }) });
     await expect(row(page, 'Row 1').first()).toBeVisible();
-    const list = page.locator('.posts .viewport');
+    const list = page.locator('main');
     await list.evaluate((el) => (el.scrollTop = el.scrollHeight));
     await expect(row(page, 'Row 119')).toBeInViewport();
+    await list.evaluate((el) => (el.scrollTop = 0));
     await filters(page).click();
     await page.getByRole('textbox', { name: 'Filter by title or ID' }).fill('Row 7');
     await expect(row(page, 'Row 79')).toBeVisible();

@@ -90,7 +90,7 @@
           class="pick"
           onclick={chooseFolder}
           disabled={isAndroid()}
-          title={folder ?? ''}
+          data-tip={folder ?? ''}
         >
           <Icon name="folder" />
           <span class="truncate">{folder ?? t('watch.sameFolder')}</span>

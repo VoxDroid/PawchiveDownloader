@@ -49,6 +49,10 @@ pub enum FetchError {
     /// thumbnails can be had for now.
     #[error("the site's media servers are not answering ({0})")]
     ServerDown(String),
+    /// An archive was made, but some files could not be had. Those were tried
+    /// as often as allowed already.
+    #[error("{reason} (missing: {names})")]
+    Incomplete { names: String, reason: String },
     /// A link that cannot work as it is (a Mega link with a wrong key):
     /// reported at once, never retried.
     #[error("{0}")]
@@ -57,9 +61,6 @@ pub enum FetchError {
 
 /// How long a site's media servers are skipped after they stop answering.
 pub const MEDIA_DOWN_FOR: Duration = Duration::from_secs(5 * 60);
-/// A site that answered this recently is up, so a failed connection to its
-/// media server means the server is down, not the network.
-const SITE_ALIVE_WITHIN: Duration = Duration::from_secs(15 * 60);
 
 impl FetchError {
     /// Whether another attempt may succeed.
@@ -69,6 +70,7 @@ impl FetchError {
             | FetchError::Disk(_)
             | FetchError::Internal(_)
             | FetchError::Unusable(_)
+            | FetchError::Incomplete { .. }
             | FetchError::ServerDown(_) => false,
             FetchError::Status(s) => is_transient_status(*s),
             _ => true,
@@ -257,20 +259,23 @@ impl Fetcher {
         if let Some(site) = self.client.media_down(url) {
             return Err(FetchError::ServerDown(site));
         }
-        let response = tokio::select! {
-            r = request.send() => r.map_err(|e| {
-                if !e.is_connect() {
-                    return FetchError::Network(describe(&e));
-                }
+        let answer = async {
+            match request.send().await {
+                Ok(response) => Ok(response),
+                Err(e) if !e.is_connect() => Err(FetchError::Network(describe(&e))),
                 // The site answers but its media server does not: that server
                 // is down, which waiting for the network will not fix.
-                if self.client.site_answered_within(url, SITE_ALIVE_WITHIN) {
+                Err(_) if self.client.site_answers(url).await => {
                     self.client.mark_media_down(url, MEDIA_DOWN_FOR);
-                    FetchError::ServerDown(crate::pawchive::client::host_key(url))
-                } else {
-                    FetchError::Offline
+                    Err(FetchError::ServerDown(crate::pawchive::client::host_key(
+                        url,
+                    )))
                 }
-            })?,
+                Err(_) => Err(FetchError::Offline),
+            }
+        };
+        let response = tokio::select! {
+            r = answer => r?,
             _ = cancel.cancelled() => return Err(FetchError::Cancelled),
         };
         let status = response.status().as_u16();
@@ -721,8 +726,13 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let part = dir.path().join("f.part");
         let url = "http://127.0.0.1:9/file.bin";
-        // The site itself answered lately, so it is the media server.
+        // The site answered before, but not now: the connection is lost.
         f.client.note_site_ok(url);
+        assert_eq!(get(&f, url, &part).await, Err(FetchError::Offline));
+        assert_eq!(f.client.media_down(url), None);
+        // The site itself answers, so it is the media server.
+        let site = wiremock::MockServer::start().await;
+        f.client.note_site_ok(&site.uri());
         let error = FetchError::ServerDown("127.0.0.1:9".into());
         assert!(!error.retryable() && error.missing());
         let down = Err(error);

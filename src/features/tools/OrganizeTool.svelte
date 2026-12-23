@@ -256,7 +256,7 @@
         label={runLabel}
       />
       {#if status.phase === 'hashing' && status.current}
-        <p class="current truncate faint" title={status.current}>{status.current}</p>
+        <p class="current truncate faint" data-tip={status.current}>{status.current}</p>
       {/if}
       {#if status.phase === 'posts' || status.phase === 'hashing'}
         <div class="actions">
@@ -278,7 +278,7 @@
         </p>
         <ul class="paths">
           {#each status.report.failed as [path, reason], i (i)}
-            <li class="truncate" title={`${path}: ${reason}`}>
+            <li class="truncate" data-tip={`${path}: ${reason}`}>
               <span class="mono">{path}</span> <span class="faint">{reason}</span>
             </li>
           {/each}
@@ -341,10 +341,10 @@
         <VirtualList items={shownMoves} rowHeight={54} key={rowKey}>
           {#snippet row(m)}
             <div class="move">
-              <span class="path from mono" title={m.from}>
+              <span class="path from mono" data-tip={m.from}>
                 <span class="dir">{dirOf(m.from)}</span><span class="file">{fileOf(m.from)}</span>
               </span>
-              <span class="path to mono" title={m.to}>
+              <span class="path to mono" data-tip={m.to}>
                 <Icon name="chevronRight" size={14} />
                 <span class="dir">{dirOf(m.to)}</span><span class="file">{fileOf(m.to)}</span>
               </span>
@@ -365,7 +365,7 @@
         <summary>{t('organize.showUnknown')}</summary>
         <ul class="paths">
           {#each preview.unknownExamples as path, i (i)}
-            <li class="mono truncate" title={path}>{path}</li>
+            <li class="mono truncate" data-tip={path}>{path}</li>
           {/each}
         </ul>
       </details>
@@ -389,7 +389,7 @@
     <div class="folders">
       <div class="folder">
         <span class="label">{t('organize.folder')}</span>
-        <span class="mono truncate" title={source ?? app.settings.downloadDir}>
+        <span class="mono truncate" data-tip={source ?? app.settings.downloadDir}>
           {source ?? app.settings.downloadDir}
         </span>
         <span class="buttons">
@@ -693,7 +693,7 @@
     font-weight: 700;
   }
   .unknown summary {
-    cursor: pointer;
+    cursor: default;
     font-size: var(--fs-sm);
     color: var(--text-dim);
   }

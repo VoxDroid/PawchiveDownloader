@@ -269,6 +269,15 @@ fn file_item(post: &Post, p: &Planned) -> Item {
     item
 }
 
+/// The names a file of this post can be saved under when files of other
+/// posts have those before.
+pub fn other_names(path: &str, service: &str, id: &str) -> [String; 2] {
+    [id.to_string(), format!("{service} {id}")].map(|who| {
+        let who = crate::naming::sanitize::sanitize_segment(&who, "post");
+        add_to_name(path, &format!(" [{who}]"))
+    })
+}
+
 /// Adds something to the name of a file, before its extension:
 /// `A/b.png` and ` (1)` give `A/b (1).png`.
 pub fn add_to_name(path: &str, what: &str) -> String {
@@ -447,8 +456,6 @@ pub fn plan_post(
                 &folder_ctx,
             );
             sanitize_path(&format!("{} - links", archive.trim_end_matches(".zip")))
-        } else if shared_folder {
-            in_folder(&format!("{safe_id}_Links"))
         } else {
             in_folder("Links")
         };
@@ -873,10 +880,10 @@ mod tests {
                 "All/A (1).png",
                 "All/A.png",
                 "All/A (2).png",
-                "All/1_Links/Mega"
+                "All/Links/Mega"
             ]
         );
-        assert_eq!(paths(Some(&[4])), ["All/A (2).png", "All/1_Links/Mega"]);
+        assert_eq!(paths(Some(&[4])), ["All/A (2).png", "All/Links/Mega"]);
         assert_eq!(add_to_name("A.b/c", " (1)"), "A.b/c (1)");
         assert_eq!(add_to_name("A/.c", " (1)"), "A/.c (1)");
     }

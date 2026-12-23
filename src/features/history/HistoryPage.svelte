@@ -289,7 +289,7 @@
               <details>
                 <summary>{t('history.showErrors', { count: entry.errors.length })}</summary>
                 <ul>
-                  {#each entry.errors as error, i (i)}<li class="truncate" title={error}>
+                  {#each entry.errors as error, i (i)}<li class="truncate" data-tip={error}>
                       {error}
                     </li>{/each}
                 </ul>
@@ -322,7 +322,7 @@
               onclick={() => remove(entry)}
             />
           </div>
-          <span class="time faint mono-num" title={fmt.date(entry.finishedAt, true)}>
+          <span class="time faint mono-num" data-tip={fmt.date(entry.finishedAt, true)}>
             {fmt.relative(entry.finishedAt)}
           </span>
         </article>
@@ -437,7 +437,7 @@
     margin-top: 4px;
   }
   summary {
-    cursor: pointer;
+    cursor: default;
     color: var(--danger);
   }
   details ul {

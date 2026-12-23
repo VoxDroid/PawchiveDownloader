@@ -97,7 +97,7 @@
     height: 100%;
     align-items: center;
     outline: none;
-    cursor: pointer;
+    cursor: default;
     font-size: var(--fs-sm);
   }
   .line:hover {

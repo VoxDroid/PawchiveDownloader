@@ -125,7 +125,7 @@
     align-items: center;
     gap: 16px;
     padding: 0 var(--row-end, 14px) 0 var(--pad, 14px);
-    cursor: pointer;
+    cursor: default;
     outline: none;
     transition: background-color var(--dur-fast) linear;
   }

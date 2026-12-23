@@ -75,7 +75,10 @@ texts and archives that make it up.
   name is decided once and stored with the item, so a resumed download writes
   to the same file.
 - `archive.rs` writes ZIP64 archives from files fetched into a staging folder
-  (which also makes archive entries resumable).
+  (which also makes archive entries resumable). An archive that is there
+  already is read first: only what it lacks is fetched, and it is written anew
+  with what it has. An archive that lacks files is a failed item, so Retry
+  completes it.
 
 Progress is read from atomic counters, so transfers never lock the queue for
 every chunk. The queue is saved to SQLite every two seconds while it changes,

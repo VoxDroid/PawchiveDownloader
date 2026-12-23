@@ -2,6 +2,7 @@ import './app.css';
 import { mount } from 'svelte';
 import App from './App.svelte';
 import { api } from './lib/api';
+import { feelNative } from './lib/native';
 
 const target = document.getElementById('app');
 if (!target) throw new Error('Missing #app');
@@ -14,12 +15,6 @@ void document.fonts.ready.then(() => {
   );
 });
 
-// Keep the native context menu out of the interface, except in text fields.
-window.addEventListener('contextmenu', (event) => {
-  const el = event.target as HTMLElement | null;
-  if (el?.closest('input, textarea, .selectable')) return;
-  if (import.meta.env.DEV) return;
-  event.preventDefault();
-});
+feelNative(window);
 
 export default mount(App, { target });

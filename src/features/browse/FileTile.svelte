@@ -45,7 +45,7 @@
   role="option"
   aria-selected={selected}
   tabindex="0"
-  title={file.name}
+  data-tip={file.name}
   onclick={onselect}
   ondblclick={() => onpreview?.()}
   onkeydown={(e) => {
@@ -145,7 +145,7 @@
     display: grid;
     grid-template-rows: auto auto 1fr;
     background: var(--bg-elev);
-    cursor: pointer;
+    cursor: default;
     user-select: none;
     transition: transform var(--dur) var(--spring);
     min-width: 0;
@@ -288,7 +288,7 @@
     background: transparent;
     color: #fff;
     text-decoration: none;
-    cursor: pointer;
+    cursor: default;
     transition: background-color var(--dur-fast) var(--ease);
   }
   .tool:hover {

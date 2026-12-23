@@ -8,6 +8,9 @@ describe('describeError', () => {
       /cannot be written to/,
     );
     expect(describeError('no connection')).toMatch(/waiting for the network/);
+    expect(describeError('HTTP 404 (missing: a (1).png, b.png)')).toBe(
+      'Not in the archive: a (1).png, b.png. Not on the server (HTTP 404)',
+    );
     expect(describeError('got a web page instead of the file')).toMatch(/web page/);
     expect(describeError('the file does not match its checksum')).toMatch(/checksum/);
     // The exact texts of the Rust side (HostError::WrongKey, the 509 message).

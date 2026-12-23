@@ -320,7 +320,7 @@
     background: none;
     color: inherit;
     font: inherit;
-    cursor: pointer;
+    cursor: default;
   }
   .day {
     display: flex;

@@ -43,6 +43,7 @@
   import { isHandLook, LOOK_INFO } from '../../ui/looks/looks';
   import { toast } from '../../ui/state/toasts.svelte';
   import Button from '../../ui/components/Button.svelte';
+  import ColorField from '../../ui/components/ColorField.svelte';
   import Chip from '../../ui/components/Chip.svelte';
   import Dialog from '../../ui/components/Dialog.svelte';
   import Icon from '../../ui/components/Icon.svelte';
@@ -143,16 +144,19 @@
   let folderError = $state<string | null>(null);
   let folderBusy = $state(false);
 
-  /** The ready-made folders, and the template in use when it is another. */
-  const folderChoices = $derived.by(() => {
-    const ready = Object.entries(FOLDER_TEMPLATE_PRESETS).map(([name, value]) => ({
+  const readyFolders: string[] = Object.values(FOLDER_TEMPLATE_PRESETS);
+  /** The last template of one's own here, to go back to. */
+  let ownFolders = $state('');
+  $effect(() => {
+    if (!readyFolders.includes(s.folderTemplate)) ownFolders = s.folderTemplate;
+  });
+  const folderChoices = $derived([
+    ...Object.entries(FOLDER_TEMPLATE_PRESETS).map(([name, value]) => ({
       value: value as string,
       label: t(`preset.${name}`),
-    }));
-    return ready.some((c) => c.value === s.folderTemplate)
-      ? ready
-      : [...ready, { value: s.folderTemplate, label: t('preset.custom') }];
-  });
+    })),
+    ...(ownFolders ? [{ value: ownFolders, label: t('preset.custom') }] : []),
+  ]);
 
   async function saveFolder() {
     const path = folderInput.trim().replace(/\/+$/, '');
@@ -181,8 +185,9 @@
     }
   }
 
-  async function setProxyMode(mode: ProxyMode) {
-    set('proxy', { mode, url: proxyUrl });
+  /** With the saved address: one still being typed is checked first. */
+  function setProxyMode(mode: ProxyMode) {
+    set('proxy', { mode, url: s.proxy.url });
   }
 
   async function saveProxyUrl() {
@@ -467,14 +472,13 @@
             onclick={() => set('accent', color)}
           ></button>
         {/each}
-        <label class="accent custom" style={`--c:${s.accent}`} data-tip={t('settings.customColor')}>
-          <input
-            type="color"
+        <span class="accent custom" style:--c={s.accent}>
+          <ColorField
+            label={t('settings.customColor')}
             value={s.accent}
-            onchange={(e) => set('accent', (e.currentTarget as HTMLInputElement).value)}
+            onchange={(v) => set('accent', v)}
           />
-          <Icon name="plus" />
-        </label>
+        </span>
       </div>
     </SettingRow>
     <SettingRow label={t('settings.motion')} description={t('settings.motionHint')}>
@@ -499,7 +503,7 @@
   >
     <SettingRow label={t('settings.downloadDir')} description={t('settings.downloadDirHint')}>
       <div class="folder-row">
-        <code class="path selectable" title={s.downloadDir}>{s.downloadDir}</code>
+        <code class="path selectable" data-tip={s.downloadDir}>{s.downloadDir}</code>
         <Button size="sm" icon="folder" onclick={chooseFolder}>{t('settings.change')}</Button>
         <Button
           size="sm"
@@ -864,7 +868,11 @@
           />
           <Button size="sm" type="submit">{t('common.save')}</Button>
         </form>
-        {#if proxyError}<span class="error">{t('proxy.invalid')}</span>{/if}
+        {#if proxyError}
+          <span class="error">{t('proxy.invalid')}</span>
+        {:else if !s.proxy.url}
+          <span class="error">{t('proxy.needed')}</span>
+        {/if}
       </SettingRow>
     {:else if s.proxy.mode === 'tor'}
       <p class="note"><Icon name="shieldLock" />{` ${t('proxy.torHint')}`}</p>
@@ -1221,6 +1229,9 @@
   .find :global(.field) {
     flex: 1;
   }
+  .settings :global([id^='s-']) {
+    scroll-margin-top: 72px;
+  }
   .settings > .jump {
     position: sticky;
     top: 0;
@@ -1267,8 +1278,10 @@
       overflow-x: auto;
       scrollbar-width: none;
       margin: 0 calc(-1 * var(--pad, 0px)) 28px;
-      padding: 0 calc(var(--pad, 0px) - 10px);
+      padding: 0 40px 0 calc(var(--pad, 0px) - 10px);
       background: var(--bg);
+      /* More to the side fades out instead of ending in half a word. */
+      mask-image: linear-gradient(to left, transparent, #000 40px);
     }
     .jump.hidden {
       display: none;
@@ -1399,13 +1412,7 @@
     place-items: center;
     background: var(--bg-elev-3);
     color: var(--text-dim);
-    cursor: pointer;
-  }
-  .custom input {
-    position: absolute;
-    inset: 0;
-    opacity: 0;
-    cursor: pointer;
+    cursor: default;
   }
   .chips {
     display: flex;

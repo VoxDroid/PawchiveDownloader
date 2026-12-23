@@ -52,9 +52,14 @@ All notable changes to Pawchive Downloader. The format follows
   apart. The logo takes the colors of the theme and the look.
 - All eleven themes and six hand-drawn looks were done again for the new
   design. Your theme, accent and look stay as they are.
-- The app draws its own title bar, dropdowns and tooltips (with the keys
-  shown as keys), and pages, buttons and lists move more smoothly. Animations
-  still follow the setting and the system's reduced motion.
+- The app draws its own title bar, scrollbars, dropdowns, color picker and
+  tooltips (with the keys shown as keys), and pages, buttons and lists move
+  more smoothly. Animations still follow the setting and the system's reduced
+  motion.
+- What belongs to a web browser is gone: F5 no longer reloads the window,
+  Ctrl+P no longer prints it, and a link held with Ctrl or Shift opens in the
+  app instead of a window of its own.
+- **Fast mode** says what it does: posts open with every file picked.
 - The request to support the project is a line after a larger download and on
   the About page instead of a card in Downloads.
 - docs/COMPARISON.md checked again on 11 December 2026 against each
@@ -105,11 +110,43 @@ All notable changes to Pawchive Downloader. The format follows
 
 ### Fixed
 
-- **Files of different posts in one folder are all kept.** With a folder for
-  each creator, a file with the same name as one of another post was left out,
-  or written over it with "Replace it". Now the second gets the ID of its post
-  in the name. Two files with one name in the same post are numbered, and what
-  a post shares elsewhere has a folder of its own there (`<post ID>_Links`).
+- **A ZIP archive never loses files.** Downloading a post again as a ZIP with
+  "Replace it" and "Skip files I have" could write a new archive without the
+  files the old one had. An archive that is there now gets what it lacks and
+  keeps the rest, a lost part of a split archive is made again, and one that
+  cannot be read is kept under another name.
+- **A ZIP archive that lacks files is not done.** It used to count as
+  downloaded, with no way to get the rest. Now it says which files are missing
+  and why, and Retry adds only those.
+- **A short loss of the connection** made every file fail for five minutes as
+  if the site's servers were down. The app now asks the site first and waits
+  for the connection; Retry always tries the servers again.
+- **Hundreds of downloads at once** no longer slow the app down or freeze it.
+- The History opens again when a damaged backup gave it an impossible date.
+- A folder or file name template that is too long is refused while you type,
+  instead of being replaced by the default; and a setting that cannot be saved
+  stays as it was.
+- A proxy address you were still typing is no longer saved unchecked when you
+  choose another kind of proxy.
+- The Library showed files kept in one folder per creator under a creator
+  that does not exist when it had no record of them. They now stand with
+  their posts.
+- A post's date is the same in the app and in the name of its folder,
+  wherever you are.
+- The progress of a download no longer counts canceled files as saved.
+- Statistics names the months in the app's language, and durations in
+  Japanese are in Japanese.
+- Settings > Network says that nothing connects while a custom proxy is
+  chosen without an address.
+- **Files of different posts are all kept, whatever the folders.** With a
+  folder for each creator, a file with the same name as one of another post was
+  left out, or written over it with "Replace it"; so could comments,
+  announcements, archives, files from outside links, and a download tried
+  again. The app now remembers which post each file name belongs to, and the
+  second gets the ID of its post in the name. Two files with one name in the
+  same post are numbered.
+- **A file deleted by hand is downloaded again** also when a file of another
+  post has its name by now.
 - **A download that is running says so.** When every file had started while
   the posts were still being looked up, as with a single post, the list showed
   "Queued" with no speed and no file name until the job was done.

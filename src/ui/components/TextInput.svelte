@@ -132,9 +132,16 @@
   input::-webkit-search-cancel-button {
     display: none;
   }
-  input[type='date']::-webkit-calendar-picker-indicator {
-    filter: invert(0.6);
-    cursor: pointer;
+  /* On a computer a time is typed, or changed with the arrow keys: no list of
+     the web view's own. (A phone opens its own clock.) */
+  :global(html:not(.android)) input::-webkit-calendar-picker-indicator {
+    display: none;
+  }
+  input::-webkit-datetime-edit-hour-field:focus,
+  input::-webkit-datetime-edit-minute-field:focus,
+  input::-webkit-datetime-edit-ampm-field:focus {
+    background: var(--accent);
+    color: var(--on-accent);
   }
   .has-icon input {
     padding-left: 34px;

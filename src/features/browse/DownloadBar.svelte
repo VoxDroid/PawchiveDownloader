@@ -184,8 +184,7 @@
         type="button"
         class="folder"
         onclick={chooseFolder}
-        data-tip={t('browse.changeFolder')}
-        title={destination}
+        data-tip={`${t('browse.changeFolder')}: ${destination}`}
       >
         <span class="truncate">{shortDestination}</span>
       </button>

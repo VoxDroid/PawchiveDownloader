@@ -158,7 +158,13 @@ export function formatDuration(ms: number, locale: Locale = 'en'): string {
   const unit = (value: number, u: 'hour' | 'minute' | 'second') =>
     cached(
       `u:${locale}:${u}`,
-      () => new Intl.NumberFormat(BCP47[locale], { style: 'unit', unit: u, unitDisplay: 'narrow' }),
+      () =>
+        new Intl.NumberFormat(BCP47[locale], {
+          style: 'unit',
+          unit: u,
+          // Japanese has only the letters of English that short.
+          unitDisplay: locale === 'ja' ? 'short' : 'narrow',
+        }),
     ).format(value);
   if (h > 0) return `${unit(h, 'hour')} ${unit(m, 'minute')}`;
   if (m > 0) return `${unit(m, 'minute')} ${unit(s, 'second')}`;
@@ -191,11 +197,14 @@ export function formatDate(
       ? new Date(value)
       : new Date(/[zZ]|[+-]\d\d:?\d\d$/.test(value) ? value : `${value.replace(' ', 'T')}Z`);
   if (Number.isNaN(date.getTime())) return '';
+  // A date of the site is the same day for everyone, as in the folder names.
+  const timeZone = typeof value === 'number' ? undefined : 'UTC';
   return cached(
-    `d:${locale}:${withTime}`,
+    `d:${locale}:${withTime}:${timeZone}`,
     () =>
       new Intl.DateTimeFormat(BCP47[locale], {
         dateStyle: 'medium',
+        timeZone,
         ...(withTime ? { timeStyle: 'short' } : {}),
       }),
   ).format(date);

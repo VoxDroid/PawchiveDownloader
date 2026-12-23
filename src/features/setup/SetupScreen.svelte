@@ -170,7 +170,7 @@
       </header>
       <div class="folder">
         <Icon name="folder" />
-        <span class="path">{app.settings.downloadDir}</span>
+        <span class="path">{app.settings.downloadDir.replace(/[\\/]/g, '$&\u200b')}</span>
         <Button size="sm" onclick={() => void chooseFolder()}>{t('settings.change')}</Button>
       </div>
     {:else}
@@ -306,7 +306,7 @@
     font-size: 16px;
     font-weight: 600;
     text-align: start;
-    cursor: pointer;
+    cursor: default;
   }
   .choice:hover {
     background: var(--bg-elev-3);

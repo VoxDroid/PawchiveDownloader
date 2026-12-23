@@ -11,6 +11,7 @@ import {
   type Params,
 } from '../../lib/i18n';
 import { api, on } from '../../lib/api';
+import { jobRefresher } from '../../lib/jobs';
 import {
   DEFAULT_SETTINGS,
   LIGHT_THEMES,
@@ -51,6 +52,8 @@ export const app = $state({
   } as QueueStatus,
 });
 
+const refreshed = jobRefresher();
+
 const logListeners = new Set<(entry: LogEntry) => void>();
 const linkListeners = new Set<(text: string) => void>();
 
@@ -83,7 +86,7 @@ export function startApp(): Promise<void> {
     forced.addEventListener('change', (e) => (app.forcedColors = e.matches));
     await Promise.all([
       on<JobSummary[]>('jobs', (jobs) => {
-        app.jobs = jobs;
+        app.jobs = refreshed(app.jobs, jobs);
       }),
       on<Settings>('settings', applySettings),
       on<QueueStatus>('queue', (q) => {
@@ -269,6 +272,11 @@ export function isFinished(job: JobSummary): boolean {
   return job.status === 'done' || job.status === 'failed' || job.status === 'cancelled';
 }
 
+/** How much of a download is there: the files so far and parts of the running ones. */
+export function filesDone({ stats: s }: JobSummary): number {
+  return s.done + s.failed + s.skipped + (s.partial ?? 0);
+}
+
 export function overallProgress(jobs: readonly JobSummary[]): {
   active: number;
   ratio: number;
@@ -281,7 +289,7 @@ export function overallProgress(jobs: readonly JobSummary[]): {
   let total = 0;
   let speed = 0;
   for (const job of running) {
-    done += job.stats.done + job.stats.failed + job.stats.skipped + (job.stats.partial ?? 0);
+    done += filesDone(job);
     total += job.stats.total;
     speed += job.speed;
   }

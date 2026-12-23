@@ -340,6 +340,17 @@
           keep('pdl.creatorFilters', filtersOpen);
         }}
       />
+      <span class="pick">
+        <!-- Its place is kept: posts that move under the mouse miss the second click. -->
+        <span class:none={!selected.size}>
+          <Button size="sm" variant="ghost" onclick={() => selectShown(false)}>
+            {t('common.selectNone')}
+          </Button>
+        </span>
+        <Button size="sm" variant="ghost" onclick={() => selectShown(true)}>
+          {t('common.selectAll')}
+        </Button>
+      </span>
       {#if filtersOpen}
         <div class="filters" transition:slide={{ duration: 220 }}>
           <div class="title-filter">
@@ -379,6 +390,7 @@
       loading={loading && posts.length === 0}
       onfocus={(post) => (focused = post)}
       onchange={(next) => (selected = next)}
+      fixed={beside}
     />
 
     <div class="more">
@@ -416,17 +428,11 @@
           {t('creator.allLoaded', { count: posts.length })}
         </span>
       {/if}
-      <span class="pick">
-        <Button size="sm" variant="ghost" onclick={() => selectShown(true)}>
-          {t('common.selectAll')}
-        </Button>
-        {#if selected.size}
-          <Button size="sm" variant="ghost" onclick={() => selectShown(false)}>
-            {t('common.selectNone')}
-          </Button>
-        {/if}
-      </span>
     </div>
+
+    {#if !selected.size && !end && (onlyFiles || hideDownloaded || titleFilter.trim())}
+      <p class="hint faint"><Icon name="info" /><span>{t('creator.filterHint')}</span></p>
+    {/if}
 
     <div class="side">
       {#if beside}
@@ -456,9 +462,6 @@
         ondownload={(options) => download(loaded, options)}
       />
     </div>
-    {#if !selected.size && !end && (onlyFiles || hideDownloaded || titleFilter.trim())}
-      <p class="hint faint"><Icon name="info" /><span>{t('creator.filterHint')}</span></p>
-    {/if}
   </section>
 {/if}
 
@@ -493,24 +496,31 @@
     padding: 80px 0;
     color: var(--text-dim);
   }
-  /* Fills the page: the posts take the room that is left and scroll. */
+  /* Everything scrolls together, with the download bar at the bottom. */
   .creator {
     /* How far the page reaches over the trail above it. */
     --up: calc(-1 * var(--lift, 24px));
     --out: calc(-1 * var(--pad));
-    display: grid;
-    /* One column no wider than the window, whatever a row would like. */
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: max-content auto minmax(280px, 1fr);
-    row-gap: 14px;
-    height: 100%;
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    min-width: 0;
   }
   .creator > :global(.posts) {
-    height: 100%;
     margin: 0 var(--out);
   }
-  /* The preview and the download options in a column of their own. */
+  .side {
+    display: contents;
+  }
+  .creator:not(.beside) > .side > :global(.bar) {
+    margin-top: auto;
+  }
+  /* The preview and the download options in a column of their own; the posts
+     take the room that is left and scroll. */
   .beside {
+    display: grid;
+    height: 100%;
     grid-template-columns: minmax(0, 1fr) 340px;
     /* A low window takes from the posts, never from the download button. */
     grid-template-rows: auto auto minmax(96px, 1fr);
@@ -522,9 +532,6 @@
   }
   .beside > :global(:not(.side)) {
     grid-column: 1;
-  }
-  .side {
-    display: contents;
   }
   /* From the title bar to the bottom and to the edge of the window. */
   .beside > .side {
@@ -666,8 +673,8 @@
     display: flex;
     gap: 10px;
     align-items: center;
-    flex: 1 1 400px;
-    min-width: 260px;
+    flex: 1 1 260px;
+    min-width: 240px;
     max-width: 520px;
   }
   .search :global(> :first-child) {
@@ -703,11 +710,6 @@
   /* Phones: the picture and the name on one line, the buttons
      below; search, dates and filter each take a line. */
   @media (max-width: 760px) {
-    /* The page scrolls the creator away first, then the posts. */
-    .creator {
-      grid-template-rows: max-content auto calc(100svh - 230px);
-      height: auto;
-    }
     .hero-row {
       display: grid;
       grid-template-columns: auto minmax(0, 1fr);
@@ -750,7 +752,11 @@
     align-items: center;
     gap: 10px;
   }
-  .more .pick {
+  .none {
+    visibility: hidden;
+  }
+  .pick {
+    display: flex;
     gap: 14px;
     margin-left: auto;
   }

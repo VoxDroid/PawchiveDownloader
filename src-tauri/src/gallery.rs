@@ -124,6 +124,8 @@ pub struct Found {
     pub size: u64,
     /// Last change, epoch ms.
     pub modified: i64,
+    /// The post its name was given to (`service:creator:post`), when known.
+    pub post: Option<String>,
 }
 
 impl Found {
@@ -191,6 +193,7 @@ fn scan_within(roots: &[PathBuf], mut budget: usize) -> Vec<Found> {
                             path,
                             size: meta.len(),
                             modified,
+                            post: None,
                         }
                     }));
                 }
@@ -319,9 +322,23 @@ fn place_of(file: &Path) -> Place {
             }
         }
         None => {
-            // Not laid out by the app: one group per folder.
             let folder = file.parent().unwrap_or(file).to_path_buf();
             let parent = folder.parent().map(Path::to_path_buf);
+            // One folder for all posts of a creator.
+            if let Some((creator, service)) = creator_and_service(&name_of(&folder)) {
+                let site = parent.as_deref().and_then(|d| Site::parse(&name_of(d)));
+                let site = site.unwrap_or_default();
+                return Place {
+                    service: Some(qualify(site, &service)),
+                    site: Some(site),
+                    creator: Some(creator),
+                    post_id: None,
+                    title: name_of(&folder),
+                    creator_folder: Some(folder.clone()),
+                    folder,
+                };
+            }
+            // Not laid out by the app: one group per folder.
             Place {
                 service: None,
                 site: None,
@@ -426,14 +443,19 @@ pub fn build(
                     .map(|n| n.to_string_lossy().into_owned())
                     .unwrap_or_default()
             };
-            let title = post_titles
-                .get(&f.post)
-                .cloned()
-                .unwrap_or_else(|| title_from_folder(&folder_name(parent), post_id));
+            let title = post_titles.get(&f.post).cloned().unwrap_or_else(|| {
+                let folder = folder_name(parent);
+                // A folder for all posts of a creator says nothing of this one.
+                match creator_and_service(&folder) {
+                    Some(_) => String::new(),
+                    None => title_from_folder(&folder, post_id),
+                }
+            });
             let creator_name = creator_names
                 .get(&format!("{service}:{creator_id}"))
                 .cloned()
                 .or_else(|| creator_from_folder(&folder_name(parent.and_then(Path::parent)), bare))
+                .or_else(|| creator_from_folder(&folder_name(parent), bare))
                 .unwrap_or_else(|| creator_id.to_string());
             MediaPost {
                 key: f.post.clone(),
@@ -510,9 +532,30 @@ pub fn build(
         let Some(kind) = kind_of(&f.path) else {
             continue;
         };
-        let place = place_of(&f.path);
+        let mut place = place_of(&f.path);
+        // The post its name belongs to says more than any folder.
+        let owner = f.post.as_deref().and_then(|p| {
+            let (creator, post_id) = p.rsplit_once(':')?;
+            let (service, id) = creator.split_once(':')?;
+            Some((service.to_string(), id.to_string(), post_id.to_string()))
+        });
+        if let Some((service, id, post_id)) = &owner {
+            place.site = Some(split_service(service).0);
+            place.service = Some(service.clone());
+            place.post_id = Some(post_id.clone());
+            place.creator = creator_names
+                .get(&format!("{service}:{id}"))
+                .cloned()
+                .or(place.creator);
+            if let Some(title) = post_titles.get(&format!("{service}:{id}:{post_id}")) {
+                place.title = title.clone();
+            } else if place.creator_folder.as_ref() == Some(&place.folder) {
+                place.title = post_id.clone();
+            }
+        }
         let creator_name = place.creator.clone().unwrap_or_default();
         let creator_id = match &place.service {
+            _ if owner.is_some() => owner.map(|(_, id, _)| id).unwrap_or_default(),
             Some(service) => creator_ids
                 .get(&(service.clone(), fold(&creator_name)))
                 .cloned()
@@ -1223,7 +1266,58 @@ mod tests {
             path: path.to_path_buf(),
             size,
             modified,
+            post: None,
         }
+    }
+
+    /// One folder for all posts of a creator: the files are told apart by the
+    /// posts that own their names, whether the library has a record or not.
+    #[test]
+    fn files_in_a_creators_folder_stay_with_their_posts() {
+        let flat = Path::new("/dl/Pawchive/Aster (patreon)");
+        let recorded = flat.join("01.png");
+        let files = vec![(known("h1", "patreon:7:1", &recorded), 5)];
+        let owned = |name: &str, post: &str| Found {
+            post: Some(post.to_string()),
+            ..found(&flat.join(name), 1, 10)
+        };
+        let all = [
+            owned("02.png", "patreon:7:1"),
+            owned("03.png", "patreon:7:2"),
+            owned("04.png", "patreon:7:3"),
+            // The file of an outside link, and one nobody knows of.
+            owned("05.png", "link:abc"),
+            found(&flat.join("06.png"), 1, 10),
+        ];
+        let history = [HistoryEntry {
+            title: "Sea".into(),
+            refs: vec![crate::jobs::model::PostRef {
+                service: "patreon".into(),
+                creator_id: "7".into(),
+                post_id: "2".into(),
+            }],
+            ..HistoryEntry::sample("h", 1)
+        }];
+        let g = build(&files, &history, &[], &all, |_| Some(10));
+        let one = ("patreon:7", "Aster", 4);
+        let c = &g.creators[0];
+        assert_eq!((c.key.as_str(), c.name.as_str(), c.posts), one);
+        assert_eq!(g.creators.len(), 1);
+        let mut posts: Vec<_> = g
+            .posts
+            .iter()
+            .map(|p| (p.post_id.as_str(), p.title.as_str(), p.files.len()))
+            .collect();
+        posts.sort_unstable();
+        assert_eq!(
+            posts,
+            [
+                ("", "Aster (patreon)", 2),
+                ("1", "1", 2),
+                ("2", "Sea", 1),
+                ("3", "3", 1)
+            ]
+        );
     }
 
     #[test]

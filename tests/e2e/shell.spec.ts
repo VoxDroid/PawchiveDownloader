@@ -344,3 +344,51 @@ test.describe('an app that cannot start', () => {
     await expect(failed(page)).toBeVisible();
   });
 });
+
+test('the menu of the small window works with the keys, and Browse leads home', async ({
+  page,
+}) => {
+  await page.goto('/?layout=simple');
+  const button = page.getByRole('button', { name: 'All pages' });
+  const menu = page.locator('nav.menu');
+  const link = (name: string) => menu.getByRole('link', { name });
+  await button.focus();
+  await page.keyboard.press('Enter');
+  await expect(link('Browse')).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await expect(link('Downloads')).toBeFocused();
+  await page.keyboard.press('ArrowUp');
+  await page.keyboard.press('ArrowUp');
+  await page.keyboard.press('Tab');
+  await expect(link('Browse')).toBeFocused();
+  await page.keyboard.press('x');
+  await page.keyboard.press('Escape');
+  await expect(menu).toHaveCount(0);
+  await expect(button).toBeFocused();
+
+  // The page that is open already: the menu closes all the same.
+  await button.click();
+  await link('Library').click();
+  await expect(menu).toHaveCount(0);
+  await button.click();
+  await link('Library').click();
+  await expect(menu).toHaveCount(0);
+
+  // Browse as it was left, and once more its start.
+  await button.click();
+  await link('Browse').click();
+  await page.getByRole('button', { name: /^Find creators/ }).click();
+  // The name is typed right there.
+  const name = page.getByRole('textbox', { name: 'Creator name' });
+  await name.fill('aster');
+  await name.press('Enter');
+  await expect(page.getByRole('heading', { name: 'Creators matching "aster"' })).toBeVisible();
+  await button.click();
+  await link('Library').click();
+  await button.click();
+  await link('Browse').click();
+  await expect(name).toHaveValue('aster');
+  await button.click();
+  await link('Browse').click();
+  await expect(page.getByRole('heading', { name: 'Drop a link on me' })).toBeVisible();
+});
