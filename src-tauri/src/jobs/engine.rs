@@ -2203,25 +2203,37 @@ impl Engine {
         let there: Vec<Option<&archive::Kept>> = entries
             .iter()
             .map(|e| {
-                let named = |k: &&archive::Kept| k.name.eq_ignore_ascii_case(&e.name);
-                let is = |k: &archive::Kept, hash: &str| {
+                let is = |k: &&archive::Kept, hash: &str| {
                     k.hash
                         .as_deref()
                         .is_some_and(|h| h.eq_ignore_ascii_case(hash))
                 };
-                match (&e.hash, &e.text) {
-                    (Some(hash), _) => kept.iter().find(|k| is(k, hash)),
-                    (None, Some(text)) if replace => {
-                        let hash = hex::encode(Sha256::digest(text.as_bytes()));
-                        kept.iter().find(|k| named(k) && is(k, &hash))
-                    }
-                    // Without a known content only the name tells, when it
-                    // is the only one of that name.
-                    _ => kept.iter().find(named).filter(|k| {
-                        let same = entries.iter().filter(|o| o.name == e.name);
-                        !k.broken && (!replace || e.fetched) && same.count() == 1
-                    }),
+                let named = |k: &&archive::Kept| !k.broken && k.name.eq_ignore_ascii_case(&e.name);
+                if let Some(hash) = &e.hash {
+                    return kept.iter().find(|k| is(k, hash));
                 }
+                if let Some(text) = &e.text {
+                    let hash = hex::encode(Sha256::digest(text.as_bytes()));
+                    let same = kept.iter().find(|k| is(k, &hash));
+                    // An older one will do when nothing is to be replaced.
+                    // (Without its mark, from an earlier version, it is the
+                    // one of that name that is no file of the post.)
+                    let of_post = |k: &&archive::Kept| {
+                        let mut files = entries.iter().filter_map(|e| e.hash.as_ref());
+                        files.any(|h| is(k, h))
+                    };
+                    let old = |k: &&archive::Kept| match &k.text {
+                        Some(name) => !k.broken && *name == e.name,
+                        None => named(k) && !of_post(k),
+                    };
+                    return same.or_else(|| kept.iter().find(|k| !replace && old(k)));
+                }
+                // Without a known content only the name tells, when it is the
+                // only one of that name.
+                let alone = entries.iter().filter(|o| o.name == e.name).count() == 1;
+                kept.iter()
+                    .find(named)
+                    .filter(|_| alone && (!replace || e.fetched))
             })
             .collect();
         let staging = Self::staging_dir(options, job_id, &item.id);
@@ -2411,15 +2423,12 @@ impl Engine {
             let whole = max_part == 0 && parts.first() == Some(&target) && parts.len() == 1;
             let stay: Vec<archive::Kept> = kept
                 .iter()
+                // Only an older text of the app makes room for the new one.
                 .filter(|k| {
-                    // Only a damaged file, or an older text of the app (not
-                    // a file of the post by that name), makes room.
-                    let old = k.hash.as_ref().map(|h| self.store.path_of(h).is_none());
-                    !new.iter()
-                        .filter(|e| k.name.eq_ignore_ascii_case(&e.name))
-                        .any(|e| {
-                            k.broken || matches!(e.data, EntryData::Text(_)) && old == Some(true)
-                        })
+                    let newer = |e: &ArchiveEntry| {
+                        matches!(e.data, EntryData::Text(_)) && k.text.as_ref() == Some(&e.name)
+                    };
+                    !new.iter().any(newer)
                 })
                 .cloned()
                 .collect();
@@ -5089,6 +5098,95 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_file_called_like_a_text_of_the_app_is_never_replaced() {
+        let rig = rig().await;
+        rig.serve("/content.txt", b"content.txt").await;
+        let text = |t: &str| {
+            let mut e = entry("content.txt", None);
+            e.text = Some(t.into());
+            e
+        };
+        let both = |t: &str| vec![pic("content.txt"), text(t)];
+        let as_is = |_: &mut JobOptions, _: &mut Item| {};
+        let forced = |_: &mut JobOptions, i: &mut Item| i.force = true;
+        let archive = rig.out().join("A/z.zip");
+        archived(&rig, "a", both("old"), as_is).await;
+        assert_eq!(
+            archived(&rig, "b", both("new"), as_is).await,
+            "skipped Exists"
+        );
+        let known = [sha(b"content.txt")];
+        // Not even when the library forgot it, or the job is without it.
+        rig.core.store.forget_files(&known, &[]).unwrap();
+        archived(&rig, "c", both("new"), forced).await;
+        let all = ["content (1).txt new", "content.txt content.txt"];
+        assert_eq!(inside(&archive), all);
+        rig.core.store.forget_files(&known, &[]).unwrap();
+        archived(&rig, "d", vec![text("last")], forced).await;
+        let all = ["content (1).txt last", "content.txt content.txt"];
+        assert_eq!(inside(&archive), all);
+    }
+
+    #[tokio::test]
+    async fn a_text_of_an_earlier_version_is_known_by_its_name() {
+        use std::io::Write;
+        let rig = rig().await;
+        let archive = rig.out().join("A/z.zip");
+        put(&archive, b"");
+        rig.core.store.own(&archive, "patreon:7:1").unwrap();
+        let mut w = zip::ZipWriter::new(std::fs::File::create(&archive).unwrap());
+        let plain = zip::write::SimpleFileOptions::default();
+        w.start_file("content.txt", plain).unwrap();
+        w.write_all(b"old").unwrap();
+        w.finish().unwrap();
+        let text = || vec![entry("content.txt", None)];
+        let as_is = |_: &mut JobOptions, _: &mut Item| {};
+        assert_eq!(archived(&rig, "a", text(), as_is).await, "skipped Exists");
+        // It could be a file of the post: it stays beside the new one.
+        let forced = |_: &mut JobOptions, i: &mut Item| i.force = true;
+        archived(&rig, "b", text(), forced).await;
+        assert_eq!(
+            inside(&archive),
+            ["content (1).txt words", "content.txt old"]
+        );
+        assert_eq!(archived(&rig, "c", text(), forced).await, "skipped Exists");
+    }
+
+    #[tokio::test]
+    async fn a_damaged_file_in_an_archive_stays_beside_what_replaces_it() {
+        let rig = rig().await;
+        rig.serve("/good", b"another picture").await;
+        rig.on("/gone", ResponseTemplate::new(404)).await;
+        rig.serve("/1.png", b"1.png").await;
+        let of = |url: &str, content: &[u8]| {
+            let mut e = entry("1.png", Some(&format!("https://n1.pawchive.pw/{url}")));
+            e.hash = Some(sha(content));
+            e
+        };
+        let as_is = |_: &mut JobOptions, _: &mut Item| {};
+        archived(&rig, "a", vec![pic("1.png")], as_is).await;
+        let archive = rig.out().join("A/z.zip");
+        let mut bytes = std::fs::read(&archive).unwrap();
+        let spot = bytes.windows(10).position(|w| w == b"1.png1.png").unwrap();
+        bytes[spot + 5] = b'X';
+        put(&archive, &bytes);
+        // Its picture is gone from the site; another has the same name.
+        let two = vec![of("gone", b"1.png"), of("good", b"another picture")];
+        let told = archived(&rig, "b", two, as_is).await;
+        assert!(told.starts_with("failed Incomplete"), "{told}");
+        let has = archive::contents(&archive).unwrap().unwrap();
+        let named: Vec<_> = has.iter().map(|k| (k.name.as_str(), k.broken)).collect();
+        assert_eq!(named, [("1.png", true), ("1 (1).png", false)]);
+        // Once it can be had again, it is added.
+        let told = archived(&rig, "c", vec![pic("1.png")], as_is).await;
+        assert!(told.starts_with("done"), "{told}");
+        assert_eq!(
+            archived(&rig, "d", vec![pic("1.png")], as_is).await,
+            "skipped Exists"
+        );
+    }
+
+    #[tokio::test]
     async fn a_file_unlike_its_checksum_is_in_the_archive_once() {
         let rig = rig().await;
         rig.serve("/1.png", b"changed on the server").await;
@@ -5135,23 +5233,14 @@ mod tests {
             ["a_preview.png preview", "content.txt new"]
         );
         assert_eq!(archived(&rig, "e", same, forced).await, "skipped Exists");
-        // A file of the post that is called like the text stays.
-        let post = item_of(&rig.core, "a", "z.zip").post.key();
-        let at = archive.to_string_lossy();
-        rig.core
-            .store
-            .record_file(&sha(b"new"), &post, &at, 1)
-            .unwrap();
         assert_eq!(
             archived(&rig, "f", vec![text("last")], forced).await,
-            "done 14"
+            "done 11"
         );
-        let all = [
-            "a_preview.png preview",
-            "content (1).txt last",
-            "content.txt new",
-        ];
-        assert_eq!(inside(&archive), all);
+        assert_eq!(
+            inside(&archive),
+            ["a_preview.png preview", "content.txt last"]
+        );
     }
 
     #[tokio::test]

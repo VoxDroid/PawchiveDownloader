@@ -474,11 +474,11 @@ fn coerce_or(input: &Value, d: Settings) -> Settings {
         filter: g("filter")
             .and_then(|v| serde_json::from_value::<PostFilter>(v.clone()).ok())
             .map(|f| f.cleaned())
-            .unwrap_or_default(),
+            .unwrap_or(d.filter),
         name_remove: g("nameRemove")
             .and_then(|v| serde_json::from_value::<Vec<String>>(v.clone()).ok())
             .map(|v| clean_terms(&v))
-            .unwrap_or_default(),
+            .unwrap_or(d.name_remove),
         proxy,
         notifications: one_of(
             g("notifications"),
@@ -733,12 +733,15 @@ mod merge_tests {
         let current = Settings {
             folder_template: "{creator}/{title}".into(),
             theme: "plum".into(),
+            name_remove: vec!["patreon".into()],
             download_dir: std::env::temp_dir().to_string_lossy().into_owned(),
             ..Default::default()
         };
         let patch = json!({
             "folderTemplate": "x".repeat(301),
             "theme": "nothing",
+            "nameRemove": 5,
+            "filter": "nothing",
             "downloadDir": "not/a/whole/path",
         });
         assert_eq!(merge(&current, &patch), current);
