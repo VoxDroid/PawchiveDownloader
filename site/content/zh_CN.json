@@ -17,6 +17,7 @@
     "features": "功能",
     "film": "视频",
     "demo": "在线演示",
+    "layouts": "布局",
     "looks": "风格",
     "android": "Android",
     "extension": "扩展",
@@ -45,7 +46,7 @@
     "demo": "在浏览器中试用",
     "source": "查看源代码",
     "note": "现成的安装包在 Ko-fi 上提供。源代码采用 MIT 许可证，任何人都可以免费自行构建。",
-    "shotAlt": "Pawchive Downloader 正在显示一位创作者的帖子，使用贴纸风格"
+    "shotAlt": "Pawchive Downloader 正在显示一位创作者的帖子"
   },
   "pitch": {
     "title": "粘贴链接，或者直接输入名字。",
@@ -63,7 +64,7 @@
         "small": "种外部网盘，Mega 在你的电脑上解密"
       },
       {
-        "big": "5.9 MB",
+        "big": "6 MB",
         "small": "Windows 安装包的下载大小"
       },
       {
@@ -75,18 +76,22 @@
         "small": "每个文件都用网站自己的哈希值校验"
       },
       {
-        "big": "6",
-        "small": "种手绘风格，重新绘制整个应用"
+        "big": "4",
+        "small": "种布局，从一个小窗口到完整的表格"
       },
       {
         "big": "9",
         "small": "种语言，可随时切换"
       },
       {
-        "big": "300+",
+        "big": "1200+",
         "small": "项测试，每次改动都在 Windows、macOS 和 Linux 上运行"
       }
     ]
+  },
+  "layouts": {
+    "title": "四种布局，功能相同。",
+    "lead": "从一个小窗口到完整的表格。变的只是排列方式，每种布局都有全部功能。新安装时从“简洁”开始。"
   },
   "film": {
     "title": "看看实际效果",
@@ -111,6 +116,10 @@
       },
       {
         "t": 0,
+        "label": "四种布局"
+      },
+      {
+        "t": 0,
         "label": "Mega 和 Drive 链接"
       },
       {
@@ -131,10 +140,11 @@
       "paste": "粘贴创作者、帖子或搜索的链接，或者直接输入名字。",
       "pick": "勾选想要的帖子，保存为单独文件、每个帖子一个 ZIP，或者缩略图。",
       "download": "下载在后台进行，重启后接着下，每个文件都会校验。",
+      "layouts": "四种布局，从一个小窗口到完整的表格。每种布局都包含全部功能。",
       "links": "帖子里的 Mega、Google Drive 等链接也会一起下载，连同帖子里提到的密码。",
       "library": "媒体库是你下载过的所有内容的离线图库。",
       "watch": "关注列表替你盯着创作者，工具负责整理你已有的文件。",
-      "looks": "六种手绘风格、九种语言，应用运行时随时切换。",
+      "looks": "六种手绘风格、十一种主题、九种语言，应用运行时随时切换。",
       "outro": "在 Ko-fi 获取，或者用源代码自己构建。"
     }
   },
@@ -143,7 +153,7 @@
     "items": [
       {
         "title": "粘贴或搜索",
-        "body": "从 pawchive.pw、kemono.cr 或 coomer.st 复制链接，粘贴到浏览页面顶部的栏中（也可以按 Ctrl+L，或把链接拖到窗口上）。也可以输入创作者的名字进行搜索。"
+        "body": "从 pawchive.pw、kemono.cr 或 coomer.st 复制链接，粘贴到应用中（在任意位置按 Ctrl+V，或把链接拖到窗口上）。也可以输入创作者的名字进行搜索。"
       },
       {
         "title": "挑选",
@@ -185,7 +195,7 @@
           {
             "icon": "image",
             "title": "图片查看器",
-            "body": "用方向键全尺寸查看帖子里的图片，边看边挑选。支持缩放、全屏，也可以播放网站上的视频。"
+            "body": "用方向键全尺寸查看帖子里的图片，边看边挑选。支持缩放、播放网站上的视频和铺满整个屏幕：在手机上可以像系统相册一样滑动。"
           },
           {
             "icon": "eye",
@@ -281,7 +291,7 @@
           {
             "icon": "lightning",
             "title": "快速模式",
-            "body": "一个开关：所有文件类型，使用已保存的选项，每次下载不再询问。"
+            "body": "一个开关：打开帖子时已选中所有文件，并使用已保存的选项，无需再选。"
           }
         ]
       },
@@ -297,7 +307,7 @@
           {
             "icon": "retry",
             "title": "自动重试",
-            "body": "失败的文件会在你设定的时间后自动回到队列，最多三次。可以一次全部重试，也可以导出失败列表。"
+            "body": "失败的文件会在你设定的时间后自动回到队列，最多三次。可以一次全部重试，也可以导出失败列表。文件失败时，应用会用通俗的话说明原因和解决办法。"
           },
           {
             "icon": "clock",
@@ -368,6 +378,11 @@
             "icon": "logs",
             "title": "日志和帮助",
             "body": "实时、可搜索的活动日志，同时写入滚动的日志文件；应用内还有可搜索的指南。"
+          },
+          {
+            "icon": "network",
+            "title": "连接帮助",
+            "body": "网站无法访问时，应用会逐个尝试，用通俗的话说明问题所在，并找到电脑上正在运行的 Tor 或 VPN 程序，一键即可使用。"
           }
         ]
       },
@@ -382,8 +397,8 @@
           },
           {
             "icon": "palette",
-            "title": "六种主题",
-            "body": "午夜、石墨、梅紫、森林、余烬和浅色，或跟随系统，有六种强调色可选，也可以自定义。"
+            "title": "十一种主题",
+            "body": "午夜、石墨、梅紫、森林、余烬、海洋、樱桃、纯黑、浅色、纸张和薄荷，或跟随系统，有六种强调色可选，也可以自定义。"
           },
           {
             "icon": "pencil",
@@ -391,9 +406,9 @@
             "body": "夜墨、速写本、孔版印刷、蓝图、霓虹和贴纸。每种风格都会重新绘制所有图标，并带有自己的纸张、面板和按钮。"
           },
           {
-            "icon": "dock",
-            "title": "紧凑模式",
-            "body": "按 Ctrl+B 把侧边栏收起为图标。"
+            "icon": "grid",
+            "title": "四种布局",
+            "body": "“简洁”是一个小窗口，“标准”把列表和详情并排显示，“高级”是可排序的表格并始终显示下载列表，“图库”以图片为先。每个部分也可以单独切换。"
           },
           {
             "icon": "search",
@@ -451,15 +466,15 @@
     "open": "全屏打开",
     "frameTitle": "Pawchive Downloader 在线演示",
     "phone": "在手机上，演示会显示 Android 布局。",
-    "pages": "值得一看：创作者页面、下载、媒体库、设置 > 外观。",
+    "pages": "值得一看：设置 > 布局、创作者页面、下载、媒体库、设置 > 外观。",
     "loading": "正在加载演示…"
   },
   "looks": {
     "title": "六种手绘风格",
-    "lead": "每种风格都会用自己的笔触重新绘制所有图标，并带有自己的配色、纸张、面板和按钮，空白页面上还有一只招手的猫。本网站现在用的是贴纸风格，也可以换上其他风格看看。",
+    "lead": "每种风格都会用自己的笔触重新绘制所有图标，并带有自己的配色、纸张和按钮，空白页面上还有一只招手的猫。本网站也能换上它们：点一个试试。",
     "tryIt": "换上",
     "wearing": "使用中",
-    "reset": "换回贴纸",
+    "reset": "换回标准",
     "items": [
       {
         "id": "ink",
@@ -492,8 +507,7 @@
         "body": "模切贴纸。"
       }
     ],
-    "standard": "如果这些都不想要，选择“标准”即可保留你的主题和强调色。",
-    "tryStandard": "换上标准",
+    "standard": "“标准”就是你现在看到的风格，有十一种主题和任意强调色。",
     "standardName": "标准"
   },
   "android": {
@@ -531,7 +545,7 @@
         "body": "从 Android 12 起，在应用的系统设置中“默认打开”里设置。"
       }
     ],
-    "notOn": "Android 版没有：托盘、登录时启动、浏览器扩展、检测复制的链接、完成后睡眠或关机、每个下载一个文件夹、全屏和键盘快捷键。",
+    "notOn": "Android 版没有：托盘、登录时启动、浏览器扩展、检测复制的链接、完成后睡眠或关机、每个下载一个文件夹和键盘快捷键。",
     "shots": ["起始页", "创作者的帖子", "下载", "媒体库"]
   },
   "extension": {
@@ -555,7 +569,7 @@
     "carries": [
       "同样的三个网站，旧的 kemono.su 和 coomer.su 链接仍然可以打开。",
       "同样友好的限制：每个网站最多同时下载五个、每秒最多一个新请求，如实的 User-Agent，网站返回 429 时所有请求一起等待。",
-      "历史记录和收藏，媒体服务器宕机时下载缩略图，Tor 和自定义代理，以及午夜、石墨、梅紫、森林和余烬主题（现在还多了浅色）。"
+      "历史记录和收藏，媒体服务器宕机时下载缩略图，Tor 和自定义代理，以及午夜、石墨、梅紫、森林和余烬主题（现在共有十一种）。"
     ],
     "switchTitle": "切换过来",
     "switch": [
@@ -807,7 +821,7 @@
       "CLI and web UI": "命令行和网页界面",
       "CLI": "命令行",
       "Windows download": "Windows 下载大小",
-      "5.9 MB zip (19 MB exe)": "5.9 MB zip（19 MB exe）",
+      "6.0 MB zip (19 MB exe)": "6.0 MB zip（19 MB exe）",
       "388 MB zip": "388 MB zip",
       "43 MB zip": "43 MB zip",
       "15 MB exe + 120 MB `_internal.rar`": "15 MB exe + 120 MB `_internal.rar`",
@@ -841,7 +855,7 @@
       "Hundreds": "数百个",
       "Kemono, Coomer": "Kemono、Coomer",
       "Latest release": "最新版本",
-      "2.3.0, 2026-12-06": "2.3.0，2026-12-06",
+      "2.4.0, 2026-12-24": "2.4.0，2026-12-24",
       "1.5.3, 2026-12-11": "1.5.3，2026-12-11",
       "1.1.0, 2026-11-30": "1.1.0，2026-11-30",
       "10.01, 2026-10-12": "10.01，2026-10-12",
@@ -949,7 +963,9 @@
       "**RAR and 7z archives, converting images, tagging audio, AI character recognition.** These change your files or need large extra components; dedicated tools do them better. ZIP archives are unpacked.": "**RAR 和 7z 压缩包、图片转换、音频标签、AI 角色识别。** 这些会改动你的文件，或者需要很大的额外组件，专门的工具做得更好。ZIP 压缩包会解压。",
       "**Hosts that need an account or a captcha** (Bunkr and similar). Their links are still listed and saved to `links.txt`.": "**需要账号或验证码的网盘**（Bunkr 之类）。它们的链接仍然会列出来，并保存到 `links.txt`。",
       "**Signing in.** Everything the app does works without an account, and no password or cookie ever has to be handed to it.": "**登录。** 应用的所有功能都不需要账号，也从来不用把密码或 cookie 交给它。",
-      "**Discord servers on Kemono.** They are a chat archive rather than posts; they may come later.": "**Kemono 上的 Discord 服务器。** 它们是聊天存档而不是帖子，以后可能会支持。"
+      "**Discord servers on Kemono.** They are a chat archive rather than posts; they may come later.": "**Kemono 上的 Discord 服务器。** 它们是聊天存档而不是帖子，以后可能会支持。",
+      "Over 1,000 (Rust, unit, UI) on 3 systems": "1,000 多项（Rust、单元、界面），在 3 个系统上运行",
+      "11, accents and 6 hand-drawn looks": "11 种，另有强调色和 6 种手绘风格"
     }
   },
   "develop": {

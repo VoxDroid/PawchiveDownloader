@@ -6,6 +6,8 @@ All notable changes to Pawchive Downloader. The format follows
 
 ## [Unreleased]
 
+## [2.4.0] - 2026-12-24
+
 ### Added
 
 - **Layouts**: Settings > Layout arranges the window in one of four ways.
@@ -989,7 +991,8 @@ The first version of the desktop app, a private test build.
   and component tests, Playwright interface tests; CI on Windows, macOS and
   Linux.
 
-[Unreleased]: https://github.com/VoxDroid/PawchiveDownloader/compare/v2.3.0...HEAD
+[Unreleased]: https://github.com/VoxDroid/PawchiveDownloader/compare/v2.4.0...HEAD
+[2.4.0]: https://github.com/VoxDroid/PawchiveDownloader/compare/v2.3.0...v2.4.0
 [2.3.0]: https://github.com/VoxDroid/PawchiveDownloader/compare/v2.2.0...v2.3.0
 [2.2.0]: https://github.com/VoxDroid/PawchiveDownloader/compare/v2.1.2...v2.2.0
 [2.1.2]: https://github.com/VoxDroid/PawchiveDownloader/compare/v2.1.1...v2.1.2

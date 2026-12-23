@@ -17,6 +17,7 @@
     "features": "Features",
     "film": "Film",
     "demo": "Live demo",
+    "layouts": "Layouts",
     "looks": "Looks",
     "android": "Android",
     "extension": "Extension",
@@ -45,7 +46,7 @@
     "demo": "Try it in your browser",
     "source": "Read the source",
     "note": "Ready-made installers are on Ko-fi. The source is MIT licensed, so anyone can build it for free.",
-    "shotAlt": "Pawchive Downloader showing a creator's posts, in the Sticker pack look"
+    "shotAlt": "Pawchive Downloader showing a creator's posts"
   },
   "pitch": {
     "title": "Paste a link, or just type a name.",
@@ -63,7 +64,7 @@
         "small": "outside hosts, Mega decrypted on your computer"
       },
       {
-        "big": "5.9 MB",
+        "big": "6 MB",
         "small": "the Windows installer download"
       },
       {
@@ -75,18 +76,22 @@
         "small": "every file checked against the site's own hash"
       },
       {
-        "big": "6",
-        "small": "hand-drawn looks that redraw the whole app"
+        "big": "4",
+        "small": "layouts, from one small window to a full table"
       },
       {
         "big": "9",
         "small": "languages, switchable live"
       },
       {
-        "big": "300+",
+        "big": "1200+",
         "small": "tests on Windows, macOS and Linux for every change"
       }
     ]
+  },
+  "layouts": {
+    "title": "Four layouts, same tools.",
+    "lead": "From one small window to a full table. Only the arrangement changes: every feature is in all of them. New installs start in Simple."
   },
   "film": {
     "title": "See it work",
@@ -111,6 +116,10 @@
       },
       {
         "t": 0,
+        "label": "Four layouts"
+      },
+      {
+        "t": 0,
         "label": "Mega and Drive links"
       },
       {
@@ -131,10 +140,11 @@
       "paste": "Paste a link to a creator, a post or a search, or just type a name.",
       "pick": "Tick the posts you want. Save them as separate files, one ZIP per post, or thumbnails.",
       "download": "Downloads keep going in the background, pick up after a restart, and every file is checked.",
+      "layouts": "Four layouts, from one small window to a full table. Every feature is in all of them.",
       "links": "Mega, Google Drive and other links in a post come along, with the passwords it mentions.",
       "library": "The Library is an offline gallery of everything you've downloaded.",
       "watch": "The watchlist follows creators for you. Tools sorts files you already have.",
-      "looks": "Six hand-drawn looks and nine languages, switchable while the app runs.",
+      "looks": "Six hand-drawn looks, eleven themes and nine languages, switchable while the app runs.",
       "outro": "Get it on Ko-fi, or build it yourself from the source."
     }
   },
@@ -143,7 +153,7 @@
     "items": [
       {
         "title": "Paste or search",
-        "body": "Copy a link from pawchive.pw, kemono.cr or coomer.st and paste it into the bar at the top of Browse (or press Ctrl+L, or drag it onto the window). Or type a creator's name and search."
+        "body": "Copy a link from pawchive.pw, kemono.cr or coomer.st and paste it into the app (press Ctrl+V anywhere, or drag it onto the window). Or type a creator's name and search."
       },
       {
         "title": "Pick",
@@ -185,7 +195,7 @@
           {
             "icon": "image",
             "title": "Image viewer",
-            "body": "Look at a post's images full size with the arrow keys and pick them while you look. Zoom, full screen, and play its videos from the site."
+            "body": "Look at a post's images full size with the arrow keys and pick them while you look. Zoom, play its videos from the site, and fill the whole screen: on a phone it swipes like the phone's own gallery."
           },
           {
             "icon": "eye",
@@ -281,7 +291,7 @@
           {
             "icon": "lightning",
             "title": "Fast mode",
-            "body": "One switch: every file type, your saved options, no per-download choices."
+            "body": "One switch: posts open with every file picked and your saved options, with nothing left to choose."
           }
         ]
       },
@@ -297,7 +307,7 @@
           {
             "icon": "retry",
             "title": "Automatic retries",
-            "body": "Failed files go back in the queue by themselves after a time you choose, up to three times. Retry everything at once or export the failed list."
+            "body": "Failed files go back in the queue by themselves after a time you choose, up to three times. Retry everything at once or export the failed list. When files fail, the app says why in plain words and what helps."
           },
           {
             "icon": "clock",
@@ -368,6 +378,11 @@
             "icon": "logs",
             "title": "Logs and help",
             "body": "A live, searchable activity log, also written to a rotating file, and a searchable guide inside the app."
+          },
+          {
+            "icon": "network",
+            "title": "Connection help",
+            "body": "When a site can't be reached, the app tries each one, says in plain words what is wrong, and finds Tor or a VPN program on your computer that it can use with one press."
           }
         ]
       },
@@ -382,8 +397,8 @@
           },
           {
             "icon": "palette",
-            "title": "Six themes",
-            "body": "Midnight, Graphite, Plum, Forest, Ember and Light, or match the system, with six accent colors or your own."
+            "title": "Eleven themes",
+            "body": "Midnight, Graphite, Plum, Forest, Ember, Ocean, Cherry, Pitch black, Light, Paper and Mint, or match the system, with six accent colors or your own."
           },
           {
             "icon": "pencil",
@@ -391,9 +406,9 @@
             "body": "Night ink, Sketchbook, Riso print, Blueprint, Neon and Sticker pack. Each redraws every icon and brings its own paper, panels and buttons."
           },
           {
-            "icon": "dock",
-            "title": "Compact mode",
-            "body": "The sidebar folds to icons with Ctrl+B."
+            "icon": "grid",
+            "title": "Four layouts",
+            "body": "Simple is one small window, Standard shows list and details side by side, Power is a sortable table with the download list in view, Gallery puts pictures first. Each part can be switched by itself."
           },
           {
             "icon": "search",
@@ -451,15 +466,15 @@
     "open": "Open it full screen",
     "frameTitle": "Live demo of Pawchive Downloader",
     "phone": "On a phone, the demo shows the Android layout.",
-    "pages": "Worth a look: a creator's page, Downloads, the Library, Settings > Appearance.",
+    "pages": "Worth a look: Settings > Layout, a creator's page, Downloads, the Library, Settings > Appearance.",
     "loading": "Loading the demo…"
   },
   "looks": {
     "title": "Six hand-drawn looks",
-    "lead": "Each look redraws every icon in its own style and brings its own colors, paper, panels and buttons, with a waving cat on empty pages. This site is wearing Sticker pack. Try the others on it.",
+    "lead": "Each look redraws every icon in its own style and brings its own colors, paper and buttons, with a waving cat on empty pages. This site can wear them too: press one.",
     "tryIt": "Wear it",
     "wearing": "Wearing it",
-    "reset": "Back to Sticker pack",
+    "reset": "Back to Standard",
     "items": [
       {
         "id": "ink",
@@ -492,8 +507,7 @@
         "body": "Die-cut stickers."
       }
     ],
-    "standard": "Standard keeps your theme and accent color, if you'd rather have none of this.",
-    "tryStandard": "Try Standard",
+    "standard": "Standard is the look you see here, in eleven themes and any accent color you like.",
     "standardName": "Standard"
   },
   "android": {
@@ -531,7 +545,7 @@
         "body": "From Android 12 on, under Open by default in the app's system settings."
       }
     ],
-    "notOn": "Not on Android: the tray, start at sign-in, the browser extension, watching copied links, sleep or shut down when done, a folder per download, full screen and keyboard shortcuts.",
+    "notOn": "Not on Android: the tray, start at sign-in, the browser extension, watching copied links, sleep or shut down when done, a folder per download and keyboard shortcuts.",
     "shots": ["The start page", "A creator's posts", "Downloads", "The Library"]
   },
   "extension": {
@@ -555,7 +569,7 @@
     "carries": [
       "The same three sites, and old kemono.su and coomer.su links still open.",
       "The polite limits: at most five downloads and one new request per second per site, an honest user agent, and a shared wait when a site answers 429.",
-      "History and favorites, thumbnails when a media server is down, Tor and custom proxies, and the Midnight, Graphite, Plum, Forest and Ember themes (now joined by Light)."
+      "History and favorites, thumbnails when a media server is down, Tor and custom proxies, and the Midnight, Graphite, Plum, Forest and Ember themes (now eleven themes)."
     ],
     "switchTitle": "Switching",
     "switch": [

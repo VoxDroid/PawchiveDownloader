@@ -16,8 +16,8 @@ export const TOOLS = [
 // Row ids are keys of compare.rows in the content files.
 export const ROWS = [
   ['kind', ['app', 'desktop', 'cli', 'desktop', 'cli', 'cli']],
-  ['download', ['5.9 MB', '388 MB', '43 MB*', '15 + 120 MB', '22 MB', '8 MB*']],
-  ['release', ['2.3.0', '1.5.3', '1.1.0', '10.01', '1.32.22', '0.77.1']],
+  ['download', ['6.0 MB', '388 MB', '43 MB*', '15 + 120 MB', '22 MB', '8 MB*']],
+  ['release', ['2.4.0', '1.5.3', '1.1.0', '10.01', '1.32.22', '0.77.1']],
   ['kemonoCoomer', ['y', 'off', 'n', 'y', 'y', 'y']],
   ['resume', ['y', 'y', 'p', 'y', 'y', 'y']],
   ['sha', ['y', 'n', 'n', 'n', 'n', 'y']],

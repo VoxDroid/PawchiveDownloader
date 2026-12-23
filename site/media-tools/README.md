@@ -66,13 +66,29 @@ ignores. Run everything from the repository root.
    python3 -m http.server 8811 -d site/dist &
    ```
 
-2. Screenshots, in every language or the ones you name. `ONLY=looks` redoes
-   just the hero picture in each look, `ONLY=bridge` just the extension
-   picture.
+2. Screenshots, in every language or the ones you name. This one needs only
+   Node and Playwright's Chromium (`pnpm exec playwright install chromium`)
+   and runs on any system; it serves the demo itself. `ONLY=looks`,
+   `ONLY=layouts` and `ONLY=phones` redo one kind.
 
    ```sh
-   GDK_SCALE=2 xvfb-run -a -s "-screen 0 3400x2400x24" \
-     python3 site/media-tools/shots.py [en ja ...]
+   node site/media-tools/shots.mjs [en ja ...]
+   ```
+
+   `extension.webp` shows the browser extension and is taken in its
+   repository, once per language, then cut to the right 1120 of its 1440
+   pixels (at twice the size):
+
+   ```sh
+   pnpm build
+   PDL_LANG=ja PDL_SCALE=2 PDL_SHOTS_DIR=/tmp/ja node scripts/screenshots.mjs
+   ```
+
+   The link previews use those pictures. Give the extension's checkout to
+   draw its preview too.
+
+   ```sh
+   node site/media-tools/cards.mjs [../PawchiveDownloader-BrowserExtension]
    ```
 
 3. The film's app footage. The steps of the tour are in `film/tour.py`;
@@ -125,8 +141,3 @@ ignores. Run everything from the repository root.
 
 If you change the tour, the times in `film.json` change with it, and the
 voice-over has to be made again for every voiced language.
-
-## Not made by a script
-
-The link preview picture, `site/static/og.png` (1200 x 630), is a saved
-image with nothing here to remake it. Edit or replace it by hand.

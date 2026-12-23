@@ -1,7 +1,7 @@
 <h1 align="center">Pawchive Downloader</h1>
 
 <p align="center">
-  <img src="assets/icon-512.png" alt="Pawchive Downloader" width="120" />
+  <img src="assets/social-preview.png" alt="Pawchive Downloader: the downloader for Pawchive, Kemono and Coomer, for Windows, macOS, Linux and Android" width="880" />
 </p>
 
 <p align="center">
@@ -20,8 +20,8 @@
 </p>
 
 <p align="center">
-  <a href="https://ko-fi.com/izeno/shop/pawchivedownloader"><img src="assets/download-button.svg" alt="Download Pawchive Downloader for Windows, macOS, Linux and Android" width="314" /></a>
-  <a href="https://ko-fi.com/izeno/shop/pawchivedownloader"><img src="assets/extension-download-button.svg" alt="Get the Pawchive Downloader browser extension for Chrome, Edge and Firefox" width="314" /></a>
+  <a href="https://ko-fi.com/izeno/shop/pawchivedownloader"><img src="assets/download-button.svg" alt="Download Pawchive Downloader for Windows, macOS, Linux and Android" width="400" /></a>
+  <a href="https://ko-fi.com/izeno/shop/pawchivedownloader"><img src="assets/extension-download-button.svg" alt="Get the Pawchive Downloader browser extension for Chrome, Edge and Firefox" width="400" /></a>
 </p>
 
 <p align="center">
@@ -46,7 +46,7 @@ It is the successor of [KemonoDownloader](#coming-from-kemonodownloader), and it
 | ----------------------- | ---------------------------------------------------------------------------------------------------------------------- |
 | **3 sites**             | Pawchive, Kemono and Coomer, with old kemono.su and coomer.su links still opening                                      |
 | **7 outside hosts**     | Mega (decrypted locally), Google Drive, Dropbox, Pixeldrain, GoFile, MediaFire, direct links                           |
-| **5.9 MB**              | the Windows installer download (7.5 MB portable); native installers for Windows, macOS (universal) and Linux           |
+| **6.0 MB**              | the Windows installer download (7.9 MB portable); native installers for Windows, macOS (universal) and Linux           |
 | **Android too**         | the same app on phones and tablets, with a phone layout and downloads that go on in the background                     |
 | **Every file verified** | SHA-256 checked against the site's own hash, resumed after any interruption                                            |
 | **Never stuck**         | dead media servers detected in seconds, thumbnails as a fallback, failed files retried later                           |
@@ -85,7 +85,7 @@ Pawchive Downloader is the successor of [KemonoDownloader](https://github.com/Vo
 Pair the two once: in the app, open **Settings > Browser extension**, turn it on and press **Pair a browser**; enter the six-digit code in the extension's **Settings > Desktop app** and switch on **Send downloads to the app**. The app notices the new browser by itself and from then on shows which browsers are paired and connected. From then on, the panel's downloads and watched creators go to the app, which keeps going after the browser closes and also fetches the Mega, Google Drive and Dropbox links. The connection stays on this computer (`127.0.0.1`); see [docs/BRIDGE.md](docs/BRIDGE.md).
 
 <p align="center">
-  <a href="https://ko-fi.com/izeno/shop/pawchivedownloader"><img src="assets/extension-download-button.svg" alt="Get the Pawchive Downloader browser extension for Chrome, Edge and Firefox" width="314" /></a>
+  <a href="https://ko-fi.com/izeno/shop/pawchivedownloader"><img src="assets/extension-download-button.svg" alt="Get the Pawchive Downloader browser extension for Chrome, Edge and Firefox" width="400" /></a>
 </p>
 
 ## Contents

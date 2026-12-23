@@ -7,7 +7,7 @@ leaves out.
 
 The tools:
 
-- **Pawchive Downloader** (this app, 2.3.0): desktop app for Windows, macOS
+- **Pawchive Downloader** (this app, 2.4.0): desktop app for Windows, macOS
   and Linux, and an Android app built from the same code.
 - **[Pawchive-Downloader](https://github.com/whyamihere773/Pawchive-Downloader)**
   by whyamihere773: Python desktop app for Pawchive, Cum.st, Telegram and
@@ -42,12 +42,12 @@ and could not all be checked on the same day.
 |                  | This app                                           | whyamihere773                      | KToolBox              | Yuvi9587                                | gallery-dl          | kumono                |
 | ---------------- | -------------------------------------------------- | ---------------------------------- | --------------------- | --------------------------------------- | ------------------- | --------------------- |
 | Kind             | Desktop and Android app                            | Desktop app                        | CLI and web UI        | Desktop app                             | CLI                 | CLI                   |
-| Windows download | **5.9 MB** zip (19 MB exe)                         | 388 MB zip                         | 43 MB zip             | 15 MB exe + 120 MB `_internal.rar`      | 22 MB exe, or pip   | 8 MB exe              |
+| Windows download | **6.0 MB** zip (19 MB exe)                         | 388 MB zip                         | 43 MB zip             | 15 MB exe + 120 MB `_internal.rar`      | 22 MB exe, or pip   | 8 MB exe              |
 | Installers       | Setup, MSI, portable, DMG, AppImage, deb, rpm, APK | Zip, tar.gz, Flatpak, Arch package | Zip per system, pip   | Exe and `_internal.rar`                 | pip, exe, Linux     | Binary, AUR, cargo    |
 | Systems          | Windows, macOS (universal), Linux, Android         | Windows, Linux                     | Windows, macOS, Linux | Windows                                 | Any with Python     | Windows, macOS, Linux |
 | Built with       | Rust and Svelte (Tauri)                            | Python, PySide6 and QML            | Python and TypeScript | Python (Qt)                             | Python              | Rust                  |
 | Sites            | Pawchive, Kemono, Coomer                           | Pawchive, Cum.st, Telegram, others | Pawchive              | Kemono, Coomer, Pawchive, Bunkr, others | Hundreds            | Kemono, Coomer        |
-| Latest release   | 2.3.0, 2026-12-06                                  | 1.5.3, 2026-12-11                  | 1.1.0, 2026-11-30     | 10.01, 2026-10-12                       | 1.32.22, 2026-12-04 | 0.77.1, 2026-09-12    |
+| Latest release   | 2.4.0, 2026-12-24                                  | 1.5.3, 2026-12-11                  | 1.1.0, 2026-11-30     | 10.01, 2026-10-12                       | 1.32.22, 2026-12-04 | 0.77.1, 2026-09-12    |
 | License          | MIT (builds on Ko-fi)                              | own license file                   | BSD-3-Clause          | MIT                                     | GPL-2.0             | MIT-0                 |
 | Automated tests  | Over 1,000 (Rust, unit, UI) on 3 systems           | -                                  | Yes                   | -                                       | Yes                 | -                     |
 
