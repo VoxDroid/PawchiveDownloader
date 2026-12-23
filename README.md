@@ -42,21 +42,21 @@ It is the successor of [KemonoDownloader](#coming-from-kemonodownloader), and it
 
 ## At a glance
 
-|                         |                                                                                                                        |
-| ----------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| **3 sites**             | Pawchive, Kemono and Coomer, with old kemono.su and coomer.su links still opening                                      |
-| **7 outside hosts**     | Mega (decrypted locally), Google Drive, Dropbox, Pixeldrain, GoFile, MediaFire, direct links                           |
-| **6.0 MB**              | the Windows installer download (7.9 MB portable); native installers for Windows, macOS (universal) and Linux           |
-| **Android too**         | the same app on phones and tablets, with a phone layout and downloads that go on in the background                     |
-| **Every file verified** | SHA-256 checked against the site's own hash, resumed after any interruption                                            |
-| **Never stuck**         | dead media servers detected in seconds, thumbnails as a fallback, failed files retried later                           |
-| **An offline Library**  | everything in your download folders by creator and post, with zoom, full screen and videos                             |
-| **6 hand-drawn looks**  | Night ink, Sketchbook, Riso print, Blueprint, Neon and Sticker pack, each [redrawing the whole app](#hand-drawn-looks) |
-| **4 layouts**           | from one small window to a sortable table with the download list always in view; [pick one in Settings](#layouts)      |
-| **9 languages**         | English, Japanese, Korean, Chinese, Spanish, Portuguese, Russian, German, French                                       |
-| **Over 1,000 tests**    | Rust engine, interface and end-to-end, run on Windows, macOS and Linux for every change                                |
+|                        |                                                                                                                        |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| **3 sites**            | Pawchive, Kemono and Coomer, with old kemono.su and coomer.su links still opening                                      |
+| **7 outside hosts**    | Mega (decrypted locally), Google Drive, Dropbox, Pixeldrain, GoFile, MediaFire, direct links                           |
+| **6.2 MB**             | the Windows installer download (8.0 MB portable); native installers for Windows, macOS (universal) and Linux           |
+| **Android too**        | the same app on phones and tablets, with a phone layout and downloads that go on in the background                     |
+| **Files verified**     | every file from the sites is SHA-256 checked against the site's own hash, and resumed after any interruption           |
+| **Never stuck**        | dead media servers detected in seconds, thumbnails as a fallback, failed files retried later                           |
+| **An offline Library** | everything in your download folders by creator and post, with zoom, full screen and videos                             |
+| **6 hand-drawn looks** | Night ink, Sketchbook, Riso print, Blueprint, Neon and Sticker pack, each [redrawing the whole app](#hand-drawn-looks) |
+| **4 layouts**          | from one small window to a sortable table with the download list always in view; [pick one in Settings](#layouts)      |
+| **9 languages**        | English, Japanese, Korean, Chinese, Spanish, Portuguese, Russian, German, French                                       |
+| **Over 1,000 tests**   | Rust engine and interface on Windows, macOS and Linux, end-to-end on Linux, for every change                           |
 
-How it compares with the other Pawchive, Kemono and Coomer downloaders (checked again on 11 December 2026): [docs/COMPARISON.md](docs/COMPARISON.md).
+How it compares with the other Pawchive, Kemono and Coomer downloaders (checked again on 23 December 2026): [docs/COMPARISON.md](docs/COMPARISON.md).
 
 ## Coming from KemonoDownloader
 

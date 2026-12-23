@@ -73,7 +73,7 @@
       },
       {
         "big": "SHA-256",
-        "small": "every file checked against the site's own hash"
+        "small": "files from the sites checked against their own hash"
       },
       {
         "big": "4",
@@ -85,7 +85,7 @@
       },
       {
         "big": "1200+",
-        "small": "tests on Windows, macOS and Linux for every change"
+        "small": "tests, run for every change"
       }
     ]
   },
@@ -580,13 +580,12 @@
   },
   "compare": {
     "title": "How it compares",
-    "lead": "Checked on {date} against each project's own pages. A dash means that project's documentation doesn't mention it; it may still exist.",
+    "lead": "Checked on {date} against each project's own pages and code. A dash means neither showed it; it may still exist.",
     "full": "The full comparison, with sources",
     "thisApp": "This app",
     "yes": "Yes",
     "partly": "Partly",
     "notMentioned": "Not mentioned",
-    "sizesNote": "* KToolBox's and kumono's download sizes were last checked on 19 November 2026.",
     "kinds": {
       "app": "Desktop and Android app",
       "desktop": "Desktop app",
@@ -599,7 +598,7 @@
       "release": "Latest version",
       "kemonoCoomer": "Kemono and Coomer",
       "resume": "Resumes after a pause or restart",
-      "sha": "SHA-256 check of every file",
+      "sha": "SHA-256 check of files from the sites",
       "outside": "Downloads from Mega, Drive and other hosts",
       "creatorSearch": "Search creators by name",
       "watch": "Follow creators, fetch new posts",
@@ -777,13 +776,13 @@
   },
   "comparePage": {
     "title": "How it compares",
-    "lead": "Every Pawchive downloader we could find, next to this one. Each project was read from its own pages and releases, last on {date}. A dash means that project’s documentation doesn’t mention it, not that it can’t do it.",
+    "lead": "Pawchive downloaders people use, next to this one. Each project was read from its own pages, releases and code, last on {date}. A dash means none of them showed it, not that it can’t do it.",
     "jump": "Jump to",
     "legendTitle": "Reading the tables",
     "legend": {
       "yes": "Yes, it does this",
       "partly": "Partly, or with limits",
-      "none": "Not in its documentation",
+      "none": "Not found in its docs or code",
       "stand": "Where this app stands out"
     },
     "toolsTitle": "The tools",
@@ -791,7 +790,7 @@
     "leftOutTitle": "Left out on purpose",
     "leftOutLead": "Things Pawchive Downloader doesn’t do, and why.",
     "sourcesTitle": "Sources",
-    "sourcesLead": "Each row was checked against these pages. Sizes are the Windows download of each project’s latest release. Star counts are left out because they change every day.",
+    "sourcesLead": "Each row was checked against these pages and the source code behind them. Sizes are the Windows download of each project’s latest release. Star counts are left out because they change every day.",
     "readme": "README and documentation",
     "releases": "Releases",
     "docs": "Documentation site",

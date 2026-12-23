@@ -1,7 +1,7 @@
 # Extension bridge
 
 Status: **implemented in the app (2.0.0)**, in `src-tauri/src/bridge.rs`, and
-used by the [Pawchive Downloader browser extension](https://github.com/VoxDroid/PawchiveDownloader-BrowserExtension) (1.0.0) in its
+used by the [Pawchive Downloader browser extension](https://github.com/VoxDroid/PawchiveDownloader-BrowserExtension) in its
 `src/lib/bridge.ts`. This describes how the extension hands downloads to the
 desktop app.
 

@@ -708,7 +708,6 @@ ${groups.join('\n')}
 <tbody>${compareRows}</tbody>
 </table>
 </div>
-<p class="aside small">${esc(c.compare.sizesNote)}</p>
 <div class="actions"><a class="btn" href="compare/">${await ic('list')}<span>${esc(c.compare.fullPage)}</span></a></div>
 </div>
 </section>
@@ -1025,27 +1024,13 @@ ${sec.lead.map((p) => `<p class="lead small">${md(tr(p))}</p>`).join('')}
         ['https://github.com/Ljzd-PRO/KToolBox/releases', k.releases],
       ],
     ],
-    [
-      'Yuvi9587',
+    ...[TOOLS[3], TOOLS[4], TOOLS[5]].map((t) => [
+      t.name,
       [
-        [TOOLS[3].url, k.readme],
-        [`${TOOLS[3].url}/releases`, k.releases],
+        [t.url, k.readme],
+        [`${t.url}/releases`, k.releases],
       ],
-    ],
-    [
-      'gallery-dl',
-      [
-        [TOOLS[4].url, k.readme],
-        [`${TOOLS[4].url}/releases`, k.releases],
-      ],
-    ],
-    [
-      'kumono',
-      [
-        [TOOLS[5].url, k.readme],
-        [`${TOOLS[5].url}/releases`, k.releases],
-      ],
-    ],
+    ]),
   ]
     .map(
       ([name, links]) =>
@@ -1108,7 +1093,7 @@ ${sections}
 </section>
 <section id="sources" class="cmp-sec" aria-labelledby="sources-h">
 <h2 id="sources-h">${esc(k.sourcesTitle)}</h2>
-<p class="lead">${esc(k.sourcesLead)} ${esc(c.compare.sizesNote)}</p>
+<p class="lead">${esc(k.sourcesLead)}</p>
 <ul class="sources">${sources}</ul>
 <p class="cmp-note">${fill(esc(k.wrong), { link: `<a href="${REPO}/issues">${esc(k.wrongLink)}</a>` })} <a href="${BLOB}/docs/COMPARISON.md">${esc(k.inEnglish)}</a></p>
 </section>

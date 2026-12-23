@@ -6,6 +6,16 @@ All notable changes to Pawchive Downloader. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- docs/COMPARISON.md checked again on 23 December 2026, this time against each
+  project's source code as well as its pages. whyamihere773's app now sorts
+  files you already have; Yuvi9587 has a second app made only for Pawchive;
+  kumono is archived and left the tables. New rows show where other tools are
+  ahead.
+- The README and the website say more exactly what is checked: files from the
+  sites have a SHA-256 to compare with, files from outside hosts do not.
+
 ## [2.4.0] - 2026-12-24
 
 ### Added

@@ -1764,11 +1764,16 @@ td.note.stand {
   font-weight: 700;
 }
 table.cmp {
-  min-width: 1040px;
+  min-width: 1240px;
   table-layout: fixed;
 }
 table.cmp :is(td:first-child, tbody th) {
   width: 23%;
+}
+/* Two words, one under the other: "Yuvi9587 Pawchive" is wider than its column. */
+:is(.compare, .cmp-sec) thead th {
+  white-space: normal;
+  vertical-align: bottom;
 }
 table.cmp :is(thead th.self, tbody td:nth-child(2)) {
   width: 18%;
