@@ -313,27 +313,34 @@ test('Browse is where it was after a look at another page', async ({ page }) => 
   await expect.poll(() => main.evaluate((el) => el.scrollTop)).toBe(at);
 });
 
-test('an app that cannot start says so and tries again', async ({ page }) => {
-  await answer(page, { app_info: { fail: 'the settings could not be read' } });
-  await page.goto('/');
-  await expect(page.getByRole('heading', { name: 'The app could not start' })).toBeVisible();
-  // The page is asked to load again; it is held back once, so that what the
-  // button ran is still recorded.
-  await page.evaluate(() => {
-    const w = window as unknown as { asked?: string; navigation: EventTarget };
-    w.navigation.addEventListener(
-      'navigate',
-      (e) => {
+test.describe('an app that cannot start', () => {
+  const failed = (page: Page) => page.getByRole('heading', { name: 'The app could not start' });
+  test.beforeEach(async ({ page }) => {
+    await answer(page, { app_info: { fail: 'the settings could not be read' } });
+    await page.goto('/');
+    await expect(failed(page)).toBeVisible();
+  });
+
+  test('asks the page to load again', async ({ page }) => {
+    // Held back: once a page loads again, the browser may forget what ran on
+    // the one before, and the coverage with it.
+    await page.evaluate(() => {
+      const w = window as unknown as { asked?: string; navigation: EventTarget };
+      w.navigation.addEventListener('navigate', (e) => {
         e.preventDefault();
         w.asked = (e as Event & { navigationType: string }).navigationType;
-      },
-      { once: true },
-    );
+      });
+    });
+    await page.getByRole('button', { name: 'Try again' }).click();
+    await expect
+      .poll(() => page.evaluate(() => (window as { asked?: string }).asked))
+      .toBe('reload');
   });
-  await page.getByRole('button', { name: 'Try again' }).click();
-  await expect.poll(() => page.evaluate(() => (window as { asked?: string }).asked)).toBe('reload');
-  const again = page.waitForEvent('load');
-  await page.getByRole('button', { name: 'Try again' }).click();
-  await again;
-  await expect(page.getByRole('heading', { name: 'The app could not start' })).toBeVisible();
+
+  test('says so again when it still cannot', async ({ page }) => {
+    const again = page.waitForEvent('load');
+    await page.getByRole('button', { name: 'Try again' }).click();
+    await again;
+    await expect(failed(page)).toBeVisible();
+  });
 });
