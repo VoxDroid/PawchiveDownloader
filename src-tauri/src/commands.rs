@@ -3071,4 +3071,169 @@ mod tests {
         }
         assert_eq!(rig.core.store.counts().files, 1);
     }
+
+    fn refused(rig: &Rig, command: &str, args: Value) {
+        let error = rig.fail(command, args);
+        assert!(error.contains("refused"), "{command}: {error}");
+    }
+
+    #[test]
+    fn what_the_library_refuses_to_keep_is_an_error() {
+        let rig = rig();
+        let file = rig.dir.path().join("settings.json");
+        rig.ok("export_settings", json!({ "path": text(&file) }));
+        let backup = rig.dir.path().join("backup.json");
+        rig.ok("export_backup", json!({ "path": text(&backup) }));
+        rig.ok(
+            "add_watch",
+            json!({ "service": "patreon", "creatorId": "7", "name": "Aster" }),
+        );
+        let input = json!({ "service": "patreon", "creatorId": "7", "title": "Aster" });
+        let key = rig.ok("add_favorite", json!({ "input": input }))["key"].clone();
+        rig.core
+            .store
+            .record_file("h", "patreon:7:1", "/a.png", 1)
+            .unwrap();
+        let theme = rig.core.settings().theme;
+
+        rig.core.store.refuse("kv");
+        refused(
+            &rig,
+            "update_settings",
+            json!({ "patch": { "theme": "forest" } }),
+        );
+        refused(&rig, "reset_settings", json!({}));
+        refused(&rig, "import_settings", json!({ "path": text(&file) }));
+        refused(&rig, "import_backup", json!({ "path": text(&backup) }));
+        refused(&rig, "bridge_revoke", json!({ "id": "a" }));
+        refused(&rig, "finish_setup", json!({}));
+        assert_eq!(rig.core.settings().theme, theme);
+        rig.core.store.sql(
+            "DROP TRIGGER no_INSERT_kv; DROP TRIGGER no_UPDATE_kv; DROP TRIGGER no_DELETE_kv;",
+        );
+
+        rig.core.store.refuse("watch");
+        refused(
+            &rig,
+            "queue_watch_new",
+            json!({ "key": "patreon:7", "ids": null }),
+        );
+        rig.core.store.refuse("favorites");
+        refused(
+            &rig,
+            "update_favorite",
+            json!({ "key": key, "title": "t", "note": "n" }),
+        );
+        refused(&rig, "queue_favorites", json!({ "keys": [key] }));
+        let list = rig.dir.path().join("favorites.txt");
+        std::fs::write(&list, "https://pawchive.pw/patreon/user/9\tNine\n").unwrap();
+        refused(&rig, "import_favorites", json!({ "path": text(&list) }));
+        assert_eq!(rig.core.store.list_favorites().len(), 1);
+
+        rig.core.store.refuse("files");
+        let missing =
+            json!([{ "post": "patreon:7:1", "title": "a", "files": ["/a.png"], "hashes": ["h"] }]);
+        refused(
+            &rig,
+            "repair_library",
+            json!({ "posts": missing, "redownload": false }),
+        );
+        assert_eq!(rig.core.store.counts().files, 1);
+    }
+
+    #[test]
+    fn a_backup_that_cannot_be_kept_is_an_error() {
+        let old = rig();
+        old.ok(
+            "add_watch",
+            json!({ "service": "patreon", "creatorId": "7", "name": "Aster" }),
+        );
+        let input = json!({ "service": "patreon", "creatorId": "7", "title": "Aster" });
+        old.ok("add_favorite", json!({ "input": input }));
+        let entry = crate::store::records::HistoryEntry::sample("h1", 5);
+        old.core.store.add_history(&entry).unwrap();
+        let file = old.dir.path().join("backup.json");
+        old.ok("export_backup", json!({ "path": text(&file) }));
+        for table in ["watch", "favorites", "history"] {
+            let new = rig();
+            new.core.store.refuse(table);
+            refused(&new, "import_backup", json!({ "path": text(&file) }));
+        }
+    }
+
+    #[test]
+    fn downloads_are_not_queued_into_a_folder_that_cannot_be_used() {
+        let rig = rig();
+        let mut entry = crate::store::records::HistoryEntry::sample("h1", 5);
+        entry.refs = vec![crate::jobs::model::PostRef {
+            service: "patreon".into(),
+            creator_id: "7".into(),
+            post_id: "1".into(),
+        }];
+        rig.core.store.add_history(&entry).unwrap();
+        rig.core.settings.write().download_dir = blocked_folder(&rig);
+        let missing = json!([{ "post": "patreon:7:1", "title": "a", "files": [], "hashes": [] }]);
+        for (command, args) in [
+            (
+                "repair_library",
+                json!({ "posts": missing, "redownload": true }),
+            ),
+            ("redownload", json!({ "id": "h1" })),
+            (
+                "queue_watch_new",
+                json!({ "key": "patreon:7", "ids": null }),
+            ),
+            ("queue_favorites", json!({ "keys": [] })),
+        ] {
+            let error = rig.fail(command, args);
+            assert!(error.starts_with("folder"), "{command}: {error}");
+        }
+        assert_eq!(rig.ok("list_jobs", json!({})), json!([]));
+    }
+
+    #[test]
+    fn a_folder_nothing_can_be_written_into_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let probe = format!(".pawchive-write-test-{}", std::process::id());
+        std::fs::create_dir(dir.path().join(probe)).unwrap();
+        assert!(check_folder(&text(dir.path())).is_err());
+    }
+
+    #[test]
+    fn a_list_that_cannot_be_written_or_read_is_an_error() {
+        let rig = rig();
+        let taken = rig.dir.path().join("list.txt");
+        std::fs::create_dir(&taken).unwrap();
+        rig.fail("export_favorites", json!({ "path": text(&taken) }));
+        let missing = rig.dir.path().join("missing.txt");
+        rig.fail("import_favorites", json!({ "path": text(&missing) }));
+        assert!(rig.core.store.list_favorites().is_empty());
+    }
+
+    #[test]
+    fn without_a_log_folder_no_crash_is_told_about() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = |log_file: Option<PathBuf>| {
+            Core::new(crate::core::CoreOptions {
+                data_dir: dir.path().join("data"),
+                log_file,
+                origin_override: Some("http://127.0.0.1:9".into()),
+                in_memory: true,
+                fast_timing: true,
+            })
+            .unwrap()
+        };
+        assert_eq!(unseen_crash(&core(None)), None);
+        let logs = dir.path().join("logs");
+        let kept = core(Some(logs.join("app.log")));
+        // A report from before time was counted.
+        let report = std::fs::File::create(logs.join("crash-old.txt")).unwrap();
+        report
+            .set_modified(SystemTime::UNIX_EPOCH - Duration::from_secs(60))
+            .unwrap();
+        drop(report);
+        assert_eq!(unseen_crash(&kept), None);
+        std::fs::remove_dir_all(&logs).unwrap();
+        assert_eq!(unseen_crash(&kept), None);
+    }
 }

@@ -105,6 +105,7 @@ impl Store {
                 );
             }
         }
+        seam!("set-aside", path.display());
         Ok((Self::open(path)?, Some(aside)))
     }
 
@@ -626,6 +627,23 @@ mod tests {
     use super::records::*;
     use super::*;
 
+    impl Store {
+        /// Runs SQL on the library, to damage it for a test.
+        pub(crate) fn sql(&self, sql: &str) {
+            self.conn.lock().execute_batch(sql).unwrap();
+        }
+
+        /// Refuses every change to `table`.
+        pub(crate) fn refuse(&self, table: &str) {
+            for what in ["INSERT", "UPDATE", "DELETE"] {
+                self.sql(&format!(
+                    "CREATE TRIGGER no_{what}_{table} BEFORE {what} ON {table}
+                     BEGIN SELECT RAISE(ABORT, 'refused'); END"
+                ));
+            }
+        }
+    }
+
     #[test]
     fn a_damaged_library_is_set_aside() {
         let dir = tempfile::tempdir().unwrap();
@@ -870,5 +888,185 @@ mod failure_tests {
         let below = dir.path().join("file").join("sub").join("library.db");
         assert!(Store::open(&below).is_err());
         assert!(Store::open_or_set_aside(&below).is_err());
+    }
+
+    /// A change the library refuses, at any step of it, is an error and
+    /// leaves what was there.
+    #[test]
+    fn a_change_the_library_refuses_is_an_error_and_changes_nothing() {
+        let store = Store::in_memory();
+        let one = ["a".to_string()];
+        let watched = [WatchEntry::new("patreon", "1", "Cat", 0)];
+        let favorite = Favorite::creator("patreon", "1", "Cat", 5);
+        store.save_jobs(&[job("a")]).unwrap();
+        store.add_history(&HistoryEntry::sample("a", 1)).unwrap();
+        store.record_file("a", "a", "/a.png", 1).unwrap();
+        store.record_post("a", "A", 1).unwrap();
+        store.save_watch(&watched).unwrap();
+        store.put_favorite(&favorite).unwrap();
+        let refused = |result: Result<()>| {
+            let error = result.unwrap_err();
+            assert!(error.contains("refused"), "{error}");
+        };
+
+        store.refuse("jobs");
+        refused(store.save_jobs(&[job("b")]));
+        refused(store.sync_jobs(&[], &[("b".into(), "{}".into())]));
+        refused(store.sync_jobs(&one, &[]));
+        refused(store.sync_jobs(&[], &[]));
+        assert_eq!(store.load_jobs().len(), 1);
+
+        store.refuse("history");
+        refused(store.remove_history(&one));
+        refused(store.clear_history(false));
+
+        store.refuse("watch");
+        refused(store.save_watch(&watched));
+        assert_eq!(store.list_watch(), watched);
+
+        store.refuse("favorites");
+        refused(
+            store
+                .edit_favorite(&favorite.key, |f| f.note = "n".into())
+                .map(drop),
+        );
+        refused(store.remove_favorites(std::slice::from_ref(&favorite.key)));
+        assert_eq!(store.list_favorites(), std::slice::from_ref(&favorite));
+
+        let files = ["a".to_string()];
+        store.refuse("posts");
+        refused(store.forget_files(&[], &files));
+        store.refuse("files");
+        refused(store.forget_files(&files, &[]));
+        assert_eq!(store.counts().files, 1);
+        store.sql("DROP TRIGGER no_DELETE_history");
+        refused(store.clear_history(true));
+    }
+
+    /// Where the change cannot even be started, or cannot be kept at its end.
+    #[test]
+    fn a_change_that_cannot_be_started_or_kept_is_an_error() {
+        let store = Store::in_memory();
+        let watched = [WatchEntry::new("patreon", "1", "Cat", 0)];
+        let favorite = Favorite::creator("patreon", "1", "Cat", 5);
+        store.put_favorite(&favorite).unwrap();
+        let failed = |result: Result<()>, because: &str| {
+            let error = result.unwrap_err();
+            assert!(error.contains(because), "{error}");
+        };
+
+        store.sql("BEGIN");
+        failed(store.save_jobs(&[]), "within a transaction");
+        failed(store.sync_jobs(&[], &[]), "within a transaction");
+        failed(store.forget_files(&[], &[]), "within a transaction");
+        failed(store.save_watch(&watched), "within a transaction");
+        failed(
+            store.edit_favorite(&favorite.key, |_| {}).map(drop),
+            "within a transaction",
+        );
+        store.sql("ROLLBACK");
+
+        // A rule that is only looked at as the change is kept.
+        store.sql(
+            "PRAGMA foreign_keys = ON;
+             CREATE TABLE parent (id INTEGER PRIMARY KEY);
+             CREATE TABLE child (of INTEGER REFERENCES parent DEFERRABLE INITIALLY DEFERRED);
+             CREATE TRIGGER late_watch AFTER INSERT ON watch BEGIN INSERT INTO child VALUES (1); END;
+             CREATE TRIGGER late_favorite AFTER UPDATE ON favorites BEGIN INSERT INTO child VALUES (1); END;",
+        );
+        failed(store.save_watch(&watched), "FOREIGN KEY");
+        failed(
+            store
+                .edit_favorite(&favorite.key, |f| f.note = "n".into())
+                .map(drop),
+            "FOREIGN KEY",
+        );
+        assert!(store.list_watch().is_empty());
+        assert_eq!(store.list_favorites(), [favorite]);
+    }
+
+    /// Values of the wrong kind (another program wrote them): those rows are
+    /// left out, the others are read.
+    #[test]
+    fn rows_with_values_of_the_wrong_kind_are_left_out() {
+        let store = Store::in_memory();
+        store.record_file("good", "p", "/good.png", 1).unwrap();
+        store.sql(
+            "INSERT INTO files VALUES (x'01', 'p', '/1', 1);
+             INSERT INTO files VALUES ('post', x'00', '/2', 1);
+             INSERT INTO files VALUES ('path', 'p', x'00', 1);
+             INSERT INTO files VALUES ('at', 'p', '/4', x'00');
+             INSERT INTO jobs VALUES (x'00', 0, '{}');
+             INSERT INTO jobs VALUES ('data', 1, x'00');",
+        );
+        let paths: Vec<String> = store
+            .list_known_files()
+            .into_iter()
+            .map(|k| k.path)
+            .collect();
+        assert_eq!(paths, ["/good.png", "/4"]);
+        let with_time = store.list_known_files_with_time();
+        assert_eq!(with_time.len(), 1);
+        assert_eq!(with_time[0].0.hash, "good");
+        for bad in ["post", "path", "at"] {
+            assert_eq!(store.file_record(bad), None, "{bad}");
+        }
+        assert!(store.load_jobs().is_empty());
+
+        // What was added cannot be read back.
+        store.sql(
+            "CREATE TRIGGER spoil AFTER INSERT ON favorites
+             BEGIN UPDATE favorites SET data = x'00'; END",
+        );
+        let favorite = Favorite::creator("patreon", "1", "Cat", 5);
+        assert!(store.add_favorite(&favorite).is_err());
+    }
+
+    #[test]
+    fn a_value_that_cannot_be_written_down_is_not_stored() {
+        let store = Store::in_memory();
+        let pairs = std::collections::HashMap::from([((1, 2), 3)]);
+        assert!(store.set("pairs", &pairs).is_err());
+        assert_eq!(store.get_raw("pairs"), None);
+    }
+
+    /// A table of the same name that is something else.
+    #[test]
+    fn a_library_with_other_tables_is_not_opened_or_moved() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("library.db");
+        rusqlite::Connection::open(&db)
+            .unwrap()
+            .execute_batch("CREATE TABLE files (other TEXT)")
+            .unwrap();
+        assert!(Store::open(&db).is_err());
+        assert!(Store::open_or_set_aside(&db).is_err());
+        assert!(db.is_file());
+    }
+
+    /// The damaged file is held open by another program, or something takes
+    /// its place the moment it is moved.
+    #[cfg(windows)]
+    #[test]
+    fn a_damaged_library_that_cannot_be_replaced_stops_the_opening() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("library.db");
+        std::fs::write(&db, "not a database ".repeat(400)).unwrap();
+        {
+            // Read and written by others, but not renamed.
+            let _held = std::fs::File::options()
+                .read(true)
+                .share_mode(0x1 | 0x2)
+                .open(&db)
+                .unwrap();
+            assert!(Store::open_or_set_aside(&db).is_err());
+            assert!(db.is_file());
+        }
+        let _taken = crate::seam::testing::at("set-aside", db.display(), |path| {
+            std::fs::create_dir(path).unwrap();
+        });
+        assert!(Store::open_or_set_aside(&db).is_err());
+        assert!(db.is_dir());
     }
 }

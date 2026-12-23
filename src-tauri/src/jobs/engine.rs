@@ -6202,4 +6202,27 @@ mod tests {
         let told = save(&rig, vec![hosted("x", &rig.server.uri())]).await;
         assert_eq!(told, "failed Disk(\"no free name for x\")");
     }
+
+    #[tokio::test]
+    async fn a_file_a_finished_download_saved_for_another_post_is_left_to_it() {
+        let rig = rig().await;
+        let wanted = rig.out().join("A/a.png");
+        put(&wanted, b"the first");
+        let mut done = file("a.png", None);
+        done.status = ItemStatus::Done;
+        done.target = Some(wanted.to_string_lossy().into_owned());
+        queue(&rig.core, "j", vec![done]);
+        // The same post writes over its own file, another one next to it.
+        let mut theirs = file("a.png", None);
+        theirs.post.post_id = "2".into();
+        queue(&rig.core, "k", vec![theirs]);
+        queue(&rig.core, "l", vec![file("a.png", None)]);
+        let mut options = options_of(&rig.core);
+        options.conflict_action = ConflictAction::Overwrite;
+        for (job, name) in [("k", "A/a [2].png"), ("l", "A/a.png")] {
+            let item = item_of(&rig.core, job, "a.png");
+            let target = rig.core.engine.ensure_target(job, &item, &options).await;
+            assert_eq!(target, Some(rig.out().join(name)), "{job}");
+        }
+    }
 }
