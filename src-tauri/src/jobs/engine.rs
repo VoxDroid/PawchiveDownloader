@@ -157,32 +157,6 @@ impl State {
         self.reserved.get(&fold(path)).is_some_and(|o| o != me)
     }
 
-    /// The post of the other item than `me` that writes to this file.
-    fn holder(&self, path: &Path, me: &str) -> Option<String> {
-        let owner = self.reserved.get(&fold(path)).filter(|o| *o != me)?;
-        let mut items = self
-            .jobs
-            .iter()
-            .flat_map(|j| j.items.iter().map(move |i| (j, i)));
-        items
-            .find(|(j, i)| key(&j.id, &i.id) == *owner)
-            .map(|(_, i)| i.post.key())
-    }
-
-    /// The post that a download in the list saved this file for.
-    fn saved_by(&self, path: &Path) -> Option<String> {
-        let path = fold(path);
-        let mut items = self.jobs.iter().rev().flat_map(|j| &j.items);
-        items
-            .find(|i| {
-                i.status == ItemStatus::Done
-                    && i.target
-                        .as_ref()
-                        .is_some_and(|t| fold(Path::new(t)) == path)
-            })
-            .map(|i| i.post.key())
-    }
-
     /// Lets go of the names these items took.
     fn release(&mut self, whose: impl Fn(&str) -> bool) {
         self.reserved.retain(|_, owner| !whose(owner));
@@ -220,9 +194,8 @@ fn key(job_id: &str, item_id: &str) -> String {
     format!("{job_id}/{item_id}")
 }
 
-/// Whether a path has the id of the post in it, so no other post's file can
-/// be meant to have it.
-fn names_post(path: &str, id: &str) -> bool {
+/// Whether a path has this in it as a word.
+fn names(path: &str, id: &str) -> bool {
     let word = |c: Option<char>| c.is_some_and(char::is_alphanumeric);
     !id.is_empty()
         && path.match_indices(id).any(|(at, _)| {
@@ -230,15 +203,28 @@ fn names_post(path: &str, id: &str) -> bool {
         })
 }
 
-/// A path as this app may have written it down: as put together from the
-/// template, or as the system writes it.
-fn written(path: &Path) -> [String; 2] {
-    let native: PathBuf = path.components().collect();
-    [path, &native].map(|p| p.to_string_lossy().into_owned())
+/// Whether a path tells that it is for this item's post (its creator, for
+/// announcements), so a file nobody remembers there is one of it.
+fn names_post(path: &str, item: &Item) -> bool {
+    match &item.kind {
+        ItemKind::Announcements { name } => names(path, name) || names(path, &item.post.creator_id),
+        _ => names(path, &item.post.post_id),
+    }
 }
 
-/// Whether a file on disk is the one this item would save. One that cannot be
-/// read counts as it: the setting for files that exist decides.
+/// Whose a file name is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Whose {
+    /// Of the item's own post, or nobody's.
+    Ours,
+    /// Of another post, whose file is there or on its way.
+    Theirs,
+    /// A file is there that nobody remembers.
+    Unknown,
+}
+
+/// Whether a file nobody remembers is the one this item would save. One that
+/// cannot be read counts as it: the setting for files that exist decides.
 async fn holds(there: &Path, item: &Item) -> bool {
     match &item.kind {
         ItemKind::File { hash: Some(h), .. } => super::transfer::sha256_file(there.to_path_buf())
@@ -247,7 +233,8 @@ async fn holds(there: &Path, item: &Item) -> bool {
         ItemKind::Text { text } => tokio::fs::read(there)
             .await
             .map_or(true, |found| found == text.as_bytes()),
-        // A preview: what it holds is only known once it is here.
+        // A preview or an archive: what it holds is only known once it is
+        // here.
         _ => !there.is_file(),
     }
 }
@@ -532,6 +519,9 @@ impl Engine {
             if job.request.is_some() && !job.status.finished() {
                 resolve.push(job.id.clone());
             }
+        }
+        if let Err(e) = self.store.learn_names(&jobs) {
+            self.log.warn("Could not read whose the files are", Some(e));
         }
         let count = jobs.len();
         self.state.lock().jobs = jobs;
@@ -1546,6 +1536,34 @@ impl Engine {
         }
     }
 
+    /// Whose the name at `path` is, for an item of the download folder `root`.
+    fn whose(&self, state: &State, path: &Path, me: &str, item: &Item, root: &Path) -> Whose {
+        let there = path.exists();
+        match self.store.owner_of(path) {
+            Some(post) if post == item.post.key() => Whose::Ours,
+            Some(_) if there || part_path(path).exists() || state.held_by_another(path, me) => {
+                Whose::Theirs
+            }
+            None if there => {
+                let below = path.strip_prefix(root).unwrap_or(path);
+                if names_post(&below.to_string_lossy(), item) {
+                    Whose::Ours
+                } else {
+                    Whose::Unknown
+                }
+            }
+            _ => Whose::Ours,
+        }
+    }
+
+    /// Takes a name for an item (`me`), and remembers whose it is.
+    fn take(&self, state: &mut State, path: &Path, me: &str, item: &Item) {
+        state.reserved.insert(fold(path), me.to_string());
+        if let Err(e) = self.store.own(path, &item.post.key()) {
+            self.log.warn("Could not remember whose a file is", Some(e));
+        }
+    }
+
     /// Takes a name for this item. A name that a file of another post has is
     /// left to it, whatever the setting for files that exist: this item gets
     /// the id of its post in the name. `other` says whether a file nobody
@@ -1560,62 +1578,59 @@ impl Engine {
     ) -> Result<Option<PathBuf>, PathBuf> {
         let mut state = self.state.lock();
         let me = key(job_id, &item.id);
-        let current = state
-            .jobs
-            .iter()
-            .find(|j| j.id == job_id)
-            .and_then(|j| j.items.iter().find(|i| i.id == item.id))
-            .and_then(|i| i.target.clone());
-        if let Some(t) = current {
-            let t = PathBuf::from(t);
-            // Another download holds the name (after a restart, say): this
-            // item takes a new one instead of writing the same file.
-            if state.held_by_another(&t, &me) {
-                // (Just found above, under the same lock.)
-                find_item_mut(&mut state, job_id, &item.id).map(|i| i.target.take());
-            } else {
-                state.reserved.insert(fold(&t), me);
+        let root = Path::new(&options.download_dir);
+        let free = |state: &State, path: &Path| match self.whose(state, path, &me, item, root) {
+            Whose::Ours => Ok(true),
+            Whose::Theirs => Ok(false),
+            Whose::Unknown => other.map(|o| !o).ok_or_else(|| path.to_path_buf()),
+        };
+        let current = find_item_mut(&mut state, job_id, &item.id).and_then(|i| i.target.clone());
+        if let Some(t) = current.map(PathBuf::from) {
+            // Another download holds the name, or saved its file there while
+            // this one waited: this item takes a new one instead of writing
+            // the same file.
+            if !state.held_by_another(&t, &me) && free(&state, &t)? {
+                self.take(&mut state, &t, &me, item);
                 return Ok(Some(t));
             }
         }
-        let root = Path::new(&options.download_dir);
-        let mut path = item.path.clone();
-        let conflict = if item.force {
+        let mut conflict = if item.force {
             ConflictAction::Overwrite
         } else {
             options.conflict_action
         };
+        let mut path = item.path.clone();
         // (With numbering, both files are kept anyway.)
-        if conflict != ConflictAction::Uniquify && !names_post(&path, &item.post.post_id) {
-            let wanted = root.join(&path);
-            let theirs = match state.holder(&wanted, &me) {
-                Some(post) => post != item.post.key(),
-                None if !wanted.exists() => false,
-                None => match self
-                    .store
-                    .post_of_file(written(&wanted).each_ref().map(|p| &**p))
-                {
-                    Some(post) => post != item.post.key(),
-                    None => match (state.saved_by(&wanted), &item.kind) {
-                        (Some(post), _) => post != item.post.key(),
-                        (None, ItemKind::File { .. } | ItemKind::Text { .. }) => {
-                            other.ok_or(wanted)?
-                        }
-                        // What it holds is not known before it is made.
-                        _ => false,
-                    },
-                },
+        if conflict != ConflictAction::Uniquify {
+            let p = &item.post;
+            let id = if p.post_id.is_empty() {
+                &p.creator_id
+            } else {
+                &p.post_id
             };
-            if theirs {
-                let id = crate::naming::sanitize::sanitize_segment(&item.post.post_id, "post");
-                path = super::plan::add_to_name(&path, &format!(" [{id}]"));
+            let [second, third] = super::plan::other_names(&path, &p.service, id);
+            let names = [path.clone(), second, third];
+            // Where it was saved before, else the first name that is free.
+            let mut chosen = names.iter().find(|n| {
+                let full = root.join(n);
+                full.exists() && self.store.owner_of(&full) == Some(p.key())
+            });
+            for name in &names {
+                if chosen.is_none() && free(&state, &root.join(name))? {
+                    chosen = Some(name);
+                }
+            }
+            match chosen {
+                Some(name) => path = name.clone(),
+                None => conflict = ConflictAction::Uniquify,
             }
         }
-        let wanted = root.join(&path);
-        let reserved = state.reserved.clone();
-        let target = choose_target(&wanted, conflict, |p| reserved.contains_key(&fold(p)));
+        let target = choose_target(&root.join(&path), conflict, |p| {
+            state.reserved.contains_key(&fold(p))
+                || self.whose(&state, p, &me, item, root) == Whose::Theirs
+        });
         if let Some(target) = &target {
-            state.reserved.insert(fold(target), me);
+            self.take(&mut state, target, &me, item);
         }
         if let Some(i) = find_item_mut(&mut state, job_id, &item.id) {
             i.path = path;
@@ -1769,7 +1784,13 @@ impl Engine {
         // What a preview holds is only known now: when the file whose name it
         // left alone is this very preview, one is enough.
         let first = Path::new(&options.download_dir).join(&item.path);
-        if hash.is_none() && first != target && same_content(&first, &part).await {
+        if hash.is_none()
+            && self.path_of(job_id, item) != item.path
+            && same_content(&first, &part).await
+        {
+            if self.store.owner_of(&first).is_none() {
+                let _ = self.store.own(&first, &item.post.key());
+            }
             let _ = tokio::fs::remove_file(&part).await;
             return Ok(Outcome::Skipped(SkipReason::Exists));
         }
@@ -1888,7 +1909,8 @@ impl Engine {
                 .collect::<Vec<_>>()
                 .join(", ")
         ));
-        let folder = Path::new(&options.download_dir).join(&item.path);
+        let root = Path::new(&options.download_dir);
+        let folder = root.join(&item.path);
         let total: u64 = files.iter().filter_map(|f| f.size).sum();
         let mut done = 0u64;
         // Two files of a shared folder can have the same name: the second is
@@ -1926,8 +1948,12 @@ impl Engine {
                     if used.contains(&fold(p)) || state.held_by_another(&full, me) {
                         return false;
                     }
+                    let whose = self.whose(&state, &full, me, item, root);
+                    if whose == Whose::Theirs {
+                        return false;
+                    }
                     let Ok(meta) = std::fs::symlink_metadata(&full) else {
-                        state.reserved.insert(fold(&full), me.to_string());
+                        self.take(&mut state, &full, me, item);
                         return true;
                     };
                     let saved = || {
@@ -1937,13 +1963,15 @@ impl Engine {
                     let same = meta.is_file() && f.size.map_or_else(saved, |s| s == meta.len());
                     if same {
                         there = Some(meta.len());
+                    } else if whose == Whose::Unknown {
+                        return false;
                     } else if skip && meta.is_file() {
                         skipped += 1;
                         there = Some(0);
                     }
                     let take = there.is_some() || (replace && meta.is_file());
                     if take {
-                        state.reserved.insert(fold(&full), me.to_string());
+                        self.take(&mut state, &full, me, item);
                     }
                     take
                 })
@@ -1989,12 +2017,13 @@ impl Engine {
                             let mut state = self.state.lock();
                             let ours = p == &target
                                 || !(used.contains(&fold(p.strip_prefix(&folder).unwrap_or(p)))
-                                    || state.held_by_another(p, me));
+                                    || state.held_by_another(p, me)
+                                    || self.whose(&state, p, me, item, root) == Whose::Theirs);
                             let take = ours
                                 && std::fs::symlink_metadata(p)
                                     .map_or(true, |m| m.is_file() && m.len() == bytes);
                             if take {
-                                state.reserved.insert(fold(p), me.to_string());
+                                self.take(&mut state, p, me, item);
                             }
                             take
                         });
@@ -2061,7 +2090,12 @@ impl Engine {
         text: &str,
         options: &JobOptions,
     ) -> Result<Outcome, FetchError> {
-        let Some(target) = self.ensure_target(job_id, item, options).await else {
+        // (Comments and announcements are texts, too, once they are here.)
+        let mut item = item.clone();
+        if !matches!(item.kind, ItemKind::Announcements { .. }) {
+            item.kind = ItemKind::Text { text: text.into() };
+        }
+        let Some(target) = self.ensure_target(job_id, &item, options).await else {
             return Ok(Outcome::Skipped(SkipReason::Exists));
         };
         let bytes = write_text(&target, text).await?;
@@ -3849,6 +3883,7 @@ mod tests {
         let hash = sha(b"mine");
         let target = rig.out().join("A/a.png");
         put(&target, b"mine");
+        rig.core.store.own(&target, "patreon:7:1").unwrap();
         let mut finished = file("a.png", None);
         finished.target = Some(target.to_string_lossy().into_owned());
         let mut known = file("k.png", Some(&sha(b"known")));
@@ -4061,43 +4096,335 @@ mod tests {
         }
     }
 
-    /// An archive named without the post's id: the library knows whose it is.
+    /// An archive named without the post's id.
     #[tokio::test]
     async fn an_archive_of_another_post_is_not_written_over() {
         let rig = rig().await;
         rig.serve("/one", b"one").await;
         rig.core.settings.write().conflict_action = ConflictAction::Overwrite;
-        let there = rig.out().join("A").join("z.zip");
-        put(&there, b"theirs");
+        let folder = rig.out().join("A");
+        let there = folder.join("z.zip");
         let packed = || {
             let url = Some("https://n1.pawchive.pw/one");
             zip("z.zip", vec![entry("1.png", url)])
         };
-        rig.core
-            .store
-            .record_file("h", "patreon:7:9", &there.to_string_lossy(), 1)
-            .unwrap();
-        queue(&rig.core, "j", vec![packed()]);
-        assert!(run(&rig.core, "j", "z.zip").await.starts_with("done"));
-        assert_eq!(std::fs::read(&there).unwrap(), b"theirs");
-        assert!(rig.out().join("A/z [1].zip").is_file());
-        // What nobody remembers is left to the setting.
-        rig.core.store.forget_known().unwrap();
-        rig.core.engine.state.lock().jobs.clear();
-        queue(&rig.core, "k", vec![packed()]);
-        assert!(run(&rig.core, "k", "z.zip").await.starts_with("done"));
-        assert_ne!(std::fs::read(&there).unwrap(), b"theirs");
+        // Of another post, or nobody knows of which: it stays.
+        for (job, name) in [("j", "z [1].zip"), ("k", "z [1].zip")] {
+            put(&there, b"theirs");
+            if job == "j" {
+                rig.core.store.own(&there, "patreon:7:9").unwrap();
+            } else {
+                rig.core.store.forget_known().unwrap();
+            }
+            *rig.core.engine.state.lock() = State::default();
+            let _ = std::fs::remove_file(folder.join(name));
+            queue(&rig.core, job, vec![packed()]);
+            assert!(run(&rig.core, job, "z.zip").await.starts_with("done"));
+            assert_eq!(std::fs::read(&there).unwrap(), b"theirs");
+            assert!(folder.join(name).is_file());
+        }
+    }
+
+    /// Runs an item as the app does, with its result written down.
+    async fn go(core: &Arc<Core>, job: &str, id: &str) -> String {
+        let j = core.engine.job(job).unwrap();
+        let item = j.items.iter().find(|i| i.id == id).unwrap();
+        let (cancel, progress) = (CancellationToken::new(), Progress::new());
+        let engine = &core.engine;
+        let done = engine.run_item(job, item, &j.options, &cancel, &progress);
+        engine.settle(job, id, done.await);
+        let state = engine.state.lock();
+        let j = state.jobs.iter().find(|j| j.id == job).unwrap();
+        let item = j.items.iter().find(|i| i.id == id).unwrap();
+        format!("{:?}", item.status)
+    }
+
+    /// A download that failed remembers its name, but no longer holds it:
+    /// another post may have saved its file there when it is tried again.
+    #[tokio::test]
+    async fn trying_again_leaves_the_file_another_post_saved_meanwhile() {
+        for action in [
+            ConflictAction::Overwrite,
+            ConflictAction::Skip,
+            ConflictAction::Uniquify,
+        ] {
+            for hashed in [true, false] {
+                let rig = rig().await;
+                {
+                    let mut s = rig.core.settings.write();
+                    s.conflict_action = action;
+                    s.max_retries = 0;
+                    s.auto_retry_minutes = 0;
+                }
+                rig.serve("/data/22", b"22").await;
+                let hash = sha(b"11");
+                queue(
+                    &rig.core,
+                    "j1",
+                    vec![of_post("11", hashed.then_some(&*hash))],
+                );
+                assert_eq!(go(&rig.core, "j1", "a.png").await, "Failed");
+                queue(&rig.core, "j2", vec![of_post("22", None)]);
+                assert_eq!(go(&rig.core, "j2", "a.png").await, "Done");
+                rig.serve("/data/11", b"11").await;
+                rig.core.engine.act("j1", JobAction::Retry);
+                assert_eq!(go(&rig.core, "j1", "a.png").await, "Done");
+                let second = if action == ConflictAction::Uniquify {
+                    "a (1).png"
+                } else {
+                    "a [11].png"
+                };
+                assert_eq!(
+                    saved(&rig.out().join("A")),
+                    pairs(&[(second, "11"), ("a.png", "22")]),
+                    "{action:?} {hashed}"
+                );
+            }
+        }
+    }
+
+    /// What a download that broke off left is not continued with the file of
+    /// another post.
+    #[tokio::test]
+    async fn a_half_file_of_another_post_is_left_to_it() {
+        for action in [ConflictAction::Skip, ConflictAction::Uniquify] {
+            let rig = rig().await;
+            rig.core.settings.write().conflict_action = action;
+            rig.serve("/data/22", b"22").await;
+            let there = rig.out().join("A/a.png");
+            put(&part_path(&there), b"1");
+            rig.core.store.own(&there, "patreon:7:11").unwrap();
+            queue(&rig.core, "j", vec![of_post("22", None)]);
+            assert_eq!(run(&rig.core, "j", "a.png").await, "done 2");
+            assert_eq!(std::fs::read(part_path(&there)).unwrap(), b"1");
+            assert!(!there.exists());
+        }
+    }
+
+    /// Two sites can have a post of the same id, and announcements have none.
+    #[tokio::test]
+    async fn names_with_the_id_are_not_written_over_either() {
+        let rig = rig().await;
+        for post in ["11", "22", "33", "44"] {
+            rig.serve(&format!("/data/{post}"), post.as_bytes()).await;
+        }
+        rig.core.settings.write().conflict_action = ConflictAction::Overwrite;
+        for (site, post, serves) in [
+            ("patreon", "11", "11"),
+            ("patreon", "22", "22"),
+            ("fanbox", "22", "33"),
+            ("fanbox", "22", "44"),
+        ] {
+            let mut i = of_post(serves, Some(&sha(serves.as_bytes())));
+            i.post.post_id = post.into();
+            i.post.service = site.into();
+            // (Ids are not told apart by creator, so far as is known.)
+            if serves == "44" {
+                i.post.creator_id = "8".into();
+            }
+            queue(&rig.core, serves, vec![i]);
+            assert_eq!(go(&rig.core, serves, "a.png").await, "Done");
+        }
+        let expected = [
+            ("a (1).png", "44"),
+            ("a [22].png", "22"),
+            ("a [fanbox 22].png", "33"),
+            ("a.png", "11"),
+        ];
+        assert_eq!(saved(&rig.out().join("A")), pairs(&expected));
+    }
+
+    #[tokio::test]
+    async fn announcements_of_creators_in_one_folder_are_all_kept() {
+        let rig = rig().await;
+        rig.core.settings.write().conflict_action = ConflictAction::Overwrite;
+        rig.core.settings.write().folder_template = "All".into();
+        let text_of = |id: &str| format!("news of {id}");
+        for id in ["7", "8", "9", "7", "8", "9"] {
+            let creator = CreatorInfo {
+                service: "patreon".into(),
+                id: id.into(),
+                name: "Aster".into(),
+            };
+            let options = options_of(&rig.core);
+            let mut item = crate::jobs::plan::announcements_item(&options, &creator, 0);
+            item.id = format!("news {id}");
+            queue(&rig.core, id, vec![item.clone()]);
+            let text = text_of(id);
+            let saved = rig.core.engine.run_text(id, &item, &text, &options);
+            assert!(matches!(saved.await, Ok(Outcome::Done { .. })));
+            *rig.core.engine.state.lock() = State::default();
+        }
+        let expected = [
+            ("announcements [8].txt", "news of 8"),
+            ("announcements [9].txt", "news of 9"),
+            ("announcements.txt", "news of 7"),
+        ];
+        assert_eq!(saved(&rig.out().join("All")), pairs(&expected));
+    }
+
+    /// Announcements nobody remembers are the creator's when the folder says
+    /// so, and are brought up to date.
+    #[tokio::test]
+    async fn older_announcements_are_replaced_in_the_folder_of_their_creator() {
+        let rig = rig().await;
+        rig.core.settings.write().conflict_action = ConflictAction::Overwrite;
+        let options = options_of(&rig.core);
+        for (folder, name) in [
+            ("Aster (patreon)", "announcements.txt"),
+            ("7", "announcements.txt"),
+            ("All", "announcements [7].txt"),
+        ] {
+            put(&rig.out().join(folder).join("announcements.txt"), b"old");
+            let kind = ItemKind::Announcements {
+                name: "Aster".into(),
+            };
+            let mut news = item(folder, kind);
+            news.path = format!("{folder}/announcements.txt");
+            news.post.post_id = String::new();
+            queue(&rig.core, folder, vec![news.clone()]);
+            let engine = &rig.core.engine;
+            let done = engine.run_text(folder, &news, "new", &options).await;
+            let Ok(Outcome::Done { target, .. }) = done else {
+                panic!("not saved")
+            };
+            assert_eq!(target.file_name().unwrap(), name);
+        }
+    }
+
+    /// Comments and what is behind outside links, in a folder that two posts
+    /// of the same title share.
+    #[tokio::test]
+    async fn comments_and_outside_files_of_two_posts_are_all_kept() {
+        for action in [ConflictAction::Overwrite, ConflictAction::Skip] {
+            let rig = rig().await;
+            rig.core.settings.write().conflict_action = action;
+            let options = options_of(&rig.core);
+            let engine = &rig.core.engine;
+            // (Twice: the second time each finds its own.)
+            for post in ["11", "22", "11", "22"] {
+                rig.serve(&format!("/h{post}"), format!("file {post}").as_bytes())
+                    .await;
+                let kind = ItemKind::Comments {
+                    title: "Title".into(),
+                    url: String::new(),
+                };
+                let mut comments = item("c", kind);
+                comments.post.post_id = post.into();
+                comments.path = "A/Title/comments.txt".into();
+                queue(&rig.core, post, vec![comments.clone()]);
+                engine
+                    .run_text(post, &comments, &format!("said {post}"), &options)
+                    .await
+                    .unwrap();
+                let mut link = item("l", ItemKind::Text { text: "".into() });
+                link.post.post_id = post.into();
+                link.path = "A/Title/Links/Mega".into();
+                let mut file = hosted("pack.bin", &format!("{}/h{post}", rig.server.uri()));
+                file.size = Some(7);
+                let (cancel, progress) = (CancellationToken::new(), Progress::new());
+                engine
+                    .save_hosted(
+                        "j/l",
+                        "https://mega.nz/x",
+                        vec![file],
+                        &link,
+                        &options,
+                        &cancel,
+                        &progress,
+                    )
+                    .await
+                    .unwrap();
+                *engine.state.lock() = State::default();
+            }
+            let folder = rig.out().join("A/Title");
+            let links = pairs(&[("pack (1).bin", "file 22"), ("pack.bin", "file 11")]);
+            assert_eq!(saved(&folder.join("Links/Mega")), links, "{action:?}");
+            std::fs::remove_dir_all(folder.join("Links")).unwrap();
+            let comments = [
+                ("comments [22].txt", "said 22"),
+                ("comments.txt", "said 11"),
+            ];
+            assert_eq!(saved(&folder), pairs(&comments), "{action:?}");
+        }
+    }
+
+    /// The name went from one post to another, whose file is there now.
+    #[tokio::test]
+    async fn a_name_belongs_to_the_post_that_took_it_last() {
+        let rig = rig().await;
+        rig.core.settings.write().conflict_action = ConflictAction::Overwrite;
+        for post in ["11", "22"] {
+            rig.serve(&format!("/data/{post}"), post.as_bytes()).await;
+        }
+        let folder = rig.out().join("A");
+        let hash = sha(b"11");
+        for (job, post, hash) in [
+            ("j1", "11", Some(&*hash)),
+            ("j2", "22", None),
+            ("j3", "11", Some(&*hash)),
+        ] {
+            let _ = (job == "j2").then(|| std::fs::remove_file(folder.join("a.png")));
+            queue(&rig.core, job, vec![of_post(post, hash)]);
+            assert_eq!(go(&rig.core, job, "a.png").await, "Done");
+        }
+        let both = [("a [11].png", "11"), ("a.png", "22")];
+        assert_eq!(saved(&folder), pairs(&both));
+        // Its place stays its place, even when the first name is free again.
+        std::fs::remove_file(folder.join("a.png")).unwrap();
+        queue(&rig.core, "j4", vec![of_post("11", None)]);
+        assert_eq!(go(&rig.core, "j4", "a.png").await, "Done");
+        assert_eq!(saved(&folder), pairs(&both[..1]));
+    }
+
+    /// With numbering, the same preview twice is two files, as before.
+    #[tokio::test]
+    async fn numbering_keeps_a_preview_downloaded_twice() {
+        let rig = rig().await;
+        rig.core.settings.write().conflict_action = ConflictAction::Uniquify;
+        rig.serve("/data/11", b"11").await;
+        for job in ["j1", "j2"] {
+            queue(&rig.core, job, vec![of_post("11", None)]);
+            assert_eq!(go(&rig.core, job, "a.png").await, "Done");
+        }
+        let both = [("a (1).png", "11"), ("a.png", "11")];
+        assert_eq!(saved(&rig.out().join("A")), pairs(&both));
+    }
+
+    /// The download list of an earlier version tells whose its files are.
+    #[tokio::test]
+    async fn files_of_an_earlier_version_are_known_after_the_start() {
+        let rig = rig().await;
+        rig.serve("/data/22", b"22").await;
+        rig.core.settings.write().conflict_action = ConflictAction::Overwrite;
+        let there = rig.out().join("A/a.png");
+        put(&there, b"11");
+        queue(&rig.core, "j1", vec![of_post("11", None)]);
+        rig.core.engine.with_item("j1", "a.png", |i| {
+            i.status = ItemStatus::Done;
+            i.target = Some(there.to_string_lossy().into_owned());
+        });
+        rig.core.engine.save();
+        rig.core.engine.restore();
+        assert_eq!(
+            rig.core.store.owner_of(&there).as_deref(),
+            Some("patreon:7:11")
+        );
+        queue(&rig.core, "j2", vec![of_post("22", None)]);
+        assert_eq!(go(&rig.core, "j2", "a.png").await, "Done");
+        let both = [("a [22].png", "22"), ("a.png", "11")];
+        assert_eq!(saved(&rig.out().join("A")), pairs(&both));
     }
 
     #[test]
     fn a_path_names_its_post_only_as_a_whole_word() {
         for path in ["A [12]/a.png", "12_a.png", "A/a 12", "112/12"] {
-            assert!(names_post(path, "12"), "{path}");
+            assert!(names(path, "12"), "{path}");
         }
         for path in ["A/a.png", "A [123]/a.png", "2012/a.png", "a12.png"] {
-            assert!(!names_post(path, "12"), "{path}");
+            assert!(!names(path, "12"), "{path}");
         }
-        assert!(!names_post("A/a.png", ""));
+        assert!(!names("A/a.png", ""));
     }
 
     #[tokio::test]
@@ -4458,6 +4785,7 @@ mod tests {
             rig.core.apply_settings(settings).unwrap();
             let at = |name: &str| rig.out().join("A/Links").join(name);
             put(&at("a.txt"), b"my own");
+            rig.core.store.own(&at("a.txt"), "patreon:7:1").unwrap();
             let mut file = hosted("a.txt", &format!("{}/1", rig.server.uri()));
             file.size = Some(7);
             // The second time finds the file of the first, and adds none.
@@ -4544,6 +4872,7 @@ mod tests {
         rig.core.apply_settings(settings).unwrap();
         let at = |name: &str| rig.out().join("A/Links").join(name);
         put(&at("a.txt"), b"my own");
+        rig.core.store.own(&at("a.txt"), "patreon:7:1").unwrap();
         let url = |path: &str| format!("{}{path}", rig.server.uri());
         let files = vec![hosted("a.txt", &url("/1")), hosted("b.txt", &url("/2"))];
         assert_eq!(save(&rig, files.clone()).await, "failed Status(404)");
@@ -4554,6 +4883,23 @@ mod tests {
         assert_eq!(save(&rig, files).await, "done 13");
         assert_eq!(std::fs::read(at("b.txt")).unwrap(), b"second");
         assert!(rig.core.engine.state.lock().hosted.is_empty());
+    }
+
+    /// Nobody knows whose the file is, and its folder does not say.
+    #[tokio::test]
+    async fn an_outside_file_nobody_remembers_is_kept() {
+        for action in [ConflictAction::Overwrite, ConflictAction::Skip] {
+            let rig = rig().await;
+            rig.serve("/1", b"fetched").await;
+            rig.core.settings.write().conflict_action = action;
+            let at = |name: &str| rig.out().join("A/Links").join(name);
+            put(&at("a.txt"), b"whose?");
+            let mut file = hosted("a.txt", &format!("{}/1", rig.server.uri()));
+            file.size = Some(7);
+            assert_eq!(save(&rig, vec![file]).await, "done 7");
+            assert_eq!(std::fs::read(at("a.txt")).unwrap(), b"whose?");
+            assert_eq!(std::fs::read(at("a (1).txt")).unwrap(), b"fetched");
+        }
     }
 
     #[tokio::test]

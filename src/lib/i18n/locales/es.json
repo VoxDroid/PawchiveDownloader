@@ -274,7 +274,7 @@
   "settings.retries": "Reintentos por archivo",
   "settings.retriesHint": "Los errores de red y del servidor se reintentan con pausas cada vez mayores.",
   "settings.conflict": "Si el archivo ya existe",
-  "settings.conflictHint": "Los archivos de publicaciones distintas siempre se conservan todos: si dos tienen el mismo nombre, el segundo lleva el ID de su publicación.",
+  "settings.conflictHint": "Los archivos de publicaciones distintas siempre se conservan todos: si dos tienen el mismo nombre, el segundo lleva el ID de su publicación o un número.",
   "settings.skipDownloaded": "Omitir archivos ya descargados",
   "settings.skipDownloadedHint": "Reconoce los archivos por su contenido, incluso entre publicaciones y creadores. Los que borraste o moviste desde entonces se descargan de nuevo.",
   "settings.previewOnly": "Archivos solo con vista previa",

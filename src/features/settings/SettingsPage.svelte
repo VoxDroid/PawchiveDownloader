@@ -143,16 +143,19 @@
   let folderError = $state<string | null>(null);
   let folderBusy = $state(false);
 
-  /** The ready-made folders, and the template in use when it is another. */
-  const folderChoices = $derived.by(() => {
-    const ready = Object.entries(FOLDER_TEMPLATE_PRESETS).map(([name, value]) => ({
+  const readyFolders: string[] = Object.values(FOLDER_TEMPLATE_PRESETS);
+  /** The last template of one's own here, to go back to. */
+  let ownFolders = $state('');
+  $effect(() => {
+    if (!readyFolders.includes(s.folderTemplate)) ownFolders = s.folderTemplate;
+  });
+  const folderChoices = $derived([
+    ...Object.entries(FOLDER_TEMPLATE_PRESETS).map(([name, value]) => ({
       value: value as string,
       label: t(`preset.${name}`),
-    }));
-    return ready.some((c) => c.value === s.folderTemplate)
-      ? ready
-      : [...ready, { value: s.folderTemplate, label: t('preset.custom') }];
-  });
+    })),
+    ...(ownFolders ? [{ value: ownFolders, label: t('preset.custom') }] : []),
+  ]);
 
   async function saveFolder() {
     const path = folderInput.trim().replace(/\/+$/, '');

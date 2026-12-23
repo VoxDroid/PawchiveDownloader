@@ -11,7 +11,8 @@ use parking_lot::Mutex;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{de::DeserializeOwned, Serialize};
 
-use crate::jobs::model::Job;
+use crate::gallery::fold_path;
+use crate::jobs::model::{ItemStatus, Job};
 use records::{Favorite, HistoryEntry, WatchEntry};
 
 pub struct Store {
@@ -42,7 +43,7 @@ const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY, position INTEGER NOT NULL, data TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS files (hash TEXT PRIMARY KEY, post TEXT NOT NULL, path TEXT NOT NULL, at INTEGER NOT NULL);
-CREATE INDEX IF NOT EXISTS files_path ON files (path);
+CREATE TABLE IF NOT EXISTS names (path TEXT PRIMARY KEY, post TEXT NOT NULL) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS posts (key TEXT PRIMARY KEY, title TEXT NOT NULL, at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS history (id TEXT PRIMARY KEY, finished_at INTEGER NOT NULL, data TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS history_finished ON history (finished_at);
@@ -50,6 +51,8 @@ CREATE TABLE IF NOT EXISTS watch (key TEXT PRIMARY KEY, position INTEGER NOT NUL
 CREATE TABLE IF NOT EXISTS favorites (key TEXT PRIMARY KEY, added_at INTEGER NOT NULL, data TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS seen (key TEXT PRIMARY KEY, at INTEGER NOT NULL);
 ";
+
+const OWN: &str = "INSERT INTO names (path, post) VALUES (?1, ?2) ON CONFLICT(path) DO UPDATE SET post = excluded.post";
 
 /// A downloaded file the library remembers.
 #[derive(Debug, Clone, PartialEq)]
@@ -214,20 +217,27 @@ impl Store {
     // ------------------------------------------------------- known files
 
     /// Which of these files were downloaded before and are still where they
-    /// were saved. A file deleted or moved since counts as not downloaded, so
+    /// were saved. A file deleted, moved or replaced since counts as not downloaded, so
     /// it is fetched again; its record stays (a drive that is only unplugged
     /// keeps its library) and is updated when the file is saved anew.
     pub fn known_hashes(&self, hashes: &[String]) -> HashSet<String> {
         let conn = self.conn.lock();
         let mut found = HashSet::new();
-        let Ok(mut stmt) = conn.prepare_cached("SELECT path FROM files WHERE hash = ?1") else {
+        let (Ok(mut files), Ok(mut names)) = (
+            conn.prepare_cached("SELECT path, post FROM files WHERE hash = ?1"),
+            conn.prepare_cached("SELECT post FROM names WHERE path = ?1"),
+        ) else {
             return found;
         };
         for hash in hashes {
-            let Ok(path) = stmt.query_row([hash], |r| r.get::<_, String>(0)) else {
+            let of = |r: &rusqlite::Row| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?));
+            let Ok((path, post)) = files.query_row([hash], of) else {
                 continue;
             };
-            if std::path::Path::new(&path).exists() {
+            let path = Path::new(&path);
+            // A file of another post may have the name by now.
+            let owner = names.query_row([fold_path(path)], |r| r.get::<_, String>(0));
+            if path.exists() && owner.map_or(true, |o| o == post) {
                 found.insert(hash.clone());
             }
         }
@@ -255,21 +265,59 @@ impl Store {
                 "INSERT INTO files (hash, post, path, at) VALUES (?1, ?2, ?3, ?4) ON CONFLICT(hash) DO UPDATE SET post = excluded.post, path = excluded.path, at = excluded.at",
                 params![hash, post, path, at],
             )
+            .map_err(err)?;
+        self.own(Path::new(path), post)
+    }
+
+    /// The post a file name belongs to: the one that took it last. Whether
+    /// the file is still there is for the caller to see.
+    pub fn owner_of(&self, path: &Path) -> Option<String> {
+        self.conn
+            .lock()
+            .prepare_cached("SELECT post FROM names WHERE path = ?1")
+            .and_then(|mut s| s.query_row([fold_path(path)], |r| r.get(0)))
+            .ok()
+    }
+
+    /// Remembers that a file name belongs to a post now.
+    pub fn own(&self, path: &Path, post: &str) -> Result<()> {
+        let conn = self.conn.lock();
+        let mut stmt = conn.prepare_cached(OWN).map_err(err)?;
+        stmt.execute([&fold_path(path), post])
             .map(|_| ())
             .map_err(err)
     }
 
-    /// The post whose file was saved last under one of these paths (one path,
-    /// as its ways to be written).
-    pub fn post_of_file(&self, paths: [&str; 2]) -> Option<String> {
-        self.conn
-            .lock()
-            .query_row(
-                "SELECT post FROM files WHERE path IN (?1, ?2) ORDER BY at DESC, rowid DESC LIMIT 1",
-                paths,
-                |r| r.get(0),
-            )
-            .ok()
+    /// Libraries of earlier versions did not say which names belong to which
+    /// posts: it is read from the known files and the download list, once.
+    pub fn learn_names(&self, jobs: &[Job]) -> Result<()> {
+        let mut conn = self.conn.lock();
+        let tx = conn.transaction().map_err(err)?;
+        {
+            let known = tx.query_row("SELECT EXISTS (SELECT 1 FROM names)", [], |r| r.get(0));
+            if known.map_err(err)? {
+                return Ok(());
+            }
+            let mut own = tx.prepare(OWN).map_err(err)?;
+            let mut files = tx
+                .prepare("SELECT path, post FROM files ORDER BY at, rowid")
+                .map_err(err)?;
+            let mut rows = files.query([]).map_err(err)?;
+            while let Some(row) = rows.next().map_err(err)? {
+                let (path, post): (String, String) =
+                    (row.get(0).map_err(err)?, row.get(1).map_err(err)?);
+                own.execute([fold_path(Path::new(&path)), post])
+                    .map_err(err)?;
+            }
+            let done = jobs.iter().flat_map(|j| &j.items);
+            for item in done.filter(|i| i.status == ItemStatus::Done) {
+                if let Some(path) = &item.target {
+                    own.execute([fold_path(Path::new(path)), item.post.key()])
+                        .map_err(err)?;
+                }
+            }
+        }
+        tx.commit().map_err(err)
     }
 
     /// Remembers that a post was opened (read markers).
@@ -393,7 +441,7 @@ impl Store {
     pub fn forget_known(&self) -> Result<()> {
         self.conn
             .lock()
-            .execute_batch("DELETE FROM files; DELETE FROM posts;")
+            .execute_batch("DELETE FROM files; DELETE FROM posts; DELETE FROM names;")
             .map_err(err)
     }
 
@@ -625,6 +673,29 @@ impl Store {
 mod tests {
     use super::records::*;
     use super::*;
+
+    /// Libraries of earlier versions: the newest file at a place counts, and
+    /// it is read only once.
+    #[test]
+    fn learns_whose_files_are_from_an_older_library() {
+        let store = Store::in_memory();
+        for (hash, post, path, at) in [
+            ("h2", "patreon:7:2", "C:/d/A.png", 2),
+            ("h1", "patreon:7:1", "C:\\d\\A.png", 1),
+        ] {
+            store.record_file(hash, post, path, at).unwrap();
+        }
+        store.conn.lock().execute("DELETE FROM names", []).unwrap();
+        assert_eq!(store.owner_of(Path::new("C:/d/A.png")), None);
+        store.learn_names(&[]).unwrap();
+        let owner = || store.owner_of(Path::new("C:/d/A.png"));
+        assert_eq!(owner().as_deref(), Some("patreon:7:2"));
+        store.own(Path::new("C:/d/A.png"), "patreon:7:3").unwrap();
+        store.learn_names(&[]).unwrap();
+        assert_eq!(owner().as_deref(), Some("patreon:7:3"));
+        store.forget_known().unwrap();
+        assert_eq!(owner(), None);
+    }
 
     #[test]
     fn a_damaged_library_is_set_aside() {

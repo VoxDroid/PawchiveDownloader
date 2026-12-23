@@ -274,7 +274,7 @@
   "settings.retries": "Wiederholungen pro Datei",
   "settings.retriesHint": "Netzwerk- und Serverfehler werden mit wachsenden Pausen wiederholt.",
   "settings.conflict": "Wenn die Datei schon existiert",
-  "settings.conflictHint": "Dateien verschiedener Beiträge bleiben immer alle erhalten: Haben zwei denselben Namen, bekommt die zweite die ID ihres Beitrags.",
+  "settings.conflictHint": "Dateien verschiedener Beiträge bleiben immer alle erhalten: Haben zwei denselben Namen, bekommt die zweite die ID ihres Beitrags oder eine Nummer.",
   "settings.skipDownloaded": "Bereits heruntergeladene Dateien überspringen",
   "settings.skipDownloadedHint": "Erkennt Dateien an ihrem Inhalt, auch über Beiträge und Creator hinweg. Seitdem gelöschte oder verschobene Dateien werden erneut geladen.",
   "settings.previewOnly": "Dateien nur mit Vorschau",

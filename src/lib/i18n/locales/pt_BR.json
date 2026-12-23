@@ -274,7 +274,7 @@
   "settings.retries": "Tentativas por arquivo",
   "settings.retriesHint": "Erros de rede e do servidor são repetidos com pausas cada vez maiores.",
   "settings.conflict": "Se o arquivo já existir",
-  "settings.conflictHint": "Arquivos de posts diferentes são sempre todos mantidos: se dois têm o mesmo nome, o segundo recebe o ID do seu post.",
+  "settings.conflictHint": "Arquivos de posts diferentes são sempre todos mantidos: se dois têm o mesmo nome, o segundo recebe o ID do seu post ou um número.",
   "settings.skipDownloaded": "Pular arquivos já baixados",
   "settings.skipDownloadedHint": "Reconhece os arquivos pelo conteúdo, mesmo entre posts e criadores. Os que você apagou ou moveu depois são baixados de novo.",
   "settings.previewOnly": "Arquivos só com prévia",

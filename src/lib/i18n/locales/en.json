@@ -274,7 +274,7 @@
   "settings.retries": "Retries per file",
   "settings.retriesHint": "Network and server errors are retried with growing pauses.",
   "settings.conflict": "If a file already exists",
-  "settings.conflictHint": "Files of different posts are always all kept: when two have the same name, the second gets the ID of its post.",
+  "settings.conflictHint": "Files of different posts are always all kept: when two have the same name, the second gets the ID of its post or a number.",
   "settings.skipDownloaded": "Skip files already downloaded",
   "settings.skipDownloadedHint": "Recognizes files by their content, even across posts and creators. Files you deleted or moved since are downloaded again.",
   "settings.previewOnly": "Preview-only files",

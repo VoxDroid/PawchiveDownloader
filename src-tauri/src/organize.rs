@@ -679,7 +679,18 @@ pub fn plan(
             if placed.get(hash.as_str()).is_some_and(|d| d.contains(&key)) {
                 continue;
             }
-            let Some(k) = number_of(&wanted, &s.file.path) else {
+            // (Or with the id of its post, as downloads name it.)
+            let named = || {
+                let mut post = t.post.split(':');
+                let (service, id) = (post.next()?, post.nth(1)?);
+                let name = wanted.file_name()?.to_string_lossy();
+                let here = fold_path(&s.file.path);
+                crate::jobs::plan::other_names(&name, service, id)
+                    .iter()
+                    .any(|n| fold_path(&wanted.with_file_name(n)) == here)
+                    .then_some(1)
+            };
+            let Some(k) = number_of(&wanted, &s.file.path).or_else(named) else {
                 continue;
             };
             let held = (0..k).all(|j| {
@@ -5937,5 +5948,43 @@ mod tests {
         assert_eq!(std::fs::read(&from).unwrap(), b"mine");
         assert!(!root.join("new").exists());
         assert!(dirs::home_dir().unwrap().is_dir());
+    }
+
+    /// Two posts sharing a folder, each with an `a.png`: as downloads leave
+    /// them, they are in place.
+    #[test]
+    fn files_named_with_the_id_of_their_post_stay() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let settings = Settings {
+            folder_template: "All".into(),
+            file_template: "{filename}".into(),
+            ..Settings::default()
+        };
+        let (h1, h2) = ("1".repeat(64), "2".repeat(64));
+        let posts = aster_with(vec![
+            post_of("11", &[("a.png", Some(&h1))]),
+            post_of("22", &[("a.png", Some(&h2))]),
+        ]);
+        let map = targets(&posts, &naming_options(&settings), 0);
+        let planned = |second: &str| {
+            let scanned: Vec<Scanned> = [("All/a.png", &h1), (second, &h2)]
+                .into_iter()
+                .map(|(p, h)| {
+                    write(&root.join(p), b"x");
+                    Scanned {
+                        file: file(&root.join(p)),
+                        hash: Some(h.clone()),
+                        targets: map[h].clone(),
+                        saved: 0,
+                    }
+                })
+                .collect();
+            let made = plan(root, root, &scanned, &post_files(&map), &|_, _| false);
+            (made.in_place, made.moves.len())
+        };
+        assert_eq!(planned("All/a [22].png"), (2, 0));
+        assert_eq!(planned("All/a [patreon 22].png"), (2, 0));
+        assert_eq!(planned("All/a [33].png"), (1, 1));
     }
 }

@@ -274,7 +274,7 @@
   "settings.retries": "Nouvelles tentatives par fichier",
   "settings.retriesHint": "Les erreurs réseau et serveur sont retentées avec des pauses de plus en plus longues.",
   "settings.conflict": "Si le fichier existe déjà",
-  "settings.conflictHint": "Les fichiers de publications différentes sont toujours tous gardés : si deux ont le même nom, le second reçoit l’ID de sa publication.",
+  "settings.conflictHint": "Les fichiers de publications différentes sont toujours tous gardés : si deux ont le même nom, le second reçoit l’ID de sa publication ou un numéro.",
   "settings.skipDownloaded": "Ignorer les fichiers déjà téléchargés",
   "settings.skipDownloadedHint": "Reconnaît les fichiers à leur contenu, même entre publications et créateurs. Ceux supprimés ou déplacés depuis sont téléchargés de nouveau.",
   "settings.previewOnly": "Fichiers avec aperçu seulement",

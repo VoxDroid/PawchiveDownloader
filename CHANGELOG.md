@@ -105,11 +105,15 @@ All notable changes to Pawchive Downloader. The format follows
 
 ### Fixed
 
-- **Files of different posts in one folder are all kept.** With a folder for
-  each creator, a file with the same name as one of another post was left out,
-  or written over it with "Replace it". Now the second gets the ID of its post
-  in the name. Two files with one name in the same post are numbered, and what
-  a post shares elsewhere has a folder of its own there (`<post ID>_Links`).
+- **Files of different posts are all kept, whatever the folders.** With a
+  folder for each creator, a file with the same name as one of another post was
+  left out, or written over it with "Replace it"; so could comments,
+  announcements, archives, files from outside links, and a download tried
+  again. The app now remembers which post each file name belongs to, and the
+  second gets the ID of its post in the name. Two files with one name in the
+  same post are numbered.
+- **A file deleted by hand is downloaded again** also when a file of another
+  post has its name by now.
 - **Back on Android** goes from a post to its creator and on to the start, as
   the arrow in the app does, and from the start it always leaves the app
   running, so downloads go on. It used to leave the app from any post, and

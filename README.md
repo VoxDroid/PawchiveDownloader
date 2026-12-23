@@ -269,7 +269,7 @@ Files go into your download folder, arranged by templates you can change in **Se
 | File        | `{index:2}_{filename}`                                                    |
 | ZIP archive | `{creator} - {published:YYYY-MM-DD} {title} [{post_id}]`                  |
 
-To have everything of a creator in one folder instead of a folder for each post, set **Settings > Downloads > Folders** to **Folder per creator**. Files of different posts are always all kept: when two have the same name, the second gets the ID of its post, as in `04_Map [174858940].jpg`.
+To have everything of a creator in one folder instead of a folder for each post, set **Settings > Downloads > Folders** to **Folder per creator**. Files of different posts are always all kept: when two have the same name, the second gets the ID of its post, as in `04_Map [174858940].jpg`, or a number if you chose to keep both.
 
 Tokens: `{site}` `{service}` `{creator}` `{creator_id}` `{post_id}` `{title}` `{published}` `{added}` `{date}` `{index}` `{count}` `{name}` `{filename}` `{ext}` `{hash}` `{role}`. Dates take a format (`{published:YYYY/MM}`), `{index}` a width (`{index:3}` gives `007`) and `{hash}` a length (`{hash:8}`).
 

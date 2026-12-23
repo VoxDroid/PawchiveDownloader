@@ -244,7 +244,7 @@
   "settings.retries": "파일당 재시도 횟수",
   "settings.retriesHint": "네트워크 및 서버 오류는 간격을 점점 늘리며 다시 시도합니다.",
   "settings.conflict": "같은 파일이 이미 있으면",
-  "settings.conflictHint": "서로 다른 게시물의 파일은 항상 모두 보관됩니다. 이름이 같으면 두 번째 파일에 게시물 ID가 붙습니다.",
+  "settings.conflictHint": "서로 다른 게시물의 파일은 항상 모두 보관됩니다. 이름이 같으면 두 번째 파일에 게시물 ID나 번호가 붙습니다.",
   "settings.skipDownloaded": "다운로드한 파일 건너뛰기",
   "settings.skipDownloadedHint": "내용으로 파일을 알아보므로 게시물이나 크리에이터가 달라도 인식합니다. 그 뒤에 삭제하거나 옮긴 파일은 다시 다운로드됩니다.",
   "settings.previewOnly": "미리보기만 있는 파일",

@@ -109,6 +109,9 @@ test.describe('on a computer', () => {
     await folders.selectOption({ label: 'One folder' });
     await sends(page, { folderTemplate: 'Pawchive' });
     await expect(own).toHaveValue('Pawchive');
+    // The one written by hand is still there to go back to.
+    await folders.selectOption({ label: 'Your own template' });
+    await expect(own).toHaveValue('{creator}/{title}');
   });
 
   test('the download window shows its times only while it is on', async ({ page }) => {

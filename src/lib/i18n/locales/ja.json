@@ -244,7 +244,7 @@
   "settings.retries": "ファイルごとの再試行回数",
   "settings.retriesHint": "ネットワークやサーバーのエラーは、間隔を徐々に広げながら再試行します。",
   "settings.conflict": "同名のファイルがある場合",
-  "settings.conflictHint": "別の投稿のファイルは必ずすべて残ります。同じ名前の場合、2 つ目には投稿の ID が付きます。",
+  "settings.conflictHint": "別の投稿のファイルは必ずすべて残ります。同じ名前の場合、2 つ目には投稿の ID か番号が付きます。",
   "settings.skipDownloaded": "ダウンロード済みのファイルをスキップ",
   "settings.skipDownloadedHint": "内容でファイルを識別するため、投稿やクリエイターをまたいでも判定できます。その後に削除・移動したファイルはもう一度ダウンロードされます。",
   "settings.previewOnly": "プレビューのみのファイル",
