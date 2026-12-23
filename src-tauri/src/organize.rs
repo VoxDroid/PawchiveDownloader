@@ -94,9 +94,8 @@ fn list_files_within(
             if name.starts_with('.') || name.ends_with(".part") || system_file(&name) {
                 continue;
             }
-            let Ok(kind) = entry.file_type() else {
-                continue;
-            };
+            // (What is gone since it was listed is neither.)
+            let kind = entry.file_type().ok();
             #[cfg(windows)]
             {
                 use std::os::windows::fs::MetadataExt;
@@ -109,19 +108,16 @@ fn list_files_within(
                     continue;
                 }
             }
-            if kind.is_dir() {
+            if kind.is_some_and(|k| k.is_dir()) {
                 if depth < MAX_DEPTH && fold_path(&entry.path()) != skip {
                     stack.push((entry.path(), depth + 1));
                 }
-            } else if kind.is_file() {
-                let Ok(meta) = entry.metadata() else {
-                    continue;
-                };
-                out.push(LocalFile {
+            } else if kind.is_some_and(|k| k.is_file()) {
+                out.extend(entry.metadata().ok().map(|meta| LocalFile {
                     path: entry.path(),
                     size: meta.len(),
                     modified: modified_ms(&meta),
-                });
+                }));
             }
         }
     }

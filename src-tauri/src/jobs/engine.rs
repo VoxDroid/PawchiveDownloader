@@ -73,13 +73,32 @@ const OFFLINE_WAITS: u32 = 240;
 /// macOS and Android's shared storage, where `A.png` and `a.png` are the same
 /// file.
 fn fold(path: &Path) -> String {
-    let text = path.to_string_lossy();
-    if cfg!(windows) {
-        text.replace('/', "\\").to_lowercase()
+    fold_as(Names::HERE, &path.to_string_lossy())
+}
+
+/// How this system tells two file names apart.
+#[derive(Clone, Copy)]
+enum Names {
+    Windows,
+    AnyCase,
+    Exact,
+}
+
+impl Names {
+    const HERE: Self = if cfg!(windows) {
+        Self::Windows
     } else if cfg!(any(target_os = "macos", target_os = "android")) {
-        text.to_lowercase()
+        Self::AnyCase
     } else {
-        text.into_owned()
+        Self::Exact
+    };
+}
+
+fn fold_as(names: Names, path: &str) -> String {
+    match names {
+        Names::Windows => path.replace('/', "\\").to_lowercase(),
+        Names::AnyCase => path.to_lowercase(),
+        Names::Exact => path.to_string(),
     }
 }
 
@@ -1132,6 +1151,7 @@ impl Engine {
         let Some(request) = request else {
             return Ok(());
         };
+        seam!("resolve", options.download_dir);
         let mut known: HashSet<String> = HashSet::new();
         match request {
             JobRequest::Posts { .. } => {}
@@ -1469,6 +1489,7 @@ impl Engine {
         cancel: &CancellationToken,
         progress: &Arc<Progress>,
     ) -> Outcome {
+        seam!("run-item", options.download_dir);
         let result = match &item.kind {
             ItemKind::File { source, hash, .. } => {
                 self.run_file(
@@ -1789,9 +1810,11 @@ impl Engine {
         }
         let archive = target.to_path_buf();
         let passwords = item.passwords.clone();
-        let result =
-            tokio::task::spawn_blocking(move || super::extract::extract_zip(&archive, &passwords))
-                .await;
+        let result = tokio::task::spawn_blocking(move || {
+            seam!("extract", archive.display());
+            super::extract::extract_zip(&archive, &passwords)
+        })
+        .await;
         let name = target
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
@@ -2012,10 +2035,12 @@ impl Engine {
                 use crate::hosts::mega::{decrypt_file, DecryptError};
                 let plain = mega_plain_path(&target);
                 let (src, dest) = (part.clone(), plain.clone());
-                let decrypted =
-                    tokio::task::spawn_blocking(move || decrypt_file(&src, &dest, &key))
-                        .await
-                        .map_err(|e| FetchError::Internal(e.to_string()))?;
+                let decrypted = tokio::task::spawn_blocking(move || {
+                    seam!("decrypt", src.display());
+                    decrypt_file(&src, &dest, &key)
+                })
+                .await
+                .map_err(|e| FetchError::Internal(e.to_string()))?;
                 match decrypted {
                     Ok(()) => {
                         finish(&plain, &target).await?;
@@ -2225,6 +2250,7 @@ impl Engine {
         let max_part = u64::from(options.zip_max_size_mb) * 1024 * 1024;
         let target_for_build = target.clone();
         let built = tokio::task::spawn_blocking(move || {
+            seam!("zip-build", target_for_build.display());
             archive::build(&target_for_build, &archive_entries, max_part, |_| {})
         })
         .await
@@ -2891,6 +2917,14 @@ mod tests {
         ];
         assert_eq!(common_folder(&paths), Some(PathBuf::from("/d/x")));
         assert_eq!(common_folder(&[]), None);
+    }
+
+    #[test]
+    fn names_are_told_apart_as_each_system_does() {
+        let path = "Art/A.png";
+        assert_eq!(fold_as(Names::Windows, path), "art\\a.png");
+        assert_eq!(fold_as(Names::AnyCase, path), "art/a.png");
+        assert_eq!(fold_as(Names::Exact, path), path);
     }
 
     use crate::core::{Core, CoreOptions};
@@ -5978,5 +6012,194 @@ mod tests {
         }
         rig.core.engine.shutdown.cancel();
         running.await.unwrap();
+    }
+
+    // ------------------------------------------- faults inside tasks
+
+    /// A step that panics at the place `name`, for work under this rig's
+    /// download folder.
+    fn fault(rig: &Rig, name: &'static str) -> crate::seam::testing::Stepping {
+        let out = rig.out().to_string_lossy().into_owned();
+        crate::seam::testing::at(name, out, move |_| panic!("broke: {name}"))
+    }
+
+    fn logged(core: &Core, message: &str) -> bool {
+        core.log.entries().iter().any(|e| e.message == message)
+    }
+
+    #[tokio::test]
+    async fn a_fault_while_looking_up_posts_fails_the_job() {
+        let rig = rig().await;
+        let _fault = fault(&rig, "resolve");
+        let id = rig.core.engine.create(JobRequest::Refs {
+            title: None,
+            creator: None,
+            refs: vec![PostRef {
+                service: "patreon".into(),
+                creator_id: "7".into(),
+                post_id: "1".into(),
+            }],
+            options: JobOverrides::default(),
+        });
+        let job = resolved(&rig.core, &id).await;
+        assert_eq!(job.status, JobStatus::Failed);
+        let error = job.error.unwrap();
+        assert!(error.contains("internal error ("), "{error}");
+        assert!(logged(&rig.core, "Looking up posts stopped unexpectedly"));
+    }
+
+    #[tokio::test]
+    async fn a_fault_in_a_download_fails_that_file_only() {
+        let rig = rig().await;
+        queue(&rig.core, "j", vec![file("a.png", None)]);
+        let _fault = fault(&rig, "run-item");
+        rig.core.engine.pump();
+        tokio::time::timeout(Duration::from_secs(30), async {
+            while item_of(&rig.core, "j", "a.png").status != ItemStatus::Failed {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap();
+        let error = item_of(&rig.core, "j", "a.png").error.unwrap();
+        assert!(error.contains("internal error ("), "{error}");
+        assert_eq!(rig.core.engine.active_count(), 0);
+    }
+
+    #[tokio::test]
+    async fn a_fault_while_unpacking_keeps_the_archive_and_says_so() {
+        let rig = rig().await;
+        let target = rig.out().join("A/pack.zip");
+        put(&target, b"an archive");
+        let mut options = options_of(&rig.core);
+        options.extract_archives = "delete".into();
+        let _fault = fault(&rig, "extract");
+        rig.core
+            .engine
+            .maybe_extract(&target, &file("pack.zip", None), &options)
+            .await;
+        assert!(logged(&rig.core, "Could not unpack pack.zip"));
+        assert_eq!(std::fs::read(&target).unwrap(), b"an archive");
+    }
+
+    #[tokio::test]
+    async fn a_fault_while_decrypting_or_packing_is_an_error_of_that_file() {
+        let rig = rig().await;
+        rig.serve("/enc", b"secret").await;
+        let mut mega = hosted("good.txt", &format!("{}/enc", rig.server.uri()));
+        mega.mega = Some(crate::hosts::mega::FileKey {
+            key: "07".repeat(16),
+            iv: "09".repeat(16),
+            mac: None,
+        });
+        {
+            let _fault = fault(&rig, "decrypt");
+            let told = save(&rig, vec![mega]).await;
+            assert!(told.starts_with("failed Internal("), "{told}");
+            assert!(!rig.out().join("A/Links/good.txt").exists());
+        }
+        let _fault = fault(&rig, "zip-build");
+        queue(
+            &rig.core,
+            "j",
+            vec![zip(
+                "z.zip",
+                vec![entry("words.txt", None), entry("a.png", Some("u"))],
+            )],
+        );
+        rig.core.engine.with_item("j", "z.zip", |i| {
+            if let ItemKind::Zip { entries, .. } = &mut i.kind {
+                entries[1].fetched = true;
+            }
+        });
+        let staged = Engine::staging_dir(&options_of(&rig.core), "j", "z.zip");
+        put(&staged.join("1.bin"), b"fetched before");
+        let told = run(&rig.core, "j", "z.zip").await;
+        assert!(told.starts_with("failed Disk("), "{told}");
+        assert!(!rig.out().join("A/z.zip").exists());
+    }
+
+    /// Something in the way of what has to be written: each is an error of
+    /// that file, said as such.
+    #[tokio::test]
+    async fn folders_in_the_way_of_a_download_are_errors_of_that_file() {
+        let rig = rig().await;
+        // Where an archive's files are gathered there is a file.
+        queue(
+            &rig.core,
+            "j",
+            vec![zip("z.zip", vec![entry("words.txt", None)])],
+        );
+        put(&rig.out().join(STAGING), b"in the way");
+        let told = run(&rig.core, "j", "z.zip").await;
+        assert!(told.starts_with("failed Disk("), "{told}");
+        std::fs::remove_file(rig.out().join(STAGING)).unwrap();
+
+        // The archive cannot be written: a folder has taken its name.
+        let archive = rig.out().join("A/y.zip");
+        let taken = archive.clone();
+        let _step = crate::seam::testing::at("zip-build", archive.display(), move |_| {
+            std::fs::create_dir_all(taken.join("inside")).unwrap();
+        });
+        queue(
+            &rig.core,
+            "k",
+            vec![zip("y.zip", vec![entry("a.png", Some("u"))])],
+        );
+        rig.core.engine.with_item("k", "y.zip", |i| {
+            if let ItemKind::Zip { entries, .. } = &mut i.kind {
+                entries[0].fetched = true;
+            }
+        });
+        let staged = Engine::staging_dir(&options_of(&rig.core), "k", "y.zip");
+        put(&staged.join("0.bin"), b"fetched before");
+        let told = run(&rig.core, "k", "y.zip").await;
+        assert!(told.starts_with("failed Disk("), "{told}");
+    }
+
+    /// A folder takes the file's name while it is on the way: it cannot take
+    /// its place, and stays as a part to go on with.
+    #[tokio::test]
+    async fn a_name_taken_by_a_folder_during_a_download_fails_it() {
+        let rig = rig().await;
+        let secret = b"secret".to_vec();
+        rig.serve("/enc", &secret).await;
+        let at = |name: &str| rig.out().join("A/Links").join(name);
+        for (name, mega) in [("plain.bin", false), ("sealed.bin", true)] {
+            let taken = at(name);
+            let body = secret.clone();
+            Mock::given(method("GET"))
+                .and(path(format!("/{name}")))
+                .respond_with(move |_: &wiremock::Request| {
+                    std::fs::create_dir_all(taken.join("inside")).unwrap();
+                    ResponseTemplate::new(200).set_body_bytes(body.clone())
+                })
+                .mount(&rig.server)
+                .await;
+            let mut f = hosted(name, &format!("{}/{name}", rig.server.uri()));
+            f.mega = mega.then(|| crate::hosts::mega::FileKey {
+                key: "07".repeat(16),
+                iv: "09".repeat(16),
+                mac: None,
+            });
+            let told = save(&rig, vec![f]).await;
+            assert!(told.starts_with("failed Disk("), "{name}: {told}");
+            assert!(at(name).join("inside").is_dir());
+        }
+    }
+
+    #[tokio::test]
+    async fn a_link_whose_every_name_is_taken_says_so() {
+        let rig = rig().await;
+        let wanted = rig.out().join("A/Links/x");
+        {
+            let mut state = rig.core.engine.state.lock();
+            for n in 0..10_000 {
+                let taken = fold(&crate::jobs::transfer::numbered(&wanted, n));
+                state.reserved.insert(taken, "another/item".into());
+            }
+        }
+        let told = save(&rig, vec![hosted("x", &rig.server.uri())]).await;
+        assert_eq!(told, "failed Disk(\"no free name for x\")");
     }
 }

@@ -281,16 +281,22 @@ fn env_locale(var: impl Fn(&str) -> Option<String>) -> Option<String> {
 
 fn os_locale() -> String {
     #[cfg(windows)]
-    {
-        if let Ok(out) = std::process::Command::new("powershell")
-            .args(["-NoProfile", "-Command", "(Get-Culture).Name"])
-            .creation_flags(0x08000000)
-            .output()
-        {
-            return String::from_utf8_lossy(&out.stdout).trim().to_string();
-        }
-    }
+    return culture_of("powershell");
+    #[cfg(not(windows))]
     "en".into()
+}
+
+/// The system's language as `shell` (PowerShell) says it, else English.
+#[cfg(windows)]
+fn culture_of(shell: &str) -> String {
+    std::process::Command::new(shell)
+        .args(["-NoProfile", "-Command", "(Get-Culture).Name"])
+        .creation_flags(0x08000000)
+        .output()
+        .map_or_else(
+            |_| "en".into(),
+            |out| String::from_utf8_lossy(&out.stdout).trim().to_string(),
+        )
 }
 
 #[cfg(windows)]
@@ -852,9 +858,12 @@ async fn serve_media(
     if thumb && ensure_thumbnail(&core, &hash, &path).await {
         let dest = gallery::thumb_path(&core.data_dir.join("thumbs"), &hash);
         {
-            return tauri::async_runtime::spawn_blocking(move || gallery::serve_thumb(&dest))
-                .await
-                .unwrap_or_else(|_| missing());
+            return tauri::async_runtime::spawn_blocking(move || {
+                seam!("serve-thumb", dest.display());
+                gallery::serve_thumb(&dest)
+            })
+            .await
+            .unwrap_or_else(|_| missing());
         }
     }
     let range = request
@@ -862,9 +871,12 @@ async fn serve_media(
         .get("range")
         .and_then(|v| v.to_str().ok())
         .map(str::to_string);
-    tauri::async_runtime::spawn_blocking(move || gallery::serve_file(&path, range.as_deref()))
-        .await
-        .unwrap_or_else(|_| missing())
+    tauri::async_runtime::spawn_blocking(move || {
+        seam!("serve-file", path.display());
+        gallery::serve_file(&path, range.as_deref())
+    })
+    .await
+    .unwrap_or_else(|_| missing())
 }
 
 #[cfg(test)]
@@ -1407,6 +1419,30 @@ mod tests {
 
         core.shutdown();
         watch.await.unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn without_powershell_the_system_language_is_english() {
+        assert_eq!(culture_of("pawchive-no-such-shell"), "en");
+        assert!(!culture_of("powershell").is_empty());
+    }
+
+    /// A fault while reading answers this one request with "not found"; the
+    /// app goes on.
+    #[test]
+    fn a_fault_while_serving_the_library_is_contained() {
+        let rig = rig();
+        let (hash, path) = record(&rig.core, rig.dir.path(), "faulty.png", &png());
+        let thumbs = rig.core.data_dir.join("thumbs");
+        let thumb = crate::gallery::thumb_path(&thumbs, &hash);
+        let _file = crate::seam::testing::at("serve-file", path.display(), |_| panic!("read"));
+        let _thumb = crate::seam::testing::at("serve-thumb", thumb.display(), |_| panic!("read"));
+        for query in ["", "?thumb=1"] {
+            let request = get(format!("pdl-media://localhost/{hash}{query}"), None);
+            let answer = block(media_response(rig.app.handle(), &request));
+            assert_eq!(answer.status(), 404, "{query}");
+        }
     }
 
     /// A downloaded file the library knows, by a made-up content hash.

@@ -60,6 +60,13 @@ fn entry_path(name: &str) -> Option<PathBuf> {
     (!out.as_os_str().is_empty()).then_some(out)
 }
 
+/// The place of an entry in `folder`: a second look, after `entry_path`,
+/// that nothing is written outside it.
+fn inside(folder: &Path, relative: &Path) -> Option<PathBuf> {
+    let out = folder.join(relative);
+    out.starts_with(folder).then_some(out)
+}
+
 fn open_entry<'a>(
     zip: &'a mut zip::ZipArchive<fs::File>,
     i: usize,
@@ -84,7 +91,12 @@ fn part_name() -> String {
 /// name is the same on this system) is never replaced. The same file is not
 /// kept twice.
 fn place(part: &Path, out: &Path) -> io::Result<()> {
-    for n in 0..10_000 {
+    place_among(part, out, 10_000)
+}
+
+/// `place`, trying `names` names.
+fn place_among(part: &Path, out: &Path, names: u32) -> io::Result<()> {
+    for n in 0..names {
         let to = numbered(out, n);
         if fs::symlink_metadata(&to).is_err() {
             return fs::rename(part, &to);
@@ -98,10 +110,15 @@ fn place(part: &Path, out: &Path) -> io::Result<()> {
 
 fn same_content(a: &Path, b: &Path) -> io::Result<bool> {
     let (mut a, mut b) = (fs::File::open(a)?, fs::File::open(b)?);
-    let mut left = a.metadata()?.len();
+    let left = a.metadata()?.len();
     if b.metadata()?.len() != left {
         return Ok(false);
     }
+    same_bytes(&mut a, &mut b, left)
+}
+
+/// Whether the next `left` bytes of both are the same.
+fn same_bytes(a: &mut impl Read, b: &mut impl Read, mut left: u64) -> io::Result<bool> {
     let (mut x, mut y) = (vec![0; 1 << 16], vec![0; 1 << 16]);
     while left > 0 {
         let n = left.min(1 << 16) as usize;
@@ -157,13 +174,9 @@ fn extract_within(
     for i in 0..zip.len() {
         let mut entry = open_entry(&mut zip, i, password.as_deref()).map_err(io::Error::other)?;
         let name = entry_name(entry.name_raw(), entry.name().ok().as_deref());
-        let Some(relative) = entry_path(&name) else {
+        let Some(out) = entry_path(&name).and_then(|relative| inside(&target, &relative)) else {
             continue;
         };
-        let out = target.join(relative);
-        if !out.starts_with(&target) {
-            continue;
-        }
         if entry.is_dir() || name.ends_with('/') || name.ends_with('\\') {
             fs::create_dir_all(&out)?;
             continue;
@@ -175,6 +188,7 @@ fn extract_within(
         // disk. Under a name of its own until it is whole, so a file that
         // is there stays as it is.
         let room = max_total - total;
+        seam!("unpack", part.display());
         let mut writer = fs::File::create(&part)?;
         let written = io::copy(&mut (&mut entry).take(room + 1), &mut writer).and_then(|n| {
             (n <= room)
@@ -436,6 +450,65 @@ mod tests {
         let left =
             |e: io::Result<fs::DirEntry>| e.unwrap().path().extension() == Some("part".as_ref());
         assert!(!fs::read_dir(at("")).unwrap().any(left));
+    }
+
+    #[test]
+    fn nothing_is_placed_outside_the_folder() {
+        let folder = Path::new("pack");
+        let inner = Path::new("art").join("a.txt");
+        assert_eq!(inside(folder, &inner), Some(folder.join(&inner)));
+        // A path of its own would replace the folder's.
+        assert_eq!(inside(folder, &std::env::temp_dir()), None);
+    }
+
+    #[test]
+    fn a_file_keeps_its_part_name_when_no_name_is_free() {
+        let dir = tempfile::tempdir().unwrap();
+        let (part, out) = (dir.path().join("x.part"), dir.path().join("a.txt"));
+        fs::write(&part, "new").unwrap();
+        fs::write(&out, "mine").unwrap();
+        fs::write(dir.path().join("a (1).txt"), "also mine").unwrap();
+        let error = place_among(&part, &out, 2).unwrap_err();
+        assert_eq!(error.to_string(), "no free name for an unpacked file");
+        assert_eq!(fs::read(&out).unwrap(), b"mine");
+        assert_eq!(fs::read(&part).unwrap(), b"new");
+        place_among(&part, &out, 3).unwrap();
+        assert_eq!(fs::read(dir.path().join("a (2).txt")).unwrap(), b"new");
+    }
+
+    #[test]
+    fn files_that_cannot_be_read_are_not_taken_for_the_same() {
+        struct Broken;
+        impl Read for Broken {
+            fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+                Err(io::Error::other("the drive is gone"))
+            }
+        }
+        let whole = || io::Cursor::new(b"abc".to_vec());
+        assert!(same_bytes(&mut whole(), &mut whole(), 3).unwrap());
+        assert!(same_bytes(&mut Broken, &mut whole(), 3).is_err());
+        assert!(same_bytes(&mut whole(), &mut Broken, 3).is_err());
+        let dir = tempfile::tempdir().unwrap();
+        let there = dir.path().join("a");
+        fs::write(&there, "abc").unwrap();
+        let gone = dir.path().join("b");
+        assert!(same_content(&gone, &there).is_err());
+        assert!(same_content(&there, &gone).is_err());
+    }
+
+    /// Something in the way of the file being written: the unpacking says so
+    /// and leaves nothing looking whole.
+    #[test]
+    fn a_file_that_cannot_be_written_stops_the_unpacking() {
+        let dir = tempfile::tempdir().unwrap();
+        let archive = dir.path().join("pack.zip");
+        zip_of(&archive, &[("a.txt", b"hello")]);
+        let folder = dir.path().join("pack");
+        let _step = crate::seam::testing::at("unpack", folder.display(), |part| {
+            fs::create_dir(part).unwrap();
+        });
+        assert!(extract_zip(&archive, &[]).is_err());
+        assert!(!folder.join("a.txt").exists());
     }
 
     #[test]

@@ -1,6 +1,9 @@
 //! Pawchive Downloader: an app for downloading from Pawchive, for Windows,
 //! macOS, Linux and Android.
 
+#[macro_use]
+mod seam;
+
 #[cfg(target_os = "android")]
 pub mod android;
 pub mod app;
@@ -33,15 +36,20 @@ use crate::core::{Core, CoreOptions};
 /// Portable mode: with a `data` folder (or a file named `portable`) next to
 /// the program, everything is kept there instead of in the user's profile,
 /// so the whole app can live on a USB stick. Desktop only.
+#[cfg(desktop)]
 pub fn portable_dir() -> Option<std::path::PathBuf> {
-    if cfg!(any(target_os = "android", target_os = "ios")) {
-        return None;
-    }
     let exe = std::env::current_exe().ok()?;
     portable_in(exe.parent()?)
 }
 
+/// Phones keep an app's files where the system says.
+#[cfg(mobile)]
+pub fn portable_dir() -> Option<std::path::PathBuf> {
+    None
+}
+
 /// The data folder of a portable program in `dir`, if it is one.
+#[cfg(desktop)]
 fn portable_in(dir: &Path) -> Option<PathBuf> {
     let data = dir.join("data");
     (data.is_dir() || dir.join("portable").is_file()).then_some(data)
@@ -318,13 +326,15 @@ fn folders<R: Runtime>(
         Some(dir) => (dir.to_path_buf(), dir.join("logs")),
         None => {
             let data_dir = app.path().app_data_dir()?;
-            let log_dir = app
-                .path()
-                .app_log_dir()
-                .unwrap_or_else(|_| data_dir.join("logs"));
+            let log_dir = log_folder(app.path().app_log_dir().ok(), &data_dir);
             (data_dir, log_dir)
         }
     })
+}
+
+/// Where the system keeps logs, else a folder next to the library.
+fn log_folder(system: Option<PathBuf>, data_dir: &Path) -> PathBuf {
+    system.unwrap_or_else(|| data_dir.join("logs"))
 }
 
 fn open_core(
@@ -738,6 +748,7 @@ mod tests {
         );
     }
 
+    #[cfg(desktop)]
     #[test]
     fn a_data_folder_or_a_marker_next_to_the_program_makes_it_portable() {
         let dir = tempfile::tempdir().unwrap();
@@ -764,6 +775,26 @@ mod tests {
             logs.to_string_lossy().contains("test.pawchive.folders"),
             "{logs:?}"
         );
+    }
+
+    #[test]
+    fn a_system_without_a_log_folder_logs_next_to_the_library() {
+        let data = Path::new("data");
+        assert_eq!(log_folder(None, data), data.join("logs"));
+        assert_eq!(log_folder(Some("logs".into()), data), Path::new("logs"));
+    }
+
+    #[test]
+    fn a_library_that_cannot_be_opened_stops_the_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("data");
+        // A file where the library's folder belongs.
+        std::fs::write(&data, "").unwrap();
+        let logs = dir.path().join("logs");
+        let error = open_core(data, &logs, Some("http://127.0.0.1:9".into()))
+            .err()
+            .expect("no library, no start");
+        assert!(!error.is_empty());
     }
 
     #[test]

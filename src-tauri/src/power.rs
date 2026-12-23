@@ -59,7 +59,15 @@ pub const CAN_POWER_OFF: bool = !cfg!(any(target_os = "android", target_os = "io
 
 /// Starts sleep or shutdown. Quit is handled by the app itself.
 pub fn perform(action: WhenDone) -> Result<(), String> {
-    match command_for(action)? {
+    perform_with(command_for(action), start)
+}
+
+/// `perform` with what starts the program: a test never starts the real ones.
+fn perform_with(
+    command: Result<Option<SystemCommand>, String>,
+    start: impl FnOnce(&str, &[&str]) -> Result<(), String>,
+) -> Result<(), String> {
+    match command? {
         Some((program, args)) => start(program, &args),
         None => Ok(()),
     }
@@ -72,6 +80,11 @@ fn command_for(action: WhenDone) -> Result<Option<SystemCommand>, String> {
         WhenDone::Sleep => imp::sleep_command(),
         WhenDone::Shutdown => imp::shutdown_command(),
     };
+    supported(command)
+}
+
+/// Phones have no such program.
+fn supported(command: Option<SystemCommand>) -> Result<Option<SystemCommand>, String> {
     command.map(Some).ok_or_else(|| "not-supported".into())
 }
 
@@ -353,6 +366,25 @@ mod tests {
         let (program, args) = command_for(WhenDone::Shutdown).unwrap().unwrap();
         assert_eq!(program, "shutdown.exe");
         assert_eq!(&args[..3], ["/s", "/t", "30"], "time to save and cancel");
+    }
+
+    /// What would be started is noted instead: this computer stays on.
+    #[test]
+    fn the_program_of_an_action_is_started_with_its_words() {
+        let mut started = Vec::new();
+        let mut note = |program: &str, args: &[&str]| {
+            started.push(format!("{program} {}", args.join(" ")));
+            Ok(())
+        };
+        let command = Ok(Some(("halt", vec!["-n", "now"])));
+        assert_eq!(perform_with(command, &mut note), Ok(()));
+        assert_eq!(perform_with(Ok(None), &mut note), Ok(()));
+        assert_eq!(
+            perform_with(Err("not-supported".into()), &mut note),
+            Err("not-supported".into())
+        );
+        assert_eq!(started, ["halt -n now"]);
+        assert_eq!(supported(None), Err("not-supported".into()));
     }
 
     #[test]

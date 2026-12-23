@@ -80,18 +80,23 @@ pub fn app_info(core: State<'_, Core_>) -> AppInfo {
             .file_path()
             .map(|p| p.to_string_lossy().into_owned()),
         user_agent: user_agent(),
-        // Android starts apps without arguments of their own.
-        args: if cfg!(mobile) {
-            Vec::new()
-        } else {
-            links_in(std::env::args())
-        },
+        args: start_links(cfg!(mobile), std::env::args()),
         channel: crate::updates::channel(),
         last_crash: unseen_crash(&core),
     }
 }
 
 /// What the app was started with, without its name and switches.
+/// The links a start was given. Android starts apps without arguments of
+/// their own.
+fn start_links(mobile: bool, args: impl Iterator<Item = String>) -> Vec<String> {
+    if mobile {
+        Vec::new()
+    } else {
+        links_in(args)
+    }
+}
+
 fn links_in(args: impl Iterator<Item = String>) -> Vec<String> {
     args.skip(1).filter(|a| !a.starts_with("--")).collect()
 }
@@ -842,13 +847,16 @@ pub fn queue_status(core: State<'_, Core_>) -> crate::core::QueueStatus {
 /// shut down. Applies to this session only.
 #[tauri::command(async)]
 pub fn set_when_done(core: State<'_, Core_>, action: crate::power::WhenDone) {
+    core.set_when_done(possible(action, crate::power::CAN_POWER_OFF));
+}
+
+/// Phones cannot be put to sleep or shut down by an app.
+fn possible(action: crate::power::WhenDone, can_power_off: bool) -> crate::power::WhenDone {
     use crate::power::WhenDone;
-    // Phones cannot be put to sleep or shut down by an app.
-    let action = match action {
-        WhenDone::Sleep | WhenDone::Shutdown if !crate::power::CAN_POWER_OFF => WhenDone::Nothing,
+    match action {
+        WhenDone::Sleep | WhenDone::Shutdown if !can_power_off => WhenDone::Nothing,
         other => other,
-    };
-    core.set_when_done(action);
+    }
 }
 
 #[tauri::command(async)]
@@ -955,21 +963,24 @@ fn keep_usable_folder(next: &mut Settings, current: &Settings) {
 
 fn check_folder(dir: &str) -> R<()> {
     let path = Path::new(dir);
-    let fail = |e: std::io::Error| {
-        if cfg!(target_os = "android")
-            && e.kind() == std::io::ErrorKind::PermissionDenied
-            && !shared_storage_writable()
-        {
-            "storage-access".to_string()
-        } else {
-            format!("folder-unwritable: {e}")
-        }
-    };
+    let android = cfg!(target_os = "android");
+    let fail = |e| folder_error(e, android, shared_storage_writable);
     std::fs::create_dir_all(path).map_err(fail)?;
     let probe = path.join(format!(".pawchive-write-test-{}", std::process::id()));
     std::fs::write(&probe, b"").map_err(fail)?;
     let _ = std::fs::remove_file(probe);
     Ok(())
+}
+
+/// Why a folder cannot take files. `android` and `shared` (whether the shared
+/// Download folder can be written) tell a missing permission apart from a
+/// closed folder.
+fn folder_error(e: std::io::Error, android: bool, shared: impl Fn() -> bool) -> String {
+    if android && e.kind() == std::io::ErrorKind::PermissionDenied && !shared() {
+        "storage-access".to_string()
+    } else {
+        format!("folder-unwritable: {e}")
+    }
 }
 
 /// Whether a file can be written in the system's download folder.
@@ -1475,6 +1486,11 @@ async fn open_folder<Rt: Runtime>(app: &AppHandle<Rt>, path: &str) -> R<()> {
     #[cfg(target_os = "android")]
     return crate::android::open_folder(shell_app(app)?, path).await;
     #[cfg(not(target_os = "android"))]
+    open_in_manager(app, path)
+}
+
+#[cfg(not(target_os = "android"))]
+fn open_in_manager<Rt: Runtime>(app: &AppHandle<Rt>, path: &str) -> R<()> {
     opener(app)?
         .open_path(path, None::<&str>)
         .map_err(|e| e.to_string())
@@ -1497,26 +1513,42 @@ pub async fn reveal_path<Rt: Runtime>(app: AppHandle<Rt>, path: String) -> R<boo
         crate::android::open_file(shell_app(&app)?, &path).await?;
         return Ok(true);
     }
-    if p.exists() && !cfg!(target_os = "android") {
-        #[cfg(not(target_os = "android"))]
-        return opener(&app)?
-            .reveal_item_in_dir(&p)
-            .map(|_| true)
-            .map_err(|e| e.to_string());
+    #[cfg(target_os = "android")]
+    {
+        let dir = nearest_folder(&p).ok_or("missing")?.to_string_lossy();
+        open_folder(&app, &dir).await?;
+        Ok(p.exists())
     }
-    let mut dir: Option<&Path> = if p.is_dir() {
-        Some(p.as_path())
-    } else {
-        p.parent()
-    };
-    while let Some(d) = dir {
-        if d.is_dir() {
-            open_folder(&app, &d.to_string_lossy()).await?;
-            return Ok(p.exists());
-        }
-        dir = d.parent();
+    #[cfg(not(target_os = "android"))]
+    show_or_open(
+        &p,
+        |file| {
+            opener(&app)?
+                .reveal_item_in_dir(file)
+                .map_err(|e| e.to_string())
+        },
+        |folder| open_in_manager(&app, &folder.to_string_lossy()),
+    )
+}
+
+/// Shows what is at `path` with `show`, else opens the closest folder still
+/// there with `open`. Says whether the path is there.
+#[cfg(not(target_os = "android"))]
+fn show_or_open(
+    path: &Path,
+    show: impl FnOnce(&Path) -> R<()>,
+    open: impl FnOnce(&Path) -> R<()>,
+) -> R<bool> {
+    if path.exists() {
+        return show(path).map(|()| true);
     }
-    Err("missing".into())
+    open(nearest_folder(path).ok_or("missing")?)?;
+    Ok(path.exists())
+}
+
+/// The path itself when it is a folder, else the closest one above it.
+fn nearest_folder(path: &Path) -> Option<&Path> {
+    path.ancestors().find(|d| d.is_dir())
 }
 
 #[tauri::command(async)]
@@ -1581,7 +1613,11 @@ const MAX_TEXT_FILE: u64 = 8 * 1024 * 1024;
 
 /// A `content://` address from Android's file picker instead of a path.
 fn is_content_uri(path: &str) -> bool {
-    cfg!(target_os = "android") && path.starts_with("content://")
+    content_uri_on(cfg!(target_os = "android"), path)
+}
+
+fn content_uri_on(android: bool, path: &str) -> bool {
+    android && path.starts_with("content://")
 }
 
 /// Writes an export to a path, or on Android to where the save dialog
@@ -2677,6 +2713,74 @@ mod tests {
         );
         let error = rig.fail("ensure_dir", json!({ "path": blocked_folder(&rig) }));
         assert!(error.starts_with("folder-unwritable: "));
+    }
+
+    #[cfg(not(target_os = "android"))]
+    #[test]
+    fn a_file_is_shown_and_a_moved_one_opens_the_closest_folder() {
+        use std::cell::RefCell;
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("a.png");
+        std::fs::write(&file, "x").unwrap();
+        let asked = RefCell::new(Vec::new());
+        let show = |p: &Path| {
+            asked.borrow_mut().push(("show", p.to_path_buf()));
+            Ok(())
+        };
+        let open = |p: &Path| {
+            asked.borrow_mut().push(("open", p.to_path_buf()));
+            Ok(())
+        };
+        assert_eq!(show_or_open(&file, show, open), Ok(true));
+        let moved = dir.path().join("gone").join("b.png");
+        assert_eq!(show_or_open(&moved, show, open), Ok(false));
+        let folder = dir.path().to_path_buf();
+        assert_eq!(*asked.borrow(), [("show", file), ("open", folder)]);
+        // What the system refuses is said.
+        let refuse = |_: &Path| Err("refused".to_string());
+        assert_eq!(
+            show_or_open(&moved, refuse, refuse),
+            Err("refused".to_string())
+        );
+    }
+
+    #[test]
+    fn what_phones_cannot_do_is_left_out() {
+        use crate::power::WhenDone;
+        for action in [WhenDone::Sleep, WhenDone::Shutdown] {
+            assert_eq!(possible(action, false), WhenDone::Nothing);
+            assert_eq!(possible(action, true), action);
+        }
+        assert_eq!(possible(WhenDone::Quit, false), WhenDone::Quit);
+        let args = || {
+            ["app", "--minimized", "https://pawchive.pw/patreon/user/1"]
+                .into_iter()
+                .map(String::from)
+        };
+        assert_eq!(start_links(true, args()), Vec::<String>::new());
+        assert_eq!(
+            start_links(false, args()),
+            ["https://pawchive.pw/patreon/user/1"]
+        );
+        assert!(content_uri_on(true, "content://documents/1"));
+        assert!(!content_uri_on(true, "/sdcard/a.txt"));
+        assert!(!content_uri_on(false, "content://documents/1"));
+    }
+
+    #[test]
+    fn a_folder_android_refuses_asks_for_access_only_when_access_is_missing() {
+        use std::io::{Error, ErrorKind};
+        let denied = || Error::from(ErrorKind::PermissionDenied);
+        assert_eq!(folder_error(denied(), true, || false), "storage-access");
+        // The shared folder takes files: only this one is closed to apps.
+        for (android, shared, kind) in [
+            (true, true, ErrorKind::PermissionDenied),
+            (false, false, ErrorKind::PermissionDenied),
+            (true, false, ErrorKind::NotFound),
+        ] {
+            let error = folder_error(Error::from(kind), android, || shared);
+            assert!(error.starts_with("folder-unwritable: "), "{error}");
+        }
     }
 
     #[test]

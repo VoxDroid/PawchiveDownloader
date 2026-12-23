@@ -164,6 +164,7 @@ pub fn choose_target(
 
 pub async fn sha256_file(path: PathBuf) -> std::io::Result<String> {
     tokio::task::spawn_blocking(move || {
+        seam!("hash", path.display());
         let mut file = std::fs::File::open(&path)?;
         let mut hasher = Sha256::new();
         let mut buf = vec![0u8; 1 << 20];

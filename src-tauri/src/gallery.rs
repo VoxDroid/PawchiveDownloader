@@ -173,28 +173,26 @@ fn scan_within(roots: &[PathBuf], mut budget: usize) -> Vec<Found> {
                 if entry.file_name().to_string_lossy().starts_with('.') {
                     continue;
                 }
-                let Ok(kind) = entry.file_type() else {
-                    continue;
-                };
+                // (What is gone since it was listed is neither.)
+                let kind = entry.file_type().ok();
                 let path = entry.path();
-                if kind.is_dir() {
+                if kind.is_some_and(|k| k.is_dir()) {
                     if depth < SCAN_DEPTH {
                         stack.push((path, depth + 1));
                     }
-                } else if kind.is_file() && kind_of(&path).is_some() {
-                    let Ok(meta) = entry.metadata() else {
-                        continue;
-                    };
-                    let modified = meta
-                        .modified()
-                        .ok()
-                        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                        .map_or(0, |d| d.as_millis() as i64);
-                    out.push(Found {
-                        path,
-                        size: meta.len(),
-                        modified,
-                    });
+                } else if kind.is_some_and(|k| k.is_file()) && kind_of(&path).is_some() {
+                    out.extend(entry.metadata().ok().map(|meta| {
+                        let modified = meta
+                            .modified()
+                            .ok()
+                            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                            .map_or(0, |d| d.as_millis() as i64);
+                        Found {
+                            path,
+                            size: meta.len(),
+                            modified,
+                        }
+                    }));
                 }
             }
         }
@@ -206,9 +204,14 @@ fn scan_within(roots: &[PathBuf], mut budget: usize) -> Vec<Found> {
 /// file system ignores case (Windows, macOS, Android's shared storage). On
 /// Linux `Art` and `art` are two folders, and both are scanned.
 pub fn fold_path(path: &Path) -> String {
-    let text = path.to_string_lossy().replace('\\', "/");
+    let any_case = cfg!(any(windows, target_os = "macos", target_os = "android"));
+    fold_text(&path.to_string_lossy(), any_case)
+}
+
+fn fold_text(path: &str, any_case: bool) -> String {
+    let text = path.replace('\\', "/");
     let text = text.trim_end_matches('/');
-    if cfg!(any(windows, target_os = "macos", target_os = "android")) {
+    if any_case {
         text.to_lowercase()
     } else {
         text.to_string()
@@ -739,6 +742,16 @@ fn read_range(header: &str, len: u64) -> Range {
     Range::Span(start, end.map_or(most, |e| e.min(most)))
 }
 
+/// What a file that cannot be read is answered with: without the memory for
+/// it (now), or broken.
+fn status_of(error: std::io::ErrorKind) -> u16 {
+    if error == std::io::ErrorKind::OutOfMemory {
+        503
+    } else {
+        500
+    }
+}
+
 /// Reads `want` bytes at `start`, failing rather than aborting the app when
 /// the memory is not there. Stops early (and fails) if the file shrank.
 fn read_exactly(path: &Path, start: u64, want: u64) -> std::io::Result<Vec<u8>> {
@@ -826,13 +839,7 @@ pub fn serve_file(path: &Path, range: Option<&str>) -> Served {
         }
         Some(Range::Unreadable) | None => None,
     };
-    let failed = |e: std::io::Error| {
-        Served::status(if e.kind() == std::io::ErrorKind::OutOfMemory {
-            503
-        } else {
-            500
-        })
-    };
+    let failed = |e: std::io::Error| Served::status(status_of(e.kind()));
     match wanted {
         Some((start, end)) => match read_exactly(path, start, end - start + 1) {
             Ok(body) => {
@@ -1037,6 +1044,12 @@ mod tests {
             (None, None, "wallpapers")
         );
         assert_eq!(p.creator.as_deref(), Some("misc"));
+    }
+
+    #[test]
+    fn paths_compare_with_one_slash_and_any_case_only_where_it_does_not_count() {
+        assert_eq!(fold_text("C:\\Art\\", true), "c:/art");
+        assert_eq!(fold_text("/home/Art/", false), "/home/Art");
     }
 
     #[test]
@@ -1412,6 +1425,13 @@ mod tests {
         // More than there is memory for: refused, not an abort.
         let err = read_exactly(&video, 0, u64::MAX).unwrap_err();
         assert_eq!(err.kind(), std::io::ErrorKind::OutOfMemory);
+    }
+
+    #[test]
+    fn a_file_there_is_no_memory_for_may_be_asked_again() {
+        use std::io::ErrorKind;
+        assert_eq!(status_of(ErrorKind::OutOfMemory), 503);
+        assert_eq!(status_of(ErrorKind::PermissionDenied), 500);
     }
 
     #[test]

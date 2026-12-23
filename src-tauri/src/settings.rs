@@ -191,11 +191,14 @@ pub fn download_root() -> Option<std::path::PathBuf> {
 }
 
 pub fn default_download_dir() -> String {
-    DOWNLOAD_ROOT
-        .get()
-        .cloned()
-        .or_else(dirs::download_dir)
-        .or_else(dirs::home_dir)
+    let root = DOWNLOAD_ROOT.get().cloned();
+    download_dir_in(root.or_else(dirs::download_dir).or_else(dirs::home_dir))
+}
+
+/// The app's folder in `folder`, or in the program's own when the system has
+/// neither a download nor a home folder.
+fn download_dir_in(folder: Option<std::path::PathBuf>) -> String {
+    folder
         .map(|d| d.join("Pawchive").to_string_lossy().into_owned())
         .unwrap_or_else(|| "Pawchive".into())
 }
@@ -204,12 +207,16 @@ pub fn default_download_dir() -> String {
 /// app can only write to shared storage (a backup made on a computer may
 /// name a folder that does not exist there).
 pub fn usable_download_dir(path: &str) -> bool {
+    usable_on(path, cfg!(target_os = "android"))
+}
+
+fn usable_on(path: &str, android: bool) -> bool {
     let p = std::path::Path::new(path);
     // A file of that name (a backup from another computer) is no folder.
     if !p.is_absolute() || p.is_file() {
         return false;
     }
-    if cfg!(target_os = "android") {
+    if android {
         return in_shared_storage(path);
     }
     true
@@ -545,6 +552,31 @@ mod tests {
         let dir = exe.parent().unwrap();
         assert!(usable_download_dir(dir.to_str().unwrap()));
         assert!(!usable_download_dir("relative/folder"));
+    }
+
+    #[test]
+    fn on_android_only_shared_storage_takes_downloads() {
+        // (An absolute path here, whatever Android would call one.)
+        let elsewhere = std::env::temp_dir().join("pawchive");
+        let elsewhere = elsewhere.to_str().unwrap();
+        assert!(usable_on(elsewhere, false));
+        assert!(!usable_on(elsewhere, true));
+    }
+
+    #[test]
+    fn a_system_without_folders_keeps_downloads_by_the_program() {
+        assert_eq!(download_dir_in(None), "Pawchive");
+        let home = std::path::PathBuf::from("home");
+        let there = home.join("Pawchive").to_string_lossy().into_owned();
+        assert_eq!(download_dir_in(Some(home)), there);
+    }
+
+    #[test]
+    fn a_time_that_is_no_time_is_refused() {
+        assert_eq!(parse_clock(" 07:05 "), Some((7, 5)));
+        for text in ["7", "aa:00", "07:bb", "24:00", "07:60", "-1:00"] {
+            assert_eq!(parse_clock(text), None, "{text}");
+        }
     }
 
     #[test]
