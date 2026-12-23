@@ -163,6 +163,9 @@ pub enum PageRef {
         creator_id: String,
         offset: u32,
         query: Option<String>,
+        /// Only the posts with this tag (`?tag=`).
+        #[serde(default)]
+        tag: Option<String>,
     },
     #[serde(rename_all = "camelCase")]
     Listing {
@@ -214,15 +217,13 @@ pub fn parse_page_url(input: &str) -> PageRef {
         })
         .unwrap_or_default();
     let mut query = None;
+    let mut tag = None;
     let mut offset = None;
     for (k, v) in url.query_pairs() {
+        let filled = || Some(v.trim().to_string()).filter(|v| !v.is_empty());
         match k.as_ref() {
-            "q" => {
-                let v = v.trim().to_string();
-                if !v.is_empty() {
-                    query = Some(v);
-                }
-            }
+            "q" => query = filled().or(query),
+            "tag" => tag = filled().or(tag),
             "o" => offset = Some(v.into_owned()),
             _ => {}
         }
@@ -249,6 +250,7 @@ pub fn parse_page_url(input: &str) -> PageRef {
                 creator_id: creator_id.clone(),
                 offset,
                 query,
+                tag,
             };
         }
         return PageRef::Other;
@@ -289,11 +291,13 @@ pub fn extract_links(text: &str) -> Vec<(String, PageRef)> {
                 service,
                 creator_id,
                 query,
+                tag,
                 ..
             } => {
                 format!(
-                    "c:{service}:{creator_id}:{}",
-                    query.clone().unwrap_or_default()
+                    "c:{service}:{creator_id}:{}:{}",
+                    enc(query.as_deref().unwrap_or_default()),
+                    enc(tag.as_deref().unwrap_or_default())
                 )
             }
             PageRef::Listing {
@@ -365,11 +369,12 @@ pub mod api {
         let (site, bare) = split_service(service);
         format!("{}/{}/user/{}", site.api_base(), enc(bare), enc(creator_id))
     }
-    fn paged(base: String, offset: u32, query: Option<&str>) -> String {
+    fn paged(base: String, offset: u32, query: Option<&str>, tag: Option<&str>) -> String {
         let mut url = format!("{base}?o={offset}");
-        if let Some(q) = query.filter(|q| !q.is_empty()) {
-            url.push_str("&q=");
-            url.push_str(&enc(q));
+        for (name, value) in [("q", query), ("tag", tag)] {
+            if let Some(value) = value.filter(|v| !v.is_empty()) {
+                url.push_str(&format!("&{name}={}", enc(value)));
+            }
         }
         url
     }
@@ -386,6 +391,10 @@ pub mod api {
     pub fn comments(service: &str, creator_id: &str, post_id: &str) -> String {
         format!("{}/comments", post(service, creator_id, post_id))
     }
+    /// Every earlier state of a post, with its text and files.
+    pub fn older(service: &str, creator_id: &str, post_id: &str) -> String {
+        format!("{}/revisions", post(service, creator_id, post_id))
+    }
     pub fn creators(site: Site) -> String {
         format!("{}/creators", site.api_base())
     }
@@ -400,15 +409,17 @@ pub mod api {
         creator_id: &str,
         offset: u32,
         query: Option<&str>,
+        tag: Option<&str>,
     ) -> String {
         paged(
             format!("{}/posts", creator_base(service, creator_id)),
             offset,
             query,
+            tag,
         )
     }
     pub fn recent_posts(site: Site, offset: u32, query: Option<&str>) -> String {
-        paged(format!("{}/posts", site.api_base()), offset, query)
+        paged(format!("{}/posts", site.api_base()), offset, query, None)
     }
 }
 
@@ -498,7 +509,8 @@ mod tests {
                 service: "fanbox".into(),
                 creator_id: "9".into(),
                 offset: 50,
-                query: Some("cat".into())
+                query: Some("cat".into()),
+                tag: None,
             }
         );
         assert_eq!(
@@ -560,7 +572,7 @@ mod tests {
     #[test]
     fn builds_api_urls_with_encoding() {
         assert_eq!(
-            api::creator_posts("patreon", "1", 50, Some("a b")),
+            api::creator_posts("patreon", "1", 50, Some("a b"), None),
             "https://pawchive.pw/api/v1/patreon/user/1/posts?o=50&q=a%20b"
         );
         assert_eq!(
@@ -733,5 +745,48 @@ mod hostile {
             parse_page_url("HTTPS://PAWCHIVE.PW/patreon/user/1/post/2"),
             PageRef::Post { .. }
         ));
+    }
+
+    #[test]
+    fn reads_the_tag_of_a_creator_link() {
+        let read = |link: &str| match parse_page_url(link) {
+            PageRef::Creator { query, tag, .. } => (query, tag),
+            other => panic!("{other:?}"),
+        };
+        let some = |text: &str| Some(text.to_string());
+        let base = "https://pawchive.pw/patreon/user/7";
+        assert_eq!(
+            read(&format!("{base}?tag=Fan%20Art")),
+            (None, some("Fan Art"))
+        );
+        assert_eq!(
+            read(&format!("{base}?tag=a+b&q=c")),
+            (some("c"), some("a b"))
+        );
+        // An empty one is none, and does not undo one before it.
+        assert_eq!(read(&format!("{base}?tag=%20")), (None, None));
+        assert_eq!(
+            read(&format!("{base}?tag=x&tag=&q=y&q=")),
+            (some("y"), some("x"))
+        );
+        // Links that differ in the tag alone are two.
+        let text = format!("{base}?tag=a {base}?tag=b {base} {base}?tag=a {base}?q=a");
+        assert_eq!(extract_links(&text).len(), 4);
+        // Saved by a version without tags.
+        let old =
+            r#"{"kind":"creator","service":"patreon","creatorId":"7","offset":0,"query":null}"#;
+        assert!(matches!(
+            serde_json::from_str(old).unwrap(),
+            PageRef::Creator { tag: None, .. }
+        ));
+        let api = |q, tag| api::creator_posts("patreon", "7", 0, q, tag);
+        let list = "https://pawchive.pw/api/v1/patreon/user/7/posts?o=0";
+        assert_eq!(api(None, Some("a&b")), format!("{list}&tag=a%26b"));
+        assert_eq!(api(Some("c"), Some("d")), format!("{list}&q=c&tag=d"));
+        assert_eq!(api(None, Some("")), list);
+        assert_eq!(
+            api::older("fanbox@kemono", "7", "8"),
+            "https://kemono.cr/api/v1/fanbox/user/7/post/8/revisions"
+        );
     }
 }

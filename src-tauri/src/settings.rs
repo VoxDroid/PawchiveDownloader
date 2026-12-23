@@ -121,6 +121,10 @@ pub struct Settings {
     pub save_comments: bool,
     /// Creator downloads also save the creator's announcements.
     pub save_announcements: bool,
+    /// Also save what older versions of edited posts had.
+    pub save_older: bool,
+    /// Give downloaded files the date of their post.
+    pub post_dates: bool,
     pub categories: BTreeMap<FileCategory, bool>,
     /// Bytes per second over all transfers; 0 is unlimited.
     pub speed_limit_kbps: u32,
@@ -265,6 +269,8 @@ impl Default for Settings {
             save_links: true,
             save_comments: false,
             save_announcements: false,
+            save_older: false,
+            post_dates: false,
             categories: FileCategory::ALL.iter().map(|c| (*c, true)).collect(),
             speed_limit_kbps: 0,
             keep_awake: true,
@@ -442,6 +448,8 @@ fn coerce_or(input: &Value, d: Settings) -> Settings {
         save_links: boolean(g("saveLinks"), d.save_links),
         save_comments: boolean(g("saveComments"), d.save_comments),
         save_announcements: boolean(g("saveAnnouncements"), d.save_announcements),
+        save_older: boolean(g("saveOlder"), d.save_older),
+        post_dates: boolean(g("postDates"), d.post_dates),
         categories,
         speed_limit_kbps: int_in(g("speedLimitKbps"), 0, 1_000_000, d.speed_limit_kbps),
         keep_awake: boolean(g("keepAwake"), d.keep_awake),

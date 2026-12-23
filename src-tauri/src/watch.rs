@@ -13,6 +13,8 @@ use crate::jobs::engine::{now_ms, Engine};
 use crate::jobs::model::{CreatorInfo, JobOverrides, JobRequest, PostRef};
 use crate::logs::Logger;
 use crate::pawchive::client::{ApiError, PawchiveClient};
+use crate::pawchive::types::Post;
+use crate::pawchive::urls::PAGE_SIZE;
 use crate::settings::Settings;
 use crate::store::records::{total_new, NewPost, WatchEntry};
 use crate::store::Store;
@@ -27,6 +29,23 @@ pub struct CheckReport {
     pub checked: u32,
     pub found: u32,
     pub failed: u32,
+}
+
+/// Older pages looked through for posts the site added late...
+const LATE_PAGES: u32 = 4;
+/// ...at most once in this time per creator.
+const LATE_EVERY_MS: i64 = 24 * 60 * 60 * 1000;
+/// Up to this many posts found late are downloaded without being asked.
+const LATE_AUTO: usize = 25;
+
+/// What a look for late posts found.
+struct Late {
+    posts: Vec<Post>,
+    /// When the site last had news of the creator.
+    updated: String,
+    /// Whether older pages were read (not when there is nothing to compare
+    /// with yet).
+    looked: bool,
 }
 
 pub struct Watcher {
@@ -137,22 +156,41 @@ impl Watcher {
             }
             let page = self
                 .client
-                .get_creator_page(&target.service, &target.creator_id, 0, None, cancel)
+                .get_creator_page(&target.service, &target.creator_id, 0, None, None, cancel)
                 .await;
             if matches!(page, Err(ApiError::Cancelled)) {
                 break;
             }
             report.checked += 1;
+            // On a page that is not full, every post there is was seen.
+            let late = match &page {
+                Ok(page) if page.full() => self.late_posts(&target, cancel).await,
+                _ => None,
+            };
             let outcome = self.update(|entries| {
                 let entry = entries.iter_mut().find(|e| e.key == target.key)?;
                 Some(match &page {
                     Ok(page) => {
-                        let found = entry.apply_check(&page.posts, now_ms());
+                        let mut found = entry.apply_check(&page.posts, now_ms());
+                        let mut to_get = found.len();
+                        if let Some(late) = &late {
+                            found.extend(entry.add_late(&late.posts));
+                            // A site can take in all a creator ever posted at
+                            // once. That is shown, not downloaded unasked.
+                            if found.len() - to_get <= LATE_AUTO {
+                                to_get = found.len();
+                            }
+                            entry.updated_seen = Some(late.updated.clone());
+                            if late.looked {
+                                entry.late_checked_at = Some(now_ms());
+                            }
+                        }
                         // Posts to download are taken off the new ones in the
                         // same step, so "Download new" clicked meanwhile does
                         // not queue them again.
                         let claimed: Vec<String> = if entry.auto_download {
-                            let ids: Vec<String> = found.iter().map(|p| p.id.clone()).collect();
+                            let ids: Vec<String> =
+                                found[..to_get].iter().map(|p| p.id.clone()).collect();
                             entry.mark_seen(Some(&ids));
                             ids
                         } else {
@@ -202,6 +240,43 @@ impl Watcher {
         self.checking.store(false, Ordering::Relaxed);
         self.changed();
         report
+    }
+
+    /// Looks for posts that the site added since the last look but that have
+    /// an older date than the newest page of posts. None when there is
+    /// nothing to look for, or when the look has to wait or did not work:
+    /// then the next check goes by the same time again.
+    async fn late_posts(&self, entry: &WatchEntry, cancel: &CancellationToken) -> Option<Late> {
+        let (service, id) = (&entry.service, &entry.creator_id);
+        let creator = self.client.get_creator(service, id, cancel).await.ok()?;
+        let updated = creator.updated?;
+        let mut late = Late {
+            posts: Vec::new(),
+            updated,
+            looked: false,
+        };
+        let Some(seen) = &entry.updated_seen else {
+            return Some(late);
+        };
+        let waits = |at: i64| (0..LATE_EVERY_MS).contains(&(now_ms() - at));
+        if late.updated <= *seen || entry.late_checked_at.is_some_and(waits) {
+            return None;
+        }
+        late.looked = true;
+        for n in 1..=LATE_PAGES {
+            let page = self
+                .client
+                .get_creator_page(service, id, n * PAGE_SIZE, None, None, cancel)
+                .await
+                .ok()?;
+            let full = page.full();
+            let added = |p: &Post| p.added.as_ref().is_some_and(|a| a > seen);
+            late.posts.extend(page.posts.into_iter().filter(added));
+            if !full {
+                break;
+            }
+        }
+        Some(late)
     }
 
     /// Queues posts of a watched creator for download.

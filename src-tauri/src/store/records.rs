@@ -145,6 +145,13 @@ pub struct WatchEntry {
     /// How this creator's new posts are downloaded.
     #[serde(default)]
     pub options: WatchOptions,
+    /// When the site last had news of this creator, as of the last look for
+    /// posts it added late (see `add_late`).
+    #[serde(default)]
+    pub updated_seen: Option<String>,
+    /// When older pages were last looked through for such posts.
+    #[serde(default)]
+    pub late_checked_at: Option<i64>,
 }
 
 /// Per-creator choices for the watchlist; empty fields use the settings.
@@ -176,6 +183,8 @@ impl WatchEntry {
             error: None,
             auto_download: false,
             options: WatchOptions::default(),
+            updated_seen: None,
+            late_checked_at: None,
         }
     }
 
@@ -183,33 +192,48 @@ impl WatchEntry {
     /// only records a baseline, so following a creator does not flag their
     /// whole back catalogue as new. Returns the posts found new this time.
     pub fn apply_check(&mut self, page: &[Post], now: i64) -> Vec<NewPost> {
-        let seen: HashSet<&String> = self.seen_ids.iter().collect();
         // No successful check yet: never checked, or every check so far
         // failed (offline, the site down). A failed first check must not
         // turn the next good one into "the whole first page is new".
         let baseline =
             self.seen_ids.is_empty() && (self.last_checked_at.is_none() || self.error.is_some());
-        let mut known: HashSet<String> = self.new_posts.iter().map(|p| p.id.clone()).collect();
-        let found: Vec<NewPost> = if baseline {
-            vec![]
-        } else {
+        let found = if baseline { vec![] } else { self.unseen(page) };
+        self.remember(page, &found);
+        self.last_checked_at = Some(now);
+        self.error = None;
+        found
+    }
+
+    /// Takes in posts the site added late: their date is an old one, so they
+    /// are not among the newest. Returns the ones that are new here.
+    pub fn add_late(&mut self, late: &[Post]) -> Vec<NewPost> {
+        let found = self.unseen(late);
+        self.remember(late, &found);
+        found
+    }
+
+    /// The posts that are neither seen nor among the new ones.
+    fn unseen(&self, posts: &[Post]) -> Vec<NewPost> {
+        let new = self.new_posts.iter().map(|p| &p.id);
+        let mut known: HashSet<&String> = self.seen_ids.iter().chain(new).collect();
+        posts
+            .iter()
             // `insert` also drops a post the site lists twice.
-            page.iter()
-                .filter(|p| !seen.contains(&p.id) && known.insert(p.id.clone()))
-                .map(|p| NewPost {
-                    id: p.id.clone(),
-                    title: p.title.clone(),
-                    published: p.published.clone(),
-                    files: u32::try_from(p.files.len()).unwrap_or(u32::MAX),
-                })
-                .collect()
-        };
-        let mut new_posts = found.clone();
-        new_posts.append(&mut self.new_posts);
-        self.new_posts = new_posts;
+            .filter(|p| known.insert(&p.id))
+            .map(|p| NewPost {
+                id: p.id.clone(),
+                title: p.title.clone(),
+                published: p.published.clone(),
+                files: u32::try_from(p.files.len()).unwrap_or(u32::MAX),
+            })
+            .collect()
+    }
+
+    fn remember(&mut self, posts: &[Post], found: &[NewPost]) {
+        self.new_posts.splice(0..0, found.iter().cloned());
         let mut ids: Vec<String> = Vec::new();
         let mut unique = HashSet::new();
-        for id in page
+        for id in posts
             .iter()
             .map(|p| p.id.clone())
             .chain(self.seen_ids.drain(..))
@@ -220,9 +244,6 @@ impl WatchEntry {
         }
         ids.truncate(SEEN_LIMIT);
         self.seen_ids = ids;
-        self.last_checked_at = Some(now);
-        self.error = None;
-        found
     }
 
     pub fn mark_seen(&mut self, ids: Option<&[String]>) {

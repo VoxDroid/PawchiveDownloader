@@ -2,13 +2,15 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::naming::sanitize::sanitize_path;
+use sha2::{Digest, Sha256};
+
+use crate::naming::sanitize::{sanitize_path, sanitize_segment};
 use crate::naming::template::{
-    build_archive_path, build_file_path, build_folder_path, NameContext,
+    build_archive_path, build_file_path, build_folder_path, parse_date, NameContext,
 };
 use crate::pawchive::links::links_text;
 use crate::pawchive::normalize::html_to_text;
-use crate::pawchive::types::{FileCategory, Post, PostFile};
+use crate::pawchive::types::{FileCategory, Older, Post, PostFile};
 use crate::settings::{ContentFormat, DownloadMode, PreviewOnlyAction};
 
 use super::filter::remove_words;
@@ -110,6 +112,7 @@ pub fn metadata_json(post: &Post, creator: Option<&CreatorInfo>) -> String {
         "added": post.added,
         "edited": post.edited,
         "tags": post.tags,
+        "embed": post.embed,
         "url": post.url,
         "files": files,
     });
@@ -126,8 +129,13 @@ fn escape_html(text: &str) -> String {
 
 fn content_html_document(post: &Post) -> String {
     let title = escape_html(&post.title);
+    let embed = post.embed.as_ref().map_or_else(String::new, |e| {
+        let url = escape_html(&e.url);
+        let name = escape_html(e.title.as_deref().unwrap_or(&e.url));
+        format!("<p>Embedded: <a href=\"{url}\">{name}</a></p>\n")
+    });
     format!(
-        "<!doctype html>\n<html><head><meta charset=\"utf-8\"><title>{title}</title></head>\n<body>\n<h1>{title}</h1>\n<p><a href=\"{url}\">{url}</a></p>\n{body}\n</body></html>\n",
+        "<!doctype html>\n<html><head><meta charset=\"utf-8\"><title>{title}</title></head>\n<body>\n<h1>{title}</h1>\n<p><a href=\"{url}\">{url}</a></p>\n{embed}{body}\n</body></html>\n",
         url = escape_html(&post.url),
         body = post.content_html
     )
@@ -139,6 +147,14 @@ fn content_text(post: &Post) -> String {
         header.push(format!("Published: {p}"));
     }
     header.push(post.url.clone());
+    if let Some(embed) = &post.embed {
+        let title = embed.title.as_deref().map(|t| format!(" ({t})"));
+        header.push(format!(
+            "Embedded: {}{}",
+            embed.url,
+            title.unwrap_or_default()
+        ));
+    }
     let header: Vec<_> = header.into_iter().filter(|s| !s.is_empty()).collect();
     format!(
         "{}\n\n{}\n",
@@ -231,6 +247,8 @@ fn base_item(post: &Post, id: String, label: String, path: String, kind: ItemKin
         auto_retries: 0,
         passwords: Vec::new(),
         force: false,
+        date: None,
+        sizes: None,
         kind,
     }
 }
@@ -326,6 +344,145 @@ pub fn plan_post(
     known: &HashSet<String>,
     now_ms: i64,
 ) -> Vec<Item> {
+    let mut items = plan_items(post, creator, options, file_indexes, known, now_ms);
+    let sizes = options.filter.sizes().filter(|_| file_indexes.is_none());
+    for item in &mut items {
+        item.date = date_of(post, options);
+        item.sizes = sizes.filter(|_| !item.fallback);
+    }
+    items
+}
+
+/// The date the files of a post get, when they are to have the post's.
+fn date_of(post: &Post, options: &JobOptions) -> Option<i64> {
+    let at = parse_date(post.published.as_deref()).filter(|_| options.post_dates)?;
+    Some(at.timestamp_millis()).filter(|ms| *ms > 0)
+}
+
+/// What tells a file of a post from others: its content, or where it is. One
+/// the site has only as a preview goes by the same content as the full one an
+/// older version can still have, and does not stand for it.
+fn file_mark(file: &PostFile) -> String {
+    let mark = file.hash.as_ref().unwrap_or(&file.path);
+    if file.preview_only {
+        format!("preview:{mark}")
+    } else {
+        mark.clone()
+    }
+}
+
+/// What tells the text of a post (with its title) from another.
+fn text_mark(post: &Post) -> String {
+    let text = format!("{}\n{}", post.title, html_to_text(&post.content_html));
+    format!("text:{}", hex::encode(Sha256::digest(text.as_bytes())))
+}
+
+/// The files older versions of a post had and the newer ones have not, and
+/// their texts, each version in a folder beside the list of them. Returns
+/// that list and the items.
+pub fn plan_older(
+    item: &Item,
+    older: &[Older],
+    creator: Option<&CreatorInfo>,
+    options: &JobOptions,
+    known: &HashSet<String>,
+    now_ms: i64,
+) -> (String, Vec<Item>) {
+    let ItemKind::Older { title, url, now } = &item.kind else {
+        return Default::default();
+    };
+    let mut seen: HashSet<String> = now.iter().cloned().collect();
+    let base = item.path.rfind('/').map_or("", |slash| &item.path[..slash]);
+    let matcher = options.filter.matcher();
+    let mut list = format!(
+        "{title}\n{url}\n\nOlder versions of this post: {}\n",
+        older.len()
+    );
+    // The post's page has links only for the files it has now, and one of them
+    // can have the name of an old one: these files are never asked for there.
+    let options = &JobOptions {
+        preview_only: match options.preview_only {
+            PreviewOnlyAction::Relay if options.thumbnail_fallback => PreviewOnlyAction::Thumbnail,
+            PreviewOnlyAction::Relay => PreviewOnlyAction::Skip,
+            chosen => chosen,
+        },
+        ..options.clone()
+    };
+    let mut items = Vec::new();
+    for Older { id, post } in older {
+        let day = [&post.edited, &post.published, &post.added];
+        let day = day.into_iter().flatten().next();
+        let day = parse_date(day.map(String::as_str)).map(|d| d.format("%Y-%m-%d ").to_string());
+        let name = sanitize_segment(&format!("{}({id})", day.unwrap_or_default()), "version");
+        let folder = format!("{base}/{name}");
+        list.push_str(&format!("\n{name}\n  {}\n", post.title));
+        let start = items.len();
+        let mut names = HashMap::new();
+        for file in &post.files {
+            let full = file.hash.as_ref().is_some_and(|h| seen.contains(h));
+            let fresh = seen.insert(file_mark(file)) && !full;
+            let wanted = options.categories.contains(&file.category) && matcher.accepts_file(file);
+            let state = if fresh {
+                ""
+            } else {
+                " (also in a newer version)"
+            };
+            list.push_str(&format!("  - {}{state}\n", file.name));
+            if !fresh || !wanted {
+                continue;
+            }
+            let mut planned = plan_file(post, creator, file, options, known, now_ms);
+            let path = format!("{folder}/{}", planned.entry_name);
+            planned.path = free_name(&path, file.hash.as_deref(), &mut names);
+            let mut found = file_item(post, &planned);
+            found.id = format!("{}:older:{id}:{}", post.id, file.index);
+            found.sizes = options.filter.sizes().filter(|_| !found.fallback);
+            items.push(found);
+        }
+        let has_text = !html_to_text(&post.content_html).is_empty();
+        if has_text && seen.insert(text_mark(post)) {
+            for (name, text) in post_texts(post, options.save_content) {
+                items.push(base_item(
+                    post,
+                    format!("{}:older:{id}:{name}", post.id),
+                    name.to_string(),
+                    format!("{folder}/{name}"),
+                    ItemKind::Text { text },
+                ));
+            }
+        }
+        for new in &mut items[start..] {
+            // They belong to the post the list is for, whatever the site
+            // says in the old version.
+            new.post = item.post.clone();
+            new.date = date_of(post, options).or(item.date);
+            new.passwords = item.passwords.clone();
+            new.force = item.force;
+        }
+    }
+    (list, items)
+}
+
+/// The text of a post in the formats asked for.
+fn post_texts(post: &Post, format: ContentFormat) -> Vec<(&'static str, String)> {
+    let mut texts = Vec::new();
+    if matches!(format, ContentFormat::Txt | ContentFormat::Both) {
+        texts.push(("content.txt", content_text(post)));
+    }
+    if matches!(format, ContentFormat::Html | ContentFormat::Both) {
+        texts.push(("content.html", content_html_document(post)));
+    }
+    texts
+}
+
+fn plan_items(
+    post: &Post,
+    creator: Option<&CreatorInfo>,
+    options: &JobOptions,
+    file_indexes: Option<&[u32]>,
+    known: &HashSet<String>,
+    now_ms: i64,
+) -> Vec<Item> {
     let chosen: Vec<&PostFile> = match file_indexes {
         Some(indexes) => post
             .files
@@ -370,18 +527,17 @@ pub fn plan_post(
         && planned
             .iter()
             .all(|p| p.skip == Some(SkipReason::Duplicate));
-    let has_content = !already_saved && !html_to_text(&post.content_html).is_empty();
+    // (A post can be nothing but a video from elsewhere.)
+    let has_content =
+        !already_saved && (post.embed.is_some() || !html_to_text(&post.content_html).is_empty());
     // The thumbnail mode always keeps the description, like KemonoDownloader's.
     let content = if thumbnails && options.save_content == ContentFormat::None {
         ContentFormat::Txt
     } else {
         options.save_content
     };
-    if has_content && matches!(content, ContentFormat::Txt | ContentFormat::Both) {
-        texts.push(("content.txt", content_text(post)));
-    }
-    if has_content && matches!(content, ContentFormat::Html | ContentFormat::Both) {
-        texts.push(("content.html", content_html_document(post)));
+    if has_content {
+        texts = post_texts(post, content);
     }
     if options.save_metadata {
         texts.push(("post.json", metadata_json(post, creator)));
@@ -396,7 +552,7 @@ pub fn plan_post(
     let shared_folder = !per_post_folder(&options.folder_template);
     // The id goes into a file name here, so it is cleaned like one: an id
     // such as `../x` must not lead out of the download folder.
-    let safe_id = crate::naming::sanitize::sanitize_segment(&post.id, "post");
+    let safe_id = sanitize_segment(&post.id, "post");
     let text_item = |name: &str, text: &String| {
         let file = if shared_folder {
             format!("{safe_id}_{name}")
@@ -444,6 +600,38 @@ pub fn plan_post(
                 url: post.url.clone(),
             },
         )
+    });
+
+    // Older versions are looked up when the item runs, too, and lie in a
+    // folder of their own: next to the archive in ZIP mode. Also when all of
+    // the post is there already: this may be new to it.
+    let older = (options.save_older && !thumbnails && post.may_have_older()).then(|| {
+        let folder = if options.mode == DownloadMode::Zip {
+            let archive = build_archive_path(
+                &options.folder_template,
+                &options.archive_template,
+                &folder_ctx,
+            );
+            format!("{} - older versions", archive.trim_end_matches(".zip"))
+        } else if shared_folder {
+            in_folder(&format!("{safe_id}_older versions"))
+        } else {
+            in_folder("Older versions")
+        };
+        let marks = post.files.iter().map(file_mark);
+        let mut item = base_item(
+            post,
+            format!("{}:older", post.id),
+            "versions.txt".into(),
+            sanitize_path(&format!("{folder}/versions.txt")),
+            ItemKind::Older {
+                title: post.title.clone(),
+                url: post.url.clone(),
+                now: marks.chain([text_mark(post)]).collect(),
+            },
+        );
+        item.passwords = post.passwords.clone();
+        item
     });
 
     // Files the post shares on Mega, Google Drive and other hosts.
@@ -499,6 +687,7 @@ pub fn plan_post(
         }
         items.extend(texts.iter().map(|(n, t)| text_item(n, t)));
         items.extend(comments);
+        items.extend(older);
         items.extend(outside);
         return items;
     }
@@ -535,6 +724,7 @@ pub fn plan_post(
             category: p.file.category,
             fetched: false,
             failed: false,
+            preview: p.fallback,
         });
     }
     if entries.iter().any(|e| e.source.is_some()) {
@@ -547,6 +737,7 @@ pub fn plan_post(
                 category: FileCategory::Text,
                 fetched: true,
                 failed: false,
+                preview: false,
             });
         }
         let archive = build_archive_path(
@@ -574,6 +765,7 @@ pub fn plan_post(
         items.extend(texts.iter().map(|(n, t)| text_item(n, t)));
     }
     items.extend(comments);
+    items.extend(older);
     items.extend(outside);
     items
 }
@@ -641,6 +833,8 @@ pub fn announcements_item(options: &JobOptions, creator: &CreatorInfo, now_ms: i
         auto_retries: 0,
         passwords: Vec::new(),
         force: false,
+        date: None,
+        sizes: None,
         kind: ItemKind::Announcements {
             name: creator.name.clone(),
         },
@@ -794,6 +988,50 @@ mod tests {
         }
         assert_eq!(items[3].label, "content.txt");
         assert!(matches!(&items[3].kind, ItemKind::Text { text } if text.contains("Body")));
+    }
+
+    #[test]
+    fn a_size_never_leaves_out_the_preview_of_an_older_version() {
+        let opts = options(|s| {
+            s.thumbnail_fallback = true;
+            s.filter.min_size_kb = 9;
+        });
+        let mut item = plan_post(&post(), None, &opts, None, &HashSet::new(), 0).remove(0);
+        item.kind = ItemKind::Older {
+            title: "T".into(),
+            url: "u".into(),
+            now: vec![],
+        };
+        let older = Older {
+            id: "4".into(),
+            post: post(),
+        };
+        // Nor is such a file looked for on the page of the post as it is now.
+        for (action, thumbnails, skipped) in [
+            (
+                PreviewOnlyAction::Relay,
+                false,
+                Some(SkipReason::PreviewOnly),
+            ),
+            (PreviewOnlyAction::Skip, true, Some(SkipReason::PreviewOnly)),
+            (PreviewOnlyAction::Thumbnail, false, None),
+        ] {
+            let opts = options(|s| {
+                s.preview_only = action;
+                s.thumbnail_fallback = thumbnails;
+            });
+            let older = older.clone();
+            let (_, items) = plan_older(&item, &[older], None, &opts, &HashSet::new(), 0);
+            assert_eq!(items[2].skip_reason, skipped);
+            assert!(items.iter().all(|i| !i.is_temporary()));
+        }
+        let (_, items) = plan_older(&item, &[older], None, &opts, &HashSet::new(), 0);
+        let sized: Vec<(bool, bool)> = items
+            .iter()
+            .filter(|i| matches!(i.kind, ItemKind::File { .. }))
+            .map(|i| (i.fallback, i.sizes.is_some()))
+            .collect();
+        assert_eq!(sized, [(false, true), (false, true), (true, false)]);
     }
 
     #[test]

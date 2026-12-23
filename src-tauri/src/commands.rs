@@ -932,6 +932,7 @@ pub async fn get_creator_posts(
     creator_id: String,
     offset: u32,
     query: Option<String>,
+    tag: Option<String>,
 ) -> R<PostPage> {
     let cancel = CancellationToken::new();
     let posts = interactive(core.client.get_creator_page(
@@ -939,6 +940,7 @@ pub async fn get_creator_posts(
         &creator_id,
         offset,
         query.as_deref().filter(|q| !q.is_empty()),
+        tag.as_deref().filter(|t| !t.is_empty()),
         &cancel,
     ))
     .await
@@ -1092,12 +1094,14 @@ pub fn queue_links(
                 service,
                 creator_id,
                 query,
+                tag,
                 ..
             } => {
                 let request = JobRequest::Creator {
                     service,
                     creator_id,
                     query,
+                    tag,
                     post_ids: None,
                     since: None,
                     until: None,
@@ -1384,6 +1388,7 @@ pub fn queue_favorites(core: State<'_, Core_>, keys: Vec<String>) -> R<Vec<Strin
                 service: fav.service.clone(),
                 creator_id: fav.creator_id.clone(),
                 query: None,
+                tag: None,
                 post_ids: None,
                 since: None,
                 until: None,
@@ -2159,7 +2164,7 @@ mod tests {
 
         let page = rig.ok(
             "get_creator_posts",
-            json!({ "service": "patreon", "creatorId": "7", "offset": 0, "query": "" }),
+            json!({ "service": "patreon", "creatorId": "7", "offset": 0, "query": "", "tag": "" }),
         );
         assert_eq!(len(&page["posts"]), 3);
         assert_eq!(page["downloaded"], json!(["1"]));

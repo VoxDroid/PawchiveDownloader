@@ -4,7 +4,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::filter::PostFilter;
+use super::filter::{PostFilter, Sizes};
 use crate::pawchive::types::{FileCategory, Post};
 use crate::settings::{ConflictAction, ContentFormat, DownloadMode, PreviewOnlyAction, Settings};
 
@@ -49,6 +49,8 @@ pub enum SkipReason {
     Exists,
     /// Nothing to save (a post without comments).
     Empty,
+    /// Smaller or larger than the filter allows.
+    Size,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -64,6 +66,12 @@ pub struct JobOptions {
     pub save_comments: bool,
     #[serde(default)]
     pub save_announcements: bool,
+    /// Also what earlier versions of an edited post had.
+    #[serde(default)]
+    pub save_older: bool,
+    /// Give files the date of their post.
+    #[serde(default)]
+    pub post_dates: bool,
     #[serde(default)]
     pub download_links: bool,
     /// "off", "keep" or "delete".
@@ -100,6 +108,7 @@ pub struct JobOverrides {
     pub save_metadata: Option<bool>,
     pub save_comments: Option<bool>,
     pub save_announcements: Option<bool>,
+    pub save_older: Option<bool>,
     pub download_links: Option<bool>,
     pub preview_only: Option<PreviewOnlyAction>,
     pub skip_downloaded: Option<bool>,
@@ -133,6 +142,8 @@ impl JobOptions {
             save_links: s.save_links,
             save_comments: o.save_comments.unwrap_or(s.save_comments),
             save_announcements: o.save_announcements.unwrap_or(s.save_announcements),
+            save_older: o.save_older.unwrap_or(s.save_older),
+            post_dates: s.post_dates,
             download_links: o.download_links.unwrap_or(s.download_outside_links),
             extract_archives: s.extract_archives.clone(),
             preview_only: o.preview_only.unwrap_or(s.preview_only),
@@ -208,6 +219,9 @@ pub struct ZipEntry {
     pub fetched: bool,
     #[serde(default)]
     pub failed: bool,
+    /// A thumbnail in place of the file: the size filter is not about it.
+    #[serde(default)]
+    pub preview: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -230,6 +244,16 @@ pub enum ItemKind {
     /// The post's comments, fetched when the item runs.
     #[serde(rename_all = "camelCase")]
     Comments { title: String, url: String },
+    /// What older versions of the post had that it does not have any more.
+    /// They are looked up when the item runs, which adds their files to the
+    /// job; the item itself writes the list of them.
+    #[serde(rename_all = "camelCase")]
+    Older {
+        title: String,
+        url: String,
+        /// What the post has now: the marks of its files and of its text.
+        now: Vec<String>,
+    },
     /// The creator's announcements, fetched when the item runs.
     #[serde(rename_all = "camelCase")]
     Announcements { name: String },
@@ -289,6 +313,12 @@ pub struct Item {
     /// library nor an existing file skips it, and the file is replaced.
     #[serde(default)]
     pub force: bool,
+    /// The date its files get (epoch ms), when they are to have the post's.
+    #[serde(default)]
+    pub date: Option<i64>,
+    /// The sizes its files may have; none for files picked by hand.
+    #[serde(default)]
+    pub sizes: Option<Sizes>,
     #[serde(flatten)]
     pub kind: ItemKind,
 }
@@ -296,6 +326,18 @@ pub struct Item {
 impl Item {
     pub fn is_open(&self) -> bool {
         matches!(self.status, ItemStatus::Pending | ItemStatus::Active)
+    }
+    /// Whether it needs a temporary link of the site, which is gone after a
+    /// while: such files are downloaded before all others.
+    pub fn is_temporary(&self) -> bool {
+        match &self.kind {
+            ItemKind::File { source, .. } => source.relay,
+            ItemKind::Zip { entries, .. } => entries.iter().any(|e| {
+                let relay = e.source.as_ref().is_some_and(|s| s.relay);
+                relay && !e.fetched && !e.failed
+            }),
+            _ => false,
+        }
     }
     pub fn hash(&self) -> Option<&str> {
         match &self.kind {
@@ -306,9 +348,10 @@ impl Item {
     pub fn kind_name(&self) -> &'static str {
         match self.kind {
             ItemKind::File { .. } => "file",
-            ItemKind::Text { .. } | ItemKind::Comments { .. } | ItemKind::Announcements { .. } => {
-                "text"
-            }
+            ItemKind::Text { .. }
+            | ItemKind::Comments { .. }
+            | ItemKind::Older { .. }
+            | ItemKind::Announcements { .. } => "text",
             ItemKind::Zip { .. } => "zip",
             ItemKind::External { .. } => "link",
         }
@@ -371,6 +414,9 @@ pub enum JobRequest {
         creator_id: String,
         #[serde(default)]
         query: Option<String>,
+        /// Only posts with this tag.
+        #[serde(default)]
+        tag: Option<String>,
         /// Only these posts; all of the creator's posts when omitted.
         #[serde(default)]
         post_ids: Option<Vec<String>>,

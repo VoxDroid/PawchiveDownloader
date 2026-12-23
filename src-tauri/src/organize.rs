@@ -306,6 +306,7 @@ pub fn naming_options(settings: &Settings) -> JobOptions {
             save_metadata: Some(false),
             save_comments: Some(false),
             save_announcements: Some(false),
+            save_older: Some(false),
             download_links: Some(false),
             preview_only: Some(PreviewOnlyAction::Relay),
             skip_downloaded: Some(false),

@@ -63,9 +63,12 @@ a list of post references, or a creator with filters); _items_ are the files,
 texts and archives that make it up.
 
 - `plan.rs` turns a post into items according to the job's options (mode,
-  file types, templates, preview-only handling, duplicates).
+  file types, templates, preview-only handling, duplicates). For an edited
+  post it can plan an item that asks the site for older versions when its turn
+  comes, and then plans the files and texts only those had.
 - `engine.rs` owns the queue. A scheduler loop starts pending items in queue
-  order up to the concurrency setting; each transfer runs in its own task and
+  order up to the concurrency setting, files behind a temporary link first;
+  each transfer runs in its own task and
   reports an outcome that `settle` applies: done, skipped, retry later (with a
   growing pause), fall back to the thumbnail, or failed. Creator jobs are
   _resolved_ in the background page by page, and their items are planned as

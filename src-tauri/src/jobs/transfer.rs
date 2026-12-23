@@ -19,6 +19,8 @@ use crate::net::throttle::Throttle;
 use crate::pawchive::client::{describe, PawchiveClient};
 use crate::settings::ConflictAction;
 
+use super::filter::Sizes;
+
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub enum FetchError {
     #[error("cancelled")]
@@ -53,6 +55,9 @@ pub enum FetchError {
     /// as often as allowed already.
     #[error("{reason} (missing: {names})")]
     Incomplete { names: String, reason: String },
+    /// The file is smaller or larger than the user wants: nothing was saved.
+    #[error("the file's size is not wanted")]
+    Size,
     /// A link that cannot work as it is (a Mega link with a wrong key):
     /// reported at once, never retried.
     #[error("{0}")]
@@ -70,6 +75,7 @@ impl FetchError {
             | FetchError::Disk(_)
             | FetchError::Internal(_)
             | FetchError::Unusable(_)
+            | FetchError::Size
             | FetchError::Incomplete { .. }
             | FetchError::ServerDown(_) => false,
             FetchError::Status(s) => is_transient_status(*s),
@@ -225,6 +231,34 @@ impl Fetcher {
             .map(|(bytes, _)| bytes)
     }
 
+    /// Like `fetch`, for a file that is only wanted in certain sizes. What
+    /// the server says of the size decides before anything is transferred.
+    pub async fn fetch_sized(
+        &self,
+        url: &str,
+        part: &Path,
+        name: &str,
+        sizes: Option<Sizes>,
+        progress: &Progress,
+        cancel: &CancellationToken,
+    ) -> Result<u64, FetchError> {
+        let result = self
+            .fetch_if(url, part, name, &[], sizes, progress, cancel)
+            .await
+            .map(|(bytes, _)| bytes)
+            // Not every server says it.
+            .and_then(|bytes| match sizes {
+                Some(s) if bytes > 0 && !s.allow(bytes) => Err(FetchError::Size),
+                _ => Ok(bytes),
+            });
+        if result == Err(FetchError::Size) {
+            let _ = tokio::fs::remove_file(part).await;
+            progress.total.store(0, Ordering::Relaxed);
+            progress.bytes.store(0, Ordering::Relaxed);
+        }
+        result
+    }
+
     /// Like `fetch`, with extra request headers; also returns the file name
     /// the server offered (Content-Disposition), if any.
     pub async fn fetch_with(
@@ -233,6 +267,21 @@ impl Fetcher {
         part: &Path,
         name: &str,
         headers: &[(String, String)],
+        progress: &Progress,
+        cancel: &CancellationToken,
+    ) -> Result<(u64, Option<String>), FetchError> {
+        self.fetch_if(url, part, name, headers, None, progress, cancel)
+            .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn fetch_if(
+        &self,
+        url: &str,
+        part: &Path,
+        name: &str,
+        headers: &[(String, String)],
+        sizes: Option<Sizes>,
         progress: &Progress,
         cancel: &CancellationToken,
     ) -> Result<(u64, Option<String>), FetchError> {
@@ -333,6 +382,10 @@ impl Fetcher {
         }
         let length = response.content_length();
         let total = length.map(|l| l + existing).unwrap_or(0);
+        // (An empty answer is a fault, not a small file.)
+        if total > 0 && sizes.is_some_and(|s| !s.allow(total)) {
+            return Err(FetchError::Size);
+        }
         progress.total.store(total, Ordering::Relaxed);
         progress.bytes.store(existing, Ordering::Relaxed);
 
@@ -403,6 +456,14 @@ pub async fn verify(part: &Path, expected: Option<&str>) -> Result<(), FetchErro
         let _ = tokio::fs::remove_file(part).await;
         Err(FetchError::Checksum)
     }
+}
+
+/// Sets when a file was last changed. Best effort: some drives keep no dates,
+/// and the file is as good without.
+pub fn set_date(path: &Path, at_ms: i64) -> std::io::Result<()> {
+    let since = Duration::from_millis(u64::try_from(at_ms).unwrap_or(0));
+    let file = std::fs::File::options().write(true).open(path)?;
+    file.set_modified(std::time::UNIX_EPOCH + since)
 }
 
 /// Gives a finished part file its real name.
@@ -600,6 +661,52 @@ mod tests {
             }
         });
         url
+    }
+
+    #[tokio::test]
+    async fn a_size_not_wanted_leaves_nothing_behind() {
+        let dir = tempfile::tempdir().unwrap();
+        let part = dir.path().join("a.part");
+        let progress = Progress::default();
+        let cancel = CancellationToken::new();
+        let f = fetcher(0);
+        let sizes = |min, max| Some(Sizes { min, max });
+        // The server says the size, or it is only known at the end.
+        let said = answering(wiremock::ResponseTemplate::new(200).set_body_bytes(vec![7; 9])).await;
+        let unsaid = "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\nninebytes";
+        let unsaid = raw_server(unsaid, false).await;
+        for url in [said.uri(), unsaid] {
+            for wrong in [sizes(10, 99), sizes(0, 8)] {
+                std::fs::write(&part, b"").unwrap();
+                let result = f
+                    .fetch_sized(&url, &part, "a.bin", wrong, &progress, &cancel)
+                    .await;
+                assert_eq!(result, Err(FetchError::Size));
+                assert!(!part.exists());
+                assert_eq!(progress.get(), (0, 0));
+            }
+            for right in [sizes(9, 9), None] {
+                let result = f
+                    .fetch_sized(&url, &part, "a.bin", right, &progress, &cancel)
+                    .await;
+                assert_eq!(result, Ok(9));
+                std::fs::remove_file(&part).unwrap();
+            }
+        }
+        // Nothing at all is a fault of the server, for the checksum to find.
+        let empty = answering(wiremock::ResponseTemplate::new(200)).await;
+        let result = f
+            .fetch_sized(
+                &empty.uri(),
+                &part,
+                "a.bin",
+                sizes(5, 0),
+                &progress,
+                &cancel,
+            )
+            .await;
+        assert_eq!(result, Ok(0));
+        assert!(!FetchError::Size.retryable() && !FetchError::Size.missing());
     }
 
     #[tokio::test]

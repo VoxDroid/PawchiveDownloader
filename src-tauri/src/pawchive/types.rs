@@ -106,6 +106,9 @@ pub struct RawPost {
     pub attachments: Option<Vec<RawFile>>,
     #[serde(default)]
     pub tags: Option<serde_json::Value>,
+    /// A video or page shown in the post; an empty object when there is none.
+    #[serde(default)]
+    pub embed: Option<serde_json::Value>,
     #[serde(default)]
     pub next: Option<serde_json::Value>,
     #[serde(default)]
@@ -191,6 +194,22 @@ pub struct PostFile {
     pub category: FileCategory,
 }
 
+/// What a post shows from another site (a video on YouTube, Vimeo...).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Embed {
+    pub url: String,
+    pub title: Option<String>,
+}
+
+/// An earlier state of a post that was edited or imported again.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Older {
+    /// The site's number for it.
+    pub id: String,
+    pub post: Post,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Post {
@@ -217,6 +236,29 @@ pub struct Post {
     /// Archive passwords found in the text.
     #[serde(default)]
     pub passwords: Vec<String>,
+    #[serde(default)]
+    pub embed: Option<Embed>,
+}
+
+impl Post {
+    /// Whether the site can have older versions of this post: only when it
+    /// was edited, and on Pawchive only when that was after the site first
+    /// took it in (`added` stays that time there), since it cannot know what
+    /// was before.
+    pub fn may_have_older(&self) -> bool {
+        let later = |than: &Option<String>| match (&self.edited, than) {
+            (Some(edited), Some(than)) => edited > than,
+            _ => true,
+        };
+        let pawchive = super::urls::split_service(&self.service).0 == super::urls::Site::Pawchive;
+        later(&self.published) && (!pawchive || later(&self.added))
+    }
+
+    /// Whether the post has this tag, however it is written.
+    pub fn has_tag(&self, tag: &str) -> bool {
+        let wanted = tag.trim().to_lowercase();
+        self.tags.iter().any(|t| t.trim().to_lowercase() == wanted)
+    }
 }
 
 /// A comment under a post.

@@ -13,7 +13,7 @@ use crate::net::limiter::{is_transient_status, site_key, Cancelled, SiteLimiter}
 
 use super::normalize::{normalize_creator_on, normalize_post_on};
 use super::relay::{parse_relay_links, RelayIndex};
-use super::types::{usable_id, Announcement, Comment, Creator, Post, RawPost, RawProfile};
+use super::types::{usable_id, Announcement, Comment, Creator, Older, Post, RawPost, RawProfile};
 use super::urls::{api, is_site_host, page, split_service, Site, PAGE_SIZE};
 
 /// One page of a post listing.
@@ -340,6 +340,39 @@ impl PawchiveClient {
         }
     }
 
+    /// The older versions the site has of a post, newest first. It answers
+    /// 404 for a post without any.
+    pub async fn get_older(
+        &self,
+        service: &str,
+        creator_id: &str,
+        post_id: &str,
+        cancel: &CancellationToken,
+    ) -> Result<Vec<Older>, ApiError> {
+        let items: Vec<serde_json::Value> = match self
+            .json(&api::older(service, creator_id, post_id), cancel)
+            .await
+        {
+            Ok(items) => items,
+            Err(e) if e.not_found() => return Ok(Vec::new()),
+            Err(e) => return Err(e),
+        };
+        let site = split_service(service).0;
+        let older = items.into_iter().filter_map(|value| {
+            let id = match value.get("revision_id")? {
+                serde_json::Value::Number(n) => n.to_string(),
+                other => other.as_str()?.to_string(),
+            };
+            let raw: RawPost = serde_json::from_value(value).ok()?;
+            let usable = usable_id(&id) && usable_id(&raw.id) && usable_id(&raw.user);
+            usable.then(|| Older {
+                id,
+                post: normalize_post_on(site, raw),
+            })
+        });
+        Ok(older.collect())
+    }
+
     /// Every creator on the site (a large list; see `directory`).
     pub async fn get_creator_list(
         &self,
@@ -406,15 +439,18 @@ impl PawchiveClient {
         creator_id: &str,
         offset: u32,
         query: Option<&str>,
+        tag: Option<&str>,
         cancel: &CancellationToken,
     ) -> Result<PostsPage, ApiError> {
-        let items: Vec<serde_json::Value> = self
-            .json(
-                &api::creator_posts(service, creator_id, offset, query),
-                cancel,
-            )
-            .await?;
-        Ok(read_posts(split_service(service).0, items))
+        let url = api::creator_posts(service, creator_id, offset, query, tag);
+        let items: Vec<serde_json::Value> = self.json(&url, cancel).await?;
+        let mut page = read_posts(split_service(service).0, items);
+        // A site that does not know the tag parameter sends every post: what
+        // plainly has other tags is left out. (Not every listing has tags.)
+        if let Some(tag) = tag {
+            page.posts.retain(|p| p.tags.is_empty() || p.has_tag(tag));
+        }
+        Ok(page)
     }
 
     /// Every post of a creator, newest first, fetched page by page.
@@ -436,7 +472,7 @@ impl PawchiveClient {
         let mut pages = 0;
         loop {
             let page = self
-                .get_creator_page(service, creator_id, offset, query, cancel)
+                .get_creator_page(service, creator_id, offset, query, None, cancel)
                 .await?;
             pages += 1;
             let full = page.full();

@@ -7,7 +7,7 @@ use std::time::Duration;
 use pawchive_downloader_lib::core::{Core, CoreOptions};
 use pawchive_downloader_lib::jobs::engine::JobAction;
 use pawchive_downloader_lib::jobs::model::{
-    ItemStatus, JobOverrides, JobRequest, JobStatus, JobSummary, PostRef,
+    ItemStatus, JobOverrides, JobRequest, JobStatus, JobSummary, PostRef, SkipReason,
 };
 use pawchive_downloader_lib::settings::{ContentFormat, DownloadMode, PreviewOnlyAction};
 use serde_json::{json, Value};
@@ -189,6 +189,7 @@ async fn downloads_a_whole_creator_and_records_it() {
         service: "patreon".into(),
         creator_id: "7".into(),
         query: None,
+        tag: None,
         post_ids: None,
         since: None,
         until: None,
@@ -435,6 +436,38 @@ async fn fetches_preview_only_files_through_relay_links() {
     let saved = files_under(&env.out());
     assert_eq!(saved.len(), 1);
     assert_eq!(std::fs::read(&saved[0]).unwrap(), full.bytes);
+
+    // An older version that has it in full is not asked for it then, not even
+    // where files are downloaded again.
+    let mut old = post("105", "Preview", &[&full]);
+    old["revision_id"] = json!(1);
+    Mock::given(path("/api/v1/patreon/user/7/post/105/revisions"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([old])))
+        .mount(&env.server)
+        .await;
+    env.serve(&full).await;
+    env.core.settings.write().concurrency = 1;
+    // (First it is there already, then it is fetched anew.)
+    for there in [true, false] {
+        if !there {
+            std::fs::remove_file(&saved[0]).unwrap();
+        }
+        let id = env.core.engine.create(refs_request(
+            "105",
+            JobOverrides {
+                save_older: Some(true),
+                skip_downloaded: Some(false),
+                ..no_text()
+            },
+        ));
+        env.wait(&id).await;
+        assert_eq!(std::fs::read(&saved[0]).unwrap(), full.bytes);
+        let names = saved_names(&env);
+        let of_old = |n: &&String| n.contains("/Older versions/");
+        let of_old: Vec<_> = names.iter().filter(of_old).collect();
+        assert_eq!(of_old.len(), 1, "{names:?}");
+        assert!(of_old[0].ends_with("/versions.txt"));
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -565,6 +598,7 @@ fn creator_request(options: JobOverrides) -> JobRequest {
         service: "patreon".into(),
         creator_id: "7".into(),
         query: None,
+        tag: None,
         post_ids: None,
         since: None,
         until: None,
@@ -1566,6 +1600,7 @@ async fn a_down_media_server_falls_back_to_the_thumbnail_at_once() {
         incomplete: false,
         links: vec![],
         passwords: vec![],
+        embed: None,
     };
     env.core.settings.write().thumbnail_fallback = true;
     let started = std::time::Instant::now();
@@ -1682,6 +1717,7 @@ async fn downloads_outside_links_and_unpacks_them_with_the_post_password() {
         incomplete: false,
         links: vec![format!("{}/share/pack.zip", env.server.uri())],
         passwords: vec!["wrong".into(), "kitty".into()],
+        embed: None,
     };
     let id = env.core.engine.create(JobRequest::Posts {
         title: None,
@@ -1888,6 +1924,7 @@ async fn live_downloads_a_mega_file_from_a_shared_folder() {
         incomplete: false,
         links: file_host_links(html),
         passwords: vec![],
+        embed: None,
     };
     let id = env.core.engine.create(JobRequest::Posts {
         title: None,
@@ -2610,6 +2647,7 @@ async fn files_are_not_moved_while_downloads_run() {
         service: "patreon".into(),
         creator_id: "7".into(),
         query: None,
+        tag: None,
         post_ids: None,
         since: None,
         until: None,
@@ -3016,4 +3054,659 @@ async fn folders_around_or_inside_the_download_folder_are_organized() {
 /// A new test setup, for a test whose `env` names one already.
 async fn env_fresh() -> Env {
     env().await
+}
+
+// ------------------------------------------------------------- 2.5.0
+
+fn older_options() -> JobOverrides {
+    JobOverrides {
+        save_older: Some(true),
+        ..Default::default()
+    }
+}
+
+/// The names under the download folder, with `/` between folders.
+fn saved_names(env: &Env) -> Vec<String> {
+    let out = env.out();
+    let mut names: Vec<String> = files_under(&out)
+        .iter()
+        .map(|p| {
+            p.strip_prefix(&out)
+                .unwrap()
+                .to_string_lossy()
+                .replace('\\', "/")
+        })
+        .collect();
+    names.sort();
+    names
+}
+
+fn date_of(path: &Path) -> i64 {
+    let at = std::fs::metadata(path).unwrap().modified().unwrap();
+    at.duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_tag_downloads_only_the_posts_with_it() {
+    let env = env().await;
+    let tagged = |id: &str, tags: Value| {
+        let mut p = post(id, id, &[]);
+        p["tags"] = tags;
+        p
+    };
+    // This site does not know the parameter and sends every post.
+    env.mount_creator(vec![
+        tagged("101", json!(["Fan Art", "wip"])),
+        tagged("102", json!(["wip"])),
+        tagged("103", json!(["fan art"])),
+    ])
+    .await;
+    let with_tag = |tag: &str| {
+        let mut request = creator_request(JobOverrides::default());
+        if let JobRequest::Creator { tag: t, .. } = &mut request {
+            *t = Some(tag.into());
+        }
+        env.core.engine.create(request)
+    };
+    let job = env.wait(&with_tag("fan art")).await;
+    assert_eq!((job.status, job.post_count), (JobStatus::Done, 2));
+    assert_eq!(job.subtitle, "#fan art");
+    assert_eq!(saved_names(&env).len(), 2);
+    let asked = env.server.received_requests().await.unwrap();
+    assert!(asked
+        .iter()
+        .any(|r| r.url.query() == Some("o=0&tag=fan%20art")));
+    // Nothing has this tag.
+    assert_eq!(env.wait(&with_tag("cat")).await.status, JobStatus::Failed);
+
+    // A listing without tags: each post is read to find out.
+    env.server.reset().await;
+    Mock::given(path("/api/v1/patreon/user/7/profile"))
+        .respond_with(ResponseTemplate::new(500))
+        .mount(&env.server)
+        .await;
+    let posts = [
+        ("201", json!(["cat"])),
+        ("202", json!(["dog"])),
+        ("203", json!(null)),
+    ];
+    let listed = posts.iter().map(|(id, _)| tagged(id, json!(null)));
+    Mock::given(path("/api/v1/patreon/user/7/posts"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(listed.collect::<Vec<_>>()))
+        .mount(&env.server)
+        .await;
+    for (id, tags) in posts {
+        Mock::given(path(format!("/api/v1/patreon/user/7/post/{id}")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(tagged(id, tags)))
+            .mount(&env.server)
+            .await;
+    }
+    env.core.settings.write().save_content = ContentFormat::Txt;
+    let job = env.wait(&with_tag("Cat")).await;
+    assert_eq!((job.status, job.post_count), (JobStatus::Done, 1));
+
+    // A post that is gone is left out. One that cannot be read now may have
+    // the tag: that is an error, never a guess.
+    env.server.reset().await;
+    Mock::given(path("/api/v1/patreon/user/7/profile"))
+        .respond_with(ResponseTemplate::new(500))
+        .mount(&env.server)
+        .await;
+    let list = json!([tagged("201", json!(null)), tagged("204", json!(null))]);
+    Mock::given(path("/api/v1/patreon/user/7/posts"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(list))
+        .mount(&env.server)
+        .await;
+    Mock::given(path("/api/v1/patreon/user/7/post/201"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(tagged("201", json!(["cat"]))))
+        .mount(&env.server)
+        .await;
+    let job = env.wait(&with_tag("cat")).await;
+    assert_eq!((job.status, job.post_count), (JobStatus::Done, 1));
+    Mock::given(path("/api/v1/patreon/user/7/post/204"))
+        .respond_with(ResponseTemplate::new(403))
+        .with_priority(1)
+        .mount(&env.server)
+        .await;
+    let job = env.wait(&with_tag("cat")).await;
+    assert_eq!(job.post_count, 1);
+    assert!(job.error.is_some(), "{job:?}");
+}
+
+/// A site that ignores the tag can send a page without a single post that has
+/// it: the scan goes on, also with a date to stop at.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_page_without_the_tag_does_not_end_the_search() {
+    let env = env().await;
+    let page = |from: u32, tag: &str| -> Vec<Value> {
+        (from..from + 50)
+            .map(|id| {
+                let mut p = post(&id.to_string(), "T", &[]);
+                // (Written like this in Pawchive's lists.)
+                p["tags"] = json!(format!("{{\"{tag}\",other}}"));
+                p
+            })
+            .collect()
+    };
+    Mock::given(path("/api/v1/patreon/user/7/profile"))
+        .respond_with(ResponseTemplate::new(500))
+        .mount(&env.server)
+        .await;
+    for (offset, posts) in [
+        ("0", page(500, "dog")),
+        ("50", page(400, "cat")[..3].to_vec()),
+    ] {
+        Mock::given(path("/api/v1/patreon/user/7/posts"))
+            .and(query_param("o", offset))
+            .respond_with(ResponseTemplate::new(200).set_body_json(posts))
+            .mount(&env.server)
+            .await;
+    }
+    let mut request = creator_request(no_text());
+    if let JobRequest::Creator { tag, since, .. } = &mut request {
+        *tag = Some("cat".into());
+        *since = Some("2020-01-01T00:00:00".into());
+    }
+    let id = env.core.engine.create(request);
+    assert_eq!(env.wait(&id).await.post_count, 3);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn files_of_an_unwanted_size_are_left_out() {
+    let env = env().await;
+    let small = Fixture::new("small.png", 900, 1);
+    let right = Fixture::new("right.png", 3000, 2);
+    let large = Fixture::new("large.png", 9000, 3);
+    let all = [&small, &right, &large];
+    env.mount_creator(vec![
+        post("101", "Sizes", &all),
+        post("102", "Small", &[&small]),
+    ])
+    .await;
+    for f in all {
+        env.serve(f).await;
+    }
+    let options = |mode| JobOverrides {
+        mode: Some(mode),
+        skip_downloaded: Some(false),
+        filter: Some(pawchive_downloader_lib::jobs::filter::PostFilter {
+            min_size_kb: 1,
+            max_size_kb: 5,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let create = |id: &str, mode| env.core.engine.create(refs_request(id, options(mode)));
+    let id = create("101", DownloadMode::Individual);
+    let job = env.wait(&id).await;
+    assert_eq!(
+        (job.status, job.stats.done, job.stats.skipped),
+        (JobStatus::Done, 2, 2)
+    );
+    let names = saved_names(&env);
+    assert!(
+        names.iter().any(|n| n.ends_with("02_right.png")),
+        "{names:?}"
+    );
+    // Not even a part of the others.
+    assert_eq!(names.len(), 2, "{names:?}");
+
+    // In an archive they are not missing, just not in it.
+    let job = env.wait(&create("101", DownloadMode::Zip)).await;
+    assert_eq!(
+        (job.status, job.stats.done),
+        (JobStatus::Done, 1),
+        "{job:?}"
+    );
+    let archive = files_under(&env.out());
+    let archive = archive
+        .iter()
+        .find(|p| p.extension().unwrap() == "zip")
+        .unwrap();
+    let zip = zip::ZipArchive::new(std::fs::File::open(archive).unwrap()).unwrap();
+    assert_eq!(zip.len(), 2);
+    // What an archive lacks for its size is not "there already".
+    let job = env.wait(&create("101", DownloadMode::Zip)).await;
+    assert_eq!((job.status, job.stats.skipped), (JobStatus::Done, 1));
+    let items = env.core.engine.job(&job.id).unwrap().items;
+    assert_eq!(items[0].skip_reason, Some(SkipReason::Size));
+    // Without a file or a text left there is no archive.
+    let mut only_files = options(DownloadMode::Zip);
+    only_files.save_content = Some(ContentFormat::None);
+    let id = env.core.engine.create(refs_request("102", only_files));
+    let job = env.wait(&id).await;
+    assert_eq!(
+        (job.status, job.stats.skipped),
+        (JobStatus::Done, 1),
+        "{job:?}"
+    );
+    let zips = saved_names(&env)
+        .iter()
+        .filter(|n| n.ends_with(".zip"))
+        .count();
+    assert_eq!(zips, 1);
+    // A text is saved also when no file is.
+    let job = env.wait(&create("102", DownloadMode::Zip)).await;
+    assert_eq!((job.status, job.stats.done), (JobStatus::Done, 1));
+
+    // Files picked by hand are wanted at any size.
+    let full: Value = post("102", "Small", &[&small]);
+    let picked = serde_json::from_value(full).unwrap();
+    let picked = pawchive_downloader_lib::pawchive::normalize::normalize_post(picked);
+    let id = env.core.engine.create(JobRequest::Posts {
+        title: None,
+        creator: None,
+        posts: vec![pawchive_downloader_lib::jobs::model::SelectedPost {
+            post: picked,
+            file_indexes: Some(vec![1]),
+        }],
+        options: options(DownloadMode::Individual),
+    });
+    env.wait(&id).await;
+    assert!(saved_names(&env)
+        .iter()
+        .any(|n| n.ends_with("01_small.png")));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn files_get_the_date_of_their_post_when_asked() {
+    let env = env().await;
+    let a = Fixture::new("a.png", 300, 1);
+    env.mount_creator(vec![post("101", "Dated", &[&a])]).await;
+    env.serve(&a).await;
+    let run = |mode| {
+        env.core.engine.create(refs_request(
+            "101",
+            JobOverrides {
+                mode: Some(mode),
+                skip_downloaded: Some(false),
+                ..Default::default()
+            },
+        ))
+    };
+    // 2026-05-01T10:00:00, the site's times being UTC.
+    let posted = 1_777_629_600;
+    env.wait(&run(DownloadMode::Individual)).await;
+    for file in files_under(&env.out()) {
+        assert!(date_of(&file) > posted + 1000);
+        std::fs::remove_file(file).unwrap();
+    }
+    env.core.settings.write().post_dates = true;
+    env.wait(&run(DownloadMode::Individual)).await;
+    env.wait(&run(DownloadMode::Zip)).await;
+    let files = files_under(&env.out());
+    assert_eq!(files.len(), 3);
+    for file in files {
+        assert_eq!(date_of(&file), posted, "{}", file.display());
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn older_versions_bring_what_an_edit_took_away() {
+    let env = env().await;
+    let kept = Fixture::new("kept.png", 300, 1);
+    let gone = Fixture::new("gone.png", 400, 2);
+    let first = Fixture::new("gone.png", 500, 3);
+    for f in [&kept, &gone, &first] {
+        env.serve(f).await;
+    }
+    let mut now = post("101", "Now", &[&kept]);
+    now["edited"] = json!("2026-06-01T00:00:00");
+    let never_edited = {
+        let mut p = post("102", "Never edited", &[&kept]);
+        p["edited"] = p["published"].clone();
+        p
+    };
+    env.mount_creator(vec![now, never_edited]).await;
+    let version = |id: Value, edited: &str, title: &str, files: &[&Fixture]| {
+        let mut p = post("101", title, files);
+        p["edited"] = json!(edited);
+        p["revision_id"] = id;
+        p
+    };
+    let older = json!([
+        // The same text as now, and a file that is gone since.
+        version(json!(12), "2026-05-20T00:00:00", "Now", &[&kept, &gone]),
+        version(json!("11"), "2026-05-10T00:00:00", "First", &[&gone, &first]),
+        { "id": "101", "user": "7", "service": "patreon", "title": "no number" },
+        { "revision_id": "../x", "id": "101", "user": "7", "service": "patreon" },
+        { "revision_id": 5 },
+        { "revision_id": null, "id": "101", "user": "7", "service": "patreon" },
+    ]);
+    Mock::given(path("/api/v1/patreon/user/7/post/101/revisions"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(older))
+        .mount(&env.server)
+        .await;
+    let run = |id: &str, options| env.core.engine.create(refs_request(id, options));
+    let id = run("101", older_options());
+    let job = env.wait(&id).await;
+    assert_eq!(
+        job.status,
+        JobStatus::Done,
+        "{:?}",
+        env.core.engine.items(&id)
+    );
+    let base = "/2026-05-01 Now [101]";
+    let names = saved_names(&env);
+    let tails: Vec<&str> = names
+        .iter()
+        .map(|n| n.split_once(base).expect(n).1)
+        .collect();
+    assert_eq!(
+        tails,
+        [
+            "/01_kept.png",
+            "/Older versions/2026-05-10 (11)/02_gone.png",
+            "/Older versions/2026-05-10 (11)/content.txt",
+            "/Older versions/2026-05-20 (12)/02_gone.png",
+            "/Older versions/versions.txt",
+            "/content.txt",
+        ]
+    );
+    let read = |tail: &str| {
+        let at = names.iter().find(|n| n.ends_with(tail)).unwrap();
+        std::fs::read(env.out().join(at)).unwrap()
+    };
+    assert_eq!(read("(11)/02_gone.png"), first.bytes);
+    assert_eq!(read("(12)/02_gone.png"), gone.bytes);
+    let list = String::from_utf8(read("versions.txt")).unwrap();
+    assert!(list.contains("Older versions of this post: 2"), "{list}");
+    assert!(
+        list.contains("- gone.png (also in a newer version)"),
+        "{list}"
+    );
+
+    // Again, there is nothing new to add.
+    let job = env.wait(&run("101", older_options())).await;
+    assert_eq!((job.status, job.stats.failed), (JobStatus::Done, 0));
+    assert_eq!(saved_names(&env), names);
+
+    // The site is not even asked about a post never edited, and one without
+    // older versions is no failure.
+    let job = env.wait(&run("102", older_options())).await;
+    assert_eq!(job.status, JobStatus::Done);
+    let asked = env.server.received_requests().await.unwrap();
+    let asked = |id: &str| {
+        let end = format!("/post/{id}/revisions");
+        asked
+            .iter()
+            .filter(|r| r.url.path().ends_with(&end))
+            .count()
+    };
+    assert_eq!((asked("101"), asked("102")), (2, 0));
+}
+
+/// The site can have a file only as a preview now, and in full in an older
+/// version: seen on Pawchive, under the same checksum.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_older_version_brings_the_full_file_of_a_preview() {
+    let env = env().await;
+    let full = Fixture::new("full.png", 900, 1);
+    env.serve(&full).await;
+    let mut now = post("101", "Now", &[&full]);
+    now["file"]["preview_only"] = json!(true);
+    env.mount_creator(vec![now.clone()]).await;
+    let old = |id: u32, preview: bool| {
+        let mut p = post("101", "Now", &[&full]);
+        p["revision_id"] = json!(id);
+        if preview {
+            p["file"]["preview_only"] = json!(true);
+        }
+        p
+    };
+    // The one between is a preview, too: nothing to gain there.
+    Mock::given(path("/api/v1/patreon/user/7/post/101/revisions"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+            old(9, true),
+            old(8, false),
+            old(7, true)
+        ])))
+        .mount(&env.server)
+        .await;
+    {
+        let mut s = env.core.settings.write();
+        s.save_content = ContentFormat::None;
+        s.preview_only = PreviewOnlyAction::Skip;
+    }
+    let run = || env.core.engine.create(refs_request("101", older_options()));
+    env.wait(&run()).await;
+    let names = saved_names(&env);
+    let pictures: Vec<_> = names.iter().filter(|n| n.ends_with(".png")).collect();
+    assert_eq!(pictures.len(), 1, "{names:?}");
+    assert!(pictures[0].contains("/Older versions/2026-05-01 (8)/"));
+    assert_eq!(
+        std::fs::read(env.out().join(pictures[0])).unwrap(),
+        full.bytes
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn older_versions_lie_beside_an_archive_and_in_shared_folders() {
+    let env = env().await;
+    let a = Fixture::new("a.png", 300, 1);
+    let b = Fixture::new("b.png", 400, 2);
+    env.serve(&a).await;
+    env.serve(&b).await;
+    env.mount_creator(vec![post("101", "Now", &[&a]), post("103", "Plain", &[])])
+        .await;
+    let mut old = post("101", "Old", &[&b]);
+    old["revision_id"] = json!(3);
+    Mock::given(path("/api/v1/patreon/user/7/post/101/revisions"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([old])))
+        .mount(&env.server)
+        .await;
+    env.core.settings.write().save_content = ContentFormat::None;
+    let run = |id: &str, mode| {
+        env.core.engine.create(refs_request(
+            id,
+            JobOverrides {
+                mode: Some(mode),
+                skip_downloaded: Some(false),
+                ..older_options()
+            },
+        ))
+    };
+    env.wait(&run("101", DownloadMode::Zip)).await;
+    let ends = |tail: &str| saved_names(&env).iter().any(|n| n.ends_with(tail));
+    assert!(
+        ends("Now [101] - older versions/2026-05-01 (3)/01_b.png"),
+        "{:?}",
+        saved_names(&env)
+    );
+    env.core.settings.write().folder_template = "{creator}".into();
+    env.wait(&run("101", DownloadMode::Individual)).await;
+    assert!(ends(
+        "Aster Vale/101_older versions/2026-05-01 (3)/01_b.png"
+    ));
+    // The site answers 404 where it has none.
+    let job = env.wait(&run("103", DownloadMode::Individual)).await;
+    assert_eq!((job.status, job.stats.skipped), (JobStatus::Done, 1));
+    // The site does not answer: that is a failure, and can be tried again.
+    env.server.reset().await;
+    env.mount_creator(vec![post("104", "Down", &[])]).await;
+    Mock::given(path("/api/v1/patreon/user/7/post/104/revisions"))
+        .respond_with(ResponseTemplate::new(403))
+        .mount(&env.server)
+        .await;
+    let job = env.wait(&run("104", DownloadMode::Individual)).await;
+    assert_eq!((job.status, job.stats.failed), (JobStatus::Failed, 1));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn posts_that_are_only_a_video_from_elsewhere_keep_its_link() {
+    let env = env().await;
+    let mut p = post("101", "Film", &[]);
+    p["content"] = json!("");
+    p["embed"] = json!({ "url": "https://vimeo.com/1", "subject": "A <b>" });
+    env.mount_creator(vec![p]).await;
+    let id = env.core.engine.create(refs_request(
+        "101",
+        JobOverrides {
+            save_content: Some(ContentFormat::Both),
+            save_metadata: Some(true),
+            ..Default::default()
+        },
+    ));
+    env.wait(&id).await;
+    let read = |name: &str| {
+        let files = files_under(&env.out());
+        std::fs::read_to_string(files.iter().find(|f| f.ends_with(name)).expect(name)).unwrap()
+    };
+    assert!(read("content.txt").contains("Embedded: https://vimeo.com/1 (A <b>)"));
+    assert!(read("content.html").contains("<a href=\"https://vimeo.com/1\">A &lt;b&gt;</a>"));
+    assert!(read("links.txt").contains("https://vimeo.com/1"));
+    assert!(read("post.json").contains("\"url\": \"https://vimeo.com/1\""));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_watchlist_finds_posts_the_site_added_late() {
+    let env = env().await;
+    let cancel = tokio_util::sync::CancellationToken::new();
+    let posts = |ids: std::ops::Range<u32>, added: &str| -> Vec<Value> {
+        ids.map(|id| {
+            json!({ "id": id.to_string(), "user": "7", "service": "patreon",
+                    "title": id.to_string(), "added": added })
+        })
+        .collect()
+    };
+    let old = "2026-01-01T00:00:00";
+    let server = &env.server;
+    let mount = |updated: Option<&'static str>, pages: Vec<ResponseTemplate>| async move {
+        server.reset().await;
+        Mock::given(path("/api/v1/patreon/user/7/profile"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(
+                json!({ "id": "7", "name": "Aster", "service": "patreon", "updated": updated }),
+            ))
+            .mount(server)
+            .await;
+        for (n, page) in pages.into_iter().enumerate() {
+            Mock::given(path("/api/v1/patreon/user/7/posts"))
+                .and(query_param("o", (n * 50).to_string()))
+                .respond_with(page)
+                .mount(server)
+                .await;
+        }
+    };
+    let ok = |posts: Vec<Value>| ResponseTemplate::new(200).set_body_json(posts);
+    let check = || async { env.core.watcher.check(None, &cancel).await };
+    let entry = || env.core.watcher.list().remove(0);
+    let asked = || async { env.server.received_requests().await.unwrap().len() };
+    env.core.watcher.add("patreon", "7", "Aster").unwrap();
+
+    // The first look only notes when the site last had news.
+    mount(Some("2026-02-01T00:00:00"), vec![ok(posts(100..150, old))]).await;
+    assert_eq!(check().await.found, 0);
+    assert_eq!(entry().updated_seen.as_deref(), Some("2026-02-01T00:00:00"));
+    // No news since: no older page is read.
+    assert_eq!(check().await.found, 0);
+    assert_eq!(asked().await, 4);
+
+    // News, but none on the first page. The site fails on the way: what the
+    // look goes by stays, so the next one does it again.
+    let late = "2026-02-02T05:00:00";
+    let news = Some("2026-02-02T05:00:00");
+    let second = || {
+        let mut page = posts(200..248, old);
+        page.extend(posts(300..302, late));
+        ok(page)
+    };
+    let down = ResponseTemplate::new(404);
+    mount(news, vec![ok(posts(100..150, old)), second(), down]).await;
+    let report = check().await;
+    assert_eq!((report.found, report.failed), (0, 0));
+    assert_eq!(entry().updated_seen.as_deref(), Some("2026-02-01T00:00:00"));
+    assert_eq!(entry().error, None);
+
+    // Posts found late are new, and looked for down to the last page.
+    let third = ok(posts(302..303, late));
+    mount(news, vec![ok(posts(100..150, old)), second(), third]).await;
+    assert_eq!(check().await.found, 3);
+    let ids: Vec<String> = entry().new_posts.into_iter().map(|p| p.id).collect();
+    assert_eq!(ids, ["300", "301", "302"]);
+    assert_eq!(entry().updated_seen.as_deref(), news);
+    assert_eq!(asked().await, 4);
+
+    // The next news within a day waits, and is not forgotten.
+    let more = Some("2026-02-02T09:00:00");
+    let fourth = || ok(posts(400..401, "2026-02-02T08:00:00"));
+    mount(more, vec![ok(posts(100..150, old)), fourth()]).await;
+    assert_eq!(check().await.found, 0);
+    assert_eq!(entry().updated_seen.as_deref(), news);
+    env.core
+        .watcher
+        .update(|e| e[0].late_checked_at = Some(1))
+        .unwrap();
+    assert_eq!(check().await.found, 1);
+
+    // A site that does not say when it had news, or not a full page.
+    mount(None, vec![ok(posts(100..150, old))]).await;
+    assert_eq!(check().await.found, 0);
+    mount(Some("2027-01-01T00:00:00"), vec![ok(posts(100..149, old))]).await;
+    assert_eq!(check().await.found, 0);
+    assert_eq!(asked().await, 1);
+    // Never more than four older pages.
+    env.core
+        .watcher
+        .update(|e| e[0].late_checked_at = None)
+        .unwrap();
+    let pages = (0..7).map(|n| ok(posts(1000 + n * 50..1050 + n * 50, old)));
+    mount(Some("2027-01-01T00:00:00"), pages.collect()).await;
+    check().await;
+    assert_eq!(asked().await, 6);
+    // Without the creator's page the new posts still count.
+    env.server.reset().await;
+    Mock::given(path("/api/v1/patreon/user/7/posts"))
+        .respond_with(ok(posts(5000..5050, old)))
+        .mount(&env.server)
+        .await;
+    let report = check().await;
+    assert_eq!((report.found, report.failed), (50, 0));
+}
+
+/// A few posts the site added late are downloaded like other new ones; all a
+/// creator ever posted, taken in at once, is only shown.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_whole_back_catalogue_is_not_downloaded_unasked() {
+    let env = env().await;
+    let cancel = tokio_util::sync::CancellationToken::new();
+    for (late, waiting, jobs) in [(25, 0, 1), (26, 26, 1)] {
+        env.server.reset().await;
+        let posts = |ids: std::ops::Range<u32>, added: &str| -> Vec<Value> {
+            ids.map(|id| {
+                json!({ "id": id.to_string(), "user": "7", "service": "patreon",
+                        "title": "T", "added": added })
+            })
+            .collect()
+        };
+        let pages = [
+            ("0", posts(100..150, "2026-01-01T00:00:00")),
+            ("50", posts(late * 1000..late * 1001, "2026-02-02T00:00:00")),
+        ];
+        for (offset, page) in pages {
+            Mock::given(path("/api/v1/patreon/user/7/posts"))
+                .and(query_param("o", offset))
+                .respond_with(ResponseTemplate::new(200).set_body_json(page))
+                .mount(&env.server)
+                .await;
+        }
+        Mock::given(path("/api/v1/patreon/user/7/profile"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "id": "7",
+                "name": "A", "service": "patreon", "updated": "2026-02-02T00:00:00" })))
+            .mount(&env.server)
+            .await;
+        env.core.watcher.add("patreon", "7", "Aster").unwrap();
+        env.core
+            .watcher
+            .update(|e| {
+                e[0].seen_ids = (100..150).map(|id| id.to_string()).collect();
+                e[0].last_checked_at = Some(1);
+                e[0].updated_seen = Some("2026-01-01T00:00:00".into());
+                e[0].late_checked_at = None;
+                e[0].auto_download = true;
+            })
+            .unwrap();
+        assert_eq!(env.core.watcher.check(None, &cancel).await.found, late);
+        assert_eq!(env.core.watcher.new_count(), waiting);
+        assert_eq!(env.core.engine.summaries().len(), jobs);
+    }
 }

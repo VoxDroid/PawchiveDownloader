@@ -68,7 +68,7 @@ pub const DEFAULT_FILE_TEMPLATE: &str = "{index:2}_{filename}";
 pub const DEFAULT_ARCHIVE_TEMPLATE: &str = "{creator} - {published:YYYY-MM-DD} {title} [{post_id}]";
 
 /// Parses the API's naive timestamps (`2026-11-17T08:59:08`) as UTC.
-fn parse_date(value: Option<&str>) -> Option<DateTime<Utc>> {
+pub fn parse_date(value: Option<&str>) -> Option<DateTime<Utc>> {
     let value = value?.trim();
     if value.is_empty() {
         return None;

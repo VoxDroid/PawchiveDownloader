@@ -603,6 +603,7 @@ mod tests {
             // What a caller claims: replaced by what the text says.
             links: vec!["http://10.0.0.1/x.zip".into()],
             passwords: vec![],
+            embed: None,
         };
         let mut bare = post.clone();
         only_public_targets(&mut post);

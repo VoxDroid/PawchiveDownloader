@@ -68,6 +68,10 @@ extension can send exactly what its own engine would have run. Its
 download folder in Settings, so a caller cannot write into another folder
 (such as Startup).
 
+Since 2.5.0 a `creator` request may carry a `tag`: only the posts with that
+tag are downloaded. Older versions of the app ignore it and would take every
+post, so check `version` in the answer of `GET /v1/hello` before sending one.
+
 ## Implementation notes
 
 - Rust: a small `axum` server in `src-tauri/src/bridge.rs`, started and

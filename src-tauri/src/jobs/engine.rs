@@ -1111,35 +1111,39 @@ impl Engine {
         }
     }
 
-    /// Fetches the full post when the listing left files or text out.
+    /// Fetches the full post when the listing left files or text out, or when
+    /// it is `needed` anyway. Tells whether it was fetched.
     async fn hydrate(
         &self,
         post: Post,
         options: &JobOptions,
+        needed: bool,
         cancel: &CancellationToken,
-    ) -> Result<Post, ApiError> {
+    ) -> Result<(Post, bool), ApiError> {
         let filters_text = options.filter.scope == super::filter::FilterScope::All
             && !(options.filter.keywords.is_empty() && options.filter.skip_words.is_empty());
         let wants_text = options.save_content != ContentFormat::None
             || options.save_metadata
             || options.save_links
             || filters_text;
-        if !post.incomplete && !wants_text && !post.content_html.contains("<img") {
-            return Ok(post);
+        if !needed && !post.incomplete && !wants_text && !post.content_html.contains("<img") {
+            return Ok((post, false));
         }
         match self
             .client
             .get_post(&post.service, &post.creator_id, &post.id, cancel)
             .await
         {
-            Ok(full) => Ok(full),
+            Ok(full) => Ok((full, true)),
             Err(ApiError::Cancelled) => Err(ApiError::Cancelled),
+            // (One that is gone is not what was asked for either.)
+            Err(e) if needed && !e.not_found() => Err(e),
             Err(e) => {
                 self.log.warn(
                     format!("Using the listing for post {}", post.id),
                     Some(e.to_string()),
                 );
-                Ok(post)
+                Ok((post, false))
             }
         }
     }
@@ -1270,6 +1274,7 @@ impl Engine {
                 service,
                 creator_id,
                 query,
+                tag,
                 post_ids,
                 since,
                 until,
@@ -1299,8 +1304,13 @@ impl Engine {
                     }
                     job.creator = Some(info);
                     job.title = name.clone();
-                    if let Some(q) = &query {
-                        job.subtitle = format!("\"{q}\"");
+                    let asked = [
+                        query.as_ref().map(|q| format!("\"{q}\"")),
+                        tag.as_ref().map(|t| format!("#{t}")),
+                    ];
+                    let asked: Vec<String> = asked.into_iter().flatten().collect();
+                    if !asked.is_empty() {
+                        job.subtitle = asked.join(" ");
                     }
                 });
                 self.changed();
@@ -1320,16 +1330,19 @@ impl Engine {
                 let mut pages = 0u32;
                 let mut seen = 0u32;
                 loop {
+                    let (q, t) = (query.as_deref(), tag.as_deref());
                     let page = self
                         .client
-                        .get_creator_page(&service, &creator_id, offset, query.as_deref(), cancel)
+                        .get_creator_page(&service, &creator_id, offset, q, t, cancel)
                         .await?;
                     pages += 1;
                     seen += page.sent as u32;
                     let mut stop = !page.full();
                     let page = page.posts;
                     // Posts come newest first.
-                    if let Some(since) = &since {
+                    // (A page can be empty here, and not the last, when none of
+                    // it has the tag.)
+                    if let Some(since) = since.as_ref().filter(|_| !page.is_empty()) {
                         if page
                             .iter()
                             .all(|p| p.published.as_deref().unwrap_or("") <= since.as_str())
@@ -1378,7 +1391,13 @@ impl Engine {
                         if filtering && !full_text && !matcher.accepts_post(&post) {
                             continue;
                         }
-                        let post = self.hydrate(post, &options, cancel).await?;
+                        // Where the listing has no tags, only the post itself
+                        // tells whether the site looked at the tag at all.
+                        let unsure = tag.is_some() && post.tags.is_empty();
+                        let (post, full) = self.hydrate(post, &options, unsure, cancel).await?;
+                        if unsure && !(full && tag.as_ref().is_some_and(|t| post.has_tag(t))) {
+                            continue;
+                        }
                         if filtering && full_text && !matcher.accepts_post(&post) {
                             continue;
                         }
@@ -1428,21 +1447,28 @@ impl Engine {
         }
         let now = now_ms();
         let mut starts = Vec::new();
-        'jobs: for job in state.jobs.iter_mut().filter(|j| runnable(j)) {
-            for item in job.items.iter_mut() {
-                if running >= concurrency {
-                    break 'jobs;
+        // Files the site has only for a while go before all others, whichever
+        // download they are in: they may be gone by the time it is their turn.
+        'jobs: for temporary in [true, false] {
+            for job in state.jobs.iter_mut().filter(|j| runnable(j)) {
+                for item in job.items.iter_mut() {
+                    if running >= concurrency {
+                        break 'jobs;
+                    }
+                    if item.status != ItemStatus::Pending
+                        || item.not_before.is_some_and(|t| t > now)
+                        || (temporary && !item.is_temporary())
+                    {
+                        continue;
+                    }
+                    item.status = ItemStatus::Active;
+                    if job.status == JobStatus::Queued {
+                        job.status = JobStatus::Running;
+                    }
+                    job.started_at.get_or_insert(now);
+                    starts.push((job.id.clone(), item.clone(), job.options.clone()));
+                    running += 1;
                 }
-                if item.status != ItemStatus::Pending || item.not_before.is_some_and(|t| t > now) {
-                    continue;
-                }
-                item.status = ItemStatus::Active;
-                if job.status == JobStatus::Queued {
-                    job.status = JobStatus::Running;
-                }
-                job.started_at.get_or_insert(now);
-                starts.push((job.id.clone(), item.clone(), job.options.clone()));
-                running += 1;
             }
         }
         let mut unstarted = Vec::new();
@@ -1538,6 +1564,7 @@ impl Engine {
                     Err(e) => Err(api_to_fetch(e)),
                 }
             }
+            ItemKind::Older { .. } => self.run_older(job_id, item, options, cancel).await,
             ItemKind::External { url, .. } => {
                 self.run_external(job_id, item, url, options, cancel, progress)
                     .await
@@ -1559,9 +1586,81 @@ impl Engine {
             }
         };
         match result {
-            Ok(outcome) => outcome,
+            Ok(outcome) => {
+                if let Outcome::Done { target, .. } = &outcome {
+                    self.date(target, item);
+                }
+                outcome
+            }
+            Err(FetchError::Size) => Outcome::Skipped(SkipReason::Size),
             Err(e) => Outcome::Failed(e),
         }
+    }
+
+    /// Gives a saved file the date of its post, when that is asked for.
+    fn date(&self, file: &Path, item: &Item) {
+        let Some(at) = item.date.filter(|_| file.is_file()) else {
+            return;
+        };
+        if let Err(e) = super::transfer::set_date(file, at) {
+            self.log
+                .debug(format!("No date for {}: {e}", file.display()));
+        }
+    }
+
+    /// Looks up the older versions of a post, adds what they had to the job,
+    /// and writes the list of them.
+    async fn run_older(
+        &self,
+        job_id: &str,
+        item: &Item,
+        options: &JobOptions,
+        cancel: &CancellationToken,
+    ) -> Result<Outcome, FetchError> {
+        let p = &item.post;
+        let older = self
+            .client
+            .get_older(&p.service, &p.creator_id, &p.post_id, cancel)
+            .await
+            .map_err(api_to_fetch)?;
+        if older.is_empty() {
+            return Ok(Outcome::Skipped(SkipReason::Empty));
+        }
+        let creator = self.with_job(job_id, |j| j.creator.clone()).flatten();
+        let known = self.known_for_options(options, older.iter().map(|o| &o.post));
+        let mut item = item.clone();
+        if let ItemKind::Older { now, .. } = &mut item.kind {
+            // Files that were there for a limited time, and were fetched in
+            // time or before, are not needed from an older version.
+            let there = self.with_job(job_id, |job| {
+                let there = job.items.iter().filter(|i| {
+                    let done = i.status == ItemStatus::Done && !i.fallback;
+                    i.post == item.post && (done || i.skip_reason == Some(SkipReason::Exists))
+                });
+                there.filter_map(|i| i.hash().map(str::to_string)).collect()
+            });
+            let there: Vec<String> = there.unwrap_or_default();
+            now.extend(self.store.known_hashes(&there));
+        }
+        let (list, items) =
+            super::plan::plan_older(&item, &older, creator.as_ref(), options, &known, now_ms());
+        self.with_job(job_id, |job| {
+            let at = job.items.iter().position(|i| i.id == item.id);
+            // (Called off meanwhile, it gets nothing more to do.)
+            let Some(at) = at.filter(|_| !job.status.finished()) else {
+                return;
+            };
+            // (Tried again, they are there already.)
+            let there: HashSet<String> = job.items.iter().map(|i| i.id.clone()).collect();
+            let new: Vec<Item> = items
+                .into_iter()
+                .filter(|i| !there.contains(&i.id))
+                .collect();
+            // The list is written anew when there is something new in it.
+            item.force |= new.iter().any(|i| i.status == ItemStatus::Pending);
+            job.items.splice(at + 1..at + 1, new);
+        });
+        self.run_text(job_id, &item, &list, options).await
     }
 
     /// The file this item writes, decided once and remembered; None when it is
@@ -1843,7 +1942,14 @@ impl Engine {
         let _permit = self.client.limiter.acquire(&url, cancel).await?;
         let bytes = self
             .fetcher
-            .fetch(&url, &part, &source.name, progress, cancel)
+            .fetch_sized(
+                &url,
+                &part,
+                &source.name,
+                item.sizes.filter(|_| !item.fallback && !item.force),
+                progress,
+                cancel,
+            )
             .await?;
         if options.verify_hashes && !item.fallback {
             verify(&part, hash).await?;
@@ -2121,6 +2227,7 @@ impl Engine {
                 match decrypted {
                     Ok(()) => {
                         finish(&plain, &target).await?;
+                        self.date(&target, item);
                         let _ = tokio::fs::remove_file(&part).await;
                         self.log
                             .debug(format!("Decrypted and checked {}", target.display()));
@@ -2134,6 +2241,7 @@ impl Engine {
                 }
             } else {
                 finish(&part, &target).await?;
+                self.date(&target, item);
             }
             self.state
                 .lock()
@@ -2256,6 +2364,8 @@ impl Engine {
             })
             .sum();
         let mut status: Vec<(bool, bool)> = entries.iter().map(|e| (e.fetched, e.failed)).collect();
+        // Files of a size that is not wanted stay out.
+        let mut unwanted = HashSet::new();
         // Why files are missing: a reason that may pass goes first.
         let mut reason: Option<FetchError> = None;
         let mut because = |e: FetchError| {
@@ -2305,10 +2415,11 @@ impl Engine {
                     self.client.limiter.pace(&url, cancel).await?;
                 }
                 let part = staging.join(format!("{i}.part"));
+                let sizes = item.sizes.filter(|_| !entry.preview && !item.force);
                 let result = async {
                     let size = self
                         .fetcher
-                        .fetch(&url, &part, &source.name, progress, cancel)
+                        .fetch_sized(&url, &part, &source.name, sizes, progress, cancel)
                         .await?;
                     if options.verify_hashes {
                         verify(&part, entry.hash.as_deref()).await?;
@@ -2323,6 +2434,10 @@ impl Engine {
                         break true;
                     }
                     Err(FetchError::Cancelled) => return Err(FetchError::Cancelled),
+                    Err(FetchError::Size) => {
+                        unwanted.insert(i);
+                        break true;
+                    }
                     Err(FetchError::RateLimited(d)) => sleep_cancel(d, cancel).await?,
                     Err(FetchError::Offline) if offline_waits < OFFLINE_WAITS => {
                         offline_waits += 1;
@@ -2370,7 +2485,7 @@ impl Engine {
         let mut new = Vec::new();
         for (i, e) in entries.iter().enumerate() {
             let data = match (&e.source, &e.text) {
-                _ if there[i].is_some() => continue,
+                _ if there[i].is_some() || unwanted.contains(&i) => continue,
                 (Some(_), _) if status[i].0 => {
                     let file = staging.join(format!("{i}.bin"));
                     // A preview has no known content, and with the check off a
@@ -2396,8 +2511,13 @@ impl Engine {
             new.push((i, entry));
         }
         let files = |(_, e): &(usize, ArchiveEntry)| matches!(e.data, EntryData::File(_));
-        if kept.is_empty() && !new.iter().any(files) {
+        // Files left out for their size are no failure: the texts are saved.
+        let left_out = failed.is_empty() && !unwanted.is_empty();
+        if kept.is_empty() && !new.iter().any(files) && !(left_out && !new.is_empty()) {
             let _ = tokio::fs::remove_dir_all(&staging).await;
+            if left_out {
+                return Err(FetchError::Size);
+            }
             return Err(FetchError::Network(
                 "no file of this post could be fetched".into(),
             ));
@@ -2447,6 +2567,7 @@ impl Engine {
             .map_err(|e| FetchError::Disk(e.to_string()))?;
             for file in &built.files {
                 let _ = self.store.own(file, &item.post.key());
+                self.date(file, item);
             }
             count = built.files.len() + if whole { 0 } else { count };
             bytes = Some(built.bytes);
@@ -2476,6 +2597,8 @@ impl Engine {
         }
         Ok(match bytes {
             Some(bytes) => Outcome::Done { target, bytes },
+            // (Not "is there": what is missing was not wanted.)
+            None if left_out => Outcome::Skipped(SkipReason::Size),
             None => Outcome::Skipped(SkipReason::Exists),
         })
     }
@@ -3235,6 +3358,8 @@ mod tests {
             auto_retries: 0,
             passwords: Vec::new(),
             force: false,
+            date: None,
+            sizes: None,
             kind,
         }
     }
@@ -3275,6 +3400,7 @@ mod tests {
             category: FileCategory::Image,
             fetched: url.is_none(),
             failed: false,
+            preview: false,
         }
     }
 
@@ -3380,6 +3506,142 @@ mod tests {
         .expect("the lookup ends")
     }
 
+    #[tokio::test]
+    async fn files_with_temporary_links_go_first() {
+        let rig = rig().await;
+        rig.core.settings.write().concurrency = 2;
+        let mut soon_gone = file("c.png", None);
+        let mut packed = entry("d.png", Some("https://n1.pawchive.pw/data/d"));
+        for source in [
+            match &mut soon_gone.kind {
+                ItemKind::File { source, .. } => source,
+                other => panic!("{other:?}"),
+            },
+            packed.source.as_mut().unwrap(),
+        ] {
+            source.relay = true;
+        }
+        let mut done = packed.clone();
+        done.fetched = true;
+        let mut lost = packed.clone();
+        lost.failed = true;
+        let had = zip("had.zip", vec![done, lost, entry("t.txt", None)]);
+        let archive = zip("d.zip", vec![packed]);
+        assert!(archive.is_temporary() && !had.is_temporary());
+        assert!(!file("a.png", None).is_temporary());
+        queue(&rig.core, "first", vec![file("a.png", None), had]);
+        queue(&rig.core, "second", vec![file("b.png", None), soon_gone]);
+        queue(&rig.core, "third", vec![archive]);
+        rig.core.engine.pump();
+        let started: Vec<String> = {
+            let state = rig.core.engine.state.lock();
+            let mut started: Vec<String> = state.active.keys().cloned().collect();
+            started.sort();
+            started
+        };
+        assert_eq!(started, ["second/c.png", "third/d.zip"]);
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_dated_is_kept_as_it_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_at(dir.path(), "http://127.0.0.1:9");
+        core.log.set_level(crate::logs::Level::Debug);
+        let at = dir.path().join("a.png");
+        put(&at, b"x");
+        let date = || {
+            let changed = std::fs::metadata(&at).unwrap().modified().unwrap();
+            changed.duration_since(std::time::UNIX_EPOCH).unwrap()
+        };
+        let mut item = file("a.png", None);
+        let before = date();
+        core.engine.date(&at, &item);
+        assert_eq!(date(), before);
+        item.date = Some(5_000);
+        core.engine.date(&at, &item);
+        assert_eq!(date(), Duration::from_secs(5));
+        // Gone, or not to be changed.
+        core.engine.date(&dir.path().join("gone.png"), &item);
+        let mut locked = std::fs::metadata(&at).unwrap().permissions();
+        locked.set_readonly(true);
+        std::fs::set_permissions(&at, locked.clone()).unwrap();
+        item.date = Some(9_000);
+        core.engine.date(&at, &item);
+        assert_eq!(date(), Duration::from_secs(5));
+        let notes = core.log.entries();
+        let notes = notes
+            .iter()
+            .filter(|e| e.message.starts_with("No date for"));
+        assert_eq!(notes.count(), 1);
+        #[allow(clippy::permissions_set_readonly_false)]
+        locked.set_readonly(false);
+        std::fs::set_permissions(&at, locked).unwrap();
+    }
+
+    #[tokio::test]
+    async fn older_versions_are_added_to_a_job_once() {
+        let rig = rig().await;
+        let mut version = creator_posts(&["1"])[0].clone();
+        version["revision_id"] = json!(4);
+        rig.on(
+            "/api/v1/patreon/user/7/post/1/revisions",
+            ResponseTemplate::new(200).set_body_json(json!([version])),
+        )
+        .await;
+        let older = |id: &str| {
+            let kind = ItemKind::Older {
+                title: "T".into(),
+                url: "u".into(),
+                now: vec![],
+            };
+            let mut item = item(id, kind);
+            item.path = format!("A [1]/{id}/versions.txt");
+            item
+        };
+        let engine = &rig.core.engine;
+        let cancel = CancellationToken::new();
+        let options = JobOptions {
+            save_content: crate::settings::ContentFormat::Txt,
+            ..options_of(&rig.core)
+        };
+        queue(&rig.core, "j", vec![older("x"), file("z.png", None)]);
+        let item = item_of(&rig.core, "j", "x");
+        for _ in 0..2 {
+            let outcome = engine.run_older("j", &item, &options, &cancel).await;
+            assert!(matches!(outcome, Ok(Outcome::Done { .. })));
+            let ids: Vec<String> = engine
+                .job("j")
+                .unwrap()
+                .items
+                .into_iter()
+                .map(|i| i.id)
+                .collect();
+            assert_eq!(ids, ["x", "1:older:4:1", "1:older:4:content.txt", "z.png"]);
+        }
+        // A job called off meanwhile gets nothing more to do, and one that
+        // is gone does no harm.
+        queue(&rig.core, "off", vec![older("y")]);
+        engine.with_job("off", |j| j.status = JobStatus::Cancelled);
+        let item = item_of(&rig.core, "off", "y");
+        for job in ["off", "nobody"] {
+            engine
+                .run_older(job, &item, &options, &cancel)
+                .await
+                .unwrap();
+        }
+        assert_eq!(engine.job("off").unwrap().items.len(), 1);
+        // Only the item for older versions plans them.
+        let (text, items) = super::super::plan::plan_older(
+            &file("a.png", None),
+            &[],
+            None,
+            &options,
+            &HashSet::new(),
+            0,
+        );
+        assert!(text.is_empty() && items.is_empty());
+    }
+
     #[test]
     fn names_the_reason_of_each_api_error() {
         let network = |message: &str| FetchError::Network(message.into());
@@ -3433,6 +3695,7 @@ mod tests {
             service: "patreon".into(),
             creator_id: "7".into(),
             query: None,
+            tag: None,
             post_ids: None,
             since: None,
             until: None,
@@ -3522,6 +3785,7 @@ mod tests {
                 service: "patreon".into(),
                 creator_id: (n % 1499).to_string(),
                 query: None,
+                tag: None,
                 post_ids: None,
                 since: None,
                 until: None,
@@ -3548,6 +3812,7 @@ mod tests {
             service: "patreon".into(),
             creator_id: "7".into(),
             query: None,
+            tag: None,
             post_ids: None,
             since: None,
             until: None,
@@ -3850,6 +4115,7 @@ mod tests {
                 service: "patreon".into(),
                 creator_id: "7".into(),
                 query: None,
+                tag: None,
                 post_ids: None,
                 since: None,
                 until: None,
@@ -3887,6 +4153,7 @@ mod tests {
             service: "patreon".into(),
             creator_id: "7".into(),
             query: None,
+            tag: None,
             post_ids: None,
             since: None,
             until: None,
@@ -3919,11 +4186,15 @@ mod tests {
         };
         let picked = scan(|r| {
             if let JobRequest::Creator {
-                post_ids, query, ..
+                post_ids,
+                query,
+                tag,
+                ..
             } = r
             {
                 *post_ids = Some(vec!["4".into(), "2".into()]);
                 *query = Some("x".into());
+                *tag = None;
             }
         })
         .await;
@@ -4055,15 +4326,15 @@ mod tests {
         .unwrap();
         let options = options_of(&rig.core);
         assert!(matches!(
-            engine.hydrate(post.clone(), &options, &cancel).await,
+            engine.hydrate(post.clone(), &options, false, &cancel).await,
             Err(ApiError::Cancelled)
         ));
         // And a post that cannot be read in full stays as listed.
         let kept = engine
-            .hydrate(post.clone(), &options, &CancellationToken::new())
+            .hydrate(post.clone(), &options, false, &CancellationToken::new())
             .await
             .unwrap();
-        assert_eq!(kept, post);
+        assert_eq!(kept, (post, false));
     }
 
     #[tokio::test]
