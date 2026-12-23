@@ -169,21 +169,17 @@ test.describe('the queue', () => {
     await answer(page, { ensure_dir: { fail: 'permission denied' } });
     await folder.click();
     await expect.poll(() => calls(page, 'open_path')).toEqual([{ path: DIR }, { path: DIR }]);
-    // Once a download is done, it has a button with words instead.
-    await page
-      .getByRole('button', { name: 'Open folder' })
-      .filter({ hasText: 'Open folder' })
-      .first()
-      .click();
-    await expect.poll(() => times(page, 'open_path')).toBe(3);
   });
 });
 
-test('the folder of a download that is over opens', async ({ page }) => {
-  await answer(page, { list_jobs: { value: [job('Over', 'cancelled')] } });
+test('the folder opens while a download runs and once it is over', async ({ page }) => {
+  const list = [job('Runs', 'running'), job('Over', 'cancelled')];
+  await answer(page, { list_jobs: { value: list } });
   await open(page, '/#downloads', 'Downloads');
-  await card(page, 'Over').getByRole('button', { name: 'Open folder' }).click();
-  await expect.poll(() => times(page, 'open_path')).toBe(1);
+  for (const [n, title] of ['Runs', 'Over'].entries()) {
+    await card(page, title).getByRole('button', { name: 'Open folder' }).click();
+    await expect.poll(() => times(page, 'open_path')).toBe(n + 1);
+  }
 });
 
 test('a list of a thousand downloads stays quick and shows more when asked', async ({ page }) => {
