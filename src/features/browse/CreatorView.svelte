@@ -1,22 +1,28 @@
 <script lang="ts">
+  import { siteSrc } from '../../lib/media';
   import { serviceLabel } from '../../lib/urls';
   import { describeError } from '../../ui/state/errors';
-  import { fade } from 'svelte/transition';
+  import { onMount } from 'svelte';
+  import { fade, slide } from 'svelte/transition';
   import { api, openUrl } from '../../lib/api';
   import type { Creator, CreatorView, JobOverrides, Post } from '../../lib/types';
-  import { fmt, t } from '../../ui/state/app.svelte';
+  import { app, fmt, t } from '../../ui/state/app.svelte';
+  import { keep, kept } from '../../lib/remember';
+  import { isPhone, shell } from '../../ui/state/layout.svelte';
   import { toast } from '../../ui/state/toasts.svelte';
   import { openLink } from '../../ui/state/router.svelte';
+  import LoadError from '../../ui/components/LoadError.svelte';
   import Avatar from '../../ui/components/Avatar.svelte';
   import Button from '../../ui/components/Button.svelte';
   import Chip from '../../ui/components/Chip.svelte';
-  import Empty from '../../ui/components/Empty.svelte';
+  import DateField from '../../ui/components/DateField.svelte';
   import Icon from '../../ui/components/Icon.svelte';
   import IconButton from '../../ui/components/IconButton.svelte';
   import Spinner from '../../ui/components/Spinner.svelte';
   import TextInput from '../../ui/components/TextInput.svelte';
   import DownloadBar from './DownloadBar.svelte';
   import { queueJob, sampleFile } from './queue';
+  import PostDetails from './PostDetails.svelte';
   import PostList from './PostList.svelte';
   import { rememberRecent } from './batch.svelte';
 
@@ -51,6 +57,10 @@
   let hideDownloaded = $state(false);
   let busy = $state(false);
   let linked = $state<Creator[]>([]);
+  /** The post picked last, shown beside the others. */
+  let focused = $state<Post | null>(null);
+  let room = $state(0);
+  const beside = $derived(app.settings.detailsPanel && !shell.narrow && room >= 940);
 
   const shown = $derived(
     posts.filter((p) => {
@@ -70,33 +80,23 @@
   const filtered = $derived(
     Boolean(from || to || onlyFiles || hideDownloaded || titleFilter.trim()),
   );
-  /** Phones: the filters fold behind one button, so posts start higher. */
-  let filtersOpen = $state(false);
+  /** Not every post of the creator, also when the site did the search. */
+  const narrowed = $derived(filtered || Boolean(appliedQuery));
+  /** The filters fold behind one button, so posts start higher. */
+  let filtersOpen = $state(kept('pdl.creatorFilters', false));
   const activeFilters = $derived(
     [from || to, onlyFiles, hideDownloaded, titleFilter.trim()].filter(Boolean).length,
   );
 
-  // Bumped when the page starts over (another creator, a new search): an
-  // answer for the earlier one that arrives late is dropped.
+  // Bumped by a new search: a late answer for the one before is dropped.
   let generation = 0;
 
   async function loadCreator() {
-    const current = ++generation;
-    stopAll = true;
-    loading = false;
     error = null;
-    view = null;
-    posts = [];
-    offset = 0;
-    end = false;
-    selected = new Set();
-    linked = [];
     query = initialQuery ?? '';
     appliedQuery = initialQuery;
     try {
-      const found = await api.getCreator(service, creatorId);
-      if (current !== generation) return;
-      view = found;
+      view = await api.getCreator(service, creatorId);
       rememberRecent({
         url: view.creator.url,
         title: view.creator.name,
@@ -108,22 +108,16 @@
       // Other accounts of the same creator; quietly absent when unavailable.
       void api
         .linkedAccounts(service, creatorId)
-        .then((list) => {
-          if (current === generation) linked = list;
-        })
+        .then((list) => (linked = list))
         .catch(() => {});
     } catch (e) {
-      if (current === generation) error = describeError(e);
+      error = describeError(e);
     }
   }
 
-  $effect(() => {
-    void [service, creatorId, initialQuery];
-    void loadCreator();
-  });
+  onMount(loadCreator);
 
   async function loadMore(): Promise<boolean> {
-    if (loading || end) return false;
     const current = generation;
     loading = true;
     try {
@@ -176,8 +170,7 @@
     selected = next;
   }
 
-  async function toggleWatch() {
-    if (!view) return;
+  async function toggleWatch(view: CreatorView) {
     try {
       if (view.watched) {
         await api.removeWatch([`${service}:${creatorId}`]);
@@ -193,8 +186,7 @@
     }
   }
 
-  async function toggleFavorite() {
-    if (!view) return;
+  async function toggleFavorite(view: CreatorView) {
     try {
       if (view.favorite) {
         await api.removeFavorites([`c:${service}:${creatorId}`]);
@@ -210,8 +202,7 @@
     }
   }
 
-  async function download(options: JobOverrides) {
-    if (!view) return;
+  async function download(view: CreatorView, options: JobOverrides) {
     busy = true;
     const clientFiltered = onlyFiles || hideDownloaded || Boolean(titleFilter.trim());
     const ids = selected.size
@@ -246,50 +237,51 @@
 </script>
 
 {#if error}
-  <Empty
-    icon="cloudOff"
-    title={t('creator.loadFailed')}
-    body={error === 'not-found' ? t('error.notFound') : error}
-  >
-    <Button icon="retry" onclick={loadCreator}>{t('common.retry')}</Button>
-  </Empty>
+  <LoadError title={t('creator.loadFailed')} {error} onretry={loadCreator} />
 {:else if !view}
   <div class="loading"><Spinner size={22} /><span>{t('common.loading')}</span></div>
 {:else}
+  {@const loaded = view}
   {@const creator = view.creator}
-  <section class="creator" in:fade={{ duration: 200 }}>
+  <section class="creator" class:beside in:fade={{ duration: 200 }} bind:clientWidth={room}>
     <header class="hero">
       <img
         class="banner"
-        src={creator.bannerUrl}
+        src={siteSrc(creator.bannerUrl)}
         alt=""
         onerror={(e) => ((e.currentTarget as HTMLImageElement).style.opacity = '0')}
       />
       <div class="hero-row">
         <span class="avatar">
-          <Avatar src={creator.iconUrl} name={creator.name} size={76} radius="18px" />
+          <Avatar src={creator.iconUrl} name={creator.name} size={92} radius="13px 9px 14px 8px" />
         </span>
         <div class="who">
           <h2 class="selectable">{creator.name}</h2>
           <p>
-            {serviceLabel(creator.service)}<span class="sep">/</span><span class="mono-num">
-              {creator.id}
-            </span>
-            {#if creator.updated}<span class="sep">/</span>{t('creator.updated', {
-                date: fmt.date(creator.updated),
-              })}{/if}
-            {#if creator.postCount}<span class="sep">/</span>{t('creator.postCount', {
-                count: creator.postCount,
-              })}{/if}
+            <span data-tip={creator.id}>{serviceLabel(creator.service)}</span>
+            {#if creator.postCount}
+              <span
+                data-tip={creator.updated
+                  ? t('creator.updated', { date: fmt.date(creator.updated) })
+                  : undefined}
+              >
+                {t('creator.postCount', { count: creator.postCount })}
+              </span>
+            {/if}
+            {#if creator.updated}
+              <span class="when">{t('creator.updated', { date: fmt.date(creator.updated) })}</span>
+            {/if}
           </p>
           {#if linked.length}
             <div class="linked">
-              <span class="faint">{t('creator.alsoOn')}</span>
+              <span>{t('creator.alsoOn')}</span>
               {#each linked as other, i (`${other.service}:${other.id}:${i}`)}
-                <button class="link-chip" onclick={() => openLink(other.url)} title={other.url}>
-                  <Avatar src={other.iconUrl} name={other.name} size={20} radius="99px" />
+                <button
+                  class="link-chip"
+                  onclick={() => openLink(other.url)}
+                  data-tip={`${serviceLabel(other.service)}, ${other.url}`}
+                >
                   <span class="truncate">{other.name}</span>
-                  <span class="faint">{serviceLabel(other.service)}</span>
                 </button>
               {/each}
             </div>
@@ -297,10 +289,10 @@
         </div>
         <div class="hero-actions">
           <Button
-            size="sm"
             variant={view.watched ? 'subtle' : 'secondary'}
             icon={view.watched ? 'bellRing' : 'bell'}
-            onclick={toggleWatch}
+            title={view.watched ? t('creator.unwatch') : undefined}
+            onclick={() => toggleWatch(loaded)}
           >
             {view.watched ? t('creator.watching') : t('creator.watch')}
           </Button>
@@ -308,7 +300,7 @@
             icon={view.favorite ? 'star' : 'starOutline'}
             active={view.favorite}
             label={view.favorite ? t('favorites.remove') : t('favorites.add')}
-            onclick={toggleFavorite}
+            onclick={() => toggleFavorite(loaded)}
           />
           <IconButton
             icon="external"
@@ -329,84 +321,65 @@
         }}
       >
         <TextInput
+          icon="search"
           label={t('creator.searchSite')}
           placeholder={t('creator.searchSite')}
-          icon="search"
           bind:value={query}
           clearable
         />
-        <Button size="sm" type="submit">{t('common.search')}</Button>
-      </form>
-      <div class="range wide">
-        <TextInput label={t('creator.from')} type="date" bind:value={from} />
-        <span class="faint">-</span>
-        <TextInput label={t('creator.to')} type="date" bind:value={to} />
-      </div>
-    </div>
-
-    <div class="filters">
-      <span class="fold-toggle">
-        <Chip
-          icon="filter"
-          label={t('creator.filters')}
-          count={activeFilters || undefined}
-          active={filtersOpen}
-          onclick={() => (filtersOpen = !filtersOpen)}
-        />
-      </span>
-      <!-- On computers its contents sit in this row (display: contents); on
-           phones it opens under the button, with the dates. -->
-      <div class="fold" class:open={filtersOpen}>
-        <div class="range narrow">
-          <TextInput label={t('creator.from')} type="date" bind:value={from} />
-          <span class="faint">-</span>
-          <TextInput label={t('creator.to')} type="date" bind:value={to} />
-        </div>
-        <div class="title-filter">
-          <TextInput
-            label={t('creator.search')}
-            placeholder={t('creator.search')}
-            icon="filter"
-            bind:value={titleFilter}
-            clearable
-          />
-        </div>
-        <Chip
-          icon="file"
-          label={t('creator.onlyFiles')}
-          active={onlyFiles}
-          onclick={() => (onlyFiles = !onlyFiles)}
-        />
-        {#if downloaded.size}
-          <Chip
-            icon="eyeOff"
-            label={t('creator.hideDownloaded')}
-            count={downloaded.size}
-            active={hideDownloaded}
-            onclick={() => (hideDownloaded = !hideDownloaded)}
-          />
+        {#if query.trim() || appliedQuery}
+          <Button type="submit">{t('common.search')}</Button>
         {/if}
-      </div>
-      <span class="spacer"></span>
-      <!-- Together, so a narrow window wraps them as one. -->
-      <span class="tally">
-        <span class="mono-num faint count">
-          {t('creator.loaded', { shown: shown.length, total: posts.length })}
+      </form>
+      <Chip
+        label={t('creator.filters')}
+        count={activeFilters || undefined}
+        active={filtersOpen}
+        onclick={() => {
+          filtersOpen = !filtersOpen;
+          keep('pdl.creatorFilters', filtersOpen);
+        }}
+      />
+      <span class="pick">
+        <!-- Its place is kept: posts that move under the mouse miss the second click. -->
+        <span class:none={!selected.size}>
+          <Button size="sm" variant="ghost" onclick={() => selectShown(false)}>
+            {t('common.selectNone')}
+          </Button>
         </span>
-        <IconButton
-          size="sm"
-          icon="selectAll"
-          label={t('common.selectAll')}
-          onclick={() => selectShown(true)}
-        />
-        <IconButton
-          size="sm"
-          icon="selectNone"
-          label={t('common.selectNone')}
-          tipSide="left"
-          onclick={() => selectShown(false)}
-        />
+        <Button size="sm" variant="ghost" onclick={() => selectShown(true)}>
+          {t('common.selectAll')}
+        </Button>
       </span>
+      {#if filtersOpen}
+        <div class="filters" transition:slide={{ duration: 220 }}>
+          <div class="title-filter">
+            <TextInput
+              label={t('creator.search')}
+              placeholder={t('creator.search')}
+              bind:value={titleFilter}
+              clearable
+            />
+          </div>
+          <div class="range">
+            <DateField label={t('creator.from')} bind:value={from} max={to} />
+            <DateField label={t('creator.to')} bind:value={to} min={from} />
+          </div>
+          <Chip
+            label={t('creator.onlyFiles')}
+            active={onlyFiles}
+            onclick={() => (onlyFiles = !onlyFiles)}
+          />
+          {#if downloaded.size}
+            <Chip
+              label={t('creator.hideDownloaded')}
+              count={downloaded.size}
+              active={hideDownloaded}
+              onclick={() => (hideDownloaded = !hideDownloaded)}
+            />
+          {/if}
+        </div>
+      {/if}
     </div>
 
     <PostList
@@ -414,10 +387,22 @@
       {selected}
       {downloaded}
       seen={opened}
+      loading={loading && posts.length === 0}
+      onfocus={(post) => (focused = post)}
       onchange={(next) => (selected = next)}
+      fixed={beside}
     />
 
     <div class="more">
+      {#if !end || filtered}
+        <span class="mono-num count">
+          {t('creator.loaded', {
+            shown: shown.length,
+            // Without a filter the question is how many there are at all.
+            total: narrowed ? posts.length : Math.max(creator.postCount ?? 0, posts.length),
+          })}
+        </span>
+      {/if}
       {#if loadingAll}
         <span class="faint mono-num">
           <Spinner size={14} />
@@ -427,8 +412,14 @@
           {t('common.stop')}
         </Button>
       {:else if !end}
-        <Button size="sm" icon="plus" {loading} onclick={loadMore}>{t('creator.loadMore')}</Button>
-        <Button size="sm" variant="ghost" icon="downloadMultiple" onclick={loadAll}>
+        <Button size="sm" {loading} onclick={loadMore}>{t('creator.loadMore')}</Button>
+        <Button
+          size="sm"
+          variant="ghost"
+          icon="downloadMultiple"
+          disabled={loading}
+          onclick={loadAll}
+        >
           {t('creator.loadAll')}
         </Button>
       {:else}
@@ -439,48 +430,63 @@
       {/if}
     </div>
 
-    <DownloadBar
-      filters="posts"
-      label={selected.size
-        ? t('creator.download', { count: selected.size })
-        : filtered || appliedQuery
-          ? t('creator.downloadMatching')
-          : t('creator.downloadAll')}
-      summary={selected.size ? t('creator.selectedFiles', { count: selectedFiles }) : undefined}
-      {busy}
-      ondownload={download}
-    />
     {#if !selected.size && !end && (onlyFiles || hideDownloaded || titleFilter.trim())}
-      <p class="hint faint"><Icon name="info" /> {t('creator.filterHint')}</p>
+      <p class="hint faint"><Icon name="info" /><span>{t('creator.filterHint')}</span></p>
     {/if}
+
+    <div class="side">
+      {#if beside}
+        <PostDetails
+          post={focused ?? shown[0] ?? null}
+          count={selected.size}
+          files={selectedFiles}
+        />
+      {/if}
+
+      <DownloadBar
+        panel={beside}
+        filters="posts"
+        label={selected.size
+          ? t('creator.download', { count: selected.size })
+          : narrowed
+            ? t('creator.downloadMatching')
+            : creator.postCount
+              ? t('creator.downloadAllCount', { count: creator.postCount })
+              : t('creator.downloadAll')}
+        summary={selected.size
+          ? t('creator.selectedFiles', { count: selectedFiles })
+          : isPhone()
+            ? undefined
+            : t('details.hint')}
+        {busy}
+        ondownload={(options) => download(loaded, options)}
+      />
+    </div>
   </section>
 {/if}
 
 <style>
   .linked {
     display: flex;
-    align-items: center;
+    align-items: baseline;
     flex-wrap: wrap;
-    gap: 6px;
-    margin-top: 6px;
-    font-size: var(--fs-sm);
+    gap: 4px 10px;
+    margin-top: 4px;
   }
   .link-chip {
     display: inline-flex;
-    align-items: center;
     gap: 6px;
-    max-width: 240px;
-    height: 26px;
-    padding: 0 10px 0 3px;
-    border-radius: 99px;
-    border: 1px solid var(--border);
-    background: var(--bg-elev-2);
+    max-width: 260px;
+    padding: 0;
+    border: 0;
+    background: none;
     color: var(--text);
-    font-size: var(--fs-sm);
-    transition: border-color var(--dur-fast) var(--ease);
+    font-weight: 600;
+    text-decoration: underline 2px var(--second);
+    text-underline-offset: 5px;
   }
   .link-chip:hover {
-    border-color: var(--accent);
+    color: var(--second);
   }
   .loading {
     display: flex;
@@ -490,83 +496,185 @@
     padding: 80px 0;
     color: var(--text-dim);
   }
+  /* Everything scrolls together, with the download bar at the bottom. */
   .creator {
-    display: grid;
-    /* One column no wider than the window, whatever a row would like. */
-    grid-template-columns: minmax(0, 1fr);
+    /* How far the page reaches over the trail above it. */
+    --up: calc(-1 * var(--lift, 24px));
+    --out: calc(-1 * var(--pad));
+    flex: 1;
+    display: flex;
+    flex-direction: column;
     gap: 14px;
+    min-width: 0;
+  }
+  .creator > :global(.posts) {
+    margin: 0 var(--out);
+  }
+  .side {
+    display: contents;
+  }
+  .creator:not(.beside) > .side > :global(.bar) {
+    margin-top: auto;
+  }
+  /* The preview and the download options in a column of their own; the posts
+     take the room that is left and scroll. */
+  .beside {
+    display: grid;
+    height: 100%;
+    grid-template-columns: minmax(0, 1fr) 340px;
+    /* A low window takes from the posts, never from the download button. */
+    grid-template-rows: auto auto minmax(96px, 1fr);
+    column-gap: 24px;
+  }
+  .beside > :global(.posts) {
+    min-height: 0;
+    margin-right: -24px;
+  }
+  .beside > :global(:not(.side)) {
+    grid-column: 1;
+  }
+  /* From the title bar to the bottom and to the edge of the window. */
+  .beside > .side {
+    grid-column: 2;
+    grid-row: 1 / span 6;
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+    min-height: 0;
+    margin: var(--up) var(--out) 0 0;
+    background: var(--bg-elev);
+    position: relative;
+    z-index: 2;
   }
   .hero {
     position: relative;
-    border-radius: var(--radius-xl);
+    margin: var(--up) var(--out) 0;
+    padding: calc(var(--lift, 24px) + 6px) var(--pad) 22px;
     overflow: hidden;
-    border: 1px solid var(--border);
-    background: var(--bg-elev);
+    background: var(--bg-elev-2);
+  }
+  .beside > .hero {
+    margin-right: -24px;
   }
   .banner {
+    position: absolute;
+    inset: 0 0 0 auto;
     display: block;
-    width: 100%;
-    height: 150px;
+    width: 48%;
+    height: 100%;
     object-fit: cover;
-    background: linear-gradient(120deg, var(--accent-soft), var(--bg-elev-2));
+    clip-path: polygon(64px 0, 100% 0, 100% 100%, 0 100%);
+    pointer-events: none;
     transition: opacity var(--dur) var(--ease);
   }
-  /* Only the avatar reaches into the banner; the name and details sit
-     below it, so they never cover the picture. */
   .hero-row {
     display: flex;
-    align-items: flex-start;
-    gap: 16px;
-    padding: 0 18px 16px;
+    align-items: center;
+    gap: 20px;
     position: relative;
   }
-  /* The picture with a frame in the card's color, reaching into the banner. */
   .avatar {
     flex: none;
     display: block;
-    margin-top: -42px;
-    padding: 4px;
-    border-radius: 22px;
-    background: var(--bg-elev);
-    box-shadow: var(--shadow-md);
     line-height: 0;
   }
   .who {
     flex: 1;
     min-width: 0;
-    padding-top: 12px;
   }
   .who h2 {
-    font-size: var(--fs-xl);
-    font-weight: 700;
+    font-size: var(--fs-2xl, 28px);
+    font-weight: 800;
+    letter-spacing: -0.03em;
+    line-height: 1.15;
   }
   .who p {
-    color: var(--text-dim);
-    font-size: var(--fs-sm);
+    color: var(--text);
   }
-  .sep {
-    margin: 0 7px;
-    color: var(--text-faint);
+  .who p {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px 18px;
+  }
+  .hero {
+    container-type: inline-size;
+  }
+  @container (max-width: 780px) {
+    .when {
+      display: none;
+    }
   }
   .hero-actions {
     display: flex;
-    gap: 4px;
+    gap: 6px;
     align-items: center;
-    padding-top: 12px;
+  }
+  /* They stand on the picture. */
+  .hero-actions :global(.icon-btn:not(:hover)) {
+    background: var(--bg) !important;
+  }
+  /* The words keep off it. */
+  .who {
+    max-width: 50%;
+  }
+  /* Too narrow for both side by side: the picture is a strip on top. */
+  @container (max-width: 560px) {
+    .banner {
+      inset: 0 0 auto;
+      width: 100%;
+      height: 44px;
+      clip-path: none;
+    }
+    .hero-row {
+      margin-top: 32px;
+    }
+    .who {
+      max-width: none;
+    }
+  }
+  /* The table: a line for the creator, the rest for the posts. */
+  :global([data-dense='on']) .creator {
+    row-gap: 6px;
+  }
+  :global([data-dense='on']) .beside {
+    grid-template-columns: minmax(0, 1fr) 320px;
+  }
+  :global([data-dense='on']) .hero {
+    padding-block: calc(var(--lift, 24px) - 14px) 8px;
+  }
+  :global([data-dense='on']) .hero-row {
+    gap: 14px;
+  }
+  :global([data-dense='on']) .avatar :global(.avatar) {
+    --size: 44px !important;
+  }
+  :global([data-dense='on']) .who {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 0 20px;
+  }
+  :global([data-dense='on']) .who h2 {
+    font-size: 22px;
+  }
+  :global([data-dense='on']) .linked {
+    margin: 0;
+  }
+  :global([data-dense='on']) .more {
+    padding-bottom: 4px;
   }
   .toolbar {
     display: flex;
-    gap: 12px;
+    gap: 12px 18px;
     flex-wrap: wrap;
     align-items: center;
-    justify-content: space-between;
   }
   .search {
     display: flex;
-    gap: 8px;
+    gap: 10px;
     align-items: center;
-    flex: 1;
-    min-width: 280px;
+    flex: 1 1 260px;
+    min-width: 240px;
     max-width: 520px;
   }
   .search :global(> :first-child) {
@@ -574,122 +682,88 @@
   }
   .range {
     display: flex;
-    gap: 8px;
+    gap: 14px;
     align-items: center;
   }
   .filters {
+    flex-basis: 100%;
     display: flex;
-    gap: 8px;
+    gap: 12px 18px;
     align-items: center;
     flex-wrap: wrap;
-  }
-  .fold {
-    display: contents;
-  }
-  .fold-toggle,
-  .range.narrow {
-    display: none;
   }
   .title-filter {
     width: 240px;
   }
-  .spacer {
-    flex: 1;
-  }
-  .tally {
-    display: flex;
-    gap: 8px;
-    align-items: center;
-  }
   .count {
-    font-size: var(--fs-sm);
-    margin-right: 4px;
+    color: var(--text-dim);
   }
-  /* Short screens (a phone held sideways): a lower banner leaves room for
-     the posts. */
-  @media (max-height: 500px) {
-    .banner {
-      height: 80px;
+  /* Low windows: the posts get the height. */
+  @media (max-height: 860px) {
+    .hero {
+      padding-bottom: 14px;
+    }
+    .avatar :global(.avatar) {
+      --size: 72px !important;
     }
   }
-  /* Phones: the picture and the buttons on one line, the name and details
-     below at full width; search, dates and filter each take a line. */
+  /* Phones: the picture and the name on one line, the buttons
+     below; search, dates and filter each take a line. */
   @media (max-width: 760px) {
-    .banner {
-      height: 110px;
-    }
     .hero-row {
-      flex-wrap: wrap;
-      gap: 4px 12px;
-      padding: 0 14px 14px;
-    }
-    .avatar {
-      margin-top: -36px;
+      display: grid;
+      grid-template-columns: auto minmax(0, 1fr);
+      gap: 14px 16px;
     }
     .hero-actions {
-      margin-left: auto;
+      grid-column: 1 / -1;
     }
-    .who {
-      order: 1;
-      flex-basis: 100%;
-      padding-top: 0;
+    .hero-actions :global(.btn) {
+      flex: 1;
     }
     .who h2 {
       overflow-wrap: anywhere;
     }
     .search {
-      flex-basis: 100%;
+      flex-basis: 200px;
       min-width: 0;
       max-width: none;
     }
-    .range.wide {
-      display: none;
-    }
-    .fold-toggle {
-      display: inline-flex;
-    }
-    .fold {
-      display: none;
-    }
-    .fold.open {
-      order: 1;
-      display: flex;
-      flex-wrap: wrap;
-      gap: 8px;
-      flex-basis: 100%;
-    }
-    .range.narrow {
-      display: flex;
+    .range {
       flex: 1 1 100%;
     }
-    .range :global(> :not(.faint)) {
+    .range :global(> *) {
       flex: 1;
       min-width: 0;
     }
     .title-filter {
       width: 100%;
     }
-    .tally {
-      margin-left: auto;
-    }
   }
   .more {
     display: flex;
-    justify-content: center;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 10px;
-    font-size: var(--fs-sm);
+    gap: 6px 18px;
+    padding-bottom: 14px;
   }
   .more span {
     display: inline-flex;
     align-items: center;
-    gap: 8px;
+    gap: 10px;
+  }
+  .none {
+    visibility: hidden;
+  }
+  .pick {
+    display: flex;
+    gap: 14px;
+    margin-left: auto;
   }
   .hint {
     display: flex;
     gap: 6px;
     align-items: center;
-    font-size: var(--fs-xs);
-    margin-top: -8px;
+    font-size: var(--fs-sm);
   }
 </style>

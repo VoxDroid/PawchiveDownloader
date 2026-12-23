@@ -1,5 +1,6 @@
 import type { Backend } from './api';
 import pkg from '../../package.json';
+import { PRESETS, PRESET_NAMES, type Preset } from './layout';
 import {
   DEFAULT_SETTINGS,
   LOCALES,
@@ -38,6 +39,16 @@ import {
  */
 
 type Handler = (args: Record<string, unknown>) => unknown;
+
+/** What a test may set before or while the demo runs. */
+interface Demo {
+  answers?: Record<
+    string,
+    { value?: unknown; fail?: unknown; patch?: object; wait?: Promise<void> }
+  >;
+  calls?: Array<[string, Record<string, unknown>]>;
+  emit?: (event: string, payload: unknown) => void;
+}
 
 const ORIGIN = 'https://pawchive.pw';
 /** The demo shows the app's real version (screenshots, the About page). */
@@ -301,6 +312,8 @@ function demoStart(): Partial<Settings> {
   if (lang && (LOCALES as readonly string[]).includes(lang)) start.language = lang as Locale;
   const look = params.get('look');
   if (look && (LOOKS as readonly string[]).includes(look)) start.look = look as Look;
+  const layout = params.get('layout') as Preset | null;
+  if (layout && PRESET_NAMES.includes(layout)) Object.assign(start, PRESETS[layout]);
   return start;
 }
 
@@ -318,6 +331,7 @@ export function createMockBackend(): Backend {
         ? '/storage/emulated/0/Download/Pawchive'
         : 'C:\\Users\\you\\Downloads\\Pawchive',
     onboarded: true,
+    ...PRESETS.standard,
     // The website's live demo opens in the visitor's language and the
     // site's look: ?lang=ja&look=sticker.
     ...demoStart(),
@@ -595,7 +609,7 @@ export function createMockBackend(): Backend {
       s.done = Math.min(s.total - s.active, Math.floor((s.bytes / s.totalBytes) * s.total));
       return { ...job, stats: s, speed: job.speed * (0.9 + Math.random() * 0.2) };
     });
-    if (changed) emit('jobs', jobs);
+    if (changed && !demo.answers?.list_jobs) emit('jobs', jobs);
   }, 250);
 
   const posts = (id: string) => POSTS.get(id) ?? [];
@@ -684,6 +698,7 @@ export function createMockBackend(): Backend {
     },
     ui_ready: () => undefined,
     quit_app: () => undefined,
+    fit_window: () => undefined,
     get_settings: () => settings,
     update_settings: ({ patch }) => {
       settings = { ...settings, ...(patch as Partial<Settings>) };
@@ -694,6 +709,21 @@ export function createMockBackend(): Backend {
       (settings = { ...DEFAULT_SETTINGS, downloadDir: settings.downloadDir, onboarded: true }),
     check_proxy_url: ({ url }) =>
       /^(https?|socks5h?):\/\/[^/]+/.test(String(url)) ? null : 'invalid',
+    check_connection: async ({ proxy }) => {
+      await new Promise((r) => setTimeout(r, 300));
+      // In the demo only Tor is not running; everything else gets through.
+      const off = ((proxy as Settings['proxy'] | null) ?? settings.proxy).mode === 'tor';
+      const sites = (['pawchive', 'kemono', 'coomer'] as const).map((site, i) => ({
+        site,
+        ms: off ? 0 : 140 + i * 65,
+        problem: off ? 'proxy' : null,
+      }));
+      return { sites, script: false };
+    },
+    find_proxies: async () => {
+      await new Promise((r) => setTimeout(r, 300));
+      return [{ port: 9150, url: 'socks5h://127.0.0.1:9150' }];
+    },
     parse_links: ({ text }) => {
       // As the app: links of all three sites, other sites' services marked
       // with their site, each link once.
@@ -869,7 +899,12 @@ export function createMockBackend(): Backend {
         bytes: 4_200_000,
         totalBytes: 9_600_000,
         attempts: 0,
-        error: i >= (job?.stats.total ?? 0) - (job?.stats.failed ?? 0) ? 'HTTP 503' : null,
+        error:
+          i >= (job?.stats.total ?? 0) - (job?.stats.failed ?? 0)
+            ? i % 2
+              ? 'HTTP 404'
+              : 'connection dropped'
+            : null,
         skipReason: null,
         fallback: false,
         building: false,
@@ -1182,6 +1217,8 @@ export function createMockBackend(): Backend {
     get_logs: () => logs,
     clear_logs: () => undefined,
     export_logs: () => undefined,
+    export_backup: () => undefined,
+    import_backup: () => ({ watch: 0, favorites: 0, history: 0 }),
     open_path: () => undefined,
     reveal_path: () => true,
     path_exists: () => true,
@@ -1206,12 +1243,21 @@ export function createMockBackend(): Backend {
     }),
   };
 
+  // For the UI tests (tests/e2e/demo.ts): answers and failures of their own.
+  const demo = ((window as { __demo?: Demo }).__demo ??= {});
+  demo.emit = (event, payload) => listeners.get(event)?.forEach((handler) => handler(payload));
+
   return {
     async invoke<T>(command: string, args: Record<string, unknown> = {}): Promise<T> {
       const handler = handlers[command];
       if (!handler) throw new Error(`Demo backend has no "${command}"`);
+      (demo.calls ??= []).push([command, args]);
+      const own = demo.answers?.[command];
       await new Promise((r) => setTimeout(r, 40));
-      return handler(args) as T;
+      await own?.wait;
+      if (own?.fail) throw own.fail;
+      if (own && 'value' in own) return structuredClone(own.value) as T;
+      return (own?.patch ? { ...(handler(args) as object), ...own.patch } : handler(args)) as T;
     },
     async listen<T>(event: string, handler: (payload: T) => void) {
       const set = listeners.get(event) ?? new Set();

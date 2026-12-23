@@ -16,15 +16,37 @@ use crate::net::throttle::Throttle;
 use crate::pawchive::client::PawchiveClient;
 use crate::pawchive::directory::Directory;
 use crate::power::{self, KeepAwake, WhenDone};
+
+/// Sleeps or shuts the computer down. The crate's own tests get a stand-in,
+/// so that none of them can ever do either.
+#[cfg(not(test))]
+use crate::power::perform as power_off;
+#[cfg(test)]
+fn power_off(action: WhenDone) -> Result<(), String> {
+    Err(format!("{action:?} is not run in tests"))
+}
 use crate::settings::{self, Settings, MAX_CONCURRENCY};
 use crate::store::Store;
 use crate::watch::Watcher;
+
+/// What happens once the downloads are through. One lock for all of it, so
+/// calling it off or choosing another can never cross with the action itself.
+#[derive(Default)]
+struct After {
+    action: WhenDone,
+    /// When the action happens (epoch ms), and how to stop counting.
+    countdown: Option<(i64, CancellationToken)>,
+    /// A countdown was stopped for something that comes first.
+    postponed: bool,
+}
 
 pub struct Core {
     pub settings: Arc<RwLock<Settings>>,
     pub store: Arc<Store>,
     pub log: Arc<Logger>,
     pub client: Arc<PawchiveClient>,
+    /// Pictures and videos of the sites, for the window.
+    pub media: crate::net::remote::SiteMedia,
     pub throttle: Arc<Throttle>,
     pub engine: Arc<Engine>,
     pub watcher: Arc<Watcher>,
@@ -47,9 +69,7 @@ pub struct Core {
     pub cancel: CancellationToken,
     fast_timing: bool,
     pub awake: KeepAwake,
-    pub when_done: parking_lot::Mutex<WhenDone>,
-    /// When the when-done action fires (epoch ms), and how to call it off.
-    countdown: parking_lot::Mutex<Option<(i64, CancellationToken)>>,
+    after: parking_lot::Mutex<After>,
     /// Told whenever the queue status changes (the app emits it).
     on_queue: RwLock<Option<OnQueue>>,
     /// Quits the app (for the when-done action).
@@ -76,6 +96,8 @@ pub struct QueueStatus {
 pub const WHEN_DONE_DELAY_MS: i64 = 60_000;
 /// Set once the old default for existing files (Uniquify) moved to Skip.
 const SKIP_DEFAULT_KEY: &str = "migrated.conflictSkip";
+/// Set once it is decided which layout this install starts with.
+const LAYOUT_KEY: &str = "migrated.layout";
 /// Set on a fresh install, until the first-run setup screen is finished.
 const SETUP_KEY: &str = "setupPending";
 
@@ -100,7 +122,7 @@ pub fn closed_until(now: chrono::DateTime<chrono::Local>, start: &str, end: &str
     if open {
         return None;
     }
-    let today = now.date_naive().and_hms_opt(sh, sm, 0)?;
+    let today = now.date_naive().and_time(chrono::NaiveTime::MIN) + Days::minutes(start.into());
     let opens = if minute < start {
         today
     } else {
@@ -151,6 +173,15 @@ impl Core {
                 let _ = store.set("settings", &settings);
             }
             let _ = store.set(SKIP_DEFAULT_KEY, &true);
+        }
+        // An app in use before there were layouts keeps the arrangement its
+        // people know, decided once.
+        if store.get::<bool>(LAYOUT_KEY).is_none() {
+            if !fresh && !options.in_memory {
+                settings.use_familiar_layout();
+                let _ = store.set("settings", &settings);
+            }
+            let _ = store.set(LAYOUT_KEY, &true);
         }
         let log = Logger::new();
         if let Some(file) = &options.log_file {
@@ -230,6 +261,7 @@ impl Core {
             store,
             log,
             client,
+            media: Default::default(),
             throttle,
             engine,
             watcher,
@@ -244,10 +276,9 @@ impl Core {
             organizer: Default::default(),
             cancel: CancellationToken::new(),
             fast_timing: options.fast_timing,
-            awake: KeepAwake::new(),
+            awake: KeepAwake::default(),
             bridge: Arc::new(crate::bridge::Bridge::default()),
-            when_done: parking_lot::Mutex::new(WhenDone::Nothing),
-            countdown: parking_lot::Mutex::new(None),
+            after: Default::default(),
             on_queue: RwLock::new(None),
             on_quit: RwLock::new(None),
         }))
@@ -273,10 +304,14 @@ impl Core {
     }
 
     pub fn queue_status(&self) -> QueueStatus {
+        let (when_done, action_at) = {
+            let after = self.after.lock();
+            (after.action, after.countdown.as_ref().map(|(at, _)| *at))
+        };
         QueueStatus {
             hold: self.engine.hold(),
-            when_done: *self.when_done.lock(),
-            action_at: self.countdown.lock().as_ref().map(|(at, _)| *at),
+            when_done,
+            action_at,
             awake: self.awake.is_held(),
             down_sites: self.client.down_sites(),
         }
@@ -288,19 +323,21 @@ impl Core {
         }
     }
 
+    /// Chooses the action. A running countdown goes on, with the new one.
     pub fn set_when_done(&self, action: WhenDone) {
-        *self.when_done.lock() = action;
         if action == WhenDone::Nothing {
-            self.cancel_when_done();
+            return self.cancel_when_done();
         }
+        self.after.lock().action = action;
         self.queue_changed();
     }
 
-    /// Calls off a running when-done countdown and forgets the action.
+    /// Forgets the action, and calls off its countdown when it runs.
     pub fn cancel_when_done(&self) {
-        if let Some((_, token)) = self.countdown.lock().take() {
+        // Let go of the lock first: whoever is told reads the status too.
+        let before = std::mem::take(&mut *self.after.lock());
+        if let Some((_, token)) = before.countdown {
             token.cancel();
-            *self.when_done.lock() = WhenDone::Nothing;
             self.log
                 .info("The action after the downloads was called off");
         }
@@ -308,24 +345,42 @@ impl Core {
     }
 
     /// Stops a running countdown but keeps the action: it starts again once
-    /// the queue is empty again.
+    /// the downloads, or the files being organized, are through.
     fn postpone_countdown(&self) {
-        if let Some((_, token)) = self.countdown.lock().take() {
+        let running = {
+            let mut after = self.after.lock();
+            after.postponed |= after.countdown.is_some();
+            after.countdown.take()
+        };
+        if let Some((_, token)) = running {
             token.cancel();
-            self.log
-                .info("New downloads started; the action after the downloads waits for them");
+            self.log.info(if self.organizer.moving() {
+                "Files are being organized; the action after the downloads waits for that"
+            } else {
+                "New downloads started; the action after the downloads waits for them"
+            });
             self.queue_changed();
         }
     }
 
-    fn start_countdown(self: &Arc<Self>, action: WhenDone) {
+    /// Starts counting down to the chosen action, if there is one and it is
+    /// not counting already.
+    fn start_countdown(self: &Arc<Self>) {
         let delay = if self.fast_timing {
             300
         } else {
             WHEN_DONE_DELAY_MS
         };
         let token = self.cancel.child_token();
-        *self.countdown.lock() = Some((now_ms() + delay, token.clone()));
+        let action = {
+            let mut after = self.after.lock();
+            after.postponed = false;
+            if after.action == WhenDone::Nothing || after.countdown.is_some() {
+                return;
+            }
+            after.countdown = Some((now_ms() + delay, token.clone()));
+            after.action
+        };
         self.log.info(format!(
             "Downloads finished; {action:?} in {} s",
             delay / 1000
@@ -337,14 +392,22 @@ impl Core {
                 _ = tokio::time::sleep(Duration::from_millis(delay as u64)) => {}
                 _ = token.cancelled() => return,
             }
-            // Downloads queued since the last look at the queue: they come
-            // first; the countdown starts again when they are done.
-            if core.engine.has_unfinished() {
+            // Downloads queued since the last look at the queue, and files
+            // being moved, come first; the countdown starts again after them.
+            if core.engine.has_unfinished() || core.organizer.moving() {
                 core.postpone_countdown();
                 return;
             }
-            core.countdown.lock().take();
-            *core.when_done.lock() = WhenDone::Nothing;
+            seam!("countdown-over", core.data_dir.display());
+            let action = {
+                let mut after = core.after.lock();
+                // Called off at the very last moment.
+                if token.is_cancelled() {
+                    return;
+                }
+                // The one chosen now: it may have changed while counting.
+                std::mem::take(&mut *after).action
+            };
             core.queue_changed();
             match action {
                 WhenDone::Quit => {
@@ -353,7 +416,7 @@ impl Core {
                     }
                 }
                 other => {
-                    if let Err(e) = power::perform(other) {
+                    if let Err(e) = power_off(other) {
                         core.log.error("Could not sleep or shut down", Some(e));
                     }
                 }
@@ -424,6 +487,10 @@ impl Core {
             let previous = self.engine.hold();
             if self.engine.set_hold(hold.clone()) {
                 match (&previous, &hold) {
+                    // Still full: the free space changes all the time, and
+                    // each change is no news for the log.
+                    (Some(Hold::Disk { folder: before, .. }), Some(Hold::Disk { folder, .. }))
+                        if before == folder => {}
                     (_, Some(Hold::Disk { free, folder, .. })) => self.log.warn(
                         format!(
                             "Downloads wait: only {} MB free in {folder}",
@@ -458,16 +525,16 @@ impl Core {
             let finished_any = finished != finished_seen;
             finished_seen = finished;
             // Paused jobs are not done: pausing everything never shuts down.
-            if (was_busy || finished_any) && !busy && !self.engine.has_unfinished() {
-                let action = *self.when_done.lock();
-                if action != WhenDone::Nothing && self.countdown.lock().is_none() {
-                    self.start_countdown(action);
-                }
-            } else if busy {
+            let moving = self.organizer.moving();
+            let through = was_busy || finished_any || self.after.lock().postponed;
+            if busy || moving {
                 // New downloads during the countdown (queued by hand, by the
-                // watchlist or from the browser): the action waits for them
-                // instead of cutting them off, and stays chosen.
+                // watchlist or from the browser), or files being organized:
+                // the action waits for them instead of cutting them off, and
+                // stays chosen.
                 self.postpone_countdown();
+            } else if through && !self.engine.has_unfinished() {
+                self.start_countdown();
             }
             was_busy = busy;
             let status = self.queue_status();
@@ -528,21 +595,29 @@ impl Core {
             .set_rate(u64::from(next.speed_limit_kbps) * 1024);
         self.log.set_level(Level::parse(&next.log_level));
         if previous.proxy != next.proxy {
-            match build_client(&next.proxy) {
-                Ok(http) => {
-                    self.client.set_http(http);
-                    self.log.info("Network settings changed");
-                }
-                Err(e) => {
-                    self.client.set_http(blocked_client());
-                    self.log.error(
-                        "The proxy settings are not usable; nothing connects until they are fixed",
-                        Some(e),
-                    );
-                }
-            }
+            self.connect_with(&next.proxy);
+            self.log.info("Network settings changed");
         }
         Ok(next)
+    }
+
+    fn connect_with(&self, proxy: &crate::net::http::ProxySettings) {
+        self.client
+            .set_http(build_client(proxy).unwrap_or_else(|e| {
+                self.log.error(
+                    "The proxy settings are not usable; nothing connects until they are fixed",
+                    Some(e),
+                );
+                blocked_client()
+            }));
+    }
+
+    /// Reads the system's proxy again, when that is what the app uses.
+    pub fn refresh_connection(&self) {
+        let proxy = self.settings().proxy;
+        if proxy.mode == crate::net::http::ProxyMode::System {
+            self.connect_with(&proxy);
+        }
     }
 
     pub fn shutdown(&self) {
@@ -593,5 +668,451 @@ mod tests {
         // Same start and end, or a broken value: always open.
         assert_eq!(closed_until(at(9, 0), "08:00", "08:00"), None);
         assert_eq!(closed_until(at(9, 0), "25:00", "08:00"), None);
+    }
+
+    use crate::jobs::model::{JobRequest, PostRef};
+    use crate::net::http::ProxyMode;
+    use crate::testing::*;
+    use serde_json::json;
+    use wiremock::{Mock, ResponseTemplate};
+
+    fn set(core: &Core, change: impl FnOnce(&mut Settings)) {
+        let mut settings = core.settings();
+        change(&mut settings);
+        core.apply_settings(settings).unwrap();
+    }
+
+    fn logged(core: &Core, start: &str) -> bool {
+        core.log
+            .entries()
+            .iter()
+            .any(|e| e.message.starts_with(start))
+    }
+
+    fn start(core: &Arc<Core>) {
+        let core = Arc::clone(core);
+        block(async move { core.start() });
+    }
+
+    fn queue(core: &Core, post: &str) -> String {
+        core.engine.create(JobRequest::Refs {
+            title: None,
+            creator: None,
+            refs: vec![PostRef {
+                service: "patreon".into(),
+                creator_id: "7".into(),
+                post_id: post.into(),
+            }],
+            options: Default::default(),
+        })
+    }
+
+    fn open(data: &Path, log: bool) -> Arc<Core> {
+        Core::new(CoreOptions {
+            data_dir: data.to_path_buf(),
+            log_file: log.then(|| log_file_in(data)),
+            origin_override: Some("http://127.0.0.1:9".into()),
+            in_memory: false,
+            fast_timing: true,
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn the_old_default_for_existing_files_moves_to_skip_once() {
+        let dir = tempfile::tempdir().unwrap();
+        Store::open(&dir.path().join("library.db"))
+            .unwrap()
+            .set(
+                "settings",
+                &json!({ "conflictAction": "uniquify", "proxy": { "mode": "none" } }),
+            )
+            .unwrap();
+        let core = open(dir.path(), false);
+        assert_eq!(
+            core.settings().conflict_action,
+            settings::ConflictAction::Skip
+        );
+        // Chosen again afterwards, it stays.
+        set(&core, |s| {
+            s.conflict_action = settings::ConflictAction::Uniquify
+        });
+        drop(core);
+        assert_eq!(
+            open(dir.path(), false).settings().conflict_action,
+            settings::ConflictAction::Uniquify
+        );
+    }
+
+    #[test]
+    fn proxy_settings_that_cannot_be_used_connect_nowhere() {
+        let dir = tempfile::tempdir().unwrap();
+        Store::open(&dir.path().join("library.db"))
+            .unwrap()
+            .set(
+                "settings",
+                &json!({ "proxy": { "mode": "custom", "url": "ftp://nowhere" } }),
+            )
+            .unwrap();
+        let server = block(wiremock::MockServer::start());
+        let core = open(dir.path(), true);
+        let reached = || {
+            let client = core.client.http();
+            block(async { client.get(server.uri()).send().await.is_ok() })
+        };
+        let complaints = || {
+            core.log
+                .entries()
+                .iter()
+                .filter(|e| e.message.starts_with("The proxy settings are not usable"))
+                .count()
+        };
+        assert!(!reached(), "not around the proxy");
+        assert_eq!(complaints(), 1);
+        set(&core, |s| s.proxy.url = "gopher://still-nowhere".into());
+        assert!(!reached());
+        assert_eq!(complaints(), 2);
+        set(&core, |s| s.proxy.mode = ProxyMode::None);
+        assert!(reached());
+        assert!(logged(&core, "Network settings changed"));
+
+        // Only the system's proxy is read again on request: a chosen one
+        // leaves the connections as they are.
+        core.client.set_http(blocked_client());
+        core.refresh_connection();
+        assert!(!reached());
+        set(&core, |s| s.proxy.mode = ProxyMode::System);
+        core.refresh_connection();
+        assert_eq!(complaints(), 2);
+    }
+
+    #[test]
+    fn a_damaged_library_is_logged() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("library.db"), "not a database ".repeat(400)).unwrap();
+        let core = open(dir.path(), true);
+        assert!(core.damaged_library.is_some());
+        assert!(logged(&core, "The library could not be read"));
+    }
+
+    #[test]
+    fn losing_the_network_is_said_once_and_retried() {
+        let dir = tempfile::tempdir().unwrap();
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let core = core_in(dir.path(), &format!("http://127.0.0.1:{port}"));
+        core.log.set_level(Level::Debug);
+        let cancel = CancellationToken::new();
+        let (client, stop) = (Arc::clone(&core.client), cancel.clone());
+        let request =
+            tauri::async_runtime::spawn(
+                async move { client.get_creator("patreon", "7", &stop).await },
+            );
+        wait_until("the retry", || logged(&core, "Retry 1 in"));
+        cancel.cancel();
+        assert!(block(request).unwrap().is_err());
+        assert!(logged(&core, "No connection to Pawchive"));
+    }
+
+    #[test]
+    fn downloads_wait_outside_the_window_and_on_a_full_drive() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_in(dir.path(), "http://127.0.0.1:9");
+        let seen = Arc::new(parking_lot::Mutex::new(Vec::new()));
+        let statuses = Arc::clone(&seen);
+        core.set_on_queue(Arc::new(move |status| statuses.lock().push(status.hold)));
+        let hour = |in_hours: i64| {
+            (chrono::Local::now() + chrono::Duration::hours(in_hours))
+                .format("%H:%M")
+                .to_string()
+        };
+        set(&core, |s| {
+            s.schedule_enabled = true;
+            s.schedule_start = hour(2);
+            s.schedule_end = hour(3);
+        });
+        start(&core);
+        wait_until("the window", || {
+            matches!(core.engine.hold(), Some(Hold::Schedule { .. }))
+        });
+        wait_until("the log", || {
+            logged(&core, "Downloads wait for the download window")
+        });
+        set(&core, |s| s.schedule_enabled = false);
+        wait_until("the downloads", || logged(&core, "Downloads continue"));
+        assert_eq!(core.queue_status().hold, None);
+
+        // More free space asked for than any drive has.
+        set(&core, |s| s.min_free_space_mb = u32::MAX);
+        wait_until("the full drive", || {
+            matches!(core.engine.hold(), Some(Hold::Disk { .. }))
+        });
+        let Some(Hold::Disk { need, folder, .. }) = core.queue_status().hold else {
+            panic!("held for the drive");
+        };
+        assert_eq!(need, u64::from(u32::MAX) * 1024 * 1024);
+        assert_eq!(folder, core.settings().download_dir);
+        wait_until("the log", || logged(&core, "Downloads wait: only "));
+        // Other numbers for the same full drive are shown, but logged once.
+        let need = u64::from(u32::MAX - 1) * 1024 * 1024;
+        set(&core, |s| s.min_free_space_mb = u32::MAX - 1);
+        wait_until(
+            "the other number",
+            || matches!(core.engine.hold(), Some(Hold::Disk { need: n, .. }) if n == need),
+        );
+        // A folder whose drive cannot be told does not hold anything up.
+        let out = core.settings().download_dir;
+        set(&core, |s| s.download_dir = "no-such-folder".into());
+        wait_until("no hold", || core.engine.hold().is_none());
+        set(&core, |s| s.download_dir = out.clone());
+        set(&core, |s| s.min_free_space_mb = 0);
+        wait_until("room again", || core.engine.hold().is_none());
+        let full = |e: &&crate::logs::LogEntry| e.message.starts_with("Downloads wait: only ");
+        assert_eq!(core.log.entries().iter().filter(full).count(), 1);
+        wait_until("the window told", || seen.lock().last() == Some(&None));
+        assert!(seen
+            .lock()
+            .iter()
+            .any(|h| matches!(h, Some(Hold::Disk { .. }))));
+        core.shutdown();
+    }
+
+    #[test]
+    fn nothing_downloads_while_files_are_being_moved() {
+        let rig = rig();
+        rig.creator();
+        let (post, _) = rig.post("1");
+        rig.serve("/api/v1/patreon/user/7/posts", json!([post]));
+        let source = rig.dir.path().join("old");
+        std::fs::create_dir_all(&source).unwrap();
+        std::fs::write(source.join("loose.bin"), "file of post 1").unwrap();
+        block(async {
+            let creators = vec![crate::organize::CreatorRef {
+                service: "patreon".into(),
+                id: "7".into(),
+                name: "Aster Vale".into(),
+            }];
+            let source = Some(source.to_string_lossy().into_owned());
+            crate::organize::Organizer::start_scan(&rig.core, source, creators)
+                .unwrap()
+                .await;
+        });
+        // Claimed and not yet run: the files count as being moved.
+        let work = crate::organize::Organizer::start_apply(&rig.core).unwrap();
+        rig.core.engine.set_hold(None);
+        rig.start();
+        wait_until("the hold", || {
+            logged(&rig.core, "Downloads wait while files are organized")
+        });
+        assert_eq!(rig.core.engine.hold(), Some(Hold::Organizing));
+        block(work);
+        wait_until("the downloads", || rig.core.engine.hold().is_none());
+    }
+
+    /// The action chosen for when the queue is done, on a core with one job
+    /// that ends at once. Tests have no way to sleep or shut down.
+    fn when_done(
+        action: WhenDone,
+        counting: impl Fn(&Arc<Core>) + Send + Sync + 'static,
+    ) -> (Arc<Core>, tempfile::TempDir, wiremock::MockServer) {
+        let server = block(wiremock::MockServer::start());
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_in(dir.path(), &server.uri());
+        let watched = Arc::downgrade(&core);
+        let once = std::sync::atomic::AtomicBool::new(false);
+        core.set_on_queue(Arc::new(move |status| {
+            if status.action_at.is_some() && !once.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                if let Some(core) = watched.upgrade() {
+                    counting(&core);
+                }
+            }
+        }));
+        start(&core);
+        core.set_when_done(action);
+        queue(&core, "404");
+        (core, dir, server)
+    }
+
+    #[test]
+    fn a_sleep_or_shutdown_that_fails_is_reported() {
+        for action in [WhenDone::Sleep, WhenDone::Shutdown] {
+            let (core, _dir, _server) = when_done(action, |_| {});
+            wait_until("the report", || {
+                logged(&core, "Could not sleep or shut down")
+            });
+            assert_eq!(core.queue_status().when_done, WhenDone::Nothing);
+            assert_eq!(core.queue_status().action_at, None);
+            core.shutdown();
+        }
+    }
+
+    #[test]
+    fn a_countdown_can_be_called_off() {
+        // By the button.
+        let (core, _dir, _server) = when_done(WhenDone::Sleep, |core| core.cancel_when_done());
+        wait_until("called off", || {
+            logged(&core, "The action after the downloads was called off")
+        });
+        assert_eq!(core.queue_status().when_done, WhenDone::Nothing);
+        assert_eq!(core.queue_status().action_at, None);
+        core.shutdown();
+        // And by choosing to do nothing.
+        let (core, _dir, _server) = when_done(WhenDone::Sleep, |core| {
+            core.set_when_done(WhenDone::Nothing)
+        });
+        wait_until("called off", || {
+            logged(&core, "The action after the downloads was called off")
+        });
+        assert_eq!(core.queue_status().action_at, None);
+        assert!(!logged(&core, "Could not sleep or shut down"));
+        core.shutdown();
+    }
+
+    /// The action is chosen and counting down on a core nobody listens to;
+    /// more downloads are queued meanwhile.
+    #[test]
+    fn new_downloads_during_the_countdown_come_first() {
+        let server = block(wiremock::MockServer::start());
+        block(
+            Mock::given(wiremock::matchers::path("/api/v1/patreon/user/7/post/slow"))
+                .respond_with(ResponseTemplate::new(404).set_delay(Duration::from_secs(20)))
+                .mount(&server),
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_in(dir.path(), &server.uri());
+        start(&core);
+        core.set_when_done(WhenDone::Sleep);
+        queue(&core, "404");
+        wait_until("the countdown", || core.queue_status().action_at.is_some());
+        queue(&core, "slow");
+        wait_until("postponed", || logged(&core, "New downloads started"));
+        assert_eq!(core.queue_status().when_done, WhenDone::Sleep);
+        assert_eq!(core.queue_status().action_at, None);
+        assert!(!logged(&core, "Could not sleep or shut down"));
+        // Called off while it waits: nothing happens after them either.
+        core.cancel_when_done();
+        assert_eq!(core.queue_status().when_done, WhenDone::Nothing);
+        core.shutdown();
+    }
+
+    /// Someone changes their mind while it counts down.
+    #[test]
+    fn the_action_chosen_last_is_the_one_that_happens() {
+        let (core, _dir, _server) = when_done(WhenDone::Shutdown, |core| {
+            core.set_when_done(WhenDone::Quit)
+        });
+        let (tx, rx) = std::sync::mpsc::channel();
+        core.set_on_quit(Arc::new(move || {
+            let _ = tx.send(());
+        }));
+        rx.recv_timeout(Duration::from_secs(20)).expect("it quits");
+        assert!(!logged(&core, "Could not sleep or shut down"));
+        assert_eq!(core.queue_status().when_done, WhenDone::Nothing);
+        core.shutdown();
+    }
+
+    #[test]
+    fn the_action_waits_for_files_being_organized() {
+        let (core, _dir, _server) = when_done(WhenDone::Sleep, |core| {
+            core.organizer.set_moving(true);
+        });
+        wait_until("postponed", || logged(&core, "Files are being organized"));
+        std::thread::sleep(Duration::from_millis(600));
+        assert_eq!(core.queue_status().when_done, WhenDone::Sleep);
+        assert_eq!(core.queue_status().action_at, None);
+        assert!(!logged(&core, "Could not sleep or shut down"));
+        // It starts again by itself after that.
+        core.organizer.set_moving(false);
+        wait_until("the action", || {
+            logged(&core, "Could not sleep or shut down")
+        });
+        core.shutdown();
+    }
+
+    /// Files that begin to move after the last look at the queue, right
+    /// before the action.
+    #[test]
+    fn the_countdown_looks_once_more_before_it_acts() {
+        let dir = tempfile::tempdir().unwrap();
+        // (Not started: nothing else looks at the queue.)
+        let core = open(dir.path(), true);
+        core.set_when_done(WhenDone::Sleep);
+        block(async { core.start_countdown() });
+        core.organizer.set_moving(true);
+        wait_until("postponed", || logged(&core, "Files are being organized"));
+        assert_eq!(core.queue_status().when_done, WhenDone::Sleep);
+        assert!(!logged(&core, "Could not sleep or shut down"));
+    }
+
+    /// The same as the app runs it, with a listener for the queue's status,
+    /// which reads the countdown while it is told about the change.
+    #[test]
+    fn calling_off_as_the_countdown_ends_still_counts() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = open(dir.path(), true);
+        core.set_when_done(WhenDone::Sleep);
+        let asked = Arc::downgrade(&core);
+        let _step =
+            crate::seam::testing::at("countdown-over", core.data_dir.display(), move |_| {
+                asked.upgrade().unwrap().cancel_when_done();
+            });
+        block(async { core.start_countdown() });
+        wait_until("called off", || {
+            logged(&core, "The action after the downloads was called off")
+        });
+        std::thread::sleep(Duration::from_millis(200));
+        assert_eq!(core.queue_status().when_done, WhenDone::Nothing);
+        assert!(!logged(&core, "Could not sleep or shut down"));
+    }
+
+    #[test]
+    fn new_downloads_during_the_countdown_do_not_lock_up_the_queue() {
+        let (core, _dir, server) = when_done(WhenDone::Sleep, |core| {
+            queue(core, "slow");
+        });
+        block(
+            Mock::given(wiremock::matchers::path("/api/v1/patreon/user/7/post/slow"))
+                .respond_with(ResponseTemplate::new(404).set_delay(Duration::from_secs(20)))
+                .mount(&server),
+        );
+        wait_until("postponed", || logged(&core, "New downloads started"));
+        let (tx, rx) = std::sync::mpsc::channel();
+        let reader = Arc::clone(&core);
+        std::thread::spawn(move || tx.send(reader.queue_status()));
+        let status = rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("the queue's status can still be read");
+        assert_eq!(status.when_done, WhenDone::Sleep);
+        assert_eq!(status.action_at, None);
+        core.shutdown();
+    }
+
+    #[test]
+    fn outside_tests_the_countdown_lasts_a_minute() {
+        let server = block(wiremock::MockServer::start());
+        let dir = tempfile::tempdir().unwrap();
+        drop(core_in(dir.path(), &server.uri()));
+        let core = Core::new(CoreOptions {
+            data_dir: dir.path().join("data"),
+            log_file: None,
+            origin_override: Some(server.uri()),
+            in_memory: false,
+            fast_timing: false,
+        })
+        .unwrap();
+        // What waits is measured in minutes, too.
+        set(&core, |s| s.auto_retry_minutes = 5);
+        start(&core);
+        core.set_when_done(WhenDone::Quit);
+        let before = now_ms();
+        queue(&core, "404");
+        wait_until("the countdown", || core.queue_status().action_at.is_some());
+        let at = core.queue_status().action_at.unwrap();
+        assert!(at >= before + WHEN_DONE_DELAY_MS, "{}", at - before);
+        core.cancel_when_done();
+        core.shutdown();
     }
 }

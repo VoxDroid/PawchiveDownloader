@@ -29,13 +29,20 @@ week, and credit in the changelog if you want it.
   `..`, absolute paths, reserved Windows names, control and direction
   characters and shortcut extensions are removed or neutralised, so a file can
   never be written outside the download folder or disguise its type.
-- **Verified files.** Downloaded files are checked against the SHA-256 checksum
-  in their Pawchive address before they get their real name.
+- **Verified files.** Files from Pawchive, Kemono and Coomer are checked against
+  the SHA-256 checksum in their address before they get their real name.
 - **No HTML rendering.** Post bodies are shown as plain text; the interface
   never injects HTML from the site.
-- **Narrow network access.** The Rust side only talks to `pawchive.pw` and its
-  subdomains (and, for the update check, GitHub's API). Media server addresses
-  from the API are accepted only on Pawchive's own hosts over HTTPS.
+- **Narrow network access.** Only the Rust side reaches the internet: the three
+  sites (Pawchive, Kemono and Coomer), the hosts of outside links you choose to
+  download, and GitHub's API for the update check. Media server addresses from
+  the sites' API are accepted only on the sites' own hosts over HTTPS. Links to
+  this computer or the local network are refused, also when a server on the
+  internet redirects there. A name is judged as it is written, not by the
+  address it leads to.
+- **Pictures through the core.** The window is not allowed to load anything from
+  the internet. The app fetches previews and videos of the sites for it, through
+  the proxy or Tor you set.
 - **Tight interface permissions.** The webview has a strict Content Security
   Policy and only the Tauri permissions it needs (dialogs, opening links and
   folders, notifications).

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { IconName } from '../icons.generated';
+  import type { IconName } from '../icons';
   import Icon from './Icon.svelte';
 
   interface Props {
@@ -18,7 +18,7 @@
   type="button"
   class="chip"
   class:active
-  title={label}
+  data-tip={label}
   {disabled}
   aria-pressed={active}
   {onclick}

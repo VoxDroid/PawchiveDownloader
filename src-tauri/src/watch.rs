@@ -262,3 +262,107 @@ impl Watcher {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::testing::*;
+
+    #[test]
+    fn the_timer_checks_the_list_and_notes_what_failed() {
+        let rig = rig();
+        rig.core.log.set_level(crate::logs::Level::Debug);
+        // The site has no posts page for this creator.
+        rig.core.watcher.add("patreon", "7", "Aster").unwrap();
+        rig.start();
+        wait_until("the first check", || {
+            rig.core
+                .log
+                .entries()
+                .iter()
+                .any(|e| e.message.starts_with("Watchlist check: "))
+        });
+        let entry = &rig.core.watcher.list()[0];
+        assert!(entry.error.is_some());
+        assert!(entry.last_checked_at.is_some());
+        assert!(rig
+            .core
+            .log
+            .entries()
+            .iter()
+            .any(|e| e.message == "Could not check Aster"));
+        assert!(rig.core.store.get::<i64>("watch.lastRun").is_some());
+    }
+
+    /// New posts of a creator set to download by itself are queued, and not
+    /// left among the new ones.
+    #[test]
+    fn new_posts_download_by_themselves_when_asked() {
+        let rig = rig();
+        let post = |id: &str| serde_json::json!({ "id": id, "user": "7", "service": "patreon", "title": id });
+        let page = |ids: &[&str]| {
+            let posts: Vec<_> = ids.iter().map(|id| post(id)).collect();
+            wiremock::Mock::given(wiremock::matchers::path("/api/v1/patreon/user/7/posts"))
+                .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(posts))
+        };
+        block(page(&["1"]).up_to_n_times(1).mount(&rig.server));
+        block(page(&["2", "1"]).mount(&rig.server));
+        rig.core.watcher.add("patreon", "7", "Aster").unwrap();
+        rig.core
+            .watcher
+            .update(|entries| entries[0].auto_download = true)
+            .unwrap();
+        let check = || block(rig.core.watcher.check(None, &rig.core.cancel.child_token()));
+        assert_eq!(check().found, 0);
+        assert!(rig.core.engine.summaries().is_empty());
+        assert_eq!(check().found, 1);
+        assert_eq!(rig.core.engine.summaries().len(), 1);
+        assert!(rig.core.watcher.list()[0].new_posts.is_empty());
+        assert_eq!(check().found, 0);
+    }
+
+    #[test]
+    fn a_check_stops_in_the_middle_of_an_answer() {
+        let rig = rig();
+        rig.slow("/api/v1/patreon/user/7/posts");
+        rig.core.watcher.add("patreon", "7", "Aster").unwrap();
+        let cancel = rig.core.cancel.child_token();
+        let stop = cancel.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            stop.cancel();
+        });
+        let report = block(rig.core.watcher.check(None, &cancel));
+        assert_eq!((report.checked, report.failed), (0, 0));
+        assert_eq!(rig.core.watcher.list()[0].error, None);
+    }
+
+    #[test]
+    fn a_check_stops_when_the_app_is_leaving() {
+        let rig = rig();
+        rig.core.watcher.add("patreon", "7", "Aster").unwrap();
+        let cancel = rig.core.cancel.child_token();
+        cancel.cancel();
+        let report = block(rig.core.watcher.check(None, &cancel));
+        assert_eq!((report.checked, report.failed), (0, 0));
+        assert_eq!(rig.core.watcher.list()[0].last_checked_at, None);
+    }
+
+    #[test]
+    fn a_creator_no_longer_watched_when_the_answer_comes_is_passed_over() {
+        let rig = rig();
+        rig.core.watcher.add("patreon", "7", "Aster").unwrap();
+        let core = std::sync::Arc::downgrade(&rig.core);
+        block(
+            wiremock::Mock::given(wiremock::matchers::path("/api/v1/patreon/user/7/posts"))
+                .respond_with(move |_: &wiremock::Request| {
+                    let core = core.upgrade().unwrap();
+                    core.watcher.update(|entries| entries.clear()).unwrap();
+                    wiremock::ResponseTemplate::new(200).set_body_json(serde_json::json!([]))
+                })
+                .mount(&rig.server),
+        );
+        let report = block(rig.core.watcher.check(None, &rig.core.cancel.child_token()));
+        assert_eq!((report.checked, report.found, report.failed), (1, 0, 0));
+        assert!(rig.core.watcher.list().is_empty());
+    }
+}

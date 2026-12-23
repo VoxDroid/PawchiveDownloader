@@ -1,5 +1,5 @@
 <script lang="ts" generics="T">
-  import type { Snippet } from 'svelte';
+  import { onMount, type Snippet } from 'svelte';
 
   /**
    * Renders only the part of a long list around the view, so lists with
@@ -16,15 +16,17 @@
     items: T[];
     rowHeight: number;
     key: (item: T) => string;
-    row: Snippet<[T, number]>;
+    row: Snippet<[T]>;
     empty?: Snippet;
+    /** Part of the page and scrolled with it, instead of scrolling by itself. */
+    flow?: boolean;
   }
 
-  let { items, rowHeight, key, row, empty }: Props = $props();
+  let { items, rowHeight, key, row, empty, flow = false }: Props = $props();
 
   const BLOCK = 50;
 
-  let viewport = $state<HTMLDivElement>();
+  let viewport: HTMLDivElement;
   let scrollTop = $state(0);
   let height = $state(400);
 
@@ -48,25 +50,30 @@
     }),
   );
 
-  $effect(() => {
-    if (!viewport) return;
-    const observer = new ResizeObserver(() => (height = viewport?.clientHeight ?? height));
+  onMount(() => {
+    const scroller = flow ? viewport.closest('main')! : viewport;
+    const look = () => {
+      height = scroller.clientHeight;
+      scrollTop = flow
+        ? Math.max(0, scroller.getBoundingClientRect().top - viewport.getBoundingClientRect().top)
+        : viewport.scrollTop;
+    };
+    const observer = new ResizeObserver(look);
     observer.observe(viewport);
-    return () => observer.disconnect();
-  });
-
-  // Keep the scroll position valid when the list shrinks (e.g. filtering).
-  $effect(() => {
-    const max = Math.max(0, items.length * rowHeight - height);
-    if (viewport && scrollTop > max) viewport.scrollTop = max;
+    observer.observe(scroller);
+    scroller.addEventListener('scroll', look, { passive: true });
+    return () => {
+      observer.disconnect();
+      scroller.removeEventListener('scroll', look);
+    };
   });
 
   export function scrollToIndex(index: number) {
-    viewport?.scrollTo({ top: index * rowHeight, behavior: 'smooth' });
+    viewport.scrollTo({ top: index * rowHeight, behavior: 'smooth' });
   }
 </script>
 
-<div class="viewport" bind:this={viewport} onscroll={() => (scrollTop = viewport?.scrollTop ?? 0)}>
+<div class="viewport" class:flow bind:this={viewport}>
   {#if items.length === 0 && empty}
     {@render empty()}
   {:else}
@@ -76,9 +83,9 @@
           class="block"
           style="top:{block.start * rowHeight}px;height:{block.rows.length * rowHeight}px"
         >
-          {#each block.rows as entry, i (entry.id)}
-            <div class="row" style="height:{rowHeight}px">
-              {@render row(entry.item, block.start + i)}
+          {#each block.rows as entry (entry.id)}
+            <div class="row" style={`height:${rowHeight}px`}>
+              {@render row(entry.item)}
             </div>
           {/each}
         </div>
@@ -91,9 +98,12 @@
   .viewport {
     position: relative;
     overflow-y: auto;
-    overscroll-behavior: contain;
     height: 100%;
     min-height: 0;
+  }
+  .flow {
+    height: auto;
+    overflow: visible;
   }
   .spacer {
     position: relative;

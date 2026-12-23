@@ -22,9 +22,7 @@
       ? app.queue.hold
       : null,
   );
-  const seconds = $derived(
-    app.queue.actionAt ? Math.max(0, Math.ceil((app.queue.actionAt - now) / 1000)) : 0,
-  );
+  const seconds = $derived(Math.max(0, Math.ceil((Number(app.queue.actionAt) - now) / 1000)));
   const clock = (ms: number) =>
     new Date(ms).toLocaleTimeString(app.locale.replace('_', '-'), {
       hour: '2-digit',

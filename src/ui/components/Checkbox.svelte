@@ -3,24 +3,14 @@
 
   interface Props {
     checked?: boolean;
-    indeterminate?: boolean;
-    disabled?: boolean;
     label?: string;
     onchange?: (checked: boolean, event: MouseEvent | KeyboardEvent) => void;
     children?: Snippet;
   }
 
-  let {
-    checked = $bindable(false),
-    indeterminate = false,
-    disabled = false,
-    label,
-    onchange,
-    children,
-  }: Props = $props();
+  let { checked = $bindable(false), label, onchange, children }: Props = $props();
 
   function toggle(event: MouseEvent | KeyboardEvent) {
-    if (disabled) return;
     checked = !checked;
     onchange?.(checked, event);
   }
@@ -29,12 +19,9 @@
 <span
   class="checkbox"
   class:checked
-  class:indeterminate={indeterminate && !checked}
-  class:disabled
   role="checkbox"
-  tabindex={disabled ? -1 : 0}
-  aria-checked={indeterminate && !checked ? 'mixed' : checked}
-  aria-disabled={disabled}
+  tabindex="0"
+  aria-checked={checked}
   aria-label={label}
   onclick={(e) => {
     e.stopPropagation();
@@ -48,12 +35,12 @@
   }}
 >
   <span class="box">
-    <svg viewBox="0 0 16 16" aria-hidden="true">
-      {#if indeterminate && !checked}
-        <path d="M4 8h8" />
-      {:else}
-        <path d="M3.5 8.5l3 3 6-7" />
-      {/if}
+    <svg viewBox="0 0 22 22" aria-hidden="true">
+      <path
+        class="square"
+        d="M3.500 4.200Q10 3 18.600 3.700q.7 7-.2 14.700-7 .9-14.700.1Q2.900 11 3.500 4.200z"
+      />
+      <path class="mark" d="M6.500 11.500l3.500 4L20 2" />
     </svg>
   </span>
   {#if children}<span class="text">{@render children()}</span>{/if}
@@ -64,56 +51,56 @@
     display: inline-flex;
     align-items: center;
     gap: 9px;
-    cursor: pointer;
+    cursor: default;
     user-select: none;
     border-radius: var(--radius-xs);
     color: var(--text);
     font-size: var(--fs-md);
   }
-  .disabled {
-    opacity: 0.45;
-    cursor: not-allowed;
-  }
+  /* Drawn by hand, and ticked with one stroke. */
   .box {
-    width: 17px;
-    height: 17px;
+    width: 20px;
+    height: 20px;
     flex: none;
-    display: grid;
-    place-items: center;
-    border-radius: 5px;
-    border: 1.5px solid var(--border-strong);
-    background: var(--bg-elev);
-    transition:
-      background-color var(--dur-fast) var(--ease),
-      border-color var(--dur-fast) var(--ease),
-      transform var(--dur-fast) var(--ease-spring);
+    transition: transform var(--dur) var(--spring);
   }
-  .checkbox:hover:not(.disabled) .box {
-    border-color: var(--accent);
-  }
-  .checkbox:active:not(.disabled) .box {
-    transform: scale(0.88);
-  }
-  .checked .box,
-  .indeterminate .box {
-    background: var(--accent);
-    border-color: var(--accent);
+  .checkbox:active .box {
+    transform: scale(0.82);
   }
   svg {
-    width: 12px;
-    height: 12px;
+    display: block;
+    width: 100%;
+    height: 100%;
+    overflow: visible;
     fill: none;
-    stroke: var(--accent-contrast);
-    stroke-width: 2.2;
     stroke-linecap: round;
     stroke-linejoin: round;
-    stroke-dasharray: 16;
-    stroke-dashoffset: 16;
-    transition: stroke-dashoffset var(--dur) var(--ease-out);
   }
-  .checked svg,
-  .indeterminate svg {
+  .square {
+    stroke: var(--text-faint);
+    stroke-width: 1.8;
+    transition:
+      fill var(--dur-fast) var(--ease),
+      stroke var(--dur-fast) var(--ease);
+  }
+  .checkbox:hover .square {
+    stroke: var(--accent);
+  }
+  .checked .square {
+    stroke: var(--accent);
+    fill: var(--stroke);
+  }
+  .mark {
+    stroke: var(--second);
+    stroke-width: 3;
+    stroke-dasharray: 24;
+    stroke-dashoffset: 24;
+    opacity: 0;
+    transition: stroke-dashoffset var(--dur-slow) var(--ease-out);
+  }
+  .checked .mark {
     stroke-dashoffset: 0;
+    opacity: 1;
   }
   .text {
     min-width: 0;

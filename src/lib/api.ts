@@ -1,4 +1,6 @@
 import type {
+  FoundProxy,
+  ConnectionReport,
   AppInfo,
   BatchResult,
   BridgeStatus,
@@ -94,6 +96,8 @@ export const api = {
   appInfo: () => call<AppInfo>('app_info'),
   uiReady: () => call<void>('ui_ready'),
   quit: () => call<void>('quit_app'),
+  /** The window at the size its layout needs (computers only). */
+  fitWindow: (small: boolean, animate: boolean) => call<void>('fit_window', { small, animate }),
 
   getSettings: () => call<Settings>('get_settings'),
   updateSettings: (patch: Partial<Settings>) => call<Settings>('update_settings', { patch }),
@@ -103,6 +107,10 @@ export const api = {
   previewTemplates: (folder: string, file: string, archive: string) =>
     call<TemplatePreview>('preview_templates', { folder, file, archive }),
   checkProxyUrl: (url: string) => call<string | null>('check_proxy_url', { url }),
+  /** Can the sites be reached, as set up now or with this proxy? */
+  checkConnection: (proxy?: Settings['proxy']) =>
+    call<ConnectionReport>('check_connection', { proxy: proxy ?? null }),
+  findProxies: () => call<FoundProxy[]>('find_proxies'),
 
   parseLinks: (text: string) => call<ParsedLink[]>('parse_links', { text }),
   getPost: (service: string, creatorId: string, postId: string) =>
@@ -249,8 +257,13 @@ export async function openUrl(url: string): Promise<void> {
   await open(url);
 }
 
+/** The demo has no file dialogs; a UI test can say what one would answer. */
+function demoPick(): string | null {
+  return (globalThis as { __demo?: { pick?: string } }).__demo?.pick ?? null;
+}
+
 export async function pickFolder(title: string, defaultPath?: string): Promise<string | null> {
-  if (!inTauri) return null;
+  if (!inTauri) return demoPick();
   const { open } = await import('@tauri-apps/plugin-dialog');
   const result = await open({ directory: true, multiple: false, title, defaultPath });
   return typeof result === 'string' ? result : null;
@@ -260,7 +273,7 @@ export async function pickFile(
   title: string,
   filters: Array<{ name: string; extensions: string[] }>,
 ): Promise<string | null> {
-  if (!inTauri) return null;
+  if (!inTauri) return demoPick();
   const { open } = await import('@tauri-apps/plugin-dialog');
   const result = await open({ multiple: false, directory: false, title, filters });
   return typeof result === 'string' ? result : null;
@@ -271,7 +284,7 @@ export async function pickSavePath(
   defaultPath: string,
   filters: Array<{ name: string; extensions: string[] }>,
 ): Promise<string | null> {
-  if (!inTauri) return null;
+  if (!inTauri) return demoPick();
   const { save } = await import('@tauri-apps/plugin-dialog');
   return (await save({ title, defaultPath, filters })) ?? null;
 }

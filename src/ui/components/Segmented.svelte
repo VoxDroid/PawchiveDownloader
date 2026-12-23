@@ -1,5 +1,5 @@
 <script lang="ts" generics="T extends string">
-  import type { IconName } from '../icons.generated';
+  import type { IconName } from '../icons';
   import Icon from './Icon.svelte';
   import { fitText } from '../actions/fitText';
 
@@ -36,8 +36,7 @@
     if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
     event.preventDefault();
     const step = event.key === 'ArrowRight' ? 1 : -1;
-    const next = options[(index + step + options.length) % options.length];
-    if (next) select(next.value);
+    select(options[(index + step + options.length) % options.length]!.value);
   }
 </script>
 

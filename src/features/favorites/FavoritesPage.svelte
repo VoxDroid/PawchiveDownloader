@@ -24,6 +24,7 @@
   import PageHeader from '../../ui/layout/PageHeader.svelte';
 
   let items = $state<Favorite[] | null>(null);
+  let loadError = $state<string | null>(null);
   let kind = $state<'all' | 'creator' | 'post'>('all');
   let query = $state('');
   let link = $state('');
@@ -44,8 +45,10 @@
   async function load() {
     try {
       items = await api.listFavorites();
+      loadError = null;
     } catch (e) {
-      toast(describeError(e), 'error');
+      if (items === null) loadError = describeError(e);
+      else toast(describeError(e), 'error');
     }
   }
   onMount(load);
@@ -61,13 +64,11 @@
       let added = 0;
       let already = 0;
       for (const { ref } of links) {
+        if (ref.kind !== 'post' && ref.kind !== 'creator') continue;
         const key =
           ref.kind === 'post'
             ? `p:${ref.service}:${ref.creatorId}:${ref.postId}`
-            : ref.kind === 'creator'
-              ? `c:${ref.service}:${ref.creatorId}`
-              : null;
-        if (!key) continue;
+            : `c:${ref.service}:${ref.creatorId}`;
         if (have.has(key)) {
           already += 1;
           continue;
@@ -83,7 +84,7 @@
             creatorName: view?.creator?.name ?? null,
           });
           added += 1;
-        } else if (ref.kind === 'creator') {
+        } else {
           const view = await api.getCreator(ref.service, ref.creatorId).catch(() => null);
           await api.addFavorite({
             service: ref.service,
@@ -138,9 +139,9 @@
   }
 
   async function saveEdit() {
-    if (!editing) return;
     try {
-      await api.updateFavorite(editing.key, editTitle, editNote);
+      // Saved from the dialog, which is open only while one is being edited.
+      await api.updateFavorite(editing!.key, editTitle, editNote);
       editing = null;
       await load();
     } catch (e) {
@@ -188,7 +189,7 @@
   }
 </script>
 
-<PageHeader title={t('nav.favorites')} description={t('favorites.description')}>
+<PageHeader title={t('nav.favorites')}>
   {#snippet actions()}
     <Button icon="import" onclick={importList}>{t('common.import')}</Button>
     <Button icon="export" disabled={!items?.length} onclick={exportList}>
@@ -249,7 +250,11 @@
   {/if}
 </div>
 
-{#if items && items.length === 0}
+{#if items === null && loadError}
+  <Empty icon="error" title={t('common.loadFailed')} body={loadError}>
+    <Button icon="retry" onclick={load}>{t('common.retry')}</Button>
+  </Empty>
+{:else if items && items.length === 0}
   <Empty icon="starOutline" title={t('favorites.emptyTitle')} body={t('favorites.emptyBody')} />
 {:else if items && shown.length === 0}
   <Empty compact icon="search" title={t('history.noMatches')} />
@@ -270,25 +275,29 @@
           <Avatar
             src={pageUrls.icon(fav.service, fav.creatorId)}
             name={fav.title}
-            size={40}
+            size={64}
             radius="11px"
           />
         {:else}
-          <span class="avatar post"><Icon name="document" /></span>
+          <span class="avatar post"><Icon name="document" size={26} /></span>
         {/if}
         <div class="main">
           <button class="title truncate" onclick={() => openLink(url(fav))}>{fav.title}</button>
           <span class="sub truncate">
-            {fav.kind === 'creator' ? t('favorites.creator') : (fav.creatorName ?? fav.creatorId)}
-            <span class="sep">/</span>{serviceLabel(fav.service)}
-            <span class="sep">/</span>{t('favorites.addedAt', { date: fmt.date(fav.addedAt) })}
-            {#if fav.lastDownloadedAt}<span class="sep">/</span>{t('favorites.lastDownloaded', {
-                time: fmt.relative(fav.lastDownloadedAt),
-              })}{/if}
+            <span>
+              {fav.kind === 'creator' ? t('favorites.creator') : (fav.creatorName ?? fav.creatorId)}
+            </span>
+            <span>{serviceLabel(fav.service)}</span>
+            <span>{t('favorites.addedAt', { date: fmt.date(fav.addedAt) })}</span>
+            {#if fav.lastDownloadedAt}
+              <span>
+                {t('favorites.lastDownloaded', { time: fmt.relative(fav.lastDownloadedAt) })}
+              </span>
+            {/if}
           </span>
-          {#if fav.note}<span class="note truncate"><Icon name="note" />{fav.note}</span>{/if}
+          {#if fav.note}<span class="note truncate">{fav.note}</span>{/if}
         </div>
-        <div class="actions">
+        <div class="actions quiet">
           <IconButton
             icon="compass"
             label={t('common.openInBrowse')}
@@ -361,40 +370,32 @@
   }
   .list {
     display: grid;
-    gap: 8px;
+    gap: 3px;
+    margin: 0 calc(-1 * var(--pad, 0px));
   }
   .row {
     display: flex;
     align-items: center;
-    gap: 12px;
-    padding: 10px 12px;
-    border-radius: var(--radius-lg);
-    border: 1px solid var(--border);
-    background: var(--bg-elev);
-    transition:
-      border-color var(--dur-fast) var(--ease),
-      background-color var(--dur-fast) var(--ease);
+    gap: 18px;
+    padding: 0 var(--pad, 0px);
   }
   .row:hover {
-    border-color: var(--border-strong);
+    background: var(--bg-elev);
   }
   .row.selected {
-    background: var(--accent-softer);
-    border-color: color-mix(in srgb, var(--accent) 40%, var(--border));
+    background: var(--stroke);
   }
   .avatar {
-    width: 40px;
-    height: 40px;
+    width: 64px;
+    height: 64px;
     flex: none;
-    border-radius: 11px;
     object-fit: cover;
     background: var(--bg-elev-2);
   }
   .avatar.post {
     display: grid;
     place-items: center;
-    color: var(--accent-strong);
-    background: var(--accent-softer);
+    color: var(--text-dim);
   }
   .main {
     flex: 1;
@@ -407,37 +408,36 @@
     background: none;
     padding: 0;
     text-align: left;
+    font-size: var(--fs-lg);
     font-weight: 700;
     color: var(--text);
   }
   .title:hover {
-    color: var(--accent-strong);
+    color: var(--second);
   }
   .sub,
   .note {
-    font-size: var(--fs-xs);
     color: var(--text-dim);
+    font-size: var(--fs-sm);
+  }
+  .sub {
+    display: flex;
+    gap: 2px 18px;
   }
   .note {
-    display: flex;
-    align-items: center;
-    gap: 4px;
-    color: var(--text-faint);
-  }
-  .sep {
-    margin: 0 6px;
-    color: var(--text-faint);
+    color: var(--text);
   }
   .actions {
     display: flex;
     gap: 2px;
+    margin-right: -10px;
   }
   .note-input {
     width: 100%;
     resize: vertical;
-    padding: 10px 12px;
-    border-radius: var(--radius-md);
-    border: 1px solid var(--border-strong);
+    padding: 12px;
+    border: 0;
+    border-bottom: 2px solid var(--border-strong);
     background: var(--bg);
     color: var(--text);
     font: inherit;
@@ -445,8 +445,7 @@
     outline: none;
   }
   .note-input:focus {
-    border-color: var(--accent);
-    box-shadow: var(--focus-ring);
+    border-color: var(--second);
   }
   /* Phones: the buttons on a line of their own, under the title. */
   @media (max-width: 760px) {
@@ -462,6 +461,7 @@
     }
     /* The details wrap instead of losing their end. */
     .sub {
+      flex-wrap: wrap;
       white-space: normal;
     }
     .toolbar :global(.segmented) {

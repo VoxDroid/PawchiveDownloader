@@ -1,5 +1,6 @@
 @import './ui/styles/theme.css';
 @import './ui/styles/base.css';
+@import './ui/styles/sharp.css';
 @import './ui/styles/looks.css';
 
 @font-face {
@@ -41,6 +42,7 @@ body {
 
 #app {
   height: 100vh;
+  overflow: hidden;
   background: var(--bg);
   transition: background-color var(--dur) var(--ease);
 }

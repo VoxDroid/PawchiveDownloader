@@ -66,6 +66,8 @@ describe('locales and formatting', () => {
     expect(formatBytes(0)).toBe('0 B');
     expect(formatBytes(1536)).toBe('1.50 KB');
     expect(formatDuration(61_000)).toMatch(/1m\s*1s/);
+    // Japanese in its own words, not the letters of English.
+    expect(formatDuration(61_000, 'ja')).toMatch(/^1\s*分 1\s*秒$/);
     expect(formatRelative(Date.now() - 3_600_000)).toMatch(/hour/);
     expect(formatDate('2026-01-02T00:00:00')).toContain('2026');
     expect(formatDate(null)).toBe('');

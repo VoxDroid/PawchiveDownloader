@@ -4,18 +4,17 @@
    * library does not open every video at once), playing muted while the
    * pointer is on it.
    */
+  import { onMount } from 'svelte';
   import Icon from '../../ui/components/Icon.svelte';
 
   let { src }: { src: string } = $props();
 
-  let box = $state<HTMLElement>();
+  let box: HTMLElement;
   let video = $state<HTMLVideoElement>();
   let near = $state(false);
   let ready = $state(false);
 
-  $effect(() => {
-    const el = box;
-    if (!el || !src) return;
+  onMount(() => {
     const io = new IntersectionObserver(
       (entries) => {
         const visible = entries.some((e) => e.isIntersecting);
@@ -29,7 +28,7 @@
       },
       { rootMargin: '400px' },
     );
-    io.observe(el);
+    io.observe(box);
     return () => io.disconnect();
   });
 </script>
@@ -40,7 +39,7 @@
     <video
       bind:this={video}
       class:ready
-      src="{src}#t=0.1"
+      src={`${src}#t=0.1`}
       muted
       loop
       playsinline

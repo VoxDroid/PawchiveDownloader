@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
-  import type { IconName } from '../icons.generated';
+  import type { IconName } from '../icons';
   import Icon from './Icon.svelte';
   import Spinner from './Spinner.svelte';
 
@@ -73,11 +73,12 @@
       border-color var(--dur-fast) var(--ease),
       color var(--dur-fast) var(--ease),
       box-shadow var(--dur-fast) var(--ease),
-      transform var(--dur-fast) var(--ease),
+      transform var(--dur) var(--spring),
       opacity var(--dur-fast) var(--ease);
   }
   .btn:active:not(:disabled) {
-    transform: scale(0.97);
+    transform: scale(0.94);
+    transition-duration: 70ms;
   }
   .btn:disabled {
     opacity: 0.5;
@@ -105,6 +106,12 @@
   .label {
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+  /* A width of its own: a long label takes a second line. */
+  .block .label {
+    white-space: normal;
+    line-height: 1.15;
+    text-align: center;
   }
   .primary {
     background: var(--accent);

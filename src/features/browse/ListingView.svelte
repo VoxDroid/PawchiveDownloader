@@ -1,15 +1,15 @@
 <script lang="ts">
   import { describeError } from '../../ui/state/errors';
-  import { untrack } from 'svelte';
+  import { onMount } from 'svelte';
   import { fade } from 'svelte/transition';
   import { api } from '../../lib/api';
   import { pageUrls, SITES, type SiteId } from '../../lib/urls';
+  import LoadError from '../../ui/components/LoadError.svelte';
   import Segmented from '../../ui/components/Segmented.svelte';
   import type { JobOverrides, Post } from '../../lib/types';
   import { t } from '../../ui/state/app.svelte';
+  import { toast } from '../../ui/state/toasts.svelte';
   import Button from '../../ui/components/Button.svelte';
-  import Empty from '../../ui/components/Empty.svelte';
-  import IconButton from '../../ui/components/IconButton.svelte';
   import Spinner from '../../ui/components/Spinner.svelte';
   import TextInput from '../../ui/components/TextInput.svelte';
   import DownloadBar from './DownloadBar.svelte';
@@ -48,7 +48,6 @@
   let generation = 0;
 
   async function loadMore() {
-    if (loading || end) return;
     const current = generation;
     loading = true;
     error = null;
@@ -64,7 +63,10 @@
       // were dropped; older backends leave it out.
       if (!(page.full ?? page.posts.length >= PAGE)) end = true;
     } catch (e) {
-      if (current === generation) error = describeError(e);
+      if (current !== generation) return;
+      // With posts on screen already they stay, and a note says it.
+      if (posts.length) toast(describeError(e), 'error');
+      else error = describeError(e);
     } finally {
       if (current === generation) loading = false;
     }
@@ -83,15 +85,9 @@
     void loadMore();
   }
 
-  // Only a new query starts over. `reset` reads the loading state, and
-  // tracking that here restarted the list after every page, forever.
-  $effect(() => {
-    const q = initialQuery;
-    const s = initialSite;
-    untrack(() => {
-      site = s;
-      reset(q);
-    });
+  onMount(() => {
+    site = initialSite;
+    reset(initialQuery);
   });
 
   async function download(options: JobOverrides) {
@@ -109,12 +105,12 @@
   }
 </script>
 
-<section class="listing" in:fade={{ duration: 200 }}>
+<section class="listing" in:fade|global={{ duration: 200 }}>
   <header>
     <div>
       <h2>{applied ? t('listing.searchTitle', { query: applied }) : t('listing.recentTitle')}</h2>
       <p class="faint">
-        {t('listing.body', { site: SITES.find((s) => s.id === site)?.name ?? '' })}
+        {t('listing.body', { site: SITES.find((s) => s.id === site)!.name })}
       </p>
     </div>
     <Segmented
@@ -141,10 +137,8 @@
     </form>
   </header>
 
-  {#if error && !posts.length}
-    <Empty icon="cloudOff" title={t('listing.loadFailed')} body={error}>
-      <Button icon="retry" onclick={loadMore}>{t('common.retry')}</Button>
-    </Empty>
+  {#if error}
+    <LoadError title={t('listing.loadFailed')} {error} onretry={loadMore} />
   {:else if loading && !posts.length}
     <div class="loading"><Spinner size={22} /><span>{t('common.loading')}</span></div>
   {:else}
@@ -153,19 +147,14 @@
         {t('creator.loaded', { shown: posts.length, total: posts.length })}
       </span>
       <span>
-        <IconButton
-          size="sm"
-          icon="selectAll"
-          label={t('common.selectAll')}
-          onclick={() => (selected = new Set(posts.map(keyOf)))}
-        />
-        <IconButton
-          size="sm"
-          icon="selectNone"
-          label={t('common.selectNone')}
-          tipSide="left"
-          onclick={() => (selected = new Set())}
-        />
+        <Button size="sm" variant="ghost" onclick={() => (selected = new Set(posts.map(keyOf)))}>
+          {t('common.selectAll')}
+        </Button>
+        {#if selected.size}
+          <Button size="sm" variant="ghost" onclick={() => (selected = new Set())}>
+            {t('common.selectNone')}
+          </Button>
+        {/if}
       </span>
     </div>
     <PostList
@@ -206,8 +195,9 @@
     flex-wrap: wrap;
   }
   h2 {
-    font-size: var(--fs-xl);
-    font-weight: 700;
+    font-size: var(--fs-2xl, 28px);
+    font-weight: 800;
+    letter-spacing: -0.03em;
   }
   form {
     display: flex;
@@ -223,7 +213,13 @@
     display: flex;
     justify-content: space-between;
     align-items: center;
-    font-size: var(--fs-sm);
+  }
+  .bar span {
+    display: inline-flex;
+    gap: 18px;
+  }
+  .listing > :global(.posts) {
+    margin: 0 calc(-1 * var(--pad, 0px));
   }
   .loading {
     display: flex;

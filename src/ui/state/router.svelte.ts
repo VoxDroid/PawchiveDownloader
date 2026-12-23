@@ -1,4 +1,4 @@
-import type { IconName } from '../icons.generated';
+import type { IconName } from '../icons';
 
 export type Route =
   | 'browse'
@@ -46,16 +46,22 @@ export const router = $state({ route: fromHash() as Route, section: '' });
 export function go(route: Route, section = '', replace = false): void {
   const hash = section ? `#${route}/${section}` : `#${route}`;
   if (replace) history.replaceState(null, '', hash);
-  else if (location.hash !== hash) history.pushState(null, '', hash);
+  // The app starts on Browse without a hash: that is the same page.
+  else if ((location.hash || '#browse') !== hash) history.pushState(null, '', hash);
   router.route = route;
   router.section = section;
 }
 
-if (typeof window !== 'undefined') {
-  window.addEventListener('popstate', () => {
-    router.route = fromHash();
-    router.section = location.hash.split('/')[1] ?? '';
-  });
+window.addEventListener('popstate', () => {
+  router.route = fromHash();
+  router.section = location.hash.split('/')[1] ?? '';
+});
+
+declare global {
+  interface Window {
+    /** Android's Back button asks this first; true when the page went back itself. */
+    pdlBack?: () => boolean;
+  }
 }
 
 /** What Browse should show; set by links, history, favorites and the watchlist. */

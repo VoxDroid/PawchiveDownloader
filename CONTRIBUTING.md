@@ -31,10 +31,13 @@ interface, and what the Playwright tests use.
 
 ```bash
 pnpm check                                        # lint, format, types, translations, Vitest
+pnpm test:coverage                                # Vitest, and every line and branch must be reached
 pnpm test:rust                                    # Rust unit and integration tests
+pnpm test:rust:coverage                           # the same, and all of the code must be reached (Windows)
 cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 cargo fmt --manifest-path src-tauri/Cargo.toml --check
 pnpm test:e2e                                     # Playwright (PW_CHANNEL=msedge to use Edge)
+pnpm test:e2e:coverage                            # the same, and every line and branch must be reached
 ```
 
 CI runs all of them on Windows, macOS and Linux, and builds the Android APK
@@ -51,11 +54,9 @@ the app on a device or an emulator.
   [docs/TRANSLATING.md](docs/TRANSLATING.md)). If you cannot translate a new
   string, add the English text to every source file and say so in the pull
   request.
-- Icons come from the JetBrains Mono Nerd Font and are drawn as SVG outlines,
-  each centered on its shape. To add one, add its Nerd Font glyph name to
-  `src/ui/icon-names.json` and run
-  `python scripts/subset-font.py <folder with the Nerd Font TTFs>`, then
-  `python scripts/icon-paths.py <that folder>/JetBrainsMonoNerdFont-Regular.ttf`.
+- Icons are the app's own drawings on a 32 x 32 grid, in `src/ui/icons.ts`. To
+  add one, draw it there: a soft tone, lines and solid shapes. The hand-drawn
+  looks draw it again by themselves.
 - Commit messages are plain and descriptive: what changed and why, in the
   imperative ("Add a speed limit", not "added speed limit").
 
@@ -69,7 +70,9 @@ the disk is in `src-tauri/src`, everything you see is in `src`.
 
 - Keep them focused; one change per pull request.
 - Add or update tests. Engine changes need an integration test in
-  `src-tauri/tests/engine.rs`.
+  `src-tauri/tests/engine.rs`. A line that no test can reach goes in
+  `tests/e2e/uncovered.json` (interface) or `src-tauri/uncovered.json` (core)
+  with the reason.
 - Update `CHANGELOG.md` under Unreleased.
 - Attach screenshots for visible changes (`pnpm screenshots` regenerates the
   README ones).

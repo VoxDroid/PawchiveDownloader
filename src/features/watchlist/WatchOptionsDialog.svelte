@@ -47,10 +47,10 @@
   }
 
   async function save() {
-    if (!entry) return;
     saving = true;
     try {
-      await api.setWatchOptions(entry.key, {
+      // Saved from the dialog, which is open only for an entry.
+      await api.setWatchOptions(entry!.key, {
         downloadDir: folder,
         mode: mode === 'default' ? null : mode,
         filter: useFilter ? $state.snapshot(filter) : null,
@@ -68,7 +68,7 @@
 
 <Dialog
   open={entry !== null}
-  title={t('watch.optionsTitle', { name: entry?.name ?? '' })}
+  title={t('watch.optionsTitle', { name: String(entry?.name) })}
   width={580}
   confirmLabel={t('common.save')}
   busy={saving}
@@ -90,7 +90,7 @@
           class="pick"
           onclick={chooseFolder}
           disabled={isAndroid()}
-          title={folder ?? ''}
+          data-tip={folder ?? ''}
         >
           <Icon name="folder" />
           <span class="truncate">{folder ?? t('watch.sameFolder')}</span>
@@ -158,15 +158,15 @@
     display: inline-flex;
     align-items: center;
     gap: 8px;
-    height: 32px;
-    padding: 0 10px;
+    height: 44px;
+    padding: 0 14px;
+    border: 0;
     border-radius: var(--radius-md);
-    border: 1px dashed var(--border-strong);
-    background: transparent;
+    background: var(--bg);
     color: var(--text);
-    font-size: var(--fs-sm);
+    font-weight: 600;
   }
   .pick:hover {
-    border-color: var(--accent);
+    background: var(--bg-elev-3);
   }
 </style>

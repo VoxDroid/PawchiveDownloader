@@ -58,7 +58,7 @@
     display: none;
   }
   .accent {
-    --tone: var(--accent);
+    --tone: var(--second);
   }
   .success {
     --tone: var(--success);

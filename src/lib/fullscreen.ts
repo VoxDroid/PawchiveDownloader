@@ -13,12 +13,20 @@ export async function isFullscreen(): Promise<boolean> {
   return !!document.fullscreenElement;
 }
 
+/** Told whenever a viewer takes or leaves the whole screen. */
+let tell: (on: boolean) => void = () => undefined;
+export function onFullscreen(listener: (on: boolean) => void): void {
+  tell = listener;
+}
+
 export async function setFullscreen(on: boolean): Promise<void> {
   if (inTauri) {
     const { getCurrentWindow } = await import('@tauri-apps/api/window');
     await getCurrentWindow().setFullscreen(on);
+    tell(on);
     return;
   }
   if (on && !document.fullscreenElement) await document.documentElement.requestFullscreen();
   else if (!on && document.fullscreenElement) await document.exitFullscreen();
+  tell(on);
 }

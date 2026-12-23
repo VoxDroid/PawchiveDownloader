@@ -269,6 +269,50 @@ fn file_item(post: &Post, p: &Planned) -> Item {
     item
 }
 
+/// The names a file of this post can be saved under when files of other
+/// posts have those before.
+pub fn other_names(path: &str, service: &str, id: &str) -> [String; 2] {
+    [id.to_string(), format!("{service} {id}")].map(|who| {
+        let who = crate::naming::sanitize::sanitize_segment(&who, "post");
+        add_to_name(path, &format!(" [{who}]"))
+    })
+}
+
+/// Adds something to the name of a file, before its extension:
+/// `A/b.png` and ` (1)` give `A/b (1).png`.
+pub fn add_to_name(path: &str, what: &str) -> String {
+    let name = path.rfind('/').map_or(0, |i| i + 1);
+    match path[name..].rfind('.') {
+        Some(dot) if dot > 0 => {
+            let (stem, ext) = path.split_at(name + dot);
+            format!("{stem}{what}{ext}")
+        }
+        _ => format!("{path}{what}"),
+    }
+}
+
+/// The name for a file of a post, numbered when another file of the post has
+/// it. The same content twice keeps one name: it is one file.
+fn free_name<'a>(
+    path: &str,
+    hash: Option<&'a str>,
+    names: &mut HashMap<String, Option<&'a str>>,
+) -> String {
+    let mut name = path.to_string();
+    let mut n = 0;
+    loop {
+        match names.get(&name.to_lowercase()) {
+            Some(other) if other.is_none() || *other != hash => {
+                n += 1;
+                name = add_to_name(path, &format!(" ({n})"));
+            }
+            _ => break,
+        }
+    }
+    names.insert(name.to_lowercase(), hash);
+    name
+}
+
 /// Turns one post into download items: a file item per file (or a single ZIP
 /// item holding them), plus the post text and metadata when asked for.
 ///
@@ -297,10 +341,19 @@ pub fn plan_post(
         }
     };
     let thumbnails = options.mode == DownloadMode::Thumbnails;
-    let planned: Vec<Planned> = chosen
-        .into_iter()
+    // Named with all files of the post in mind: which of two with the same
+    // name gets a number does not depend on which are downloaded now.
+    let mut names = HashMap::new();
+    let planned: Vec<Planned> = post
+        .files
+        .iter()
         .filter(|f| !thumbnails || f.thumbnail_url.is_some())
-        .map(|f| plan_file(post, creator, f, options, known, now_ms))
+        .map(|f| {
+            let mut planned = plan_file(post, creator, f, options, known, now_ms);
+            planned.path = free_name(&planned.path, f.hash.as_deref(), &mut names);
+            planned
+        })
+        .filter(|p| chosen.iter().any(|f| f.index == p.file.index))
         .collect();
     let folder_ctx = cleaned_context(post, creator, None, options, now_ms);
     let folder = build_folder_path(&options.folder_template, &folder_ctx);
@@ -794,6 +847,47 @@ mod tests {
         assert!(!per_post_folder("Pawchive/{creator} ({service})"));
     }
 
+    /// Two files of one post with the same name are both saved, under names
+    /// that stay the same when only one of them is wanted.
+    #[test]
+    fn files_of_one_name_in_a_post_are_numbered() {
+        let mut p = post();
+        p.links = vec!["https://mega.nz/folder/abc#key".into()];
+        p.files.truncate(1);
+        for (n, hash) in [(2, "b"), (3, "a"), (4, "c")] {
+            let mut f = p.files[0].clone();
+            f.index = n;
+            f.name = "A.png".into();
+            f.hash = Some(hash.repeat(64));
+            p.files.push(f);
+        }
+        let mut opts = options(|s| {
+            s.file_template = "{filename}".into();
+            s.folder_template = "All".into();
+            s.save_content = ContentFormat::None;
+            s.save_links = false;
+        });
+        opts.download_links = true;
+        let paths = |indexes: Option<&[u32]>| -> Vec<String> {
+            let items = plan_post(&p, None, &opts, indexes, &HashSet::new(), 0);
+            items.into_iter().map(|i| i.path).collect()
+        };
+        // (The third is the first again.)
+        assert_eq!(
+            paths(None),
+            [
+                "All/a.png",
+                "All/A (1).png",
+                "All/A.png",
+                "All/A (2).png",
+                "All/Links/Mega"
+            ]
+        );
+        assert_eq!(paths(Some(&[4])), ["All/A (2).png", "All/Links/Mega"]);
+        assert_eq!(add_to_name("A.b/c", " (1)"), "A.b/c (1)");
+        assert_eq!(add_to_name("A/.c", " (1)"), "A/.c (1)");
+    }
+
     #[test]
     fn filters_files_and_cleans_names() {
         let opts = options(|s| {
@@ -899,6 +993,186 @@ mod tests {
         let labels: Vec<_> = items.iter().map(|i| i.label.as_str()).collect();
         assert_eq!(labels, ["a_preview.png", "p_preview.jpg", "content.txt"]);
         assert_eq!(hashes_of([&post()]).len(), 3);
+    }
+
+    #[test]
+    fn emptied_and_extensionless_names_still_name_the_file() {
+        let mut p = post();
+        p.files.truncate(1);
+        p.files[0].name = "HD".into();
+        p.files[0].ext = String::new();
+        p.files[0].thumbnail_url = Some("https://img.pawchive.pw/t.jpg".into());
+        let opts = options(|s| {
+            s.name_remove = vec!["HD".into()];
+            s.file_template = "{filename}".into();
+            s.folder_template = String::new();
+            s.save_content = ContentFormat::None;
+        });
+        let items = plan_post(&p, None, &opts, None, &HashSet::new(), 0);
+        assert_eq!(items[0].path, "file");
+        // Its preview gets a name and a type.
+        let thumbs = options(|s| {
+            s.download_mode = DownloadMode::Thumbnails;
+            s.folder_template = String::new();
+        });
+        let items = plan_post(&p, None, &thumbs, None, &HashSet::new(), 0);
+        assert_eq!(items[0].label, "HD_preview.jpg");
+        // With no folder, the post's text sits at the top under its post id.
+        assert_eq!(items[1].path, "1_content.txt");
+    }
+
+    #[test]
+    fn keeps_the_post_text_as_a_web_page_too() {
+        let mut p = post();
+        p.title = "A <b> & \"c\" 'd'".into();
+        p.published = None;
+        let opts = options(|s| s.save_content = ContentFormat::Both);
+        let items = plan_post(&p, None, &opts, None, &HashSet::new(), 0);
+        let text = |label: &str| match &items.iter().find(|i| i.label == label).unwrap().kind {
+            ItemKind::Text { text } => text.clone(),
+            other => panic!("{other:?}"),
+        };
+        let html = text("content.html");
+        assert!(
+            html.contains("<h1>A &lt;b&gt; &amp; &quot;c&quot; &#39;d&#39;</h1>"),
+            "{html}"
+        );
+        assert!(html.contains("<p>Body</p>"));
+        assert_eq!(
+            text("content.txt"),
+            format!("{}\n{}\n\nBody\n", p.title, p.url)
+        );
+        let only = options(|s| s.save_content = ContentFormat::Html);
+        let items = plan_post(&p, None, &only, None, &HashSet::new(), 0);
+        assert!(items.iter().all(|i| i.label != "content.txt"));
+    }
+
+    #[test]
+    fn an_archive_with_nothing_left_to_hold_is_not_made() {
+        let known: HashSet<String> = ["a".repeat(64), "b".repeat(64)].into_iter().collect();
+        let mut p = post();
+        p.files.truncate(2);
+        p.links = vec![
+            format!("https://pixeldrain.com/u/{}", "x".repeat(60)),
+            "https://example.com/not-a-host".into(),
+        ];
+        let opts = options(|s| {
+            s.download_mode = DownloadMode::Zip;
+            s.save_metadata = true;
+            s.download_outside_links = true;
+            s.save_links = false;
+        });
+        // Some files are left: an archive, and the links beside it.
+        let items = plan_post(&p, None, &opts, None, &HashSet::new(), 0);
+        assert_eq!(items[0].kind_name(), "zip");
+        let link = items.last().unwrap();
+        assert_eq!(
+            link.path,
+            "Pawchive/9 (patreon)/9 - 2026-01-02 T [1] - links/Pixeldrain"
+        );
+        assert_eq!(
+            link.label,
+            format!("Pixeldrain: pixeldrain.com/u/{}...", "x".repeat(29))
+        );
+        assert_eq!(items.len(), 2);
+        // All there already: each file says so and no archive is planned.
+        let items = plan_post(&p, None, &opts, None, &known, 0);
+        let labels: Vec<_> = items.iter().map(|i| i.label.as_str()).collect();
+        assert_eq!(labels, ["a.png", "v.mp4", "post.json"]);
+        assert_eq!(items[0].skip_reason, Some(SkipReason::Duplicate));
+        assert_eq!(items[2].status, ItemStatus::Pending);
+        // Previews in an archive carry no thumbnail to fall back to.
+        let mut p = post();
+        p.files[0].thumbnail_url = Some("https://img.pawchive.pw/t.jpg".into());
+        let thumbs = options(|s| {
+            s.download_mode = DownloadMode::Zip;
+            s.preview_only = PreviewOnlyAction::Thumbnail;
+        });
+        p.files[2].thumbnail_url = Some("https://img.pawchive.pw/p.jpg".into());
+        let items = plan_post(&p, None, &thumbs, None, &HashSet::new(), 0);
+        let ItemKind::Zip { entries, .. } = &items[0].kind else {
+            panic!("{items:?}");
+        };
+        let preview = entries
+            .iter()
+            .find(|e| e.name == "03_p_preview.jpg")
+            .unwrap();
+        assert_eq!(preview.hash, None);
+        assert_eq!(preview.source.as_ref().unwrap().thumbnail, None);
+    }
+
+    #[test]
+    fn comments_of_a_shared_folder_are_named_by_post() {
+        let opts = options(|s| {
+            s.folder_template = "Pawchive/{creator}".into();
+            s.save_comments = true;
+        });
+        let items = plan_post(&post(), None, &opts, None, &HashSet::new(), 0);
+        let last = items.last().unwrap();
+        assert_eq!(
+            (last.label.as_str(), last.path.as_str()),
+            ("1_comments.txt", "Pawchive/9/1_comments.txt")
+        );
+        // A creator without a folder of their own.
+        let creator = CreatorInfo {
+            service: "fanbox".into(),
+            id: "5".into(),
+            name: "Cat".into(),
+        };
+        let flat = options(|s| s.folder_template = "{post_id}".into());
+        let item = announcements_item(&flat, &creator, 0);
+        assert_eq!(item.path, "announcements.txt");
+    }
+
+    #[test]
+    fn writes_announcements_newest_first_as_listed() {
+        use crate::pawchive::types::Announcement;
+        let entry = |published: Option<&str>, added: Option<&str>, content: Option<&str>| {
+            serde_json::from_value::<Announcement>(serde_json::json!({
+                "published": published, "added": added, "content": content,
+            }))
+            .unwrap()
+        };
+        assert_eq!(
+            announcements_text(
+                "Cat",
+                &[
+                    entry(Some("2026-02-03T04:05:06"), None, Some("<p>Hi</p>")),
+                    entry(None, Some("2026-01-01T00:00:00"), None),
+                    entry(None, None, Some("old")),
+                ]
+            ),
+            "Announcements by Cat\n\n2026-02-03 04:05:06\nHi\n\n----\n\n2026-01-01 00:00:00\n\n\n----\n\n\nold\n\n----\n"
+        );
+    }
+
+    #[test]
+    fn comments_with_odd_parents_are_still_written() {
+        use crate::pawchive::types::Comment;
+        let comment = |id: &str, parent: serde_json::Value| Comment {
+            id: id.into(),
+            parent_id: Some(parent),
+            commenter_name: None,
+            content: Some(format!("text {id}")),
+            published: None,
+        };
+        let mut list = vec![
+            comment("1", serde_json::json!("")),
+            // A number names its parent as well as a string does.
+            comment("2", serde_json::json!(1)),
+            comment("3", serde_json::json!("3")),
+            comment("4", serde_json::json!(true)),
+        ];
+        // A chain of replies deeper than is indented.
+        list.extend((5..40).map(|i| comment(&i.to_string(), serde_json::json!(i - 1))));
+        let text = comments_text("T", "u", &list);
+        assert!(text.contains("\nAnonymous  \ntext 1\n"), "{text}");
+        assert!(text.contains("\n    Anonymous  \n    text 2\n"), "{text}");
+        assert!(text.contains("\ntext 3\n"), "{text}");
+        // Nobody is left out, however deep.
+        for i in 1..40 {
+            assert_eq!(text.matches(&format!("text {i}\n")).count(), 1, "{i}");
+        }
     }
 }
 

@@ -1,14 +1,9 @@
 <script lang="ts">
   /**
-   * An icon from the Nerd Font, drawn as SVG from the font's own outline
-   * (scripts/icon-paths.py). As font text the glyphs sat off center in badges:
-   * they are wider than their cell, placed differently each and snapped to
-   * pixel rows. Each outline is centered on its own ink instead, at the same
-   * size the font drew it (one em). A hand-drawn look redraws the outline in
-   * its own style (looks/looks.ts).
+   * An icon from the app's own set (icons.ts). A hand-drawn look draws the
+   * same shape again in its own style (looks/looks.ts).
    */
-  import { ICON_PATHS } from '../icon-paths.generated';
-  import type { IconName } from '../icons.generated';
+  import { ICONS, type IconName } from '../icons';
   import { iconSketch, isHandLook } from '../looks/looks';
   import { activeLook } from '../state/app.svelte';
 
@@ -16,20 +11,22 @@
     name,
     size,
     class: className = '',
-    spin = false,
-  }: { name: IconName; size?: number; class?: string; spin?: boolean } = $props();
+  }: { name: IconName; size?: number; class?: string } = $props();
 
   const look = $derived(activeLook());
   const layers = $derived(isHandLook(look) ? iconSketch(name, look) : null);
+  const shape = $derived(ICONS[name]);
 </script>
 
-<span
-  class="icon {className}"
-  class:spin
-  aria-hidden="true"
-  style:font-size={size ? `${size}px` : undefined}
->
-  <svg viewBox="0 0 24 24" width="1em" height="1em" focusable="false" class:hand={layers}>
+<span class="icon {className}" aria-hidden="true" style:font-size={size ? `${size}px` : undefined}>
+  <svg
+    viewBox="0 0 32 32"
+    width="1em"
+    height="1em"
+    focusable="false"
+    class:hand={layers}
+    class:cut={look === 'riso' || look === 'blueprint'}
+  >
     {#if layers}
       {#each layers as layer, i (i)}
         <path
@@ -41,7 +38,9 @@
         />
       {/each}
     {:else}
-      <path d={ICON_PATHS[name]} />
+      {#if shape.t}<path class="tone" d={shape.t} />{/if}
+      {#if shape.s}<path class="line" d={shape.s} style:stroke-width={shape.w} />{/if}
+      {#if shape.f}<path d={shape.f} />{/if}
     {/if}
   </svg>
 </span>
@@ -51,13 +50,25 @@
     display: block;
     flex: none;
     fill: currentColor;
+    fill-rule: evenodd;
   }
   .hand {
     overflow: visible;
     stroke-linecap: round;
     stroke-linejoin: round;
   }
-  .spin {
-    animation: pdl-spin 0.9s linear infinite;
+  .hand.cut {
+    stroke-linecap: butt;
+    stroke-linejoin: miter;
+  }
+  .tone {
+    opacity: 0.24;
+  }
+  .line {
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2.6;
+    stroke-linecap: butt;
+    stroke-linejoin: miter;
   }
 </style>

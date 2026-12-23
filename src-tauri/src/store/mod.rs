@@ -11,7 +11,8 @@ use parking_lot::Mutex;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{de::DeserializeOwned, Serialize};
 
-use crate::jobs::model::Job;
+use crate::gallery::fold_path;
+use crate::jobs::model::{Item, ItemStatus, Job};
 use records::{Favorite, HistoryEntry, WatchEntry};
 
 pub struct Store {
@@ -42,6 +43,7 @@ const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY, position INTEGER NOT NULL, data TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS files (hash TEXT PRIMARY KEY, post TEXT NOT NULL, path TEXT NOT NULL, at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS names (path TEXT PRIMARY KEY, post TEXT NOT NULL) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS posts (key TEXT PRIMARY KEY, title TEXT NOT NULL, at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS history (id TEXT PRIMARY KEY, finished_at INTEGER NOT NULL, data TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS history_finished ON history (finished_at);
@@ -49,6 +51,8 @@ CREATE TABLE IF NOT EXISTS watch (key TEXT PRIMARY KEY, position INTEGER NOT NUL
 CREATE TABLE IF NOT EXISTS favorites (key TEXT PRIMARY KEY, added_at INTEGER NOT NULL, data TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS seen (key TEXT PRIMARY KEY, at INTEGER NOT NULL);
 ";
+
+const OWN: &str = "INSERT INTO names (path, post) VALUES (?1, ?2) ON CONFLICT(path) DO UPDATE SET post = excluded.post";
 
 /// A downloaded file the library remembers.
 #[derive(Debug, Clone, PartialEq)]
@@ -58,6 +62,9 @@ pub struct KnownFile {
     pub post: String,
     pub path: String,
 }
+
+/// The end of the year 9999, in milliseconds.
+const LAST_TIME: i64 = 253_402_300_799_999;
 
 impl Store {
     pub fn open(path: &Path) -> Result<Self> {
@@ -92,10 +99,7 @@ impl Store {
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_secs())
             .unwrap_or(0);
-        let name = path
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "library.db".into());
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
         let aside = path.with_file_name(format!("{name}.damaged-{stamp}"));
         std::fs::rename(path, &aside).map_err(err)?;
         for journal in ["-wal", "-shm"] {
@@ -107,6 +111,7 @@ impl Store {
                 );
             }
         }
+        seam!("set-aside", path.display());
         Ok((Self::open(path)?, Some(aside)))
     }
 
@@ -216,20 +221,27 @@ impl Store {
     // ------------------------------------------------------- known files
 
     /// Which of these files were downloaded before and are still where they
-    /// were saved. A file deleted or moved since counts as not downloaded, so
+    /// were saved. A file deleted, moved or replaced since counts as not downloaded, so
     /// it is fetched again; its record stays (a drive that is only unplugged
     /// keeps its library) and is updated when the file is saved anew.
     pub fn known_hashes(&self, hashes: &[String]) -> HashSet<String> {
         let conn = self.conn.lock();
         let mut found = HashSet::new();
-        let Ok(mut stmt) = conn.prepare_cached("SELECT path FROM files WHERE hash = ?1") else {
+        let (Ok(mut files), Ok(mut names)) = (
+            conn.prepare_cached("SELECT path, post FROM files WHERE hash = ?1"),
+            conn.prepare_cached("SELECT post FROM names WHERE path = ?1"),
+        ) else {
             return found;
         };
         for hash in hashes {
-            let Ok(path) = stmt.query_row([hash], |r| r.get::<_, String>(0)) else {
+            let of = |r: &rusqlite::Row| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?));
+            let Ok((path, post)) = files.query_row([hash], of) else {
                 continue;
             };
-            if std::path::Path::new(&path).exists() {
+            let path = Path::new(&path);
+            // A file of another post may have the name by now.
+            let owner = names.query_row([fold_path(path)], |r| r.get::<_, String>(0));
+            if path.exists() && owner.map_or(true, |o| o == post) {
                 found.insert(hash.clone());
             }
         }
@@ -257,8 +269,88 @@ impl Store {
                 "INSERT INTO files (hash, post, path, at) VALUES (?1, ?2, ?3, ?4) ON CONFLICT(hash) DO UPDATE SET post = excluded.post, path = excluded.path, at = excluded.at",
                 params![hash, post, path, at],
             )
+            .map_err(err)?;
+        self.own(Path::new(path), post)
+    }
+
+    /// Forgets what was saved at `path`: it is not there any more.
+    pub fn forget_files_at(&self, path: &Path) -> Result<()> {
+        self.conn
+            .lock()
+            .execute(
+                "DELETE FROM files WHERE path = ?1",
+                [path.to_string_lossy()],
+            )
             .map(|_| ())
             .map_err(err)
+    }
+
+    /// The post a file name belongs to: the one that took it last. Whether
+    /// the file is still there is for the caller to see.
+    pub fn owner_of(&self, path: &Path) -> Option<String> {
+        self.conn
+            .lock()
+            .prepare_cached("SELECT post FROM names WHERE path = ?1")
+            .and_then(|mut s| s.query_row([fold_path(path)], |r| r.get(0)))
+            .ok()
+    }
+
+    /// Remembers that a file name belongs to a post now.
+    pub fn own(&self, path: &Path, post: &str) -> Result<()> {
+        let conn = self.conn.lock();
+        let mut stmt = conn.prepare_cached(OWN).map_err(err)?;
+        stmt.execute([&fold_path(path), post])
+            .map(|_| ())
+            .map_err(err)
+    }
+
+    /// Libraries of earlier versions did not say which names belong to which
+    /// posts: it is read from the known files and the download list, once.
+    pub fn learn_names(&self, jobs: &[Job]) -> Result<()> {
+        let mut conn = self.conn.lock();
+        let tx = conn.transaction().map_err(err)?;
+        {
+            let known = tx.query_row("SELECT EXISTS (SELECT 1 FROM names)", [], |r| r.get(0));
+            if known.map_err(err)? {
+                return Ok(());
+            }
+            let mut own = tx.prepare(OWN).map_err(err)?;
+            let mut files = tx
+                .prepare("SELECT path, post FROM files ORDER BY at, rowid")
+                .map_err(err)?;
+            let mut rows = files.query([]).map_err(err)?;
+            while let Some(row) = rows.next().map_err(err)? {
+                let (path, post): (String, String) =
+                    (row.get(0).map_err(err)?, row.get(1).map_err(err)?);
+                own.execute([fold_path(Path::new(&path)), post])
+                    .map_err(err)?;
+            }
+            // The list does not say when: where it names another post than
+            // the files do, the name is nobody's, and what is there is looked
+            // at when it matters.
+            let mut other = tx
+                .prepare("DELETE FROM names WHERE path = ?1 AND post <> ?2")
+                .map_err(err)?;
+            let mut add = tx
+                .prepare(
+                    "INSERT INTO names (path, post) VALUES (?1, ?2) ON CONFLICT(path) DO NOTHING",
+                )
+                .map_err(err)?;
+            let mut unsure = HashSet::new();
+            let saved = |i: &&Item| i.status == ItemStatus::Done;
+            let items = || jobs.iter().flat_map(|j| &j.items);
+            // (Files that are done first, then those on their way.)
+            for item in items().filter(saved).chain(items().filter(|i| !saved(i))) {
+                let Some(path) = &item.target else { continue };
+                let (path, post) = (fold_path(Path::new(path)), item.post.key());
+                if saved(&item) && other.execute([&path, &post]).map_err(err)? > 0 {
+                    unsure.insert(path);
+                } else if !unsure.contains(&path) {
+                    add.execute([&path, &post]).map_err(err)?;
+                }
+            }
+        }
+        tx.commit().map_err(err)
     }
 
     /// Remembers that a post was opened (read markers).
@@ -382,7 +474,7 @@ impl Store {
     pub fn forget_known(&self) -> Result<()> {
         self.conn
             .lock()
-            .execute_batch("DELETE FROM files; DELETE FROM posts;")
+            .execute_batch("DELETE FROM files; DELETE FROM posts; DELETE FROM names;")
             .map_err(err)
     }
 
@@ -401,7 +493,13 @@ impl Store {
     }
 
     pub fn list_history(&self) -> Vec<HistoryEntry> {
-        self.list_json("SELECT data FROM history ORDER BY finished_at DESC")
+        let mut all: Vec<HistoryEntry> =
+            self.list_json("SELECT data FROM history ORDER BY finished_at DESC");
+        for entry in &mut all {
+            // (A damaged backup can hold a time no calendar has.)
+            entry.finished_at = entry.finished_at.clamp(0, LAST_TIME);
+        }
+        all
     }
 
     pub fn get_history(&self, id: &str) -> Option<HistoryEntry> {
@@ -615,13 +713,57 @@ mod tests {
     use super::records::*;
     use super::*;
 
+    impl Store {
+        /// Runs SQL on the library, to damage it for a test.
+        pub(crate) fn sql(&self, sql: &str) {
+            self.conn.lock().execute_batch(sql).unwrap();
+        }
+
+        /// Refuses every change to `table`.
+        pub(crate) fn refuse(&self, table: &str) {
+            for what in ["INSERT", "UPDATE", "DELETE"] {
+                self.sql(&format!(
+                    "CREATE TRIGGER no_{what}_{table} BEFORE {what} ON {table}
+                     BEGIN SELECT RAISE(ABORT, 'refused'); END"
+                ));
+            }
+        }
+    }
+
+    /// Libraries of earlier versions: the newest file at a place counts, and
+    /// it is read only once.
+    #[test]
+    fn learns_whose_files_are_from_an_older_library() {
+        let store = Store::in_memory();
+        for (hash, post, path, at) in [
+            ("h2", "patreon:7:2", "C:/d/A.png", 2),
+            ("h1", "patreon:7:1", "C:\\d\\A.png", 1),
+        ] {
+            store.record_file(hash, post, path, at).unwrap();
+        }
+        store.conn.lock().execute("DELETE FROM names", []).unwrap();
+        assert_eq!(store.owner_of(Path::new("C:/d/A.png")), None);
+        store.learn_names(&[]).unwrap();
+        let owner = || store.owner_of(Path::new("C:/d/A.png"));
+        assert_eq!(owner().as_deref(), Some("patreon:7:2"));
+        store.own(Path::new("C:/d/A.png"), "patreon:7:3").unwrap();
+        store.learn_names(&[]).unwrap();
+        assert_eq!(owner().as_deref(), Some("patreon:7:3"));
+        store.forget_known().unwrap();
+        assert_eq!(owner(), None);
+    }
+
     #[test]
     fn a_damaged_library_is_set_aside() {
         let dir = tempfile::tempdir().unwrap();
         let db = dir.path().join("library.db");
         std::fs::write(&db, "not a database ".repeat(400)).unwrap();
+        // What belongs to it goes with it.
+        std::fs::write(dir.path().join("library.db-shm"), "its own").unwrap();
         let (store, aside) = Store::open_or_set_aside(&db).unwrap();
         let aside = aside.expect("the damaged file is moved");
+        let with_it = format!("{}-shm", aside.display());
+        assert_eq!(std::fs::read(with_it).unwrap(), b"its own");
         assert!(aside.exists());
         assert!(aside.to_string_lossy().contains("library.db.damaged-"));
         store.set("k", &1).unwrap();
@@ -674,6 +816,16 @@ mod tests {
             list.iter().map(|e| e.id.as_str()).collect::<Vec<_>>(),
             ["b", "a"]
         );
+        // A time no calendar has (a damaged backup) can still be shown.
+        for (id, at, shown) in [("late", i64::MAX, LAST_TIME), ("early", i64::MIN, 0)] {
+            e.id = id.into();
+            e.finished_at = at;
+            store.add_history(&e).unwrap();
+            let all = store.list_history();
+            let found = all.iter().find(|e| e.id == id).unwrap();
+            assert_eq!(found.finished_at, shown);
+            store.remove_history(std::slice::from_ref(&e.id)).unwrap();
+        }
         assert!(store.get_history("a").is_some());
         store.remove_history(&["a".into()]).unwrap();
         assert_eq!(store.list_history().len(), 1);
@@ -714,6 +866,13 @@ mod hardening_tests {
             .unwrap();
         assert_eq!(again.note, "keep me");
         assert_eq!(again.added_at, 1);
+        // One that cannot be read reads as it was asked for.
+        store
+            .conn
+            .lock()
+            .execute("UPDATE favorites SET data = 'damaged'", [])
+            .unwrap();
+        assert_eq!(store.add_favorite(&fav).unwrap().added_at, 1);
         store
             .remove_favorites(std::slice::from_ref(&fav.key))
             .unwrap();
@@ -746,5 +905,415 @@ mod hardening_tests {
             })
             .unwrap();
         assert_eq!(left, 1);
+    }
+}
+
+#[cfg(test)]
+mod failure_tests {
+    use super::records::*;
+    use super::*;
+
+    fn job(id: &str) -> Job {
+        let options = crate::jobs::model::JobOptions::from_settings(
+            &crate::settings::Settings::default(),
+            &Default::default(),
+        );
+        serde_json::from_value(serde_json::json!({
+            "id": id, "createdAt": 0, "title": id, "subtitle": "", "creator": null,
+            "status": "queued", "options": options, "postCount": 0, "items": [], "refs": [],
+        }))
+        .unwrap()
+    }
+
+    /// The files say who wrote last, the list does not: where they disagree
+    /// a name is nobody's. A file on its way keeps its name.
+    #[test]
+    fn an_older_list_does_not_overrule_the_files() {
+        let store = Store::in_memory();
+        store
+            .record_file("h", "patreon:7:22", "/d/a.png", 1)
+            .unwrap();
+        store
+            .record_file("k", "patreon:7:11", "/d/k.png", 1)
+            .unwrap();
+        store.conn.lock().execute("DELETE FROM names", []).unwrap();
+        let mut job = job("j");
+        let options = job.options.clone();
+        let of = |path: Option<&str>, status: ItemStatus| {
+            let creator = crate::jobs::model::CreatorInfo {
+                service: "patreon".into(),
+                id: "7".into(),
+                name: "Aster".into(),
+            };
+            let mut i = crate::jobs::plan::announcements_item(&options, &creator, 0);
+            i.post.post_id = "1".into();
+            i.target = path.map(str::to_string);
+            i.status = status;
+            i
+        };
+        job.items = vec![
+            of(Some("/d/wait.png"), ItemStatus::Pending),
+            of(Some("/d/k.png"), ItemStatus::Failed),
+            of(Some("/d/a.png"), ItemStatus::Done),
+            of(Some("/d/a.png"), ItemStatus::Done),
+            of(Some("/d/text.txt"), ItemStatus::Done),
+            of(None, ItemStatus::Done),
+        ];
+        store.learn_names(&[job]).unwrap();
+        let owner = |path: &str| store.owner_of(Path::new(path));
+        assert_eq!(owner("/d/a.png"), None);
+        assert_eq!(owner("/d/k.png").as_deref(), Some("patreon:7:11"));
+        for path in ["/d/wait.png", "/d/text.txt"] {
+            assert_eq!(owner(path).as_deref(), Some("patreon:7:1"), "{path}");
+        }
+    }
+
+    #[test]
+    fn saved_jobs_replace_the_ones_before_in_their_order() {
+        let store = Store::in_memory();
+        store.save_jobs(&[job("a"), job("b")]).unwrap();
+        store.save_jobs(&[job("c"), job("a")]).unwrap();
+        let ids: Vec<String> = store.load_jobs().into_iter().map(|j| j.id).collect();
+        assert_eq!(ids, ["c", "a"]);
+    }
+
+    /// A library whose tables are gone (another program, a broken disk):
+    /// reads find nothing and writes say that they failed.
+    #[test]
+    fn a_library_that_lost_its_tables_reads_empty_and_refuses_writes() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("library.db");
+        let store = Store::open(&path).unwrap();
+        Connection::open(&path)
+            .unwrap()
+            .execute_batch(
+                "DROP TABLE kv; DROP TABLE jobs; DROP TABLE files; DROP TABLE posts;
+                 DROP TABLE history; DROP TABLE watch; DROP TABLE favorites;
+                 DROP TABLE seen;",
+            )
+            .unwrap();
+        let one = ["x".to_string()];
+        let entry = HistoryEntry::sample("h", 1);
+        let watched = WatchEntry::new("patreon", "1", "Cat", 0);
+        let favorite = Favorite::creator("patreon", "1", "Cat", 5);
+
+        assert_eq!(store.get::<i32>("k"), None);
+        assert!(store.load_jobs().is_empty());
+        assert!(store.known_hashes(&one).is_empty());
+        assert!(store.known_posts(&one).is_empty());
+        assert!(store.seen_posts(&one).is_empty());
+        assert!(store.list_known_files().is_empty());
+        assert!(store.list_known_files_with_time().is_empty());
+        assert_eq!(store.path_of("x"), None);
+        assert_eq!(store.file_record("x"), None);
+        assert!(store.list_history().is_empty());
+        assert!(store.get_history("h").is_none());
+        assert!(store.list_watch().is_empty());
+        assert!(store.list_favorites().is_empty());
+        assert_eq!((store.counts().files, store.counts().favorites), (0, 0));
+
+        let writes = [
+            store.set("k", &1),
+            store.save_jobs(&[job("a")]),
+            store.sync_jobs(&one, &[("x".into(), "{}".into())]),
+            store.record_file("h", "p", "f", 1),
+            store.mark_seen("p", 1),
+            store.record_post("p", "t", 1),
+            store.forget_files(&one, &one),
+            store.forget_known(),
+            store.add_history(&entry),
+            store.remove_history(&one),
+            store.clear_history(true),
+            store.save_watch(std::slice::from_ref(&watched)),
+            store.put_favorite(&favorite),
+            store.add_favorite(&favorite).map(|_| ()),
+            store.edit_favorite("x", |_| {}).map(|_| ()),
+            store.remove_favorites(&one),
+        ];
+        for (i, write) in writes.into_iter().enumerate() {
+            let error = write.expect_err(&format!("write {i}"));
+            assert!(error.contains("no such table"), "{i}: {error}");
+        }
+    }
+
+    #[test]
+    fn a_library_that_cannot_be_opened_is_left_where_it_is() {
+        let dir = tempfile::tempdir().unwrap();
+        // A folder in the place of the file: not damaged, just not openable.
+        let folder = dir.path().join("library.db");
+        std::fs::create_dir(&folder).unwrap();
+        assert!(Store::open(&folder).is_err());
+        assert!(Store::open_or_set_aside(&folder).is_err());
+        assert!(folder.is_dir());
+        // And where its folder cannot be made.
+        std::fs::write(dir.path().join("file"), "x").unwrap();
+        let below = dir.path().join("file").join("sub").join("library.db");
+        assert!(Store::open(&below).is_err());
+        assert!(Store::open_or_set_aside(&below).is_err());
+    }
+
+    /// A change the library refuses, at any step of it, is an error and
+    /// leaves what was there.
+    #[test]
+    fn a_change_the_library_refuses_is_an_error_and_changes_nothing() {
+        let store = Store::in_memory();
+        let one = ["a".to_string()];
+        let watched = [WatchEntry::new("patreon", "1", "Cat", 0)];
+        let favorite = Favorite::creator("patreon", "1", "Cat", 5);
+        store.save_jobs(&[job("a")]).unwrap();
+        store.add_history(&HistoryEntry::sample("a", 1)).unwrap();
+        store.record_file("a", "a", "/a.png", 1).unwrap();
+        store.record_post("a", "A", 1).unwrap();
+        store.save_watch(&watched).unwrap();
+        store.put_favorite(&favorite).unwrap();
+        let refused = |result: Result<()>| {
+            let error = result.unwrap_err();
+            assert!(error.contains("refused"), "{error}");
+        };
+
+        store.refuse("jobs");
+        refused(store.save_jobs(&[job("b")]));
+        refused(store.sync_jobs(&[], &[("b".into(), "{}".into())]));
+        refused(store.sync_jobs(&one, &[]));
+        refused(store.sync_jobs(&[], &[]));
+        assert_eq!(store.load_jobs().len(), 1);
+
+        store.refuse("history");
+        refused(store.remove_history(&one));
+        refused(store.clear_history(false));
+
+        store.refuse("watch");
+        refused(store.save_watch(&watched));
+        assert_eq!(store.list_watch(), watched);
+
+        store.refuse("favorites");
+        refused(
+            store
+                .edit_favorite(&favorite.key, |f| f.note = "n".into())
+                .map(drop),
+        );
+        refused(store.remove_favorites(std::slice::from_ref(&favorite.key)));
+        assert_eq!(store.list_favorites(), std::slice::from_ref(&favorite));
+
+        let files = ["a".to_string()];
+        store.refuse("posts");
+        refused(store.forget_files(&[], &files));
+        store.refuse("files");
+        refused(store.forget_files(&files, &[]));
+        assert_eq!(store.counts().files, 1);
+        store.sql("DROP TRIGGER no_DELETE_history");
+        refused(store.clear_history(true));
+        store.sql("DROP TABLE posts");
+        let error = store.forget_files(&[], &files).unwrap_err();
+        assert!(error.contains("no such table"), "{error}");
+        // With nothing to delete first, it is the writing that is refused.
+        let empty = Store::in_memory();
+        empty.refuse("jobs");
+        refused(empty.save_jobs(&[job("a")]));
+    }
+
+    /// Where the change cannot even be started, or cannot be kept at its end.
+    #[test]
+    fn a_change_that_cannot_be_started_or_kept_is_an_error() {
+        let store = Store::in_memory();
+        let watched = [WatchEntry::new("patreon", "1", "Cat", 0)];
+        let favorite = Favorite::creator("patreon", "1", "Cat", 5);
+        store.put_favorite(&favorite).unwrap();
+        let failed = |result: Result<()>, because: &str| {
+            let error = result.unwrap_err();
+            assert!(error.contains(because), "{error}");
+        };
+
+        store.sql("BEGIN");
+        failed(store.save_jobs(&[]), "within a transaction");
+        failed(store.sync_jobs(&[], &[]), "within a transaction");
+        failed(store.forget_files(&[], &[]), "within a transaction");
+        failed(store.save_watch(&watched), "within a transaction");
+        failed(
+            store.edit_favorite(&favorite.key, |_| {}).map(drop),
+            "within a transaction",
+        );
+        store.sql("ROLLBACK");
+
+        // A rule that is only looked at as the change is kept.
+        store.sql(
+            "PRAGMA foreign_keys = ON;
+             CREATE TABLE parent (id INTEGER PRIMARY KEY);
+             CREATE TABLE child (of INTEGER REFERENCES parent DEFERRABLE INITIALLY DEFERRED);
+             CREATE TRIGGER late_watch AFTER INSERT ON watch BEGIN INSERT INTO child VALUES (1); END;
+             CREATE TRIGGER late_favorite AFTER UPDATE ON favorites BEGIN INSERT INTO child VALUES (1); END;",
+        );
+        failed(store.save_watch(&watched), "FOREIGN KEY");
+        failed(
+            store
+                .edit_favorite(&favorite.key, |f| f.note = "n".into())
+                .map(drop),
+            "FOREIGN KEY",
+        );
+        assert!(store.list_watch().is_empty());
+        assert_eq!(store.list_favorites(), [favorite]);
+    }
+
+    /// Values of the wrong kind (another program wrote them): those rows are
+    /// left out, the others are read.
+    #[test]
+    fn rows_with_values_of_the_wrong_kind_are_left_out() {
+        let store = Store::in_memory();
+        store.record_file("good", "p", "/good.png", 1).unwrap();
+        store.sql(
+            "INSERT INTO files VALUES (x'01', 'p', '/1', 1);
+             INSERT INTO files VALUES ('post', x'00', '/2', 1);
+             INSERT INTO files VALUES ('path', 'p', x'00', 1);
+             INSERT INTO files VALUES ('at', 'p', '/4', x'00');
+             INSERT INTO jobs VALUES (x'00', 0, '{}');
+             INSERT INTO jobs VALUES ('data', 1, x'00');",
+        );
+        let paths: Vec<String> = store
+            .list_known_files()
+            .into_iter()
+            .map(|k| k.path)
+            .collect();
+        assert_eq!(paths, ["/good.png", "/4"]);
+        let with_time = store.list_known_files_with_time();
+        assert_eq!(with_time.len(), 1);
+        assert_eq!(with_time[0].0.hash, "good");
+        for bad in ["post", "path", "at"] {
+            assert_eq!(store.file_record(bad), None, "{bad}");
+        }
+        assert!(store.load_jobs().is_empty());
+
+        // What was added cannot be read back.
+        store.sql(
+            "CREATE TRIGGER spoil AFTER INSERT ON favorites
+             BEGIN UPDATE favorites SET data = x'00'; END",
+        );
+        let favorite = Favorite::creator("patreon", "1", "Cat", 5);
+        assert!(store.add_favorite(&favorite).is_err());
+    }
+
+    #[test]
+    fn a_value_that_cannot_be_written_down_is_not_stored() {
+        let store = Store::in_memory();
+        let pairs = std::collections::HashMap::from([((1, 2), 3)]);
+        assert!(store.set("pairs", &pairs).is_err());
+        assert_eq!(store.get_raw("pairs"), None);
+    }
+
+    /// A table of the same name that is something else.
+    #[test]
+    fn a_library_with_other_tables_is_not_opened_or_moved() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("library.db");
+        rusqlite::Connection::open(&db)
+            .unwrap()
+            .execute_batch("CREATE TABLE history (other TEXT)")
+            .unwrap();
+        assert!(Store::open(&db).is_err());
+        assert!(Store::open_or_set_aside(&db).is_err());
+        assert!(db.is_file());
+    }
+
+    /// The damaged file is held open by another program, or something takes
+    /// its place the moment it is moved.
+    #[cfg(windows)]
+    #[test]
+    fn a_damaged_library_that_cannot_be_replaced_stops_the_opening() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("library.db");
+        std::fs::write(&db, "not a database ".repeat(400)).unwrap();
+        {
+            // Read and written by others, but not renamed.
+            let _held = std::fs::File::options()
+                .read(true)
+                .share_mode(0x1 | 0x2)
+                .open(&db)
+                .unwrap();
+            assert!(Store::open_or_set_aside(&db).is_err());
+            assert!(db.is_file());
+        }
+        let _taken = crate::seam::testing::at("set-aside", db.display(), |path| {
+            std::fs::create_dir(path).unwrap();
+        });
+        assert!(Store::open_or_set_aside(&db).is_err());
+        assert!(db.is_dir());
+    }
+
+    #[test]
+    fn a_known_file_with_a_damaged_record_is_not_known() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("a.png");
+        std::fs::write(&file, "x").unwrap();
+        for column in ["path", "post"] {
+            let store = Store::in_memory();
+            store
+                .record_file("h", "patreon:7:1", &file.to_string_lossy(), 1)
+                .unwrap();
+            assert_eq!(store.known_hashes(&["h".into()]).len(), 1);
+            store.sql(&format!("UPDATE files SET {column} = x'00'"));
+            assert!(store.known_hashes(&["h".into()]).is_empty(), "{column}");
+        }
+    }
+
+    #[test]
+    fn a_name_that_cannot_be_written_down_is_an_error() {
+        let store = Store::in_memory();
+        store.sql("DROP TABLE names");
+        assert!(store.own(Path::new("a.png"), "patreon:7:1").is_err());
+    }
+
+    /// Names are learned all at once or not at all.
+    #[test]
+    fn a_damaged_library_learns_no_names() {
+        let saved = |path: &str| {
+            let creator = crate::jobs::model::CreatorInfo {
+                service: "patreon".into(),
+                id: "7".into(),
+                name: "Aster".into(),
+            };
+            let options = job("j").options;
+            let mut item = crate::jobs::plan::announcements_item(&options, &creator, 0);
+            item.post.post_id = "9".into();
+            item.target = Some(path.into());
+            item.status = crate::jobs::model::ItemStatus::Done;
+            item
+        };
+        let mut list = job("j");
+        list.items = vec![saved("/d/a.png"), saved("/d/b.png")];
+        let refused = "BEGIN SELECT RAISE(ABORT, 'refused'); END";
+        for damage in [
+            // Another change is under way.
+            "BEGIN".to_string(),
+            "DROP TABLE names".into(),
+            "DROP TABLE names; CREATE TABLE names (path TEXT)".into(),
+            "DROP TABLE files".into(),
+            // The files cannot be read through, or not as text.
+            "DROP TABLE files; CREATE VIEW files AS SELECT
+             abs(-9223372036854775808) AS path, 'p' AS post, 1 AS at, 1 AS rowid"
+                .into(),
+            "UPDATE files SET path = x'00'".into(),
+            "UPDATE files SET post = x'00'".into(),
+            format!("CREATE TRIGGER t BEFORE INSERT ON names {refused}"),
+            "CREATE TRIGGER t BEFORE DELETE ON names
+             BEGIN SELECT * FROM nowhere; END"
+                .into(),
+            format!("CREATE TRIGGER t BEFORE DELETE ON names {refused}"),
+            format!(
+                "CREATE TRIGGER t BEFORE INSERT ON names
+                 WHEN NEW.post = 'patreon:7:9' {refused}"
+            ),
+        ] {
+            let store = Store::in_memory();
+            store
+                .record_file("h", "patreon:7:1", "/d/a.png", 1)
+                .unwrap();
+            store.sql("DELETE FROM names");
+            store.sql(&damage);
+            assert!(
+                store.learn_names(std::slice::from_ref(&list)).is_err(),
+                "{damage}"
+            );
+            assert_eq!(store.owner_of(Path::new("/d/a.png")), None, "{damage}");
+        }
     }
 }

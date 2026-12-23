@@ -15,6 +15,7 @@
   import Button from '../../ui/components/Button.svelte';
   import Checkbox from '../../ui/components/Checkbox.svelte';
   import Dialog from '../../ui/components/Dialog.svelte';
+  import Numbers from '../../ui/components/Numbers.svelte';
   import Empty from '../../ui/components/Empty.svelte';
   import Icon from '../../ui/components/Icon.svelte';
   import Progress from '../../ui/components/Progress.svelte';
@@ -44,7 +45,8 @@
   const creators = $derived([...(found?.creators ?? []), ...extra]);
   const chosen = $derived(creators.filter((c) => ticked.has(key(c))));
   const shownMoves = $derived.by(() => {
-    const moves = preview?.moves ?? [];
+    // Listed only while a plan is shown.
+    const moves = preview!.moves;
     const q = filter.trim().toLowerCase();
     if (!q) return moves;
     return moves.filter(
@@ -89,11 +91,14 @@
       toast(describeError(e), 'error');
     }
     // A failed look is tried again while something runs.
-    if (status && BUSY.includes(status.phase)) timer = setTimeout(refresh, 400);
+    if (!left && status && BUSY.includes(status.phase)) timer = setTimeout(refresh, 400);
   }
 
   onMount(() => void refresh());
+  /** The page was left, maybe while a look at the run is on its way. */
+  let left = false;
   onDestroy(() => {
+    left = true;
     if (timer) clearTimeout(timer);
   });
 
@@ -202,10 +207,10 @@
   }
 
   const runLabel = $derived.by(() => {
-    if (!status) return '';
-    if (status.phase === 'posts') return t('organize.readingPosts', { name: status.current });
-    if (status.phase === 'hashing') return t('organize.readingFiles');
-    if (status.phase === 'undoing') return t('organize.undoing');
+    const { phase, current } = status!;
+    if (phase === 'posts') return t('organize.readingPosts', { name: current });
+    if (phase === 'hashing') return t('organize.readingFiles');
+    if (phase === 'undoing') return t('organize.undoing');
     return t('organize.moving');
   });
   const rowKey = (m: OrganizeMove) => `${m.from}>${m.to}`;
@@ -216,7 +221,7 @@
       c.recorded ? t('organize.recorded') : c.files ? t('organize.fromFolder') : '',
     ]
       .filter(Boolean)
-      .join(' · ');
+      .join(', ');
   /** A path's folders (with the last slash) and its file name, so a long
    * path is cut in its folders and the name stays readable. */
   const splitAt = (path: string) => Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'));
@@ -226,10 +231,9 @@
 
 <section class="card">
   <header class="head">
-    <span class="badge"><Icon name="rename" size={20} /></span>
     <div>
       <h3>{t('organize.title')}</h3>
-      <p class="faint">{t('organize.body')}</p>
+      <p class="lead">{t('organize.body')}</p>
     </div>
   </header>
 
@@ -252,7 +256,7 @@
         label={runLabel}
       />
       {#if status.phase === 'hashing' && status.current}
-        <p class="current truncate faint" title={status.current}>{status.current}</p>
+        <p class="current truncate faint" data-tip={status.current}>{status.current}</p>
       {/if}
       {#if status.phase === 'posts' || status.phase === 'hashing'}
         <div class="actions">
@@ -274,7 +278,7 @@
         </p>
         <ul class="paths">
           {#each status.report.failed as [path, reason], i (i)}
-            <li class="truncate" title={`${path}: ${reason}`}>
+            <li class="truncate" data-tip={`${path}: ${reason}`}>
               <span class="mono">{path}</span> <span class="faint">{reason}</span>
             </li>
           {/each}
@@ -292,29 +296,27 @@
     </div>
   {:else if status?.phase === 'ready' && preview}
     <p class="faint">{t('organize.target', { folder: preview.target })}</p>
-    <div class="tiles">
-      <div class="tile">
-        <span class="label">{t('organize.toMove')}</span>
-        <span class="value mono-num">{fmt.number(preview.moves.length)}</span>
-      </div>
-      <div class="tile">
-        <span class="label">{t('organize.inPlace')}</span>
-        <span class="value mono-num">{fmt.number(preview.inPlace)}</span>
-      </div>
-      <div class="tile" title={t('organize.unknownHint')}>
-        <span class="label">{t('organize.unknown')}</span>
-        <span class="value mono-num">{fmt.number(preview.unknown)}</span>
-      </div>
-      <div class="tile" title={t('organize.duplicatesHint')}>
-        <span class="label">{t('organize.duplicates')}</span>
-        <span class="value mono-num">{fmt.number(preview.duplicates)}</span>
-      </div>
-    </div>
+    <Numbers
+      items={[
+        { value: fmt.number(preview.moves.length), label: t('organize.toMove') },
+        { value: fmt.number(preview.inPlace), label: t('organize.inPlace') },
+        {
+          value: fmt.number(preview.unknown),
+          label: t('organize.unknown'),
+          hint: t('organize.unknownHint'),
+        },
+        {
+          value: fmt.number(preview.duplicates),
+          label: t('organize.duplicates'),
+          hint: t('organize.duplicatesHint'),
+        },
+      ]}
+    />
     {#each preview.creators.filter((c) => c.error) as c (key(c))}
       <p class="warn">
         <Icon name="warning" />{t('organize.creatorFailed', {
           name: c.name,
-          error: c.error ?? '',
+          error: c.error!,
         })}
       </p>
     {/each}
@@ -339,10 +341,10 @@
         <VirtualList items={shownMoves} rowHeight={54} key={rowKey}>
           {#snippet row(m)}
             <div class="move">
-              <span class="path from mono" title={m.from}>
+              <span class="path from mono" data-tip={m.from}>
                 <span class="dir">{dirOf(m.from)}</span><span class="file">{fileOf(m.from)}</span>
               </span>
-              <span class="path to mono" title={m.to}>
+              <span class="path to mono" data-tip={m.to}>
                 <Icon name="chevronRight" size={14} />
                 <span class="dir">{dirOf(m.to)}</span><span class="file">{fileOf(m.to)}</span>
               </span>
@@ -363,7 +365,7 @@
         <summary>{t('organize.showUnknown')}</summary>
         <ul class="paths">
           {#each preview.unknownExamples as path, i (i)}
-            <li class="mono truncate" title={path}>{path}</li>
+            <li class="mono truncate" data-tip={path}>{path}</li>
           {/each}
         </ul>
       </details>
@@ -387,7 +389,7 @@
     <div class="folders">
       <div class="folder">
         <span class="label">{t('organize.folder')}</span>
-        <span class="mono truncate" title={source ?? app.settings.downloadDir}>
+        <span class="mono truncate" data-tip={source ?? app.settings.downloadDir}>
           {source ?? app.settings.downloadDir}
         </span>
         <span class="buttons">
@@ -507,12 +509,8 @@
   .card {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
-    gap: 14px;
-    margin-bottom: 16px;
-    padding: 16px 18px;
-    border-radius: var(--radius-lg);
-    border: 1px solid var(--border);
-    background: var(--bg-elev);
+    gap: 18px;
+    margin-bottom: 48px;
     min-width: 0;
   }
   .head {
@@ -520,19 +518,15 @@
     gap: 12px;
     align-items: flex-start;
   }
-  .badge {
-    display: grid;
-    place-items: center;
-    flex: none;
-    width: 40px;
-    height: 40px;
-    border-radius: var(--radius-md);
-    background: var(--accent-soft);
-    color: var(--accent);
+  .lead {
+    max-width: 760px;
+    color: var(--text-dim);
   }
   h3 {
-    margin: 0 0 4px;
-    font-size: var(--fs-md);
+    margin: 0 0 6px;
+    font-size: var(--fs-xl);
+    font-weight: 800;
+    letter-spacing: -0.02em;
   }
   h4 {
     margin: 4px 0 0;
@@ -582,8 +576,6 @@
     gap: 2px;
     max-height: 320px;
     overflow: auto;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-md);
   }
   .creators li {
     display: grid;
@@ -591,8 +583,7 @@
     column-gap: 10px;
     row-gap: 2px;
     align-items: center;
-    padding: 8px 12px;
-    font-size: var(--fs-sm);
+    padding: 8px 0;
   }
   /* A long name gives way to the file count. */
   .creators li :global(.checkbox) {
@@ -601,9 +592,6 @@
   .creators li :global(.checkbox .text) {
     min-width: 0;
     overflow: hidden;
-  }
-  .creators li + li {
-    border-top: 1px solid var(--border);
   }
   .name {
     font-weight: 600;
@@ -640,44 +628,21 @@
   .current {
     font-size: var(--fs-sm);
   }
-  .tiles {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(120px, 100%), 1fr));
-    gap: 10px;
-  }
-  .tile {
-    display: grid;
-    gap: 4px;
-    padding: 10px 12px;
-    border-radius: var(--radius-md);
-    border: 1px solid var(--border);
-    background: var(--bg-elev-2);
-  }
-  .value {
-    font-size: var(--fs-lg);
-    font-weight: 700;
-  }
   .filter {
     max-width: 420px;
   }
   .moves {
     height: min(52vh, 460px);
     min-height: 220px;
-    border-radius: var(--radius-md);
-    border: 1px solid var(--border);
-    background: var(--bg);
-    padding: 4px;
   }
   .move {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
     grid-template-rows: auto auto;
     column-gap: 10px;
-    padding: 6px 10px;
     height: 100%;
     align-content: center;
     font-size: var(--fs-sm);
-    border-bottom: 1px solid var(--border);
   }
   .path {
     display: flex;
@@ -719,19 +684,16 @@
     align-items: center;
   }
   .tag {
-    padding: 1px 8px;
-    border-radius: 99px;
-    font-size: var(--fs-xs);
-    background: var(--bg-elev-3);
     color: var(--text-dim);
+    font-size: var(--fs-sm);
     white-space: nowrap;
   }
   .warn-tag {
-    background: color-mix(in srgb, var(--warning) 18%, transparent);
-    color: var(--text);
+    color: var(--warning);
+    font-weight: 700;
   }
   .unknown summary {
-    cursor: pointer;
+    cursor: default;
     font-size: var(--fs-sm);
     color: var(--text-dim);
   }

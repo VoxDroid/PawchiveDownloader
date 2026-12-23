@@ -15,7 +15,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::{HostError, HostFile};
 
-const API: &str = "https://g.api.mega.co.nz/cs";
+pub(super) const API: &str = "https://g.api.mega.co.nz/cs";
 
 /// What a Mega link points at.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -127,15 +127,15 @@ fn file_key(raw: &[u8]) -> Option<([u8; 16], [u8; 16], [u8; 8])> {
     if raw.len() != 32 {
         return None;
     }
-    let a = words(raw);
-    let key = bytes_of(&[a[0] ^ a[4], a[1] ^ a[5], a[2] ^ a[6], a[3] ^ a[7]]);
-    let iv = bytes_of(&[a[4], a[5], 0, 0]);
-    let mac = bytes_of(&[a[6], a[7]]);
-    Some((
-        key.try_into().ok()?,
-        iv.try_into().ok()?,
-        mac.try_into().ok()?,
-    ))
+    let mut key = [0u8; 16];
+    for (i, byte) in key.iter_mut().enumerate() {
+        *byte = raw[i] ^ raw[i + 16];
+    }
+    let mut iv = [0u8; 16];
+    iv[..8].copy_from_slice(&raw[16..24]);
+    let mut mac = [0u8; 8];
+    mac.copy_from_slice(&raw[24..]);
+    Some((key, iv, mac))
 }
 
 /// The keys a node in a shared folder carries: `handle:key` pairs separated
@@ -164,9 +164,7 @@ fn decrypt_node_key(encrypted: &[u8], folder_key: &[u8; 16]) -> Vec<u8> {
 /// File names are stored as `MEGA{"n":"name"}`, AES-CBC encrypted with a zero IV.
 fn decrypt_name(attributes: &str, key: &[u8; 16]) -> Option<String> {
     let mut data = b64(attributes)?;
-    if data.is_empty() || data.len() % 16 != 0 {
-        return None;
-    }
+    // Data that is not whole blocks is refused here.
     let decryptor = cbc::Decryptor::<Aes128>::new(key.into(), &[0u8; 16].into());
     let plain = decryptor
         .decrypt_padded_mut::<aes::cipher::block_padding::NoPadding>(&mut data)
@@ -226,10 +224,7 @@ fn read_folder(nodes: &[serde_json::Value], folder_key: &[u8; 16]) -> FolderList
             .map(|enc| decrypt_node_key(&enc, folder_key));
         match n["t"].as_i64() {
             Some(1) => {
-                let found = candidates.find_map(|key| {
-                    let key: [u8; 16] = key.get(..16)?.try_into().ok()?;
-                    decrypt_name(at, &key)
-                });
+                let found = candidates.find_map(|key| decrypt_name(at, key.first_chunk()?));
                 if let Some(name) = found {
                     names.insert(handle, name);
                 }
@@ -256,13 +251,14 @@ fn read_folder(nodes: &[serde_json::Value], folder_key: &[u8; 16]) -> FolderList
 }
 
 async fn call(
+    api: &str,
     http: &reqwest::Client,
     folder: Option<&str>,
     body: serde_json::Value,
     cancel: &CancellationToken,
 ) -> Result<serde_json::Value, HostError> {
     let seq: u32 = rand::random();
-    let mut url = format!("{API}?id={seq}");
+    let mut url = format!("{api}?id={seq}");
     if let Some(f) = folder {
         url.push_str("&n=");
         url.push_str(&crate::pawchive::urls::enc(f));
@@ -293,11 +289,22 @@ pub async fn resolve(
     link: &str,
     cancel: &CancellationToken,
 ) -> Result<Vec<HostFile>, HostError> {
+    resolve_at(API, http, link, cancel).await
+}
+
+/// `resolve` with the address of Mega's API given (tests use a local server).
+pub(super) async fn resolve_at(
+    api: &str,
+    http: &reqwest::Client,
+    link: &str,
+    cancel: &CancellationToken,
+) -> Result<Vec<HostFile>, HostError> {
     match parse_link(link).ok_or(HostError::Unsupported)? {
         MegaLink::File { id, key } => {
             let raw = b64(&key).ok_or(HostError::Unsupported)?;
             let (aes_key, iv, mac) = file_key(&raw).ok_or(HostError::Unsupported)?;
             let info = call(
+                api,
                 http,
                 None,
                 serde_json::json!({"a": "g", "g": 1, "p": id}),
@@ -326,6 +333,7 @@ pub async fn resolve(
                 .and_then(|k| k.try_into().ok())
                 .ok_or(HostError::Unsupported)?;
             let listing = call(
+                api,
                 http,
                 Some(&id),
                 serde_json::json!({"a": "f", "c": 1, "r": 1, "ca": 1}),
@@ -366,6 +374,7 @@ pub async fn resolve(
                     continue;
                 }
                 let info = call(
+                    api,
                     http,
                     Some(&id),
                     serde_json::json!({"a": "g", "g": 1, "n": handle}),
@@ -718,5 +727,386 @@ mod tests {
         assert_eq!(node_keys("A:1/B:2/R:3", "R"), ["3", "1", "2"]);
         assert_eq!(node_keys("R:3", "R"), ["3"]);
         assert!(node_keys("", "R").is_empty());
+    }
+
+    use wiremock::matchers::{body_json, query_param};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    fn link_key(raw: &[u8]) -> String {
+        URL_SAFE_NO_PAD.encode(raw)
+    }
+
+    fn client() -> reqwest::Client {
+        reqwest::Client::builder().no_proxy().build().unwrap()
+    }
+
+    async fn files_of(server: &MockServer, link: &str) -> Result<Vec<HostFile>, HostError> {
+        let cancel = CancellationToken::new();
+        resolve_at(&server.uri(), &client(), link, &cancel).await
+    }
+
+    /// Mega's answer to one command.
+    async fn answers(server: &MockServer, command: serde_json::Value, reply: serde_json::Value) {
+        Mock::given(body_json(serde_json::json!([command])))
+            .respond_with(ResponseTemplate::new(200).set_body_json(reply))
+            .mount(server)
+            .await;
+    }
+
+    fn file_command(id: &str) -> serde_json::Value {
+        serde_json::json!({"a": "g", "g": 1, "p": id})
+    }
+
+    #[tokio::test]
+    async fn resolves_a_file_link() {
+        let server = MockServer::start().await;
+        let raw: Vec<u8> = (0u8..32).collect();
+        let (aes_key, iv, mac) = file_key(&raw).unwrap();
+        answers(
+            &server,
+            file_command("good"),
+            serde_json::json!([{"g": "https://gfs.mega.nz/x", "s": 9,
+                "at": mega_name("Set.zip", &aes_key)}]),
+        )
+        .await;
+        answers(
+            &server,
+            file_command("otherkey"),
+            serde_json::json!([{"g": "https://gfs.mega.nz/x", "at": mega_name("x", &[1; 16])}]),
+        )
+        .await;
+        answers(
+            &server,
+            file_command("noname"),
+            serde_json::json!([{"g": "https://gfs.mega.nz/x"}]),
+        )
+        .await;
+        let link = |id: &str| format!("https://mega.nz/file/{id}#{}", link_key(&raw));
+        let found = files_of(&server, &link("good")).await.unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].name, "Set.zip");
+        assert_eq!(found[0].url, "https://gfs.mega.nz/x");
+        assert_eq!(found[0].size, Some(9));
+        assert_eq!(found[0].mega, Some(FileKey::new(aes_key, iv, mac)));
+        for id in ["otherkey", "noname"] {
+            assert_eq!(
+                files_of(&server, &link(id)).await,
+                Err(HostError::WrongKey),
+                "{id}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn says_what_mega_answered() {
+        let refused = |text: &str| HostError::Refused(text.into());
+        let denied = refused("access denied");
+        let busy = refused("Mega is busy, try later");
+        let key = link_key(&[0; 32]);
+        for (reply, error) in [
+            (serde_json::json!([-9]), HostError::NotFound),
+            (serde_json::json!(-2), HostError::NotFound),
+            (serde_json::json!([-11]), denied.clone()),
+            (serde_json::json!([-16]), denied.clone()),
+            (serde_json::json!([-17]), denied),
+            (serde_json::json!(-3), busy.clone()),
+            (serde_json::json!([-4]), busy.clone()),
+            (serde_json::json!([-6]), busy),
+            (serde_json::json!([-15]), refused("Mega error -15")),
+            // An answer without a download address.
+            (serde_json::json!([]), HostError::NotFound),
+        ] {
+            let server = MockServer::start().await;
+            answers(&server, file_command("id"), reply.clone()).await;
+            let link = format!("https://mega.nz/file/id#{key}");
+            assert_eq!(files_of(&server, &link).await, Err(error), "{reply}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_link_with_a_broken_key_asks_nothing() {
+        let cancel = CancellationToken::new();
+        let http = crate::net::http::blocked_client();
+        for link in [
+            "https://mega.nz/",
+            "nonsense",
+            "https://mega.nz/file/a#!!!",
+            "https://mega.nz/file/a#AAAA",
+            "https://mega.nz/folder/a#AAAA",
+            "https://mega.nz/folder/a#!!!",
+        ] {
+            assert_eq!(
+                resolve(&http, link, &cancel).await,
+                Err(HostError::Unsupported),
+                "{link}"
+            );
+        }
+        assert_eq!(file_key(&[0; 16]), None);
+    }
+
+    #[test]
+    fn a_name_that_is_not_one_is_refused() {
+        let key = [3u8; 16];
+        // Sealed with this key, but not text.
+        let cipher = Aes128::new(&key.into());
+        let mut block = [0xffu8; 16];
+        cipher.encrypt_block((&mut block).into());
+        let noise = URL_SAFE_NO_PAD.encode(block);
+        // A name that breaks the form it is written in.
+        let unquoted = mega_name("\"", &key);
+        for attributes in ["!!!", "", "AAAA", &noise, &unquoted] {
+            assert_eq!(decrypt_name(attributes, &key), None, "{attributes:?}");
+        }
+    }
+
+    const FOLDER_KEY: [u8; 16] = [7; 16];
+
+    fn folder_node(handle: &str, parent: &str, name: &str) -> serde_json::Value {
+        let key = [4u8; 16];
+        serde_json::json!({"h": handle, "p": parent, "t": 1,
+            "k": format!("R:{}", wrap(&key, &FOLDER_KEY)), "a": mega_name(name, &key)})
+    }
+
+    fn file_node(handle: &str, parent: &str, name: &str) -> serde_json::Value {
+        let raw: Vec<u8> = (0u8..32).collect();
+        let (aes_key, _, _) = file_key(&raw).unwrap();
+        serde_json::json!({"h": handle, "p": parent, "t": 0, "s": 3,
+            "k": format!("R:{}", wrap(&raw, &FOLDER_KEY)), "a": mega_name(name, &aes_key)})
+    }
+
+    /// A shared folder with this listing; every file has an address except
+    /// those whose handle starts with "no".
+    async fn shared_folder(nodes: Vec<serde_json::Value>) -> MockServer {
+        let server = MockServer::start().await;
+        for n in &nodes {
+            let handle = n["h"].as_str().unwrap();
+            let reply = if handle.starts_with("no") {
+                serde_json::json!([{}])
+            } else {
+                serde_json::json!([{"g": format!("https://gfs.mega.nz/{handle}")}])
+            };
+            Mock::given(query_param("n", "shared"))
+                .and(body_json(
+                    serde_json::json!([{"a": "g", "g": 1, "n": handle}]),
+                ))
+                .respond_with(ResponseTemplate::new(200).set_body_json(reply))
+                .mount(&server)
+                .await;
+        }
+        answers(
+            &server,
+            serde_json::json!({"a": "f", "c": 1, "r": 1, "ca": 1}),
+            serde_json::json!([{"f": nodes}]),
+        )
+        .await;
+        server
+    }
+
+    fn folder_link() -> String {
+        format!("https://mega.nz/folder/shared#{}", link_key(&FOLDER_KEY))
+    }
+
+    fn paths(files: &[HostFile]) -> Vec<String> {
+        files
+            .iter()
+            .map(|f| format!("{}|{}", f.folder, f.name))
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn lists_a_shared_folder_with_its_paths() {
+        let server = shared_folder(vec![
+            folder_node("root", "outside", "Shared"),
+            folder_node("sub", "root", "Sets"),
+            folder_node("deep", "sub", "2024"),
+            file_node("top", "root", "a.png"),
+            file_node("low", "deep", "b.png"),
+            file_node("nourl", "sub", "c.png"),
+            // Entries without a key: a folder, and a file that cannot be read.
+            serde_json::json!({"h": "bare", "p": "root", "t": 1}),
+            serde_json::json!({"h": "noread", "p": "root", "t": 0}),
+            // A folder named with another key, and a node of another kind.
+            serde_json::json!({"h": "dim", "p": "root", "t": 1,
+                "k": format!("R:{}", wrap(&[4; 16], &FOLDER_KEY)), "a": mega_name("x", &[5; 16])}),
+            serde_json::json!({"h": "bin", "p": "root", "t": 3, "k": "R:AAAA", "a": "AAAA"}),
+            // A folder whose key is too short to be one.
+            serde_json::json!({"h": "cut", "p": "root", "t": 1, "k": "R:AAAA", "a": "AAAA"}),
+        ])
+        .await;
+        let all = files_of(&server, &folder_link()).await.unwrap();
+        assert_eq!(paths(&all), ["|a.png", "Sets/2024|b.png"]);
+        assert_eq!(all[1].url, "https://gfs.mega.nz/low");
+        assert_eq!(all[1].size, Some(3));
+        assert!(all[1].mega.is_some());
+        let one = files_of(&server, &format!("{}/file/low", folder_link()))
+            .await
+            .unwrap();
+        assert_eq!(paths(&one), ["Sets/2024|b.png"]);
+    }
+
+    #[tokio::test]
+    async fn folders_that_contain_each_other_do_not_hang_the_listing() {
+        let server = shared_folder(vec![
+            folder_node("a", "b", "A"),
+            folder_node("b", "a", "B"),
+            file_node("f", "a", "f.png"),
+        ])
+        .await;
+        let found = files_of(&server, &folder_link()).await.unwrap();
+        assert_eq!(found[0].name, "f.png");
+        assert!(found[0].folder.split('/').count() <= 33);
+    }
+
+    #[tokio::test]
+    async fn a_folder_whose_files_do_not_open_means_a_wrong_key() {
+        let locked = shared_folder(vec![
+            folder_node("root", "outside", "Shared"),
+            serde_json::json!({"h": "f", "p": "root", "t": 0, "k": "R:AAAA", "a": "AAAA"}),
+        ])
+        .await;
+        assert_eq!(
+            files_of(&locked, &folder_link()).await,
+            Err(HostError::WrongKey)
+        );
+        let empty = shared_folder(vec![folder_node("root", "outside", "Shared")]).await;
+        assert_eq!(files_of(&empty, &folder_link()).await, Ok(vec![]));
+    }
+
+    #[tokio::test]
+    async fn a_refused_folder_or_file_is_an_error() {
+        let server = MockServer::start().await;
+        assert_eq!(
+            files_of(&server, &folder_link()).await,
+            Err(HostError::NotFound)
+        );
+        // The listing works, the file's address does not.
+        answers(
+            &server,
+            serde_json::json!({"a": "f", "c": 1, "r": 1, "ca": 1}),
+            serde_json::json!([{"f": [file_node("f", "root", "a.png")]}]),
+        )
+        .await;
+        assert_eq!(
+            files_of(&server, &folder_link()).await,
+            Err(HostError::NotFound)
+        );
+    }
+
+    #[tokio::test]
+    async fn a_huge_folder_stops_at_two_thousand_files() {
+        let server = MockServer::start().await;
+        let nodes: Vec<_> = (0..2001)
+            .map(|i| file_node(&format!("f{i}"), "root", "a.png"))
+            .collect();
+        answers(
+            &server,
+            serde_json::json!({"a": "f", "c": 1, "r": 1, "ca": 1}),
+            serde_json::json!([{"f": nodes}]),
+        )
+        .await;
+        Mock::given(query_param("n", "shared"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(serde_json::json!([{"g": "https://gfs.mega.nz/x"}])),
+            )
+            .with_priority(10)
+            .mount(&server)
+            .await;
+        let found = files_of(&server, &folder_link()).await.unwrap();
+        assert_eq!(found.len(), 2000);
+    }
+
+    /// An encrypted download of `size` bytes and the key that opens it.
+    fn download(dir: &Path, size: usize) -> (std::path::PathBuf, FileKey) {
+        let (k, iv) = ([3u8; 16], [5u8; 16]);
+        let plain = vec![9u8; size];
+        let mut enc = plain.clone();
+        ctr::Ctr128BE::<Aes128>::new(&k.into(), &iv.into()).apply_keystream(&mut enc);
+        let src = dir.join(format!("{size}.part"));
+        std::fs::write(&src, enc).unwrap();
+        (src, FileKey::new(k, iv, reference_mac(&plain, &k, &iv)))
+    }
+
+    #[test]
+    fn a_broken_saved_key_writes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let (src, good) = download(dir.path(), 10);
+        let dest = dir.path().join("out");
+        let bad = |change: fn(&mut FileKey)| {
+            let mut key = good.clone();
+            change(&mut key);
+            key
+        };
+        for key in [
+            bad(|k| k.key = "zz".into()),
+            bad(|k| k.iv = "00".into()),
+            bad(|k| k.mac = Some("x".into())),
+            bad(|k| k.mac = Some("00".into())),
+        ] {
+            let result = decrypt_file(&src, &dest, &key);
+            assert!(matches!(result, Err(DecryptError::BadKey)), "{key:?}");
+            assert!(!dest.exists());
+        }
+    }
+
+    #[test]
+    fn a_missing_download_or_folder_is_reported() {
+        let dir = tempfile::tempdir().unwrap();
+        let (src, key) = download(dir.path(), 10);
+        let dest = dir.path().join("out");
+        let missing = dir.path().join("missing");
+        let result = decrypt_file(&missing, &dest, &key);
+        assert!(matches!(result, Err(DecryptError::Io(_))));
+        assert!(!dest.exists());
+        let result = decrypt_file(&src, &missing.join("out"), &key);
+        assert!(matches!(result, Err(DecryptError::Io(_))));
+    }
+
+    /// The null device takes the bytes and cannot put them on a disk.
+    #[cfg(windows)]
+    #[test]
+    fn a_result_that_cannot_be_saved_to_disk_is_not_reported_as_done() {
+        let dir = tempfile::tempdir().unwrap();
+        let (src, key) = download(dir.path(), 10);
+        let result = decrypt_file(&src, Path::new("NUL"), &key);
+        assert!(matches!(result, Err(DecryptError::Io(_))), "{result:?}");
+    }
+
+    /// Windows refuses to read or write a file another program has locked.
+    #[cfg(windows)]
+    #[test]
+    fn a_file_that_cannot_be_read_or_written_leaves_nothing_behind() {
+        let dir = tempfile::tempdir().unwrap();
+        let locked = |path: &Path| {
+            let file = std::fs::OpenOptions::new()
+                .read(true)
+                .append(true)
+                .create(true)
+                .open(path)
+                .unwrap();
+            file.lock().unwrap();
+            file
+        };
+        // The download cannot be read.
+        let (src, key) = download(dir.path(), 10);
+        let dest = dir.path().join("out");
+        let held = locked(&src);
+        let result = decrypt_file(&src, &dest, &key);
+        assert!(matches!(result, Err(DecryptError::Io(_))), "{result:?}");
+        assert!(!dest.exists());
+        drop(held);
+        // The result cannot be written: small (only written at the end) and
+        // large (written on the way).
+        for size in [10, 3_000_000] {
+            let (src, key) = download(dir.path(), size);
+            let held = locked(&dest);
+            let result = decrypt_file(&src, &dest, &key);
+            assert!(
+                matches!(result, Err(DecryptError::Io(_))),
+                "{size} {result:?}"
+            );
+            drop(held);
+            assert!(!dest.exists());
+        }
     }
 }

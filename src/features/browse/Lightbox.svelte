@@ -1,8 +1,10 @@
 <script lang="ts">
+  import { siteSrc, whileShown } from '../../lib/media';
   import { untrack } from 'svelte';
   import { fade } from 'svelte/transition';
   import { openUrl } from '../../lib/api';
   import type { PostFile } from '../../lib/types';
+  import { keepTab, takeFocus } from '../../ui/actions/focus';
   import { t } from '../../ui/state/app.svelte';
   import { closeOnBack } from '../../ui/state/back';
   import Icon from '../../ui/components/Icon.svelte';
@@ -36,11 +38,12 @@
   const full = $derived(
     file && file.category === 'image' && file.url && !file.previewOnly ? file.url : null,
   );
-  const thumb = $derived(file?.thumbnailUrl ?? null);
-  /** A video plays straight from the site's media server. */
+  /** A video plays from the site, fetched by the app (see siteSrc). */
   const clip = $derived(
     file && file.category === 'video' && file.url && !file.previewOnly ? file.url : null,
   );
+  /** Never beside a video: its failing would then wait on a picture. */
+  const thumb = $derived(clip ? null : (file?.thumbnailUrl ?? null));
   type Load = 'loading' | 'ready' | 'failed';
   let fullState = $state<Load>('loading');
   let thumbState = $state<Load>('loading');
@@ -62,53 +65,28 @@
   const thumbOnly = $derived(showThumb && !!full && fullState === 'failed');
 
   function step(delta: number) {
-    if (index === null || files.length === 0) return;
-    onindex((index + delta + files.length) % files.length);
+    onindex((index! + delta + files.length) % files.length);
   }
-
-  const FOCUSABLE =
-    'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
   let box = $state<HTMLDivElement>();
   const open = $derived(Boolean(file && (full || thumb || clip)));
 
   $effect(() => {
-    if (!open || !box) return;
-    const prev = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    box.focus({ preventScroll: true });
-    return () => {
-      if (prev?.isConnected) prev.focus();
-    };
+    if (open && box) return takeFocus(box);
   });
 
   function onkeydown(e: KeyboardEvent) {
-    if (index === null || e.altKey || e.ctrlKey || e.metaKey) return;
     // Browse keeps pages loaded out of sight; a viewer there has no say.
-    if (box && !box.checkVisibility()) return;
-    if (e.key === 'Tab' && box) {
-      const items = [...box.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(
-        (el) => el.offsetParent !== null,
-      );
-      if (items.length === 0) {
-        e.preventDefault();
-        return;
-      }
-      const first = items[0]!;
-      const last = items[items.length - 1]!;
-      if (e.shiftKey && (document.activeElement === first || document.activeElement === box)) {
-        e.preventDefault();
-        last.focus();
-      } else if (!e.shiftKey && document.activeElement === last) {
-        e.preventDefault();
-        first.focus();
-      }
+    if (!file || !box?.checkVisibility() || e.altKey || e.ctrlKey || e.metaKey) return;
+    if (e.key === 'Tab') {
+      keepTab(box, e);
       e.stopPropagation();
       return;
     }
     if (e.key === 'Escape') onindex(null);
     else if (e.key === 'ArrowRight') step(1);
     else if (e.key === 'ArrowLeft') step(-1);
-    else if (e.key === ' ' && file) {
+    else if (e.key === ' ') {
       e.preventDefault();
       ontoggle(file.index);
     } else return;
@@ -131,7 +109,7 @@
     <button class="scrim" aria-label={t('common.close')} onclick={() => onindex(null)}></button>
     <header>
       <span class="name truncate selectable">{file.name}</span>
-      <span class="count mono-num">{(index ?? 0) + 1} / {files.length}</span>
+      <span class="count mono-num">{index! + 1} / {files.length}</span>
       <button
         class="pick"
         class:on={selected.has(file.index)}
@@ -166,35 +144,35 @@
         {#if clip}
           <!-- svelte-ignore a11y_media_has_caption -->
           <video
-            src={clip}
+            src={siteSrc(clip)}
             controls
             autoplay
             playsinline
             class:gone={!showFull}
-            onloadeddata={() => (fullState = 'ready')}
-            onerror={() => (fullState = 'failed')}
+            onloadeddata={whileShown(() => (fullState = 'ready'))}
+            onerror={whileShown(() => (fullState = 'failed'))}
           ></video>
         {:else}
-          {#if full && !showFull}
+          {#if full && fullState === 'loading'}
             <!-- The full image loads out of sight, then replaces the preview. -->
             <img
               class="gone"
-              src={full}
+              src={siteSrc(full)}
               alt=""
-              onload={() => (fullState = 'ready')}
-              onerror={() => (fullState = 'failed')}
+              onload={whileShown(() => (fullState = 'ready'))}
+              onerror={whileShown(() => (fullState = 'failed'))}
             />
           {/if}
           {#if showFull && full}
             <ZoomImage
-              src={full}
+              src={siteSrc(full)}
               alt={file.name}
               onerror={() => (fullState = 'failed')}
               onswipe={step}
             />
           {:else if thumb && thumbState !== 'failed'}
             <ZoomImage
-              src={thumb}
+              src={siteSrc(thumb)}
               alt={file.name}
               onload={() => (thumbState = 'ready')}
               onerror={() => (thumbState = 'failed')}
@@ -239,7 +217,7 @@
 <style>
   .lightbox {
     position: fixed;
-    inset: 0;
+    inset: var(--frame-h) 0 0;
     z-index: 100;
     display: grid;
     grid-template-rows: auto 1fr auto auto;
@@ -252,7 +230,7 @@
     position: absolute;
     inset: 0;
     border: 0;
-    background: rgb(6 7 12 / 0.92);
+    background: #08070c;
     cursor: zoom-out;
   }
   header,
@@ -289,9 +267,9 @@
     font-size: var(--fs-sm);
   }
   .pick.on {
-    background: var(--accent);
-    border-color: var(--accent);
-    color: var(--accent-contrast);
+    background: var(--act, var(--accent));
+    border-color: var(--act, var(--accent));
+    color: var(--act-text, var(--accent-contrast));
   }
   .stage {
     display: grid;

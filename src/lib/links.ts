@@ -9,5 +9,7 @@ export const LINKS = {
   site: 'https://pawchive.pw',
 } as const;
 
-/** Finished downloads before the app shows its one-time thank-you card. */
+/** Finished downloads before the app says thanks after a big one. */
 export const SUPPORT_PROMPT_AFTER = 5;
+/** A download of this many files is a big one. */
+export const BIG_DOWNLOAD = 50;

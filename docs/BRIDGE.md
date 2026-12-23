@@ -57,7 +57,7 @@ All bodies are JSON. Errors use HTTP status codes with `{ "error": "<code>" }`.
 | `GET /v1/hello`               |                                                                                    | `{ app, version, paired }` (no token needed; lets the extension find the app) |
 | `POST /v1/pair`               | `{ code, name }`                                                                   | `{ token }`                                                                   |
 | `POST /v1/unpair`             |                                                                                    | `{ unpaired }` (removes the pairing the token belongs to)                     |
-| `POST /v1/jobs`               | a `JobRequest` (`posts`, `refs` or `creator`, as in `src-tauri/src/jobs/model.rs`) | `{ jobId }`                                                                   |
+| `POST /v1/jobs`               | a `JobRequest` (`posts`, `refs` or `creator`, as in `src-tauri/src/jobs/model.rs`) | `{ jobId, duplicate }`                                                        |
 | `GET /v1/jobs`                |                                                                                    | `JobSummary[]`                                                                |
 | `POST /v1/jobs/{id}/{action}` |                                                                                    | `204` (`pause`, `resume`, `cancel`, `retry`, `redownload`)                    |
 | `POST /v1/watch`              | `{ service, creatorId, name }`                                                     | `{ added }`                                                                   |
@@ -77,6 +77,10 @@ download folder in Settings, so a caller cannot write into another folder
   `localhost`, with a numeric port if any (against DNS rebinding), and
   answers CORS preflights for extension origins only. A pairing code works
   once, and is withdrawn after five wrong tries.
+- Links in a post's text, file addresses and thumbnail addresses are kept only
+  when they point at a public `http` or `https` host, so a caller cannot make
+  the app fetch something on this computer or the local network. A name is
+  judged as it is written, not by the address it leads to.
 - Bodies over 2 MB are refused (`413`). `POST /v1/watch` takes a `service`
   and `creatorId` of 1 to 100 characters (else `400 bad-creator`) and cuts
   `name` at 200.

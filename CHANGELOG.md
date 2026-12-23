@@ -8,13 +8,60 @@ All notable changes to Pawchive Downloader. The format follows
 
 ### Added
 
+- **Layouts**: Settings > Layout arranges the window in one of four ways.
+  Simple is one small window (paste, pick, done); Standard has the menu, the
+  posts and their details side by side; Power shows posts in a table that
+  sorts, with the download list always in view; Gallery puts the pictures
+  first. Each part can also be switched by itself. Only the arrangement
+  changes: every feature is in all of them. New installs start in Simple,
+  existing ones stay in Standard.
+- **Connection help** in Settings > Network, and wherever a site cannot be
+  reached: it tries each site, says in plain words what is wrong, and finds
+  Tor or a VPN program running on the computer that can be used with one
+  press.
+- **Why files failed**: a download with failed files says the reasons in
+  plain words and what helps with each.
+- Posts as pictures, a list or a table, with the details of the post you
+  picked beside them, and arrow keys that move through all three.
+- A calendar of its own for the date filters, in your language and with the
+  keyboard, instead of `mm/dd/yyyy` fields.
+- More keys: Ctrl+A picks every post shown, Shift with the arrow keys picks
+  posts on the way, Down starts at the first post, and Ctrl+F goes to the
+  search field of the page you are on.
+- The download list of the Power layout shows the speed and the time left of
+  each download, stops a single one and folds away.
+- A watchlist of more than 8 creators can be searched, or kept to those with
+  new posts.
+- If the app cannot start, it says why and offers to try again.
+- Five more themes: Ocean, Cherry, Pitch black, Paper and Mint.
 - A website at https://voxdroid.github.io/PawchiveDownloader/ in all nine
   languages: the live demo, a short narrated film, a full comparison page, a
   build-and-develop guide, site search and a switcher for every look. Its
   source is in `site/`.
+- **Folders** in Settings > Downloads: a folder for each post, or everything
+  of a creator in one, without looking for the templates (#66).
 
 ### Changed
 
+- **A new design**: square edges, strong colors, larger buttons and text that
+  is easier to read, without boxes inside boxes. Every page was made again,
+  with nothing taken away: options most people never need wait behind **More
+  options** and **Filters**, and pages opened rarely under **More** in the
+  menu.
+- **New icons**, drawn for the app in two tones, larger and easier to tell
+  apart. The logo takes the colors of the theme and the look.
+- All eleven themes and six hand-drawn looks were done again for the new
+  design. Your theme, accent and look stay as they are.
+- The app draws its own title bar, scrollbars, dropdowns, color picker and
+  tooltips (with the keys shown as keys), and pages, buttons and lists move
+  more smoothly. Animations still follow the setting and the system's reduced
+  motion.
+- What belongs to a web browser is gone: F5 no longer reloads the window,
+  Ctrl+P no longer prints it, and a link held with Ctrl or Shift opens in the
+  app instead of a window of its own.
+- **Fast mode** says what it does: posts open with every file picked.
+- The request to support the project is a line after a larger download and on
+  the About page instead of a card in Downloads.
 - docs/COMPARISON.md checked again on 11 December 2026 against each
   project's own pages. Several tools changed since November: whyamihere773's
   app now has an offline gallery and retries failed files by itself, and
@@ -26,6 +73,15 @@ All notable changes to Pawchive Downloader. The format follows
 
 ### Security
 
+- **Pictures and videos go through your proxy**: previews of the sites were
+  loaded by the window itself, around the proxy or Tor set in the app. The
+  app now fetches them like everything else, and the window is not allowed to
+  reach any site.
+- **System proxy**: "Use system settings" now uses the proxy set in Windows
+  and macOS; it was ignored before. A setup script (PAC) cannot be read, and
+  Connection help says so.
+- **No silent direct connections**: a proxy address the app cannot use is
+  refused when you enter it, instead of leading to a direct connection.
 - **The browser bridge checks every address it is sent**: links found in a
   post's text, file addresses and thumbnail addresses are all checked before
   anything is fetched. Before, only links sent without any post text were
@@ -54,6 +110,120 @@ All notable changes to Pawchive Downloader. The format follows
 
 ### Fixed
 
+- **A ZIP archive never loses files.** Downloading a post again as a ZIP with
+  "Replace it" and "Skip files I have" could write a new archive without the
+  files the old one had. An archive that is there now gets what it lacks and
+  keeps the rest, a lost part of a split archive is made again, and one that
+  cannot be read is kept under another name.
+- **A ZIP archive that lacks files is not done.** It used to count as
+  downloaded, with no way to get the rest. Now it says which files are missing
+  and why, and Retry adds only those.
+- **A short loss of the connection** made every file fail for five minutes as
+  if the site's servers were down. The app now asks the site first and waits
+  for the connection; Retry always tries the servers again.
+- **Hundreds of downloads at once** no longer slow the app down or freeze it.
+- The History opens again when a damaged backup gave it an impossible date.
+- A folder or file name template that is too long is refused while you type,
+  instead of being replaced by the default; and a setting that cannot be saved
+  stays as it was.
+- A proxy address you were still typing is no longer saved unchecked when you
+  choose another kind of proxy.
+- The Library showed files kept in one folder per creator under a creator
+  that does not exist when it had no record of them. They now stand with
+  their posts.
+- A post's date is the same in the app and in the name of its folder,
+  wherever you are.
+- The progress of a download no longer counts canceled files as saved.
+- Statistics names the months in the app's language, and durations in
+  Japanese are in Japanese.
+- Settings > Network says that nothing connects while a custom proxy is
+  chosen without an address.
+- **Files of different posts are all kept, whatever the folders.** With a
+  folder for each creator, a file with the same name as one of another post was
+  left out, or written over it with "Replace it"; so could comments,
+  announcements, archives, files from outside links, and a download tried
+  again. The app now remembers which post each file name belongs to, and the
+  second gets the ID of its post in the name. Two files with one name in the
+  same post are numbered.
+- **A file deleted by hand is downloaded again** also when a file of another
+  post has its name by now.
+- **A download that is running says so.** When every file had started while
+  the posts were still being looked up, as with a single post, the list showed
+  "Queued" with no speed and no file name until the job was done.
+- **Back on Android** goes from a post to its creator and on to the start, as
+  the arrow in the app does, and from the start it always leaves the app
+  running, so downloads go on. It used to leave the app from any post, and
+  could close it.
+- **Trying a cancelled download again** goes on looking through the creator where
+  it was stopped. It used to fetch only the posts found until then and say it
+  was done. It also no longer leaves out the file that was just being saved
+  when tried again at once, and lets no two files write to the same name.
+- A lookup that ended just after its job was cancelled no longer brings the job
+  back as failed, and removing a job right after cancelling it leaves no partial
+  file behind.
+- **Retry failed** no longer starts what was cancelled on purpose. A file tried
+  again, also by itself, goes on with a lookup that had failed instead of
+  leaving its job queued for good.
+- The buttons of the picture viewers are light on their dark ground in the light
+  themes too.
+- Going back right after opening a link no longer brings the link's page up
+  after all.
+- **Undo in the organizer**: when another program held the undo log just as
+  a run ended, the log was deleted and the run could not be undone.
+- **The organizer stands being cut off**: an undo interrupted while two files
+  traded names could leave one under a temporary name; a run that stopped
+  before its first move hid the undo of the run before it; and a move made
+  just before the app was closed was missing from the undo. A file moved to
+  another drive is now safely on it before the original goes.
+- One file with a name that cannot be written down no longer stops the whole
+  run of the organizer.
+- **Files from outside links** (Mega, Google Drive and others) replaced a
+  file of the same name but another size. They now follow the setting for
+  files that already exist: keep both, replace or skip.
+- **Undoing the organizer with a USB drive unplugged** threw the undo away.
+  It is kept now, until the drive is back.
+- **Unpacking an archive again** replaced files you had changed in its folder,
+  and two files whose names are the same on your system replaced each other.
+  The new one is numbered instead.
+- Two outside links saved to one folder at the same time could write into the
+  same file.
+- A damaged file in an unpacked archive is no longer left looking whole.
+- Moving on in the picture viewers before a picture had arrived could show the
+  next one as failed, or hide a video, once the first one came.
+- A download added during the countdown to sleep or shut down could freeze
+  the queue until the app was restarted.
+- Choosing another action during that countdown, such as Sleep instead of
+  Shut down, still did the first one. Cancel now works up to the last moment,
+  and the computer no longer sleeps or shuts down, nor the app quits, while
+  files are being organized.
+- Searching a creator's posts right after opening the page could leave out
+  the accounts linked to that creator.
+- "Load all" is off while a page of posts is loading, when it did nothing.
+- The full-screen button no longer shows full screen as on when the system
+  refused it.
+- A change that could not be saved now says why instead of doing nothing: the
+  watchlist's auto-download, mark as seen and remove; resetting the settings
+  and forgetting files; the browser extension's switch and removing a paired
+  browser; turning on the history; and the log level.
+- Favorites that could not be read have a Retry, and Logs says when its lines
+  could not be copied.
+- A run of the organizer that could not write its undo log counted a file
+  twice in its report when two files traded names.
+- A disk that filled up while a thumbnail was saved could leave a cut-off
+  one in the Library.
+- Shift+click picked everything from the top of the list when the post or
+  file clicked before was filtered out by then.
+- Space on a button inside a post or a file also picked it.
+- Recent posts say so when more of them cannot be loaded.
+- While downloads wait for room on a full drive, the log says so once instead
+  of every few seconds.
+- A creator's page says that it is loading instead of "No posts match these
+  filters" until the first posts are there.
+- On phones and tablets, switches are easier to hit with a finger.
+- A video that has a preview but cannot be played says so instead of loading
+  forever.
+- In the Library's viewer, Tab stays inside it, and closing it goes back to
+  the file it was opened from.
 - **Big pictures in the Library**: pictures and short videos are shown whole
   up to 1 GB; a bigger file is refused, since no window could show it and it
   may not be what its name says. Big files are read two at a time, and when

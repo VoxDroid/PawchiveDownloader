@@ -34,23 +34,12 @@ pub fn free_space(path: &Path) -> Option<u64> {
 
 /// Keeps the computer from sleeping while held. Dropping or `set(false)`
 /// lets it sleep again. The display may still turn off.
+#[derive(Default)]
 pub struct KeepAwake {
     inner: parking_lot::Mutex<imp::Awake>,
 }
 
-impl Default for KeepAwake {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl KeepAwake {
-    pub fn new() -> Self {
-        Self {
-            inner: parking_lot::Mutex::new(imp::Awake::default()),
-        }
-    }
-
     pub fn set(&self, on: bool) {
         let mut inner = self.inner.lock();
         if on {
@@ -70,14 +59,39 @@ pub const CAN_POWER_OFF: bool = !cfg!(any(target_os = "android", target_os = "io
 
 /// Starts sleep or shutdown. Quit is handled by the app itself.
 pub fn perform(action: WhenDone) -> Result<(), String> {
+    perform_with(command_for(action), start)
+}
+
+/// `perform` with what starts the program: a test never starts the real ones.
+fn perform_with(
+    command: Result<Option<SystemCommand>, String>,
+    start: impl FnOnce(&str, &[&str]) -> Result<(), String>,
+) -> Result<(), String> {
+    match command? {
+        Some((program, args)) => start(program, &args),
+        None => Ok(()),
+    }
+}
+
+/// The program an action runs, or None when it needs none.
+fn command_for(action: WhenDone) -> Result<Option<SystemCommand>, String> {
     let command = match action {
-        WhenDone::Nothing | WhenDone::Quit => return Ok(()),
+        WhenDone::Nothing | WhenDone::Quit => return Ok(None),
         WhenDone::Sleep => imp::sleep_command(),
         WhenDone::Shutdown => imp::shutdown_command(),
     };
-    let Some((program, args)) = command else {
-        return Err("not-supported".into());
-    };
+    supported(command)
+}
+
+/// Phones have no such program.
+fn supported(command: Option<SystemCommand>) -> Result<Option<SystemCommand>, String> {
+    command.map(Some).ok_or_else(|| "not-supported".into())
+}
+
+type SystemCommand = (&'static str, Vec<&'static str>);
+
+/// Starts a program without waiting for it.
+fn start(program: &str, args: &[&str]) -> Result<(), String> {
     Command::new(program)
         .args(args)
         .spawn()
@@ -327,10 +341,67 @@ mod tests {
 
     #[test]
     fn holds_and_releases_the_awake_state() {
-        let awake = KeepAwake::new();
+        let awake = KeepAwake::default();
         awake.set(true);
         awake.set(true);
         awake.set(false);
         assert!(!awake.is_held());
+    }
+
+    #[test]
+    fn nothing_and_quit_start_no_program() {
+        for action in [WhenDone::Nothing, WhenDone::Quit] {
+            assert_eq!(command_for(action), Ok(None));
+            assert_eq!(perform(action), Ok(()));
+        }
+    }
+
+    /// Only the command is looked at: it is never started here.
+    #[cfg(windows)]
+    #[test]
+    fn sleep_and_shutdown_know_their_program() {
+        let (program, args) = command_for(WhenDone::Sleep).unwrap().unwrap();
+        assert_eq!(program, "rundll32.exe");
+        assert_eq!(args[0], "powrprof.dll,SetSuspendState");
+        let (program, args) = command_for(WhenDone::Shutdown).unwrap().unwrap();
+        assert_eq!(program, "shutdown.exe");
+        assert_eq!(&args[..3], ["/s", "/t", "30"], "time to save and cancel");
+    }
+
+    /// What would be started is noted instead: this computer stays on.
+    #[test]
+    fn the_program_of_an_action_is_started_with_its_words() {
+        let mut started = Vec::new();
+        let mut note = |program: &str, args: &[&str]| {
+            started.push(format!("{program} {}", args.join(" ")));
+            Ok(())
+        };
+        let command = Ok(Some(("halt", vec!["-n", "now"])));
+        assert_eq!(perform_with(command, &mut note), Ok(()));
+        assert_eq!(perform_with(Ok(None), &mut note), Ok(()));
+        assert_eq!(
+            perform_with(Err("not-supported".into()), &mut note),
+            Err("not-supported".into())
+        );
+        assert_eq!(started, ["halt -n now"]);
+        assert_eq!(supported(None), Err("not-supported".into()));
+    }
+
+    #[test]
+    fn a_program_that_cannot_start_is_named() {
+        let error = start("pawchive-no-such-program", &[]).unwrap_err();
+        assert!(error.starts_with("pawchive-no-such-program: "), "{error}");
+        #[cfg(windows)]
+        assert_eq!(start("cmd.exe", &["/c", "exit"]), Ok(()));
+        #[cfg(unix)]
+        assert_eq!(start("true", &[]), Ok(()));
+    }
+
+    #[test]
+    fn a_path_with_no_existing_parent_has_no_free_space_to_tell() {
+        assert_eq!(
+            free_space(Path::new("pawchive-no-such-folder/deeper")),
+            None
+        );
     }
 }

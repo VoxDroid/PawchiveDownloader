@@ -9,11 +9,12 @@
     placeholder?: string;
     /** Strip a leading dot and lower-case, for file extensions. */
     extensions?: boolean;
-    max?: number;
     onchange: (value: string[]) => void;
   }
 
-  let { value, label, placeholder, extensions = false, max = 100, onchange }: Props = $props();
+  let { value, label, placeholder, extensions = false, onchange }: Props = $props();
+
+  const MAX = 100;
 
   let draft = $state('');
   let input = $state<HTMLInputElement>();
@@ -29,7 +30,7 @@
     const next = [...value];
     for (const part of parts) {
       const term = normalize(part);
-      if (!term || next.length >= max) continue;
+      if (!term || next.length >= MAX) continue;
       if (next.some((v) => v.toLowerCase() === term.toLowerCase())) continue;
       next.push(term);
     }
@@ -39,7 +40,7 @@
 
   function remove(index: number) {
     onchange(value.filter((_, i) => i !== index));
-    input?.focus();
+    input!.focus();
   }
 
   function onkeydown(event: KeyboardEvent) {
@@ -58,7 +59,7 @@
   class="terms"
   role="group"
   aria-label={label}
-  onclick={(e) => e.target === e.currentTarget && input?.focus()}
+  onclick={(e) => e.target === e.currentTarget && input!.focus()}
 >
   {#each value as term, i (`${term}:${i}`)}
     <span class="term" class:regex={term.length > 2 && term.startsWith('/') && term.endsWith('/')}>
@@ -78,7 +79,7 @@
     {onkeydown}
     onblur={() => draft.trim() && commit()}
     onpaste={(e) => {
-      const text = e.clipboardData?.getData('text') ?? '';
+      const text = e.clipboardData!.getData('text');
       if (text.includes(',') || text.includes('\n')) {
         e.preventDefault();
         commit(text.replaceAll('\n', ','));

@@ -1,4 +1,5 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from './test';
+import { menu } from './demo';
 
 const CREATOR = 'https://pawchive.pw/patreon/user/48151623';
 
@@ -10,9 +11,7 @@ async function openLink(page: Page, url: string) {
 
 test.beforeEach(async ({ page }) => {
   await page.goto('/');
-  await expect(
-    page.getByRole('heading', { name: 'What would you like to download?' }),
-  ).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Drop a link on me' })).toBeVisible();
 });
 
 test('every page opens from the sidebar', async ({ page }) => {
@@ -27,6 +26,7 @@ test('every page opens from the sidebar', async ({ page }) => {
     ['Settings', 'Settings'],
     ['Help', 'Help'],
   ];
+  await page.locator('nav button.more').click();
   for (const [link, heading] of pages) {
     // Badges (running jobs, new posts) are part of a link's name.
     await page
@@ -42,7 +42,8 @@ test('every page opens from the sidebar', async ({ page }) => {
 test('a creator can be browsed, filtered and queued', async ({ page }) => {
   await openLink(page, CREATOR);
   await expect(page.getByRole('heading', { name: 'Aster Vale' })).toBeVisible();
-  await expect(page.getByText('50 of 50 loaded')).toBeVisible();
+  await expect(page.getByText('50 of 214 loaded')).toBeVisible();
+  await page.getByRole('button', { name: 'Filters', exact: true }).click();
   await page.getByRole('textbox', { name: 'Filter by title or ID' }).fill('Lighthouse');
   const rows = page.getByRole('option');
   await expect(rows.first()).toContainText('Lighthouse');
@@ -124,20 +125,20 @@ test('a hand-drawn look redraws the app and Standard brings it back', async ({ p
   await page.getByRole('button', { name: 'Neon' }).click();
   await expect(page.locator('html')).toHaveAttribute('data-look', 'neon');
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'midnight');
-  await page.getByRole('button', { name: 'Standard' }).click();
+  await page.getByRole('button', { name: 'Standard', exact: true }).click();
   await expect(page.locator('html')).toHaveAttribute('data-look', 'standard');
   await expect(nav.locator('svg.hand')).toHaveCount(0);
 });
 
 test('the help guide can be searched', async ({ page }) => {
-  await page.getByRole('link', { name: 'Help', exact: true }).click();
+  await menu(page, 'help');
   await page.getByRole('textbox', { name: 'Search the guide' }).fill('socks5');
   await expect(page.getByRole('button', { name: 'Proxy and Tor' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Favorites' })).toHaveCount(0);
 });
 
 test('favorites can be edited', async ({ page }) => {
-  await page.getByRole('link', { name: 'Favorites', exact: true }).click();
+  await menu(page, 'favorites');
   const row = page.getByRole('article').filter({ hasText: 'Brush Pack' });
   await row.getByRole('button', { name: 'Edit favorite' }).click();
   const dialog = page.getByRole('dialog', { name: 'Edit favorite' });
@@ -147,7 +148,7 @@ test('favorites can be edited', async ({ page }) => {
 });
 
 test('a link already in favorites is not added or counted again', async ({ page }) => {
-  await page.getByRole('link', { name: 'Favorites', exact: true }).click();
+  await menu(page, 'favorites');
   const rows = page.getByRole('article');
   await expect(rows.first()).toBeVisible();
   const before = await rows.count();
@@ -185,18 +186,19 @@ test('plain words search creators and open the one picked', async ({ page }) => 
 
 test('a creator download can carry its own filters', async ({ page }) => {
   await openLink(page, CREATOR);
-  await page.getByRole('button', { name: 'Filters' }).click();
+  await page.getByRole('button', { name: 'More options' }).click();
+  await page.getByRole('button', { name: 'File filters' }).click();
   const dialog = page.getByRole('dialog');
   const skip = dialog.getByRole('textbox', { name: 'Skip posts with' });
   await skip.fill('wip');
   await skip.press('Enter');
   await expect(dialog.getByRole('button', { name: 'Remove wip' })).toBeVisible();
   await dialog.getByRole('button', { name: 'Close' }).last().click();
-  await expect(page.getByRole('button', { name: /Filters\s*1/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: /File filters\s*1/ })).toBeVisible();
 });
 
 test('statistics list missing files and offer to fetch them again', async ({ page }) => {
-  await page.getByRole('link', { name: /Statistics/ }).click();
+  await menu(page, 'stats');
   await expect(page.getByRole('heading', { name: 'Most downloaded creators' })).toBeVisible();
   await page.getByRole('button', { name: 'Check now' }).click();
   await expect(page.getByText('3 files are missing, in 2 posts.')).toBeVisible();
@@ -228,9 +230,7 @@ test('Back returns to the creator as it was, and Browse keeps its place', async 
   await page.getByRole('button', { name: 'Back (Alt+Left)' }).click();
   await expect(page.locator('.view[data-kept="yes"]')).toBeVisible();
   await trail.getByRole('button', { name: 'Start' }).click();
-  await expect(
-    page.getByRole('heading', { name: 'What would you like to download?' }),
-  ).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Drop a link on me' })).toBeVisible();
 });
 
 test('the library shows downloads by creator and opens them in its viewer', async ({ page }) => {
@@ -292,7 +292,7 @@ test('the sidebar collapses to icons and remembers it', async ({ page }) => {
   await page.getByRole('button', { name: 'Collapse sidebar' }).click();
   const nav = page.getByRole('navigation').first();
   await expect(nav.getByText('History', { exact: true })).toBeHidden();
-  await nav.getByRole('link', { name: 'History' }).click();
+  await menu(page, 'history');
   await expect(page.getByRole('heading', { name: 'History', exact: true })).toBeVisible();
   await page.reload();
   await expect(page.getByRole('button', { name: 'Expand sidebar' })).toBeVisible();
@@ -338,10 +338,7 @@ test('a fresh install starts with the language and the download folder', async (
 });
 
 test('files are organized from the Tools page and the run is undone', async ({ page }) => {
-  await page
-    .getByRole('navigation')
-    .getByRole('link', { name: /^Tools/ })
-    .click();
+  await menu(page, 'tools');
   await page.getByRole('button', { name: 'Find creators' }).click();
   await expect(page.getByText('Creators in this folder')).toBeVisible();
   // With no creator ticked there is nothing to compare.

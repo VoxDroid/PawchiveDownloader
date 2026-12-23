@@ -14,7 +14,10 @@ use crate::net::http::{ProxyMode, ProxySettings};
 use crate::pawchive::types::FileCategory;
 
 pub const LOCALES: [&str; 9] = ["en", "ja", "ko", "zh_CN", "es", "pt_BR", "ru", "de", "fr"];
-pub const THEMES: [&str; 6] = ["midnight", "graphite", "plum", "forest", "ember", "light"];
+pub const THEMES: [&str; 11] = [
+    "midnight", "graphite", "plum", "forest", "ember", "ocean", "cherry", "pitch", "light",
+    "paper", "mint",
+];
 /// Hand-drawn looks. A look other than "standard" brings its own colors.
 pub const LOOKS: [&str; 7] = [
     "standard",
@@ -25,6 +28,8 @@ pub const LOOKS: [&str; 7] = [
     "neon",
     "sticker",
 ];
+/// How the posts of a creator or a listing are shown.
+pub const POST_VIEWS: [&str; 3] = ["grid", "list", "table"];
 /// Pawchive asks for at most five downloads at once...
 pub const MAX_CONCURRENCY: u32 = 5;
 /// ...and at most one new request a second.
@@ -85,6 +90,15 @@ pub struct Settings {
     pub look: String,
     pub accent: String,
     pub reduce_motion: String,
+    // Layout. The presets in Settings are combinations of these four.
+    /// The menu at the side; without it, pages open from the window bar.
+    pub side_menu: bool,
+    /// Preview and download options beside the posts instead of below them.
+    pub details_panel: bool,
+    /// The downloads docked along the bottom of every page.
+    pub download_list: bool,
+    /// Posts as pictures ("grid"), a "list" or a "table".
+    pub post_view: String,
     // Downloads
     pub download_dir: String,
     pub download_mode: DownloadMode,
@@ -177,11 +191,14 @@ pub fn download_root() -> Option<std::path::PathBuf> {
 }
 
 pub fn default_download_dir() -> String {
-    DOWNLOAD_ROOT
-        .get()
-        .cloned()
-        .or_else(dirs::download_dir)
-        .or_else(dirs::home_dir)
+    let root = DOWNLOAD_ROOT.get().cloned();
+    download_dir_in(root.or_else(dirs::download_dir).or_else(dirs::home_dir))
+}
+
+/// The app's folder in `folder`, or in the program's own when the system has
+/// neither a download nor a home folder.
+fn download_dir_in(folder: Option<std::path::PathBuf>) -> String {
+    folder
         .map(|d| d.join("Pawchive").to_string_lossy().into_owned())
         .unwrap_or_else(|| "Pawchive".into())
 }
@@ -190,12 +207,16 @@ pub fn default_download_dir() -> String {
 /// app can only write to shared storage (a backup made on a computer may
 /// name a folder that does not exist there).
 pub fn usable_download_dir(path: &str) -> bool {
+    usable_on(path, cfg!(target_os = "android"))
+}
+
+fn usable_on(path: &str, android: bool) -> bool {
     let p = std::path::Path::new(path);
     // A file of that name (a backup from another computer) is no folder.
     if !p.is_absolute() || p.is_file() {
         return false;
     }
-    if cfg!(target_os = "android") {
+    if android {
         return in_shared_storage(path);
     }
     true
@@ -221,6 +242,11 @@ impl Default for Settings {
             look: LOOKS[0].into(),
             accent: ACCENTS[0].into(),
             reduce_motion: "auto".into(),
+            // The simplest layout: one small window.
+            side_menu: false,
+            details_panel: false,
+            download_list: false,
+            post_view: POST_VIEWS[0].into(),
             download_dir: default_download_dir(),
             download_mode: DownloadMode::Individual,
             concurrency: 3,
@@ -316,9 +342,8 @@ fn enum_of<T: for<'de> Deserialize<'de>>(value: Option<&Value>, fallback: T) -> 
 fn template(value: Option<&Value>, kind: &str, fallback: &str) -> String {
     match value.and_then(Value::as_str) {
         Some(t) => {
-            let t: String = t.trim().chars().take(300).collect();
-            if validate_template(&t, kind).is_none() {
-                t
+            if validate_template(t, kind).is_none() {
+                t.trim().to_string()
             } else {
                 fallback.to_string()
             }
@@ -330,7 +355,12 @@ fn template(value: Option<&Value>, kind: &str, fallback: &str) -> String {
 /// Builds valid settings from anything (stored data from an older version, an
 /// imported file, a partial update).
 pub fn coerce(input: &Value) -> Settings {
-    let d = Settings::default();
+    coerce_or(input, Settings::default())
+}
+
+/// Like `coerce`, with the settings to use where the input has none that are
+/// valid.
+fn coerce_or(input: &Value, d: Settings) -> Settings {
     let empty = serde_json::Map::new();
     let s = input.as_object().unwrap_or(&empty);
     let g = |k: &str| s.get(k);
@@ -378,6 +408,10 @@ pub fn coerce(input: &Value) -> Settings {
         look: one_of(g("look"), &LOOKS, &d.look),
         accent,
         reduce_motion: one_of(g("reduceMotion"), &["auto", "on", "off"], &d.reduce_motion),
+        side_menu: boolean(g("sideMenu"), d.side_menu),
+        details_panel: boolean(g("detailsPanel"), d.details_panel),
+        download_list: boolean(g("downloadList"), d.download_list),
+        post_view: one_of(g("postView"), &POST_VIEWS, &d.post_view),
         download_dir,
         download_mode: enum_of(g("downloadMode"), d.download_mode),
         concurrency: int_in(g("concurrency"), 1, MAX_CONCURRENCY, d.concurrency),
@@ -440,11 +474,11 @@ pub fn coerce(input: &Value) -> Settings {
         filter: g("filter")
             .and_then(|v| serde_json::from_value::<PostFilter>(v.clone()).ok())
             .map(|f| f.cleaned())
-            .unwrap_or_default(),
+            .unwrap_or(d.filter),
         name_remove: g("nameRemove")
             .and_then(|v| serde_json::from_value::<Vec<String>>(v.clone()).ok())
             .map(|v| clean_terms(&v))
-            .unwrap_or_default(),
+            .unwrap_or(d.name_remove),
         proxy,
         notifications: one_of(
             g("notifications"),
@@ -487,10 +521,21 @@ pub fn merge(current: &Settings, patch: &Value) -> Settings {
             base.insert(k.clone(), v.clone());
         }
     }
-    coerce(&base)
+    // What makes no sense in the patch stays as it is.
+    coerce_or(&base, current.clone())
 }
 
 impl Settings {
+    /// The layout from before there was a choice: the side menu and a list, now with
+    /// the details beside it. People who update keep what they know; only a
+    /// fresh install starts with the simplest layout.
+    pub fn use_familiar_layout(&mut self) {
+        self.side_menu = true;
+        self.details_panel = true;
+        self.download_list = false;
+        self.post_view = "list".into();
+    }
+
     pub fn enabled_categories(&self) -> Vec<FileCategory> {
         FileCategory::ALL
             .into_iter()
@@ -512,6 +557,31 @@ mod tests {
         let dir = exe.parent().unwrap();
         assert!(usable_download_dir(dir.to_str().unwrap()));
         assert!(!usable_download_dir("relative/folder"));
+    }
+
+    #[test]
+    fn on_android_only_shared_storage_takes_downloads() {
+        // (An absolute path here, whatever Android would call one.)
+        let elsewhere = std::env::temp_dir().join("pawchive");
+        let elsewhere = elsewhere.to_str().unwrap();
+        assert!(usable_on(elsewhere, false));
+        assert!(!usable_on(elsewhere, true));
+    }
+
+    #[test]
+    fn a_system_without_folders_keeps_downloads_by_the_program() {
+        assert_eq!(download_dir_in(None), "Pawchive");
+        let home = std::path::PathBuf::from("home");
+        let there = home.join("Pawchive").to_string_lossy().into_owned();
+        assert_eq!(download_dir_in(Some(home)), there);
+    }
+
+    #[test]
+    fn a_time_that_is_no_time_is_refused() {
+        assert_eq!(parse_clock(" 07:05 "), Some((7, 5)));
+        for text in ["7", "aa:00", "07:bb", "24:00", "07:60", "-1:00"] {
+            assert_eq!(parse_clock(text), None, "{text}");
+        }
     }
 
     #[test]
@@ -542,6 +612,22 @@ mod tests {
         }
         assert_eq!(coerce(&json!({ "look": "crayon" })).look, "standard");
         assert_eq!(coerce(&json!({ "look": 3 })).look, "standard");
+    }
+
+    #[test]
+    fn layouts_are_kept_or_reset() {
+        let mut s = Settings::default();
+        assert!(!s.side_menu && !s.details_panel && !s.download_list);
+        assert_eq!(s.post_view, "grid");
+        s.use_familiar_layout();
+        assert!(s.side_menu && s.details_panel && !s.download_list);
+        assert_eq!(s.post_view, "list");
+        assert_eq!(coerce(&serde_json::to_value(&s).unwrap()), s);
+        for view in POST_VIEWS {
+            assert_eq!(coerce(&json!({ "postView": view })).post_view, view);
+        }
+        assert_eq!(coerce(&json!({ "postView": "pile" })).post_view, "grid");
+        assert!(!coerce(&json!({ "sideMenu": "yes" })).side_menu);
     }
 
     #[test]
@@ -634,5 +720,44 @@ mod tests {
             let s = coerce(value);
             assert_eq!(s.concurrency, d.concurrency);
         }
+    }
+}
+
+#[cfg(test)]
+mod merge_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn what_cannot_be_saved_leaves_the_setting_as_it_was() {
+        let current = Settings {
+            folder_template: "{creator}/{title}".into(),
+            theme: "plum".into(),
+            name_remove: vec!["patreon".into()],
+            download_dir: std::env::temp_dir().to_string_lossy().into_owned(),
+            ..Default::default()
+        };
+        let patch = json!({
+            "folderTemplate": "x".repeat(301),
+            "theme": "nothing",
+            "nameRemove": 5,
+            "filter": "nothing",
+            "downloadDir": "not/a/whole/path",
+        });
+        assert_eq!(merge(&current, &patch), current);
+    }
+
+    #[test]
+    fn values_of_the_wrong_shape_fall_back_and_old_defaults_move_on() {
+        let current = Settings::default();
+        let next = merge(&current, &json!({ "proxy": "none", "categories": 3 }));
+        assert_eq!(next.proxy, current.proxy);
+        assert_eq!(next.categories, current.categories);
+        let old = crate::naming::template::OLD_DEFAULT_FOLDER_TEMPLATE;
+        let next = merge(&current, &json!({ "folderTemplate": old }));
+        assert_eq!(next.folder_template, current.folder_template);
+        // A time that is not one leaves the schedule as it was.
+        let next = merge(&current, &json!({ "scheduleStart": "1:xx" }));
+        assert_eq!(next.schedule_start, current.schedule_start);
     }
 }

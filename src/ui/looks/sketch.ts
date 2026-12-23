@@ -353,18 +353,6 @@ export function toPath(lines: Contour[], eps = 0.03): string {
   return d;
 }
 
-export function length(pts: Pt[], closed: boolean): number {
-  let s = 0;
-  for (let i = 1; i < pts.length; i++) {
-    s += Math.hypot(pts[i]![0] - pts[i - 1]![0], pts[i]![1] - pts[i - 1]![1]);
-  }
-  if (closed && pts.length > 1) {
-    const a = pts[pts.length - 1]!;
-    s += Math.hypot(pts[0]![0] - a[0], pts[0]![1] - a[1]);
-  }
-  return s;
-}
-
 /** Points every `step` along a polyline. */
 export function resample(input: Pt[], closed: boolean, step: number): Pt[] {
   if (!input.length) return [];
@@ -388,10 +376,8 @@ export function resample(input: Pt[], closed: boolean, step: number): Pt[] {
   const last = pts[pts.length - 1]!;
   const tail = out[out.length - 1]!;
   if (Math.hypot(tail[0] - last[0], tail[1] - last[1]) > step * 0.3) out.push(last);
-  if (closed && out.length > 2) {
-    const z = out[out.length - 1]!;
-    if (Math.hypot(z[0] - out[0]![0], z[1] - out[0]![1]) < step * 0.5) out.pop();
-  }
+  // The outline ends where it began: that point is there already.
+  if (closed && out.length > 2) out.pop();
   return out;
 }
 
@@ -464,7 +450,7 @@ export function stroke(
     if (gap && P.length * step > 22) P = P.slice(0, P.length - gap);
   } else if (ext) {
     const grow = (a: Pt, b: Pt): Pt => {
-      const d = Math.hypot(a[0] - b[0], a[1] - b[1]) || 1;
+      const d = Math.hypot(a[0] - b[0], a[1] - b[1]);
       const e = ext * uniform(r, 0.5, 1);
       return [a[0] + ((a[0] - b[0]) / d) * e, a[1] + ((a[1] - b[1]) / d) * e];
     };
@@ -475,7 +461,7 @@ export function stroke(
 
 /**
  * Parallel lines across a shape at `angle` degrees, `spacing` apart, kept
- * inside by the nonzero rule over all the contours (so holes stay empty).
+ * inside by the even-odd rule over all the contours (so holes stay empty).
  */
 export function hatch(
   contours: Contour[],
@@ -506,28 +492,21 @@ export function hatch(
   }
   const lines: [Pt, Pt][] = [];
   for (let v = vmin + spacing / 2; v < vmax; v += spacing) {
-    const hits: [number, number][] = [];
+    const hits: number[] = [];
     for (const [pu, pv, qu, qv] of edges) {
       if (pv <= v === qv <= v) continue;
       const t = (v - pv) / (qv - pv);
-      hits.push([pu + (qu - pu) * t, qv > pv ? 1 : -1]);
+      hits.push(pu + (qu - pu) * t);
     }
-    hits.sort((x, y) => x[0] - y[0]);
-    let wind = 0;
-    let from = 0;
-    for (const [u, dir] of hits) {
-      const was = wind;
-      wind += dir;
-      if (was === 0 && wind !== 0) from = u;
-      else if (was !== 0 && wind === 0) {
-        const u0 = from + trim;
-        const u1 = u - trim;
-        if (u1 - u0 > 0.2) {
-          lines.push([
-            [u0 * ux - v * uy, u0 * uy + v * ux],
-            [u1 * ux - v * uy, u1 * uy + v * ux],
-          ]);
-        }
+    hits.sort((x, y) => x - y);
+    for (let i = 0; i + 1 < hits.length; i += 2) {
+      const u0 = hits[i]! + trim;
+      const u1 = hits[i + 1]! - trim;
+      if (u1 - u0 > 0.2) {
+        lines.push([
+          [u0 * ux - v * uy, u0 * uy + v * ux],
+          [u1 * ux - v * uy, u1 * uy + v * ux],
+        ]);
       }
     }
   }

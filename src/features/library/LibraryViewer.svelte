@@ -10,13 +10,14 @@
   import { untrack } from 'svelte';
   import { fade } from 'svelte/transition';
   import { api } from '../../lib/api';
-  import { mediaSrc } from '../../lib/media';
+  import { mediaSrc, whileShown } from '../../lib/media';
   import { pageUrls } from '../../lib/urls';
   import { fmt, t } from '../../ui/state/app.svelte';
   import { closeOnBack } from '../../ui/state/back';
   import { describeError } from '../../ui/state/errors';
   import { openLink } from '../../ui/state/router.svelte';
   import { toast } from '../../ui/state/toasts.svelte';
+  import { keepTab, takeFocus } from '../../ui/actions/focus';
   import Icon from '../../ui/components/Icon.svelte';
   import IconButton from '../../ui/components/IconButton.svelte';
   import Spinner from '../../ui/components/Spinner.svelte';
@@ -33,7 +34,7 @@
   let { items, index, onindex }: Props = $props();
 
   const SLIDE_MS = 4000;
-  const item = $derived(index === null ? null : (items[index] ?? null));
+  const item = $derived(index === null ? null : items[index]!);
   const file = $derived(item?.file ?? null);
   const src = $derived(file ? mediaSrc(file) : '');
   let loading = $state(true);
@@ -49,11 +50,10 @@
   });
 
   /** The files of the post on show, for the strip at the bottom. */
-  const strip = $derived(item ? items.filter((i) => i.post.key === item.post.key) : []);
+  const strip = $derived(items.filter((i) => i.post.key === item!.post.key));
 
   function step(delta: number) {
-    if (index === null || items.length === 0) return;
-    onindex((index + delta + items.length) % items.length);
+    onindex((index! + delta + items.length) % items.length);
   }
   const close = () => {
     playing = false;
@@ -64,6 +64,11 @@
   const shown = $derived(index !== null);
   $effect(() => {
     if (shown) return untrack(() => closeOnBack(close));
+  });
+
+  // The keys belong to the viewer while it is open, not to the page under it.
+  $effect(() => {
+    if (shown && box) return takeFocus(box);
   });
 
   // The images on both sides are fetched and decoded ahead, so moving on is
@@ -87,8 +92,12 @@
   });
 
   function onkeydown(e: KeyboardEvent) {
-    if (index === null || e.altKey || e.ctrlKey || e.metaKey) return;
-    if (box && !box.checkVisibility()) return;
+    if (!box?.checkVisibility() || e.altKey || e.ctrlKey || e.metaKey) return;
+    if (e.key === 'Tab') {
+      keepTab(box, e);
+      e.stopPropagation();
+      return;
+    }
     if (e.key === 'Escape') close();
     else if (e.key === 'ArrowRight') step(1);
     else if (e.key === 'ArrowLeft') step(-1);
@@ -128,10 +137,10 @@
       <div class="what">
         <span class="name truncate selectable">{file.name}</span>
         <span class="where truncate">
-          {item.post.title} · {item.post.creatorName} · {fmt.bytes(file.size)}
+          {`${item.post.title}, ${item.post.creatorName}, ${fmt.bytes(file.size)}`}
         </span>
       </div>
-      <span class="count mono-num">{(index ?? 0) + 1} / {items.length}</span>
+      <span class="count mono-num">{index! + 1} / {items.length}</span>
       {#if file.kind === 'image'}
         <IconButton
           icon={playing ? 'pause' : 'play'}
@@ -195,12 +204,12 @@
             autoplay
             playsinline
             class:hidden={loading}
-            onloadeddata={() => (loading = false)}
-            onended={() => playing && step(1)}
-            onerror={() => {
+            onloadeddata={whileShown(() => (loading = false))}
+            onended={whileShown(() => playing && step(1))}
+            onerror={whileShown(() => {
               loading = false;
               failed = true;
-            }}
+            })}
           ></video>
         {/if}
       {/key}
@@ -222,10 +231,10 @@
 
     {#if strip.length > 1}
       <div class="strip" role="group" aria-label={item.post.title}>
-        {#each strip as s (s.file.hash)}
+        {#each strip as s (s.file.path)}
           <button
             class="thumb"
-            class:on={s.file.hash === file.hash}
+            class:on={s.file.path === file.path}
             aria-label={s.file.name}
             onclick={() => onindex(items.indexOf(s))}
           >
@@ -256,7 +265,7 @@
 <style>
   .viewer {
     position: fixed;
-    inset: 0;
+    inset: var(--frame-h) 0 0;
     z-index: 100;
     display: grid;
     grid-template-rows: auto 1fr auto auto auto;
@@ -269,7 +278,7 @@
     position: absolute;
     inset: 0;
     border: 0;
-    background: rgb(6 7 12 / 0.94);
+    background: #08070c;
     cursor: zoom-out;
   }
   header,
@@ -414,7 +423,7 @@
   }
   .thumb.on {
     opacity: 1;
-    border-color: var(--accent);
+    border-color: var(--second, var(--accent));
   }
   .thumb img {
     width: 100%;

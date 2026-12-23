@@ -1,0 +1,604 @@
+/*
+ * What every look is built on: flat blocks of strongly different colors,
+ * square corners, no boxes around things and no buttons that are only
+ * outlines. What can be pressed is a word or one solid block; what belongs
+ * together is kept together by space. The colors here are the standard
+ * look's; a drawn look (looks.css) sets its own and adds its own hand.
+ */
+
+[data-look] {
+  --radius-xs: 0px;
+  --radius-sm: 0px;
+  --radius-md: 0px;
+  --radius-lg: 0px;
+  --radius-xl: 0px;
+
+  --fs-xs: 13px;
+  --fs-sm: 14px;
+  --fs-md: 15px;
+  --fs-lg: 18px;
+  --fs-xl: 24px;
+  --fs-2xl: 34px;
+
+  /* The quietest text is still text to read. */
+  --text-faint: color-mix(in oklab, var(--text) 66%, var(--bg));
+
+  /* What to do and what is going on: the button, ticks, progress, counts. */
+  --second: #ff6b35;
+  --act: var(--second);
+  --act-text: #1b0a02;
+  /* The title bar and the menu, one solid block in the chosen color. */
+  --frame: color-mix(in oklab, var(--accent) 42%, var(--frame-deep, #0d0720));
+  --frame-text: #fbf7ee;
+  --frame-dim: color-mix(in oklab, var(--frame-text) 74%, var(--frame));
+  --pick: color-mix(in oklab, var(--accent) 20%, var(--bg));
+  --stroke: var(--pick);
+  --hello: #fbf0dc;
+  --hello-text: #1b1430;
+  /* The cat. */
+  --look-a: #ff8f3f;
+  --look-b: #ffd9b0;
+  --look-b2: #ff6f7d;
+  --look-hatch: #d9600f;
+  --look-line: var(--text);
+  --shadow-sm: none;
+  --shadow-md: none;
+  --shadow-lg: 0 18px 50px rgb(0 0 0 / 0.45);
+}
+
+:is(:root, #app, .mini)[data-look='standard'][data-theme='midnight'] {
+  --bg: #0e0c13;
+  --bg-elev: #17141f;
+  --bg-elev-2: #201c2b;
+  --bg-elev-3: #2b2639;
+  --border: #2b2639;
+  --border-strong: #4a4360;
+  --text: #fbf7ee;
+  --text-dim: #bdb6c9;
+  --text-faint: #8f879f;
+}
+:is(:root, #app, .mini)[data-look='standard']:is(
+    [data-theme='light'],
+    [data-theme='paper'],
+    [data-theme='mint']
+  ) {
+  --text-faint: color-mix(in oklab, var(--text) 74%, var(--bg));
+  --success: #0d6b42;
+  --warning: #8a4b00;
+  --danger: #b3152c;
+  --second: #b2330f;
+  --act: #ff6b35;
+  --hello: var(--frame);
+  --hello-text: var(--frame-text);
+  --look-line: #16121f;
+  --shadow-lg: 0 18px 50px rgb(22 18 31 / 0.28);
+}
+:is(:root, #app, .mini)[data-look='standard'][data-theme='light'] {
+  --bg: #ffffff;
+  --bg-elev: #f1eff6;
+  --bg-elev-2: #e7e4ef;
+  --bg-elev-3: #d9d5e5;
+  --border: #dcd8e6;
+  --border-strong: #9d96b0;
+  --text: #16121f;
+  --text-dim: #4d465c;
+  --text-faint: #726a84;
+}
+:is(:root, #app, .mini)[data-look='standard'][data-theme='graphite'] {
+  --frame: #2b2b2b;
+  --frame-line: #fbf7ee;
+}
+:is(:root, #app, .mini)[data-look='standard'][data-theme='pitch'] {
+  --frame: #17171b;
+  --frame-line: #fbf7ee;
+}
+/* The dark a theme's color is mixed into keeps to that color. */
+:is(:root, #app, .mini)[data-look='standard']:is([data-theme='forest'], [data-theme='mint']) {
+  --frame-deep: #02120b;
+}
+:is(:root, #app, .mini)[data-look='standard']:is(
+    [data-theme='ember'],
+    [data-theme='paper'],
+    [data-theme='cherry']
+  ) {
+  --frame-deep: #1c0703;
+}
+:is(:root, #app, .mini)[data-look='standard'][data-theme='ocean'] {
+  --frame-deep: #020f1e;
+}
+/* A dark theme's light block is a tint of its own color. */
+:is(:root, #app, .mini)[data-look='standard']:is(
+    [data-theme='graphite'],
+    [data-theme='pitch'],
+    [data-theme='forest'],
+    [data-theme='ember'],
+    [data-theme='ocean'],
+    [data-theme='cherry'],
+    [data-theme='plum']
+  ) {
+  --hello: color-mix(in oklab, var(--tint) 26%, #f7f4ee);
+  --frame-text: color-mix(in oklab, var(--tint) 12%, #fbf8f2);
+}
+:is(:root, #app, .mini)[data-theme='graphite'] {
+  --tint: #a9a9ad;
+}
+:is(:root, #app, .mini)[data-theme='pitch'] {
+  --tint: #8f8f99;
+}
+:is(:root, #app, .mini)[data-theme='forest'] {
+  --tint: #7fb75a;
+  /* The usual orange is hard to read on its green. */
+  --frame-second: #ffa77f;
+}
+:is(:root, #app, .mini)[data-theme='ember'] {
+  --tint: #f0973a;
+}
+:is(:root, #app, .mini)[data-theme='ocean'] {
+  --tint: #4aa3d8;
+}
+:is(:root, #app, .mini)[data-theme='cherry'] {
+  --tint: #ee6a84;
+}
+:is(:root, #app, .mini)[data-theme='plum'] {
+  --tint: #b678dd;
+}
+/* Where the menu itself is close to orange, amber stands out more. */
+:is(:root, #app, .mini)[data-look='standard']:is(
+    [data-theme='ember'],
+    [data-theme='cherry'],
+    [data-theme='paper']
+  ) {
+  --frame-second: #ffb84d;
+  --act: #ffb84d;
+}
+:is(:root, #app, .mini)[data-look='standard']:is([data-theme='ember'], [data-theme='cherry']) {
+  --second: #ffb84d;
+}
+
+/* Square, everywhere: also what sets its own corners. */
+#app[data-look],
+#app[data-look] *,
+#app[data-look] *::before,
+#app[data-look] *::after {
+  border-radius: 0 !important;
+}
+
+/* ---------------------------------------------------------------- frame */
+
+#app[data-look] :is(header.bar, .layout > nav:not(.tabs)) {
+  --bg-elev: var(--frame);
+  --bg-elev-3: color-mix(in oklab, var(--frame) 72%, black);
+  --bg-hover: rgb(255 255 255 / 0.1);
+  --bg-active: rgb(255 255 255 / 0.18);
+  --text: var(--frame-text);
+  --text-dim: var(--frame-dim);
+  --text-faint: var(--frame-dim);
+  --accent-strong: var(--frame-text);
+  --look-line: var(--frame-line, #150d2b);
+  --second: var(--frame-second, #ff8c5f);
+  --act: var(--frame-second, #ff6b35);
+  --act-text: var(--frame-act-text, #1b1430);
+  color: var(--frame-text);
+}
+#app[data-look] .layout > nav:not(.tabs) {
+  padding-inline: 0;
+}
+#app[data-look] .layout > nav:not(.tabs) :is(a, .more) {
+  height: 46px;
+  padding: 0 20px;
+  font-size: 16px;
+  font-weight: 600;
+}
+#app[data-look] .layout > nav:not(.tabs) .rest a {
+  height: 38px;
+  font-size: 15px;
+  font-weight: 500;
+}
+/* Words are enough, unless the menu is shrunk to its icons. */
+#app[data-look] .layout:not(.collapsed) > nav:not(.tabs) :is(a, .more) > .icon {
+  display: none;
+}
+#app[data-look] .layout.collapsed > nav:not(.tabs) :is(a, .more) {
+  padding: 0;
+}
+#app[data-look] .layout.collapsed > nav:not(.tabs) :is(a, .more) > .icon {
+  font-size: 26px;
+}
+#app[data-look] .layout > nav:not(.tabs) a.active {
+  color: var(--frame-on, #150d2b);
+  font-weight: 700;
+}
+#app[data-look] .layout > nav:not(.tabs) a:not(.active):hover,
+#app[data-look] .layout > nav:not(.tabs) .more:hover {
+  background: var(--bg-hover);
+}
+#app[data-look] .layout > nav:not(.tabs) a.active .badge {
+  color: inherit;
+}
+#app[data-look] .stroke {
+  background: var(--frame-text);
+  mask: none;
+}
+#app[data-look] .layout > nav:not(.tabs, .menu) .nav-foot {
+  padding-inline: 10px 8px;
+}
+
+/* ---------------------------------------------------------------- controls */
+
+#app[data-look] .btn {
+  --h: 44px;
+  border: 0;
+  padding-inline: 20px;
+  font-weight: 700;
+  letter-spacing: 0;
+}
+#app[data-look] .btn.sm {
+  --h: 38px;
+  padding-inline: 16px;
+}
+#app[data-look] .btn.lg {
+  --h: 60px;
+  padding-inline: 28px;
+}
+/* A solid button shows what it does beside the word; words alone stay words. */
+#app[data-look] .btn > .icon {
+  font-size: 22px;
+}
+#app[data-look] .btn.sm > .icon {
+  font-size: 20px;
+}
+#app[data-look] .btn.lg > .icon {
+  font-size: 28px;
+}
+#app[data-look] .btn:is(.ghost, .danger):has(> .label) > .icon {
+  display: none;
+}
+#app[data-look] .btn:is(.secondary, .subtle) {
+  background: var(--bg-elev-3);
+  color: var(--text);
+}
+#app[data-look] .btn.subtle {
+  background: var(--text);
+  color: var(--bg);
+}
+#app[data-look] .btn:is(.secondary, .subtle):hover:not(:disabled) {
+  background: var(--text);
+  color: var(--bg);
+}
+#app[data-look] .btn:is(.ghost, .danger) {
+  padding-inline: 4px;
+  background: none;
+  transition: color var(--dur-fast) linear;
+}
+#app[data-look] .btn.ghost {
+  color: var(--text);
+}
+#app[data-look] .btn.danger {
+  color: var(--danger);
+}
+#app[data-look] .btn:is(.ghost, .danger):hover:not(:disabled) {
+  background: none;
+  color: var(--second);
+}
+#app[data-look] .btn.primary {
+  background: var(--act);
+  color: var(--act-text);
+  box-shadow: none;
+}
+#app[data-look] .btn.primary:hover:not(:disabled) {
+  background: color-mix(in oklab, var(--act) 84%, var(--text));
+}
+#app[data-look] .btn.primary:disabled:not(.loading) {
+  opacity: 1;
+  background: var(--bg-elev-3);
+  color: var(--text-faint);
+}
+#app[data-look] .btn:focus-visible {
+  box-shadow: var(--focus-ring);
+}
+
+#app[data-look] .icon-btn {
+  width: 46px;
+  height: 46px;
+  font-size: 26px;
+  color: var(--text);
+}
+#app[data-look] .icon-btn.sm {
+  width: 40px;
+  height: 40px;
+  font-size: 22px;
+}
+#app[data-look] .icon-btn:hover:not(:disabled) {
+  background: var(--text);
+  color: var(--bg);
+}
+/* The picture viewers are dark in every theme. */
+#app[data-look] :is(.lightbox, .viewer) .icon-btn:not(:hover) {
+  color: #fff;
+}
+#app[data-look] :is(.lightbox, .viewer) .icon-btn:hover:not(:disabled) {
+  background: #fff;
+  color: #08070c;
+}
+#app[data-look] .icon-btn.solid {
+  background: var(--bg);
+  color: var(--text);
+  border: 0;
+}
+#app[data-look] .icon-btn.active {
+  background: none;
+  color: var(--second);
+}
+
+/* A choice that can be on: a word, solid once it is. */
+#app[data-look] .chip {
+  height: 38px;
+  border: 0;
+  padding: 0 14px;
+  background: var(--bg-elev-2);
+  color: var(--text);
+  font-size: var(--fs-sm);
+}
+#app[data-look] .chip > .icon {
+  display: none;
+}
+#app[data-look] .chip:hover:not(:disabled, .active) {
+  background: var(--bg-elev-3);
+}
+#app[data-look] .chip.active {
+  background: var(--text);
+  color: var(--bg);
+}
+#app[data-look] .chip .count,
+#app[data-look] .chip.active .count {
+  padding: 0;
+  background: none;
+  color: var(--second);
+  font-size: inherit;
+}
+#app[data-look] .chip.active .count {
+  color: inherit;
+}
+
+#app[data-look] .segmented {
+  padding: 0;
+  border: 0;
+  background: var(--bg-elev-2);
+}
+#app[data-look] .segmented .indicator {
+  inset: 0 auto 0 0;
+  width: calc(100% / var(--count));
+  border: 0;
+  background: var(--text);
+}
+#app[data-look] .segmented button .icon {
+  display: none;
+}
+#app[data-look] .segmented button {
+  min-height: 40px;
+  padding: 0 14px;
+  font-size: var(--fs-sm);
+}
+#app[data-look] .segmented button.selected {
+  color: var(--bg);
+}
+
+/* Something to write on: one line under it. */
+#app[data-look] :is(.field, .select select) {
+  height: 44px;
+  border: 0;
+  border-bottom: 2px solid var(--border-strong);
+  background: none;
+  box-shadow: none;
+}
+#app[data-look] .select select {
+  padding-left: 2px;
+  min-width: 150px;
+  font-weight: 600;
+}
+#app[data-look] :is(.field, .select select):hover {
+  border-color: var(--text-dim);
+}
+#app[data-look] .field:is(:focus-within, .open),
+#app[data-look] .select select:focus-visible {
+  border-color: var(--second);
+  box-shadow: none;
+}
+#app[data-look] .field.invalid {
+  border-color: var(--danger);
+}
+#app[data-look] .field :is(.lead, .day > .icon) {
+  display: none;
+}
+#app[data-look] .field :is(input, .day, .ghost) {
+  padding-left: 2px;
+  left: 0;
+}
+#app[data-look] .switch {
+  border-color: var(--border-strong);
+  background: none;
+}
+#app[data-look] .switch.on {
+  border-color: var(--act);
+  background: var(--act);
+}
+#app[data-look] .switch.on .thumb {
+  background: var(--act-text);
+}
+#app[data-look] .checkbox .square {
+  d: path('M2 2h18v18H2z');
+  stroke-width: 2;
+  stroke-linejoin: miter;
+}
+#app[data-look] .checkbox .mark {
+  d: path('M5.500 11.500l4 4L17 6.500');
+  stroke: var(--act-text);
+  stroke-linecap: butt;
+  stroke-linejoin: miter;
+}
+#app[data-look] .checkbox.checked .square {
+  stroke: var(--act);
+  fill: var(--act);
+}
+
+/* A square that steps round its corners. */
+#app[data-look] .spinner {
+  position: relative;
+  border: 0;
+  animation: none;
+}
+#app[data-look] .spinner::before {
+  content: '';
+  position: absolute;
+  width: 45%;
+  height: 45%;
+  background: var(--second);
+  animation: sharp-steps 1s var(--ease) infinite;
+}
+#app[data-look] .btn .spinner::before {
+  background: currentColor;
+}
+@keyframes sharp-steps {
+  0%,
+  100% {
+    translate: 0 0;
+  }
+  25% {
+    translate: 122% 0;
+  }
+  50% {
+    translate: 122% 122%;
+  }
+  75% {
+    translate: 0 122%;
+  }
+}
+
+/* ---------------------------------------------------------------- pages */
+
+/* On the light block everything is dark, buttons too. */
+#app[data-look] main :is(.page > header, .hello, .support > .card, .page > .hero) {
+  --danger: var(--hello-danger, #b3122a);
+  --bg: var(--hello);
+  --bg-elev-3: color-mix(in oklab, var(--hello-text) 13%, var(--hello));
+  --text: var(--hello-text);
+  --text-dim: var(--hello-text);
+  --text-faint: color-mix(in oklab, var(--hello-text) 62%, var(--hello));
+  --border-strong: color-mix(in oklab, var(--hello-text) 45%, var(--hello));
+}
+#app[data-look] main h1 {
+  /* On a phone the longest title, one word of 17 letters, still fits. */
+  font-size: min(46px, 8.6vw);
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  line-height: 1.15;
+}
+
+#app[data-look] :is(.dialog, .menu, .sheet, .select .list, .calendar, .toast) {
+  border: 0;
+  background: var(--bg-elev-2);
+}
+#app[data-look] main .hello h1 {
+  font-size: 38px;
+}
+@media (max-width: 480px) {
+  #app[data-look] main .hello h1 {
+    font-size: 29px;
+  }
+}
+/* The link field stands on the frame: a light line shows there. */
+#app[data-look] header.bar .linkbar:not(:focus-within, .invalid) {
+  border-color: color-mix(in oklab, var(--frame-text) 45%, var(--frame));
+}
+#app[data-look] header.bar .linkbar .btn.primary:disabled {
+  background: none;
+}
+/* The last step before something goes: solid, so it is not pressed by mistake. */
+#app[data-look] .dialog .actions .btn.danger {
+  padding-inline: 18px;
+  background: var(--danger);
+  color: var(--bg);
+}
+#app[data-look] .dialog .actions .btn.danger:hover:not(:disabled) {
+  background: var(--text);
+  color: var(--bg);
+}
+#app[data-look] .dialog :is(.segmented, .chip:not(.active)) {
+  background: var(--bg);
+}
+
+/* Phones: the bar of pages and the link field belong to the frame. */
+#app[data-look] nav.tabs {
+  --bg: var(--frame);
+  --text: var(--frame-text);
+  --text-dim: var(--frame-dim);
+  --second: var(--frame-second, #ff8c5f);
+  padding: 0 0 8px;
+  border: 0;
+}
+#app[data-look] nav.tabs :is(a, button) {
+  gap: 2px;
+  padding-top: 8px;
+  font-size: 12.5px;
+}
+#app[data-look] nav.tabs .pill .icon {
+  font-size: 22px;
+}
+#app[data-look] nav.tabs .active .pill {
+  background: var(--frame-text);
+}
+#app[data-look] nav.tabs .active .pill .icon {
+  color: var(--frame);
+}
+#app[data-look] main .linkbar:not(.in-bar, .in-home) {
+  --text: var(--frame-text);
+  --text-dim: var(--frame-dim);
+  --text-faint: var(--frame-dim);
+  top: -24px;
+  z-index: 6;
+  height: 60px;
+  margin: -24px calc(-1 * var(--pad)) 0;
+  padding: 0 0 0 var(--pad);
+  border: 0;
+  background: var(--frame);
+  color: var(--frame-text);
+}
+/* On its side a phone shows the words, which need room at the edge. */
+@media (min-width: 761px) {
+  #app[data-look] main .linkbar:not(.in-bar, .in-home) {
+    padding-right: 20px;
+  }
+}
+#app[data-look] main .linkbar:not(.in-bar, .in-home) .btn[type='submit'] {
+  height: 100%;
+}
+
+/* High contrast draws no backgrounds of ours: edges tell things apart. */
+@media (forced-colors: active) {
+  #app[data-look]
+    :is(.btn, .icon-btn, .chip, .segmented, .field, .dialog, .menu, .sheet, .toast, .preset) {
+    border: 1px solid;
+  }
+  #app[data-look]
+    :is(
+      .active,
+      .selected,
+      .on,
+      [aria-pressed='true'],
+      [aria-checked='true'],
+      [aria-selected='true']
+    ) {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+}
+
+/* What a row can do shows once it is pointed at or reached with the keys. */
+@media (hover: hover) and (min-width: 981px) {
+  #app :is(.row, .card, .job) .quiet {
+    transition: opacity var(--dur) var(--ease);
+  }
+  #app:not([data-dense='on']) :is(.row, .card, .job):not(:hover, :focus-within) .quiet {
+    opacity: 0;
+  }
+}

@@ -321,4 +321,36 @@ mod tests {
         assert_eq!((r.checked, r.missing_files, r.posts.len()), (3, 2, 2));
         assert_eq!(r.posts[0].hashes, ["2"]);
     }
+
+    #[test]
+    fn a_time_no_calendar_has_lands_in_no_month() {
+        let entry = entry("a", i64::MAX, Some(("9", "Nine")), 1, 2);
+        let s = stats(&[entry], &[], i64::MAX);
+        assert_eq!((s.downloads, s.files, s.bytes), (1, 1, 2));
+        assert!(s.months.is_empty());
+    }
+
+    #[test]
+    fn a_name_seen_later_replaces_the_id_and_mixed_downloads_count_for_nobody() {
+        let now = chrono::Local
+            .with_ymd_and_hms(2026, 11, 18, 12, 0, 0)
+            .unwrap()
+            .timestamp_millis();
+        let unnamed = entry("1", now, None, 1, 10);
+        let named = entry("2", now, Some(("9", "Nine")), 2, 20);
+        let mut mixed = entry("3", now, None, 4, 40);
+        mixed.refs.push(PostRef {
+            service: "fanbox".into(),
+            creator_id: "8".into(),
+            post_id: "4".into(),
+        });
+        let s = stats(&[unnamed, named, mixed], &[], now);
+        assert_eq!(s.files, 7);
+        let creators: Vec<(&str, u64)> = s
+            .top_creators
+            .iter()
+            .map(|c| (c.name.as_str(), c.files))
+            .collect();
+        assert_eq!(creators, [("Nine", 3)]);
+    }
 }

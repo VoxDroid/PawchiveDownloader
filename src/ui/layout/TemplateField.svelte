@@ -49,7 +49,7 @@
         <button
           type="button"
           class="token"
-          title={t(`token.${token}`)}
+          data-tip={t(`token.${token}`)}
           onclick={() => commit(`${draft}{${token}}`)}
         >
           {`{${token}}`}<span>{t(`token.${token}`)}</span>
@@ -81,6 +81,11 @@
     font-size: var(--fs-xs);
     font-weight: 600;
     margin-left: auto;
+  }
+  @media (pointer: coarse) {
+    .tokens-toggle {
+      min-height: 40px;
+    }
   }
   .tokens {
     display: grid;

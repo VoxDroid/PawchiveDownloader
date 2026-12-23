@@ -49,6 +49,10 @@ pub enum FetchError {
     /// thumbnails can be had for now.
     #[error("the site's media servers are not answering ({0})")]
     ServerDown(String),
+    /// An archive was made, but some files could not be had. Those were tried
+    /// as often as allowed already.
+    #[error("{reason} (missing: {names})")]
+    Incomplete { names: String, reason: String },
     /// A link that cannot work as it is (a Mega link with a wrong key):
     /// reported at once, never retried.
     #[error("{0}")]
@@ -57,9 +61,6 @@ pub enum FetchError {
 
 /// How long a site's media servers are skipped after they stop answering.
 pub const MEDIA_DOWN_FOR: Duration = Duration::from_secs(5 * 60);
-/// A site that answered this recently is up, so a failed connection to its
-/// media server means the server is down, not the network.
-const SITE_ALIVE_WITHIN: Duration = Duration::from_secs(15 * 60);
 
 impl FetchError {
     /// Whether another attempt may succeed.
@@ -69,6 +70,7 @@ impl FetchError {
             | FetchError::Disk(_)
             | FetchError::Internal(_)
             | FetchError::Unusable(_)
+            | FetchError::Incomplete { .. }
             | FetchError::ServerDown(_) => false,
             FetchError::Status(s) => is_transient_status(*s),
             _ => true,
@@ -164,6 +166,7 @@ pub fn choose_target(
 
 pub async fn sha256_file(path: PathBuf) -> std::io::Result<String> {
     tokio::task::spawn_blocking(move || {
+        seam!("hash", path.display());
         let mut file = std::fs::File::open(&path)?;
         let mut hasher = Sha256::new();
         let mut buf = vec![0u8; 1 << 20];
@@ -190,17 +193,14 @@ fn disk(e: std::io::Error) -> FetchError {
 
 fn content_range_start(value: &str) -> Option<u64> {
     // "bytes 100-199/200"
-    value
-        .strip_prefix("bytes ")?
-        .split('-')
-        .next()?
-        .trim()
-        .parse()
-        .ok()
+    let range = value.strip_prefix("bytes ")?;
+    let start = range.find('-').map_or(range, |end| &range[..end]);
+    start.trim().parse().ok()
 }
 
 fn content_range_total(value: &str) -> Option<u64> {
-    value.rsplit('/').next()?.trim().parse().ok()
+    let total = value.rsplit_once('/').map_or(value, |(_, total)| total);
+    total.trim().parse().ok()
 }
 
 pub struct Fetcher {
@@ -259,20 +259,23 @@ impl Fetcher {
         if let Some(site) = self.client.media_down(url) {
             return Err(FetchError::ServerDown(site));
         }
-        let response = tokio::select! {
-            r = request.send() => r.map_err(|e| {
-                if !e.is_connect() {
-                    return FetchError::Network(describe(&e));
-                }
+        let answer = async {
+            match request.send().await {
+                Ok(response) => Ok(response),
+                Err(e) if !e.is_connect() => Err(FetchError::Network(describe(&e))),
                 // The site answers but its media server does not: that server
                 // is down, which waiting for the network will not fix.
-                if self.client.site_answered_within(url, SITE_ALIVE_WITHIN) {
+                Err(_) if self.client.site_answers(url).await => {
                     self.client.mark_media_down(url, MEDIA_DOWN_FOR);
-                    FetchError::ServerDown(crate::pawchive::client::host_key(url))
-                } else {
-                    FetchError::Offline
+                    Err(FetchError::ServerDown(crate::pawchive::client::host_key(
+                        url,
+                    )))
                 }
-            })?,
+                Err(_) => Err(FetchError::Offline),
+            }
+        };
+        let response = tokio::select! {
+            r = answer => r?,
             _ = cancel.cancelled() => return Err(FetchError::Cancelled),
         };
         let status = response.status().as_u16();
@@ -311,7 +314,7 @@ impl Fetcher {
                     append = true;
                 } else {
                     // The server sent a different piece than asked: start over.
-                    return self.restart(part).await.map(|b| (b, None));
+                    return Err(self.restart(part).await);
                 }
             }
             200 => existing = 0,
@@ -324,7 +327,7 @@ impl Fetcher {
                     progress.bytes.store(existing, Ordering::Relaxed);
                     return Ok((existing, offered));
                 }
-                return self.restart(part).await.map(|b| (b, None));
+                return Err(self.restart(part).await);
             }
             s => return Err(FetchError::Status(s)),
         }
@@ -381,9 +384,10 @@ impl Fetcher {
         Ok((written, offered))
     }
 
-    async fn restart(&self, part: &Path) -> Result<u64, FetchError> {
+    /// Drops what is there; the error makes the next try start over.
+    async fn restart(&self, part: &Path) -> FetchError {
         let _ = tokio::fs::remove_file(part).await;
-        Err(FetchError::Network("resume refused, starting over".into()))
+        FetchError::Network("resume refused, starting over".into())
     }
 }
 
@@ -408,9 +412,9 @@ pub async fn finish(part: &Path, target: &Path) -> Result<(), FetchError> {
 
 /// Writes a small text file in one go (via a part file, so it is never half written).
 pub async fn write_text(target: &Path, text: &str) -> Result<u64, FetchError> {
-    if let Some(dir) = target.parent() {
-        tokio::fs::create_dir_all(dir).await.map_err(disk)?;
-    }
+    // (An empty path has no parent; making "" does nothing.)
+    let dir = target.parent().unwrap_or(Path::new(""));
+    tokio::fs::create_dir_all(dir).await.map_err(disk)?;
     let part = part_path(target);
     tokio::fs::write(&part, text.as_bytes())
         .await
@@ -546,5 +550,372 @@ mod tests {
         assert!(verify(&target, Some(&hash.to_uppercase())).await.is_ok());
         assert_eq!(verify(&target, Some("00")).await, Err(FetchError::Checksum));
         assert!(!target.exists());
+    }
+
+    fn fetcher(speed: u64) -> Fetcher {
+        Fetcher {
+            client: Arc::new(PawchiveClient::new(
+                reqwest::Client::new(),
+                crate::net::limiter::SiteLimiter::new(5, Duration::ZERO),
+            )),
+            throttle: Arc::new(Throttle::new(speed)),
+        }
+    }
+
+    async fn get(f: &Fetcher, url: &str, part: &Path) -> Result<u64, FetchError> {
+        f.fetch(
+            url,
+            part,
+            "file.bin",
+            &Progress::default(),
+            &CancellationToken::new(),
+        )
+        .await
+    }
+
+    async fn answering(response: wiremock::ResponseTemplate) -> wiremock::MockServer {
+        let server = wiremock::MockServer::start().await;
+        wiremock::Mock::given(wiremock::matchers::method("GET"))
+            .respond_with(response)
+            .mount(&server)
+            .await;
+        server
+    }
+
+    /// A server that sends these bytes and then closes, or holds the
+    /// connection open.
+    async fn raw_server(answer: &'static str, hold: bool) -> String {
+        use tokio::io::AsyncReadExt;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/file.bin", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            let mut held = Vec::new();
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let mut request = [0u8; 4096];
+                let _ = socket.read(&mut request).await;
+                let _ = socket.write_all(answer.as_bytes()).await;
+                if hold {
+                    held.push(socket);
+                }
+            }
+        });
+        url
+    }
+
+    #[tokio::test]
+    async fn a_resume_the_server_answers_wrongly_starts_over() {
+        use wiremock::ResponseTemplate;
+        let dir = tempfile::tempdir().unwrap();
+        let part = dir.path().join("f.part");
+        let refused = Err(FetchError::Network("resume refused, starting over".into()));
+        for response in [
+            // Another piece than asked.
+            ResponseTemplate::new(206).insert_header("content-range", "bytes 0-9/20"),
+            // Past the end of a file of another length, or of unknown length.
+            ResponseTemplate::new(416).insert_header("content-range", "bytes */20"),
+            ResponseTemplate::new(416),
+        ] {
+            std::fs::write(&part, b"12345").unwrap();
+            let server = answering(response).await;
+            assert_eq!(get(&fetcher(0), &server.uri(), &part).await, refused);
+            assert!(!part.exists());
+        }
+        // Past the end of exactly what is there: the part is the whole file.
+        std::fs::write(&part, b"12345").unwrap();
+        let server = answering(
+            ResponseTemplate::new(416)
+                .insert_header("content-range", "bytes */5")
+                .insert_header("content-disposition", "attachment; filename=\"real.zip\""),
+        )
+        .await;
+        let progress = Progress::default();
+        let done = fetcher(0)
+            .fetch_with(
+                &server.uri(),
+                &part,
+                "file.bin",
+                &[],
+                &progress,
+                &CancellationToken::new(),
+            )
+            .await;
+        assert_eq!(done, Ok((5, Some("real.zip".into()))));
+        assert_eq!(progress.get(), (5, 5));
+        assert_eq!(std::fs::read(&part).unwrap(), b"12345");
+    }
+
+    #[tokio::test]
+    async fn refusals_and_error_pages_are_not_saved() {
+        use wiremock::ResponseTemplate;
+        let dir = tempfile::tempdir().unwrap();
+        let part = dir.path().join("f.part");
+        let server = answering(ResponseTemplate::new(404)).await;
+        assert_eq!(
+            get(&fetcher(0), &server.uri(), &part).await,
+            Err(FetchError::Status(404))
+        );
+        let server = answering(ResponseTemplate::new(429).insert_header("retry-after", "7")).await;
+        let limited = get(&fetcher(0), &server.uri(), &part).await;
+        assert!(
+            matches!(limited, Err(FetchError::RateLimited(d)) if d >= Duration::from_secs(7)),
+            "{limited:?}"
+        );
+        let page =
+            ResponseTemplate::new(200).set_body_raw("<p>log in</p>", "text/html; charset=utf-8");
+        let server = answering(page).await;
+        assert_eq!(
+            get(&fetcher(0), &server.uri(), &part).await,
+            Err(FetchError::NotAFile)
+        );
+        assert!(!part.exists());
+        // A file that is meant to be a web page is one.
+        for name in ["a.HTML", "a.htm"] {
+            let done = fetcher(0)
+                .fetch(
+                    &server.uri(),
+                    &part,
+                    name,
+                    &Progress::default(),
+                    &CancellationToken::new(),
+                )
+                .await;
+            assert_eq!(done, Ok(13), "{name}");
+            assert_eq!(std::fs::read(&part).unwrap(), b"<p>log in</p>");
+            std::fs::remove_file(&part).unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn a_resume_appends_and_sends_the_extra_headers() {
+        use wiremock::matchers::{header, method};
+        let server = wiremock::MockServer::start().await;
+        wiremock::Mock::given(method("GET"))
+            .and(header("range", "bytes=3-"))
+            .and(header("cookie", "k=v"))
+            .respond_with(
+                wiremock::ResponseTemplate::new(206)
+                    .insert_header("content-range", "bytes 3-5/6")
+                    .set_body_bytes(b"def".to_vec()),
+            )
+            .mount(&server)
+            .await;
+        let dir = tempfile::tempdir().unwrap();
+        let part = dir.path().join("sub/f.part");
+        std::fs::create_dir_all(part.parent().unwrap()).unwrap();
+        std::fs::write(&part, b"abc").unwrap();
+        let progress = Progress::default();
+        let headers = [("Cookie".to_string(), "k=v".to_string())];
+        let done = fetcher(0)
+            .fetch_with(
+                &server.uri(),
+                &part,
+                "f.bin",
+                &headers,
+                &progress,
+                &CancellationToken::new(),
+            )
+            .await;
+        assert_eq!(done, Ok((6, None)));
+        assert_eq!(std::fs::read(&part).unwrap(), b"abcdef");
+        assert_eq!(progress.get(), (6, 6));
+    }
+
+    #[tokio::test]
+    async fn a_media_server_that_stops_answering_is_skipped_for_a_while() {
+        let f = fetcher(0);
+        let dir = tempfile::tempdir().unwrap();
+        let part = dir.path().join("f.part");
+        let url = "http://127.0.0.1:9/file.bin";
+        // The site answered before, but not now: the connection is lost.
+        f.client.note_site_ok(url);
+        assert_eq!(get(&f, url, &part).await, Err(FetchError::Offline));
+        assert_eq!(f.client.media_down(url), None);
+        // The site itself answers, so it is the media server.
+        let site = wiremock::MockServer::start().await;
+        f.client.note_site_ok(&site.uri());
+        let error = FetchError::ServerDown("127.0.0.1:9".into());
+        assert!(!error.retryable() && error.missing());
+        let down = Err(error);
+        assert_eq!(get(&f, url, &part).await, down);
+        assert_eq!(f.client.media_down(url).as_deref(), Some("127.0.0.1:9"));
+        // The next file does not even try.
+        assert_eq!(get(&f, url, &part).await, down);
+        assert!(!FetchError::Unusable("x".into()).retryable());
+        assert!(!FetchError::Cancelled.retryable());
+    }
+
+    #[tokio::test]
+    async fn a_connection_that_breaks_keeps_what_arrived() {
+        let dir = tempfile::tempdir().unwrap();
+        let part = dir.path().join("f.part");
+        // No answer at all.
+        let url = raw_server("", false).await;
+        let lost = get(&fetcher(0), &url, &part).await;
+        assert!(matches!(lost, Err(FetchError::Network(_))), "{lost:?}");
+        assert!(!part.exists());
+        // Closed part way through.
+        let url = raw_server("HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nabcde", false).await;
+        let cut = get(&fetcher(0), &url, &part).await;
+        assert!(matches!(cut, Err(FetchError::Network(_))), "{cut:?}");
+        assert_eq!(std::fs::read(&part).unwrap(), b"abcde");
+    }
+
+    #[tokio::test]
+    async fn cancelling_stops_a_transfer_and_keeps_the_part() {
+        let dir = tempfile::tempdir().unwrap();
+        let url = raw_server("HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nabcde", true).await;
+        // Unlimited speed: waiting for more bytes. One byte a second:
+        // waiting for the speed limit.
+        for speed in [0, 1] {
+            let part = dir.path().join(format!("{speed}.part"));
+            let f = fetcher(speed);
+            let progress = Progress::default();
+            let cancel = CancellationToken::new();
+            let stop = async {
+                tokio::time::timeout(Duration::from_secs(20), async {
+                    while progress.bytes.load(Ordering::Relaxed) < 5 {
+                        tokio::time::sleep(Duration::from_millis(5)).await;
+                    }
+                })
+                .await
+                .expect("the bytes arrive");
+                cancel.cancel();
+            };
+            let (done, ()) =
+                tokio::join!(f.fetch(&url, &part, "file.bin", &progress, &cancel), stop);
+            assert_eq!(done, Err(FetchError::Cancelled));
+            assert_eq!(std::fs::read(&part).unwrap(), b"abcde");
+            // Cancelled before the server answers.
+            let again = f.fetch(&url, &part, "file.bin", &progress, &cancel).await;
+            assert_eq!(again, Err(FetchError::Cancelled));
+            assert_eq!(std::fs::read(&part).unwrap(), b"abcde");
+        }
+    }
+
+    #[tokio::test]
+    async fn disk_trouble_is_reported_and_nothing_is_replaced() {
+        use std::io::{Error, ErrorKind};
+        assert_eq!(
+            disk(Error::from(ErrorKind::PermissionDenied)),
+            FetchError::Disk("permission denied".into())
+        );
+        assert_eq!(
+            disk(Error::from(ErrorKind::StorageFull)),
+            FetchError::Disk("the disk is full".into())
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("mine");
+        std::fs::write(&file, b"mine").unwrap();
+        let folder = dir.path().join("folder");
+        std::fs::create_dir_all(folder.join("inside")).unwrap();
+        let server = answering(wiremock::ResponseTemplate::new(200).set_body_bytes(vec![1])).await;
+        let f = fetcher(0);
+        for part in [file.join("x.part"), folder.clone()] {
+            let failed = get(&f, &server.uri(), &part).await;
+            assert!(matches!(failed, Err(FetchError::Disk(_))), "{failed:?}");
+        }
+        let is_disk = |r: Result<u64, FetchError>| matches!(r, Err(FetchError::Disk(_)));
+        assert!(is_disk(write_text(&file.join("x.txt"), "a").await));
+        assert!(is_disk(write_text(&file.join("sub/x.txt"), "a").await));
+        assert!(is_disk(write_text(&folder, "a").await));
+        assert!(matches!(
+            verify(&dir.path().join("gone"), Some("00")).await,
+            Err(FetchError::Disk(_))
+        ));
+        assert_eq!(verify(&dir.path().join("gone"), None).await, Ok(()));
+        std::fs::create_dir(dir.path().join("t.txt.part")).unwrap();
+        assert!(is_disk(write_text(&dir.path().join("t.txt"), "a").await));
+        assert!(!dir.path().join("t.txt").exists());
+        assert_eq!(std::fs::read(&file).unwrap(), b"mine");
+        assert!(folder.join("inside").is_dir());
+    }
+
+    #[test]
+    fn a_name_another_transfer_holds_is_never_overwritten() {
+        let dir = tempfile::tempdir().unwrap();
+        let wanted = dir.path().join("x.txt");
+        let held = wanted.clone();
+        assert_eq!(
+            choose_target(&wanted, ConflictAction::Overwrite, move |p| p == held),
+            Some(dir.path().join("x (1).txt"))
+        );
+    }
+
+    /// Keeps every other handle from reading or writing a file until dropped,
+    /// though it can still be opened.
+    #[cfg(windows)]
+    fn locked(path: &Path) -> std::fs::File {
+        use std::os::windows::io::AsRawHandle;
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn LockFile(
+                file: *mut std::ffi::c_void,
+                offset_low: u32,
+                offset_high: u32,
+                length_low: u32,
+                length_high: u32,
+            ) -> i32;
+        }
+        let file = std::fs::File::options()
+            .read(true)
+            .write(true)
+            .open(path)
+            .unwrap();
+        // SAFETY: the handle is open for as long as the call.
+        let done = unsafe { LockFile(file.as_raw_handle().cast(), 0, 0, u32::MAX, 0) };
+        assert_ne!(done, 0, "{}", std::io::Error::last_os_error());
+        file
+    }
+
+    #[test]
+    fn ranges_that_are_none_give_no_numbers() {
+        assert_eq!(content_range_start("items 1-2/3"), None);
+        assert_eq!(content_range_start("bytes */200"), None);
+        assert_eq!(content_range_start("bytes 7"), Some(7));
+        assert_eq!(content_range_total("bytes 0-1/*"), None);
+        assert_eq!(content_range_total("12"), Some(12));
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_part_file_that_cannot_be_read_or_written_is_a_disk_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let part = dir.path().join("f.part");
+        std::fs::write(&part, b"abc").unwrap();
+        let lock = locked(&part);
+        assert!(sha256_file(part.clone()).await.is_err());
+        // More than is written at once, and less.
+        for more in [8 << 20, 3] {
+            let answer = wiremock::ResponseTemplate::new(206)
+                .insert_header(
+                    "content-range",
+                    format!("bytes 3-{}/{}", more + 2, more + 3).as_str(),
+                )
+                .set_body_bytes(vec![b'd'; more]);
+            let server = answering(answer).await;
+            let got = get(&fetcher(0), &server.uri(), &part).await;
+            assert!(matches!(got, Err(FetchError::Disk(_))), "{more}: {got:?}");
+        }
+        drop(lock);
+        // What was there is kept for another try.
+        assert_eq!(std::fs::read(&part).unwrap(), b"abc");
+    }
+
+    #[tokio::test]
+    async fn a_part_file_with_no_name_is_an_error() {
+        let server =
+            answering(wiremock::ResponseTemplate::new(200).set_body_bytes(b"x".to_vec())).await;
+        let got = get(&fetcher(0), &server.uri(), Path::new("")).await;
+        assert!(matches!(got, Err(FetchError::Disk(_))), "{got:?}");
+    }
+
+    #[tokio::test]
+    async fn a_fault_while_hashing_is_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("a.png");
+        std::fs::write(&file, "x").unwrap();
+        let _fault = crate::seam::testing::at("hash", file.display(), |_| panic!("broke"));
+        let error = sha256_file(file).await.unwrap_err();
+        assert!(error.to_string().contains("panicked"), "{error}");
     }
 }

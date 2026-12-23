@@ -1,0 +1,238 @@
+[
+  {
+    "file": "src/lib.rs",
+    "function": "pub fn run()",
+    "only": "?",
+    "why": "The start of the app: it fails only where the system refuses a folder, the library or the tray."
+  },
+  {
+    "file": "src/lib.rs",
+    "function": "pub fn portable_dir()",
+    "only": "?",
+    "why": "A running program always has a path, and that path a folder."
+  },
+  {
+    "file": "src/lib.rs",
+    "code": "app.path().app_data_dir()?",
+    "only": "?",
+    "why": "Needs a system without a folder for app data."
+  },
+  {
+    "file": "src/app.rs",
+    "function": "fn tray_menu<R: Runtime>",
+    "only": "?",
+    "why": "Needs a system that cannot make a menu or a tray icon."
+  },
+  {
+    "file": "src/app.rs",
+    "function": "pub fn build_tray(",
+    "only": "?",
+    "why": "Needs a system that cannot make a menu or a tray icon."
+  },
+  {
+    "file": "src/app.rs",
+    "code": "menu_action(app, event.id().as_ref())",
+    "why": "Needs a click on the real tray icon; what it does is tested by itself."
+  },
+  {
+    "file": "src/app.rs",
+    "code": "if opens_window(&event)",
+    "around": 2,
+    "why": "Needs a click on the real tray icon; what it does is tested by itself."
+  },
+  {
+    "file": "src/app.rs",
+    "code": "handle.clipboard().read_text()",
+    "why": "Would read the real clipboard; the watch itself is tested with a stand-in."
+  },
+  {
+    "file": "src/app.rs",
+    "code": "notification.builder()",
+    "why": "Would show a real notification."
+  },
+  {
+    "file": "src/app.rs",
+    "code": "let _ = if on {",
+    "why": "Would change what starts with this computer."
+  },
+  {
+    "file": "src/app.rs",
+    "code": "launcher.enable()",
+    "why": "Would change what starts with this computer."
+  },
+  {
+    "file": "src/app.rs",
+    "code": "launcher.disable()",
+    "why": "Would change what starts with this computer."
+  },
+  {
+    "file": "src/app.rs",
+    "code": "opener.open_path(dir",
+    "why": "Would open a real program or folder."
+  },
+  {
+    "file": "src/commands.rs",
+    "code": ".open_path(path",
+    "around": 1,
+    "why": "Would open a real program or folder."
+  },
+  {
+    "file": "src/commands.rs",
+    "code": ".reveal_item_in_dir(file)",
+    "around": 1,
+    "why": "Would open a real program or folder."
+  },
+  {
+    "file": "src/commands.rs",
+    "code": "serde_json::to_string_pretty(",
+    "why": "Writing the app's own settings or records as text cannot fail."
+  },
+  {
+    "file": "src/commands.rs",
+    "code": "serde_json::to_value(core.settings())",
+    "why": "Writing the app's own settings or records as text cannot fail."
+  },
+  {
+    "file": "src/commands.rs",
+    "code": "core.log.file_path()?.parent()?",
+    "only": "?",
+    "why": "A log file is always in a folder."
+  },
+  {
+    "file": "src/commands.rs",
+    "code": "e.metadata().ok()?.modified().ok()?",
+    "only": "?",
+    "why": "Needs a crash report that is removed, or has no time, in the moment it is looked at."
+  },
+  {
+    "file": "src/commands.rs",
+    "code": "service: parts.next()?",
+    "only": "?",
+    "why": "Splitting text always gives a first part."
+  },
+  {
+    "file": "src/store/mod.rs",
+    "code": "serde_json::to_string(",
+    "only": "?",
+    "why": "Writing the app's own settings or records as text cannot fail."
+  },
+  {
+    "file": "src/store/mod.rs",
+    "code": "tx.prepare(\"SELECT id FROM jobs\")",
+    "only": "?",
+    "why": "Fails only if the table the same change has just written is gone."
+  },
+  {
+    "file": "src/store/mod.rs",
+    "code": "UPDATE jobs SET position",
+    "around": 1,
+    "only": "?",
+    "why": "Fails only if the table the same change has just written is gone."
+  },
+  {
+    "file": "src/store/mod.rs",
+    "code": "stmt.query_map([], |r| r.get::<_, String>(0)).map_err(err)?",
+    "only": "?",
+    "why": "Running a query without values, which was prepared just before, does not fail."
+  },
+  {
+    "file": "src/gallery.rs",
+    "code": "usize::try_from(want)",
+    "only": "?",
+    "why": "A size too large for memory, which a 64-bit computer does not have."
+  },
+  {
+    "file": "src/gallery.rs",
+    "code": ".encode_image(&rgb)",
+    "around": 1,
+    "why": "Writing a small picture of the app's own into memory as JPEG does not fail."
+  },
+  {
+    "file": "src/hosts/mega.rs",
+    "code": "input.get_ref().metadata()?",
+    "only": "?",
+    "why": "The size of a file that is already open: fails only with a failing drive."
+  },
+  {
+    "file": "src/jobs/extract.rs",
+    "code": "metadata()?.len()",
+    "only": "?",
+    "why": "The size of a file that is already open: fails only with a failing drive."
+  },
+  {
+    "file": "src/organize.rs",
+    "code": "input.metadata()?.len()",
+    "only": "?",
+    "why": "The size of a file that is already open: fails only with a failing drive."
+  },
+  {
+    "file": "src/organize.rs",
+    "code": "out.sync_all()?",
+    "only": "?",
+    "why": "Needs a drive that fails as a copy is made safe."
+  },
+  {
+    "file": "src/organize.rs",
+    "function": "fn rewrite_log(",
+    "only": "?",
+    "why": "Needs a drive that fails or fills up while the log is written again."
+  },
+  {
+    "file": "src/jobs/archive.rs",
+    "code": "inner.flush()?",
+    "only": "?",
+    "why": "Flushing a plain file does nothing that could fail."
+  },
+  {
+    "file": "src/jobs/transfer.rs",
+    "code": "connection dropped",
+    "why": "The HTTP library reports an answer that ends early itself; this is the second look."
+  },
+  {
+    "file": "src/window.rs",
+    "only": "?",
+    "why": "Asking the app's own window about itself fails only once it is gone."
+  },
+  {
+    "file": "src/window.rs",
+    "code": ".map_err(|e| e.to_string());",
+    "why": "Asking the app's own window about itself fails only once it is gone."
+  },
+  {
+    "file": "src/bridge.rs",
+    "code": "The browser extension bridge stopped",
+    "why": "The server on this computer never stops with an error by itself."
+  },
+  {
+    "file": "src/jobs/archive.rs",
+    "code": "synced(inner.get_ref().sync_all())?",
+    "why": "Needs a drive that fails as the archive is made safe; what counts as failing is tested by itself.",
+    "only": "?"
+  },
+  {
+    "file": "src/organize.rs",
+    "code": "let (service, id) = (post.next()?, post.nth(1)?);",
+    "only": "?",
+    "why": "Splitting text always gives a first part."
+  },
+  {
+    "file": "src/store/mod.rs",
+    "code": "let mut rows = files.query([]).map_err(err)?;",
+    "only": "?",
+    "why": "Running a query without values, which was prepared just before, does not fail."
+  },
+  {
+    "file": "src/store/mod.rs",
+    "code": "ON CONFLICT(path) DO NOTHING",
+    "around": 3,
+    "only": "?",
+    "why": "The statement prepared first needs the same columns and the same unique key, so this one is fit too."
+  },
+  {
+    "file": "src/jobs/archive.rs",
+    "code": "zip.set_raw_comment(from.comment().into())",
+    "around": 1,
+    "only": "?",
+    "why": "Fails only for a comment longer than an archive can hold, and this one was read from an archive."
+  }
+]

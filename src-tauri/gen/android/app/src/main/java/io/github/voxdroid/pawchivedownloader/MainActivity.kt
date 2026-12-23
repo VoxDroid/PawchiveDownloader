@@ -12,6 +12,7 @@ import android.os.SystemClock
 import android.view.View
 import android.webkit.WebView
 import androidx.annotation.RequiresApi
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AlertDialog
 import androidx.core.view.ViewCompat
@@ -23,8 +24,30 @@ class MainActivity : TauriActivity() {
 
   private val handler = Handler(Looper.getMainLooper())
 
+  /**
+   * Back asks the page first (window.pdlBack, BrowsePage.svelte): it knows
+   * the posts and creators opened in it, which are no entries in the web
+   * view's history, and the web view skips entries made without a touch.
+   * Then the history, which closes dialogs and leaves a tab. On the first
+   * page the app goes to the background instead of closing: downloads go on.
+   */
+  private val pageBack = object : OnBackPressedCallback(true) {
+    override fun handleOnBackPressed() {
+      val view = webView
+      if (view == null) {
+        moveTaskToBack(true)
+        return
+      }
+      view.evaluateJavascript("window.pdlBack?.() === true") { taken ->
+        if (taken == "true") return@evaluateJavascript
+        if (view.canGoBack()) view.goBack() else moveTaskToBack(true)
+      }
+    }
+  }
+
   override fun onCreate(savedInstanceState: Bundle?) {
     enableEdgeToEdge()
+    onBackPressedDispatcher.addCallback(pageBack)
     super.onCreate(savedInstanceState)
     // Android draws apps under the status and navigation bars (always since
     // Android 15). The page keeps clear of them and of the keyboard: the
@@ -74,7 +97,7 @@ class MainActivity : TauriActivity() {
           leave()
           return
         }
-        view.evaluateJavascript("document.documentElement.dataset.ready === '1'") { result ->
+        view.evaluateJavascript("document.documentElement?.dataset.ready === '1'") { result ->
           if (result == "true") {
             view.postVisualStateCallback(
               0,
@@ -131,6 +154,26 @@ class MainActivity : TauriActivity() {
     }
   }
 
+  override fun onWebViewHistoryChanged(webView: WebView) {
+    super.onWebViewHistoryChanged(webView)
+    askPageFirst()
+  }
+
+  override fun onResume() {
+    super.onResume()
+    askPageFirst()
+  }
+
+  /**
+   * The callback added last is asked first. Tauri's own (AppPlugin) comes with
+   * the web view and is added again each time the app is opened, so this one
+   * has to follow it.
+   */
+  private fun askPageFirst() {
+    pageBack.remove()
+    onBackPressedDispatcher.addCallback(pageBack)
+  }
+
   override fun onWebViewCreate(webView: WebView) {
     this.webView = webView
     // An app, not a web page: two fingers zoom pictures in the viewers
@@ -147,17 +190,6 @@ class MainActivity : TauriActivity() {
   override fun onConfigurationChanged(newConfig: Configuration) {
     super.onConfigurationChanged(newConfig)
     webView?.settings?.textZoom = (newConfig.fontScale * 100).roundToInt()
-  }
-
-  /**
-   * Back on the first page sends the app to the background instead of
-   * closing it: downloads go on. Android 12 and later do this by themselves
-   * only for apps that leave back to the system, and this one handles it
-   * (WryActivity), so without this the activity would finish.
-   */
-  @Deprecated("Called by the back handling of WryActivity")
-  override fun onBackPressed() {
-    moveTaskToBack(true)
   }
 
   companion object {

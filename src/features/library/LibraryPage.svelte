@@ -107,8 +107,7 @@
 
   /** The posts on show, with only the files of the chosen kind. */
   const posts = $derived.by(() => {
-    if (!gallery) return [];
-    const list = gallery.posts
+    const list = gallery!.posts
       .filter((p) => creator === 'all' || p.creatorKey === creator)
       .filter(matches)
       .map((p) => (kind === 'all' ? p : { ...p, files: p.files.filter((f) => f.kind === kind) }))
@@ -126,7 +125,7 @@
   // Gone from the list (deleted, or filtered out): the viewer closes.
   const viewing = $derived(viewingPath === null ? null : (indexOf.get(viewingPath) ?? null));
   const creators = $derived(
-    (gallery?.creators ?? []).filter(
+    gallery!.creators.filter(
       (c) =>
         !words.length || words.every((w) => c.name.toLowerCase().includes(w)) || creator === c.key,
     ),
@@ -164,9 +163,19 @@
       toast(describeError(e), 'error');
     }
   }
+
+  const facts = $derived(
+    gallery && gallery.images + gallery.videos > 0
+      ? [
+          { value: fmt.number(gallery.images), label: t('category.image') },
+          { value: fmt.number(gallery.videos), label: t('category.video') },
+          { value: fmt.bytes(gallery.bytes), label: '' },
+        ]
+      : undefined,
+  );
 </script>
 
-<PageHeader title={t('library.title')} description={t('library.description')}>
+<PageHeader title={t('library.title')} {facts}>
   {#snippet actions()}
     <Button variant="ghost" icon="retry" {loading} onclick={load}>
       {t('library.refresh')}
@@ -185,16 +194,11 @@
     <Button variant="primary" icon="compass" onclick={() => go('browse')}>{t('nav.browse')}</Button>
   </Empty>
 {:else}
-  <div class="summary" in:fade={{ duration: 160 }}>
-    <span class="stat"><Icon name="image" />{t('library.images', { count: gallery.images })}</span>
-    <span class="stat"><Icon name="video" />{t('library.videos', { count: gallery.videos })}</span>
-    <span class="stat"><Icon name="harddisk" />{fmt.bytes(gallery.bytes)}</span>
-    {#if gallery.missing}
-      <button class="stat missing" onclick={() => go('stats')} data-tip={t('library.missingHint')}>
-        <Icon name="warning" />{t('library.gone', { count: gallery.missing })}
-      </button>
-    {/if}
-  </div>
+  {#if gallery.missing}
+    <button class="missing" onclick={() => go('stats')} data-tip={t('library.missingHint')}>
+      {t('library.gone', { count: gallery.missing })}
+    </button>
+  {/if}
 
   <div class="toolbar">
     <div class="search">
@@ -241,7 +245,6 @@
   <div class="layout">
     <aside class="creators" aria-label={t('library.creators')}>
       <button class="creator" class:on={creator === 'all'} onclick={() => (creator = 'all')}>
-        <span class="avatar all"><Icon name="thumbnails" /></span>
         <span class="who">
           <strong>{t('library.allCreators')}</strong>
           <span class="faint">{t('library.posts', { count: gallery.posts.length })}</span>
@@ -264,7 +267,7 @@
                 fmt.bytes(current.bytes),
               ]
                 .filter(Boolean)
-                .join(' · ')}
+                .join(', ')}
             </span>
           </div>
           {#if current.creatorId}
@@ -297,7 +300,7 @@
                   t('library.files', { count: post.files.length }),
                 ]
                   .filter(Boolean)
-                  .join(' · ')}
+                  .join(', ')}
               </span>
             </div>
             {#if post.creatorId && post.postId}
@@ -332,7 +335,7 @@
   <LibraryViewer
     {items}
     index={viewing}
-    onindex={(i) => (viewingPath = i === null ? null : (items[i]?.file.path ?? null))}
+    onindex={(i) => (viewingPath = i === null ? null : items[i]!.file.path)}
   />
 {/if}
 
@@ -341,7 +344,7 @@
     <Avatar
       src={c.creatorId ? pageUrls.icon(c.service, c.creatorId) : null}
       name={c.name}
-      size={32}
+      size={48}
       radius="99px"
     />
     <span class="who">
@@ -349,7 +352,7 @@
       <span class="faint truncate">
         {[siteName(c.site), t('library.files', { count: c.images + c.videos })]
           .filter(Boolean)
-          .join(' · ')}
+          .join(', ')}
       </span>
     </span>
   </button>
@@ -378,43 +381,25 @@
     place-items: center;
     padding: 80px 0;
   }
-  .summary {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-    margin-bottom: 14px;
-  }
-  .stat {
-    display: inline-flex;
-    align-items: center;
-    gap: 7px;
-    padding: 5px 12px;
-    border-radius: 99px;
-    border: 1px solid var(--border);
-    background: var(--bg-elev);
-    color: var(--text-dim);
-    font: inherit;
-    font-size: var(--fs-sm);
-  }
-  .stat :global(.icon) {
-    color: var(--accent-strong);
-  }
-  .stat.missing {
-    border-color: color-mix(in srgb, var(--warning) 45%, var(--border));
-    color: var(--text);
-  }
-  .stat.missing :global(.icon) {
+  .missing {
+    margin: -12px 0 22px;
+    padding: 0;
+    border: 0;
+    background: none;
     color: var(--warning);
+    font-weight: 700;
+    text-decoration: underline 2px;
+    text-underline-offset: 6px;
   }
-  .stat.missing:hover {
-    background: var(--bg-elev-2);
+  .missing:hover {
+    color: var(--text);
   }
   .toolbar {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 10px;
-    margin-bottom: 18px;
+    gap: 12px 18px;
+    margin-bottom: 24px;
   }
   .search {
     flex: 1;
@@ -423,10 +408,20 @@
   }
   .layout {
     display: grid;
-    grid-template-columns: 230px minmax(0, 1fr);
-    gap: 22px;
+    grid-template-columns: 260px minmax(0, 1fr);
+    gap: 28px;
     align-items: start;
   }
+  .creators {
+    position: sticky;
+    top: 0;
+    display: grid;
+    gap: 3px;
+    max-height: calc(100vh - 120px);
+    overflow-y: auto;
+    margin-left: calc(-1 * var(--pad, 0px));
+  }
+  /* No room beside: above the posts, and it scrolls away with the page. */
   @media (max-width: 980px) {
     .layout {
       grid-template-columns: minmax(0, 1fr);
@@ -434,28 +429,17 @@
     .creators {
       position: static;
       max-height: 220px;
+      margin-right: calc(-1 * var(--pad, 0px));
     }
-  }
-  .creators {
-    position: sticky;
-    top: 0;
-    display: grid;
-    gap: 2px;
-    max-height: calc(100vh - 120px);
-    overflow-y: auto;
-    padding: 6px;
-    border-radius: var(--radius-lg);
-    border: 1px solid var(--border);
-    background: var(--bg-elev);
   }
   .creator {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 14px;
     width: 100%;
-    padding: 7px 8px;
+    min-height: 48px;
+    padding: 0 12px 0 var(--pad, 0px);
     border: 0;
-    border-radius: var(--radius-md);
     background: none;
     color: var(--text);
     text-align: left;
@@ -466,17 +450,11 @@
     background: var(--bg-elev-2);
   }
   .creator.on {
-    background: var(--accent-soft);
+    background: var(--text);
+    color: var(--bg);
   }
-  .avatar.all {
-    display: grid;
-    place-items: center;
-    flex: none;
-    width: 32px;
-    height: 32px;
-    border-radius: 50%;
-    background: var(--bg-elev-3);
-    color: var(--accent-strong);
+  .creator.on span {
+    color: inherit;
   }
   .who {
     display: grid;
@@ -484,23 +462,23 @@
     min-width: 0;
   }
   .who strong {
-    font-size: var(--fs-sm);
+    font-size: var(--fs-md);
   }
   .who span {
-    font-size: var(--fs-xs);
+    font-size: var(--fs-sm);
   }
   .posts {
     display: grid;
-    gap: 26px;
+    gap: 40px;
     min-width: 0;
+    margin-right: calc(-1 * var(--pad, 0px));
   }
   .current {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 16px;
-    padding-bottom: 14px;
-    border-bottom: 1px solid var(--border);
+    padding-right: var(--pad, 0px);
   }
   .current h2 {
     font-size: var(--fs-xl);
@@ -513,7 +491,8 @@
     display: flex;
     align-items: center;
     gap: 6px;
-    margin-bottom: 10px;
+    margin-bottom: 12px;
+    padding-right: var(--pad, 0px);
   }
   .post .title {
     display: grid;
@@ -522,33 +501,34 @@
     min-width: 0;
   }
   .post h3 {
-    font-size: var(--fs-md);
+    font-size: 20px;
+    letter-spacing: -0.02em;
     font-weight: 700;
   }
   .post .title span {
-    font-size: var(--fs-xs);
+    color: var(--text-dim);
+    font-size: var(--fs-sm);
   }
   .grid {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(var(--tile), 1fr));
-    gap: 8px;
+    gap: 3px;
   }
   .tile {
     position: relative;
     aspect-ratio: 1;
     padding: 0;
     overflow: hidden;
-    border-radius: var(--radius-md);
-    border: 1px solid var(--border);
+    border: 0;
     background: var(--bg-elev-2);
     cursor: zoom-in;
-    transition:
-      border-color var(--dur-fast) var(--ease),
-      transform var(--dur) var(--ease-spring);
   }
-  .tile:hover {
-    border-color: color-mix(in srgb, var(--accent) 60%, var(--border));
-    transform: translateY(-2px);
+  .tile:hover::after,
+  .tile:focus-visible::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border: 6px solid var(--second);
   }
   .tile img {
     position: absolute;
@@ -559,16 +539,15 @@
   }
   .badge {
     position: absolute;
-    top: 6px;
-    left: 6px;
+    top: 0;
+    left: 0;
     display: inline-flex;
     align-items: center;
-    gap: 4px;
-    padding: 2px 8px 2px 6px;
-    border-radius: 99px;
-    background: rgb(0 0 0 / 0.62);
+    gap: 6px;
+    padding: 6px 12px 6px 9px;
+    background: rgb(14 12 19 / 0.88);
     color: #fff;
-    font-size: var(--fs-xs);
+    font-size: var(--fs-sm);
     font-weight: 600;
     pointer-events: none;
   }
@@ -577,10 +556,10 @@
     left: 0;
     right: 0;
     bottom: 0;
-    padding: 18px 8px 6px;
-    background: linear-gradient(transparent, rgb(0 0 0 / 0.7));
+    padding: 10px 12px;
+    background: rgb(14 12 19 / 0.88);
     color: #fff;
-    font-size: var(--fs-xs);
+    font-size: var(--fs-sm);
     text-align: left;
     opacity: 0;
     transition: opacity var(--dur-fast) var(--ease);

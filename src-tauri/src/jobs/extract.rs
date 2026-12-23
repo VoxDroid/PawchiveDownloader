@@ -4,6 +4,9 @@
 use std::fs;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
+
+use super::transfer::numbered;
 
 /// Stops archives that unpack to absurd sizes (zip bombs).
 const MAX_TOTAL: u64 = 64 * 1024 * 1024 * 1024;
@@ -57,6 +60,13 @@ fn entry_path(name: &str) -> Option<PathBuf> {
     (!out.as_os_str().is_empty()).then_some(out)
 }
 
+/// The place of an entry in `folder`: a second look, after `entry_path`,
+/// that nothing is written outside it.
+fn inside(folder: &Path, relative: &Path) -> Option<PathBuf> {
+    let out = folder.join(relative);
+    out.starts_with(folder).then_some(out)
+}
+
 fn open_entry<'a>(
     zip: &'a mut zip::ZipArchive<fs::File>,
     i: usize,
@@ -68,12 +78,76 @@ fn open_entry<'a>(
     }
 }
 
+/// The name of the file being unpacked, until it is whole: one of its own for
+/// each archive, should two go to one folder.
+fn part_name() -> String {
+    static UNPACKED: AtomicU32 = AtomicU32::new(0);
+    let n = UNPACKED.fetch_add(1, Ordering::Relaxed);
+    format!(".unpacking-{n}.part")
+}
+
+/// Gives an unpacked file its name, or the first free numbered one: a file
+/// that is there (changed since an earlier unpacking, or another entry whose
+/// name is the same on this system) is never replaced. The same file is not
+/// kept twice.
+fn place(part: &Path, out: &Path) -> io::Result<()> {
+    place_among(part, out, 10_000)
+}
+
+/// `place`, trying `names` names.
+fn place_among(part: &Path, out: &Path, names: u32) -> io::Result<()> {
+    for n in 0..names {
+        let to = numbered(out, n);
+        if fs::symlink_metadata(&to).is_err() {
+            return fs::rename(part, &to);
+        }
+        if same_content(part, &to).unwrap_or(false) {
+            return fs::remove_file(part);
+        }
+    }
+    Err(io::Error::other("no free name for an unpacked file"))
+}
+
+fn same_content(a: &Path, b: &Path) -> io::Result<bool> {
+    let (mut a, mut b) = (fs::File::open(a)?, fs::File::open(b)?);
+    let left = a.metadata()?.len();
+    if b.metadata()?.len() != left {
+        return Ok(false);
+    }
+    same_bytes(&mut a, &mut b, left)
+}
+
+/// Whether the next `left` bytes of both are the same.
+fn same_bytes(a: &mut impl Read, b: &mut impl Read, mut left: u64) -> io::Result<bool> {
+    let (mut x, mut y) = (vec![0; 1 << 16], vec![0; 1 << 16]);
+    while left > 0 {
+        let n = left.min(1 << 16) as usize;
+        a.read_exact(&mut x[..n])?;
+        b.read_exact(&mut y[..n])?;
+        if x[..n] != y[..n] {
+            return Ok(false);
+        }
+        left -= n as u64;
+    }
+    Ok(true)
+}
+
 /// Unpacks `archive` into `folder_for(archive)`. Entries can never land
 /// outside that folder. Blocking: run it off the async threads.
 pub fn extract_zip(archive: &Path, passwords: &[String]) -> io::Result<Extracted> {
+    extract_within(archive, passwords, MAX_TOTAL, MAX_ENTRIES)
+}
+
+/// `extract_zip` with the limits given.
+fn extract_within(
+    archive: &Path,
+    passwords: &[String],
+    max_total: u64,
+    max_entries: usize,
+) -> io::Result<Extracted> {
     let file = fs::File::open(archive)?;
     let mut zip = zip::ZipArchive::new(file).map_err(io::Error::other)?;
-    if zip.len() > MAX_ENTRIES {
+    if zip.len() > max_entries {
         return Err(io::Error::other("too many entries"));
     }
     // Find a password that opens the first encrypted entry.
@@ -95,36 +169,38 @@ pub fn extract_zip(archive: &Path, passwords: &[String]) -> io::Result<Extracted
     }
     let target = folder_for(archive);
     fs::create_dir_all(&target)?;
+    let part = target.join(part_name());
     let mut total = 0u64;
     for i in 0..zip.len() {
         let mut entry = open_entry(&mut zip, i, password.as_deref()).map_err(io::Error::other)?;
         let name = entry_name(entry.name_raw(), entry.name().ok().as_deref());
-        let Some(relative) = entry_path(&name) else {
+        let Some(out) = entry_path(&name).and_then(|relative| inside(&target, &relative)) else {
             continue;
         };
-        let out = target.join(relative);
-        if !out.starts_with(&target) {
-            continue;
-        }
         if entry.is_dir() || name.ends_with('/') || name.ends_with('\\') {
             fs::create_dir_all(&out)?;
             continue;
         }
-        if let Some(parent) = out.parent() {
-            fs::create_dir_all(parent)?;
-        }
+        // (Always in the folder: it is the folder with a name added.)
+        fs::create_dir_all(out.parent().unwrap_or(&target))?;
         // The bytes actually unpacked count, not the size the archive
         // claims: a crafted archive can claim little and unpack to a full
-        // disk.
-        let room = MAX_TOTAL - total;
-        let mut writer = fs::File::create(&out)?;
-        let written = io::copy(&mut (&mut entry).take(room + 1), &mut writer)?;
-        total += written;
-        if written > room {
-            drop(writer);
-            let _ = fs::remove_file(&out);
-            return Err(io::Error::other("the archive unpacks to too much"));
+        // disk. Under a name of its own until it is whole, so a file that
+        // is there stays as it is.
+        let room = max_total - total;
+        seam!("unpack", part.display());
+        let mut writer = fs::File::create(&part)?;
+        let written = io::copy(&mut (&mut entry).take(room + 1), &mut writer).and_then(|n| {
+            (n <= room)
+                .then_some(n)
+                .ok_or_else(|| io::Error::other("the archive unpacks to too much"))
+        });
+        drop(writer);
+        let placed = written.and_then(|n| place(&part, &out).map(|()| n));
+        if placed.is_err() {
+            let _ = fs::remove_file(&part);
         }
+        total += placed?;
     }
     Ok(Extracted::Done(target))
 }
@@ -228,5 +304,230 @@ mod tests {
             fs::read(dir.path().join("Locked/art/a.txt")).unwrap(),
             b"hello"
         );
+    }
+
+    fn zip_of(path: &Path, entries: &[(&str, &[u8])]) {
+        let mut w = zip::ZipWriter::new(fs::File::create(path).unwrap());
+        for (name, bytes) in entries {
+            if name.ends_with('/') {
+                w.add_directory(name.trim_end_matches('/'), SimpleFileOptions::default())
+                    .unwrap();
+            } else {
+                w.start_file(*name, SimpleFileOptions::default()).unwrap();
+                w.write_all(bytes).unwrap();
+            }
+        }
+        w.finish().unwrap();
+    }
+
+    #[test]
+    fn archives_past_the_limits_are_not_unpacked_whole() {
+        let dir = tempfile::tempdir().unwrap();
+        let archive = dir.path().join("big.zip");
+        zip_of(&archive, &[("a.txt", b"12345"), ("b.txt", b"67890")]);
+        let err = extract_within(&archive, &[], 100, 1).unwrap_err();
+        assert_eq!(err.to_string(), "too many entries");
+        assert!(!dir.path().join("big").exists());
+        // The size stops at the file that goes over, which is removed.
+        let err = extract_within(&archive, &[], 8, 10).unwrap_err();
+        assert_eq!(err.to_string(), "the archive unpacks to too much");
+        assert_eq!(fs::read(dir.path().join("big/a.txt")).unwrap(), b"12345");
+        assert!(!dir.path().join("big/b.txt").exists());
+        assert!(archive.exists());
+        assert!(matches!(
+            extract_within(&archive, &[], 10, 2).unwrap(),
+            Extracted::Done(_)
+        ));
+        assert_eq!(fs::read(dir.path().join("big/b.txt")).unwrap(), b"67890");
+    }
+
+    #[test]
+    fn folders_are_made_and_problems_are_reported() {
+        let dir = tempfile::tempdir().unwrap();
+        let archive = dir.path().join("dirs.zip");
+        zip_of(&archive, &[("empty/", b""), ("sub/a.txt", b"a")]);
+        extract_zip(&archive, &[]).unwrap();
+        assert!(dir.path().join("dirs/empty").is_dir());
+        assert_eq!(fs::read(dir.path().join("dirs/sub/a.txt")).unwrap(), b"a");
+
+        assert!(extract_zip(&dir.path().join("none.zip"), &[]).is_err());
+        let junk = dir.path().join("junk.zip");
+        fs::write(&junk, b"not a zip").unwrap();
+        assert!(extract_zip(&junk, &[]).is_err());
+        assert!(!dir.path().join("junk").exists());
+        // A file has the folder's name.
+        let taken = dir.path().join("taken.zip");
+        zip_of(&taken, &[("a.txt", b"a")]);
+        fs::write(dir.path().join("taken"), b"mine").unwrap();
+        assert!(extract_zip(&taken, &[]).is_err());
+        assert_eq!(fs::read(dir.path().join("taken")).unwrap(), b"mine");
+        // A file where a folder is needed.
+        for (name, entry, block) in [("one", "sub/", "one/sub"), ("two", "sub/a.txt", "two/sub")] {
+            let archive = dir.path().join(format!("{name}.zip"));
+            zip_of(&archive, &[(entry, b"x")]);
+            fs::create_dir_all(dir.path().join(name)).unwrap();
+            fs::write(dir.path().join(block), b"mine").unwrap();
+            assert!(extract_zip(&archive, &[]).is_err(), "{name}");
+            assert_eq!(fs::read(dir.path().join(block)).unwrap(), b"mine");
+        }
+        // A folder where a file goes: the file goes next to it.
+        let three = dir.path().join("three.zip");
+        zip_of(&three, &[("a.txt", b"x")]);
+        fs::create_dir_all(dir.path().join("three/a.txt")).unwrap();
+        extract_zip(&three, &[]).unwrap();
+        assert_eq!(fs::read(dir.path().join("three/a (1).txt")).unwrap(), b"x");
+    }
+
+    #[test]
+    fn names_that_read_as_neither_encoding_are_kept_as_the_library_read_them() {
+        // Half of a pair in Shift-JIS, and no UTF-8.
+        let raw = [b'a', 0x82];
+        assert_eq!(entry_name(&raw, Some("a?")), "a?");
+        assert_eq!(entry_name(&raw, None), "a\u{FFFD}");
+        assert_eq!(folder_for(Path::new("..")), Path::new("..").join("archive"));
+    }
+
+    #[test]
+    fn files_locked_with_different_passwords_stop_the_unpacking() {
+        let dir = tempfile::tempdir().unwrap();
+        let archive = dir.path().join("two.zip");
+        let mut w = zip::ZipWriter::new(fs::File::create(&archive).unwrap());
+        for (name, password) in [("a.txt", "one"), ("b.txt", "two")] {
+            let options =
+                SimpleFileOptions::default().with_aes_encryption(zip::AesMode::Aes256, password);
+            w.start_file(name, options).unwrap();
+            w.write_all(b"hello").unwrap();
+        }
+        w.finish().unwrap();
+        assert!(extract_zip(&archive, &["one".into()]).is_err());
+        assert_eq!(fs::read(dir.path().join("two/a.txt")).unwrap(), b"hello");
+        assert!(!dir.path().join("two/b.txt").exists());
+        assert!(archive.exists());
+    }
+
+    #[test]
+    fn a_file_that_is_there_is_never_replaced() {
+        let dir = tempfile::tempdir().unwrap();
+        let archive = dir.path().join("pack.zip");
+        let zip = |entries: &[(&str, &[u8])]| {
+            let mut w = zip::ZipWriter::new(fs::File::create(&archive).unwrap());
+            for (name, body) in entries {
+                w.start_file(*name, SimpleFileOptions::default()).unwrap();
+                w.write_all(body).unwrap();
+            }
+            w.finish().unwrap();
+        };
+        let at = |name: &str| dir.path().join("pack").join(name);
+        let big = vec![7u8; 200_000];
+        zip(&[("a.txt", b"hello"), ("big.bin", &big), ("dir", b"file")]);
+        fs::create_dir_all(at("dir")).unwrap();
+        // The same archive again adds nothing.
+        for _ in 0..2 {
+            extract_zip(&archive, &[]).unwrap();
+            assert_eq!(fs::read(at("a.txt")).unwrap(), b"hello");
+            assert_eq!(fs::read(at("big.bin")).unwrap(), big);
+            assert_eq!(fs::read(at("dir (1)")).unwrap(), b"file");
+            assert_eq!(fs::read_dir(dir.path().join("pack")).unwrap().count(), 4);
+        }
+        // One changed since stays as it is, whatever its size.
+        for mine in ["HELLO", "my own notes"] {
+            fs::write(at("a.txt"), mine).unwrap();
+            extract_zip(&archive, &[]).unwrap();
+            assert_eq!(fs::read(at("a.txt")).unwrap(), mine.as_bytes());
+            assert_eq!(fs::read(at("a (1).txt")).unwrap(), b"hello");
+            assert!(!at("a (2).txt").exists());
+        }
+        // Two entries whose names are the same once cleaned both stay.
+        zip(&[("1?.txt", b"one"), ("1*.txt", b"two")]);
+        extract_zip(&archive, &[]).unwrap();
+        let bodies: Vec<Vec<u8>> = fs::read_dir(dir.path().join("pack"))
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .filter(|p| p.file_name().unwrap().to_string_lossy().starts_with('1'))
+            .map(|p| fs::read(p).unwrap())
+            .collect();
+        assert_eq!(bodies.len(), 2, "{bodies:?}");
+        let left =
+            |e: io::Result<fs::DirEntry>| e.unwrap().path().extension() == Some("part".as_ref());
+        assert!(!fs::read_dir(at("")).unwrap().any(left));
+    }
+
+    #[test]
+    fn nothing_is_placed_outside_the_folder() {
+        let folder = Path::new("pack");
+        let inner = Path::new("art").join("a.txt");
+        assert_eq!(inside(folder, &inner), Some(folder.join(&inner)));
+        // A path of its own would replace the folder's.
+        assert_eq!(inside(folder, &std::env::temp_dir()), None);
+    }
+
+    #[test]
+    fn a_file_keeps_its_part_name_when_no_name_is_free() {
+        let dir = tempfile::tempdir().unwrap();
+        let (part, out) = (dir.path().join("x.part"), dir.path().join("a.txt"));
+        fs::write(&part, "new").unwrap();
+        fs::write(&out, "mine").unwrap();
+        fs::write(dir.path().join("a (1).txt"), "also mine").unwrap();
+        let error = place_among(&part, &out, 2).unwrap_err();
+        assert_eq!(error.to_string(), "no free name for an unpacked file");
+        assert_eq!(fs::read(&out).unwrap(), b"mine");
+        assert_eq!(fs::read(&part).unwrap(), b"new");
+        place_among(&part, &out, 3).unwrap();
+        assert_eq!(fs::read(dir.path().join("a (2).txt")).unwrap(), b"new");
+    }
+
+    #[test]
+    fn files_that_cannot_be_read_are_not_taken_for_the_same() {
+        struct Broken;
+        impl Read for Broken {
+            fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+                Err(io::Error::other("the drive is gone"))
+            }
+        }
+        let whole = || io::Cursor::new(b"abc".to_vec());
+        assert!(same_bytes(&mut whole(), &mut whole(), 3).unwrap());
+        assert!(same_bytes(&mut Broken, &mut whole(), 3).is_err());
+        assert!(same_bytes(&mut whole(), &mut Broken, 3).is_err());
+        let dir = tempfile::tempdir().unwrap();
+        let there = dir.path().join("a");
+        fs::write(&there, "abc").unwrap();
+        let gone = dir.path().join("b");
+        assert!(same_content(&gone, &there).is_err());
+        assert!(same_content(&there, &gone).is_err());
+    }
+
+    /// Something in the way of the file being written: the unpacking says so
+    /// and leaves nothing looking whole.
+    #[test]
+    fn a_file_that_cannot_be_written_stops_the_unpacking() {
+        let dir = tempfile::tempdir().unwrap();
+        let archive = dir.path().join("pack.zip");
+        zip_of(&archive, &[("a.txt", b"hello")]);
+        let folder = dir.path().join("pack");
+        let _step = crate::seam::testing::at("unpack", folder.display(), |part| {
+            fs::create_dir(part).unwrap();
+        });
+        assert!(extract_zip(&archive, &[]).is_err());
+        assert!(!folder.join("a.txt").exists());
+    }
+
+    #[test]
+    fn a_damaged_archive_is_an_error_and_is_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let archive = dir.path().join("bad.zip");
+        let mut w = zip::ZipWriter::new(fs::File::create(&archive).unwrap());
+        let stored =
+            SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+        w.start_file("a.txt", stored).unwrap();
+        w.write_all(b"the right bytes").unwrap();
+        w.finish().unwrap();
+        let mut bytes = fs::read(&archive).unwrap();
+        let at = bytes.windows(5).position(|w| w == b"right").unwrap();
+        bytes[at] = b'w';
+        fs::write(&archive, &bytes).unwrap();
+        assert!(extract_zip(&archive, &[]).is_err());
+        assert_eq!(fs::read(&archive).unwrap(), bytes);
+        // Nor is the damaged file left looking whole.
+        assert_eq!(fs::read_dir(dir.path().join("bad")).unwrap().count(), 0);
     }
 }

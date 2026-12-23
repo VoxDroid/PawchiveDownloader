@@ -29,7 +29,7 @@ export async function saveTextFile(
     setTimeout(() => URL.revokeObjectURL(url), 1000);
     return name;
   }
-  const ext = name.split('.').pop() ?? 'txt';
+  const ext = name.split('.').pop()!;
   const path = await pickSavePath(title, name, [FILTERS[ext] ?? FILTERS.txt!]);
   if (!path) return null;
   await call<void>('write_text_file', { path, text });

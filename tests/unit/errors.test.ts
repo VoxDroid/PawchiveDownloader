@@ -8,6 +8,9 @@ describe('describeError', () => {
       /cannot be written to/,
     );
     expect(describeError('no connection')).toMatch(/waiting for the network/);
+    expect(describeError('HTTP 404 (missing: a (1).png, b.png)')).toBe(
+      'Not in the archive: a (1).png, b.png. Not on the server (HTTP 404)',
+    );
     expect(describeError('got a web page instead of the file')).toMatch(/web page/);
     expect(describeError('the file does not match its checksum')).toMatch(/checksum/);
     // The exact texts of the Rust side (HostError::WrongKey, the 509 message).
@@ -21,6 +24,22 @@ describe('describeError', () => {
     ).toMatch(/transfer limit/);
     expect(describeError('internal error (task 7 panicked)')).toMatch(/report it/);
     expect(describeError('timed out')).toMatch(/too long/);
+  });
+
+  it('knows every other code the Rust side sends', () => {
+    for (const [code, text] of [
+      ['storage-access', /cannot save files yet/],
+      ['no-app', /No app on this device/],
+      ['too-large', /too big/],
+      ['not-text', /not a text file/],
+      ['file-type', /cannot be opened here/],
+      ['could not connect', /Could not reach the server/],
+      ['connection dropped', /interrupted/],
+      ['the disk is full', /disk is full/],
+      ['permission denied', /does not take files/],
+      ["the site's media servers are not answering (n1.pawchive.pw)", /overloaded/],
+    ] as const)
+      expect(describeError(code), code).toMatch(text);
   });
 
   it('explains HTTP statuses', () => {

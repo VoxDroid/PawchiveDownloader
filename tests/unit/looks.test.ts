@@ -3,8 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { DEFAULT_SETTINGS, LOOKS } from '../../src/lib/types';
 import Empty from '../../src/ui/components/Empty.svelte';
 import Icon from '../../src/ui/components/Icon.svelte';
-import { ICON_PATHS } from '../../src/ui/icon-paths.generated';
-import type { IconName } from '../../src/ui/icons.generated';
+import { ICONS, type IconName } from '../../src/ui/icons';
 import {
   iconSketch,
   isHandLook,
@@ -16,7 +15,6 @@ import {
   hash,
   hatch,
   jitter,
-  length,
   parsePath,
   resample,
   rng,
@@ -29,7 +27,7 @@ import {
 import { activeLook, app, themeAttributes } from '../../src/ui/state/app.svelte';
 
 const HAND = LOOKS.filter(isHandLook);
-const NAMES = Object.keys(ICON_PATHS) as IconName[];
+const NAMES = Object.keys(ICONS) as IconName[];
 const square = (x0: number, y0: number, x1: number, y1: number): Contour => ({
   pts: [
     [x0, y0],
@@ -78,6 +76,39 @@ describe('path flattening', () => {
     }
   });
 
+  it('carries the bend of a curve on into the next one', () => {
+    const last = (d: string) => parsePath(d)[0]!.pts.at(-1)!;
+    const dip = (d: string) => Math.min(...parsePath(d)[0]!.pts.map((p) => p[1]));
+    // After a curve the smooth forms mirror its handle and swing below.
+    expect(dip('M0 0C0 10 10 10 10 0S20 -10 20 0')).toBeLessThan(-7);
+    expect(dip('M0 0Q5 10 10 0T20 0')).toBeLessThan(-4.9);
+    // After anything else they start straight.
+    expect(dip('M0 0L10 0T20 0')).toBeCloseTo(0);
+    expect(dip('M0 0S10 5 20 0')).toBeCloseTo(0);
+    expect(dip('M0 0Q5 10 10 0S20 5 20 0')).toBeCloseTo(0);
+    expect(dip('M0 0C0 10 10 10 10 0T20 0')).toBeCloseTo(0);
+    expect(last('m1 1s4 0 6 2')).toEqual([7, 3]);
+  });
+
+  it('turns an arc the way its flags say', () => {
+    const middle = (flags: string) => {
+      const { pts } = parsePath(`M0 0A10 10 0 ${flags} 10 10`)[0]!;
+      return pts[Math.floor(pts.length / 2)]!;
+    };
+    // The four arcs through the same two points: short or long, either side.
+    const near = (p: number[], x: number, y: number) => {
+      expect(p[0]).toBeCloseTo(x, 0);
+      expect(p[1]).toBeCloseTo(y, 0);
+    };
+    near(middle('0 1'), 7, 3);
+    near(middle('0 0'), 3, 7);
+    expect(middle('1 1')[0]).toBeGreaterThan(10);
+    expect(middle('1 0')[0]).toBeLessThan(0);
+    // An arc to where it starts draws nothing; straight up is not that.
+    expect(parsePath('M5 5A3 3 0 0 1 5 5')).toEqual([]);
+    expect(parsePath('M5 5A3 3 0 0 1 5 9')[0]!.pts.length).toBeGreaterThan(3);
+  });
+
   it('draws arcs as curves, with flags written together or apart', () => {
     for (const d of ['M0 0A5 5 0 0 1 10 0', 'M0 0a5 5 0 0110 0', 'M0,0 A5,5,0,0,1,10,0']) {
       const [c] = parsePath(d);
@@ -119,16 +150,14 @@ describe('path flattening', () => {
     }
   });
 
-  it('reads every icon into closed contours', () => {
+  it('reads every icon, inside its box, with solid shapes closed', () => {
     for (const name of NAMES) {
-      const contours = parsePath(ICON_PATHS[name]);
-      expect(contours.length, name).toBeGreaterThan(0);
-      for (const c of contours) {
-        expect(c.closed, name).toBe(true);
-        expect(
-          c.pts.every(([x, y]) => x >= -1 && x <= 25 && y >= -1 && y <= 25),
-          name,
-        ).toBe(true);
+      const { t = '', s = '', f = '' } = ICONS[name];
+      expect(t + s + f, name).not.toBe('');
+      for (const c of [...parsePath(t), ...parsePath(f)]) expect(c.closed, name).toBe(true);
+      for (const [x, y] of [t, s, f].flatMap(parsePath).flatMap((c) => c.pts)) {
+        expect(Math.min(x, y), name).toBeGreaterThanOrEqual(0);
+        expect(Math.max(x, y), name).toBeLessThanOrEqual(32);
       }
     }
   });
@@ -189,7 +218,10 @@ describe('hand drawing', () => {
   it('spaces points evenly along a line', () => {
     const P = resample(square(0, 0, 10, 10).pts, true, 1);
     expect(P).toHaveLength(40);
-    expect(length(P, true)).toBeCloseTo(40);
+    P.forEach(([x, y], i) => {
+      const [nx, ny] = P[(i + 1) % P.length]!;
+      expect(Math.hypot(nx - x, ny - y)).toBeCloseTo(1);
+    });
   });
 
   it('is the same for the same seed and differs for another', () => {
@@ -214,6 +246,21 @@ describe('hand drawing', () => {
     expect(P.length).toBeGreaterThan(resample(square(0, 0, 10, 10).pts, true, 0.5).length);
   });
 
+  it('makes nothing of a shape without a size', () => {
+    const dot = { pts: [[3, 3]] as [number, number][], closed: true };
+    expect(stroke(dot, rng(1), 0.2)).toEqual([[3, 3]]);
+    expect(toPath([dot])).toBe('');
+    // Out and back again: no side to drift to.
+    const there: Contour = {
+      pts: [
+        [0, 0],
+        [0.5, 0],
+      ],
+      closed: true,
+    };
+    expect(jitter(there, rng(1), 0.3).pts.flat().every(Number.isFinite)).toBe(true);
+  });
+
   it('hatches inside a shape and leaves its holes empty', () => {
     const outer = square(0, 0, 10, 10);
     const lines = hatch([outer], 2, 0, 0);
@@ -223,6 +270,8 @@ describe('hand drawing', () => {
     const hole: Contour = { pts: [...square(4, 4, 6, 6).pts].reverse(), closed: true };
     const split = hatch([outer, hole], 2, 0, 0);
     expect(split).toHaveLength(6);
+    // Which way round the hole is drawn makes no difference.
+    expect(hatch([outer, square(4, 4, 6, 6)], 2, 0, 0)).toHaveLength(6);
   });
 });
 
@@ -293,13 +342,14 @@ describe('looks in the app', () => {
     const icon = render(Icon, { name: 'download' });
     expect(icon.container.querySelector('svg.hand')).toBeNull();
     icon.unmount();
+    // The cat stays, in ink like in the standard look.
     const page = render(Empty, { title: 'Nothing yet' });
-    expect(page.container.querySelector('.mascot')).toBeNull();
+    expect(page.container.querySelector('.mascot')).not.toBeNull();
   });
 
   it('redraw icons and keep the plain outline for Standard', () => {
     const { container, unmount } = render(Icon, { name: 'download' });
-    expect(container.querySelectorAll('path')).toHaveLength(1);
+    expect(container.querySelectorAll('path')).toHaveLength(2);
     expect(container.querySelector('svg.hand')).toBeNull();
     unmount();
     app.settings.look = 'sketchbook';
@@ -308,7 +358,7 @@ describe('looks in the app', () => {
     expect(drawn.container.querySelectorAll('path').length).toBeGreaterThan(1);
   });
 
-  it('show the mascot on empty pages, not on failures or compact ones', () => {
+  it('show the cat on empty pages in every look, not on failures or compact ones', () => {
     app.settings.look = 'neon';
     const page = render(Empty, { title: 'Nothing yet' });
     expect(page.container.querySelector('.mascot')).not.toBeNull();
@@ -321,6 +371,6 @@ describe('looks in the app', () => {
     compact.unmount();
     app.settings.look = 'standard';
     const plain = render(Empty, { title: 'Nothing yet' });
-    expect(plain.container.querySelector('.mascot')).toBeNull();
+    expect(plain.container.querySelector('.mascot')).not.toBeNull();
   });
 });

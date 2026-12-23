@@ -11,8 +11,10 @@ import {
   type Params,
 } from '../../lib/i18n';
 import { api, on } from '../../lib/api';
+import { jobRefresher } from '../../lib/jobs';
 import {
   DEFAULT_SETTINGS,
+  LIGHT_THEMES,
   resolveLocale,
   type AppInfo,
   type JobSummary,
@@ -50,6 +52,8 @@ export const app = $state({
   } as QueueStatus,
 });
 
+const refreshed = jobRefresher();
+
 const logListeners = new Set<(entry: LogEntry) => void>();
 const linkListeners = new Set<(text: string) => void>();
 
@@ -82,7 +86,7 @@ export function startApp(): Promise<void> {
     forced.addEventListener('change', (e) => (app.forcedColors = e.matches));
     await Promise.all([
       on<JobSummary[]>('jobs', (jobs) => {
-        app.jobs = jobs;
+        app.jobs = refreshed(app.jobs, jobs);
       }),
       on<Settings>('settings', applySettings),
       on<QueueStatus>('queue', (q) => {
@@ -173,6 +177,24 @@ export function activeLook(): Look {
   return app.forcedColors ? 'standard' : app.settings.look;
 }
 
+/**
+ * What a theme uses in place of the default purple, so that its menu and
+ * title bar belong to it. A color picked by hand is used as it is.
+ */
+const THEME_ACCENT: Partial<Record<string, string>> = {
+  paper: '#a8743a',
+  mint: '#1f9a76',
+  plum: '#b45cf0',
+  forest: '#2fae78',
+  ember: '#d9582c',
+  ocean: '#2f8fe0',
+  cherry: '#e0416e',
+};
+
+export function themeAccent(theme: string, accent: string): string {
+  return (accent === DEFAULT_SETTINGS.accent && THEME_ACCENT[theme]) || accent;
+}
+
 export function themeAttributes(): {
   theme: string;
   look: string;
@@ -198,7 +220,7 @@ export function themeAttributes(): {
   return {
     theme,
     look: look ? chosen : 'standard',
-    accent: look?.accent ?? s.accent,
+    accent: look?.accent ?? themeAccent(theme, s.accent),
     motion: reduce ? 'reduced' : 'full',
   };
 }
@@ -212,6 +234,8 @@ export function themeDocument(): void {
       el.dataset.theme = attrs.theme;
       el.dataset.look = attrs.look;
       el.dataset.motion = attrs.motion;
+      // The table is for those who want much in view: everything closer.
+      el.dataset.dense = app.settings.postView === 'table' ? 'on' : 'off';
       el.dataset.blur = app.settings.blurPreviews ? 'on' : 'off';
       el.style.setProperty('--accent', attrs.accent);
     }
@@ -220,7 +244,7 @@ export function themeDocument(): void {
     if (isAndroid()) {
       const color = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim();
       if (/^#[0-9a-f]{6}$/i.test(color)) {
-        void api.setSystemBars(attrs.theme !== 'light', color).catch(() => undefined);
+        void api.setSystemBars(!LIGHT_THEMES.includes(attrs.theme), color).catch(() => undefined);
       }
     }
   });
@@ -248,6 +272,11 @@ export function isFinished(job: JobSummary): boolean {
   return job.status === 'done' || job.status === 'failed' || job.status === 'cancelled';
 }
 
+/** How much of a download is there: the files so far and parts of the running ones. */
+export function filesDone({ stats: s }: JobSummary): number {
+  return s.done + s.failed + s.skipped + (s.partial ?? 0);
+}
+
 export function overallProgress(jobs: readonly JobSummary[]): {
   active: number;
   ratio: number;
@@ -260,7 +289,7 @@ export function overallProgress(jobs: readonly JobSummary[]): {
   let total = 0;
   let speed = 0;
   for (const job of running) {
-    done += job.stats.done + job.stats.failed + job.stats.skipped + (job.stats.partial ?? 0);
+    done += filesDone(job);
     total += job.stats.total;
     speed += job.speed;
   }

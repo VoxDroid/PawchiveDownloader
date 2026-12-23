@@ -52,8 +52,9 @@ It is the successor of [KemonoDownloader](#coming-from-kemonodownloader), and it
 | **Never stuck**         | dead media servers detected in seconds, thumbnails as a fallback, failed files retried later                           |
 | **An offline Library**  | everything in your download folders by creator and post, with zoom, full screen and videos                             |
 | **6 hand-drawn looks**  | Night ink, Sketchbook, Riso print, Blueprint, Neon and Sticker pack, each [redrawing the whole app](#hand-drawn-looks) |
+| **4 layouts**           | from one small window to a sortable table with the download list always in view; [pick one in Settings](#layouts)      |
 | **9 languages**         | English, Japanese, Korean, Chinese, Spanish, Portuguese, Russian, German, French                                       |
-| **About 300 tests**     | Rust engine, interface and end-to-end, run on Windows, macOS and Linux for every change                                |
+| **Over 1,000 tests**    | Rust engine, interface and end-to-end, run on Windows, macOS and Linux for every change                                |
 
 How it compares with the other Pawchive, Kemono and Coomer downloaders (checked again on 11 December 2026): [docs/COMPARISON.md](docs/COMPARISON.md).
 
@@ -67,7 +68,7 @@ Pawchive Downloader is the successor of [KemonoDownloader](https://github.com/Vo
 
 - The same three sites, and old kemono.su and coomer.su links still open.
 - The polite request limits KemonoDownloader introduced: at most five downloads and one new request per second per site, a user agent that says who is asking, and a shared wait when a site answers 429.
-- History and favorites, thumbnails when a media server is down, Tor and custom proxies, and the Midnight, Graphite, Plum, Forest and Ember themes (now joined by Light).
+- History and favorites, thumbnails when a media server is down, Tor and custom proxies, and the Midnight, Graphite, Plum, Forest and Ember themes (now joined by Light and five more).
 
 **What is new** is most of this README: resumable, checksum-verified downloads, Mega, Google Drive, Dropbox, Pixeldrain, GoFile and MediaFire, ZIP unpacking, creator search, the watchlist, automatic retries, the tray and nine languages. KemonoDownloader's README has a [side-by-side comparison](https://github.com/VoxDroid/KemonoDownloader#moving-to-pawchive-downloader).
 
@@ -146,6 +147,7 @@ Pair the two once: in the app, open **Settings > Browser extension**, turn it on
 | Feature             | What it does                                                                                                                                                                                                                                                                                                                        |
 | ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Download queue      | Pause, resume, cancel, retry and reorder downloads; follow speed, progress and every item, retry single files, open folders.                                                                                                                                                                                                        |
+| Plain reasons       | A download with failed files says why in plain words and what to do about it.                                                                                                                                                                                                                                                       |
 | Automatic retries   | Failed files go back in the queue by themselves after a chosen time, up to three times. Retry everything at once or export the failed list.                                                                                                                                                                                         |
 | Download window     | Start downloads only at chosen times (for example at night); the computer is kept awake while they run.                                                                                                                                                                                                                             |
 | Disk space guard    | New downloads wait instead of failing when the drive is nearly full, and go on by themselves.                                                                                                                                                                                                                                       |
@@ -166,17 +168,18 @@ Pair the two once: in the app, open **Settings > Browser extension**, turn it on
 
 **Interface**
 
-| Feature          | What it does                                                                                                                                                                                                                                                                                   |
-| ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Nine languages   | English, Japanese, Korean, Simplified Chinese, Spanish, Brazilian Portuguese, Russian, German and French, switchable live.                                                                                                                                                                     |
-| Six themes       | Midnight, Graphite, Plum, Forest, Ember and Light, or Match system, with six accent colors or your own.                                                                                                                                                                                        |
-| Hand-drawn looks | Night ink, Sketchbook, Riso print, Blueprint, Neon and Sticker pack. Each redraws every icon in its own style and brings its own colors, paper, panels and buttons, with a waving cat on empty pages; Standard keeps your theme and accent. [See them](#hand-drawn-looks).                     |
-| Compact mode     | The sidebar folds to icons (Ctrl+B); tooltips float above everything and never get cut off.                                                                                                                                                                                                    |
-| Settings search  | Find any setting by typing (Ctrl+F).                                                                                                                                                                                                                                                           |
-| Privacy blur     | Thumbnails, avatars, banners and the Library stay blurred until pointed at, for sharing the screen or working in public.                                                                                                                                                                       |
-| Typography       | JetBrains Mono Nerd Font throughout; every icon is drawn from the font's own outlines, centered on its shape.                                                                                                                                                                                  |
-| Keyboard         | Ctrl+L link bar, Ctrl+V paste a link, Ctrl+Shift+B batch, Ctrl+B sidebar, Ctrl+1 to Ctrl+9 pages, Ctrl+, settings, Ctrl+F settings search, Alt+Left and Alt+Right back and forward; in the viewers arrows, + and -, 0, 1, F, Space and Esc. The full list is in Settings > Keyboard shortcuts. |
-| Network          | System proxy, no proxy, a custom HTTP, HTTPS or SOCKS5 proxy, or Tor; a total speed limit.                                                                                                                                                                                                     |
+| Feature          | What it does                                                                                                                                                                                                                                                                                                                                                                         |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Nine languages   | English, Japanese, Korean, Simplified Chinese, Spanish, Brazilian Portuguese, Russian, German and French, switchable live.                                                                                                                                                                                                                                                           |
+| Eleven themes    | Midnight, Graphite, Plum, Forest, Ember, Ocean, Cherry, Pitch black, Light, Paper and Mint, or Match system, with six accent colors or your own.                                                                                                                                                                                                                                     |
+| Hand-drawn looks | Night ink, Sketchbook, Riso print, Blueprint, Neon and Sticker pack. Each redraws every icon in its own style and brings its own colors, paper, panels and buttons, with a waving cat on empty pages; Standard keeps your theme and accent. [See them](#hand-drawn-looks).                                                                                                           |
+| Layouts          | Simple, Standard, Power and Gallery arrange the window differently, with every feature in each; switch single parts for your own mix. [See them](#layouts).                                                                                                                                                                                                                          |
+| Compact mode     | The sidebar folds to icons (Ctrl+B), and pages you rarely need wait under More; tooltips float above everything and never get cut off.                                                                                                                                                                                                                                               |
+| Settings search  | Find any setting by typing (Ctrl+F; it goes to the search field of the other pages, too).                                                                                                                                                                                                                                                                                            |
+| Privacy blur     | Thumbnails, avatars, banners and the Library stay blurred until pointed at, for sharing the screen or working in public.                                                                                                                                                                                                                                                             |
+| Typography       | JetBrains Mono throughout, with icons drawn for the app: two tones, large, and the same in every page. The logo takes the colors of your theme and look.                                                                                                                                                                                                                             |
+| Keyboard         | Ctrl+L link bar, Ctrl+V paste a link, Ctrl+Shift+B batch, Ctrl+B sidebar, Ctrl+1 to Ctrl+9 pages, Ctrl+, settings, Ctrl+F search on the page, Up and Down through posts, with Shift to pick them on the way, Ctrl+A all of them, Alt+Left and Alt+Right back and forward; in the viewers arrows, + and -, 0, 1, F, Space and Esc. The full list is in Settings > Keyboard shortcuts. |
+| Network          | System proxy, no proxy, a custom HTTP, HTTPS or SOCKS5 proxy, or Tor, for every request and every picture; a total speed limit. Connection help finds out why a site cannot be reached and sets up Tor or a VPN program running on the computer.                                                                                                                                     |
 
 ## Screenshots
 
@@ -191,6 +194,16 @@ Pair the two once: in the app, open **Settings > Browser extension**, turn it on
 | ![Settings](docs/screenshots/settings.png)                                 | ![Pairing with the browser extension](docs/screenshots/pairing.png)    |
 | ![Batch queue, light theme](docs/screenshots/batch-light.png)              | ![The welcome screen of a first start](docs/screenshots/setup.png)     |
 | ![Organize downloaded files on the Tools page](docs/screenshots/tools.png) | ![Picking a hand-drawn look in Settings](docs/screenshots/looks.png)   |
+
+### Layouts
+
+Settings > Layout only moves things around: every feature is in all four. New installs start in Simple; the button beside Minimize goes to the small window and back.
+
+| ![Simple](docs/screenshots/layout-simple.png)         | ![Standard](docs/screenshots/creator.png)          |
+| ----------------------------------------------------- | -------------------------------------------------- |
+| **Simple**: one small window. Paste, pick, done       | **Standard**: menu, posts and details side by side |
+| ![Power](docs/screenshots/layout-power.png)           | ![Gallery](docs/screenshots/layout-gallery.png)    |
+| **Power**: a sortable table and the downloads in view | **Gallery**: big pictures first                    |
 
 ### Hand-drawn looks
 
@@ -240,8 +253,8 @@ The same app runs on Android 8.0 and newer, on phones and tablets. Phones get a 
 The first time it starts, the app asks for its language and the download folder (on Android, for the access it needs instead).
 
 1. Copy a link from pawchive.pw, kemono.cr or coomer.st and paste it into the bar at the top of **Browse** (or press Ctrl+L, or drag the link onto the window; on Android, share it to the app). Or type a creator's name to search.
-2. A post opens with its files, a creator with their posts. Pick what you want and filter by type, title or date.
-3. In the bar at the bottom choose **Separate files**, **ZIP archive** or **Thumbnails**, whether to save the post text, skip files you have and follow outside links, and where to save. Press **Download**.
+2. A post opens with its files, a creator with their posts. Pick what you want; **Filters** narrows posts down by title or date.
+3. Press **Download**. Beside it you choose whether to save the post text, skip files you have and where to save; **More options** has **Separate files**, **ZIP archive** or **Thumbnails**, files from outside links and file filters.
 4. Follow it in **Downloads**, or close the window: the app keeps working in the tray and tells you when it is done. On Android it keeps working in the background, with its progress in a notification.
 
 To queue many links at once, open **Batch** (Ctrl+Shift+B). To follow a creator, press **Watch** on their page.
@@ -256,6 +269,8 @@ Files go into your download folder, arranged by templates you can change in **Se
 | File        | `{index:2}_{filename}`                                                    |
 | ZIP archive | `{creator} - {published:YYYY-MM-DD} {title} [{post_id}]`                  |
 
+To have everything of a creator in one folder instead of a folder for each post, set **Settings > Downloads > Folders** to **Folder per creator**. Files of different posts are always all kept: when two have the same name, the second gets the ID of its post, as in `04_Map [174858940].jpg`, or a number if you chose to keep both.
+
 Tokens: `{site}` `{service}` `{creator}` `{creator_id}` `{post_id}` `{title}` `{published}` `{added}` `{date}` `{index}` `{count}` `{name}` `{filename}` `{ext}` `{hash}` `{role}`. Dates take a format (`{published:YYYY/MM}`), `{index}` a width (`{index:3}` gives `007`) and `{hash}` a length (`{hash:8}`).
 
 Every value is cleaned so names are valid on Windows, macOS and Linux, cannot hide their real extension and can never point outside the download folder.
@@ -264,13 +279,14 @@ Every value is cleaned so names are valid on Windows, macOS and Linux, cannot hi
 
 | Group                  | Settings                                                                                                                                                                                                                                                                                                                                                                                            |
 | ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Layout                 | Simple, Standard, Power or Gallery; side menu, details beside posts, download list, how posts are shown                                                                                                                                                                                                                                                                                             |
 | Appearance             | Language, look, theme, accent color, animations, blur previews                                                                                                                                                                                                                                                                                                                                      |
 | Downloads              | Download folder, default format, fast mode, simultaneous downloads (up to 5), time between requests (at least 1 s), speed limit, retries, automatic retries, download window, keep awake, free space to keep, existing files, duplicate skipping, checksums, preview-only files, thumbnail fallback, post text, metadata, outside links, links file, comments, announcements, unpacking, file types |
 | File names             | Folder, file and ZIP templates, words to remove                                                                                                                                                                                                                                                                                                                                                     |
 | Filters                | Keywords, skip words, where to look, newest posts, file types and names to keep or skip                                                                                                                                                                                                                                                                                                             |
 | Browser extension      | Accept downloads from the browser, pairing (a code withdrawn after five wrong tries), paired browsers and when each was last seen                                                                                                                                                                                                                                                                   |
 | ZIP archives           | Part size or one archive per post, videos beside the archive                                                                                                                                                                                                                                                                                                                                        |
-| Network                | Proxy (system, none, custom, Tor), proxy address                                                                                                                                                                                                                                                                                                                                                    |
+| Network                | Connection help, proxy (system, none, custom, Tor), proxy address                                                                                                                                                                                                                                                                                                                                   |
 | Background and startup | Keep running in the tray, start at sign-in, start in the tray, copied links, notifications (and private notifications), watchlist interval, update check, history, log detail                                                                                                                                                                                                                       |
 | Keyboard shortcuts     | The shortcuts of the whole app, for reference                                                                                                                                                                                                                                                                                                                                                       |
 | Data                   | Settings export and import, full backup and restore, open the data folder, forget remembered files, reset                                                                                                                                                                                                                                                                                           |
@@ -323,7 +339,10 @@ pnpm app:dev        # run the app with hot reload
 pnpm dev            # only the interface, in a browser, on demo data
 pnpm check          # lint, format, types, translations, interface tests
 pnpm test:rust      # Rust unit and integration tests
+pnpm test:rust:coverage  # the same, and all of the code must be reached (Windows)
 pnpm test:e2e       # interface tests in a browser (Playwright)
+pnpm test:coverage  # interface tests that must reach every line and branch
+pnpm test:e2e:coverage  # the same for the pages, in a browser
 pnpm screenshots    # README screenshots from the demo data (SHOTS=android: phone only)
 pnpm icons          # render the icon with Blender
 ```
@@ -336,7 +355,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE
 src-tauri/            Rust: the app and its download engine
   src/pawchive/       sites (Pawchive, Kemono, Coomer), API client, creator lists, links, relay
   src/hosts/          Mega (with decryption), Drive, Dropbox, Pixeldrain, GoFile, MediaFire
-  src/net/            HTTP client, rate limiter, speed limit
+  src/net/            HTTP client, rate limiter, speed limit, proxies, Connection help, site pictures
   src/naming/         templates and safe file names
   src/jobs/           job model, filters, planning, engine, transfers, ZIP, unpacking
   src/store/          SQLite library: queue, history, hashes, watchlist, favorites, read marks
@@ -346,7 +365,8 @@ src-tauri/            Rust: the app and its download engine
   src/bridge.rs       the browser extension's local server
   src/power.rs        keep-awake, free space, sleep and shut down
   src/watch.rs        scheduled watchlist checks
-  src/app.rs          window, tray, notifications, clipboard, live updates
+  src/app.rs          tray, notifications, clipboard, live updates
+  src/window.rs       the window: its size, and changing between layouts
   src/android.rs      Android: file access, the download service, opening files, shared links
   gen/android/        the Android project (Kotlin: the activity, ShellPlugin, DownloadService)
   src/commands.rs     what the interface can call
@@ -356,7 +376,7 @@ src/                  Svelte 5 interface
   ui/                 components, layout, theme, hand-drawn looks, state
   lib/                bridge to Rust, demo backend, translations, helpers
 tests/                Vitest unit and component tests, Playwright UI tests
-scripts/              font subsetting, icon outlines, icon rendering, translations, screenshots
+scripts/              font subsetting, app icon rendering, translations, screenshots
 docs/                 architecture, extension bridge, translating, screenshots
 ```
 

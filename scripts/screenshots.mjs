@@ -3,7 +3,8 @@
 //
 // Usage: pnpm screenshots   (starts `pnpm dev` itself if it is not running)
 // Set PW_CHANNEL=msedge to use an installed Edge, SHOTS=android for the
-// phone screenshots only (the Android layout, from `?platform=android`).
+// phone screenshots only (the Android layout, from `?platform=android`) or
+// SHOTS=layouts for the layouts only.
 import { spawn } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import { chromium } from '@playwright/test';
@@ -69,7 +70,7 @@ async function phoneShots() {
   const bar = phone.getByRole('textbox', { name: /Paste a Pawchive/ });
   await bar.fill('https://pawchive.pw/patreon/user/48151623');
   await bar.press('Enter');
-  await phone.getByText('50 of 50 loaded').waitFor();
+  await phone.getByText('50 of 214 loaded').first().waitFor();
   const rows = phone.getByRole('option');
   await rows.nth(1).click();
   await rows.nth(2).click();
@@ -92,16 +93,46 @@ async function phoneShots() {
   await snap('android-settings');
 
   await tab('library');
-  await phone
-    .getByText(/^\d+ images$/)
-    .first()
-    .waitFor();
+  await phone.locator('article.post .grid button').first().waitFor();
   await snap('android-library');
   await phone.close();
 }
 
 if (process.env.SHOTS === 'android') {
   await phoneShots();
+  await browser.close();
+  server?.kill();
+  process.exit(0);
+}
+
+/** The same creator in each layout; Standard is the `creator` picture. */
+async function layoutShots() {
+  const sizes = {
+    simple: { width: 420, height: 720 },
+    power: { width: 1280, height: 800 },
+    gallery: { width: 1280, height: 800 },
+  };
+  for (const [name, viewport] of Object.entries(sizes)) {
+    const view = await browser.newPage({ viewport, deviceScaleFactor: 1.5 });
+    await view.goto(`${BASE}/?layout=${name}`);
+    const bar = view.getByRole('textbox', { name: /Paste a Pawchive/ });
+    await bar.fill('https://pawchive.pw/patreon/user/48151623');
+    await bar.press('Enter');
+    await view.getByText('50 of 214 loaded').first().waitFor();
+    for (const i of [1, 2, 4]) await view.getByRole('option').nth(i).click();
+    await view.evaluate(() => {
+      for (const el of document.querySelectorAll('main, main *'))
+        if (el.scrollTop) el.scrollTo(0, 0);
+    });
+    await view.mouse.move(0, 0);
+    await view.waitForTimeout(900);
+    await view.screenshot({ path: `${OUT}/layout-${name}.png` });
+    console.log(`${OUT}/layout-${name}.png`);
+    await view.close();
+  }
+}
+if (process.env.SHOTS === 'layouts') {
+  await layoutShots();
   await browser.close();
   server?.kill();
   process.exit(0);
@@ -123,10 +154,14 @@ const page = await browser.newPage({
   viewport: { width: 1280, height: 800 },
   deviceScaleFactor: 1.5,
 });
-await page.goto(BASE);
-await page.getByRole('heading', { name: 'What would you like to download?' }).waitFor();
+await page.goto(`${BASE}/?layout=standard`);
+await page.getByRole('heading', { name: 'Drop a link on me' }).waitFor();
 
 async function shot(name) {
+  // The menu as it comes, folded again.
+  const more = page.locator('button.more[aria-expanded="true"]');
+  if (await more.count()) await more.click();
+  await page.mouse.move(0, 0);
   await page.waitForTimeout(700);
   await page.screenshot({ path: `${OUT}/${name}.png` });
   console.log(`${OUT}/${name}.png`);
@@ -139,16 +174,17 @@ async function open(url) {
 }
 
 async function nav(name) {
-  await page
-    .getByRole('navigation')
-    .getByRole('link', { name: new RegExp(`^${name}(?![a-z])`) })
-    .click();
+  const menu = page.getByRole('navigation').first();
+  const link = menu.getByRole('link', { name: new RegExp(`^${name}(?![a-z])`) });
+  // Most pages are folded away under More.
+  if (!(await link.isVisible())) await menu.locator('button.more').click();
+  await link.click();
 }
 
 await shot('browse');
 
 await open('https://pawchive.pw/patreon/user/48151623');
-await page.getByText('50 of 50 loaded').waitFor();
+await page.getByText('50 of 214 loaded').first().waitFor();
 const rows = page.getByRole('option');
 await rows.nth(1).click();
 await rows.nth(2).click();
@@ -196,6 +232,7 @@ await shot('history');
 await nav('Statistics');
 await page.getByRole('button', { name: 'Check now' }).click();
 await page.getByText(/files are missing/).waitFor();
+await page.evaluate(() => document.querySelector('main')?.scrollTo(0, 0));
 await shot('statistics');
 
 // Organize downloaded files, with the plan shown before anything moves.
@@ -207,13 +244,10 @@ await page.getByText('To move', { exact: true }).first().waitFor({ timeout: 30_0
 await shot('tools');
 
 await nav('Library');
-await page
-  .getByText(/^\d+ images$/)
-  .first()
-  .waitFor();
+await page.locator('article.post .grid button').first().waitFor();
 await shot('library');
 
-await page.locator('button.tile').nth(1).click();
+await page.locator('article.post .grid button').nth(1).click();
 await page.getByRole('toolbar', { name: 'Zoom' }).waitFor();
 await shot('library-viewer');
 await page.keyboard.press('Escape');
@@ -267,7 +301,7 @@ for (const [id, name] of Object.entries(looks)) {
   }
   await nav('Browse');
   await open('https://pawchive.pw/patreon/user/48151623');
-  await page.getByText('50 of 50 loaded').waitFor();
+  await page.getByText('50 of 214 loaded').first().waitFor();
   // Browse keeps the picked rows, so pick only what is not picked yet.
   for (const i of [1, 2, 4]) {
     if ((await rows.nth(i).getAttribute('aria-selected')) !== 'true') await rows.nth(i).click();
@@ -291,6 +325,7 @@ await page
 await noToast();
 await shot('batch-light');
 
+await layoutShots();
 await phoneShots();
 await browser.close();
 server?.kill();

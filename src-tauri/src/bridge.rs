@@ -630,4 +630,248 @@ mod tests {
         only_public_targets(&mut bare);
         assert_eq!(bare.links, ["https://files.example.com/pack.zip"]);
     }
+
+    /// The server itself, over 127.0.0.1: who may call what.
+    #[tokio::test]
+    async fn only_a_paired_extension_can_use_the_server() {
+        use serde_json::{json, Value};
+        let dir = tempfile::tempdir().unwrap();
+        // A site that is slow to answer: a job stays in its lookup.
+        let site = wiremock::MockServer::start().await;
+        wiremock::Mock::given(wiremock::matchers::any())
+            .respond_with(
+                wiremock::ResponseTemplate::new(404).set_delay(std::time::Duration::from_secs(20)),
+            )
+            .mount(&site)
+            .await;
+        let core = crate::testing::core_in(dir.path(), &site.uri());
+        let bridge = Arc::new(Bridge::default());
+        bridge.apply(Arc::clone(&core), false).await;
+        assert!(!bridge.status(&core).running);
+        bridge.apply(Arc::clone(&core), true).await;
+        let port = bridge.status(&core).port.expect("a free port");
+        // Asking again changes nothing.
+        bridge.apply(Arc::clone(&core), true).await;
+        assert_eq!(bridge.status(&core).port, Some(port));
+
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .pool_max_idle_per_host(0)
+            .build()
+            .unwrap();
+        let url = |path: &str| format!("http://127.0.0.1:{port}/v1/{path}");
+        let extension = "moz-extension://abc";
+        let send = |request: reqwest::RequestBuilder| async move {
+            let response = request.send().await.unwrap();
+            let status = response.status().as_u16();
+            let allowed = response
+                .headers()
+                .get("access-control-allow-origin")
+                .map(|v| v.to_str().unwrap().to_string());
+            let body = response.json::<Value>().await.unwrap_or(Value::Null);
+            (status, allowed, body)
+        };
+        let get = |path: &str| client.get(url(path)).header("origin", extension);
+        let post = |path: &str| client.post(url(path)).header("origin", extension);
+
+        // Web pages and other host names are turned away.
+        let web = client
+            .post(url("pair"))
+            .header("origin", "https://evil.example")
+            .json(&json!({ "code": "000000" }));
+        let (status, allowed, _) = send(web).await;
+        assert_eq!((status, allowed), (403, None));
+        let rebound = get("hello").header("host", "evil.example");
+        assert_eq!(send(rebound).await.0, 403);
+        let preflight = client
+            .request(reqwest::Method::OPTIONS, url("jobs"))
+            .header("origin", extension);
+        let (status, allowed, _) = send(preflight).await;
+        assert_eq!((status, allowed.as_deref()), (204, Some(extension)));
+        let (status, _, hello) = send(get("hello")).await;
+        assert_eq!((status, &hello["paired"]), (200, &json!(false)));
+
+        // Nothing but hello and pairing without a token.
+        let creator = json!({ "service": "patreon", "creatorId": "7" });
+        let job = json!({ "kind": "refs", "refs": [] });
+        for request in [
+            get("jobs"),
+            post("jobs").json(&job),
+            post("jobs/x/pause"),
+            post("watch").json(&creator),
+            post("unpair"),
+            get("jobs").header("authorization", "Bearer nope"),
+        ] {
+            assert_eq!(send(request).await.0, 401);
+        }
+        assert!(core.engine.summaries().is_empty());
+        assert!(core.watcher.list().is_empty());
+
+        // Pairing.
+        let (code, until) = bridge.start_pairing();
+        let status = bridge.status(&core);
+        assert_eq!(status.code.as_deref(), Some(code.as_str()));
+        assert_eq!(status.code_expires_at, Some(until));
+        for i in 0..MAX_CODE_ATTEMPTS {
+            let wrong = post("pair").json(&json!({ "code": format!("x{i}") }));
+            assert_eq!(send(wrong).await.0, 401);
+        }
+        let late = post("pair").json(&json!({ "code": code }));
+        assert_eq!(send(late).await.0, 401, "withdrawn");
+        assert_eq!(bridge.status(&core).code, None);
+        assert!(core
+            .log
+            .entries()
+            .iter()
+            .any(|e| e.message.starts_with("Pairing code withdrawn")));
+
+        let pair = |name: String| {
+            let (code, _) = bridge.start_pairing();
+            let request = post("pair").json(&json!({ "code": code, "name": name }));
+            async move {
+                let (status, _, body) = send(request).await;
+                assert_eq!(status, 200);
+                format!("Bearer {}", body["token"].as_str().unwrap())
+            }
+        };
+        let token = pair("  ".into()).await;
+        let second = pair("N".repeat(90)).await;
+        let paired = Bridge::pairings(&core);
+        assert_eq!(paired[0].name, "Browser extension");
+        assert_eq!(paired[1].name.len(), 60);
+        assert!(!format!("{paired:?}").contains(&token[7..]), "only hashes");
+
+        // When it was last seen is noted, but not on every call.
+        let seen = |at: Option<i64>| {
+            let mut list = Bridge::pairings(&core);
+            list[0].last_used_at = at;
+            core.store.set(PAIRING_KEY, &list).unwrap();
+        };
+        let last_seen = || Bridge::pairings(&core)[0].last_used_at;
+        let hello = || get("hello").header("authorization", &token);
+        seen(None);
+        assert_eq!(send(hello()).await.2["paired"], true);
+        assert!(last_seen().is_some());
+        let just_now = now_ms() - 1000;
+        seen(Some(just_now));
+        send(hello()).await;
+        assert_eq!(last_seen(), Some(just_now));
+
+        // Downloads go to the folder in Settings, wherever the caller says.
+        let elsewhere = dir.path().join("elsewhere");
+        let job = json!({
+            "kind": "refs",
+            "refs": [{ "service": "patreon", "creatorId": "7", "postId": "1" }],
+            "options": { "downloadDir": elsewhere },
+        });
+        let authed =
+            |request: reqwest::RequestBuilder| request.header("authorization", token.clone());
+        let (status, _, made) = send(authed(post("jobs")).json(&job)).await;
+        assert_eq!((status, &made["duplicate"]), (200, &json!(false)));
+        let id = made["jobId"].as_str().unwrap();
+        let folder = core.engine.summaries()[0].folder.clone();
+        assert!(!folder.contains("elsewhere"), "{folder}");
+        let (_, _, jobs) = send(authed(get("jobs"))).await;
+        assert_eq!(jobs[0]["id"], id);
+
+        // A post sent along keeps only what points at public hosts.
+        let posts = json!({
+            "kind": "posts",
+            "posts": [{ "post": {
+                "id": "2", "service": "patreon", "creatorId": "7", "title": "T",
+                "contentHtml": "<a href=\"http://127.0.0.1/a.zip\">a</a>",
+                "published": null, "added": null, "edited": null, "tags": [],
+                "files": [], "url": "https://pawchive.pw/patreon/user/7/post/2",
+                "nextId": null, "prevId": null, "incomplete": false,
+                "links": ["http://127.0.0.1/a.zip"], "passwords": [],
+            } }],
+        });
+        assert_eq!(send(authed(post("jobs")).json(&posts)).await.0, 200);
+
+        let status = || {
+            core.engine
+                .summaries()
+                .into_iter()
+                .find(|j| j.id == id)
+                .unwrap()
+                .status
+        };
+        use crate::jobs::model::JobStatus;
+        for (action, after) in [
+            ("pause", JobStatus::Paused),
+            ("resume", JobStatus::Resolving),
+            ("cancel", JobStatus::Cancelled),
+            // The lookup goes on.
+            ("retry", JobStatus::Resolving),
+            ("redownload", JobStatus::Resolving),
+        ] {
+            let path = format!("jobs/{id}/{action}");
+            assert_eq!(send(authed(post(&path))).await.0, 204, "{action}");
+            assert_eq!(status(), after, "{action}");
+        }
+        let path = format!("jobs/{id}/delete");
+        let (code, _, body) = send(authed(post(&path))).await;
+        assert_eq!((code, &body["error"]), (400, &json!("unknown-action")));
+
+        // Watching a creator.
+        let watch = |body: Value| send(authed(post("watch")).json(&body));
+        for bad in [
+            json!({ "service": "", "creatorId": "7" }),
+            json!({ "service": "patreon", "creatorId": "7".repeat(101) }),
+            json!({ "service": "patreon", "creatorId": "../7" }),
+        ] {
+            assert_eq!(watch(bad).await.0, 400);
+        }
+        assert_eq!(watch(creator.clone()).await.2["added"], true);
+        assert_eq!(watch(creator.clone()).await.2["added"], false);
+        let named = json!({ "service": "patreon", "creatorId": "8", "name": " Aster " });
+        watch(named).await;
+        let names: Vec<String> = core.watcher.list().into_iter().map(|w| w.name).collect();
+        assert!(names.contains(&"7".to_string()) && names.contains(&"Aster".to_string()));
+
+        // Unpairing forgets this browser only.
+        let leave = post("unpair").header("authorization", &second);
+        assert_eq!(send(leave).await.2["unpaired"], true);
+        assert_eq!(Bridge::pairings(&core).len(), 1);
+        let again = get("jobs").header("authorization", &second);
+        assert_eq!(send(again).await.0, 401);
+
+        // What cannot be saved is reported, not claimed as done.
+        let db = rusqlite::Connection::open(core.data_dir.join("library.db")).unwrap();
+        db.execute_batch(
+            "CREATE TRIGGER no_kv_i BEFORE INSERT ON kv BEGIN SELECT RAISE(ABORT, 'full'); END;
+             CREATE TRIGGER no_kv_u BEFORE UPDATE ON kv BEGIN SELECT RAISE(ABORT, 'full'); END;
+             CREATE TRIGGER no_watch BEFORE INSERT ON watch BEGIN SELECT RAISE(ABORT, 'full'); END;",
+        )
+        .unwrap();
+        let (code, _) = bridge.start_pairing();
+        let request = post("pair").json(&json!({ "code": code }));
+        assert_eq!(send(request).await.0, 500);
+        assert_eq!(send(authed(post("unpair"))).await.0, 500);
+        assert_eq!(Bridge::pairings(&core).len(), 1);
+        let other = json!({ "service": "patreon", "creatorId": "9" });
+        assert_eq!(watch(other).await.0, 500);
+
+        // Off: nobody answers any more.
+        bridge.apply(Arc::clone(&core), false).await;
+        assert!(!bridge.status(&core).running);
+        tokio::time::timeout(std::time::Duration::from_secs(30), async {
+            while client.get(url("hello")).send().await.is_ok() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("the server stops");
+
+        // With every port taken it says so and stays off.
+        let _taken: Vec<_> = PORTS
+            .iter()
+            .filter_map(|p| std::net::TcpListener::bind(("127.0.0.1", *p)).ok())
+            .collect();
+        bridge.apply(Arc::clone(&core), true).await;
+        assert!(!bridge.status(&core).running);
+        assert!(core.log.entries().iter().any(|e| e
+            .message
+            .starts_with("The browser extension bridge could not start")));
+    }
 }

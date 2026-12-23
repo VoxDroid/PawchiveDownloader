@@ -1,7 +1,8 @@
 <script lang="ts">
   import { untrack, type Snippet } from 'svelte';
   import { fade, scale } from 'svelte/transition';
-  import { cubicOut } from 'svelte/easing';
+  import { spring } from '../motion';
+  import { keepTab, takeFocus } from '../actions/focus';
   import Button from './Button.svelte';
   import { t } from '../state/app.svelte';
   import { closeOnBack } from '../state/back';
@@ -36,42 +37,18 @@
     width = 440,
   }: Props = $props();
 
-  const FOCUSABLE =
-    'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
-
   let dialog = $state<HTMLDivElement>();
 
   $effect(() => {
-    if (!open) return;
-    const prev = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    dialog?.querySelector<HTMLElement>('button.primary, button.danger, button')?.focus();
-    return () => {
-      if (prev?.isConnected) prev.focus();
-    };
+    if (open) {
+      const first = (what: string) => dialog!.querySelector<HTMLElement>(what);
+      return takeFocus(first('[data-focus]') ?? first('.primary, .danger, button'));
+    }
   });
 
   function handleKeydown(e: KeyboardEvent) {
-    if (e.key === 'Escape') {
-      oncancel();
-      return;
-    }
-    if (e.key !== 'Tab' || !dialog) return;
-    const items = [...dialog.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(
-      (el) => el.offsetParent !== null,
-    );
-    if (items.length === 0) {
-      e.preventDefault();
-      return;
-    }
-    const first = items[0]!;
-    const last = items[items.length - 1]!;
-    if (e.shiftKey && (document.activeElement === first || document.activeElement === dialog)) {
-      e.preventDefault();
-      last.focus();
-    } else if (!e.shiftKey && document.activeElement === last) {
-      e.preventDefault();
-      first.focus();
-    }
+    if (e.key === 'Escape') oncancel();
+    else if (e.key === 'Tab') keepTab(dialog!, e);
   }
 
   // Back closes the dialog, not the page under it.
@@ -93,7 +70,8 @@
     aria-modal="true"
     aria-label={title}
     bind:this={dialog}
-    transition:scale={{ start: 0.96, duration: 200, easing: cubicOut }}
+    in:scale={{ start: 0.9, duration: 340, easing: spring }}
+    out:scale={{ start: 0.96, duration: 140 }}
     onkeydown={handleKeydown}
     tabindex="-1"
     style="--w:{width}px"
@@ -107,7 +85,7 @@
       {/if}
       {#if onconfirm}
         <Button variant={danger ? 'danger' : 'primary'} loading={busy} onclick={onconfirm}>
-          {confirmLabel ?? t('common.confirm')}
+          {confirmLabel}
         </Button>
       {/if}
     </div>
@@ -117,7 +95,7 @@
 <style>
   .scrim {
     position: fixed;
-    inset: 0;
+    inset: var(--frame-h) 0 0;
     background: var(--scrim);
     backdrop-filter: blur(2px);
     z-index: 1000;
@@ -129,7 +107,7 @@
     translate: -50% -50%;
     z-index: 1001;
     width: min(var(--w), calc(100vw - 32px));
-    max-height: calc(100vh - 48px);
+    max-height: calc(100vh - 2 * var(--frame-h) - 32px);
     overflow-y: auto;
     padding: 20px;
     border-radius: var(--radius-lg);
@@ -139,9 +117,11 @@
     outline: none;
   }
   h2 {
-    font-size: var(--fs-lg);
-    font-weight: 700;
-    margin-bottom: 8px;
+    font-size: var(--fs-xl);
+    font-weight: 800;
+    letter-spacing: -0.02em;
+    line-height: 1.2;
+    margin-bottom: 12px;
   }
   .body {
     color: var(--text-dim);

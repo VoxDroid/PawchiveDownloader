@@ -55,15 +55,6 @@ describe('Checkbox', () => {
     expect(box).toHaveAttribute('aria-checked', 'false');
     expect(onchange.mock.calls.map((c) => c[0])).toEqual([true, false]);
   });
-
-  it('shows the mixed state and respects disabled', async () => {
-    const onchange = vi.fn();
-    render(Checkbox, { label: 'Mixed', indeterminate: true, disabled: true, onchange });
-    const box = screen.getByRole('checkbox', { name: 'Mixed' });
-    expect(box).toHaveAttribute('aria-checked', 'mixed');
-    await fireEvent.click(box);
-    expect(onchange).not.toHaveBeenCalled();
-  });
 });
 
 describe('Switch', () => {
@@ -122,8 +113,14 @@ describe('Chip and Progress', () => {
 });
 
 describe('JobCard', () => {
+  const rest = {
+    onopen: () => undefined,
+    tools: createRawSnippet(() => ({ render: () => '<span></span>' })),
+    details: createRawSnippet(() => ({ render: () => '<span></span>' })),
+  };
+
   it('summarises a running job', () => {
-    render(JobCard, { job: job() });
+    render(JobCard, { job: job(), ...rest });
     expect(screen.getByText('Early access')).toBeInTheDocument();
     expect(screen.getByText('1 of 4 done')).toBeInTheDocument();
     expect(screen.getByText('1 failed')).toBeInTheDocument();
@@ -138,7 +135,7 @@ describe('JobCard', () => {
   it('offers retry and remove for finished jobs, and sends the action', async () => {
     const send = vi.fn(async () => null as never);
     setBackend({ invoke: send, listen: async () => () => undefined });
-    render(JobCard, { job: job({ status: 'failed', finishedAt: 10 }) });
+    render(JobCard, { job: job({ status: 'failed', finishedAt: 10 }), ...rest });
     expect(screen.getAllByText(/Completed with errors/).length).toBeGreaterThan(0);
     await fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     expect(send).toHaveBeenCalledWith('job_action', { jobId: 'job-1', action: 'retry' });
@@ -150,8 +147,9 @@ describe('JobCard', () => {
     const send = vi.fn(async () => null as never);
     setBackend({ invoke: send, listen: async () => () => undefined });
     const stats = { ...job().stats, total: 3, done: 0, failed: 0, skipped: 3, already: 3 };
-    render(JobCard, { job: job({ status: 'done', finishedAt: 10, stats }) });
-    expect(screen.getByText('3 already downloaded')).toBeInTheDocument();
+    render(JobCard, { job: job({ status: 'done', finishedAt: 10, stats }), ...rest });
+    // Said once, in a sentence, not again as a count beside it.
+    expect(screen.queryByText('3 already downloaded')).not.toBeInTheDocument();
     expect(
       screen.getByText('Nothing new: all 3 files are already in your download folder.'),
     ).toBeInTheDocument();
@@ -169,6 +167,7 @@ describe('JobCard', () => {
         scan: { pages: 2, posts: 100, matched: 0 },
         error: 'nothing-found',
       }),
+      ...rest,
     });
     expect(screen.getByText('Page 2, 100 posts found')).toBeInTheDocument();
     expect(screen.getByText('No posts matched, so nothing was downloaded.')).toBeInTheDocument();
@@ -177,13 +176,14 @@ describe('JobCard', () => {
   it('shows downloads while a creator is still being scanned', () => {
     render(JobCard, {
       job: job({ status: 'resolving', scan: { pages: 3, posts: 150, matched: 40 } }),
+      ...rest,
     });
     expect(screen.getByText('1 of 4 done')).toBeInTheDocument();
     expect(screen.getByText(/still looking up posts, 150 so far/)).toBeInTheDocument();
   });
 
   it('describes backend errors in words', () => {
-    render(JobCard, { job: job({ status: 'failed', error: 'HTTP 404' }) });
+    render(JobCard, { job: job({ status: 'failed', error: 'HTTP 404' }), ...rest });
     expect(screen.getByText('Not on the server (HTTP 404)')).toBeInTheDocument();
   });
 });
@@ -200,7 +200,7 @@ describe('VirtualList', () => {
     // render() sees the list's items as unknown.
     const items: unknown[] = Array.from({ length: 1000 }, (_, i) => ({ id: `p${i}` }));
     const id = (item: unknown) => (item as { id: string }).id;
-    const row = createRawSnippet<[unknown, number]>((item) => ({
+    const row = createRawSnippet<[unknown]>((item) => ({
       render: () => `<span class="item">${id(item())}</span>`,
     }));
     const { container } = render(VirtualList, { items, rowHeight: 20, key: id, row });

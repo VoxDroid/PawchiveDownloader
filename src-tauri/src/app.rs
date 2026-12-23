@@ -14,12 +14,14 @@ use tauri::menu::{Menu, MenuBuilder, MenuItemBuilder, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 #[cfg(desktop)]
 use tauri::window::{ProgressBarState, ProgressBarStatus};
-use tauri::{AppHandle, Emitter, Manager};
 #[cfg(desktop)]
-use tauri::{Runtime, WindowEvent};
+use tauri::WindowEvent;
+use tauri::{AppHandle, Emitter, Manager, Runtime};
 #[cfg(desktop)]
-use tauri_plugin_autostart::ManagerExt;
-use tauri_plugin_notification::NotificationExt;
+use tauri_plugin_autostart::AutoLaunchManager;
+use tauri_plugin_notification::Notification;
+#[cfg(desktop)]
+use tauri_plugin_opener::Opener;
 
 use crate::core::Core;
 use crate::jobs::engine::Hooks;
@@ -31,7 +33,7 @@ pub const TRAY_ID: &str = "main";
 static TRAY_HINT_SHOWN: AtomicBool = AtomicBool::new(false);
 static QUITTING: AtomicBool = AtomicBool::new(false);
 
-pub fn emit<S: Serialize + Clone>(app: &AppHandle, event: &str, payload: &S) {
+pub fn emit<R: Runtime, S: Serialize + Clone>(app: &AppHandle<R>, event: &str, payload: &S) {
     let _ = app.emit(event, payload.clone());
 }
 
@@ -242,7 +244,12 @@ pub fn language(core: &Core) -> String {
     if lang != "auto" {
         return lang;
     }
-    let sys = sys_locale().to_lowercase().replace('-', "_");
+    language_of(&sys_locale())
+}
+
+/// The language of the app closest to a system locale such as `pt-PT`.
+fn language_of(locale: &str) -> String {
+    let sys = locale.to_lowercase().replace('-', "_");
     if sys.starts_with("zh") {
         return "zh_CN".into();
     }
@@ -261,35 +268,49 @@ fn sys_locale() -> String {
     if let Some(locale) = SYSTEM_LOCALE.get() {
         return locale.clone();
     }
-    for var in ["LC_ALL", "LC_MESSAGES", "LANG"] {
-        if let Ok(v) = std::env::var(var) {
-            if !v.is_empty() {
-                return v;
-            }
-        }
-    }
+    env_locale(|var| std::env::var(var).ok()).unwrap_or_else(os_locale)
+}
+
+/// The locale the environment names, the most specific variable first.
+fn env_locale(var: impl Fn(&str) -> Option<String>) -> Option<String> {
+    ["LC_ALL", "LC_MESSAGES", "LANG"]
+        .into_iter()
+        .filter_map(var)
+        .find(|v| !v.is_empty())
+}
+
+fn os_locale() -> String {
     #[cfg(windows)]
-    {
-        if let Ok(out) = std::process::Command::new("powershell")
-            .args(["-NoProfile", "-Command", "(Get-Culture).Name"])
-            .creation_flags(0x08000000)
-            .output()
-        {
-            return String::from_utf8_lossy(&out.stdout).trim().to_string();
-        }
-    }
+    return culture_of("powershell");
+    #[cfg(not(windows))]
     "en".into()
+}
+
+/// The system's language as `shell` (PowerShell) says it, else English.
+#[cfg(windows)]
+fn culture_of(shell: &str) -> String {
+    std::process::Command::new(shell)
+        .args(["-NoProfile", "-Command", "(Get-Culture).Name"])
+        .creation_flags(0x08000000)
+        .output()
+        .map_or_else(
+            |_| "en".into(),
+            |out| String::from_utf8_lossy(&out.stdout).trim().to_string(),
+        )
 }
 
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
 
-pub fn notify(app: &AppHandle, title: &str, body: &str) {
-    let _ = app.notification().builder().title(title).body(body).show();
+pub fn notify<R: Runtime>(app: &AppHandle<R>, title: &str, body: &str) {
+    // Not `app.notification()`, which panics without the plugin (tests).
+    if let Some(notification) = app.try_state::<Notification<R>>() {
+        let _ = notification.builder().title(title).body(body).show();
+    }
 }
 
 #[cfg(desktop)]
-pub fn show_main(app: &AppHandle) {
+pub fn show_main<R: Runtime>(app: &AppHandle<R>) {
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.unminimize();
         let _ = w.show();
@@ -298,8 +319,10 @@ pub fn show_main(app: &AppHandle) {
 }
 
 #[cfg(desktop)]
-pub fn set_autostart(app: &AppHandle, on: bool) {
-    let launcher = app.autolaunch();
+pub fn set_autostart<R: Runtime>(app: &AppHandle<R>, on: bool) {
+    let Some(launcher) = app.try_state::<AutoLaunchManager>() else {
+        return;
+    };
     let _ = if on {
         launcher.enable()
     } else {
@@ -307,7 +330,7 @@ pub fn set_autostart(app: &AppHandle, on: bool) {
     };
 }
 
-pub fn quit(app: &AppHandle) {
+pub fn quit<R: Runtime>(app: &AppHandle<R>) {
     QUITTING.store(true, Ordering::Relaxed);
     if let Some(core) = app.try_state::<Arc<Core>>() {
         core.shutdown();
@@ -331,11 +354,14 @@ fn tray_menu<R: Runtime>(app: &AppHandle<R>, lang: &str) -> tauri::Result<Menu<R
 }
 
 #[cfg(desktop)]
-pub fn refresh_tray_menu(app: &AppHandle) {
+pub fn refresh_tray_menu<R: Runtime>(app: &AppHandle<R>) {
     let Some(core) = app.try_state::<Arc<Core>>() else {
         return;
     };
-    if let (Some(tray), Ok(menu)) = (app.tray_by_id(TRAY_ID), tray_menu(app, &language(&core))) {
+    let Some(tray) = app.tray_by_id(TRAY_ID) else {
+        return;
+    };
+    if let Ok(menu) = tray_menu(app, &language(&core)) {
         let _ = tray.set_menu(Some(menu));
     }
 }
@@ -347,38 +373,9 @@ pub fn build_tray(app: &AppHandle, core: &Arc<Core>) -> tauri::Result<()> {
         .tooltip("Pawchive Downloader")
         .menu(&menu)
         .show_menu_on_left_click(false)
-        .on_menu_event(|app, event| {
-            let Some(core) = app.try_state::<Arc<Core>>() else {
-                return;
-            };
-            match event.id().as_ref() {
-                "show" => show_main(app),
-                "pause" => core.engine.act_all(crate::jobs::engine::JobAction::Pause),
-                "resume" => core.engine.act_all(crate::jobs::engine::JobAction::Resume),
-                "check" => {
-                    let core = Arc::clone(&core);
-                    tauri::async_runtime::spawn(async move {
-                        let cancel = core.cancel.child_token();
-                        core.watcher.check(None, &cancel).await;
-                    });
-                }
-                "folder" => {
-                    let dir = core.settings().download_dir;
-                    let _ = std::fs::create_dir_all(&dir);
-                    use tauri_plugin_opener::OpenerExt;
-                    let _ = app.opener().open_path(dir, None::<&str>);
-                }
-                "quit" => quit(app),
-                _ => {}
-            }
-        })
+        .on_menu_event(|app, event| menu_action(app, event.id().as_ref()))
         .on_tray_icon_event(|tray, event| {
-            if let TrayIconEvent::Click {
-                button: MouseButton::Left,
-                button_state: MouseButtonState::Up,
-                ..
-            } = event
-            {
+            if opens_window(&event) {
                 show_main(tray.app_handle());
             }
         });
@@ -389,9 +386,51 @@ pub fn build_tray(app: &AppHandle, core: &Arc<Core>) -> tauri::Result<()> {
     Ok(())
 }
 
+/// A choice in the tray menu.
+#[cfg(desktop)]
+fn menu_action<R: Runtime>(app: &AppHandle<R>, id: &str) {
+    let Some(core) = app.try_state::<Arc<Core>>() else {
+        return;
+    };
+    match id {
+        "show" => show_main(app),
+        "pause" => core.engine.act_all(crate::jobs::engine::JobAction::Pause),
+        "resume" => core.engine.act_all(crate::jobs::engine::JobAction::Resume),
+        "check" => {
+            let core = Arc::clone(&core);
+            tauri::async_runtime::spawn(async move {
+                let cancel = core.cancel.child_token();
+                core.watcher.check(None, &cancel).await;
+            });
+        }
+        "folder" => {
+            let dir = core.settings().download_dir;
+            let _ = std::fs::create_dir_all(&dir);
+            if let Some(opener) = app.try_state::<Opener<R>>() {
+                let _ = opener.open_path(dir, None::<&str>);
+            }
+        }
+        "quit" => quit(app),
+        _ => {}
+    }
+}
+
+/// Whether this is a left click on the tray icon (on release).
+#[cfg(desktop)]
+fn opens_window(event: &TrayIconEvent) -> bool {
+    matches!(
+        event,
+        TrayIconEvent::Click {
+            button: MouseButton::Left,
+            button_state: MouseButtonState::Up,
+            ..
+        }
+    )
+}
+
 /// Keeps the window open in the tray when the user closes it, if asked to.
 #[cfg(desktop)]
-pub fn on_window_event(window: &tauri::Window, event: &WindowEvent) {
+pub fn on_window_event<R: Runtime>(window: &tauri::Window<R>, event: &WindowEvent) {
     if let WindowEvent::CloseRequested { api, .. } = event {
         if QUITTING.load(Ordering::Relaxed) {
             return;
@@ -413,8 +452,8 @@ pub fn on_window_event(window: &tauri::Window, event: &WindowEvent) {
     }
 }
 
-pub struct AppHooks {
-    pub app: AppHandle,
+pub struct AppHooks<R: Runtime = tauri::Wry> {
+    pub app: AppHandle<R>,
     /// Jobs finished since the queue was last idle, for one summary.
     pub batch: parking_lot::Mutex<Batch>,
 }
@@ -426,8 +465,8 @@ pub struct Batch {
     failed: u32,
 }
 
-impl AppHooks {
-    pub fn new(app: AppHandle) -> Self {
+impl<R: Runtime> AppHooks<R> {
+    pub fn new(app: AppHandle<R>) -> Self {
         Self {
             app,
             batch: parking_lot::Mutex::new(Batch::default()),
@@ -435,7 +474,7 @@ impl AppHooks {
     }
 }
 
-impl Hooks for AppHooks {
+impl<R: Runtime> Hooks for AppHooks<R> {
     /// One notification per batch: while other downloads are still running,
     /// finished jobs are counted, and the summary comes when the queue is idle.
     /// Called with the engine locked, so the notification is shown from a
@@ -444,58 +483,74 @@ impl Hooks for AppHooks {
         let Some(core) = self.app.try_state::<Arc<Core>>() else {
             return;
         };
-        let level = core.settings().notifications;
-        if level == "none" {
+        let Some((title, body)) = batch_notice(&core, &self.batch, job, entry, still_running)
+        else {
             return;
-        }
-        let (jobs, files, failed) = {
-            let mut batch = self.batch.lock();
-            if job.status != JobStatus::Cancelled {
-                batch.jobs += 1;
-                batch.files += entry.files.done;
-                batch.failed += entry.files.failed;
-            }
-            if still_running > 0 {
-                return;
-            }
-            let totals = (batch.jobs, batch.files, batch.failed);
-            *batch = Batch::default();
-            totals
-        };
-        if jobs == 0 || (level == "errors" && failed == 0) {
-            return;
-        }
-        let w = words(&language(&core));
-        // Private notifications never show titles or creator names.
-        let private = core.settings().private_notifications;
-        let (title, body) = if jobs == 1 && !private {
-            let title = if failed > 0 { w.failed } else { w.finished };
-            let body = format!(
-                "{} ({}/{})",
-                job.title,
-                entry.files.done,
-                entry.files.done + entry.files.failed + entry.files.skipped
-            );
-            (title.to_string(), body)
-        } else {
-            let mut body = w
-                .batch_body
-                .replace("{jobs}", &jobs.to_string())
-                .replace("{files}", &files.to_string());
-            if failed > 0 {
-                body.push('\n');
-                body.push_str(&w.batch_failed.replace("{failed}", &failed.to_string()));
-            }
-            (w.all_done.to_string(), body)
         };
         let app = self.app.clone();
         tauri::async_runtime::spawn(async move { notify(&app, &title, &body) });
     }
 }
 
+/// The notification a finished job raises, if any: none while others are still
+/// running, then one for the whole batch.
+fn batch_notice(
+    core: &Core,
+    batch: &parking_lot::Mutex<Batch>,
+    job: &Job,
+    entry: &HistoryEntry,
+    still_running: usize,
+) -> Option<(String, String)> {
+    let level = core.settings().notifications;
+    if level == "none" {
+        return None;
+    }
+    let (jobs, files, failed) = {
+        let mut batch = batch.lock();
+        if job.status != JobStatus::Cancelled {
+            batch.jobs += 1;
+            batch.files += entry.files.done;
+            batch.failed += entry.files.failed;
+        }
+        if still_running > 0 {
+            return None;
+        }
+        let totals = (batch.jobs, batch.files, batch.failed);
+        *batch = Batch::default();
+        totals
+    };
+    if jobs == 0 || (level == "errors" && failed == 0) {
+        return None;
+    }
+    let w = words(&language(core));
+    // Private notifications never show titles or creator names.
+    let private = core.settings().private_notifications;
+    let notice = if jobs == 1 && !private {
+        let title = if failed > 0 { w.failed } else { w.finished };
+        let body = format!(
+            "{} ({}/{})",
+            job.title,
+            entry.files.done,
+            entry.files.done + entry.files.failed + entry.files.skipped
+        );
+        (title.to_string(), body)
+    } else {
+        let mut body = w
+            .batch_body
+            .replace("{jobs}", &jobs.to_string())
+            .replace("{files}", &files.to_string());
+        if failed > 0 {
+            body.push('\n');
+            body.push_str(&w.batch_failed.replace("{failed}", &failed.to_string()));
+        }
+        (w.all_done.to_string(), body)
+    };
+    Some(notice)
+}
+
 /// Pushes the job list to the interface while anything changes, and mirrors
 /// overall progress on the tray tooltip and the taskbar button.
-pub fn spawn_live_updates(app: AppHandle, core: Arc<Core>) {
+pub fn spawn_live_updates<R: Runtime>(app: AppHandle<R>, core: Arc<Core>) {
     tauri::async_runtime::spawn(async move {
         let mut last = 0;
         let mut was_busy = false;
@@ -520,9 +575,9 @@ pub fn spawn_live_updates(app: AppHandle, core: Arc<Core>) {
     });
 }
 
-/// Overall progress on the tray tooltip and the taskbar button.
+/// The tray tooltip and the percentage on the taskbar button for these jobs.
 #[cfg(desktop)]
-fn show_progress(app: &AppHandle, jobs: &[crate::jobs::model::JobSummary]) {
+fn progress(jobs: &[crate::jobs::model::JobSummary]) -> (String, Option<u64>) {
     let (mut done, mut total, mut speed, mut running) = (0.0, 0.0, 0.0, 0);
     for j in jobs.iter().filter(|j| {
         matches!(
@@ -535,36 +590,40 @@ fn show_progress(app: &AppHandle, jobs: &[crate::jobs::model::JobSummary]) {
         total += f64::from(j.stats.total);
         speed += j.speed;
     }
-    if let Some(tray) = app.tray_by_id(TRAY_ID) {
-        let tip = if running > 0 {
-            format!(
-                "Pawchive Downloader
+    let tip = if running > 0 {
+        format!(
+            "Pawchive Downloader
 {running} running, {:.0}%, {}/s",
-                if total > 0.0 {
-                    done / total * 100.0
-                } else {
-                    0.0
-                },
-                human_bytes(speed)
-            )
-        } else {
-            "Pawchive Downloader".to_string()
-        };
+            if total > 0.0 {
+                done / total * 100.0
+            } else {
+                0.0
+            },
+            human_bytes(speed)
+        )
+    } else {
+        "Pawchive Downloader".to_string()
+    };
+    let percent = (running > 0 && total > 0.0).then(|| ((done / total) * 100.0).round() as u64);
+    (tip, percent)
+}
+
+/// Overall progress on the tray tooltip and the taskbar button.
+#[cfg(desktop)]
+fn show_progress<R: Runtime>(app: &AppHandle<R>, jobs: &[crate::jobs::model::JobSummary]) {
+    let (tip, percent) = progress(jobs);
+    if let Some(tray) = app.tray_by_id(TRAY_ID) {
         let _ = tray.set_tooltip(Some(tip));
     }
     if let Some(window) = app.get_webview_window("main") {
-        let state = if running > 0 && total > 0.0 {
-            ProgressBarState {
-                status: Some(ProgressBarStatus::Normal),
-                progress: Some(((done / total) * 100.0).round() as u64),
-            }
-        } else {
-            ProgressBarState {
-                status: Some(ProgressBarStatus::None),
-                progress: None,
-            }
+        let status = match percent {
+            Some(_) => ProgressBarStatus::Normal,
+            None => ProgressBarStatus::None,
         };
-        let _ = window.set_progress_bar(state);
+        let _ = window.set_progress_bar(ProgressBarState {
+            status: Some(status),
+            progress: percent,
+        });
     }
 }
 
@@ -614,47 +673,54 @@ pub fn new_posts_text(core: &Core, count: usize, names: &str) -> (String, String
 #[cfg(desktop)]
 pub fn spawn_clipboard_watch(app: AppHandle, core: Arc<Core>) {
     use tauri_plugin_clipboard_manager::ClipboardExt;
-    tauri::async_runtime::spawn(async move {
-        let mut last = String::new();
-        let mut was_on = false;
-        let mut tick = tokio::time::interval(Duration::from_millis(1500));
-        loop {
-            tick.tick().await;
-            if core.cancel.is_cancelled() {
-                break;
-            }
-            let on = core.settings().watch_clipboard;
-            let text = if on {
-                app.clipboard().read_text().unwrap_or_default()
-            } else {
-                String::new()
-            };
-            // What was already copied when watching starts is not new.
-            if on && !was_on {
-                last = text.clone();
-            }
-            was_on = on;
-            if !on || text == last {
-                continue;
-            }
-            last = text.clone();
-            let links: Vec<String> = crate::pawchive::urls::extract_links(&text)
-                .into_iter()
-                .map(|(url, _)| url)
-                .take(200)
-                .collect();
-            if !links.is_empty() {
-                emit(
-                    &app,
-                    "clipboard-links",
-                    &links.join(
-                        "
-",
-                    ),
-                );
-            }
+    let handle = app.clone();
+    let read = move || handle.clipboard().read_text().unwrap_or_default();
+    tauri::async_runtime::spawn(watch_clipboard(app, core, read));
+}
+
+/// The watch itself, with the clipboard behind `read`, which is only called
+/// while the setting is on.
+#[cfg(desktop)]
+async fn watch_clipboard<R: Runtime>(
+    app: AppHandle<R>,
+    core: Arc<Core>,
+    mut read: impl FnMut() -> String + Send + 'static,
+) {
+    let mut last = String::new();
+    let mut was_on = false;
+    let mut tick = tokio::time::interval(Duration::from_millis(1500));
+    loop {
+        tick.tick().await;
+        if core.cancel.is_cancelled() {
+            break;
         }
-    });
+        let on = core.settings().watch_clipboard;
+        let text = if on { read() } else { String::new() };
+        // What was already copied when watching starts is not new.
+        if on && !was_on {
+            last = text.clone();
+        }
+        was_on = on;
+        if !on || text == last {
+            continue;
+        }
+        last = text.clone();
+        let links: Vec<String> = crate::pawchive::urls::extract_links(&text)
+            .into_iter()
+            .map(|(url, _)| url)
+            .take(200)
+            .collect();
+        if !links.is_empty() {
+            emit(
+                &app,
+                "clipboard-links",
+                &links.join(
+                    "
+",
+                ),
+            );
+        }
+    }
 }
 
 // ------------------------------------------------------------ library media
@@ -663,10 +729,12 @@ pub fn spawn_clipboard_watch(app: AppHandle, core: Arc<Core>) {
 /// (decoding a big image takes memory as well as time).
 fn thumbnailing() -> &'static tokio::sync::Semaphore {
     static TURNS: std::sync::OnceLock<tokio::sync::Semaphore> = std::sync::OnceLock::new();
-    TURNS.get_or_init(|| {
-        let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
-        tokio::sync::Semaphore::new((cores / 2).clamp(2, 6))
-    })
+    TURNS.get_or_init(|| tokio::sync::Semaphore::new(thumbnails_at_once()))
+}
+
+fn thumbnails_at_once() -> usize {
+    let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
+    (cores / 2).clamp(2, 6)
 }
 
 /// Makes the thumbnail of a recorded image unless it exists; true when it is
@@ -680,9 +748,8 @@ pub async fn ensure_thumbnail(core: &Arc<Core>, hash: &str, path: &std::path::Pa
     if dest.exists() {
         return true;
     }
-    let Ok(_turn) = thumbnailing().acquire().await else {
-        return false;
-    };
+    // Held until the end; the semaphore is never closed.
+    let _turn = thumbnailing().acquire().await;
     if dest.exists() {
         return true;
     }
@@ -720,8 +787,8 @@ pub fn warm_thumbnails(core: Arc<Core>, files: Vec<(String, std::path::PathBuf)>
 
 /// Answers the `pdl-media` protocol: `/<hash>` is a downloaded image or
 /// video (with byte ranges), `/<hash>?thumb=1` its thumbnail.
-pub async fn media_response(
-    app: &AppHandle,
+pub async fn media_response<R: Runtime>(
+    app: &AppHandle<R>,
     request: &tauri::http::Request<Vec<u8>>,
 ) -> tauri::http::Response<Vec<u8>> {
     let served = match app.try_state::<Arc<Core>>() {
@@ -732,6 +799,10 @@ pub async fn media_response(
             body: vec![],
         },
     };
+    answer(served)
+}
+
+fn answer(served: crate::gallery::Served) -> tauri::http::Response<Vec<u8>> {
     let mut response = tauri::http::Response::builder().status(served.status);
     for (name, value) in served.headers {
         response = response.header(name, value);
@@ -739,6 +810,24 @@ pub async fn media_response(
     response
         .body(served.body)
         .unwrap_or_else(|_| tauri::http::Response::new(Vec::new()))
+}
+
+/// Answers the `pdl-site` protocol: a picture or video of one of the sites,
+/// fetched with the app's own client.
+pub async fn site_response<R: Runtime>(
+    app: &AppHandle<R>,
+    request: &tauri::http::Request<Vec<u8>>,
+) -> tauri::http::Response<Vec<u8>> {
+    let Some(core) = app.try_state::<Arc<Core>>() else {
+        return answer(crate::gallery::Served {
+            status: 503,
+            headers: vec![],
+            body: vec![],
+        });
+    };
+    let range = request.headers().get("range").and_then(|v| v.to_str().ok());
+    let query = request.uri().query();
+    answer(core.media.serve(&core.client, query, range).await)
 }
 
 async fn serve_media(
@@ -769,9 +858,12 @@ async fn serve_media(
     if thumb && ensure_thumbnail(&core, &hash, &path).await {
         let dest = gallery::thumb_path(&core.data_dir.join("thumbs"), &hash);
         {
-            return tauri::async_runtime::spawn_blocking(move || gallery::serve_thumb(&dest))
-                .await
-                .unwrap_or_else(|_| missing());
+            return tauri::async_runtime::spawn_blocking(move || {
+                seam!("serve-thumb", dest.display());
+                gallery::serve_thumb(&dest)
+            })
+            .await
+            .unwrap_or_else(|_| missing());
         }
     }
     let range = request
@@ -779,19 +871,31 @@ async fn serve_media(
         .get("range")
         .and_then(|v| v.to_str().ok())
         .map(str::to_string);
-    tauri::async_runtime::spawn_blocking(move || gallery::serve_file(&path, range.as_deref()))
-        .await
-        .unwrap_or_else(|_| missing())
+    tauri::async_runtime::spawn_blocking(move || {
+        seam!("serve-file", path.display());
+        gallery::serve_file(&path, range.as_deref())
+    })
+    .await
+    .unwrap_or_else(|_| missing())
 }
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
+    use serde_json::{json, Value};
+
     use super::*;
+    use crate::jobs::model::{JobOptions, JobRequest, JobStats, JobSummary, PostRef};
+    use crate::testing::*;
 
     #[test]
     fn formats_and_filters() {
+        assert_eq!(human_bytes(-4.0), "0 B");
         assert_eq!(human_bytes(512.0), "512 B");
         assert_eq!(human_bytes(1536.0), "1.5 KB");
+        assert_eq!(human_bytes(3.0 * 1024.0 * 1024.0), "3.0 MB");
+        assert_eq!(human_bytes(2.0 * 1024f64.powi(5)), "2048.0 TB");
         assert_eq!(
             links_in_args(&[
                 "--minimized".into(),
@@ -801,8 +905,665 @@ mod tests {
             .len(),
             1
         );
+    }
+
+    #[test]
+    fn every_language_has_all_its_words() {
         for lang in crate::settings::LOCALES {
-            assert!(!words(lang).quit.is_empty());
+            let w = words(lang);
+            let all = [
+                w.show,
+                w.pause,
+                w.resume,
+                w.check,
+                w.folder,
+                w.quit,
+                w.finished,
+                w.failed,
+                w.tray_title,
+                w.tray_body,
+                w.all_done,
+            ];
+            assert!(all.iter().all(|s| !s.is_empty()), "{lang}");
+            assert!(w.new_posts.contains("{count}"), "{lang}");
+            assert!(w.batch_body.contains("{jobs}"), "{lang}");
+            assert!(w.batch_body.contains("{files}"), "{lang}");
+            assert!(w.batch_failed.contains("{failed}"), "{lang}");
+            let service = service_words(lang);
+            assert!(!service.downloading.is_empty() && !service.channel.is_empty());
+            // A translation, not the English text again.
+            if lang != "en" {
+                assert_ne!(w.quit, words("en").quit, "{lang}");
+                assert_ne!(service.downloading, service_words("en").downloading);
+            }
         }
+    }
+
+    #[test]
+    fn the_language_follows_the_system_when_set_to_auto() {
+        for (locale, language) in [
+            ("ja-JP", "ja"),
+            ("ko_KR.UTF-8", "ko"),
+            ("zh-TW", "zh_CN"),
+            ("pt-PT", "pt_BR"),
+            ("de_DE", "de"),
+            ("sv-SE", "en"),
+            ("", "en"),
+        ] {
+            assert_eq!(language_of(locale), language, "{locale}");
+        }
+        let env = |pairs: &[(&str, &str)]| {
+            env_locale(|var| {
+                pairs
+                    .iter()
+                    .find(|(k, _)| *k == var)
+                    .map(|(_, v)| v.to_string())
+            })
+        };
+        assert_eq!(env(&[("LANG", "de"), ("LC_ALL", "fr")]), Some("fr".into()));
+        assert_eq!(env(&[("LC_ALL", ""), ("LANG", "es")]), Some("es".into()));
+        assert_eq!(env(&[]), None);
+        assert!(!sys_locale().is_empty(), "the system always has one");
+
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_in(dir.path(), "http://127.0.0.1:9");
+        let mut settings = core.settings();
+        settings.language = "auto".into();
+        core.apply_settings(settings.clone()).unwrap();
+        // What the shell reads on Android wins over the environment.
+        set_system_locale("fr-CA".into());
+        assert_eq!(language(&core), "fr");
+        settings.language = "ru".into();
+        core.apply_settings(settings).unwrap();
+        assert_eq!(language(&core), "ru");
+    }
+
+    fn set(core: &Core, change: impl FnOnce(&mut crate::settings::Settings)) {
+        let mut settings = core.settings();
+        change(&mut settings);
+        core.apply_settings(settings).unwrap();
+    }
+
+    #[test]
+    fn new_posts_name_the_creators_unless_private() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_in(dir.path(), "http://127.0.0.1:9");
+        assert_eq!(
+            new_posts_text(&core, 3, "Aster, Bo"),
+            ("New posts: 3".into(), "Aster, Bo".into())
+        );
+        set(&core, |s| s.private_notifications = true);
+        assert_eq!(new_posts_text(&core, 1, "Aster").1, "");
+    }
+
+    fn job(core: &Core, title: &str, status: &str) -> Job {
+        let options = JobOptions::from_settings(&core.settings(), &Default::default());
+        serde_json::from_value(json!({
+            "id": title, "createdAt": 0, "title": title, "subtitle": "", "creator": null,
+            "status": status, "options": options, "postCount": 1, "items": [], "refs": [],
+        }))
+        .unwrap()
+    }
+
+    fn entry(done: u32, failed: u32, skipped: u32) -> HistoryEntry {
+        let mut entry = HistoryEntry::sample("h", 1);
+        entry.files.done = done;
+        entry.files.failed = failed;
+        entry.files.skipped = skipped;
+        entry
+    }
+
+    #[test]
+    fn one_notification_sums_up_a_batch_of_downloads() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_in(dir.path(), "http://127.0.0.1:9");
+        let batch = parking_lot::Mutex::new(Batch::default());
+        let done = job(&core, "Spring", "done");
+        let notice = |job: &Job, entry: HistoryEntry, running: usize| {
+            batch_notice(&core, &batch, job, &entry, running)
+        };
+        let text = |title: &str, body: &str| Some((title.to_string(), body.to_string()));
+
+        assert_eq!(
+            notice(&done, entry(3, 0, 1), 0),
+            text("Download finished", "Spring (3/4)")
+        );
+        assert_eq!(
+            notice(&done, entry(1, 2, 0), 0),
+            text(
+                "All downloads finished",
+                "Downloads: 1, files saved: 1\nFiles that could not be downloaded: 2"
+            )
+            .map(|_| (
+                "Finished with errors".to_string(),
+                "Spring (1/3)".to_string()
+            ))
+        );
+
+        // Nothing while others run; then all of them together. A cancelled
+        // job is not counted.
+        assert_eq!(notice(&done, entry(2, 0, 0), 2), None);
+        assert_eq!(
+            notice(&job(&core, "x", "cancelled"), entry(9, 9, 9), 1),
+            None
+        );
+        assert_eq!(
+            notice(&done, entry(5, 1, 0), 0),
+            text(
+                "All downloads finished",
+                "Downloads: 2, files saved: 7\nFiles that could not be downloaded: 1"
+            )
+        );
+        // The count started over, and only a cancelled job says nothing.
+        assert_eq!(
+            notice(&job(&core, "x", "cancelled"), entry(1, 0, 0), 0),
+            None
+        );
+
+        // Errors only.
+        set(&core, |s| s.notifications = "errors".into());
+        assert_eq!(notice(&done, entry(4, 0, 0), 0), None);
+        assert!(notice(&done, entry(4, 1, 0), 0).is_some());
+
+        // Private: no titles.
+        set(&core, |s| {
+            s.notifications = "all".into();
+            s.private_notifications = true;
+        });
+        assert_eq!(
+            notice(&done, entry(2, 0, 0), 0),
+            text("All downloads finished", "Downloads: 1, files saved: 2")
+        );
+    }
+
+    #[test]
+    fn jobs_are_counted_only_while_notifications_are_on() {
+        let rig = rig();
+        let hooks = AppHooks::new(rig.app.handle().clone());
+        let done = job(&rig.core, "Spring", "done");
+        set(&rig.core, |s| s.notifications = "none".into());
+        hooks.job_finished(&done, &entry(1, 0, 0), 1);
+        assert_eq!(hooks.batch.lock().jobs, 0);
+        set(&rig.core, |s| s.notifications = "all".into());
+        hooks.job_finished(&done, &entry(1, 0, 0), 1);
+        assert_eq!(hooks.batch.lock().jobs, 1);
+        // The last one of the batch ends it.
+        hooks.job_finished(&done, &entry(1, 0, 0), 0);
+        assert_eq!(hooks.batch.lock().jobs, 0);
+        // Without a core there is nothing to tell.
+        let bare = app();
+        let hooks = AppHooks::new(bare.handle().clone());
+        hooks.job_finished(&done, &entry(1, 0, 0), 1);
+        assert_eq!(hooks.batch.lock().jobs, 0);
+    }
+
+    /// (Not on macOS, where a menu can only be made on the main thread, and
+    /// tests run on others.)
+    #[cfg(all(desktop, not(target_os = "macos")))]
+    #[test]
+    fn the_tray_menu_is_in_the_chosen_language() {
+        let app = app();
+        let menu = tray_menu(app.handle(), "de").unwrap();
+        let items: Vec<(String, String)> = menu
+            .items()
+            .unwrap()
+            .iter()
+            .filter_map(|i| i.as_menuitem())
+            .map(|i| (i.id().as_ref().to_string(), i.text().unwrap()))
+            .collect();
+        let expected = [
+            ("show", "Fenster anzeigen"),
+            ("pause", "Alle pausieren"),
+            ("resume", "Alle fortsetzen"),
+            ("check", "Beobachtungsliste prüfen"),
+            ("folder", "Download-Ordner öffnen"),
+            ("quit", "Beenden"),
+        ];
+        assert_eq!(items.len(), expected.len());
+        for ((id, text), (want_id, want_text)) in items.iter().zip(expected) {
+            assert_eq!((id.as_str(), text.as_str()), (want_id, want_text));
+        }
+    }
+
+    fn one_job(core: &Arc<Core>) -> String {
+        core.engine.create(JobRequest::Refs {
+            title: Some("Spring".into()),
+            creator: None,
+            refs: vec![PostRef {
+                service: "patreon".into(),
+                creator_id: "7".into(),
+                post_id: "1".into(),
+            }],
+            options: Default::default(),
+        })
+    }
+
+    #[cfg(desktop)]
+    #[test]
+    fn the_tray_menu_acts_on_the_downloads() {
+        let _one = PROCESS.lock();
+        let rig = rig();
+        let handle = rig.app.handle();
+        // Without a core the menu does nothing.
+        menu_action(app().handle(), "quit");
+        one_job(&rig.core);
+        let status = || rig.core.engine.summaries()[0].status;
+        menu_action(handle, "pause");
+        assert_eq!(status(), JobStatus::Paused);
+        menu_action(handle, "resume");
+        assert_eq!(status(), JobStatus::Resolving);
+        menu_action(handle, "show");
+        menu_action(handle, "something else");
+        assert_eq!(status(), JobStatus::Resolving);
+
+        assert!(!rig.out().exists());
+        menu_action(handle, "folder");
+        assert!(rig.out().is_dir(), "the folder is there to be opened");
+
+        rig.core.watcher.add("patreon", "7", "Aster").unwrap();
+        rig.serve("/api/v1/patreon/user/7/posts", json!([]));
+        menu_action(handle, "check");
+        wait_until("the check", || {
+            rig.core.watcher.list()[0].last_checked_at.is_some()
+        });
+
+        let left =
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| menu_action(handle, "quit")));
+        assert!(left.is_err(), "the mock runtime cannot exit");
+        assert!(rig.core.cancel.is_cancelled());
+        QUITTING.store(false, Ordering::Relaxed);
+    }
+
+    #[cfg(desktop)]
+    #[test]
+    fn a_left_click_on_the_tray_icon_opens_the_window() {
+        let click = |button, button_state| TrayIconEvent::Click {
+            id: TRAY_ID.into(),
+            position: Default::default(),
+            rect: Default::default(),
+            button,
+            button_state,
+        };
+        assert!(opens_window(&click(
+            MouseButton::Left,
+            MouseButtonState::Up
+        )));
+        assert!(!opens_window(&click(
+            MouseButton::Left,
+            MouseButtonState::Down
+        )));
+        assert!(!opens_window(&click(
+            MouseButton::Right,
+            MouseButtonState::Up
+        )));
+    }
+
+    /// Asks to close the window and says whether it stayed open.
+    #[cfg(desktop)]
+    fn close_stays(core: Option<Arc<Core>>) -> (bool, bool) {
+        let app = app();
+        if let Some(core) = core {
+            app.manage(core);
+        }
+        window(&app);
+        let outcome = Arc::new(parking_lot::Mutex::new((false, false)));
+        let seen = Arc::clone(&outcome);
+        app.run_return(move |app, event| {
+            let Some(webview) = app.get_webview_window("main") else {
+                return;
+            };
+            // The mock loop only takes an asking to close made while it runs.
+            if matches!(event, tauri::RunEvent::Ready) {
+                webview.close().unwrap();
+            }
+            let tauri::RunEvent::WindowEvent { event, .. } = event else {
+                return;
+            };
+            let window = webview.as_ref().window();
+            // Not an asking to close: passed over.
+            on_window_event(&window, &WindowEvent::Focused(true));
+            let quit = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                on_window_event(&window, &event)
+            }))
+            .is_err();
+            *seen.lock() = (true, quit);
+            // Ends the mock event loop.
+            let _ = webview.destroy();
+        });
+        let (asked, quit) = *outcome.lock();
+        assert!(asked, "the close was asked for");
+        (!quit, quit)
+    }
+
+    #[cfg(desktop)]
+    #[test]
+    fn closing_the_window_hides_it_or_quits_as_set() {
+        let _one = PROCESS.lock();
+        QUITTING.store(false, Ordering::Relaxed);
+        TRAY_HINT_SHOWN.store(false, Ordering::Relaxed);
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_in(dir.path(), "http://127.0.0.1:9");
+
+        // Close to tray: nothing quits, with downloads running or not.
+        assert_eq!(close_stays(Some(Arc::clone(&core))), (true, false));
+        TRAY_HINT_SHOWN.store(false, Ordering::Relaxed);
+        one_job(&core);
+        assert_eq!(close_stays(Some(Arc::clone(&core))), (true, false));
+        assert!(!core.cancel.is_cancelled());
+
+        // Without a core there is no setting to follow.
+        assert_eq!(close_stays(None), (true, false));
+
+        set(&core, |s| s.close_to_tray = false);
+        assert_eq!(close_stays(Some(Arc::clone(&core))), (false, true));
+        assert!(core.cancel.is_cancelled());
+
+        // Already quitting: the close goes through, nothing quits twice.
+        assert_eq!(close_stays(Some(core)), (true, false));
+        QUITTING.store(false, Ordering::Relaxed);
+    }
+
+    fn summary(status: JobStatus, done: u32, total: u32, speed: f64) -> JobSummary {
+        JobSummary {
+            id: "j".into(),
+            title: "T".into(),
+            subtitle: String::new(),
+            creator: None,
+            status,
+            mode: crate::settings::DownloadMode::Individual,
+            created_at: 0,
+            started_at: None,
+            finished_at: None,
+            post_count: 1,
+            stats: JobStats {
+                done,
+                total,
+                ..Default::default()
+            },
+            scan: None,
+            lookup_left: false,
+            error: None,
+            speed,
+            current: vec![],
+            folder: String::new(),
+            browse_url: None,
+        }
+    }
+
+    #[cfg(desktop)]
+    #[test]
+    fn progress_counts_what_is_still_going() {
+        assert_eq!(progress(&[]), ("Pawchive Downloader".into(), None));
+        // Finished and paused jobs are left out.
+        let jobs = [
+            summary(JobStatus::Done, 9, 9, 10.0),
+            summary(JobStatus::Paused, 0, 9, 10.0),
+        ];
+        assert_eq!(progress(&jobs), ("Pawchive Downloader".into(), None));
+        let jobs = [
+            summary(JobStatus::Running, 1, 4, 1024.0),
+            summary(JobStatus::Queued, 2, 2, 512.0),
+        ];
+        assert_eq!(
+            progress(&jobs),
+            (
+                "Pawchive Downloader\n2 running, 50%, 1.5 KB/s".into(),
+                Some(50)
+            )
+        );
+        // Posts still being looked up: no total yet.
+        assert_eq!(
+            progress(&[summary(JobStatus::Resolving, 0, 0, 0.0)]),
+            ("Pawchive Downloader\n1 running, 0%, 0 B/s".into(), None)
+        );
+    }
+
+    /// (The mock window has no taskbar button: that nothing goes wrong is all
+    /// there is to see.)
+    #[cfg(desktop)]
+    #[test]
+    fn progress_is_shown_with_a_window_and_without() {
+        let bare = app();
+        let running = [summary(JobStatus::Running, 1, 4, 1024.0)];
+        show_progress(bare.handle(), &running);
+        let _window = window(&bare);
+        show_progress(bare.handle(), &running);
+        show_progress(bare.handle(), &[]);
+        // Before the core is there, the tray keeps its menu.
+        refresh_tray_menu(bare.handle());
+    }
+
+    /// Two ask for one thumbnail: the second finds it made.
+    #[test]
+    fn a_thumbnail_made_while_waiting_is_not_made_again() {
+        let rig = rig();
+        let hash = "a".repeat(64);
+        let dest = crate::gallery::thumb_path(&rig.core.data_dir.join("thumbs"), &hash);
+        let all = thumbnails_at_once() as u32;
+        let turns = block(thumbnailing().acquire_many(all)).unwrap();
+        let core = Arc::clone(&rig.core);
+        let asked = tauri::async_runtime::spawn(async move {
+            ensure_thumbnail(&core, &hash, std::path::Path::new("gone.png")).await
+        });
+        std::thread::sleep(Duration::from_millis(100));
+        std::fs::create_dir_all(dest.parent().unwrap()).unwrap();
+        std::fs::write(&dest, b"made").unwrap();
+        drop(turns);
+        assert!(block(asked).unwrap());
+        assert_eq!(std::fs::read(&dest).unwrap(), b"made");
+    }
+
+    #[test]
+    fn the_job_list_is_pushed_to_the_window_as_it_changes() {
+        let rig = rig();
+        let jobs = events(&rig.app, "jobs");
+        spawn_live_updates(rig.app.handle().clone(), Arc::clone(&rig.core));
+        let id = one_job(&rig.core);
+        let next = || {
+            jobs.recv_timeout(Duration::from_secs(20))
+                .expect("a job list")
+        };
+        // (The first list may still be empty.)
+        while next()[0]["id"] != Value::String(id.clone()) {}
+        rig.core
+            .engine
+            .act(&id, crate::jobs::engine::JobAction::Cancel);
+        while next()[0]["status"] != "cancelled" {}
+        // Nothing goes on: nothing is sent.
+        while jobs.recv_timeout(Duration::from_millis(900)).is_ok() {}
+        assert!(jobs.recv_timeout(Duration::from_millis(600)).is_err());
+        rig.core.shutdown();
+    }
+
+    /// The clipboard watch with a stand-in clipboard: the real one is never
+    /// read here.
+    #[cfg(desktop)]
+    #[tokio::test(start_paused = true)]
+    async fn only_newly_copied_site_links_are_reported() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_in(dir.path(), "http://127.0.0.1:9");
+        let app = app();
+        let links = events(&app, "clipboard-links");
+        let link = "https://pawchive.pw/patreon/user/1";
+        let copied = Arc::new(parking_lot::Mutex::new((link.to_string(), 0)));
+        let clipboard = Arc::clone(&copied);
+        let watch = tokio::spawn(watch_clipboard(
+            app.handle().clone(),
+            Arc::clone(&core),
+            move || {
+                let mut c = clipboard.lock();
+                c.1 += 1;
+                c.0.clone()
+            },
+        ));
+        let ticks = || tokio::time::sleep(Duration::from_millis(3100));
+        let copy = |text: &str| copied.lock().0 = text.to_string();
+
+        ticks().await;
+        assert_eq!(copied.lock().1, 0, "off: the clipboard is not read");
+        set(&core, |s| s.watch_clipboard = true);
+        ticks().await;
+        assert!(copied.lock().1 > 0);
+        assert!(links.try_recv().is_err(), "copied before watching started");
+
+        copy("see https://pawchive.pw/patreon/user/2 and https://example.com");
+        ticks().await;
+        assert_eq!(
+            links.try_recv().unwrap(),
+            json!("https://pawchive.pw/patreon/user/2")
+        );
+        assert!(links.try_recv().is_err(), "reported once");
+        copy("no links here");
+        ticks().await;
+        assert!(links.try_recv().is_err());
+
+        core.shutdown();
+        watch.await.unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn without_powershell_the_system_language_is_english() {
+        assert_eq!(culture_of("pawchive-no-such-shell"), "en");
+        assert!(!culture_of("powershell").is_empty());
+    }
+
+    /// A fault while reading answers this one request with "not found"; the
+    /// app goes on.
+    #[test]
+    fn a_fault_while_serving_the_library_is_contained() {
+        let rig = rig();
+        let (hash, path) = record(&rig.core, rig.dir.path(), "faulty.png", &png());
+        let thumbs = rig.core.data_dir.join("thumbs");
+        let thumb = crate::gallery::thumb_path(&thumbs, &hash);
+        let _file = crate::seam::testing::at("serve-file", path.display(), |_| panic!("read"));
+        let _thumb = crate::seam::testing::at("serve-thumb", thumb.display(), |_| panic!("read"));
+        for query in ["", "?thumb=1"] {
+            let request = get(format!("pdl-media://localhost/{hash}{query}"), None);
+            let answer = block(media_response(rig.app.handle(), &request));
+            assert_eq!(answer.status(), 404, "{query}");
+        }
+    }
+
+    /// A downloaded file the library knows, by a made-up content hash.
+    fn record(core: &Core, dir: &std::path::Path, name: &str, bytes: &[u8]) -> (String, PathBuf) {
+        let path = dir.join(name);
+        std::fs::write(&path, bytes).unwrap();
+        let hash = hex::encode(<sha2::Sha256 as sha2::Digest>::digest(name.as_bytes()));
+        core.store
+            .record_file(&hash, "patreon:7:1", &path.to_string_lossy(), 1)
+            .unwrap();
+        (hash, path)
+    }
+
+    fn png() -> Vec<u8> {
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        image::RgbImage::from_pixel(8, 8, image::Rgb([200, 10, 10]))
+            .write_to(&mut bytes, image::ImageFormat::Png)
+            .unwrap();
+        bytes.into_inner()
+    }
+
+    fn get(uri: String, range: Option<&str>) -> tauri::http::Request<Vec<u8>> {
+        let mut request = tauri::http::Request::builder().uri(uri);
+        if let Some(range) = range {
+            request = request.header("range", range);
+        }
+        request.body(Vec::new()).unwrap()
+    }
+
+    #[test]
+    fn downloaded_media_is_served_by_its_hash_only() {
+        let rig = rig();
+        let (hash, _) = record(&rig.core, rig.dir.path(), "a.png", &png());
+        let (clip, _) = record(&rig.core, rig.dir.path(), "b.mp4", b"0123456789");
+        let ask = |path: &str, range: Option<&str>| {
+            let request = get(format!("pdl-media://localhost/{path}"), range);
+            block(media_response(rig.app.handle(), &request))
+        };
+        let whole = ask(&hash, None);
+        assert_eq!(whole.status(), 200);
+        assert_eq!(whole.headers()["content-type"], "image/png");
+        assert_eq!(whole.body(), &png());
+        let part = ask(&clip.to_ascii_uppercase(), Some("bytes=2-4"));
+        assert_eq!(part.status(), 206);
+        assert_eq!(part.body(), b"234");
+        let thumb = ask(&format!("{hash}?thumb=1"), None);
+        assert_eq!(thumb.status(), 200);
+        assert!(crate::gallery::thumb_path(&rig.core.data_dir.join("thumbs"), &hash).exists());
+        // A video has no thumbnail: the file itself is answered.
+        assert_eq!(ask(&format!("{clip}?thumb=1"), None).body(), b"0123456789");
+
+        assert_eq!(ask("../../data/library.db", None).status(), 404);
+        assert_eq!(ask(&"0".repeat(64), None).status(), 404);
+        // Before the core is there.
+        let bare = app();
+        let request = get(format!("pdl-media://localhost/{hash}"), None);
+        assert_eq!(block(media_response(bare.handle(), &request)).status(), 503);
+        assert_eq!(block(site_response(bare.handle(), &request)).status(), 503);
+    }
+
+    #[test]
+    fn pictures_of_the_sites_come_through_the_app_and_no_other_address() {
+        let rig = rig();
+        block(
+            wiremock::Mock::given(wiremock::matchers::path("/t.png"))
+                .respond_with(wiremock::ResponseTemplate::new(200).set_body_raw(png(), "image/png"))
+                .mount(&rig.server),
+        );
+        let ask = |address: &str| {
+            let request = get(
+                format!("pdl-site://localhost/?u={address}"),
+                Some("bytes=0-"),
+            );
+            block(site_response(rig.app.handle(), &request))
+        };
+        let ok = ask("https%3A%2F%2Fimg.pawchive.pw%2Ft.png");
+        assert_eq!(ok.status(), 200);
+        assert_eq!(ok.body(), &png());
+        assert_eq!(ask("https%3A%2F%2Fexample.com%2Ft.png").status(), 403);
+    }
+
+    #[test]
+    fn a_header_that_cannot_be_sent_gives_an_empty_answer() {
+        let response = answer(crate::gallery::Served {
+            status: 206,
+            headers: vec![("Content-Type", "bad\nvalue".into())],
+            body: vec![1],
+        });
+        assert_eq!(response.status(), 200);
+        assert!(response.body().is_empty());
+    }
+
+    #[test]
+    fn thumbnails_are_made_once_and_only_for_readable_images() {
+        let rig = rig();
+        rig.core.log.set_level(crate::logs::Level::Debug);
+        let (good, good_path) = record(&rig.core, rig.dir.path(), "good.png", &png());
+        let (bad, bad_path) = record(&rig.core, rig.dir.path(), "bad.png", b"not a picture");
+        let (text, text_path) = record(&rig.core, rig.dir.path(), "note.txt", b"text");
+        let thumb =
+            |hash: &str| crate::gallery::thumb_path(&rig.core.data_dir.join("thumbs"), hash);
+        // In the background, for what is missing and can be made.
+        let todo = vec![
+            (bad.clone(), bad_path.clone()),
+            (text.clone(), text_path.clone()),
+            (good.clone(), good_path.clone()),
+        ];
+        wait_until("the thumbnail", || {
+            // Another run may be going on; then this one is left for later.
+            warm_thumbnails(Arc::clone(&rig.core), todo.clone());
+            thumb(&good).exists()
+        });
+        assert!(!thumb(&text).exists());
+        assert!(block(ensure_thumbnail(&rig.core, &good, &good_path)));
+        assert!(!block(ensure_thumbnail(&rig.core, &text, &text_path)));
+        assert!(!block(ensure_thumbnail(&rig.core, &bad, &bad_path)));
+        assert!(rig
+            .core
+            .log
+            .entries()
+            .iter()
+            .any(|e| e.message.starts_with("No thumbnail for")));
     }
 }

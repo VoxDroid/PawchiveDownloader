@@ -49,7 +49,7 @@ and could not all be checked on the same day.
 | Sites            | Pawchive, Kemono, Coomer                           | Pawchive, Cum.st, Telegram, others | Pawchive              | Kemono, Coomer, Pawchive, Bunkr, others | Hundreds            | Kemono, Coomer        |
 | Latest release   | 2.3.0, 2026-12-06                                  | 1.5.3, 2026-12-11                  | 1.1.0, 2026-11-30     | 10.01, 2026-10-12                       | 1.32.22, 2026-12-04 | 0.77.1, 2026-09-12    |
 | License          | MIT (builds on Ko-fi)                              | own license file                   | BSD-3-Clause          | MIT                                     | GPL-2.0             | MIT-0                 |
-| Automated tests  | About 300 (Rust, unit, UI) on 3 systems            | -                                  | Yes                   | -                                       | Yes                 | -                     |
+| Automated tests  | Over 1,000 (Rust, unit, UI) on 3 systems           | -                                  | Yes                   | -                                       | Yes                 | -                     |
 
 ## Getting posts
 
@@ -123,13 +123,13 @@ and could not all be checked on the same day.
 
 ## The app itself
 
-| Feature                                  | This app                          | whyamihere773 | KToolBox  | Yuvi9587 | gallery-dl | kumono   |
-| ---------------------------------------- | --------------------------------- | ------------- | --------- | -------- | ---------- | -------- |
-| Native app for Windows, macOS and Linux  | Yes                               | Python        | Python    | Python   | Python     | Rust CLI |
-| Tray, start at sign-in, taskbar progress | Yes                               | -             | -         | -        | -          | -        |
-| Languages                                | 9                                 | 14            | Docs in 7 | -        | English    | English  |
-| Themes                                   | 6, accents and 6 hand-drawn looks | -             | -         | -        | n/a        | n/a      |
-| Searchable help inside the app           | Yes                               | Yes           | Docs site | -        | Docs site  | -        |
+| Feature                                  | This app                           | whyamihere773 | KToolBox  | Yuvi9587 | gallery-dl | kumono   |
+| ---------------------------------------- | ---------------------------------- | ------------- | --------- | -------- | ---------- | -------- |
+| Native app for Windows, macOS and Linux  | Yes                                | Python        | Python    | Python   | Python     | Rust CLI |
+| Tray, start at sign-in, taskbar progress | Yes                                | -             | -         | -        | -          | -        |
+| Languages                                | 9                                  | 14            | Docs in 7 | -        | English    | English  |
+| Themes                                   | 11, accents and 6 hand-drawn looks | -             | -         | -        | n/a        | n/a      |
+| Searchable help inside the app           | Yes                                | Yes           | Docs site | -        | Docs site  | -        |
 
 ## Left out on purpose
 

@@ -17,13 +17,15 @@ Linux, Android System WebView on Android) and talks to the core through typed co
                                              |     `-- jobs/archive.rs   ZIP64 writer
                                              |-- pawchive/        API client, normalizing, relay links
                                              |-- hosts/           Mega, Drive, Dropbox, Pixeldrain, GoFile, MediaFire
-                                             |-- net/             HTTP client, limiter, speed limit
+                                             |-- net/             HTTP client, limiter, speed limit, proxies,
+                                             |                    pictures of the sites (pdl-site protocol)
                                              |-- naming/          templates, safe file names
                                              |-- store/           SQLite library
                                              |-- gallery.rs       the Library and the pdl-media protocol
                                              |-- library.rs       statistics, missing-file check
                                              |-- organize.rs      Tools: organize downloaded files, undo
                                              |-- bridge.rs        the browser extension's local server
+                                             |-- window.rs        the desktop window: size, layout changes
                                              |-- power.rs         keep awake, free space, sleep, shut down
                                              |-- watch.rs         watchlist scheduler
                                              |-- android.rs       Android shell (with Kotlin in gen/android/)
@@ -73,7 +75,10 @@ texts and archives that make it up.
   name is decided once and stored with the item, so a resumed download writes
   to the same file.
 - `archive.rs` writes ZIP64 archives from files fetched into a staging folder
-  (which also makes archive entries resumable).
+  (which also makes archive entries resumable). An archive that is there
+  already is read first: only what it lacks is fetched, and it is written anew
+  with what it has. An archive that lacks files is a failed item, so Retry
+  completes it.
 
 Progress is read from atomic counters, so transfers never lock the queue for
 every chunk. The queue is saved to SQLite every two seconds while it changes,
@@ -103,8 +108,22 @@ Videos are served in byte ranges (at most 4 MB per answer), so they start and
 seek without being read whole. Thumbnails are made on first request with the
 `image` crate, by up to half the processor's cores at a time (two to six),
 and cached in `thumbs/`. The content
-security policy allows `pdl-media:` for `img-src` and `media-src`, next to the
-three sites' hosts; a test keeps every site in it.
+security policy allows `pdl-media:` and `pdl-site:` for `img-src` and
+`media-src`, and no site.
+
+**`net/remote.rs`** answers the `pdl-site` protocol: the window asks it for
+the pictures and videos of the sites, and the core fetches them with the
+app's own client, so they take the proxy or Tor like every other request. It
+serves only images and videos of the three sites' hosts, and passes byte
+ranges on so videos seek. `siteSrc()` in `src/lib/media.ts` makes the
+addresses.
+
+**`net/connection.rs`** is Connection help: it asks each site for one small
+answer, sorts what comes back into a few plain problems, and looks for SOCKS
+and HTTP proxies on the usual local ports (Tor, Tor Browser, common VPN
+programs). While Tor or a proxy of your own is set, what it finds is not tried
+on the sites. **`net/system_proxy.rs`** reads the proxy set in Windows and
+macOS.
 
 **`watch.rs`** checks followed creators on the interval from Settings; the
 first good check of a creator only records a baseline (also after checks that
@@ -147,11 +166,10 @@ loads `src/lib/mock.ts` instead, a demo backend with sample data, which is how
 the Playwright tests and the README screenshots run.
 
 `src/ui/` is the design system shared with the browser extension: theme
-tokens, components and the icons: SVG outlines taken from the Nerd Font
-(`scripts/icon-paths.py`), each centered on its own shape, so they sit evenly
-in badges at any size, which the font glyphs did not.
-`src/ui/looks/` holds the hand-drawn looks: `sketch.ts` turns those same
-outlines into each look's marks (wobbly ink, pencil and hatching, two riso
+tokens, components and the icons, the app's own drawings on a 32 x 32 grid
+(`src/ui/icons.ts`). `src/ui/logo.ts` recolors the one logo picture for each
+theme and look. `src/ui/looks/` holds the hand-drawn looks: `sketch.ts` turns
+those same icons into each look's marks (wobbly ink, pencil and hatching, two riso
 inks, drafting lines, neon tubes, stickers), seeded by the icon's name so an
 icon is drawn the same way every time, and `looks.ts` says how each look
 draws icons and the waving cat, keeping the drawings in a cache. The page
@@ -160,6 +178,16 @@ drawings take their colors from them; Standard (the default) is the plain
 theme and accent.
 `src/features/` holds one folder per page. State lives in small rune stores in
 `src/ui/state/`.
+
+A layout (`src/lib/layout.ts`) is four settings: the side menu, the details
+beside the posts, the download list along the bottom, and how posts are shown
+(pictures, list or table). Simple, Standard, Power and Gallery are names for
+four mixes of them, and nothing else depends on the layout: pages ask for the
+parts, never for the name. A fresh install starts in Simple, and a library
+from before layouts existed gets Standard, the arrangement it already had.
+The window has no system frame; `WindowBar.svelte` draws the title bar and
+`window.rs` sizes the window when the small one and the large one change
+places, keeping it on the screen.
 
 On Android, `html.android` is set and phones (narrower than 760 px) get the
 `.phone` layout: a bottom bar with a More sheet instead of the sidebar, and
@@ -183,6 +211,26 @@ from compact sources in `scripts/i18n-src/` (see
 | Engine end to end              | `cargo test` + wiremock        | `src-tauri/tests/engine.rs`             |
 | Interface logic and components | Vitest + Testing Library       | `tests/unit/`                           |
 | Interface flows                | Playwright on the demo backend | `tests/e2e/`                            |
+
+Interface logic (`src/lib/`, `src/ui/state/`, `src/ui/actions/`) has to be
+covered completely: `pnpm test:coverage` fails below 100% of lines, branches
+and functions. `tests/unit/api.test.ts` checks that every command the
+interface sends exists in the core and takes the arguments it is given.
+`pnpm test:e2e:coverage` does the same for the pages and components with the
+browser tests. What only happens inside the app is tested with Tauri's bridge
+put in the page and the demo backend behind it (`inApp` in
+`tests/e2e/demo.ts`). A place no browser can run would be listed in
+`tests/e2e/uncovered.json` with the reason; there is none.
+
+The Rust code has the same rule: `pnpm test:rust:coverage` fails when a line, a
+function or a part of a line was never reached (it needs
+`cargo install cargo-llvm-cov`). After the tests it builds the app with coverage
+under an identifier of its own, starts it in portable mode and uses it over
+WebView2's remote debugging (`scripts/rust-coverage-app.mjs`), so its start,
+window and tray count too; the window shows for a few seconds. What cannot be
+reached, such as putting the computer to sleep or an error only a failing disk
+gives, is listed in `src-tauri/uncovered.json` with the reason. CI runs it on
+Windows. Branches are not measured: that needs a nightly toolchain.
 
 The integration tests run the real engine against a mock Pawchive: whole
 creators, Range resume, rate limits, checksum failures, relay links, ZIP output,

@@ -36,8 +36,9 @@
   text-underline-offset: 3px;
 }
 
-.pdl-root :where(button) {
-  cursor: pointer;
+/* Buttons keep the arrow, as in every program; only web addresses get the hand. */
+.pdl-root :where(button, select, label, summary) {
+  cursor: default;
 }
 
 .pdl-root :where(:focus-visible) {
@@ -49,27 +50,37 @@
   background: var(--accent-soft);
 }
 
-/* Thin, theme-aware scrollbars. */
-.pdl-root,
-.pdl-root * {
-  scrollbar-width: thin;
-  scrollbar-color: var(--border-strong) transparent;
-}
-
+/* The app's own scrollbars. (scrollbar-width and scrollbar-color stay unset:
+   with them, web views draw the system's bar, arrows and all.) */
 .pdl-root ::-webkit-scrollbar {
-  width: 10px;
-  height: 10px;
+  width: 12px;
+  height: 12px;
 }
 
 .pdl-root ::-webkit-scrollbar-thumb {
+  min-width: 36px;
+  min-height: 36px;
   background: var(--border-strong);
   border: 3px solid transparent;
-  border-radius: 99px;
+  border-radius: var(--radius-sm);
   background-clip: padding-box;
 }
 
-.pdl-root ::-webkit-scrollbar-track {
+.pdl-root ::-webkit-scrollbar-thumb:hover {
+  background-color: var(--text-faint);
+}
+
+.pdl-root ::-webkit-scrollbar-thumb:active {
+  background-color: var(--accent);
+}
+
+.pdl-root ::-webkit-scrollbar-track,
+.pdl-root ::-webkit-scrollbar-corner {
   background: transparent;
+}
+
+.pdl-root ::-webkit-scrollbar-button {
+  display: none;
 }
 
 /* Android: touch scrolling needs no bar, and a styled one stays on screen. */

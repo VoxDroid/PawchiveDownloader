@@ -87,4 +87,15 @@ mod tests {
         assert_eq!(t.reserve(1 << 30), Duration::ZERO);
         assert_eq!(t.rate(), 0);
     }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_transfer_sleeps_only_when_there_is_a_limit() {
+        let t = Throttle::default();
+        let start = Instant::now();
+        t.consume(1 << 30).await;
+        assert_eq!(start.elapsed(), Duration::ZERO);
+        t.set_rate(1000);
+        t.consume(2000).await;
+        assert_eq!(start.elapsed(), Duration::from_secs(2));
+    }
 }

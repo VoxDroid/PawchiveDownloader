@@ -1,5 +1,6 @@
 <script lang="ts">
   import { describeError } from '../../ui/state/errors';
+  import { onMount } from 'svelte';
   import { fade } from 'svelte/transition';
   import { api, copyText, openUrl } from '../../lib/api';
   import { htmlToText } from '../../lib/text';
@@ -8,11 +9,13 @@
     FILE_CATEGORIES,
     type FileCategory,
     type JobOverrides,
+    type Post,
     type PostView,
   } from '../../lib/types';
   import { app, fmt, t } from '../../ui/state/app.svelte';
   import { openLink } from '../../ui/state/router.svelte';
   import { toast } from '../../ui/state/toasts.svelte';
+  import LoadError from '../../ui/components/LoadError.svelte';
   import Avatar from '../../ui/components/Avatar.svelte';
   import Button from '../../ui/components/Button.svelte';
   import Chip from '../../ui/components/Chip.svelte';
@@ -51,15 +54,16 @@
   let lastIndex: number | null = null;
 
   const post = $derived(view?.post ?? null);
-  const known = $derived(new Set(view?.known ?? []));
+  // The rest is only read once the post is there.
+  const files = $derived(view!.post.files);
+  const known = $derived(new Set(view!.known));
   const counts = $derived.by(() => {
     const result = new Map<FileCategory, number>();
-    for (const file of post?.files ?? [])
-      result.set(file.category, (result.get(file.category) ?? 0) + 1);
+    for (const file of files) result.set(file.category, (result.get(file.category) ?? 0) + 1);
     return result;
   });
   const visible = $derived(
-    (post?.files ?? []).filter(
+    files.filter(
       (f) =>
         (filter.size === 0 || filter.has(f.category)) &&
         !(hideDownloaded && f.hash && known.has(f.hash)),
@@ -68,9 +72,9 @@
   const allVisibleSelected = $derived(
     visible.length > 0 && visible.every((f) => selected.has(f.index)),
   );
-  const text = $derived(post ? htmlToText(post.contentHtml) : '');
-  const outside = $derived(post?.links ?? []);
-  const passwords = $derived(post?.passwords ?? []);
+  const text = $derived(htmlToText(view!.post.contentHtml));
+  const outside = $derived(view!.post.links ?? []);
+  const passwords = $derived(view!.post.passwords ?? []);
   const FILE_EXT_RE =
     /\.(zip|rar|7z|png|jpe?g|gif|webp|mp4|webm|mkv|mov|mp3|wav|flac|pdf|psd|clip|txt)$/i;
   /** Hosts the app can download from (the Rust side decides for real). */
@@ -107,8 +111,7 @@
   }
 
   /** Downloads the files behind one outside link into the post's folder. */
-  async function downloadLink(url: string) {
-    if (!post) return;
+  async function downloadLink(post: Post, url: string) {
     await queueJob(
       {
         kind: 'posts',
@@ -127,20 +130,13 @@
     await copyText(value);
     toast(t('common.copied'), 'success', { duration: 1400 });
   }
-  const previewOnly = $derived((post?.files ?? []).filter((f) => f.previewOnly).length);
-  const creatorName = $derived(view?.creator?.name ?? post?.creatorId ?? '');
-
-  // Bumped for every post opened: a late answer for an earlier one (quick
-  // taps on the next and previous buttons) is dropped.
-  let generation = 0;
+  const previewOnly = $derived(files.filter((f) => f.previewOnly).length);
+  const creatorName = $derived(view!.creator?.name ?? view!.post.creatorId);
 
   async function load() {
-    const current = ++generation;
     error = null;
-    view = null;
     try {
       const loaded = await api.getPost(service, creatorId, postId);
-      if (current !== generation) return;
       view = loaded;
       favorite = loaded.favorite;
       const fast = app.settings.fastMode;
@@ -157,14 +153,11 @@
       });
       ontitle?.(loaded.post.title || loaded.post.id);
     } catch (e) {
-      if (current === generation) error = describeError(e);
+      error = describeError(e);
     }
   }
 
-  $effect(() => {
-    void [service, creatorId, postId];
-    void load();
-  });
+  onMount(load);
 
   function toggleFilter(category: FileCategory) {
     const next = new Set(filter);
@@ -190,8 +183,9 @@
   function onselect(index: number, event: MouseEvent) {
     const next = new Set(selected);
     const position = visible.findIndex((f) => f.index === index);
-    if (event.shiftKey && lastIndex !== null) {
-      const from = visible.findIndex((f) => f.index === lastIndex);
+    // The last one clicked may be filtered out by now: then it is a click.
+    const from = visible.findIndex((f) => f.index === lastIndex);
+    if (event.shiftKey && from >= 0) {
       const [a, b] = from < position ? [from, position] : [position, from];
       const on = !selected.has(index);
       for (const f of visible.slice(a, b + 1)) {
@@ -215,12 +209,11 @@
 
   function invert() {
     const next = new Set<number>();
-    for (const f of post?.files ?? []) if (!selected.has(f.index)) next.add(f.index);
+    for (const f of files) if (!selected.has(f.index)) next.add(f.index);
     selected = next;
   }
 
-  async function download(options: JobOverrides) {
-    if (!post) return;
+  async function download(post: Post, options: JobOverrides) {
     const fileIndexes = [...selected].sort((a, b) => a - b);
     // No file picked and the text unticked: there is nothing to save.
     if (!fileIndexes.length && options.saveContent === 'none') {
@@ -244,8 +237,7 @@
     busy = false;
   }
 
-  async function toggleFavorite() {
-    if (!post) return;
+  async function toggleFavorite(post: Post) {
     try {
       if (favorite) {
         await api.removeFavorites([`p:${post.service}:${post.creatorId}:${post.id}`]);
@@ -271,16 +263,15 @@
     await copyText(text);
     toast(t('common.copied'), 'success');
   }
+
+  /** The kinds to choose from; with a single one there is no choice. */
+  const kinds = $derived(
+    counts.size > 1 || filter.size ? FILE_CATEGORIES.filter((c) => counts.has(c)) : [],
+  );
 </script>
 
 {#if error}
-  <Empty
-    icon="cloudOff"
-    title={t('post.loadFailed')}
-    body={error === 'not-found' ? t('error.notFound') : error}
-  >
-    <Button icon="retry" onclick={load}>{t('common.retry')}</Button>
-  </Empty>
+  <LoadError title={t('post.loadFailed')} {error} onretry={load} />
 {:else if !post || !view}
   <div class="loading"><Spinner size={22} /><span>{t('post.loading')}</span></div>
 {:else}
@@ -295,12 +286,12 @@
         <Avatar
           src={view.creator?.iconUrl}
           name={view.creator?.name ?? post.creatorId}
-          size={56}
+          size={64}
           radius="16px"
         />
       </button>
       <div class="meta">
-        <h2 class="title selectable" title={post.title}>{post.title || t('common.untitled')}</h2>
+        <h2 class="title selectable" data-tip={post.title}>{post.title || t('common.untitled')}</h2>
         <!-- Parts wrap as a whole, each separator ending its line. -->
         <p class="sub">
           <span class="part creator">
@@ -346,7 +337,7 @@
           icon={favorite ? 'star' : 'starOutline'}
           active={favorite}
           label={favorite ? t('favorites.remove') : t('favorites.add')}
-          onclick={toggleFavorite}
+          onclick={() => toggleFavorite(post)}
         />
         <IconButton
           icon="external"
@@ -377,33 +368,8 @@
         ]}
       />
       {#if tab === 'files' && post.files.length}
-        <div class="sel">
-          <span class="mono-num faint">
-            {t('post.selected', { count: selected.size, total: post.files.length })}
-          </span>
-          <IconButton
-            size="sm"
-            icon={allVisibleSelected ? 'selectNone' : 'selectAll'}
-            label={allVisibleSelected ? t('common.selectNone') : t('common.selectAll')}
-            onclick={() => selectVisible(!allVisibleSelected)}
-          />
-          <IconButton
-            size="sm"
-            icon="invert"
-            label={t('common.invert')}
-            tipSide="left"
-            onclick={invert}
-          />
-        </div>
-      {/if}
-    </div>
-
-    {#if tab === 'files'}
-      {#if post.files.length === 0}
-        <Empty compact icon="file" title={t('post.noFiles')} body={t('post.noFilesHint')} />
-      {:else}
         <div class="filters">
-          {#each FILE_CATEGORIES.filter((c) => counts.has(c)) as category (category)}
+          {#each kinds as category (category)}
             <Chip
               label={t(`category.${category}`)}
               count={counts.get(category)}
@@ -420,12 +386,27 @@
             />
           {/if}
         </div>
+        <div class="sel">
+          <Button size="sm" variant="ghost" onclick={() => selectVisible(!allVisibleSelected)}>
+            {allVisibleSelected ? t('common.selectNone') : t('common.selectAll')}
+          </Button>
+          <Button size="sm" variant="ghost" onclick={invert}>{t('common.invert')}</Button>
+        </div>
+      {/if}
+    </div>
+
+    {#if tab === 'files'}
+      {#if post.files.length === 0}
+        <Empty compact icon="file" title={t('post.noFiles')} body={t('post.noFilesHint')} />
+      {:else}
         {#if previewOnly}
           <p class="notice">
             <Icon name="info" />
-            {app.settings.previewOnly === 'relay'
-              ? t('post.previewNoticeRelay', { count: previewOnly })
-              : t('post.previewNotice', { count: previewOnly })}
+            <span class="brief">
+              {app.settings.previewOnly === 'relay'
+                ? t('post.previewNoticeRelay', { count: previewOnly })
+                : t('post.previewNotice', { count: previewOnly })}
+            </span>
           </p>
         {/if}
         <div
@@ -438,8 +419,9 @@
             <FileTile
               {file}
               selected={selected.has(file.index)}
+              dim={selected.size > 0}
               downloaded={Boolean(file.hash && known.has(file.hash))}
-              relay={file.previewOnly ? app.settings.previewOnly === 'relay' : null}
+              relay={app.settings.previewOnly === 'relay'}
               onselect={(e) => onselect(file.index, e)}
               onpreview={() => (viewing = viewable.findIndex((f) => f.index === file.index))}
             />
@@ -456,13 +438,13 @@
           <li>
             <Icon name="link" />
             <span class="host">{hostOf(url)}</span>
-            <span class="url truncate selectable" title={url}>{url}</span>
+            <span class="url truncate selectable" data-tip={url}>{url}</span>
             {#if canDownload(url)}
               <IconButton
                 size="sm"
                 icon="download"
                 label={t('post.downloadLink')}
-                onclick={() => downloadLink(url)}
+                onclick={() => downloadLink(post, url)}
               />
             {/if}
             <IconButton
@@ -517,8 +499,11 @@
         ? t('post.download', { count: selected.size })
         : t('post.downloadNothing')}
       disabled={selected.size === 0 && !text}
+      summary={post.files.length
+        ? t('post.selected', { count: selected.size, total: post.files.length })
+        : undefined}
       {busy}
-      ondownload={download}
+      ondownload={(options) => download(post, options)}
     />
   </article>
 {/if}
@@ -532,16 +517,21 @@
     padding: 80px 0;
     color: var(--text-dim);
   }
+  /* As high as the page, so the download bar is always at its foot. */
   .post {
-    display: grid;
-    /* One column no wider than the window, whatever a row would like. */
-    grid-template-columns: minmax(0, 1fr);
-    gap: 16px;
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 22px;
+    min-width: 0;
+  }
+  .post > :global(.bar) {
+    margin-top: auto;
   }
   .intro {
     display: flex;
-    gap: 16px;
-    align-items: flex-start;
+    gap: 20px;
+    align-items: center;
   }
   .avatar-btn {
     display: block;
@@ -558,9 +548,10 @@
     gap: 4px;
   }
   .title {
-    font-size: var(--fs-xl);
-    font-weight: 700;
-    line-height: 1.3;
+    font-size: var(--fs-2xl, 28px);
+    font-weight: 800;
+    letter-spacing: -0.03em;
+    line-height: 1.15;
     overflow-wrap: anywhere;
   }
   .sub {
@@ -591,14 +582,14 @@
     border: 0;
     background: none;
     padding: 0;
-    color: var(--accent-strong);
-    font-weight: 600;
+    color: var(--text);
+    font-weight: 700;
   }
   .crumb:hover {
-    text-decoration: underline;
+    color: var(--second);
   }
   .sep {
-    margin: 0 7px;
+    margin: 0 0.6em;
     color: var(--text-faint);
   }
   .links {
@@ -613,10 +604,7 @@
     align-items: center;
     gap: 10px;
     min-width: 0;
-    padding: 8px 10px;
-    border-radius: var(--radius-md);
-    background: var(--bg-elev);
-    border: 1px solid var(--border);
+    padding: 8px 0;
   }
   .links .host {
     flex: none;
@@ -636,8 +624,8 @@
     margin-top: 2px;
   }
   .tag {
-    font-size: var(--fs-xs);
-    color: var(--text-faint);
+    font-size: var(--fs-sm);
+    color: var(--text-dim);
   }
   .head-actions {
     display: flex;
@@ -729,32 +717,47 @@
   .sel {
     display: flex;
     align-items: center;
-    gap: 4px;
-    font-size: var(--fs-sm);
-  }
-  .sel span {
-    margin-right: 6px;
+    gap: 4px 18px;
+    flex-wrap: wrap;
   }
   .filters {
     display: flex;
+    flex: 1;
     flex-wrap: wrap;
     gap: 6px;
+  }
+  /* Less room: the kinds go on a line of their own. */
+  @media (max-width: 1200px) {
+    .filters {
+      order: 1;
+      flex-basis: 100%;
+    }
+  }
+  @media (max-width: 760px) {
+    .post {
+      gap: 14px;
+    }
   }
   .notice {
     display: flex;
     gap: 8px;
     align-items: flex-start;
-    padding: 10px 12px;
-    border-radius: var(--radius-md);
-    background: var(--accent-softer);
-    border: 1px solid color-mix(in srgb, var(--accent) 25%, transparent);
-    color: var(--text-dim);
     font-size: var(--fs-sm);
+    color: var(--text-dim);
+  }
+  /* The files themselves say it too. */
+  @media (max-width: 760px) {
+    .brief {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
   }
   .grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
-    gap: 10px;
+    grid-template-columns: repeat(auto-fill, minmax(188px, 1fr));
+    gap: 3px;
+    margin: 0 calc(-1 * var(--pad, 0px));
   }
   .text-actions {
     display: flex;
@@ -763,17 +766,12 @@
   }
   .text {
     margin: 0;
-    padding: 16px 18px;
-    border-radius: var(--radius-lg);
-    border: 1px solid var(--border);
-    background: var(--bg-elev);
+    max-width: 76ch;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
     font: inherit;
-    font-size: var(--fs-md);
-    line-height: 1.7;
+    font-size: 16px;
+    line-height: 1.75;
     color: var(--text);
-    max-height: 60vh;
-    overflow-y: auto;
   }
 </style>

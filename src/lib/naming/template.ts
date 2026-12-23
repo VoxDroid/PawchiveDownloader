@@ -197,8 +197,12 @@ export function unknownTokens(template: string): string[] {
   return [...unknown];
 }
 
+/** The most characters a template can have. */
+const MAX_TEMPLATE = 300;
+
 export function validateTemplate(template: string, kind: 'folder' | 'file'): string | null {
   if (!template.trim()) return kind === 'file' ? 'empty' : null;
+  if ([...template.trim()].length > MAX_TEMPLATE) return 'long';
   if (/(^|[\\/])\.\.([\\/]|$)/.test(template)) return 'parent';
   if (unknownTokens(template).length) return 'unknown';
   if ((template.match(/\{/g)?.length ?? 0) !== (template.match(/\}/g)?.length ?? 0))
@@ -237,7 +241,7 @@ export function buildArchivePath(
   // The archive replaces the post's own folder, so drop the last folder level
   // when it is the per-post one (it contains a post-specific token).
   const segments = folderTemplate.replace(/\\/g, '/').replace(/\/+$/, '').split('/');
-  const postLevel = /\{(post_id|title|published|added)/i.test(segments[segments.length - 1] ?? '');
+  const postLevel = /\{(post_id|title|published|added)/i.test(segments[segments.length - 1]!);
   const parent = postLevel ? segments.slice(0, -1).join('/') : folderTemplate;
   const folder = renderTemplate(parent, ctx);
   const name =

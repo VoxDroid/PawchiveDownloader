@@ -1,6 +1,6 @@
 <script lang="ts">
+  import { siteSrc } from '../../lib/media';
   import type { Post } from '../../lib/types';
-  import { CATEGORY_ICON } from '../../lib/text';
   import { fmt, t } from '../../ui/state/app.svelte';
   import Checkbox from '../../ui/components/Checkbox.svelte';
   import Icon from '../../ui/components/Icon.svelte';
@@ -42,21 +42,30 @@
   onclick={onselect}
   ondblclick={onopen}
   onkeydown={(e) => {
+    // The keys of the button in it are the button's.
+    if (e.target !== e.currentTarget) return;
     if (e.key === ' ') {
       e.preventDefault();
       onselect(e);
     } else if (e.key === 'Enter') onopen();
   }}
 >
-  <span class="check" aria-hidden="true">
+  <span class="check" aria-hidden="true" inert>
     <Checkbox checked={selected} label={post.title || post.id} />
   </span>
   <div class="thumb">
     {#if thumb && !failed}
-      <img src={thumb} alt="" loading="lazy" decoding="async" onerror={() => (failed = true)} />
+      <img
+        src={siteSrc(thumb)}
+        alt=""
+        loading="lazy"
+        decoding="async"
+        onerror={() => (failed = true)}
+      />
     {:else}
       <Icon name={post.files.length ? 'image' : 'text'} />
     {/if}
+    {#if previews}<span class="small-only truncate">{t('file.preview')}</span>{/if}
   </div>
   <div class="main">
     <span class="title truncate" class:seen>
@@ -64,12 +73,12 @@
       {post.title || t('common.untitled')}
     </span>
     <span class="sub truncate mono-num">
-      {#if showCreator}<span class="creator">{post.creatorId}<span class="sep">/</span></span>{/if}
-      {post.published ? fmt.date(post.published) : '-'}
-      <span class="sep">/</span>{t('post.files', { count: post.files.length })}
-      {#each kinds as kind (kind)}<span class="kind">
-          <Icon name={CATEGORY_ICON[kind]} />
-        </span>{/each}
+      {#if showCreator}<span class="creator">{post.creatorId}</span>{/if}
+      <span>{t('post.files', { count: post.files.length })}</span>
+      {#if post.published}<span>{fmt.date(post.published)}</span>{/if}
+      {#if kinds.length}<span class="kind truncate">
+          {kinds.map((kind) => t(`category.${kind}`)).join(', ')}
+        </span>{/if}
     </span>
   </div>
   <div class="badges">
@@ -80,7 +89,7 @@
     {/if}
     {#if previews}
       <span class="badge warn" data-tip={t('file.previewHint')}>
-        <Icon name="eyeOff" />{previews}
+        <span class="badge-label">{t('file.preview')}</span>{previews}
       </span>
     {/if}
   </div>
@@ -114,12 +123,11 @@
     height: 100%;
     display: flex;
     align-items: center;
-    gap: 12px;
-    padding: 0 10px 0 12px;
-    border-radius: var(--radius-md);
-    cursor: pointer;
+    gap: 16px;
+    padding: 0 var(--row-end, 14px) 0 var(--pad, 14px);
+    cursor: default;
     outline: none;
-    transition: background-color var(--dur-fast) var(--ease);
+    transition: background-color var(--dur-fast) linear;
   }
   .row:hover {
     background: var(--bg-hover);
@@ -138,10 +146,10 @@
     display: flex;
   }
   .thumb {
-    width: 40px;
-    height: 40px;
+    position: relative;
+    width: 84px;
+    height: calc(100% - 14px);
     flex: none;
-    border-radius: 9px;
     overflow: hidden;
     display: grid;
     place-items: center;
@@ -161,67 +169,86 @@
     gap: 2px;
   }
   .title {
-    font-weight: 600;
+    font-size: var(--fs-row, var(--fs-md));
+    font-weight: 700;
   }
   .sub {
     display: flex;
     align-items: center;
-    gap: 4px;
-    font-size: var(--fs-xs);
+    gap: 18px;
+    font-size: var(--fs-sm);
     color: var(--text-dim);
-  }
-  .sub :global(.icon) {
-    color: var(--text-faint);
-  }
-  .sep {
-    margin: 0 3px;
-    color: var(--text-faint);
   }
   .badges {
     display: flex;
-    gap: 6px;
+    gap: 16px;
     flex: none;
   }
   .badge {
     display: inline-flex;
     align-items: center;
-    gap: 4px;
-    padding: 2px 8px;
-    border-radius: 99px;
-    font-size: var(--fs-xs);
-    font-weight: 600;
+    gap: 6px;
+    font-size: var(--fs-sm);
+    font-weight: 700;
   }
   .ok {
     color: var(--success);
-    background: color-mix(in srgb, var(--success) 14%, transparent);
   }
   .warn {
     color: var(--warning);
-    background: color-mix(in srgb, var(--warning) 14%, transparent);
   }
+  .small-only {
+    display: none;
+  }
+  /* What is in it shows once it is looked at. */
   .kind {
-    display: contents;
+    display: block;
+  }
+  @media (hover: hover) {
+    .row:not(:hover, :focus-visible, :focus-within) :is(.kind, :global(.icon-btn)) {
+      opacity: 0;
+    }
   }
   /* Phones: the date and file count come first. The creator's number,
      the file kinds (the picture shows them) and the badge words give way. */
   @media (max-width: 760px) {
     .row {
-      gap: 8px;
-      padding: 0 4px 0 8px;
+      gap: 10px;
+      padding-right: 4px;
+    }
+    .thumb {
+      width: 76px;
     }
     .creator,
     .kind,
     .badge-label {
       display: none;
     }
-    .sep {
-      margin: 0 1px;
+    .badge.warn {
+      display: none;
     }
-    .badges {
-      gap: 4px;
+    .small-only {
+      display: block;
+      position: absolute;
+      left: 0;
+      bottom: 0;
+      max-width: 100%;
+      padding: 1px 6px;
+      background: #17120b;
+      color: #ffc46b;
+      font-size: 12px;
+      font-weight: 700;
     }
-    .badge {
-      padding: 2px 6px;
+    .sub {
+      gap: 14px;
+    }
+    .title {
+      display: -webkit-box;
+      -webkit-box-orient: vertical;
+      -webkit-line-clamp: 2;
+      line-clamp: 2;
+      line-height: 1.25;
+      white-space: normal;
     }
   }
 </style>

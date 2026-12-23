@@ -6,16 +6,24 @@
   import { fmt, t } from '../../ui/state/app.svelte';
   import { openLink } from '../../ui/state/router.svelte';
   import { describeError } from '../../ui/state/errors';
+  import LoadError from '../../ui/components/LoadError.svelte';
   import Avatar from '../../ui/components/Avatar.svelte';
-  import Button from '../../ui/components/Button.svelte';
   import Empty from '../../ui/components/Empty.svelte';
   import Icon from '../../ui/components/Icon.svelte';
   import IconButton from '../../ui/components/IconButton.svelte';
   import Segmented from '../../ui/components/Segmented.svelte';
   import Select from '../../ui/components/Select.svelte';
+  import TextInput from '../../ui/components/TextInput.svelte';
+  import Button from '../../ui/components/Button.svelte';
   import Spinner from '../../ui/components/Spinner.svelte';
 
-  let { query }: { query: string } = $props();
+  interface Props {
+    query: string;
+    /** Looks for another name; without it the field in the title bar does. */
+    onsearch?: (query: string) => void;
+  }
+  let { query, onsearch }: Props = $props();
+  let typed = $derived(query);
 
   let site = $state<SiteId>('pawchive');
   let service = $state('');
@@ -49,6 +57,7 @@
     fansly: 'Fansly',
     candfans: 'CandFans',
   };
+  const nameOf = (service: string) => NAMES[service] ?? service;
   let sort = $state<CreatorSort>('relevance');
   let result = $state<CreatorSearchResult | null>(null);
   let error = $state<string | null>(null);
@@ -88,14 +97,14 @@
     refreshing = false;
   }
 
-  const hidden = $derived(result ? Math.max(0, result.total - result.creators.length) : 0);
+  const hidden = $derived(Math.max(0, result!.total - result!.creators.length));
 
   function open(c: CreatorHit) {
     openLink(c.url);
   }
 </script>
 
-<section class="search" in:fade={{ duration: 160 }}>
+<section class="search" in:fade|global={{ duration: 160 }}>
   <header class="head">
     <div class="title">
       <h2>
@@ -109,7 +118,8 @@
         <p class="faint mono-num">
           {t('search.count', { count: result.total })}
           {#if result.fetchedAt}
-            <span class="sep">/</span>{t('search.listAge', {
+            <span class="sep">/</span>
+            {t('search.listAge', {
               when: fmt.relative(result.fetchedAt),
               size: result.size.toLocaleString(),
             })}
@@ -130,7 +140,7 @@
         bind:value={service}
         options={[
           { value: '', label: t('search.allServices') },
-          ...SITE_SERVICES[site].map((s) => ({ value: s, label: NAMES[s] ?? s })),
+          ...SITE_SERVICES[site].map((s) => ({ value: s, label: nameOf(s) })),
         ]}
       />
       <Select
@@ -153,10 +163,27 @@
     </div>
   </header>
 
+  {#if onsearch}
+    <form
+      class="name"
+      onsubmit={(e) => {
+        e.preventDefault();
+        onsearch(typed.trim());
+      }}
+    >
+      <TextInput
+        icon="search"
+        label={t('search.byName')}
+        placeholder={t('search.byName')}
+        bind:value={typed}
+        clearable
+      />
+      <Button type="submit">{t('common.search')}</Button>
+    </form>
+  {/if}
+
   {#if error}
-    <Empty icon="cloudOff" title={t('search.failed')} body={error}>
-      <Button icon="retry" onclick={() => search()}>{t('common.retry')}</Button>
-    </Empty>
+    <LoadError title={t('search.failed')} {error} onretry={() => search()} />
   {:else if !result}
     <div class="loading">
       <Spinner />
@@ -168,23 +195,23 @@
     <ul class="list" class:dim={loading}>
       {#each result.creators as c, i (`${c.service}:${c.id}:${i}`)}
         <li>
-          <button class="row" onclick={() => open(c)} title={c.url}>
-            <Avatar src={c.iconUrl} name={c.name} size={40} radius="10px" />
+          <button class="row" onclick={() => open(c)} data-tip={c.url}>
+            <Avatar src={c.iconUrl} name={c.name} size={64} radius="10px" />
             <span class="who">
               <span class="name truncate">{c.name}</span>
               <span class="meta faint truncate">
-                {NAMES[splitService(c.service).service] ?? splitService(c.service).service}
-                <span class="sep">/</span><span class="mono-num">{c.id}</span>
-                {#if c.publicId && c.publicId !== c.name}<span class="sep">/</span>{c.publicId}{/if}
+                {nameOf(splitService(c.service).service)}
+                <span class="sep">/</span> <span class="mono-num">{c.id}</span>
+                {#if c.publicId && c.publicId !== c.name}<span class="sep">/</span>
+                  {c.publicId}{/if}
               </span>
             </span>
             <span class="stat mono-num" data-tip={t('search.favorited')}>
-              <Icon name="heartOutline" />{c.favorited.toLocaleString()}
+              <Icon name="heart" />{c.favorited.toLocaleString()}
             </span>
             <span class="stat updated faint">
               {c.updated ? fmt.relative(c.updated) : ''}
             </span>
-            <Icon name="chevronRight" />
           </button>
         </li>
       {/each}
@@ -201,6 +228,11 @@
     gap: 14px;
     padding-top: 8px;
   }
+  .name {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 10px;
+  }
   .head {
     display: flex;
     flex-wrap: wrap;
@@ -210,14 +242,15 @@
   }
   .title h2 {
     margin: 0;
-    font-size: var(--fs-xl);
+    font-size: var(--fs-2xl, 28px);
+    font-weight: 800;
+    letter-spacing: -0.03em;
   }
   .title p {
     margin: 4px 0 0;
     font-size: var(--fs-sm);
   }
   .sep {
-    margin: 0 6px;
     opacity: 0.5;
   }
   .controls {
@@ -238,7 +271,8 @@
     margin: 0;
     padding: 0;
     display: grid;
-    gap: 6px;
+    gap: 2px;
+    margin: 0 calc(-1 * var(--pad, 0px));
     transition: opacity var(--dur) var(--ease);
   }
   .list.dim {
@@ -248,20 +282,15 @@
     width: 100%;
     display: flex;
     align-items: center;
-    gap: 12px;
-    padding: 8px 12px;
-    border-radius: var(--radius-md);
-    border: 1px solid var(--border);
-    background: var(--bg-elev);
+    gap: 18px;
+    padding: 0 var(--pad, 0px);
+    border: 0;
+    background: none;
     color: var(--text);
     text-align: left;
-    transition:
-      background-color var(--dur-fast) var(--ease),
-      border-color var(--dur-fast) var(--ease);
   }
   .row:hover {
-    background: var(--bg-hover);
-    border-color: var(--border-strong);
+    background: var(--bg-elev-2);
   }
   .who {
     flex: 1;
@@ -270,7 +299,8 @@
     gap: 2px;
   }
   .name {
-    font-weight: 600;
+    font-size: var(--fs-lg);
+    font-weight: 700;
   }
   .meta {
     font-size: var(--fs-sm);

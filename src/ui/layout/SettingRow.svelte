@@ -24,11 +24,7 @@
     align-items: center;
     justify-content: space-between;
     gap: 12px 24px;
-    padding: 14px 18px;
-    border-bottom: 1px solid var(--border);
-  }
-  .row:last-child {
-    border-bottom: 0;
+    padding: 15px 0;
   }
   .stacked {
     flex-direction: column;
@@ -42,12 +38,12 @@
     flex: 1;
   }
   .label {
-    font-weight: 600;
+    font-size: 16px;
+    font-weight: 700;
   }
   .description {
-    font-size: var(--fs-sm);
     color: var(--text-dim);
-    max-width: 560px;
+    max-width: 620px;
   }
   .control {
     display: flex;
@@ -69,7 +65,7 @@
   @media (max-width: 760px) {
     .row {
       gap: 10px 16px;
-      padding: 12px 14px;
+      padding: 13px 0;
     }
     .row:not(.stacked) .text {
       flex: 1 1 180px;

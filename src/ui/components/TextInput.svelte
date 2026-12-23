@@ -1,5 +1,6 @@
 <script lang="ts">
-  import type { IconName } from '../icons.generated';
+  import type { IconName } from '../icons';
+  import { t } from '../state/app.svelte';
   import Icon from './Icon.svelte';
 
   interface Props {
@@ -35,7 +36,13 @@
   }: Props = $props();
 </script>
 
-<label class="field" class:invalid class:mono class:has-icon={!!icon}>
+<label
+  class="field"
+  class:invalid
+  class:mono
+  class:has-icon={!!icon}
+  data-find={icon === 'search' || undefined}
+>
   {#if icon}<Icon name={icon} class="lead" />{/if}
   <input
     {type}
@@ -58,7 +65,7 @@
     <button
       type="button"
       class="clear"
-      aria-label="Clear"
+      aria-label={t('common.clear')}
       onclick={() => {
         value = '';
         oninput?.('');
@@ -125,9 +132,16 @@
   input::-webkit-search-cancel-button {
     display: none;
   }
-  input[type='date']::-webkit-calendar-picker-indicator {
-    filter: invert(0.6);
-    cursor: pointer;
+  /* On a computer a time is typed, or changed with the arrow keys: no list of
+     the web view's own. (A phone opens its own clock.) */
+  :global(html:not(.android)) input::-webkit-calendar-picker-indicator {
+    display: none;
+  }
+  input::-webkit-datetime-edit-hour-field:focus,
+  input::-webkit-datetime-edit-minute-field:focus,
+  input::-webkit-datetime-edit-ampm-field:focus {
+    background: var(--accent);
+    color: var(--on-accent);
   }
   .has-icon input {
     padding-left: 34px;
