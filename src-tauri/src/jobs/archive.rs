@@ -657,4 +657,60 @@ mod tests {
             assert!(!target.exists(), "{name}");
         }
     }
+
+    #[test]
+    fn a_name_that_only_looks_like_a_part_is_not_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = |name: &str| dir.path().join(name);
+        for name in [
+            "z.zip",
+            "z (part 2).zip",
+            "z (part 3).rar",
+            "z (part x).zip",
+        ] {
+            std::fs::write(at(name), "x").unwrap();
+        }
+        assert_eq!(parts(&at("z.zip")), [at("z.zip"), at("z (part 2).zip")]);
+    }
+
+    #[test]
+    fn an_archive_that_cannot_be_read_again_is_not_replaced() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("z.zip");
+        let text = ArchiveEntry {
+            name: "a.txt".into(),
+            data: EntryData::Text("words".into()),
+            category: FileCategory::Text,
+        };
+        build(&target, None, &[text], 0, |_| {}).unwrap();
+        let before = std::fs::read(&target).unwrap();
+        let has = contents(&target).unwrap().unwrap().remove(0);
+        let junk = dir.path().join("junk.zip");
+        std::fs::write(&junk, "no archive").unwrap();
+        // Gone, no archive any more, without that file, or with a name twice.
+        let gone = Kept {
+            archive: dir.path().join("gone.zip"),
+            ..has.clone()
+        };
+        let spoiled = Kept {
+            archive: junk,
+            ..has.clone()
+        };
+        let missing = Kept {
+            index: 9,
+            ..has.clone()
+        };
+        let cases = [
+            vec![gone],
+            vec![spoiled],
+            vec![missing],
+            vec![has.clone(), has],
+        ];
+        for kept in cases {
+            assert!(build(&target, Some(&kept), &[], 0, |_| {}).is_err());
+            assert_eq!(std::fs::read(&target).unwrap(), before);
+            // Nothing half written is left either.
+            assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
+        }
+    }
 }

@@ -1238,4 +1238,82 @@ mod failure_tests {
         assert!(Store::open_or_set_aside(&db).is_err());
         assert!(db.is_dir());
     }
+
+    #[test]
+    fn a_known_file_with_a_damaged_record_is_not_known() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("a.png");
+        std::fs::write(&file, "x").unwrap();
+        for column in ["path", "post"] {
+            let store = Store::in_memory();
+            store
+                .record_file("h", "patreon:7:1", &file.to_string_lossy(), 1)
+                .unwrap();
+            assert_eq!(store.known_hashes(&["h".into()]).len(), 1);
+            store.sql(&format!("UPDATE files SET {column} = x'00'"));
+            assert!(store.known_hashes(&["h".into()]).is_empty(), "{column}");
+        }
+    }
+
+    #[test]
+    fn a_name_that_cannot_be_written_down_is_an_error() {
+        let store = Store::in_memory();
+        store.sql("DROP TABLE names");
+        assert!(store.own(Path::new("a.png"), "patreon:7:1").is_err());
+    }
+
+    /// Names are learned all at once or not at all.
+    #[test]
+    fn a_damaged_library_learns_no_names() {
+        let saved = |path: &str| {
+            let creator = crate::jobs::model::CreatorInfo {
+                service: "patreon".into(),
+                id: "7".into(),
+                name: "Aster".into(),
+            };
+            let options = job("j").options;
+            let mut item = crate::jobs::plan::announcements_item(&options, &creator, 0);
+            item.post.post_id = "9".into();
+            item.target = Some(path.into());
+            item.status = crate::jobs::model::ItemStatus::Done;
+            item
+        };
+        let mut list = job("j");
+        list.items = vec![saved("/d/a.png"), saved("/d/b.png")];
+        let refused = "BEGIN SELECT RAISE(ABORT, 'refused'); END";
+        for damage in [
+            // Another change is under way.
+            "BEGIN".to_string(),
+            "DROP TABLE names".into(),
+            "DROP TABLE names; CREATE TABLE names (path TEXT)".into(),
+            "DROP TABLE files".into(),
+            // The files cannot be read through, or not as text.
+            "DROP TABLE files; CREATE VIEW files AS SELECT
+             abs(-9223372036854775808) AS path, 'p' AS post, 1 AS at, 1 AS rowid"
+                .into(),
+            "UPDATE files SET path = x'00'".into(),
+            "UPDATE files SET post = x'00'".into(),
+            format!("CREATE TRIGGER t BEFORE INSERT ON names {refused}"),
+            "CREATE TRIGGER t BEFORE DELETE ON names
+             BEGIN SELECT * FROM nowhere; END"
+                .into(),
+            format!("CREATE TRIGGER t BEFORE DELETE ON names {refused}"),
+            format!(
+                "CREATE TRIGGER t BEFORE INSERT ON names
+                 WHEN NEW.post = 'patreon:7:9' {refused}"
+            ),
+        ] {
+            let store = Store::in_memory();
+            store
+                .record_file("h", "patreon:7:1", "/d/a.png", 1)
+                .unwrap();
+            store.sql("DELETE FROM names");
+            store.sql(&damage);
+            assert!(
+                store.learn_names(std::slice::from_ref(&list)).is_err(),
+                "{damage}"
+            );
+            assert_eq!(store.owner_of(Path::new("/d/a.png")), None, "{damage}");
+        }
+    }
 }

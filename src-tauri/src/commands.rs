@@ -86,7 +86,6 @@ pub fn app_info(core: State<'_, Core_>) -> AppInfo {
     }
 }
 
-/// What the app was started with, without its name and switches.
 /// The links a start was given. Android starts apps without arguments of
 /// their own.
 fn start_links(mobile: bool, args: impl Iterator<Item = String>) -> Vec<String> {
@@ -97,6 +96,7 @@ fn start_links(mobile: bool, args: impl Iterator<Item = String>) -> Vec<String> 
     }
 }
 
+/// What the app was started with, without its name and switches.
 fn links_in(args: impl Iterator<Item = String>) -> Vec<String> {
     args.skip(1).filter(|a| !a.starts_with("--")).collect()
 }

@@ -1285,9 +1285,11 @@ mod tests {
             owned("02.png", "patreon:7:1"),
             owned("03.png", "patreon:7:2"),
             owned("04.png", "patreon:7:3"),
-            // The file of an outside link, and one nobody knows of.
+            // The file of an outside link, one nobody knows of, and one
+            // whose record makes no sense.
             owned("05.png", "link:abc"),
             found(&flat.join("06.png"), 1, 10),
+            owned("07.png", "nonsense"),
         ];
         let history = [HistoryEntry {
             title: "Sea".into(),
@@ -1312,7 +1314,7 @@ mod tests {
         assert_eq!(
             posts,
             [
-                ("", "Aster (patreon)", 2),
+                ("", "Aster (patreon)", 3),
                 ("1", "1", 2),
                 ("2", "Sea", 1),
                 ("3", "3", 1)

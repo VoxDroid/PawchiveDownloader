@@ -202,5 +202,30 @@
     "file": "src/bridge.rs",
     "code": "The browser extension bridge stopped",
     "why": "The server on this computer never stops with an error by itself."
+  },
+  {
+    "file": "src/jobs/archive.rs",
+    "code": "synced(inner.get_ref().sync_all())?",
+    "why": "Needs a drive that fails as the archive is made safe; what counts as failing is tested by itself.",
+    "only": "?"
+  },
+  {
+    "file": "src/organize.rs",
+    "code": "let (service, id) = (post.next()?, post.nth(1)?);",
+    "only": "?",
+    "why": "Splitting text always gives a first part."
+  },
+  {
+    "file": "src/store/mod.rs",
+    "code": "let mut rows = files.query([]).map_err(err)?;",
+    "only": "?",
+    "why": "Running a query without values, which was prepared just before, does not fail."
+  },
+  {
+    "file": "src/store/mod.rs",
+    "code": "ON CONFLICT(path) DO NOTHING",
+    "around": 3,
+    "only": "?",
+    "why": "The statement prepared first needs the same columns and the same unique key, so this one is fit too."
   }
 ]

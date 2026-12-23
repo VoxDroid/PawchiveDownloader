@@ -6125,4 +6125,29 @@ mod tests {
         assert_eq!(planned("All/a [patreon 22].png"), (2, 0));
         assert_eq!(planned("All/a [33].png"), (1, 1));
     }
+
+    /// A numbered name is only in place for a post that can be told.
+    #[test]
+    fn a_target_no_post_of_the_app_names_is_not_taken_as_there() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let here = root.join("All/a [22].png");
+        write(&here, b"x");
+        for (path, post) in [("All/a.png", "22"), ("..", "patreon:7:22")] {
+            let target = Target {
+                path: path.into(),
+                post: post.into(),
+                title: String::new(),
+                creator: String::new(),
+            };
+            let scanned = [Scanned {
+                file: file(&here),
+                hash: Some("1".repeat(64)),
+                targets: vec![target],
+                saved: 0,
+            }];
+            let made = plan(root, root, &scanned, &HashMap::new(), &|_, _| false);
+            assert_eq!(made.in_place, 0, "{path}");
+        }
+    }
 }

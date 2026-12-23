@@ -2493,10 +2493,13 @@ impl Engine {
                 continue;
             }
             let file = part.clone();
-            let found = tokio::task::spawn_blocking(move || archive::contents(&file))
-                .await
-                .map_err(|e| FetchError::Internal(e.to_string()))?
-                .map_err(|e| FetchError::Disk(e.to_string()))?;
+            let found = tokio::task::spawn_blocking(move || {
+                seam!("zip-contents", file.display());
+                archive::contents(&file)
+            })
+            .await
+            .map_err(|e| FetchError::Internal(e.to_string()))?
+            .map_err(|e| FetchError::Disk(e.to_string()))?;
             match found {
                 Some(found) => {
                     kept.extend(found);
@@ -7272,6 +7275,101 @@ mod tests {
         }
         let told = save(&rig, vec![hosted("x", &rig.server.uri())]).await;
         assert_eq!(told, "failed Disk(\"no free name for x\")");
+    }
+
+    #[tokio::test]
+    async fn a_library_that_cannot_keep_names_says_so_in_the_log() {
+        let rig = rig().await;
+        rig.core
+            .store
+            .record_file("h", "patreon:7:1", "/d/a.png", 1)
+            .unwrap();
+        rig.core.store.sql("DELETE FROM names");
+        rig.core.store.refuse("names");
+        rig.core.engine.restore();
+        assert!(logged(&rig.core, "Could not read whose the files are"));
+        // The download goes on all the same.
+        queue(&rig.core, "j", vec![file("a.png", None)]);
+        let item = item_of(&rig.core, "j", "a.png");
+        let options = options_of(&rig.core);
+        let target = rig.core.engine.ensure_target("j", &item, &options).await;
+        assert_eq!(target, Some(rig.out().join("A/a.png")));
+        assert!(logged(&rig.core, "Could not remember whose a file is"));
+    }
+
+    #[tokio::test]
+    async fn a_name_a_file_is_at_by_now_is_kept_only_for_the_very_file() {
+        for (there, name) in [("mine", "A/a.png"), ("another", "A/a [1].png")] {
+            let rig = rig().await;
+            let taken = rig.out().join("A/a.png");
+            put(&taken, there.as_bytes());
+            let mut item = file("a.png", Some(&sha(b"mine")));
+            item.target = Some(taken.to_string_lossy().into_owned());
+            queue(&rig.core, "j", vec![item.clone()]);
+            let options = options_of(&rig.core);
+            let target = rig.core.engine.ensure_target("j", &item, &options).await;
+            assert_eq!(target, Some(rig.out().join(name)), "{there}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_preview_that_is_the_file_already_there_is_not_kept_twice() {
+        let rig = rig().await;
+        rig.serve("/data/a.png", b"seen").await;
+        let first = rig.out().join("A/a.png");
+        put(&first, b"seen");
+        queue(&rig.core, "j", vec![file("a.png", None)]);
+        assert_eq!(run(&rig.core, "j", "a.png").await, "skipped Exists");
+        let owner = rig.core.store.owner_of(&first);
+        assert_eq!(owner.as_deref(), Some("patreon:7:1"));
+        assert_eq!(std::fs::read_dir(rig.out().join("A")).unwrap().count(), 1);
+    }
+
+    #[tokio::test]
+    async fn an_archive_whose_every_name_is_taken_is_left() {
+        let rig = rig().await;
+        let wanted = rig.out().join("A/z.zip");
+        {
+            let mut state = rig.core.engine.state.lock();
+            for n in 0..10_000 {
+                let taken = fold(&crate::jobs::transfer::numbered(&wanted, n));
+                state.reserved.insert(taken, "another/item".into());
+            }
+        }
+        queue(&rig.core, "j", vec![zip("z.zip", vec![pic("1.png")])]);
+        assert_eq!(run(&rig.core, "j", "z.zip").await, "skipped Exists");
+        assert!(!wanted.exists());
+    }
+
+    /// Held open by another program, as Windows lets it be.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn an_archive_that_cannot_be_read_or_moved_fails_and_stays() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let rig = rig().await;
+        rig.serve("/1.png", b"1.png").await;
+        let archive = rig.out().join("A/z.zip");
+        put(&archive, b"no archive");
+        rig.core.store.own(&archive, "patreon:7:1").unwrap();
+        let as_is = |_: &mut JobOptions, _: &mut Item| {};
+        // Others may only read it (1), so it cannot make room; or not even
+        // that (0).
+        for (job, shared) in [("a", 1), ("b", 0)] {
+            let held = std::fs::File::options()
+                .read(true)
+                .share_mode(shared)
+                .open(&archive)
+                .unwrap();
+            let told = archived(&rig, job, vec![pic("1.png")], as_is).await;
+            assert!(told.starts_with("failed Disk("), "{told}");
+            drop(held);
+            assert_eq!(std::fs::read(&archive).unwrap(), b"no archive");
+        }
+        // A fault while it is read is told as one.
+        let _fault =
+            crate::seam::testing::at("zip-contents", archive.display(), |_| panic!("broke"));
+        let told = archived(&rig, "c", vec![pic("1.png")], as_is).await;
+        assert!(told.starts_with("failed Internal("), "{told}");
     }
 
     #[tokio::test]

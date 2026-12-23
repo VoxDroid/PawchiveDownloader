@@ -305,7 +305,6 @@ fn handler<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync
     ]
 }
 
-/// Leaving, however it happens, stops the downloads in good order.
 /// Development builds can talk to a local test server instead of the sites;
 /// release builds never do.
 fn test_origin(development: bool) -> Option<String> {
@@ -314,6 +313,7 @@ fn test_origin(development: bool) -> Option<String> {
         .flatten()
 }
 
+/// Leaving, however it happens, stops the downloads in good order.
 fn on_run_event<R: Runtime>(app: &tauri::AppHandle<R>, event: &tauri::RunEvent) {
     if matches!(
         event,
