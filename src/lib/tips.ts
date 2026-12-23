@@ -50,6 +50,8 @@ export function placeTip(
   if (upright) {
     x = inside(middleX - tip.width / 2, tip.width, 0, view.width);
     y = side === 'top' ? target.top - GAP - tip.height : target.top + target.height + GAP;
+    // With no room on either side it covers what it belongs to.
+    y = inside(y, tip.height, view.top, view.height);
   } else {
     x = side === 'left' ? target.left - GAP - tip.width : target.left + target.width + GAP;
     y = inside(middleY - tip.height / 2, tip.height, view.top, view.height);

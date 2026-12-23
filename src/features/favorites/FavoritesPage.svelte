@@ -42,6 +42,11 @@
     }),
   );
 
+  /** The ticked ones on show: nothing happens to what the filter hides. */
+  const picked = $derived(shown.filter((f) => selected.has(f.key)));
+  /** Asked before these are removed. */
+  let removing = $state<Favorite[]>([]);
+
   async function load() {
     try {
       items = await api.listFavorites();
@@ -115,17 +120,26 @@
       toast(t('favorites.queued', { count: jobs.length }), 'success', {
         action: { label: t('nav.downloads'), run: () => go('downloads') },
       });
-      selected = new Set();
+      selected = new Set([...selected].filter((k) => !keys.includes(k)));
       await load();
     } catch (e) {
       toast(describeError(e), 'error');
     }
   }
 
-  async function remove(keys: string[]) {
+  /** Asks when more than one star would be gone: several, or a note with it. */
+  function askRemove(favs: Favorite[]) {
+    if (favs.length > 1 || favs.some((f) => f.note)) removing = favs;
+    else void remove(favs);
+  }
+
+  async function remove(favs: Favorite[]) {
+    const keys = favs.map((f) => f.key);
+    removing = [];
     try {
       await api.removeFavorites(keys);
       selected = new Set([...selected].filter((k) => !keys.includes(k)));
+      toast(t('favorites.removed'), 'info');
       await load();
     } catch (e) {
       toast(describeError(e), 'error');
@@ -234,17 +248,22 @@
     bind:value={query}
     clearable
   />
-  {#if selected.size}
+  {#if picked.length}
     <span class="bulk" in:fade={{ duration: 150 }}>
-      <span class="faint mono-num">{t('selection.count', { count: selected.size })}</span>
-      <Button size="sm" variant="primary" icon="download" onclick={() => queue([...selected])}>
+      <span class="faint mono-num">{t('selection.count', { count: picked.length })}</span>
+      <Button
+        size="sm"
+        variant="primary"
+        icon="download"
+        onclick={() => queue(picked.map((f) => f.key))}
+      >
         {t('favorites.downloadSelected')}
       </Button>
       <IconButton
         icon="trash"
         label={t('common.remove')}
         tipSide="left"
-        onclick={() => remove([...selected])}
+        onclick={() => askRemove(picked)}
       />
     </span>
   {/if}
@@ -313,13 +332,24 @@
             icon="trash"
             label={t('common.remove')}
             tipSide="left"
-            onclick={() => remove([fav.key])}
+            onclick={() => askRemove([fav])}
           />
         </div>
       </article>
     {/each}
   </div>
 {/if}
+
+<Dialog
+  open={removing.length > 0}
+  title={t('favorites.removeTitle', { count: removing.length })}
+  confirmLabel={t('common.remove')}
+  danger
+  onconfirm={() => remove(removing)}
+  oncancel={() => (removing = [])}
+>
+  <p>{t('favorites.removeBody')}</p>
+</Dialog>
 
 <Dialog
   open={editing !== null}

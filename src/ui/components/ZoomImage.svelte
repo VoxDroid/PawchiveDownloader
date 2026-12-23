@@ -4,11 +4,13 @@
    * toward the pointer, dragging moves a zoomed image, a double click
    * switches between fitting and actual size, and + - 0 1 on the keyboard
    * do the same as the bar at the bottom. On a touch screen two fingers
-   * pinch to zoom, one moves a zoomed image, and a swipe across an image
-   * that fits moves to the next or previous one (onswipe).
+   * pinch to zoom, one moves a zoomed image; an image that fits follows the
+   * finger: across to the next or previous one (onswipe), down to put it
+   * away (ondown). A tap is told too (ontap).
    */
   import { onDestroy } from 'svelte';
   import { whileShown } from '../../lib/media';
+  import { swipeOf, TAP_MS, told, type Swipes } from '../actions/swipe';
   import { t } from '../state/app.svelte';
   import Icon from './Icon.svelte';
 
@@ -19,27 +21,48 @@
     keys?: boolean;
     onload?: () => void;
     onerror?: () => void;
-    /** A swipe across the fitted image: 1 for the next one, -1 for the previous. */
-    onswipe?: (direction: 1 | -1) => void;
+    /** The image fills its box, up to its edges (a whole screen). */
+    fill?: boolean;
+    onswipe?: Swipes['onswipe'];
+    ondown?: Swipes['ondown'];
+    ontap?: Swipes['ontap'];
   }
 
-  let { src, alt, keys = true, onload, onerror, onswipe }: Props = $props();
+  let {
+    src,
+    alt,
+    keys = true,
+    fill = false,
+    onload,
+    onerror,
+    onswipe,
+    ondown,
+    ontap,
+  }: Props = $props();
 
   const MAX = 10;
   let box: HTMLDivElement;
   let img: HTMLImageElement;
   let loaded = $state(false);
+  /** Width over height, for `fill`. */
+  let ratio = $state(1);
   let zoom = $state(1);
   let x = $state(0);
   let y = $state(0);
   let dragging = $state(false);
   /** Two fingers on the image: it follows them without easing. */
   let pinching = $state(false);
+  /** Since the first finger came down, there were two. */
+  let pinched = false;
   let drag: { px: number; py: number; x: number; y: number; moved: boolean } | null = null;
   /** Fingers on the image, for pinching. */
   const fingers = new Map<number, { x: number; y: number }>();
   let pinch: { distance: number; zoom: number } | null = null;
-  let swipe: { px: number; py: number } | null = null;
+  let swipe = $state.raw<{ px: number; py: number } | null>(null);
+  /** Waits for a second tap, which zooms. */
+  let tap: ReturnType<typeof setTimeout> | undefined;
+  /** This touch is the second of a double tap. */
+  let second = false;
 
   $effect(() => {
     void src;
@@ -90,7 +113,10 @@
     frame = requestAnimationFrame(clamp);
   }
   let frame = 0;
-  onDestroy(() => cancelAnimationFrame(frame));
+  onDestroy(() => {
+    cancelAnimationFrame(frame);
+    clearTimeout(tap);
+  });
 
   function onwheel(e: WheelEvent) {
     if (!loaded) return;
@@ -109,16 +135,20 @@
   }
 
   function onpointerdown(e: PointerEvent) {
+    second = tap !== undefined;
+    clearTimeout(tap);
+    tap = undefined;
     if (e.pointerType === 'touch') {
       fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (fingers.size === 2) {
         // A second finger: pinch instead of moving or swiping.
         drag = null;
         dragging = false;
-        swipe = null;
+        if (swipe) settle();
         if (loaded) {
           pinch = { distance: spread().distance, zoom };
           pinching = true;
+          pinched = true;
         }
         return;
       }
@@ -136,6 +166,15 @@
       if (pinch.distance > 0) zoomTo((pinch.zoom * now.distance) / pinch.distance, now.cx, now.cy);
       return;
     }
+    if (swipe) {
+      // Along with the finger, one way at a time.
+      const dx = e.clientX - swipe.px;
+      const dy = e.clientY - swipe.py;
+      const across = Math.abs(dx) > Math.abs(dy);
+      x = across && onswipe ? dx : 0;
+      y = !across && ondown ? Math.max(0, dy) : 0;
+      return;
+    }
     if (!drag) return;
     x = drag.x + e.clientX - drag.px;
     y = drag.y + e.clientY - drag.py;
@@ -143,13 +182,27 @@
     clamp();
   }
   function onpointerup(e: PointerEvent) {
-    if (swipe && fingers.size === 1 && zoom <= 1) {
-      const dx = e.clientX - swipe.px;
-      const dy = e.clientY - swipe.py;
-      // Clearly sideways and far enough to be meant.
-      if (Math.abs(dx) > 60 && Math.abs(dx) > 1.5 * Math.abs(dy)) onswipe?.(dx < 0 ? 1 : -1);
-    }
+    const from = swipe;
+    const still = e.pointerType === 'touch' && fingers.size === 1 && !drag?.moved && !pinched;
     release(e);
+    if (from) {
+      const dx = e.clientX - from.px;
+      const dy = e.clientY - from.py;
+      told(swipeOf(dx, dy), { onswipe, ondown });
+      if (Math.hypot(dx, dy) >= 10) return;
+    }
+    if (still && !second && ontap) {
+      tap = setTimeout(() => {
+        tap = undefined;
+        ontap();
+      }, TAP_MS);
+    }
+  }
+  /** Back to where it fits. */
+  function settle() {
+    swipe = null;
+    x = 0;
+    y = 0;
   }
   function release(e: PointerEvent) {
     fingers.delete(e.pointerId);
@@ -157,7 +210,8 @@
       pinch = null;
       pinching = false;
     }
-    swipe = null;
+    if (!fingers.size) pinched = false;
+    if (swipe) settle();
     drag = null;
     dragging = false;
   }
@@ -190,6 +244,9 @@
   class:zoomed={zoom > 1}
   class:dragging
   class:pinching
+  class:following={swipe !== null}
+  class:fill
+  style:--ratio={ratio}
   role="img"
   aria-label={alt}
   {onwheel}
@@ -207,6 +264,7 @@
     draggable="false"
     style:transform="translate({x}px, {y}px) scale({zoom})"
     onload={whileShown(() => {
+      ratio = img.naturalWidth / img.naturalHeight;
       loaded = true;
       onload?.();
     })}
@@ -281,8 +339,23 @@
   }
   /* The easing of the buttons and keys would trail behind a finger. */
   .dragging img,
-  .pinching img {
+  .pinching img,
+  .following img {
     transition: none;
+  }
+  /* A whole screen: every tap is the viewer's, and small pictures grow. */
+  .fill {
+    container-type: size;
+    pointer-events: auto;
+    cursor: inherit;
+  }
+  .fill img {
+    width: min(100cqw, 100cqh * var(--ratio));
+    height: auto;
+    max-width: none;
+    max-height: none;
+    border-radius: 0;
+    box-shadow: none;
   }
   img.hidden {
     visibility: hidden;

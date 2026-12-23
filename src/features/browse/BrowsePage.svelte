@@ -384,7 +384,7 @@
       size="sm"
       variant="ghost"
       icon="playlistPlus"
-      onclick={() => batch.show('')}
+      onclick={() => batch.show()}
       title="Ctrl+Shift+B"
     >
       {t('browse.batch')}
@@ -514,7 +514,7 @@
             <span>{t('browse.findCreatorsBody')}</span>
             <Icon name="arrowRight" />
           </button>
-          <button onclick={() => batch.show('')}>
+          <button onclick={() => batch.show()}>
             <strong>{t('browse.batchTitle')}</strong>
             <span>{t('browse.batchBody')}</span>
             <Icon name="arrowRight" />
@@ -925,6 +925,17 @@
   :global(.phone) .greet {
     position: static;
     min-height: min(560px, var(--main-h));
+  }
+  /* Beside the side menu there is no room for two columns either. */
+  @media (max-width: 960px) {
+    .start {
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-rows: auto 1fr;
+    }
+    .greet {
+      position: static;
+      min-height: min(520px, var(--main-h));
+    }
   }
   /* Phones: the link bar keeps the field wide (the buttons show icons, their
      names stay for screen readers) and the welcome cards go two by two. */

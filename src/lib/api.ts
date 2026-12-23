@@ -236,6 +236,7 @@ export const api = {
   openLinkSettings: () => call<void>('open_link_settings'),
   openNotificationSettings: () => call<void>('open_notification_settings'),
   setSystemBars: (dark: boolean, color: string) => call<void>('set_system_bars', { dark, color }),
+  setImmersive: (on: boolean) => call<void>('set_immersive', { on }),
 
   checkUpdates: () => call<UpdateInfo>('check_updates'),
   ackCrash: () => call<void>('ack_crash'),

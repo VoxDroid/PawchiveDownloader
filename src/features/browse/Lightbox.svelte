@@ -6,6 +6,8 @@
   import type { PostFile } from '../../lib/types';
   import { keepTab, takeFocus } from '../../ui/actions/focus';
   import { t } from '../../ui/state/app.svelte';
+  import { Viewing } from '../../ui/state/viewing.svelte';
+  import { swipes } from '../../ui/actions/swipe';
   import { closeOnBack } from '../../ui/state/back';
   import Icon from '../../ui/components/Icon.svelte';
   import IconButton from '../../ui/components/IconButton.svelte';
@@ -64,7 +66,10 @@
   const upgrading = $derived(showThumb && !!full && fullState === 'loading');
   const thumbOnly = $derived(showThumb && !!full && fullState === 'failed');
 
-  function step(delta: number) {
+  /** A swiped picture is followed by the next one from the same side. */
+  let from = $state(0);
+  function step(delta: number, side = 0) {
+    from = side;
     onindex((index! + delta + files.length) % files.length);
   }
 
@@ -75,10 +80,21 @@
     if (open && box) return takeFocus(box);
   });
 
+  const view = new Viewing(
+    () => box,
+    () => !!clip,
+  );
+  const touch = {
+    onswipe: (way: number) => step(way, way),
+    ondown: () => onindex(null),
+    ontap: view.toggle,
+  };
+
   function onkeydown(e: KeyboardEvent) {
     // Browse keeps pages loaded out of sight; a viewer there has no say.
     if (!file || !box?.checkVisibility() || e.altKey || e.ctrlKey || e.metaKey) return;
     if (e.key === 'Tab') {
+      view.wake();
       keepTab(box, e);
       e.stopPropagation();
       return;
@@ -99,14 +115,18 @@
 {#if file && (full || thumb || clip)}
   <div
     bind:this={box}
-    class="lightbox"
+    class="lightbox viewing"
+    class:full={view.full}
+    class:bare={view.bare}
+    onpointermove={view.onpointermove}
     role="dialog"
     aria-modal="true"
     aria-label={file.name}
     tabindex="-1"
     transition:fade={{ duration: 140 }}
   >
-    <button class="scrim" aria-label={t('common.close')} onclick={() => onindex(null)}></button>
+    <button class="scrim" aria-label={t('common.close')} tabindex="-1" onclick={() => onindex(null)}
+    ></button>
     <header>
       <span class="name truncate selectable">{file.name}</span>
       <span class="count mono-num">{index! + 1} / {files.length}</span>
@@ -134,7 +154,7 @@
         onclick={() => onindex(null)}
       />
     </header>
-    <div class="stage">
+    <div class="stage" class:slide={from !== 0} style:--from={from}>
       {#if files.length > 1}
         <button class="nav prev" aria-label={t('lightbox.previous')} onclick={() => step(-1)}>
           <Icon name="chevronLeft" size={26} />
@@ -145,6 +165,7 @@
           <!-- svelte-ignore a11y_media_has_caption -->
           <video
             src={siteSrc(clip)}
+            use:swipes={touch}
             controls
             autoplay
             playsinline
@@ -168,7 +189,8 @@
               src={siteSrc(full)}
               alt={file.name}
               onerror={() => (fullState = 'failed')}
-              onswipe={step}
+              fill={view.full}
+              {...touch}
             />
           {:else if thumb && thumbState !== 'failed'}
             <ZoomImage
@@ -176,7 +198,8 @@
               alt={file.name}
               onload={() => (thumbState = 'ready')}
               onerror={() => (thumbState = 'failed')}
-              onswipe={step}
+              fill={view.full}
+              {...touch}
             />
           {/if}
         {/if}
@@ -199,18 +222,20 @@
         </button>
       {/if}
     </div>
-    {#if files.length > 1}
-      <!-- Phones: the buttons sit under the picture, which keeps the width. -->
-      <div class="pager">
-        <button class="page" aria-label={t('lightbox.previous')} onclick={() => step(-1)}>
-          <Icon name="chevronLeft" size={24} />
-        </button>
-        <button class="page" aria-label={t('lightbox.next')} onclick={() => step(1)}>
-          <Icon name="chevronRight" size={24} />
-        </button>
-      </div>
-    {/if}
-    <footer class="faint">{t('lightbox.keys')}</footer>
+    <div class="under">
+      {#if files.length > 1}
+        <!-- Phones: the buttons sit under the picture, which keeps the width. -->
+        <div class="pager">
+          <button class="page" aria-label={t('lightbox.previous')} onclick={() => step(-1)}>
+            <Icon name="chevronLeft" size={24} />
+          </button>
+          <button class="page" aria-label={t('lightbox.next')} onclick={() => step(1)}>
+            <Icon name="chevronRight" size={24} />
+          </button>
+        </div>
+      {/if}
+      <footer class="faint">{t('lightbox.keys')}</footer>
+    </div>
   </div>
 {/if}
 
@@ -220,7 +245,7 @@
     inset: var(--frame-h) 0 0;
     z-index: 100;
     display: grid;
-    grid-template-rows: auto 1fr auto auto;
+    grid-template-rows: auto 1fr auto;
     /* One column as wide as the screen: a long file name in the header
        would otherwise widen it, and the picture with it, past the edge. */
     grid-template-columns: minmax(0, 1fr);
@@ -235,8 +260,7 @@
   }
   header,
   .stage,
-  .pager,
-  footer {
+  .under {
     position: relative;
   }
   header {
@@ -249,6 +273,18 @@
     flex: 1;
     min-width: 0;
     font-weight: 600;
+  }
+  /* A small window: the name over the buttons, not squeezed out by them. */
+  @media (max-width: 640px) {
+    header {
+      flex-wrap: wrap;
+    }
+    .name {
+      flex: 1 0 100%;
+    }
+    .count {
+      margin-right: auto;
+    }
   }
   .count {
     font-size: var(--fs-sm);

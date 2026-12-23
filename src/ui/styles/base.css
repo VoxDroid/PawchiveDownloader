@@ -46,6 +46,14 @@
   box-shadow: var(--focus-ring);
 }
 
+/* High contrast draws no shadows: the ring is an outline there. */
+@media (forced-colors: active) {
+  .pdl-root :focus-visible {
+    outline: 3px solid CanvasText !important;
+    outline-offset: 1px !important;
+  }
+}
+
 .pdl-root ::selection {
   background: var(--accent-soft);
 }

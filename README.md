@@ -238,7 +238,7 @@ On Windows the app uses the Microsoft Edge WebView2 Runtime, which Windows 10 an
 
 ## On Android
 
-The same app runs on Android 8.0 and newer, on phones and tablets. Phones get a bar at the bottom (Browse, Downloads, Library, Watchlist, and More for the other pages); tablets keep the sidebar.
+The same app runs on Android 8.0 and newer, on phones and tablets. Phones get a bar at the bottom (Browse, Downloads, Library, Watchlist, and More for the other pages); tablets keep the sidebar. Pictures and videos take the whole screen as in the phone's own gallery: a tap hides the buttons, a swipe moves on, and a swipe down closes them.
 
 - **Downloads keep going in the background**, with their progress in a notification. Back on the first page leaves the app running. Swiping it away from the recent apps ends it, and its downloads with it; they resume when the app is opened again.
 - **Share a link to the app** from the browser or any other app, even inside a longer text, or open Pawchive, Kemono and Coomer links with it.

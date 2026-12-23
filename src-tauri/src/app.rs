@@ -3,7 +3,7 @@
 //! start at login, close to tray and the clipboard watcher are desktop only;
 //! Android has its own part in `android.rs`.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -733,6 +733,10 @@ fn thumbnailing() -> &'static tokio::sync::Semaphore {
 }
 
 fn thumbnails_at_once() -> usize {
+    // Each takes a whole picture's worth of memory: two are enough for a phone.
+    #[cfg(target_os = "android")]
+    let cores = 4;
+    #[cfg(not(target_os = "android"))]
     let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
     (cores / 2).clamp(2, 6)
 }
@@ -753,15 +757,27 @@ pub async fn ensure_thumbnail(core: &Arc<Core>, hash: &str, path: &std::path::Pa
     if dest.exists() {
         return true;
     }
-    let (src, out) = (path.to_path_buf(), dest.clone());
-    let made =
-        tauri::async_runtime::spawn_blocking(move || gallery::make_thumbnail(&src, &out)).await;
+    #[cfg(target_os = "android")]
+    let made = {
+        let video = gallery::kind_of(path) == Some(gallery::MediaKind::Video);
+        Ok::<_, String>(
+            crate::android::make_thumbnail(path, &dest, gallery::THUMB_SIZE, video).await,
+        )
+    };
+    #[cfg(not(target_os = "android"))]
+    let made = {
+        let (src, out) = (path.to_path_buf(), dest.clone());
+        tauri::async_runtime::spawn_blocking(move || gallery::make_thumbnail(&src, &out)).await
+    };
     if let Ok(Err(e)) = made {
         core.log
             .debug(format!("No thumbnail for {}: {e}", path.display()));
     }
     dest.exists()
 }
+
+/// Thumbnails the page is waiting for right now.
+static ASKED: AtomicUsize = AtomicUsize::new(0);
 
 /// Makes the Library's missing thumbnails in the background, newest first,
 /// one at a time, so scrolling finds them ready. Only one runs at a time.
@@ -779,6 +795,10 @@ pub fn warm_thumbnails(core: Arc<Core>, files: Vec<(String, std::path::PathBuf)>
     }
     tauri::async_runtime::spawn(async move {
         for (hash, path) in todo {
+            // The ones on screen first: they are what someone waits for.
+            while ASKED.load(Ordering::SeqCst) > 0 {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
             ensure_thumbnail(&core, &hash, &path).await;
         }
         WARMING.store(false, Ordering::SeqCst);
@@ -855,9 +875,12 @@ async fn serve_media(
         .uri()
         .query()
         .is_some_and(|q| q.split('&').any(|p| p == "thumb=1"));
-    if thumb && ensure_thumbnail(&core, &hash, &path).await {
-        let dest = gallery::thumb_path(&core.data_dir.join("thumbs"), &hash);
-        {
+    if thumb {
+        ASKED.fetch_add(1, Ordering::SeqCst);
+        let made = ensure_thumbnail(&core, &hash, &path).await;
+        ASKED.fetch_sub(1, Ordering::SeqCst);
+        if made {
+            let dest = gallery::thumb_path(&core.data_dir.join("thumbs"), &hash);
             return tauri::async_runtime::spawn_blocking(move || {
                 seam!("serve-thumb", dest.display());
                 gallery::serve_thumb(&dest)
@@ -865,6 +888,29 @@ async fn serve_media(
             .await
             .unwrap_or_else(|_| missing());
         }
+    }
+    // A phone has neither the memory for a whole big picture in the web view
+    // nor, in a grid, for the file itself where a thumbnail failed.
+    #[cfg(target_os = "android")]
+    if gallery::kind_of(&path) == Some(gallery::MediaKind::Image) {
+        if !gallery::is_animated(&path) {
+            if let Some(copy) = crate::android::view_copy(&path, &hash).await {
+                return tauri::async_runtime::spawn_blocking(move || gallery::serve_thumb(&copy))
+                    .await
+                    .unwrap_or_else(|_| missing());
+            }
+        }
+        const MOST: u64 = 48 * 1024 * 1024;
+        let len = std::fs::metadata(&path).map_or(0, |m| m.len());
+        if len > if thumb { MOST / 12 } else { MOST } {
+            return gallery::Served {
+                status: 413,
+                headers: vec![],
+                body: vec![],
+            };
+        }
+    } else if thumb {
+        return missing();
     }
     let range = request
         .headers()
@@ -1341,15 +1387,15 @@ mod tests {
         let dest = crate::gallery::thumb_path(&rig.core.data_dir.join("thumbs"), &hash);
         let all = thumbnails_at_once() as u32;
         let turns = block(thumbnailing().acquire_many(all)).unwrap();
-        let core = Arc::clone(&rig.core);
-        let asked = tauri::async_runtime::spawn(async move {
-            ensure_thumbnail(&core, &hash, std::path::Path::new("gone.png")).await
-        });
-        std::thread::sleep(Duration::from_millis(100));
+        let gone = std::path::Path::new("gone.png");
+        let mut asked = Box::pin(ensure_thumbnail(&rig.core, &hash, gone));
+        // It has begun, and waits for its turn.
+        let early = async { tokio::time::timeout(Duration::from_millis(1), &mut asked).await };
+        assert!(block(early).is_err());
         std::fs::create_dir_all(dest.parent().unwrap()).unwrap();
         std::fs::write(&dest, b"made").unwrap();
         drop(turns);
-        assert!(block(asked).unwrap());
+        assert!(block(asked));
         assert_eq!(std::fs::read(&dest).unwrap(), b"made");
     }
 
@@ -1550,6 +1596,14 @@ mod tests {
             (text.clone(), text_path.clone()),
             (good.clone(), good_path.clone()),
         ];
+        // Not while someone waits for one on the screen.
+        ASKED.fetch_add(1, Ordering::SeqCst);
+        for _ in 0..10 {
+            warm_thumbnails(Arc::clone(&rig.core), todo.clone());
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        assert!(!thumb(&good).exists());
+        ASKED.fetch_sub(1, Ordering::SeqCst);
         wait_until("the thumbnail", || {
             // Another run may be going on; then this one is left for later.
             warm_thumbnails(Arc::clone(&rig.core), todo.clone());

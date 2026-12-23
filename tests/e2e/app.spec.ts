@@ -86,9 +86,17 @@ test('the batch dialog counts links', async ({ page }) => {
   await expect(dialog).toBeVisible();
   await dialog
     .getByRole('textbox')
-    .fill(`${CREATOR}\nhttps://pawchive.pw/fanbox/user/90210/post/1\nnot a link`);
+    .fill(
+      `${CREATOR}\nhttps://pawchive.pw/fanbox/user/90210/post/1\nnot a link\nhttps://example.com/x`,
+    );
   await expect(dialog.getByText('1 creator')).toBeVisible();
   await expect(dialog.getByText('1 post')).toBeVisible();
+  await expect(dialog.getByText('1 link from another site left out')).toBeVisible();
+  // Closed without queueing, the links are still there the next time.
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await page.keyboard.press('Control+Shift+B');
+  await expect(dialog.getByRole('textbox')).toHaveValue(/90210/);
   await dialog.getByRole('button', { name: 'Queue 2 links' }).click();
   await expect(page.getByText(/to the queue/)).toBeVisible();
 });

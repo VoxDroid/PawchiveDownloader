@@ -14,6 +14,7 @@
   import Avatar from '../../ui/components/Avatar.svelte';
   import Chip from '../../ui/components/Chip.svelte';
   import Button from '../../ui/components/Button.svelte';
+  import Dialog from '../../ui/components/Dialog.svelte';
   import Empty from '../../ui/components/Empty.svelte';
   import IconButton from '../../ui/components/IconButton.svelte';
   import Switch from '../../ui/components/Switch.svelte';
@@ -31,6 +32,8 @@
   let loadError = $state<string | null>(null);
   let expanded = $state<string | null>(null);
   let optionsFor = $state<WatchEntry | null>(null);
+  /** Asked before it is removed, with its filters and settings. */
+  let removing = $state<WatchEntry | null>(null);
   const customized = (e: WatchEntry) =>
     Boolean(e.options?.downloadDir || e.options?.mode || e.options?.filter);
 
@@ -51,6 +54,17 @@
     );
   });
   const interval = $derived(app.settings.watchIntervalMinutes);
+
+  async function remove(entry: WatchEntry) {
+    removing = null;
+    try {
+      await api.removeWatch([entry.key]);
+      toast(t('watch.removed', { name: entry.name }), 'info');
+      await load();
+    } catch (e) {
+      showError(e);
+    }
+  }
 
   async function load() {
     try {
@@ -313,7 +327,7 @@
               icon="trash"
               label={t('common.remove')}
               tipSide="left"
-              onclick={() => api.removeWatch([entry.key]).then(load).catch(showError)}
+              onclick={() => (removing = entry)}
             />
           </div>
           {#if entry.newPosts.length}
@@ -366,6 +380,17 @@
     if (saved) void load();
   }}
 />
+
+<Dialog
+  open={removing !== null}
+  title={t('watch.removeTitle', { name: removing?.name as string })}
+  confirmLabel={t('common.remove')}
+  danger
+  onconfirm={() => remove(removing!)}
+  oncancel={() => (removing = null)}
+>
+  <p>{t('watch.removeBody')}</p>
+</Dialog>
 
 <style>
   .add {

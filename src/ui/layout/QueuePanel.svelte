@@ -80,7 +80,7 @@
     {#each jobs as job (job.id)}
       {@const left = timeLeft(job)}
       <div class="row" animate:flip={{ duration: 320, easing: spring }}>
-        <span class="truncate">{job.title || t('common.untitled')}</span>
+        <span class="truncate" title={job.title}>{job.title || t('common.untitled')}</span>
         <span class="track" class:bad={job.stats.failed > 0} class:ok={job.status === 'done'}>
           <span style:transform="scaleX({ratio(job)})"></span>
         </span>
@@ -167,14 +167,6 @@
     height: 34px;
     width: 38px;
   }
-  @media (max-width: 980px) {
-    .row {
-      grid-template-columns: minmax(0, 1fr) minmax(60px, 0.6fr) 170px 76px;
-    }
-    .row > :is(:nth-child(4), :nth-child(5)) {
-      display: none;
-    }
-  }
   .title,
   .fact {
     padding: 0;
@@ -209,6 +201,14 @@
     align-items: center;
     gap: 18px;
     height: 34px;
+  }
+  @media (max-width: 980px) {
+    .row {
+      grid-template-columns: minmax(0, 1fr) minmax(60px, 0.6fr) 170px 76px;
+    }
+    .row > :is(:nth-child(4), :nth-child(5)) {
+      display: none;
+    }
   }
   .track {
     height: 5px;

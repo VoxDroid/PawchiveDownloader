@@ -5,9 +5,14 @@
    * pointer is on it.
    */
   import { onMount } from 'svelte';
+  import { isAndroid } from '../../ui/state/app.svelte';
   import Icon from '../../ui/components/Icon.svelte';
 
-  let { src }: { src: string } = $props();
+  let { src, still }: { src: string; still: string } = $props();
+
+  // A phone has few video players to go round: it gets a picture of each.
+  const phone = isAndroid();
+  let failed = $state(false);
 
   let box: HTMLElement;
   let video = $state<HTMLVideoElement>();
@@ -35,7 +40,9 @@
 
 <span class="frame" bind:this={box}>
   <span class="placeholder"><Icon name="video" size={28} /></span>
-  {#if near}
+  {#if phone && !failed}
+    <img src={still} alt="" loading="lazy" decoding="async" onerror={() => (failed = true)} />
+  {:else if near}
     <video
       bind:this={video}
       class:ready
@@ -54,6 +61,7 @@
 <style>
   .frame,
   .placeholder,
+  img,
   video {
     position: absolute;
     inset: 0;
@@ -63,10 +71,13 @@
     place-items: center;
     color: var(--text-faint);
   }
+  img,
   video {
     width: 100%;
     height: 100%;
     object-fit: cover;
+  }
+  video {
     opacity: 0;
     transition: opacity var(--dur) var(--ease);
   }

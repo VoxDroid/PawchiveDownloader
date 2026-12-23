@@ -1,5 +1,10 @@
+<script module lang="ts">
+  /** What was on show, for coming back from another page. */
+  const last = { creator: 'all', kind: 'all', query: '', limit: 16, scroll: 0 };
+</script>
+
 <script lang="ts">
-  import { onMount, untrack } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
   import { fade } from 'svelte/transition';
   import { api } from '../../lib/api';
   import { mediaSrc } from '../../lib/media';
@@ -47,12 +52,12 @@
   let gallery = $state<Gallery | null>(null);
   let error = $state<string | null>(null);
   let loading = $state(false);
-  let creator = $state<string>('all');
-  let kind = $state<Kind>('all');
+  let creator = $state<string>(last.creator);
+  let kind = $state<Kind>(last.kind as Kind);
   let sort = $state<Sort>(remembered('pdl.library.sort', 'newest', ['newest', 'oldest', 'title']));
   let size = $state<Size>(remembered('pdl.library.size', 'm', ['s', 'm', 'l']));
-  let query = $state('');
-  let limit = $state(PAGE);
+  let query = $state(last.query);
+  let limit = $state(last.limit);
   /** The file open in the viewer, by its path: by position, it would turn
    *  into another file when the list changes (a download finishing while
    *  the viewer is open puts new posts first). */
@@ -80,7 +85,22 @@
       await load();
     }
   }
-  onMount(load);
+  onMount(() => {
+    const main = document.querySelector('main')!;
+    const { scroll } = last;
+    const keep = () => (last.scroll = main.scrollTop);
+    let gone = false;
+    void load().then(async () => {
+      await tick();
+      if (gone) return;
+      main.scrollTop = scroll;
+      main.addEventListener('scroll', keep, { passive: true });
+    });
+    return () => {
+      gone = true;
+      main.removeEventListener('scroll', keep);
+    };
+  });
 
   // Files saved (or found already there) while the page is open show up by
   // themselves: the page reads the library again when a download finishes.
@@ -133,10 +153,13 @@
   const current = $derived(gallery?.creators.find((c) => c.key === creator) ?? null);
 
   // A new filter starts at the top of the list.
+  let started = false;
   $effect(() => {
     void [creator, kind, sort, query];
-    limit = PAGE;
+    if (started) limit = PAGE;
+    started = true;
   });
+  $effect(() => void Object.assign(last, { creator, kind, query, limit }));
   $effect(() => remember('pdl.library.sort', sort));
   $effect(() => remember('pdl.library.size', size));
 
@@ -368,7 +391,7 @@
     {#if file.kind === 'image'}
       <img src={mediaSrc(file, true)} alt="" loading="lazy" decoding="async" />
     {:else}
-      <VideoThumb src={mediaSrc(file)} />
+      <VideoThumb src={mediaSrc(file)} still={mediaSrc(file, true)} />
       <span class="badge"><Icon name="play" size={14} />{t('library.video')}</span>
     {/if}
     <span class="name truncate">{file.name}</span>
@@ -376,6 +399,11 @@
 {/snippet}
 
 <style>
+  /* What is off the screen takes no work on a phone. */
+  :global(html.android) .post {
+    content-visibility: auto;
+    contain-intrinsic-height: auto 420px;
+  }
   .loading {
     display: grid;
     place-items: center;

@@ -48,6 +48,7 @@
   import Dialog from '../../ui/components/Dialog.svelte';
   import Icon from '../../ui/components/Icon.svelte';
   import Mascot from '../../ui/components/Mascot.svelte';
+  import ScrollRow from '../../ui/components/ScrollRow.svelte';
   import Segmented from '../../ui/components/Segmented.svelte';
   import Select from '../../ui/components/Select.svelte';
   import Switch from '../../ui/components/Switch.svelte';
@@ -321,7 +322,7 @@
     };
     let shown = 0;
     for (const section of document.querySelectorAll<HTMLElement>('[data-section]')) {
-      const header = section.querySelector('header')!.textContent!;
+      const header = `${section.querySelector('header')!.textContent} ${section.dataset.section}`;
       const whole = words.length === 0 || matches(header);
       let any = false;
       for (const child of section.querySelectorAll<HTMLElement>(':scope > .card > *')) {
@@ -369,23 +370,30 @@
   </div>
 
   <nav class="jump" class:hidden={query.trim().length > 0}>
-    {#each sections as id (id)}
-      <a
-        class:here={here === id}
-        href="#settings/{id}"
-        onclick={(e) => {
-          e.preventDefault();
-          document.getElementById(`s-${id}`)?.scrollIntoView({ behavior: 'smooth' });
-        }}
-      >
-        {id === 'layout' ? t('layout.title') : t(`settings.${id}`)}
-      </a>
-    {/each}
+    <ScrollRow current={here}>
+      {#each sections as id (id)}
+        <a
+          class:here={here === id}
+          aria-current={here === id ? 'true' : undefined}
+          href="#settings/{id}"
+          onclick={(e) => {
+            e.preventDefault();
+            document.getElementById(`s-${id}`)?.scrollIntoView({ behavior: 'smooth' });
+          }}
+        >
+          {id === 'layout' ? t('layout.title') : t(`settings.${id}`)}
+        </a>
+      {/each}
+    </ScrollRow>
   </nav>
 
   <LayoutSettings />
 
-  <SettingSection id="s-appearance" title={t('settings.appearance')}>
+  <SettingSection
+    id="s-appearance"
+    title={t('settings.appearance')}
+    words={t('settings.words.appearance')}
+  >
     <SettingRow label={t('settings.language')} description={t('settings.languageHint')}>
       <Select
         label={t('settings.language')}
@@ -498,6 +506,7 @@
 
   <SettingSection
     id="s-downloads"
+    words={t('settings.words.downloads')}
     title={t('settings.downloads')}
     description={t('settings.downloadsHint')}
   >
@@ -833,6 +842,7 @@
 
   <SettingSection
     id="s-network"
+    words={t('settings.words.network')}
     title={t('settings.network')}
     description={t('settings.networkHint')}
   >
@@ -882,7 +892,11 @@
     </SettingRow>
   </SettingSection>
 
-  <SettingSection id="s-background" title={t('settings.background')}>
+  <SettingSection
+    id="s-background"
+    title={t('settings.background')}
+    words={t('settings.words.background')}
+  >
     {#if android}
       <!-- What Android allows the app, and where to change it. -->
       <SettingRow label={t('settings.fileAccess')} description={t('settings.fileAccessHint')}>
@@ -1038,7 +1052,7 @@
     </SettingSection>
   {/if}
 
-  <SettingSection id="s-data" title={t('settings.data')}>
+  <SettingSection id="s-data" title={t('settings.data')} words={t('settings.words.data')}>
     <SettingRow label={t('settings.exportSettings')} description={t('settings.exportHint')}>
       <Button size="sm" icon="export" onclick={exportFile}>{t('common.export')}</Button>
       <Button size="sm" icon="import" onclick={importFile}>{t('common.import')}</Button>
@@ -1237,7 +1251,8 @@
     top: 0;
     grid-column: 1;
     grid-row: 1 / span 40;
-    display: grid;
+    --row: grid;
+    --row-width: auto;
     margin-left: calc(-1 * var(--pad, 0px));
   }
   .jump.hidden {
@@ -1274,14 +1289,11 @@
     .settings > .jump {
       top: -24px;
       z-index: 5;
-      display: flex;
-      overflow-x: auto;
-      scrollbar-width: none;
+      --row: flex;
+      --row-width: max-content;
+      --row-pad: 0 calc(var(--pad, 0px) - 10px);
       margin: 0 calc(-1 * var(--pad, 0px)) 28px;
-      padding: 0 40px 0 calc(var(--pad, 0px) - 10px);
       background: var(--bg);
-      /* More to the side fades out instead of ending in half a word. */
-      mask-image: linear-gradient(to left, transparent, #000 40px);
     }
     .jump.hidden {
       display: none;

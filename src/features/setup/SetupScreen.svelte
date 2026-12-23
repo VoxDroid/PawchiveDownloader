@@ -422,6 +422,14 @@
     padding: 12px 0 max(12px, env(safe-area-inset-bottom));
     background: var(--bg);
   }
+  /* What is under it fades out: there is more to scroll to. */
+  footer::before {
+    content: '';
+    position: absolute;
+    inset: -28px 0 100%;
+    background: linear-gradient(transparent, var(--bg));
+    pointer-events: none;
+  }
   /* On a computer the page sits in the middle of the window, the button
      under the choices; phones keep it at the bottom, under the thumb. */
   :global(html:not(.android)) .inner {
@@ -457,6 +465,19 @@
     }
     .choice {
       padding: 11px 14px;
+    }
+  }
+  /* The smallest: what there is to choose before the picture. */
+  @media (max-height: 640px) {
+    .inner {
+      padding-top: 12px;
+      gap: 10px;
+    }
+    header :global(.mascot) {
+      display: none;
+    }
+    h1 {
+      font-size: 24px;
     }
   }
 </style>

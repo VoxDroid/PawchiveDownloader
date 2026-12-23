@@ -29,10 +29,20 @@ import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
 import java.io.File
 import java.util.Locale
+import java.util.concurrent.Executors
 
 @InvokeArg
 class PathArgs {
   lateinit var path: String
+}
+
+@InvokeArg
+class PictureArgs {
+  lateinit var path: String
+  var dest: String = ""
+  var name: String = ""
+  var side: Int = 480
+  var video: Boolean = false
 }
 
 @InvokeArg
@@ -45,6 +55,11 @@ class UriArgs {
 class BarArgs {
   var dark: Boolean = true
   var color: String = "#0c0e13"
+}
+
+@InvokeArg
+class ImmersiveArgs {
+  var on: Boolean = false
 }
 
 @InvokeArg
@@ -298,6 +313,41 @@ class ShellPlugin(private val activity: Activity) : Plugin(activity) {
     }.start()
   }
 
+  // --------------------------------------------------------------- pictures
+
+  /** Small copies for the Library (see Pictures). */
+  private val pictures = Executors.newFixedThreadPool(3)
+
+  private fun work(invoke: Invoke, make: () -> Unit) = pictures.execute {
+    try {
+      make()
+    } catch (e: Exception) {
+      invoke.reject(e.message ?: e.toString())
+    } catch (e: OutOfMemoryError) {
+      invoke.reject("out of memory")
+    }
+  }
+
+  @Command
+  fun thumbnail(invoke: Invoke) {
+    val args = invoke.parseArgs(PictureArgs::class.java)
+    work(invoke) {
+      Pictures.thumbnail(File(args.path), File(args.dest), args.side, args.video)
+      invoke.resolve()
+    }
+  }
+
+  /** Answers with the path of a copy, or none when the picture will do. */
+  @Command
+  fun viewCopy(invoke: Invoke) {
+    val args = invoke.parseArgs(PictureArgs::class.java)
+    work(invoke) {
+      val ret = JSObject()
+      Pictures.view(File(args.path), activity.cacheDir, args.name)?.let { ret.put("path", it.path) }
+      invoke.resolve(ret)
+    }
+  }
+
   // ----------------------------------------------------------------- system
 
   @Command
@@ -389,6 +439,16 @@ class ShellPlugin(private val activity: Activity) : Plugin(activity) {
       val controller = WindowCompat.getInsetsController(window, window.decorView)
       controller.isAppearanceLightStatusBars = !args.dark
       controller.isAppearanceLightNavigationBars = !args.dark
+      invoke.resolve()
+    }
+  }
+
+  /** The whole screen for a picture; a swipe from the edge shows the bars. */
+  @Command
+  fun setImmersive(invoke: Invoke) {
+    val on = invoke.parseArgs(ImmersiveArgs::class.java).on
+    activity.runOnUiThread {
+      (activity as? MainActivity)?.fillScreen(on)
       invoke.resolve()
     }
   }

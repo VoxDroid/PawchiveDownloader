@@ -12,7 +12,9 @@ describe('Library', () => {
   it('reads the library again when a download finishes', async () => {
     const calls = vi.fn(async (command: string) => (command === 'library_media' ? empty : null));
     setBackend({ invoke: calls as never, listen: async () => () => undefined });
-    render(LibraryPage);
+    // The page scrolls in the app's main area.
+    const target = document.body.appendChild(document.createElement('main'));
+    render(LibraryPage, { target });
     await screen.findByText('Your library is empty');
     const reads = () => calls.mock.calls.filter(([c]) => c === 'library_media').length;
     expect(reads()).toBe(1);

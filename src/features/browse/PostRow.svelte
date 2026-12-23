@@ -213,7 +213,7 @@
      the file kinds (the picture shows them) and the badge words give way. */
   @media (max-width: 760px) {
     .row {
-      gap: 10px;
+      gap: 8px;
       padding-right: 4px;
     }
     .thumb {
@@ -240,7 +240,7 @@
       font-weight: 700;
     }
     .sub {
-      gap: 14px;
+      gap: 10px;
     }
     .title {
       display: -webkit-box;

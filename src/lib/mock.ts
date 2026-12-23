@@ -1233,6 +1233,7 @@ export function createMockBackend(): Backend {
     open_link_settings: () => (linksAllowed = true),
     open_notification_settings: () => undefined,
     set_system_bars: () => undefined,
+    set_immersive: () => undefined,
     check_updates: () => ({
       current: VERSION,
       latest: VERSION,

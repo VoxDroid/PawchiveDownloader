@@ -12,7 +12,9 @@
   import { api } from '../../lib/api';
   import { mediaSrc, whileShown } from '../../lib/media';
   import { pageUrls } from '../../lib/urls';
-  import { fmt, t } from '../../ui/state/app.svelte';
+  import { fmt, isAndroid, t } from '../../ui/state/app.svelte';
+  import { Viewing } from '../../ui/state/viewing.svelte';
+  import { swipes } from '../../ui/actions/swipe';
   import { closeOnBack } from '../../ui/state/back';
   import { describeError } from '../../ui/state/errors';
   import { openLink } from '../../ui/state/router.svelte';
@@ -52,7 +54,10 @@
   /** The files of the post on show, for the strip at the bottom. */
   const strip = $derived(items.filter((i) => i.post.key === item!.post.key));
 
-  function step(delta: number) {
+  /** A swiped picture is followed by the next one from the same side. */
+  let from = $state(0);
+  function step(delta: number, side = 0) {
+    from = side;
     onindex((index! + delta + items.length) % items.length);
   }
   const close = () => {
@@ -80,7 +85,8 @@
       if (near?.kind !== 'image') continue;
       const img = new Image();
       img.src = mediaSrc(near);
-      void img.decode().catch(() => undefined);
+      // On a phone it is only fetched: decoded, three would fill its memory.
+      if (!isAndroid()) void img.decode().catch(() => undefined);
     }
   });
 
@@ -91,9 +97,16 @@
     return () => clearTimeout(timer);
   });
 
+  const view = new Viewing(
+    () => box,
+    () => playing || file?.kind === 'video',
+  );
+  const touch = { onswipe: (way: number) => step(way, way), ondown: close, ontap: view.toggle };
+
   function onkeydown(e: KeyboardEvent) {
     if (!box?.checkVisibility() || e.altKey || e.ctrlKey || e.metaKey) return;
     if (e.key === 'Tab') {
+      view.wake();
       keepTab(box, e);
       e.stopPropagation();
       return;
@@ -125,14 +138,17 @@
 {#if item && file}
   <div
     bind:this={box}
-    class="viewer"
+    class="viewer viewing"
+    class:full={view.full}
+    class:bare={view.bare}
+    onpointermove={view.onpointermove}
     role="dialog"
     aria-modal="true"
     aria-label={file.name}
     tabindex="-1"
     transition:fade={{ duration: 140 }}
   >
-    <button class="scrim" aria-label={t('common.close')} onclick={close}></button>
+    <button class="scrim" aria-label={t('common.close')} tabindex="-1" onclick={close}></button>
     <header>
       <div class="what">
         <span class="name truncate selectable">{file.name}</span>
@@ -173,7 +189,7 @@
       <IconButton icon="close" label={t('common.close')} tipSide="left" onclick={close} />
     </header>
 
-    <div class="stage">
+    <div class="stage" class:slide={from !== 0} style:--from={from}>
       {#if items.length > 1}
         <button class="nav prev" aria-label={t('lightbox.previous')} onclick={() => step(-1)}>
           <Icon name="chevronLeft" size={26} />
@@ -193,12 +209,14 @@
               loading = false;
               failed = true;
             }}
-            onswipe={step}
+            fill={view.full}
+            {...touch}
           />
         {:else}
           <!-- svelte-ignore a11y_media_has_caption -->
           <video
             bind:this={video}
+            use:swipes={touch}
             {src}
             controls
             autoplay
@@ -229,36 +247,38 @@
       {/if}
     </div>
 
-    {#if strip.length > 1}
-      <div class="strip" role="group" aria-label={item.post.title}>
-        {#each strip as s (s.file.path)}
-          <button
-            class="thumb"
-            class:on={s.file.path === file.path}
-            aria-label={s.file.name}
-            onclick={() => onindex(items.indexOf(s))}
-          >
-            {#if s.file.kind === 'image'}
-              <img src={mediaSrc(s.file, true)} alt="" loading="lazy" />
-            {:else}
-              <Icon name="video" />
-            {/if}
+    <div class="under">
+      {#if strip.length > 1}
+        <div class="strip" role="group" aria-label={item.post.title}>
+          {#each strip as s (s.file.path)}
+            <button
+              class="thumb"
+              class:on={s.file.path === file.path}
+              aria-label={s.file.name}
+              onclick={() => onindex(items.indexOf(s))}
+            >
+              {#if s.file.kind === 'image'}
+                <img src={mediaSrc(s.file, true)} alt="" loading="lazy" />
+              {:else}
+                <Icon name="video" />
+              {/if}
+            </button>
+          {/each}
+        </div>
+      {/if}
+      {#if items.length > 1}
+        <!-- Phones: the buttons sit under the picture, which keeps the width. -->
+        <div class="pager">
+          <button class="page" aria-label={t('lightbox.previous')} onclick={() => step(-1)}>
+            <Icon name="chevronLeft" size={24} />
           </button>
-        {/each}
-      </div>
-    {/if}
-    {#if items.length > 1}
-      <!-- Phones: the buttons sit under the picture, which keeps the width. -->
-      <div class="pager">
-        <button class="page" aria-label={t('lightbox.previous')} onclick={() => step(-1)}>
-          <Icon name="chevronLeft" size={24} />
-        </button>
-        <button class="page" aria-label={t('lightbox.next')} onclick={() => step(1)}>
-          <Icon name="chevronRight" size={24} />
-        </button>
-      </div>
-    {/if}
-    <footer class="faint">{t('library.keys')}</footer>
+          <button class="page" aria-label={t('lightbox.next')} onclick={() => step(1)}>
+            <Icon name="chevronRight" size={24} />
+          </button>
+        </div>
+      {/if}
+      <footer class="faint">{t('library.keys')}</footer>
+    </div>
   </div>
 {/if}
 
@@ -268,7 +288,7 @@
     inset: var(--frame-h) 0 0;
     z-index: 100;
     display: grid;
-    grid-template-rows: auto 1fr auto auto auto;
+    grid-template-rows: auto 1fr auto;
     /* One column as wide as the screen: a long file name in the header
        would otherwise widen it, and the picture with it, past the edge. */
     grid-template-columns: minmax(0, 1fr);
@@ -283,9 +303,7 @@
   }
   header,
   .stage,
-  .strip,
-  .pager,
-  footer {
+  .under {
     position: relative;
   }
   header {
@@ -302,6 +320,18 @@
   }
   .name {
     font-weight: 600;
+  }
+  /* A small window: the name over the buttons, not squeezed out by them. */
+  @media (max-width: 640px) {
+    header {
+      flex-wrap: wrap;
+    }
+    .what {
+      flex: 1 0 100%;
+    }
+    .count {
+      margin-right: auto;
+    }
   }
   .where {
     font-size: var(--fs-xs);

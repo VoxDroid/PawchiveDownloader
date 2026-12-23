@@ -337,6 +337,51 @@ test('a picture that is gone leaves its kind in its place', async ({ page }) => 
 test.describe('the viewer', () => {
   const viewer = (page: Page) => page.getByRole('dialog');
 
+  test('has the whole screen on demand, and follows fingers', async ({ page }) => {
+    const swipe = (on: string, dx: number, dy: number) =>
+      page
+        .locator(on)
+        .last()
+        .evaluate(
+          (el, [x, y]) => {
+            for (const [type, clientX, clientY] of [
+              ['pointerdown', 300, 200],
+              ['pointerup', 300 + x, 200 + y],
+            ] as const)
+              el.dispatchEvent(
+                new PointerEvent(type, {
+                  pointerId: 1,
+                  pointerType: 'touch',
+                  clientX,
+                  clientY,
+                  bubbles: true,
+                }),
+              );
+          },
+          [dx, dy] as const,
+        );
+    await show(page);
+    await tile(page, 'image-2').dblclick();
+    await expect(viewer(page).locator('.zoom img')).toBeVisible();
+    await page.keyboard.press('f');
+    await expect(viewer(page)).toHaveClass(/full/);
+    await swipe('.zoom', 0, 0);
+    await expect(viewer(page).locator('header')).toBeHidden();
+    await page.keyboard.press('Tab');
+    await expect(viewer(page).locator('header')).toBeVisible();
+    await swipe('.zoom', -120, 0);
+    await expect(viewer(page)).toHaveAccessibleName('video-3.x');
+    const video = viewer(page).locator('video');
+    await expect(viewer(page)).toContainText('could not be');
+    await video.dispatchEvent('loadeddata');
+    await expect(video).toBeVisible();
+    await swipe('.viewing video', 120, 0);
+    await expect(viewer(page)).toHaveAccessibleName('image-2.x');
+    await expect(viewer(page).locator('.zoom img')).toBeVisible();
+    await swipe('.zoom', 0, 160);
+    await expect(viewer(page)).toHaveCount(0);
+  });
+
   test('moves with its buttons and keys, and picks files', async ({ page }) => {
     await catchOpened(page);
     await show(page);
@@ -379,10 +424,8 @@ test.describe('the viewer', () => {
     await page.keyboard.press('Shift+Tab');
     const last = await at();
     await page.keyboard.press('Tab');
-    expect(await at()).toBe('Close');
-    await page.keyboard.press('Tab');
-    expect(await at()).not.toBe(last);
-    await page.keyboard.press('Shift+Tab');
+    // Round to the first of its buttons, which is not the one all over it.
+    await expect(viewer(page).locator('header button').first()).toBeFocused();
     await page.keyboard.press('Shift+Tab');
     expect(await at()).toBe(last);
     await page.keyboard.press('Escape');
