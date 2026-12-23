@@ -7,6 +7,12 @@ const names = (page: Page) => page.getByRole('article').locator('.name');
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
 const linkField = (page: Page) => page.getByRole('textbox', { name: 'Creator link' });
 const dialog = (page: Page) => page.getByRole('dialog', { name: /^Downloads from/ });
+/** Asks for a creator to be dropped, and says yes. */
+const drop = async (page: Page, name: string) => {
+  await card(page, name).getByRole('button', { name: 'Remove' }).click();
+  const asked = page.getByRole('dialog', { name: `Stop watching ${name}?` });
+  await asked.getByRole('button', { name: 'Remove' }).click();
+};
 const LUMEN = 'https://pawchive.pw/patreon/user/777001';
 
 const entry = (name: string, more: object = {}) => ({
@@ -193,8 +199,12 @@ test('new posts are marked as seen, new ones downloaded by themselves, and a cre
   await aster.getByRole('button', { name: 'Mark as seen' }).click();
   await expect(aster).not.toContainText('2 new');
   await aster.getByRole('button', { name: 'Remove' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click();
+  expect(await calls(page, 'remove_watch')).toEqual([]);
+  await drop(page, 'Aster Vale');
+  await expect(toast(page, 'Stopped watching Aster Vale')).toBeVisible();
   await expect(names(page)).toHaveText(['Moss and Marrow']);
-  await card(page, 'Moss and Marrow').getByRole('button', { name: 'Remove' }).click();
+  await drop(page, 'Moss and Marrow');
   await expect(page.getByRole('heading', { name: 'Not watching anyone yet' })).toBeVisible();
   await expect(button(page, 'Check all now')).toBeDisabled();
   await expect(button(page, 'Export')).toBeDisabled();
@@ -214,7 +224,7 @@ test('a change that cannot be saved says why and shows what is kept', async ({ p
   await expect(auto).not.toBeChecked();
   await aster.getByRole('button', { name: 'Mark as seen' }).click();
   await expect(toast(page, 'The folder does not take files.')).toBeVisible();
-  await aster.getByRole('button', { name: 'Remove' }).click();
+  await drop(page, 'Aster Vale');
   await expect(toast(page, 'The server took too long to answer')).toBeVisible();
   await expect(aster).toContainText('2 new');
 });

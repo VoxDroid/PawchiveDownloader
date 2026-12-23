@@ -79,4 +79,11 @@
   .on:active:not(:disabled) .thumb {
     transform: translateX(12px);
   }
+  /* High contrast draws no backgrounds but its own: the knob takes one. */
+  @media (forced-colors: active) {
+    .thumb,
+    .on .thumb {
+      background: ButtonText !important;
+    }
+  }
 </style>

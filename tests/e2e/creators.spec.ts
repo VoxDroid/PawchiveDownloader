@@ -272,6 +272,28 @@ test.describe('its posts', () => {
     await expect(go(page)).toHaveText(/Download 1 post\s*$/);
   });
 
+  test('stay picked through a search, and a search with nothing says so', async ({ page }) => {
+    await show(page);
+    await row(page, 'Alpha').click();
+    const search = page.getByRole('textbox', { name: "Search this creator's posts" });
+    await answer(page, { get_creator_posts: page5({ posts: [POSTS[1]] }) });
+    await search.fill('bravo');
+    await search.press('Enter');
+    await expect(page.getByRole('option')).toHaveCount(1);
+    await row(page, 'Bravo').click();
+    await expect(go(page)).toHaveText(/Download 2 posts/);
+    await go(page).click();
+    await expect.poll(() => queued(page)).toMatchObject([{ postIds: ['501', '502'], query: null }]);
+    // Everything the search finds, said as that.
+    await go(page).click();
+    await expect(toast(page, 'Queued the matching posts from Aster Vale')).toBeVisible();
+    expect((await queued(page))[1]).toMatchObject({ query: 'bravo' });
+    await answer(page, { get_creator_posts: page5({ posts: [] }) });
+    await search.fill('zebra');
+    await search.press('Enter');
+    await expect(page.getByRole('option')).toHaveCount(0);
+  });
+
   for (const view of ['list', 'table', 'grid'] as const) {
     test(`are picked and opened as a ${view} with the mouse and the keys`, async ({ page }) => {
       await show(page, {}, { postView: view });

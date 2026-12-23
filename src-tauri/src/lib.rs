@@ -299,6 +299,7 @@ fn handler<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync
         commands::open_link_settings,
         commands::open_notification_settings,
         commands::set_system_bars,
+        commands::set_immersive,
         window::fit_window,
         ui_ready,
         quit_app,

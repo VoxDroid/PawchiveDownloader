@@ -14,6 +14,7 @@ beforeEach(() => {
     <button id="page">page</button>
     <div id="box" tabindex="-1">
       <button id="hidden" hidden>hidden</button>
+      <button id="backdrop" tabindex="-1">close</button>
       <button id="first">first</button>
       <button disabled>off</button>
       <input id="middle" />

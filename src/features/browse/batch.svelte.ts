@@ -3,8 +3,9 @@ class BatchState {
   open = $state(false);
   text = $state('');
 
-  show(text: string): void {
-    this.text = text;
+  /** Without new links, the ones of the last time that were not queued. */
+  show(text = ''): void {
+    if (text) this.text = text;
     this.open = true;
   }
 

@@ -50,6 +50,7 @@
     align-items: center;
     gap: 8px;
     flex: none;
+    max-width: 100%;
   }
   .stacked .control {
     display: grid;

@@ -15,8 +15,11 @@ import androidx.annotation.RequiresApi
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AlertDialog
+import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import kotlin.math.roundToInt
 
 class MainActivity : TauriActivity() {
@@ -55,9 +58,11 @@ class MainActivity : TauriActivity() {
     // and the color behind the bars follows the theme (ShellPlugin.setBars).
     val content = findViewById<View>(android.R.id.content)
     ViewCompat.setOnApplyWindowInsetsListener(content) { view, insets ->
-      val bars = insets.getInsets(
-        WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
-      )
+      val cutout = insets.getInsets(WindowInsetsCompat.Type.displayCutout())
+      val bars = if (immersive) Insets.NONE else {
+        Insets.max(insets.getInsets(WindowInsetsCompat.Type.systemBars()), cutout)
+      }
+      tellCutout(if (immersive) cutout else Insets.NONE)
       val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
       view.setPadding(bars.left, bars.top, bars.right, maxOf(bars.bottom, ime.bottom))
       WindowInsetsCompat.CONSUMED
@@ -114,6 +119,30 @@ class MainActivity : TauriActivity() {
       handler.postDelayed({ leave() }, SPLASH_MAX_MS)
       check()
     }
+  }
+
+  /** A picture has the whole screen: no bars, and it goes under the camera. */
+  private var immersive = false
+
+  fun fillScreen(on: Boolean) {
+    immersive = on
+    val bars = WindowCompat.getInsetsController(window, window.decorView)
+    bars.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+    val all = WindowInsetsCompat.Type.systemBars()
+    if (on) bars.hide(all) else bars.show(all)
+    ViewCompat.requestApplyInsets(findViewById(android.R.id.content))
+  }
+
+  /** Where the camera is, for the controls over the picture (viewer.css). */
+  private fun tellCutout(cutout: Insets) {
+    val density = resources.displayMetrics.density
+    val sides = listOf(
+      "top" to cutout.top, "right" to cutout.right,
+      "bottom" to cutout.bottom, "left" to cutout.left
+    ).joinToString(";") { (side, size) ->
+      "s.setProperty('--cut-$side','${(size / density).roundToInt()}px')"
+    }
+    webView?.evaluateJavascript("{const s=document.documentElement.style;$sides}", null)
   }
 
   private fun webViewMajor(): Int =

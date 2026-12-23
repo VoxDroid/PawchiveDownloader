@@ -1773,6 +1773,18 @@ pub async fn set_system_bars<Rt: Runtime>(app: AppHandle<Rt>, dark: bool, color:
     }
 }
 
+/// Android: a picture has the whole screen, without the system's bars.
+#[tauri::command]
+pub async fn set_immersive<Rt: Runtime>(app: AppHandle<Rt>, on: bool) -> R<()> {
+    #[cfg(target_os = "android")]
+    return crate::android::set_immersive(shell_app(&app)?, on).await;
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = (app, on);
+        Ok(())
+    }
+}
+
 // ------------------------------------------------------------------ updates
 
 #[tauri::command]
@@ -1807,11 +1819,6 @@ mod tests {
         let file = rig.dir.path().join("a-file");
         std::fs::write(&file, "x").unwrap();
         text(&file.join("folder"))
-    }
-
-    fn unused_port() -> u16 {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        listener.local_addr().unwrap().port()
     }
 
     fn refs(ids: &[&str]) -> Value {
@@ -2025,9 +2032,8 @@ mod tests {
                 .map(|s| s["problem"].as_str().unwrap().to_string())
                 .collect()
         };
-        // Nothing listens there.
-        let dead =
-            json!({ "mode": "custom", "url": format!("http://127.0.0.1:{}", unused_port()) });
+        // Nothing listens there, and no other test is ever given that port.
+        let dead = json!({ "mode": "custom", "url": "http://127.0.0.1:1" });
         let report = rig.ok("check_connection", json!({ "proxy": dead }));
         assert_eq!(problems(report), ["proxy"; 3]);
         // A server that will not open tunnels: the sites stay out of reach.
@@ -2823,6 +2829,7 @@ mod tests {
             "set_system_bars",
             json!({ "dark": true, "color": "#0c0E13" }),
         );
+        rig.ok("set_immersive", json!({ "on": true }));
         for color in ["red", "#12345", "#12345g", "1234567"] {
             let args = json!({ "dark": false, "color": color });
             assert_eq!(rig.fail("set_system_bars", args), "invalid-color");
@@ -2859,16 +2866,16 @@ mod tests {
         let up = format!("{}/x.jpg", rig.server.uri());
         let check = rig.ok("check_media", json!({ "url": up }));
         assert_eq!(check["reachable"], true, "any answer counts");
-        let port = unused_port();
-        let down = format!("http://127.0.0.1:{port}/x.jpg");
-        let expected = json!({ "reachable": false, "host": format!("127.0.0.1:{port}") });
-        assert_eq!(rig.ok("check_media", json!({ "url": &down })), expected);
-        assert!(rig.core.client.media_down(&down).is_none());
+        // Nothing listens there, and no other test is ever given that port.
+        let down = "http://127.0.0.1:1/x.jpg";
+        let expected = json!({ "reachable": false, "host": "127.0.0.1:1" });
+        assert_eq!(rig.ok("check_media", json!({ "url": down })), expected);
+        assert!(rig.core.client.media_down(down).is_none());
         // The site itself answers: remembered, and shown with the queue.
         rig.core.client.note_site_ok(&up);
-        assert_eq!(rig.ok("check_media", json!({ "url": &down })), expected);
-        assert_eq!(rig.ok("check_media", json!({ "url": &down })), expected);
-        assert!(rig.core.client.media_down(&down).is_some());
+        assert_eq!(rig.ok("check_media", json!({ "url": down })), expected);
+        assert_eq!(rig.ok("check_media", json!({ "url": down })), expected);
+        assert!(rig.core.client.media_down(down).is_some());
     }
 
     #[test]
@@ -3027,6 +3034,7 @@ mod tests {
                 "color",
                 json!({ "dark": true, "color": 5 }),
             ),
+            ("set_immersive", "on", json!({ "on": 5 })),
         ];
         for (command, argument, args) in calls {
             let error = rig.fail(command, args);

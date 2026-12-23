@@ -1,0 +1,109 @@
+/*
+ * The picture viewers when they have the whole screen (see Viewing): on a
+ * phone always, on a computer in full screen. The picture fills the screen;
+ * the controls lie over it and leave (.bare).
+ */
+.viewing.full {
+  inset: 0;
+  display: block;
+  overflow: hidden;
+}
+.viewing.full .scrim {
+  background: #000;
+}
+.viewing.full .stage {
+  position: absolute;
+  inset: 0;
+  padding: 0;
+  /* Beside the picture is still the viewer, not a way out of it. */
+  pointer-events: auto;
+}
+.viewing.full .stage video {
+  width: 100%;
+  height: 100%;
+  border-radius: 0;
+  box-shadow: none;
+  touch-action: none;
+}
+.viewing.full .stage .instant {
+  inset: 0;
+  width: 100%;
+  filter: none;
+}
+.viewing.full > :is(header, .under) {
+  position: absolute;
+  inset-inline: 0;
+  z-index: 3;
+  /* --cut-*: a camera in the screen (Android's MainActivity). */
+  padding-inline: calc(12px + var(--cut-left, 0px)) calc(12px + var(--cut-right, 0px));
+}
+.viewing.full > header {
+  top: 0;
+  padding-block: calc(10px + var(--cut-top, 0px)) 28px;
+  background: linear-gradient(rgb(0 0 0 / 0.78), rgb(0 0 0 / 0.5) 60%, transparent);
+}
+.viewing.full > .under {
+  bottom: 0;
+  padding-block: 28px calc(12px + var(--cut-bottom, 0px));
+  background: linear-gradient(transparent, rgb(0 0 0 / 0.6) 45%, rgb(0 0 0 / 0.78));
+}
+/* The video's own controls are at the bottom. */
+.viewing.full:has(.stage > video) > .under {
+  bottom: 96px;
+  background: none;
+}
+.viewing.full > .under {
+  pointer-events: none;
+}
+.viewing.full > .under .strip {
+  padding: 0;
+  pointer-events: auto;
+}
+.viewing.full :is(.pager, footer) {
+  display: none;
+}
+.viewing.full .stage .nav {
+  display: grid;
+  z-index: 3;
+  background: rgb(0 0 0 / 0.45);
+}
+.viewing.full .stage .bar {
+  bottom: calc(110px + var(--cut-bottom, 0px));
+}
+.viewing.full .stage .note {
+  top: auto;
+  bottom: calc(110px + var(--cut-bottom, 0px));
+  z-index: 3;
+}
+/* Fingers zoom. */
+html.android .viewing.full .stage .bar {
+  display: none;
+}
+
+.viewing .stage.slide > :is(.zoom, .instant, video) {
+  animation: viewing-in 220ms var(--ease);
+}
+@keyframes viewing-in {
+  from {
+    translate: calc(var(--from) * 45%);
+    opacity: 0.2;
+  }
+}
+
+.viewing.full > :is(header, .under),
+.viewing.full .stage :is(.nav, .bar) {
+  transition:
+    opacity 180ms var(--ease),
+    visibility 0s;
+}
+.viewing.full.bare > :is(header, .under),
+.viewing.full.bare .stage :is(.nav, .bar) {
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity 180ms var(--ease),
+    visibility 0s 180ms;
+}
+.viewing.full.bare {
+  cursor: none;
+}

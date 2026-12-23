@@ -13,7 +13,7 @@ export function takeFocus(target: HTMLElement | null | undefined): () => void {
 /** Keeps Tab going round inside `box`, which always has a button to close it. */
 export function keepTab(box: HTMLElement, event: KeyboardEvent): void {
   const items = [...box.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(
-    (el) => el.offsetParent !== null,
+    (el) => el.offsetParent !== null && el.tabIndex >= 0,
   );
   const first = items[0]!;
   const last = items[items.length - 1]!;

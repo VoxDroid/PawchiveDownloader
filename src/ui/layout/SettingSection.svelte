@@ -5,11 +5,19 @@
     id,
     title,
     description,
+    words,
     children,
-  }: { id: string; title: string; description?: string; children: Snippet } = $props();
+  }: {
+    id: string;
+    title: string;
+    description?: string;
+    /** What else people call it, for the search. */
+    words?: string;
+    children: Snippet;
+  } = $props();
 </script>
 
-<section {id} data-section>
+<section {id} data-section={words ?? ''}>
   <header>
     <h2>{title}</h2>
     {#if description}<p>{description}</p>{/if}

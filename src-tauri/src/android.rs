@@ -27,6 +27,9 @@ use crate::jobs::model::JobStatus;
 const PLUGIN_PACKAGE: &str = "io.github.voxdroid.pawchivedownloader";
 const PLUGIN_CLASS: &str = "ShellPlugin";
 
+/// For the pictures, which are made far from any window.
+static APP: std::sync::OnceLock<AppHandle> = std::sync::OnceLock::new();
+
 /// The Kotlin plugin.
 pub struct Shell(PluginHandle<Wry>);
 
@@ -35,9 +38,42 @@ pub fn init() -> TauriPlugin<Wry> {
         .setup(|app, api| {
             let handle = api.register_android_plugin(PLUGIN_PACKAGE, PLUGIN_CLASS)?;
             app.manage(Shell(handle));
+            let _ = APP.set(app.clone());
             Ok(())
         })
         .build()
+}
+
+/// Makes the thumbnail of a picture or video with Android's decoders, which
+/// need a fraction of the memory the whole picture would (Pictures.kt).
+pub async fn make_thumbnail(
+    src: &std::path::Path,
+    dest: &std::path::Path,
+    side: u32,
+    video: bool,
+) -> Result<(), String> {
+    let app = APP.get().ok_or("The Android shell is not ready")?;
+    let _: serde_json::Value = call(
+        app,
+        "thumbnail",
+        serde_json::json!({ "path": src, "dest": dest, "side": side, "video": video }),
+    )
+    .await?;
+    Ok(())
+}
+
+/// A copy of a picture too big for a phone's web view, or none when the
+/// picture itself will do.
+pub async fn view_copy(src: &std::path::Path, hash: &str) -> Option<std::path::PathBuf> {
+    #[derive(Deserialize)]
+    struct Copy {
+        path: Option<std::path::PathBuf>,
+    }
+    // One at a time: the picture on show, then the ones beside it.
+    static TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _turn = TURN.lock().await;
+    let args = serde_json::json!({ "path": src, "name": hash });
+    call::<Copy>(APP.get()?, "viewCopy", args).await.ok()?.path
 }
 
 fn shell(app: &AppHandle) -> Result<tauri::State<'_, Shell>, String> {
@@ -136,6 +172,13 @@ struct BarArgs<'a> {
 /// picks light or dark icons for them.
 pub async fn set_system_bars(app: &AppHandle, dark: bool, color: &str) -> Result<(), String> {
     call::<serde_json::Value>(app, "setBars", BarArgs { dark, color })
+        .await
+        .map(|_| ())
+}
+
+/// Hides the status and navigation bars while a picture is on show.
+pub async fn set_immersive(app: &AppHandle, on: bool) -> Result<(), String> {
+    call::<serde_json::Value>(app, "setImmersive", serde_json::json!({ "on": on }))
         .await
         .map(|_| ())
 }

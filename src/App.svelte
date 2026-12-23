@@ -166,7 +166,7 @@
       requestAnimationFrame(() => window.dispatchEvent(new CustomEvent('pdl:focus-link')));
     } else if (event.key.toLowerCase() === 'b' && event.shiftKey) {
       event.preventDefault();
-      batch.show('');
+      batch.show();
     } else if (event.key.toLowerCase() === 'b') {
       event.preventDefault();
       toggleSidebar();
@@ -1126,6 +1126,8 @@
     z-index: 30;
     width: 244px;
     max-height: calc(100vh - var(--frame-h) - 20px);
+    /* All twelve pages fit in the smallest window. */
+    --item-h: clamp(36px, calc((100vh - var(--frame-h) - 40px) / 12), 48px);
     padding: 8px;
     border-radius: var(--radius-lg);
     background: var(--bg-elev-2);

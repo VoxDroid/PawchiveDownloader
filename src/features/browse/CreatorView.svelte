@@ -74,9 +74,15 @@
       return true;
     }),
   );
-  const selectedFiles = $derived(
-    posts.filter((p) => selected.has(p.id)).reduce((n, p) => n + p.files.length, 0),
-  );
+  /** Picked before a search and not in what it found: still picked. */
+  let pickedBefore = $state<Post[]>([]);
+  const picked = $derived.by(() => {
+    const here = new Set(posts.map((p) => p.id));
+    return [...pickedBefore.filter((p) => !here.has(p.id)), ...posts].filter((p) =>
+      selected.has(p.id),
+    );
+  });
+  const selectedFiles = $derived(picked.reduce((n, p) => n + p.files.length, 0));
   const filtered = $derived(
     Boolean(from || to || onlyFiles || hideDownloaded || titleFilter.trim()),
   );
@@ -154,21 +160,14 @@
     loading = false;
     stopAll = true;
     appliedQuery = query.trim() || null;
+    pickedBefore = picked;
     posts = [];
     offset = 0;
     end = false;
-    selected = new Set();
     await loadMore();
   }
 
-  function selectShown(on: boolean) {
-    const next = new Set(selected);
-    for (const p of shown) {
-      if (on) next.add(p.id);
-      else next.delete(p.id);
-    }
-    selected = next;
-  }
+  const selectShown = () => (selected = new Set([...selected, ...shown.map((p) => p.id)]));
 
   async function toggleWatch(view: CreatorView) {
     try {
@@ -205,12 +204,10 @@
   async function download(view: CreatorView, options: JobOverrides) {
     busy = true;
     const clientFiltered = onlyFiles || hideDownloaded || Boolean(titleFilter.trim());
-    const ids = selected.size
-      ? posts.filter((p) => selected.has(p.id)).map((p) => p.id)
-      : clientFiltered
-        ? shown.map((p) => p.id)
-        : null;
-    if (ids && ids.length === 0) {
+    const chosen = selected.size ? picked : clientFiltered ? shown : null;
+    const ids = chosen?.map((p) => p.id);
+    // Nothing matches: neither here nor, with every page read, on the site.
+    if (chosen ? !chosen.length : narrowed && end && !shown.length) {
       busy = false;
       toast(t('creator.noMatches'), 'warning');
       return;
@@ -220,16 +217,19 @@
         kind: 'creator',
         service,
         creatorId,
-        query: appliedQuery,
-        postIds: ids ?? undefined,
+        // Picks from before this search are not in what it finds.
+        query: picked.every((p) => posts.includes(p)) ? appliedQuery : null,
+        postIds: ids,
         since: !ids && from ? `${from}T00:00:00` : null,
         until: !ids && to ? `${to}T23:59:59` : null,
         options,
       },
       ids
         ? t('toast.queuedPosts', { count: ids.length })
-        : t('toast.queuedCreator', { name: view.creator.name }),
-      sampleFile(ids ? posts.filter((p) => ids.includes(p.id)) : posts),
+        : t(narrowed ? 'toast.queuedMatching' : 'toast.queuedCreator', {
+            name: view.creator.name,
+          }),
+      sampleFile(chosen ?? posts),
     );
     if (queued) selected = new Set();
     busy = false;
@@ -343,16 +343,21 @@
       <span class="pick">
         <!-- Its place is kept: posts that move under the mouse miss the second click. -->
         <span class:none={!selected.size}>
-          <Button size="sm" variant="ghost" onclick={() => selectShown(false)}>
+          <Button size="sm" variant="ghost" onclick={() => (selected = new Set())}>
             {t('common.selectNone')}
           </Button>
         </span>
-        <Button size="sm" variant="ghost" onclick={() => selectShown(true)}>
+        <Button size="sm" variant="ghost" onclick={selectShown}>
           {t('common.selectAll')}
         </Button>
       </span>
       {#if filtersOpen}
-        <div class="filters" transition:slide={{ duration: 220 }}>
+        <div
+          class="filters"
+          transition:slide={{ duration: 220 }}
+          onintroend={(e) =>
+            e.currentTarget.scrollIntoView({ block: 'nearest', behavior: 'smooth' })}
+        >
           <div class="title-filter">
             <TextInput
               label={t('creator.search')}
@@ -687,6 +692,8 @@
   }
   .filters {
     flex-basis: 100%;
+    /* Clear of the download bar pinned to the bottom of a small window. */
+    scroll-margin: 12px 0 190px;
     display: flex;
     gap: 12px 18px;
     align-items: center;

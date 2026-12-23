@@ -240,6 +240,7 @@ export function themeDocument(): void {
       el.style.setProperty('--accent', attrs.accent);
     }
     document.documentElement.lang = BCP47[app.locale];
+    document.documentElement.classList.toggle('android', isAndroid());
     // Android draws the status and navigation bars over the page's color.
     if (isAndroid()) {
       const color = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim();

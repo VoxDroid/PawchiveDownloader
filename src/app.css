@@ -2,6 +2,7 @@
 @import './ui/styles/base.css';
 @import './ui/styles/sharp.css';
 @import './ui/styles/looks.css';
+@import './ui/styles/viewer.css';
 
 @font-face {
   font-family: 'PDL JetBrains Mono';

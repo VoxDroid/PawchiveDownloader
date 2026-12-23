@@ -177,7 +177,19 @@ test('bookmarks are removed, one or those selected', async ({ page }) => {
   await row(page, 'Brush Pack v3').getByRole('button', { name: 'Remove' }).click();
   await expect(rows(page)).toHaveCount(2);
   await expect(page.getByText('2 selected')).toBeVisible();
+  // What the filter hides is neither counted nor removed.
+  const words = page.getByRole('searchbox').or(page.getByRole('textbox', { name: /^Search/ }));
+  const title = await rows(page).nth(0).locator('.title, h3').first().innerText();
+  await words.first().fill(title);
+  await expect(page.getByText('1 selected')).toBeVisible();
+  await words.first().fill('');
   await page.locator('.bulk').getByRole('button', { name: 'Remove' }).click();
+  const asked = page.getByRole('dialog', { name: 'Remove 2 favorites?' });
+  await asked.getByRole('button', { name: 'Cancel' }).click();
+  await expect(rows(page)).toHaveCount(2);
+  await page.locator('.bulk').getByRole('button', { name: 'Remove' }).click();
+  await asked.getByRole('button', { name: 'Remove' }).click();
+  await expect(toast(page, 'Removed from favorites').first()).toBeVisible();
   await expect(page.getByRole('heading', { name: 'No favorites yet' })).toBeVisible();
   await expect(page.getByText(/selected$/)).toHaveCount(0);
   await expect(button(page, 'Export')).toBeDisabled();

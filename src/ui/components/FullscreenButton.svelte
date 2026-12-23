@@ -57,8 +57,8 @@
   .fs {
     display: grid;
     place-items: center;
-    width: 32px;
-    height: 32px;
+    width: 40px;
+    height: 40px;
     padding: 0;
     border: 0;
     border-radius: var(--radius-sm);
@@ -70,8 +70,8 @@
     background: rgb(255 255 255 / 0.12);
   }
   svg {
-    width: 18px;
-    height: 18px;
+    width: 26px;
+    height: 26px;
     fill: none;
     stroke: currentColor;
     stroke-width: 2;

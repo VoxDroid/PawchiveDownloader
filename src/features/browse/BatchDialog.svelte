@@ -2,6 +2,7 @@
   import { describeError } from '../../ui/state/errors';
   import { api, pickFile } from '../../lib/api';
   import type { DownloadMode, ParsedLink } from '../../lib/types';
+  import { mentionsSite } from '../../lib/urls';
   import { app, t } from '../../ui/state/app.svelte';
   import { go } from '../../ui/state/router.svelte';
   import { toast } from '../../ui/state/toasts.svelte';
@@ -16,6 +17,7 @@
     'https://pawchive.pw/fanbox/user/.../post/...',
   ].join(String.fromCharCode(10));
   let parsed = $state<ParsedLink[]>([]);
+  let other = $state(0);
   let mode = $state<DownloadMode>(app.settings.downloadMode);
   let busy = $state(false);
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -26,8 +28,13 @@
     timer = setTimeout(() => {
       if (!text.trim()) {
         parsed = [];
+        other = 0;
         return;
       }
+      // Addresses of other sites are said, not just left out.
+      other = [...text.matchAll(/https?:\/\/[^\s"'<>]+/gi)].filter(
+        ([l]) => !mentionsSite(l),
+      ).length;
       void api
         .parseLinks(text)
         .then((links) => (parsed = links.filter((l) => l.ref.kind !== 'other')))
@@ -111,6 +118,7 @@
       {:else}
         {t('batch.none')}
       {/if}
+      {#if other}<span class="other">{t('batch.other', { count: other })}</span>{/if}
     </span>
     <Button size="sm" variant="ghost" icon="fileImport" onclick={importFile}>
       {t('batch.importFile')}
@@ -154,8 +162,13 @@
     justify-content: space-between;
     gap: 12px;
   }
+  .other {
+    margin-left: 10px;
+    color: var(--warning);
+  }
   .summary {
     display: inline-flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 6px;
     font-size: var(--fs-sm);

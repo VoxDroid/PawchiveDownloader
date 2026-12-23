@@ -26,6 +26,7 @@ use crate::store::KnownFile;
 const IMAGES: &[&str] = &["png", "jpg", "jpeg", "jfif", "gif", "webp", "bmp", "avif"];
 const VIDEOS: &[&str] = &["mp4", "m4v", "webm", "mov", "mkv", "ogv"];
 /// Images the thumbnailer can read; others are shown as they are.
+#[cfg(not(target_os = "android"))]
 const THUMBNAILED: &[&str] = &["png", "jpg", "jpeg", "jfif", "gif", "webp", "bmp"];
 /// Longest side of a thumbnail, in pixels (sharp at 2x in the grid).
 pub const THUMB_SIZE: u32 = 480;
@@ -827,6 +828,9 @@ const BIG_READS_AT_ONCE: usize = 2;
 
 static BIG_READS: std::sync::Mutex<usize> = std::sync::Mutex::new(0);
 static BIG_READ_FREED: std::sync::Condvar = std::sync::Condvar::new();
+/// How often a reader had to wait.
+#[cfg(test)]
+static BIG_WAITS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 /// A turn to read a big file whole; it ends when dropped.
 struct BigRead;
@@ -835,6 +839,8 @@ impl BigRead {
     fn wait() -> Self {
         let mut busy = BIG_READS.lock().unwrap_or_else(|e| e.into_inner());
         while *busy >= BIG_READS_AT_ONCE {
+            #[cfg(test)]
+            BIG_WAITS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             busy = BIG_READ_FREED.wait(busy).unwrap_or_else(|e| e.into_inner());
         }
         *busy += 1;
@@ -914,6 +920,15 @@ pub fn serve_file(path: &Path, range: Option<&str>) -> Served {
     }
 }
 
+/// Whether this picture moves (GIF, animated WebP): a copy of it would not.
+#[cfg(any(target_os = "android", test))]
+pub fn is_animated(path: &Path) -> bool {
+    let mut head = Vec::new();
+    let read = File::open(path).and_then(|f| f.take(21).read_to_end(&mut head));
+    let extended = |h: &[u8]| h.starts_with(b"RIFF") && h[8..16] == *b"WEBPVP8X" && h[20] & 2 != 0;
+    read.is_ok() && (head.starts_with(b"GIF8") || (head.len() == 21 && extended(&head)))
+}
+
 /// Where the thumbnail of a file is kept.
 pub fn thumb_path(dir: &Path, hash: &str) -> PathBuf {
     dir.join(format!("{}.jpg", hash.to_ascii_lowercase()))
@@ -921,6 +936,10 @@ pub fn thumb_path(dir: &Path, hash: &str) -> PathBuf {
 
 /// Whether a thumbnail can be made of this file.
 pub fn can_thumbnail(path: &Path) -> bool {
+    // Android makes them of whatever it can show, videos too.
+    #[cfg(target_os = "android")]
+    return kind_of(path).is_some();
+    #[cfg(not(target_os = "android"))]
     path.extension()
         .and_then(|e| e.to_str())
         .is_some_and(|e| THUMBNAILED.contains(&e.to_ascii_lowercase().as_str()))
@@ -928,6 +947,8 @@ pub fn can_thumbnail(path: &Path) -> bool {
 
 /// Makes a JPEG thumbnail (THUMB_SIZE on its longest side). Blocking.
 pub fn make_thumbnail(src: &Path, dest: &Path) -> Result<(), String> {
+    use image::{metadata::Orientation, ImageDecoder};
+    const MOST_MEMORY: u64 = 512 * 1024 * 1024;
     let mut reader = image::ImageReader::open(src)
         .map_err(|e| e.to_string())?
         .with_guessed_format()
@@ -936,9 +957,16 @@ pub fn make_thumbnail(src: &Path, dest: &Path) -> Result<(), String> {
     // refused by the memory it would take, not by its sides: a long comic
     // strip (800 x 30000) is an ordinary picture here.
     let mut limits = image::Limits::default();
-    limits.max_alloc = Some(512 * 1024 * 1024);
+    limits.max_alloc = Some(MOST_MEMORY);
     reader.limits(limits);
-    let image = reader.decode().map_err(|e| e.to_string())?;
+    let mut decoder = reader.into_decoder().map_err(|e| e.to_string())?;
+    if decoder.total_bytes() > MOST_MEMORY {
+        return Err("too large".into());
+    }
+    // A camera writes how it was held beside the picture.
+    let way = decoder.orientation().unwrap_or(Orientation::NoTransforms);
+    let mut image = image::DynamicImage::from_decoder(decoder).map_err(|e| e.to_string())?;
+    image.apply_orientation(way);
     let small = image.thumbnail(THUMB_SIZE, THUMB_SIZE).to_rgba8();
     let mut rgb = image::RgbImage::new(small.width(), small.height());
     for (x, y, p) in small.enumerate_pixels() {
@@ -1056,6 +1084,40 @@ mod tests {
         assert_eq!(g.creators.len(), 2);
         assert_eq!(g.creators[1].images, 2);
         assert_eq!(g.creators[1].videos, 1);
+    }
+
+    #[test]
+    fn the_thumbnail_of_a_photo_stands_as_it_was_taken() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut jpeg = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new(&mut jpeg)
+            .encode_image(&image::RgbImage::new(60, 30))
+            .unwrap();
+        // Exif with nothing but "turn a quarter to the right".
+        let mut exif = b"\xff\xe1\x00\x22Exif\0\0II*\0\x08\0\0\0\x01\0".to_vec();
+        exif.extend(b"\x12\x01\x03\0\x01\0\0\0\x06\0\0\0\0\0\0\0");
+        jpeg.splice(2..2, exif);
+        let (src, dest) = (dir.path().join("a.jpg"), dir.path().join("t.jpg"));
+        std::fs::write(&src, jpeg).unwrap();
+        make_thumbnail(&src, &dest).unwrap();
+        assert_eq!(image::image_dimensions(&dest).unwrap(), (240, 480));
+    }
+
+    #[test]
+    fn pictures_that_move_are_told_from_those_that_do_not() {
+        let dir = tempfile::tempdir().unwrap();
+        let webp = |flags: u8| [b"RIFF\0\0\0\0WEBPVP8X\x0a\0\0\0".as_slice(), &[flags]].concat();
+        for (name, bytes, moves) in [
+            ("a.gif", b"GIF89a".to_vec(), true),
+            ("b.webp", webp(2), true),
+            ("c.webp", webp(16), false),
+            ("d.jpg", b"\xff\xd8\xff".to_vec(), false),
+        ] {
+            let path = dir.path().join(name);
+            std::fs::write(&path, bytes).unwrap();
+            assert_eq!(is_animated(&path), moves, "{name}");
+        }
+        assert!(!is_animated(&dir.path().join("gone.gif")));
     }
 
     #[test]
@@ -1240,10 +1302,17 @@ mod tests {
         png.extend_from_slice(&13u32.to_be_bytes());
         png.extend_from_slice(&ihdr);
         png.extend_from_slice(&crc32(&ihdr).to_be_bytes());
+        png.extend_from_slice(b"\0\0\0\x0aIDAT");
         std::fs::write(&bomb, png).unwrap();
         let refused = make_thumbnail(&bomb, &dir.path().join("bomb.jpg"));
-        assert!(refused.is_err());
+        assert_eq!(refused, Err("too large".into()));
         assert!(!dir.path().join("bomb.jpg").exists());
+
+        // A picture that was cut short.
+        let whole = std::fs::read(&strip).unwrap();
+        std::fs::write(&strip, &whole[..whole.len() / 2]).unwrap();
+        assert!(make_thumbnail(&strip, &dir.path().join("half.jpg")).is_err());
+        assert!(!dir.path().join("half.jpg").exists());
     }
 
     fn crc32(bytes: &[u8]) -> u32 {
@@ -1746,10 +1815,14 @@ mod tests {
     /// A read that panicked must not stop the big pictures after it.
     #[test]
     fn turns_go_on_after_a_reader_panicked() {
-        use std::time::Duration;
+        use std::{sync::atomic::Ordering, time::Duration};
         let turns: Vec<BigRead> = (0..BIG_READS_AT_ONCE).map(|_| BigRead::wait()).collect();
+        let before = BIG_WAITS.load(Ordering::SeqCst);
         let waiter = std::thread::spawn(|| drop(BigRead::wait()));
-        std::thread::sleep(Duration::from_millis(100));
+        while BIG_WAITS.load(Ordering::SeqCst) == before {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        // The lock is free again only once that one waits.
         let panicked = std::thread::spawn(|| {
             let _busy = BIG_READS.lock().unwrap_or_else(|e| e.into_inner());
             panic!("a reader fails");

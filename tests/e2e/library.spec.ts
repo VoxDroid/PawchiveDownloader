@@ -146,6 +146,41 @@ test('many posts come a part at a time, and files that are gone are told', async
   await expect(page).toHaveTitle(/^Statistics/);
 });
 
+test('it is as it was after a look at another page', async ({ page }) => {
+  const many = Array.from({ length: 30 }, (_, n) => post(n, [media(`file ${n}`)]));
+  await show(page, gallery(many));
+  await page
+    .getByRole('radio', { name: 'Images' })
+    .or(page.getByRole('button', { name: 'Images' }))
+    .first()
+    .click();
+  const main = page.locator('main');
+  await main.evaluate((el) => el.scrollTo(0, 900));
+  await expect.poll(() => main.evaluate((el) => el.scrollTop)).toBe(900);
+  await page.evaluate(() => (location.hash = '#settings'));
+  await expect(page).toHaveTitle(/^Settings/);
+  await page.evaluate(() => (location.hash = '#library'));
+  await expect(posts(page).first()).toBeVisible();
+  await expect.poll(() => main.evaluate((el) => el.scrollTop)).toBe(900);
+});
+
+test('left while it loads, it does not move the next page', async ({ page }) => {
+  const many = Array.from({ length: 30 }, (_, n) => post(n, [media(`file ${n}`)]));
+  await show(page, gallery(many));
+  const main = page.locator('main');
+  await main.evaluate((el) => el.scrollTo(0, 900));
+  await page.evaluate(() => (location.hash = '#settings'));
+  await expect(page).toHaveTitle(/^Settings/);
+  const arrive = await late(page, 'library_media', gallery(many).library_media);
+  await page.evaluate(() => (location.hash = '#library'));
+  await expect(page).toHaveTitle(/^Library/);
+  await page.evaluate(() => (location.hash = '#settings'));
+  await expect(page).toHaveTitle(/^Settings/);
+  await arrive();
+  await page.waitForTimeout(200);
+  expect(await main.evaluate((el) => el.scrollTop)).toBe(0);
+});
+
 test('a post is shown in its folder and in Browse', async ({ page }) => {
   await show(page);
   const first = posts(page).first();
@@ -491,7 +526,7 @@ test.describe('a picture', () => {
       ]);
     // Too short, or more down than across: nothing.
     await swipe(-30);
-    await swipe(-80, 200);
+    await swipe(-80, -200);
     await expect(viewer(page)).toHaveAccessibleName('one');
     await swipe(-120);
     await expect(viewer(page)).toHaveAccessibleName('two');

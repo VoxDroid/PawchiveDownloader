@@ -40,6 +40,11 @@ All notable changes to Pawchive Downloader. The format follows
   source is in `site/`.
 - **Folders** in Settings > Downloads: a folder for each post, or everything
   of a creator in one, without looking for the templates (#66).
+- **Pictures and videos on the whole screen**: on a phone the viewer is like
+  the phone's own gallery, without the bars of the system. A tap hides the
+  buttons, a picture follows your finger to the next one, and down puts it
+  away. On a computer, full screen shows only the picture until the mouse
+  moves.
 
 ### Changed
 
@@ -110,6 +115,12 @@ All notable changes to Pawchive Downloader. The format follows
 
 ### Fixed
 
+- **The Library on Android** no longer runs out of memory with large pictures.
+  Android's own decoder makes the small copies while it reads a picture, the
+  viewer gets a copy as large as the screen needs, videos show a still
+  instead of a player each, and the pictures you are looking at come first.
+  With pictures of 25 to 60 megapixels the app needs about half the memory at
+  its peak.
 - **A ZIP archive never loses files.** Downloading a post again as a ZIP with
   "Replace it" and "Skip files I have" could write a new archive without the
   files the old one had. An archive that is there now gets what it lacks and
@@ -133,6 +144,19 @@ All notable changes to Pawchive Downloader. The format follows
   their posts.
 - A post's date is the same in the app and in the name of its folder,
   wherever you are.
+- Small copies of photos in the Library stand upright when the camera was held
+  sideways. Copies made before stay as they are.
+- Bars that are wider than the window, such as the parts of Settings, move
+  with the mouse wheel and have arrows at their ends.
+- Removing a creator from the watchlist, several favorites, or one with a note
+  asks first. Favorites that a filter hides are not removed with the others.
+- Posts picked before a search of a creator's posts stay picked, and a
+  download of what a search found says so.
+- Links pasted into the batch window are still there when it was closed
+  without queueing them, and links of other sites are counted.
+- The Library is as you left it when you come back to it.
+- In very small windows the menu, the first start, dialogs, the viewer and the
+  start page fit, and high contrast shows the focus and every switch.
 - The progress of a download no longer counts canceled files as saved.
 - Statistics names the months in the app's language, and durations in
   Japanese are in Japanese.

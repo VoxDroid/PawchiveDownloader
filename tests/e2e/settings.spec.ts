@@ -412,6 +412,60 @@ test.describe('on a computer', () => {
     await expect(page).toHaveURL(/#settings$/);
   });
 
+  test('in a narrow window the section names scroll with the wheel and arrows', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 400, height: 640 });
+    const bar = page.locator('.jump .row');
+    const at = () => bar.evaluate((e) => Math.round(e.scrollLeft));
+    const back = page.locator('.jump .before');
+    const on = page.locator('.jump .after');
+    await expect(on).toBeVisible();
+    await expect(back).toBeHidden();
+
+    // The wheel, turned twice in a row: both turns count.
+    await bar.hover();
+    await page.mouse.wheel(0, 100);
+    await page.mouse.wheel(0, 100);
+    await expect.poll(at).toBe(200);
+    await expect(back).toBeVisible();
+    // Sideways, the browser moves it; with Ctrl held it is no turn for the bar.
+    await page.mouse.wheel(40, 0);
+    await expect.poll(at).toBe(240);
+    await page.keyboard.down('Control');
+    await page.mouse.wheel(0, 100);
+    await page.keyboard.up('Control');
+    expect(await at()).toBe(240);
+
+    // The arrows go on to the end and back.
+    await expect(async () => {
+      if (await on.isVisible()) await on.click();
+      await expect(on).toBeHidden({ timeout: 500 });
+    }).toPass();
+    await expect(page.locator('.jump').getByRole('link', { name: 'Data' })).toBeInViewport({
+      ratio: 0.95,
+    });
+    await expect(async () => {
+      if (await back.isVisible()) await back.click();
+      await expect(back).toBeHidden({ timeout: 500 });
+    }).toPass();
+
+    // Reading on brings the name of the part into view.
+    await page.locator('#s-shortcuts').evaluate((e) => e.scrollIntoView());
+    const current = page.locator('.jump [aria-current]');
+    await expect(current).toHaveText('Keyboard shortcuts');
+    await expect(current).toBeInViewport({ ratio: 0.95 });
+
+    // With room beside the page there is a list, and the wheel moves the page.
+    await page.setViewportSize({ width: 1280, height: 700 });
+    await expect(page.locator('.jump .end')).toHaveCount(0);
+    const top = () => page.locator('main').evaluate((e) => e.scrollTop);
+    const before = await top();
+    await bar.hover();
+    await page.mouse.wheel(0, -100);
+    await expect.poll(top).toBeLessThan(before);
+  });
+
   test('the shortcuts are listed key by key', async ({ page }) => {
     const row = section(page, 'shortcuts').locator('.row', { hasText: 'Ctrl' }).first();
     await expect(row.locator('kbd')).toHaveText(['Ctrl', 'L']);
