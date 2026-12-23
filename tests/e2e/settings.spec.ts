@@ -1,5 +1,5 @@
 import { expect, test, type Page } from './test';
-import { answer, calls, emit, pick, usual } from './demo';
+import { answer, calls, dialogs, emit, inApp, pick, usual } from './demo';
 import { last, open, saved, times, toast } from './pages';
 
 const DOWNLOADS = 'C:\\Users\\you\\Downloads\\Pawchive';
@@ -676,5 +676,40 @@ test.describe('with a finger', () => {
     const box = (await control.boundingBox())!;
     await page.touchscreen.tap(box.x + box.width / 2, box.y - 8);
     await expect(control).toHaveAttribute('aria-checked', 'true');
+  });
+});
+
+test.describe('inside the app', () => {
+  test.beforeEach(async ({ page }) => {
+    await inApp(page);
+  });
+
+  test('closing a save dialog saves nothing and says nothing', async ({ page }) => {
+    await open(page, '/#settings', 'Settings');
+    await section(page, 'data').getByRole('button', { name: 'Save backup' }).click();
+    await expect.poll(() => dialogs(page)).toHaveLength(1);
+    await section(page, 'data').getByRole('button', { name: 'Export', exact: true }).click();
+    await expect.poll(() => dialogs(page)).toHaveLength(2);
+    expect((await dialogs(page))[0]).toMatch(/^pawchive-downloader-backup-.*\.json$/);
+    await expect(page.locator('.toast')).toHaveCount(0);
+    expect(await times(page, 'export_backup')).toBe(0);
+    expect(await times(page, 'write_text_file')).toBe(0);
+  });
+
+  test('starting at sign-in can be chosen', async ({ page }) => {
+    await open(page, '/#settings', 'Settings');
+    await toggle(page, 'Start when you sign in').click();
+    await sends(page, { launchAtLogin: true });
+  });
+
+  test('a phone is asked for notifications', async ({ page }) => {
+    await answer(page, { storage_access: { value: true } });
+    await page.goto('/?platform=android#settings');
+    const row = section(page, 'background');
+    const allow = row.getByRole('button', { name: 'Allow', exact: true });
+    await expect(row.locator('.granted')).toHaveCount(1);
+    await allow.click();
+    await expect(allow).toHaveCount(0);
+    await expect(row.locator('.granted')).toHaveCount(2);
   });
 });

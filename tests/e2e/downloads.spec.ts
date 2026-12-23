@@ -1,5 +1,5 @@
 import { expect, test, type Page } from './test';
-import { answer, calls, emit, usual } from './demo';
+import { answer, calls, dialogs, emit, inApp, usual } from './demo';
 import { clickTwice, last, open, saved, times, toast } from './pages';
 
 const DIR = 'C:\\Users\\you\\Downloads\\Pawchive';
@@ -368,6 +368,16 @@ test('the failed files of every download are saved to one list', async ({ page }
   );
   await expect(toast(page, 'Saved 4 failed files to the list')).toBeVisible();
   expect(await times(page, 'job_items')).toBe(2);
+});
+
+test('closing the save dialog saves no list of failed files', async ({ page }) => {
+  await inApp(page);
+  await queue(page, [job('odd', 'failed', { failed: 1 })], [file('b', 'failed')]);
+  await clickTwice(button(page, 'Export failed'));
+  await expect.poll(() => dialogs(page)).toHaveLength(1);
+  await expect(button(page, 'Export failed')).toBeEnabled();
+  await expect(page.locator('.toast')).toHaveCount(0);
+  expect(await times(page, 'write_text_file')).toBe(0);
 });
 
 test('nothing is saved when no file is listed as failed, and a failure is told', async ({

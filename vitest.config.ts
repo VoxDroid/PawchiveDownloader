@@ -14,13 +14,15 @@ export default defineConfig({
     testTimeout: 20_000,
     coverage: {
       provider: 'v8',
-      // The logic of the interface. Its components run in the UI tests.
+      // The logic of the interface and its start. Its components run in the
+      // UI tests.
       include: [
         'src/lib/**/*.ts',
         'src/ui/state/*.ts',
         'src/ui/actions/*.ts',
         'src/ui/*.ts',
         'src/ui/looks/*.ts',
+        'src/main.ts',
       ],
       // The demo backend stands in for the Rust side in the UI tests.
       exclude: ['src/lib/**/*.d.ts', 'src/lib/mock.ts'],

@@ -47,4 +47,5 @@ if (missing || stale.length) {
   console.log(`\n${missing} lines of the interface are not covered completely.`);
   process.exit(1);
 }
-console.log(`\nEverything ran, except the ${allowed.length} places in tests/e2e/uncovered.json.`);
+const except = allowed.length ? `, except the ${allowed.length} places it names` : '';
+console.log(`\nEverything ran${except} (tests/e2e/uncovered.json).`);

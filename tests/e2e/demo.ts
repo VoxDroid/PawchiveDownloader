@@ -85,3 +85,41 @@ export async function menu(page: Page, id: string): Promise<void> {
   if (!(await link.isVisible())) await nav.locator('button.more').click();
   await link.click();
 }
+
+// Plain script, as the page runs it: Tauri's bridge, with the demo backend
+// behind it. A file dialog is closed without a choice.
+const BRIDGE = `(() => {
+  const callbacks = new Map();
+  let next = 0;
+  let demo;
+  const backend = () =>
+    (demo ??= import('/src/lib/mock.ts').then((m) => m.createMockBackend()));
+  window.__dialogs = [];
+  window.Notification = { permission: 'default', requestPermission: async () => 'granted' };
+  window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener: () => undefined };
+  window.__TAURI_INTERNALS__ = {
+    metadata: { currentWindow: { label: 'main' }, currentWebview: { label: 'main' } },
+    transformCallback: (callback) => (callbacks.set(++next, callback), next),
+    unregisterCallback: (id) => callbacks.delete(id),
+    convertFileSrc: (path) => path,
+    invoke: async (command, args) => {
+      if (command === 'plugin:event|listen') {
+        const id = args.handler;
+        await (await backend()).listen(args.event, (payload) =>
+          callbacks.get(id)?.({ event: args.event, id, payload }),
+        );
+        return id;
+      }
+      if (command === 'plugin:dialog|save') window.__dialogs.push(args.options.defaultPath);
+      if (command.startsWith('plugin:')) return null;
+      return (await backend()).invoke(command, args);
+    },
+  };
+})();`;
+
+/** From the next load on, the page is as it is inside the app. */
+export const inApp = (page: Page) => page.addInitScript({ content: BRIDGE });
+
+/** The names the save dialogs offered so far. */
+export const dialogs = (page: Page) =>
+  page.evaluate(() => (window as unknown as { __dialogs: string[] }).__dialogs);

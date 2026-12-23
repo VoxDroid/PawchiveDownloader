@@ -317,6 +317,21 @@ test('an app that cannot start says so and tries again', async ({ page }) => {
   await answer(page, { app_info: { fail: 'the settings could not be read' } });
   await page.goto('/');
   await expect(page.getByRole('heading', { name: 'The app could not start' })).toBeVisible();
+  // The page is asked to load again; it is held back once, so that what the
+  // button ran is still recorded.
+  await page.evaluate(() => {
+    const w = window as unknown as { asked?: string; navigation: EventTarget };
+    w.navigation.addEventListener(
+      'navigate',
+      (e) => {
+        e.preventDefault();
+        w.asked = (e as Event & { navigationType: string }).navigationType;
+      },
+      { once: true },
+    );
+  });
+  await page.getByRole('button', { name: 'Try again' }).click();
+  await expect.poll(() => page.evaluate(() => (window as { asked?: string }).asked)).toBe('reload');
   const again = page.waitForEvent('load');
   await page.getByRole('button', { name: 'Try again' }).click();
   await again;
