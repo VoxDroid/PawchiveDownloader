@@ -924,6 +924,7 @@ impl Engine {
         } else {
             format!("Queued \"{}\" ({} items)", job.title, job.items.len())
         };
+        seam!("job-planned", job.options.download_dir);
         {
             let mut state = self.state.lock();
             // Planning ran without the lock: the same request sent at the
@@ -3537,6 +3538,36 @@ mod tests {
         assert!(core.engine.state.lock().jobs.is_empty());
         assert!(core.store.load_jobs().is_empty());
         assert!(started.elapsed() < Duration::from_secs(20));
+    }
+
+    #[tokio::test]
+    async fn the_same_request_sent_while_one_is_planned_is_queued_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_at(dir.path(), "http://127.0.0.1:9");
+        let request = || JobRequest::Creator {
+            service: "patreon".into(),
+            creator_id: "7".into(),
+            query: None,
+            post_ids: None,
+            since: None,
+            until: None,
+            options: JobOverrides::default(),
+        };
+        let first = Arc::new(Mutex::new(None));
+        let (sent, engine) = (Arc::clone(&first), Arc::clone(&core.engine));
+        let out = core.settings.read().download_dir.clone();
+        let entered = std::sync::atomic::AtomicBool::new(false);
+        let step = crate::seam::testing::at("job-planned", out, move |_| {
+            // (The one sent from here comes by, too.)
+            if !entered.swap(true, Ordering::SeqCst) {
+                *sent.lock() = Some(engine.create_checked(request()));
+            }
+        });
+        let (id, duplicate) = core.engine.create_checked(request());
+        drop(step);
+        assert!(duplicate);
+        assert_eq!(*first.lock(), Some((id, false)));
+        assert_eq!(core.engine.state.lock().jobs.len(), 1);
     }
 
     #[test]
