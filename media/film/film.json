@@ -1,54 +1,60 @@
 {
- "length": 85.5,
+ "length": 88.0,
  "chapters": [
-  5,
-  12,
-  22,
-  33,
+  4,
+  10,
+  17,
+  25,
   44,
-  53,
-  62
+  51,
+  59,
+  66
  ],
  "cues": [
   {
    "id": "paste",
-   "start": 5.32,
-   "end": 12.5
+   "start": 4.0,
+   "end": 9.88
   },
   {
    "id": "pick",
-   "start": 12.65,
-   "end": 21.97
+   "start": 10.03,
+   "end": 17.38
   },
   {
    "id": "download",
-   "start": 22.12,
-   "end": 33.81
+   "start": 17.53,
+   "end": 25.38
+  },
+  {
+   "id": "layouts",
+   "start": 25.53,
+   "end": 43.88
   },
   {
    "id": "links",
-   "start": 33.96,
-   "end": 44.61
+   "start": 44.03,
+   "end": 51.05
   },
   {
    "id": "library",
-   "start": 44.76,
-   "end": 53.66
+   "start": 51.2,
+   "end": 59.42
   },
   {
    "id": "watch",
-   "start": 53.81,
-   "end": 61.88
+   "start": 59.57,
+   "end": 66.52
   },
   {
    "id": "looks",
-   "start": 62.03,
-   "end": 78.46
+   "start": 66.67,
+   "end": 80.9
   },
   {
    "id": "outro",
-   "start": 79.56,
-   "end": 85.45
+   "start": 82.0,
+   "end": 87.95
   }
  ]
 }
