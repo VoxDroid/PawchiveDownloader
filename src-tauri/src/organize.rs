@@ -4503,12 +4503,12 @@ mod tests {
         let (log, _) = newest(&core);
         let full = std::fs::read_to_string(&log).unwrap();
         // A log that may only be read.
-        let mut held = std::fs::metadata(&log).unwrap().permissions();
+        let before = std::fs::metadata(&log).unwrap().permissions();
+        let mut held = before.clone();
         held.set_readonly(true);
-        std::fs::set_permissions(&log, held.clone()).unwrap();
-        assert!(undo(&core, |_| {}).is_err());
-        held.set_readonly(false);
         std::fs::set_permissions(&log, held).unwrap();
+        assert!(undo(&core, |_| {}).is_err());
+        std::fs::set_permissions(&log, before).unwrap();
         // One that ends in an announcement is written again first, aside.
         let announced: Vec<&str> = full.lines().take(2).collect();
         std::fs::write(&log, announced.join("\n")).unwrap();

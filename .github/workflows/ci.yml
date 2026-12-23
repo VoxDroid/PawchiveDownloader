@@ -113,6 +113,11 @@ jobs:
       - name: Unit and integration tests
         if: runner.os != 'Windows'
         run: cargo test --manifest-path src-tauri/Cargo.toml
+      # To drive the app for the coverage of its own start.
+      - uses: actions/setup-node@v7
+        if: runner.os == 'Windows'
+        with:
+          node-version: ${{ env.NODE_VERSION }}
       - uses: taiki-e/install-action@v2
         if: runner.os == 'Windows'
         with:

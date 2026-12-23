@@ -214,14 +214,20 @@ covered completely: `pnpm test:coverage` fails below 100% of lines, branches
 and functions. `tests/unit/api.test.ts` checks that every command the
 interface sends exists in the core and takes the arguments it is given.
 `pnpm test:e2e:coverage` does the same for the pages and components with the
-browser tests. The few places that only run inside the app are listed in
-`tests/e2e/uncovered.json`, each with the reason.
+browser tests. What only happens inside the app is tested with Tauri's bridge
+put in the page and the demo backend behind it (`inApp` in
+`tests/e2e/demo.ts`). A place no browser can run would be listed in
+`tests/e2e/uncovered.json` with the reason; there is none.
 
 The Rust code has the same rule: `pnpm test:rust:coverage` fails when a line, a
-function or a part of a line was never reached by the tests (it needs
-`cargo install cargo-llvm-cov`). What cannot be reached in a test, such as the
-real tray icon, putting the computer to sleep or code only for Android, is
-listed in `src-tauri/uncovered.json` with the reason. CI runs it on Windows.
+function or a part of a line was never reached (it needs
+`cargo install cargo-llvm-cov`). After the tests it builds the app with coverage
+under an identifier of its own, starts it in portable mode and uses it over
+WebView2's remote debugging (`scripts/rust-coverage-app.mjs`), so its start,
+window and tray count too; the window shows for a few seconds. What cannot be
+reached, such as putting the computer to sleep or an error only a failing disk
+gives, is listed in `src-tauri/uncovered.json` with the reason. CI runs it on
+Windows. Branches are not measured: that needs a nightly toolchain.
 
 The integration tests run the real engine against a mock Pawchive: whole
 creators, Range resume, rate limits, checksum failures, relay links, ZIP output,

@@ -1,22 +1,54 @@
-// Runs the Rust tests, records which code they reach and fails when some was
-// never reached. What cannot be is in src-tauri/uncovered.json, each with the
+// Runs the Rust tests and the app itself, records which code they reach and
+// fails when some was never reached. What cannot be is in
+// src-tauri/uncovered.json, each with the
 // reason: by the text of the line (`code`, or `around` that many lines from
 // it), a whole `function`, or every place that is `only` this. An entry that is not needed any more fails, too. Tests
 // themselves are not counted. Made for Windows, where every part that differs
 // between systems but Android's has its tests.
 //
 // Usage: pnpm test:rust:coverage
-// Needs cargo-llvm-cov (`cargo install cargo-llvm-cov`).
+// Needs cargo-llvm-cov (`cargo install cargo-llvm-cov`), Node 22 and the
+// WebView2 runtime; the app's window shows for a few seconds.
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, readFileSync } from 'node:fs';
-import { relative, sep } from 'node:path';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join, relative, resolve, sep } from 'node:path';
+import { driveApp, IDENTIFIER } from './rust-coverage-app.mjs';
 
 const OUT = 'coverage/rust.json';
+const MANIFEST = ['--manifest-path', 'src-tauri/Cargo.toml'];
 mkdirSync('coverage', { recursive: true });
-if (!process.argv.includes('--report')) {
-  const args = ['llvm-cov', '--manifest-path', 'src-tauri/Cargo.toml', '--json', '--output-path'];
-  const { status } = spawnSync('cargo', [...args, OUT], { stdio: 'inherit' });
-  if (status !== 0) process.exit(status ?? 1);
+if (!process.argv.includes('--report')) await record();
+
+function cargo(args, env, output = 'inherit') {
+  const ran = spawnSync('cargo', args, { env, stdio: ['inherit', output, 'inherit'] });
+  if (ran.status !== 0) process.exit(ran.status ?? 1);
+  return ran.stdout?.toString();
+}
+
+/** One report of the tests and of the app run the way a user would. */
+async function record() {
+  const target = resolve('src-tauri/target/llvm-cov-target');
+  // The app embeds a page of nothing: the interface has coverage of its own,
+  // and without it nothing is looked up on its own.
+  mkdirSync('src-tauri/target/coverage-app', { recursive: true });
+  writeFileSync('src-tauri/target/coverage-app/index.html', '<!doctype html>');
+  const config = { identifier: IDENTIFIER, build: { frontendDist: 'target/coverage-app' } };
+  const env = { ...process.env, CARGO_TARGET_DIR: target, TAURI_CONFIG: JSON.stringify(config) };
+  for (const line of cargo(['llvm-cov', 'show-env', ...MANIFEST], env, 'pipe').split(/\r?\n/)) {
+    const [, name, value] = /^(\w+)='?(.*?)'?$/.exec(line) ?? [];
+    if (name) env[name] = value;
+  }
+  cargo(['llvm-cov', 'clean', '--workspace', ...MANIFEST], env);
+  cargo(['test', ...MANIFEST], env);
+  const app = ['--features', 'tauri/custom-protocol', '--bin', 'pawchive-downloader'];
+  cargo(['build', ...MANIFEST, ...app], env);
+  const exe = join(target, 'debug', 'pawchive-downloader.exe');
+  // Never run one that would share the installed app's data.
+  const built = readFileSync(exe);
+  if (!built.includes(IDENTIFIER) || built.includes('io.github.voxdroid.pawchivedownloader'))
+    throw new Error('the app was not built with the identifier for coverage');
+  await driveApp(exe, env);
+  cargo(['llvm-cov', 'report', ...MANIFEST, '--json', '--output-path', OUT], env);
 }
 
 const allowed = JSON.parse(readFileSync('src-tauri/uncovered.json', 'utf8'));

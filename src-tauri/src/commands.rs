@@ -287,8 +287,13 @@ pub async fn check_connection(
     let sites = Site::ALL.map(|s| (s.id(), s.origin()));
     Ok(Report {
         sites: connection::check(&proxy, &sites).await,
-        script: proxy.mode == ProxyMode::System && system_proxy::uses_script(),
+        script: script_in_use(proxy.mode),
     })
+}
+
+/// Whether the choice is left to a setup script of this computer.
+fn script_in_use(mode: ProxyMode) -> bool {
+    mode == ProxyMode::System && system_proxy::uses_script()
 }
 
 /// The proxies running on this computer. Runs only when asked for.
@@ -3198,6 +3203,15 @@ mod tests {
             assert!(error.starts_with("folder"), "{command}: {error}");
         }
         assert_eq!(rig.ok("list_jobs", json!({})), json!([]));
+    }
+
+    #[test]
+    fn only_the_system_setting_can_leave_the_choice_to_a_script() {
+        assert_eq!(
+            script_in_use(ProxyMode::System),
+            system_proxy::uses_script()
+        );
+        assert!(!script_in_use(ProxyMode::None));
     }
 
     #[test]

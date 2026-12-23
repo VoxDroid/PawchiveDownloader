@@ -128,13 +128,7 @@ pub fn run() {
             }
             let (data_dir, log_dir) = folders(&handle, portable.as_deref())?;
             install_crash_reporter(log_dir.clone());
-            // Development builds can talk to a local test server instead of
-            // the sites; release builds never do.
-            let origin = if cfg!(debug_assertions) {
-                std::env::var("PAWCHIVE_TEST_ORIGIN").ok()
-            } else {
-                None
-            };
+            let origin = test_origin(cfg!(debug_assertions));
             let core = open_core(data_dir, &log_dir, origin)
                 .map_err(Box::<dyn std::error::Error>::from)?;
             wire(&handle, &core);
@@ -192,8 +186,26 @@ pub fn run() {
                     links.receive(app, &urls);
                 }
             }
-            other => on_run_event(app, &other),
+            other => {
+                on_run_event(app, &other);
+                // The coverage run of the real app: the process ends right
+                // after this without the profile being written.
+                #[cfg(coverage)]
+                if matches!(other, tauri::RunEvent::Exit) {
+                    write_profile();
+                }
+            }
         });
+}
+
+#[cfg(coverage)]
+fn write_profile() {
+    extern "C" {
+        fn __llvm_profile_write_file() -> std::ffi::c_int;
+    }
+    // SAFETY: the profile runtime's own function, linked into instrumented
+    // builds only; it takes nothing and writes the counters to their file.
+    unsafe { __llvm_profile_write_file() };
 }
 
 /// Every command the interface calls.
@@ -294,6 +306,14 @@ fn handler<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync
 }
 
 /// Leaving, however it happens, stops the downloads in good order.
+/// Development builds can talk to a local test server instead of the sites;
+/// release builds never do.
+fn test_origin(development: bool) -> Option<String> {
+    development
+        .then(|| std::env::var("PAWCHIVE_TEST_ORIGIN").ok())
+        .flatten()
+}
+
 fn on_run_event<R: Runtime>(app: &tauri::AppHandle<R>, event: &tauri::RunEvent) {
     if matches!(
         event,
@@ -538,6 +558,32 @@ pub(crate) mod testing {
         rx
     }
 
+    /// Calls a command from a window, as the page does.
+    pub fn invoke(
+        web: &tauri::WebviewWindow<MockRuntime>,
+        cmd: &str,
+        args: Value,
+    ) -> Result<Value, Value> {
+        let url = if cfg!(windows) {
+            "http://tauri.localhost"
+        } else {
+            "tauri://localhost"
+        };
+        get_ipc_response(
+            web,
+            tauri::webview::InvokeRequest {
+                cmd: cmd.into(),
+                callback: tauri::ipc::CallbackFn(0),
+                error: tauri::ipc::CallbackFn(1),
+                url: url.parse().unwrap(),
+                body: tauri::ipc::InvokeBody::Json(args),
+                headers: Default::default(),
+                invoke_key: tauri::test::INVOKE_KEY.to_string(),
+            },
+        )
+        .map(|body| body.deserialize::<Value>().unwrap())
+    }
+
     pub struct Rig {
         pub app: tauri::App<MockRuntime>,
         pub web: tauri::WebviewWindow<MockRuntime>,
@@ -572,24 +618,7 @@ pub(crate) mod testing {
     impl Rig {
         /// Calls a command by name with the arguments the interface sends.
         pub fn invoke(&self, cmd: &str, args: Value) -> Result<Value, Value> {
-            let url = if cfg!(windows) {
-                "http://tauri.localhost"
-            } else {
-                "tauri://localhost"
-            };
-            get_ipc_response(
-                &self.web,
-                tauri::webview::InvokeRequest {
-                    cmd: cmd.into(),
-                    callback: tauri::ipc::CallbackFn(0),
-                    error: tauri::ipc::CallbackFn(1),
-                    url: url.parse().unwrap(),
-                    body: tauri::ipc::InvokeBody::Json(args),
-                    headers: Default::default(),
-                    invoke_key: tauri::test::INVOKE_KEY.to_string(),
-                },
-            )
-            .map(|body| body.deserialize::<Value>().unwrap())
+            invoke(&self.web, cmd, args)
         }
 
         pub fn ok(&self, cmd: &str, args: Value) -> Value {
@@ -774,6 +803,46 @@ mod tests {
         assert!(
             logs.to_string_lossy().contains("test.pawchive.folders"),
             "{logs:?}"
+        );
+    }
+
+    /// Without the core and without arguments, nothing that needs either
+    /// runs: the page is told what is missing instead.
+    #[test]
+    fn a_command_without_what_it_needs_does_not_run() {
+        let app = testing::app();
+        let web = testing::window(&app);
+        let list = include_str!("lib.rs")
+            .split("tauri::generate_handler![")
+            .nth(1)
+            .and_then(|after| after.split(']').next())
+            .unwrap();
+        let ran: Vec<&str> = list
+            .split(',')
+            .filter_map(|line| line.trim().rsplit("::").next())
+            // (Quitting needs nothing, and would end the process.)
+            .filter(|name| !name.is_empty() && *name != "quit_app")
+            .filter(|name| testing::invoke(&web, name, serde_json::json!({})).is_ok())
+            .collect();
+        // What the computer allows and what was shared to the app need
+        // neither.
+        let need_nothing = [
+            "take_opened_links",
+            "storage_access",
+            "request_storage_access",
+            "link_access",
+            "ui_ready",
+        ];
+        assert_eq!(ran, need_nothing);
+    }
+
+    #[test]
+    fn a_released_app_is_never_sent_to_another_server() {
+        // (No test sets the variable: whatever it says, it is not read.)
+        assert_eq!(test_origin(false), None);
+        assert_eq!(
+            test_origin(true),
+            std::env::var("PAWCHIVE_TEST_ORIGIN").ok()
         );
     }
 

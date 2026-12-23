@@ -70,8 +70,9 @@ the disk is in `src-tauri/src`, everything you see is in `src`.
 
 - Keep them focused; one change per pull request.
 - Add or update tests. Engine changes need an integration test in
-  `src-tauri/tests/engine.rs`. A line of the interface that no test can reach
-  goes in `tests/e2e/uncovered.json` with the reason.
+  `src-tauri/tests/engine.rs`. A line that no test can reach goes in
+  `tests/e2e/uncovered.json` (interface) or `src-tauri/uncovered.json` (core)
+  with the reason.
 - Update `CHANGELOG.md` under Unreleased.
 - Attach screenshots for visible changes (`pnpm screenshots` regenerates the
   README ones).
