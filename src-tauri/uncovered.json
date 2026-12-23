@@ -227,5 +227,12 @@
     "around": 3,
     "only": "?",
     "why": "The statement prepared first needs the same columns and the same unique key, so this one is fit too."
+  },
+  {
+    "file": "src/jobs/archive.rs",
+    "code": "zip.set_raw_comment(from.comment().into())",
+    "around": 1,
+    "only": "?",
+    "why": "Fails only for a comment longer than an archive can hold, and this one was read from an archive."
   }
 ]
