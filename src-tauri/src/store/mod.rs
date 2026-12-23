@@ -941,6 +941,13 @@ mod failure_tests {
         assert_eq!(store.counts().files, 1);
         store.sql("DROP TRIGGER no_DELETE_history");
         refused(store.clear_history(true));
+        store.sql("DROP TABLE posts");
+        let error = store.forget_files(&[], &files).unwrap_err();
+        assert!(error.contains("no such table"), "{error}");
+        // With nothing to delete first, it is the writing that is refused.
+        let empty = Store::in_memory();
+        empty.refuse("jobs");
+        refused(empty.save_jobs(&[job("a")]));
     }
 
     /// Where the change cannot even be started, or cannot be kept at its end.

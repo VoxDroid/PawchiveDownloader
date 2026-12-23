@@ -4491,6 +4491,35 @@ mod tests {
         assert_eq!(undo_info(&core.data_dir), None);
     }
 
+    /// Before anything is moved back the log has to take the marks of it.
+    #[test]
+    fn an_undo_whose_log_cannot_be_written_moves_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_in(dir.path());
+        let root = dir.path().join("files");
+        let (from, to) = (root.join("a.png"), root.join("to/a.png"));
+        write(&from, b"mine");
+        apply(&core, &[step(&from, &to)], &[], &[&root], |_| {}).unwrap();
+        let (log, _) = newest(&core);
+        let full = std::fs::read_to_string(&log).unwrap();
+        // A log that may only be read.
+        let mut held = std::fs::metadata(&log).unwrap().permissions();
+        held.set_readonly(true);
+        std::fs::set_permissions(&log, held.clone()).unwrap();
+        assert!(undo(&core, |_| {}).is_err());
+        held.set_readonly(false);
+        std::fs::set_permissions(&log, held).unwrap();
+        // One that ends in an announcement is written again first, aside.
+        let announced: Vec<&str> = full.lines().take(2).collect();
+        std::fs::write(&log, announced.join("\n")).unwrap();
+        let mut aside = log.into_os_string();
+        aside.push(".new");
+        std::fs::create_dir(aside).unwrap();
+        assert!(undo(&core, |_| {}).is_err());
+        assert_eq!(std::fs::read(&to).unwrap(), b"mine");
+        assert!(!from.exists());
+    }
+
     #[test]
     fn a_run_cut_short_before_its_first_move_does_not_hide_the_one_before() {
         let dir = tempfile::tempdir().unwrap();

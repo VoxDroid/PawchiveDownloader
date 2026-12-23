@@ -3142,6 +3142,15 @@ mod tests {
     }
 
     #[test]
+    fn a_missing_post_that_cannot_be_told_is_not_queued() {
+        let rig = rig();
+        let missing = json!([{ "post": "patreon:7", "title": "a", "files": [], "hashes": [] }]);
+        let args = json!({ "posts": missing, "redownload": true });
+        assert_eq!(rig.ok("repair_library", args), Value::Null);
+        assert_eq!(rig.ok("list_jobs", json!({})), json!([]));
+    }
+
+    #[test]
     fn a_backup_that_cannot_be_kept_is_an_error() {
         let old = rig();
         old.ok(
