@@ -235,6 +235,8 @@ fn write(
     for old in kept.unwrap_or_default() {
         let file = BufReader::new(File::open(&old.archive)?);
         let mut from = zip::ZipArchive::new(file).map_err(std::io::Error::other)?;
+        zip.set_raw_comment(from.comment().into())
+            .map_err(std::io::Error::other)?;
         let entry = from
             .by_index_raw(old.index)
             .map_err(std::io::Error::other)?;
@@ -288,8 +290,14 @@ fn write(
 /// is replaced by them. Others cannot do this at all, which is no fault.
 fn synced(result: std::io::Result<()>) -> std::io::Result<()> {
     use std::io::ErrorKind::{InvalidInput, PermissionDenied, Unsupported};
+    // (Windows: ERROR_INVALID_FUNCTION and ERROR_NOT_SUPPORTED, which have no
+    // kind of their own.)
+    let cannot = |e: &std::io::Error| {
+        matches!(e.kind(), InvalidInput | PermissionDenied | Unsupported)
+            || cfg!(windows) && matches!(e.raw_os_error(), Some(1 | 50))
+    };
     match result {
-        Err(e) if !matches!(e.kind(), InvalidInput | PermissionDenied | Unsupported) => Err(e),
+        Err(e) if !cannot(&e) => Err(e),
         _ => Ok(()),
     }
 }
@@ -473,6 +481,10 @@ mod tests {
         use std::io::{Error, ErrorKind};
         assert!(synced(Ok(())).is_ok());
         assert!(synced(Err(ErrorKind::Unsupported.into())).is_ok());
+        #[cfg(windows)]
+        for code in [1, 50] {
+            assert!(synced(Err(Error::from_raw_os_error(code))).is_ok());
+        }
         let full: Error = ErrorKind::StorageFull.into();
         assert_eq!(
             synced(Err(full)).unwrap_err().kind(),
@@ -547,6 +559,7 @@ mod tests {
             SimpleFileOptions::default().with_aes_encryption(zip::AesMode::Aes256, "secret");
         w.start_file("locked.txt", locked).unwrap();
         w.write_all(b"in").unwrap();
+        w.set_raw_comment((*b"a note").into()).unwrap();
         w.finish().unwrap();
         let has = contents(&target).unwrap().unwrap();
         assert!(has[0].hash.is_none() && !has[0].broken);
@@ -554,7 +567,7 @@ mod tests {
         let one = [file_entry("1.png", &dir.path().join("a"))];
         build(&target, Some(&has), &one, 0, |_| {}).unwrap();
         let mut zip = zip::ZipArchive::new(File::open(&target).unwrap()).unwrap();
-        assert_eq!(zip.len(), 2);
+        assert_eq!((zip.len(), zip.comment()), (2, &b"a note"[..]));
         let mut text = String::new();
         let mut entry = zip.by_index_decrypt(0, b"secret").unwrap();
         entry.read_to_string(&mut text).unwrap();
