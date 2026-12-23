@@ -1,12 +1,12 @@
-"""Puts the film together: the Blender intro, the recorded tour, the outro,
-the music cut to length, a click for every click, and the chapter times.
+"""Puts the film together: the recorded parts, the music cut to length, a
+click for every click, a few other sounds, and the chapter times.
 
   python3 site/media-tools/film/assemble.py WORK_DIR
 
-WORK_DIR holds intro/ and outro/ (PNG frames from blender/), footage/
-(footage.mkv and beats.json from footage.py) and audio/ (from audio/).
-Writes site/media/film/film.mp4, poster.webp and film.json; the site's
-build turns film.json and each language's film.cues into captions.
+WORK_DIR holds footage/ (the .mkv parts and beats.json from footage.mjs) and
+audio/ (from audio/). Writes site/media/film/film.mp4, poster.webp and
+film.json; the site's build turns film.json and each language's film.cues
+into captions.
 """
 import json
 import subprocess
@@ -16,57 +16,33 @@ from pathlib import Path
 
 import numpy as np
 
-WORK = Path(sys.argv[1])
+WORK = Path(sys.argv[1]).resolve()
 OUT = Path(__file__).resolve().parents[2] / 'media' / 'film'
 OUT.mkdir(parents=True, exist_ok=True)
-FPS = 30
 W, H = 1440, 810
 RATE = 48000
-BAR = 2.5  # the music: 96 BPM in 4/4, first downbeat of the body at 4 s
-
-INTRO = len(list((WORK / 'intro').glob('*.png'))) / FPS
-OUTRO_FRAMES = len(list((WORK / 'outro').glob('*.png')))
-OUTRO = OUTRO_FRAMES / FPS
+# The music: 96 BPM in 4/4, first downbeat of the body at 4 s, one bar 2.5 s,
+# and its last chord 4 s before the end.
+BAR = 2.5
 
 shot = json.loads((WORK / 'footage' / 'beats.json').read_text())
-dur = float(subprocess.check_output(
-    ['ffprobe', '-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0',
-     str(WORK / 'footage' / 'footage.mkv')]))
-# ffmpeg started before the tour's clock and stopped just after it.
-off = dur - shot['length']
-beats = {b['id']: b['at'] + off for b in shot['beats']}
-fs = beats['paste'] - 1.0          # a second of the start page first
-fe = beats['end']
-tour = fe - fs
-
-
-def film(t_video):
-    return round(INTRO + (t_video - fs), 3)
-
-
-outro_at = INTRO + tour
-# Hold the outro's last frame until the music's last bar lands where the
-# outro's stickers have settled: (length - 4) on the bar grid.
-natural = outro_at + OUTRO + 1.0
-length = 8 + BAR * np.ceil((natural - 8) / BAR)
-hold = length - outro_at - OUTRO
+fps = shot['fps']
+length = shot['frames'] / fps
+assert abs((length - 8) / BAR - round((length - 8) / BAR)) < 1e-6, f'{length} s is off the bar grid'
+parts = {p['id']: p for p in shot['segments']}
+start = {k: p['start'] / fps for k, p in parts.items()}
 
 # --------------------------------------------------------------- video
-vf = (
-    f"[0:v]scale={W}:{H}:flags=lanczos,fps={FPS},format=yuv420p,setsar=1[a];"
-    f"[1:v]trim=start={fs:.3f}:end={fe:.3f},setpts=PTS-STARTPTS,fps={FPS},format=yuv420p,setsar=1[b];"
-    f"[2:v]scale={W}:{H}:flags=lanczos,fps={FPS},tpad=stop_mode=clone:stop_duration={hold:.3f},"
-    f"format=yuv420p,setsar=1[c];"
-    "[a][b][c]concat=n=3:v=1:a=0[v]"
-)
+listing = WORK / 'parts.txt'
+listing.write_text(''.join(
+    f"file '{(WORK / 'footage' / p['file']).as_posix()}'\n" for p in shot['segments']))
 subprocess.run(
-    ['ffmpeg', '-y', '-loglevel', 'error',
-     '-framerate', str(FPS), '-i', str(WORK / 'intro' / '%04d.png'),
-     '-i', str(WORK / 'footage' / 'footage.mkv'),
-     '-framerate', str(FPS), '-i', str(WORK / 'outro' / '%04d.png'),
-     '-filter_complex', vf, '-map', '[v]',
-     '-c:v', 'libx264', '-preset', 'slow', '-crf', '21', '-tune', 'animation',
-     '-pix_fmt', 'yuv420p', '-an', str(WORK / 'video.mp4')],
+    ['ffmpeg', '-y', '-loglevel', 'error', '-f', 'concat', '-safe', '0', '-i', str(listing),
+     '-vf', f'scale={W}:{H}:flags=lanczos+accurate_rnd+full_chroma_int,format=yuv420p,setsar=1',
+     '-r', str(fps), '-c:v', 'libx264', '-preset', 'veryslow', '-crf', '26', '-tune', 'animation',
+     '-g', str(fps * 3),
+     '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709',
+     '-an', str(WORK / 'video.mp4')],
     check=True)
 
 # --------------------------------------------------------------- audio
@@ -103,17 +79,19 @@ put(b, cut)
 
 click, pop, whoosh, done = (load(f) for f in ('click.wav', 'pop.wav', 'whoosh.wav', 'done.wav'))
 for c in shot['clicks']:
-    t = film(c + off)
-    if INTRO <= t < outro_at:
-        put(click, t, 0.9)
-put(pop, 11 / FPS, 1.0)                       # the sticker slaps down
-put(whoosh, INTRO - 0.25, 0.8)
-put(whoosh, outro_at - 0.25, 0.8)
-for k, f in enumerate(range(8, 58, 7)):       # the small stickers pop in
-    put(pop, outro_at + f / FPS, 0.55 + 0.05 * (k % 3))
-# The three posts finish right after Download is pressed.
-put(done, film(shot['clicks'][next(i for i, c in enumerate(shot['clicks'])
-                                   if c + off > beats['download'])] + off) + 1.1, 0.9)
+    put(click, c / fps, 0.9)
+# What footage.mjs marked: the sound, how late it starts and how loud it is.
+EFFECTS = {
+    'land': (pop, 0.0, 1.0),       # the paw comes down
+    'word': (pop, 0.05, 0.55),     # a word beside the small window
+    'added': (done, 0.05, 0.8),    # the posts are in the queue
+    'wipe': (whoosh, 0.18, 0.9),   # the orange block crosses
+    'grow': (whoosh, 0.1, 0.7),    # the window fills the picture
+}
+for s in shot['sounds']:
+    if s['name'] in EFFECTS:
+        sound, late, gain = EFFECTS[s['name']]
+        put(sound, s['at'] / fps + late, gain)
 
 peak = float(np.abs(mix).max())
 if peak > 0.89:
@@ -127,29 +105,26 @@ with wave.open(str(WORK / 'mix.wav'), 'wb') as w:
 
 subprocess.run(
     ['ffmpeg', '-y', '-loglevel', 'error', '-i', str(WORK / 'video.mp4'), '-i', str(WORK / 'mix.wav'),
-     '-map', '0:v', '-map', '1:a', '-c:v', 'copy', '-c:a', 'aac', '-b:a', '160k',
-     '-shortest', '-movflags', '+faststart', str(OUT / 'film.mp4')],
+     '-map', '0:v', '-map', '1:a', '-c:v', 'copy', '-c:a', 'aac', '-b:a', '128k',
+     '-t', f'{length}', '-movflags', '+faststart', str(OUT / 'film.mp4')],
     check=True)
 
 # --------------------------------------------------------------- poster
+poster = next(s['at'] for s in shot['sounds'] if s['name'] == 'poster')
 subprocess.run(
-    ['ffmpeg', '-y', '-loglevel', 'error', '-ss', f"{film(beats['download']) - 0.4:.2f}",
-     '-i', str(OUT / 'film.mp4'), '-frames:v', '1', '-c:v', 'libwebp', '-quality', '86',
+    ['ffmpeg', '-y', '-loglevel', 'error', '-ss', f'{poster / fps:.3f}',
+     '-i', str(OUT / 'film.mp4'), '-frames:v', '1', '-c:v', 'libwebp', '-quality', '88',
      str(OUT / 'poster.webp')],
     check=True)
 
 # --------------------------------------------------------------- times
-order = ['paste', 'pick', 'download', 'links', 'library', 'watch', 'looks']
-# Each part starts on screen with its first click, a moment after its beat.
-starts = [
-    round(film(next(c for c in shot['clicks'] if c + off >= beats[k]) + off) - 0.3, 2)
-    for k in order
-]
+order = ['paste', 'pick', 'download', 'layouts', 'links', 'library', 'watch', 'looks']
+starts = [round(start[k], 2) for k in order]
 cues = []
 for i, k in enumerate(order):
-    end = starts[i + 1] - 0.15 if i + 1 < len(order) else outro_at - 0.1
-    cues.append({'id': k, 'start': starts[i], 'end': round(end, 3)})
-cues.append({'id': 'outro', 'start': round(outro_at + 1.0, 3), 'end': round(length - 0.05, 3)})
+    end = starts[i + 1] - 0.15 if i + 1 < len(order) else start['outro'] - 0.1
+    cues.append({'id': k, 'start': starts[i], 'end': round(end, 2)})
+cues.append({'id': 'outro', 'start': round(start['outro'] + 1.0, 2), 'end': round(length - 0.05, 2)})
 info = {'length': round(length, 3), 'chapters': [int(s) for s in starts], 'cues': cues}
-(OUT / 'film.json').write_text(json.dumps(info, indent=1) + '\n')
+(OUT / 'film.json').write_text(json.dumps(info, indent=1) + '\n', newline='\n')
 print(json.dumps(info))

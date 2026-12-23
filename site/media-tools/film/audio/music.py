@@ -27,6 +27,7 @@ Layout of the full track (96 BPM, one bar = 2.5 s):
 """
 import json
 import math
+import os
 import random
 import struct
 import subprocess
@@ -36,7 +37,9 @@ from pathlib import Path
 import numpy as np
 
 OUT = Path(sys.argv[1] if len(sys.argv) > 1 else Path(__file__).resolve().parents[3] / '.media-work' / 'film' / 'audio')
-SF2 = '/usr/share/sounds/sf2/FluidR3_GM.sf2'
+# SOUNDFONT and FLUIDSYNTH point at them where they are not in the usual places.
+SF2 = os.environ.get('SOUNDFONT', '/usr/share/sounds/sf2/FluidR3_GM.sf2')
+FLUIDSYNTH = os.environ.get('FLUIDSYNTH', 'fluidsynth')
 SR = 48000
 BPM = 96
 BEAT = 60.0 / BPM          # 0.625 s
@@ -482,7 +485,7 @@ def run(cmd, **kw):
 
 
 def render(mid, wav):
-    run(['fluidsynth', '-ni', '-q', '-g', '0.5', '-r', str(SR), '-O', 'float', '-T', 'wav',
+    run([FLUIDSYNTH, '-ni', '-q', '-g', '0.5', '-r', str(SR), '-O', 'float', '-T', 'wav',
          '-o', 'synth.reverb.room-size=0.55', '-o', 'synth.reverb.level=0.75',
          '-o', 'synth.reverb.damp=0.4', '-o', 'synth.polyphony=256',
          '-F', str(wav), SF2, str(mid)])
@@ -579,6 +582,8 @@ def loudness(path):
 
 
 def main():
+    if not Path(SF2).is_file():
+        sys.exit(f'No soundfont at {SF2}: point SOUNDFONT at FluidR3_GM.sf2.')
     OUT.mkdir(parents=True, exist_ok=True)
     work = OUT / '_work'
     work.mkdir(exist_ok=True)

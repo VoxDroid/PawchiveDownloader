@@ -20,4 +20,4 @@ The pages land in `site/dist`. The build also makes the live demo by running `vi
 - `media/` holds the screenshots and the film, made with the tools in `media-tools/`. `media-tools/README.md` says what to install and what to run to make them again.
 - `media-tools/shots.mjs` takes the screenshots from the demo, in every language and look.
 - `media-tools/cards.mjs` draws the link previews (`static/og.png` and `assets/social-preview.png`).
-- `media-tools/film/` makes the film: `blender/` renders the intro and outro, `audio/` writes the music and sounds, `footage.py` records the demo, and `assemble.py` puts it together.
+- `media-tools/film/` makes the film: `footage.mjs` records the demo, `stage.html` draws the intro and outro, `audio/` writes the music and sounds, `voice/` speaks the text, and `assemble.py` puts it together.

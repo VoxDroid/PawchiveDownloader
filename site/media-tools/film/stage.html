@@ -1,0 +1,486 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>Pawchive film</title>
+<!--
+  What the film is recorded in (see footage.mjs): the app in a frame, first as
+  its small window beside three words, later filling the picture; the intro
+  and outro over it; the pointer and the click marks over everything.
+  All in the app's flat style: hard edges, square corners, no shading.
+-->
+<style>
+  @font-face {
+    font-family: Mono;
+    font-weight: 700;
+    src: url(bold.woff2);
+  }
+  @font-face {
+    font-family: Mono;
+    font-weight: 500;
+    src: url(medium.woff2);
+  }
+  :root {
+    --violet: #3d3270;
+    --black: #0e0c13;
+    --cream: #fbf7ee;
+    --orange: #ff6b35;
+    --ink: #1b1430;
+  }
+  * {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+  }
+  html,
+  body {
+    width: 1440px;
+    height: 810px;
+    overflow: hidden;
+  }
+  body {
+    background: var(--cream);
+    font-family: Mono, monospace;
+    font-weight: 700;
+    color: var(--ink);
+  }
+  .fill {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+  }
+
+  #slab {
+    background: var(--violet);
+    clip-path: polygon(0 0, 660px 0, 470px 100%, 0 100%);
+  }
+  #shadow {
+    position: absolute;
+    background: var(--ink);
+  }
+  #app {
+    position: absolute;
+    left: 0;
+    top: 0;
+    border: 0;
+    transform-origin: 0 0;
+    background: var(--black);
+  }
+  #words {
+    position: absolute;
+    left: 790px;
+    top: 150px;
+    font-size: 156px;
+    line-height: 170px;
+    letter-spacing: -4px;
+  }
+  #words div {
+    visibility: hidden;
+    position: relative;
+  }
+  #words div:last-child {
+    color: var(--orange);
+  }
+  #words div::before {
+    content: '';
+    position: absolute;
+    left: -62px;
+    top: 70px;
+    width: 30px;
+    height: 30px;
+    background: var(--orange);
+    opacity: 0;
+  }
+  #words div.now::before {
+    opacity: 1;
+  }
+
+  /* Intro and outro share one picture: the paw on violet, the words on cream. */
+  .card {
+    display: none;
+    background: var(--black);
+  }
+  .card > .cream {
+    background: var(--cream);
+  }
+  .card > .violet {
+    background: var(--violet);
+    clip-path: polygon(0 0, 700px 0, 462px 100%, 0 100%);
+  }
+  .card img {
+    position: absolute;
+    left: 70px;
+    top: 190px;
+    width: 430px;
+    height: 430px;
+  }
+  .line {
+    position: absolute;
+    left: 672px;
+    white-space: nowrap;
+    overflow: hidden;
+  }
+  .line span {
+    display: inline-block;
+    white-space: pre;
+  }
+  .bar {
+    position: absolute;
+    left: 680px;
+    height: 18px;
+    background: var(--orange);
+    transform-origin: left;
+  }
+
+  #intro {
+    display: block;
+  }
+  #intro .name1 {
+    top: 214px;
+    font-size: 160px;
+    line-height: 196px;
+    letter-spacing: -8px;
+    left: 664px;
+  }
+  #intro .name2 {
+    top: 412px;
+    font-size: 108px;
+    line-height: 136px;
+    letter-spacing: -2px;
+    left: 672px;
+  }
+  #intro .bar {
+    top: 580px;
+    width: 660px;
+  }
+
+  #outro .name {
+    left: 672px;
+    font-size: 80px;
+    line-height: 92px;
+    letter-spacing: -3px;
+  }
+  #outro .n1 {
+    top: 96px;
+  }
+  #outro .n2 {
+    top: 188px;
+  }
+  #outro .bar {
+    top: 304px;
+    width: 190px;
+    height: 14px;
+  }
+  #outro .for {
+    top: 352px;
+    font-size: 34px;
+    line-height: 48px;
+    letter-spacing: -0.6px;
+  }
+  #outro .os {
+    top: 408px;
+    font-size: 30px;
+    line-height: 44px;
+    font-weight: 500;
+    letter-spacing: -0.4px;
+  }
+  #outro .kofi {
+    position: absolute;
+    left: 672px;
+    top: 530px;
+    background: var(--orange);
+    padding: 24px 32px;
+    font-size: 46px;
+    line-height: 58px;
+    letter-spacing: -1px;
+  }
+  #outro .git {
+    top: 682px;
+    font-size: 27px;
+    line-height: 40px;
+    letter-spacing: -0.3px;
+  }
+
+  #wipe {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 2400px;
+    height: 810px;
+    background: var(--orange);
+    clip-path: polygon(300px 0, 100% 0, calc(100% - 300px) 100%, 0 100%);
+    transform: translateX(1500px);
+  }
+
+  #pointer,
+  #marks {
+    position: absolute;
+    left: 0;
+    top: 0;
+    z-index: 9;
+    pointer-events: none;
+  }
+  #pointer {
+    visibility: hidden;
+    width: 34px;
+    height: 34px;
+    filter: drop-shadow(2px 3px 0 rgb(14 12 19 / 0.4));
+  }
+  #pointer svg {
+    display: block;
+    width: 34px;
+    height: 34px;
+  }
+  #marks i {
+    position: absolute;
+    display: block;
+    border: 4px solid var(--orange);
+    opacity: 0;
+  }
+</style>
+
+<div class="fill" id="slab"></div>
+<div id="shadow"></div>
+<iframe id="app"></iframe>
+<div id="words">
+  <div>Paste.</div>
+  <div>Pick.</div>
+  <div>Done.</div>
+</div>
+
+<div class="fill card" id="intro">
+  <div class="fill cream"></div>
+  <div class="fill violet"></div>
+  <img src="paw.png" alt="" />
+  <div class="line name1">Pawchive</div>
+  <div class="line name2">Downloader</div>
+  <div class="bar"></div>
+</div>
+
+<div class="fill card" id="outro">
+  <div class="fill cream"></div>
+  <div class="fill violet"></div>
+  <img src="paw.png" alt="" />
+  <div class="line name n1">Pawchive</div>
+  <div class="line name n2">Downloader</div>
+  <div class="bar"></div>
+  <div class="line for">For Pawchive, Kemono and Coomer</div>
+  <div class="line os">Windows, macOS, Linux, Android</div>
+  <div class="kofi">ko-fi.com/izeno</div>
+  <div class="line git">github.com/VoxDroid/PawchiveDownloader</div>
+</div>
+
+<div id="wipe"></div>
+
+<div id="marks"></div>
+<div id="pointer">
+  <svg viewBox="0 0 32 32">
+    <path
+      d="M4 2 L4 26 L10.5 20 L15 30 L20 27.8 L15.6 18.4 L24.5 18 Z"
+      fill="#fff"
+      stroke="#0e0c13"
+      stroke-width="2.4"
+      stroke-linejoin="miter"
+    />
+  </svg>
+</div>
+
+<script>
+  const $ = (s) => document.querySelector(s);
+  const frame = $('#app');
+  frame.src = new URLSearchParams(location.search).get('app');
+
+  const HARD = 'cubic-bezier(.16, 1, .3, 1)'; // fast in, then a hard stop
+  const lerp = (a, b, k) => a + (b - a) * k;
+
+  /** Animates from the first keyframe, held through `delay`. Seconds. */
+  const move = (el, keys, delay, time, easing = HARD) =>
+    el.animate(keys, { delay: delay * 1000, duration: time * 1000, easing, fill: 'both' });
+
+  /** The small window (0) growing into the whole picture (1). */
+  function size(k) {
+    const w = Math.round(lerp(460, 1440, k));
+    const h = Math.round(lerp(750, 810, k));
+    const s = lerp(1.05, 1, k);
+    const x = lerp(398, 720, k) - (w * s) / 2;
+    const y = 405 - (h * s) / 2;
+    Object.assign(frame.style, {
+      width: w + 'px',
+      height: h + 'px',
+      transform: `translate(${x}px, ${y}px) scale(${s})`,
+    });
+    Object.assign($('#shadow').style, {
+      left: x + 18 + 'px',
+      top: y + 18 + 'px',
+      width: w * s + 'px',
+      height: h * s + 'px',
+      visibility: k < 1 ? 'visible' : 'hidden',
+    });
+    $('#words').style.transform = `translateX(${k * 900}px)`;
+    $('#slab').style.transform = `translateX(${-k * 700}px)`;
+  }
+  size(0);
+
+  /** Letters that come up one after another out of their line. */
+  function letters(line, delay) {
+    line.innerHTML = [...line.textContent.trim()].map((c) => `<span>${c}</span>`).join('');
+    [...line.children].forEach((s, i) =>
+      move(s, [{ transform: 'translateY(110%)' }, { transform: 'none' }], delay + i * 0.028, 0.32),
+    );
+  }
+
+  const rise = (el, delay) =>
+    move(el, [{ transform: 'translateY(105%)' }, { transform: 'none' }], delay, 0.42);
+
+  /** The orange block that crosses the picture; it covers all of it halfway. */
+  function wipe() {
+    move(
+      $('#wipe'),
+      [{ transform: 'translateX(1440px)' }, { transform: 'translateX(-2400px)' }],
+      0,
+      0.86,
+      'cubic-bezier(.5, .1, .5, .9)',
+    );
+  }
+
+  function blocks(card, delay) {
+    move(
+      card.querySelector('.violet'),
+      [{ transform: 'translateX(-720px)' }, { transform: 'none' }],
+      delay,
+      0.42,
+    );
+    move(
+      card.querySelector('.cream'),
+      [{ transform: 'translateX(100%)' }, { transform: 'none' }],
+      delay + 0.14,
+      0.45,
+    );
+  }
+
+  /** The paw comes down and stops dead at `delay + 0.25`. */
+  function paw(img, delay) {
+    move(
+      img,
+      [
+        {
+          transform: 'translateY(-60px) scale(1.9)',
+          opacity: 0,
+          easing: 'cubic-bezier(.6, 0, 1, .6)',
+        },
+        { opacity: 1, offset: 0.2 },
+        { transform: 'scale(1)', offset: 0.5, easing: 'ease-out' },
+        { transform: 'translateY(14px) scale(1.07, .91)', offset: 0.66 },
+        { transform: 'translateY(-4px) scale(.98, 1.02)', offset: 0.84 },
+        { transform: 'none', opacity: 1 },
+      ],
+      delay,
+      0.5,
+      'linear',
+    );
+  }
+
+  let words = 0;
+
+  window.film = {
+    size,
+
+    intro() {
+      const card = $('#intro');
+      blocks(card, 0.08);
+      paw(card.querySelector('img'), 0.7);
+      letters(card.querySelector('.name1'), 1.3);
+      letters(card.querySelector('.name2'), 1.62);
+      move(
+        card.querySelector('.bar'),
+        [{ transform: 'scaleX(0)' }, { transform: 'none' }],
+        2.05,
+        0.5,
+      );
+    },
+    /** The wipe that takes the intro away. */
+    wipe,
+    introGone() {
+      $('#intro').style.display = 'none';
+    },
+
+    word() {
+      const el = $('#words').children[words++];
+      for (const other of $('#words').children) other.classList.remove('now');
+      el.classList.add('now');
+      el.style.visibility = 'visible';
+      move(
+        el,
+        [
+          { transform: 'translateX(130px)', opacity: 0 },
+          { opacity: 1, offset: 0.25 },
+          { transform: 'none', opacity: 1 },
+        ],
+        0,
+        0.4,
+      );
+    },
+
+    outro() {
+      const card = $('#outro');
+      card.style.display = 'block';
+      paw(card.querySelector('img'), 0.1);
+      letters(card.querySelector('.n1'), 0.45);
+      letters(card.querySelector('.n2'), 0.62);
+      move(
+        card.querySelector('.bar'),
+        [{ transform: 'scaleX(0)' }, { transform: 'none' }],
+        1.05,
+        0.4,
+      );
+      for (const [name, delay] of [
+        ['.for', 1.3],
+        ['.os', 1.6],
+        ['.git', 2.75],
+      ]) {
+        const line = card.querySelector(name);
+        line.innerHTML = `<span>${line.textContent.trim()}</span>`;
+        rise(line.firstChild, delay);
+      }
+      move(
+        card.querySelector('.kofi'),
+        [
+          { clipPath: 'polygon(0 0, 0 0, -12% 100%, -12% 100%)' },
+          { clipPath: 'polygon(0 0, 115% 0, 103% 100%, -12% 100%)' },
+        ],
+        2.4,
+        0.5,
+      );
+    },
+
+    pointer(x, y) {
+      $('#pointer').style.visibility = 'visible';
+      // The arrow's tip is at (4, 2) of its 32.
+      $('#pointer').style.transform = `translate(${x - 4.25}px, ${y - 2.1}px)`;
+    },
+    hidePointer() {
+      $('#pointer').style.visibility = 'hidden';
+    },
+
+    mark(x, y) {
+      const el = document.createElement('i');
+      $('#marks').append(el);
+      const box = (d, width, opacity) => ({
+        left: x - d / 2 + 'px',
+        top: y - d / 2 + 'px',
+        width: d + 'px',
+        height: d + 'px',
+        borderWidth: width + 'px',
+        opacity,
+      });
+      move(
+        el,
+        [box(12, 6, 1), box(40, 4, 1), box(56, 2, 0)],
+        0,
+        0.46,
+        'cubic-bezier(.2, .7, .4, 1)',
+      ).finished.then(
+        () => el.remove(),
+        () => undefined,
+      );
+    },
+  };
+</script>
