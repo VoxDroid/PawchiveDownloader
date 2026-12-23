@@ -3710,3 +3710,70 @@ async fn a_whole_back_catalogue_is_not_downloaded_unasked() {
         assert_eq!(env.core.engine.summaries().len(), jobs);
     }
 }
+
+/// The app's half of a test with the browser extension's own code: its
+/// `tests/unit/bridge-contract.test.ts`, run at the same time with the same
+/// folder in `BRIDGE_CONTRACT_DIR`.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore]
+async fn ext_contract() {
+    let dir = PathBuf::from(std::env::var("BRIDGE_CONTRACT_DIR").unwrap());
+    let env = env().await;
+    let a = Fixture::new("a.png", 900, 1);
+    let b = Fixture::new("b.png", 800, 2);
+    env.serve(&a).await;
+    env.serve(&b).await;
+    let mut first = post("991", "First", &[&a, &b]);
+    first["embed"] = json!({ "url": "https://vimeo.com/1", "subject": "Film" });
+    let mut second = post("992", "Second", &[&b]);
+    second["tags"] = json!("{wip,\"two words\"}");
+    let posts = vec![first, second];
+    env.mount_creator(posts.clone()).await;
+    env.core.settings.write().bridge_enabled = true;
+    let mut port = None;
+    while port.is_none() {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        port = env.core.bridge.status(&env.core).port;
+    }
+    let (code, _) = env.core.bridge.start_pairing();
+    let write = |name: &str, value: Value| {
+        let part = dir.join(format!("{name}.part"));
+        std::fs::write(&part, value.to_string()).unwrap();
+        std::fs::rename(part, dir.join(name)).unwrap();
+    };
+    write(
+        "ready.json",
+        json!({ "port": port, "code": code, "posts": posts }),
+    );
+    let done = dir.join("done.json");
+    for _ in 0..1200 {
+        if done.exists() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let done: Value = serde_json::from_slice(&std::fs::read(done).unwrap()).unwrap();
+    let mut jobs = Vec::new();
+    for id in done["jobIds"].as_array().unwrap() {
+        let job = env.wait(id.as_str().unwrap()).await;
+        jobs.push(json!({
+            "title": job.title, "status": job.status,
+            "done": job.stats.done, "failed": job.stats.failed, "skipped": job.stats.skipped,
+        }));
+    }
+    let texts: Vec<String> = files_under(&env.out())
+        .iter()
+        .filter(|p| p.extension().is_some_and(|e| e == "txt"))
+        .map(|p| std::fs::read_to_string(p).unwrap())
+        .collect();
+    let status = env.core.bridge.status(&env.core);
+    let pairings: Vec<_> = status.pairings.iter().map(|p| p.name.clone()).collect();
+    write(
+        "verified.json",
+        json!({
+            "jobs": jobs, "files": saved_names(&env), "texts": texts,
+            "watched": [], "pairings": pairings,
+        }),
+    );
+}

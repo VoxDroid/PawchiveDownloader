@@ -72,6 +72,9 @@ Since 2.5.0 a `creator` request may carry a `tag`: only the posts with that
 tag are downloaded. Older versions of the app ignore it and would take every
 post, so check `version` in the answer of `GET /v1/hello` before sending one.
 
+Since 2.5.0 a post in a `posts` request may carry the video or page embedded in
+it as `embed: { url, title }`; it is saved with the post's text and links.
+
 ## Implementation notes
 
 - Rust: a small `axum` server in `src-tauri/src/bridge.rs`, started and

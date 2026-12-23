@@ -415,6 +415,12 @@ fn only_public_targets(post: &mut crate::pawchive::types::Post) {
     }
     post.links
         .retain(|l| is_public_http_url(l) && detect(l).is_some());
+    // An embedded video is no part of the text. Its page counts as a link of
+    // the post, as it does for posts the app reads itself.
+    post.embed.take_if(|e| !is_public_http_url(&e.url));
+    if let Some(embed) = post.embed.as_ref().filter(|e| !post.links.contains(&e.url)) {
+        post.links.push(embed.url.clone());
+    }
     post.files
         .retain(|f| f.url.as_deref().is_none_or(is_public_http_url));
     for file in &mut post.files {
@@ -606,6 +612,24 @@ mod tests {
             embed: None,
         };
         let mut bare = post.clone();
+        // A video embedded in the post is kept, and is a link of it once.
+        let video = |url: &str| crate::pawchive::types::Embed {
+            url: url.into(),
+            title: Some("Film".into()),
+        };
+        for (url, kept) in [
+            ("https://vimeo.com/1", true),
+            ("https://files.catbox.moe/pack.zip", true),
+            ("http://127.0.0.1/x", false),
+            ("javascript:alert(1)", false),
+        ] {
+            let mut filmed = post.clone();
+            filmed.embed = Some(video(url));
+            only_public_targets(&mut filmed);
+            assert_eq!(filmed.embed.is_some(), kept, "{url}");
+            let listed = filmed.links.iter().filter(|l| *l == url).count();
+            assert_eq!(listed, usize::from(kept), "{url}");
+        }
         only_public_targets(&mut post);
         assert_eq!(
             post.links,
