@@ -17,6 +17,7 @@
     "features": "Fonctions",
     "film": "Film",
     "demo": "Démo en direct",
+    "layouts": "Dispositions",
     "looks": "Styles",
     "android": "Android",
     "extension": "Extension",
@@ -45,7 +46,7 @@
     "demo": "Essayer dans le navigateur",
     "source": "Lire le code source",
     "note": "Les installateurs prêts à l’emploi sont sur Ko-fi. Le code est sous licence MIT : n’importe qui peut le compiler gratuitement.",
-    "shotAlt": "Pawchive Downloader affichant les publications d’un créateur, avec le style Autocollants"
+    "shotAlt": "Pawchive Downloader affichant les publications d’un créateur"
   },
   "pitch": {
     "title": "Collez un lien, ou tapez simplement un nom.",
@@ -63,7 +64,7 @@
         "small": "hébergeurs externes, Mega déchiffré sur votre ordinateur"
       },
       {
-        "big": "5,9 Mo",
+        "big": "6 Mo",
         "small": "à télécharger pour l’installateur Windows"
       },
       {
@@ -75,18 +76,22 @@
         "small": "chaque fichier vérifié avec le hash fourni par le site"
       },
       {
-        "big": "6",
-        "small": "styles dessinés à la main qui redessinent toute l’application"
+        "big": "4",
+        "small": "dispositions, d’une petite fenêtre à un tableau complet"
       },
       {
         "big": "9",
         "small": "langues, à changer à la volée"
       },
       {
-        "big": "300+",
+        "big": "1200+",
         "small": "tests sous Windows, macOS et Linux à chaque modification"
       }
     ]
+  },
+  "layouts": {
+    "title": "Quatre dispositions, les mêmes outils.",
+    "lead": "D’une petite fenêtre à un tableau complet. Seul l’agencement change : chaque fonction est dans toutes. Les nouvelles installations commencent en Simple."
   },
   "film": {
     "title": "La voir en action",
@@ -111,6 +116,10 @@
       },
       {
         "t": 0,
+        "label": "Quatre dispositions"
+      },
+      {
+        "t": 0,
         "label": "Les liens Mega et Drive"
       },
       {
@@ -131,10 +140,11 @@
       "paste": "Collez le lien d’un créateur, d’une publication ou d’une recherche, ou tapez un nom.",
       "pick": "Cochez les publications voulues : fichiers séparés, un ZIP par publication ou miniatures.",
       "download": "Tout se télécharge en arrière-plan, reprend après redémarrage, et chaque fichier est vérifié.",
+      "layouts": "Quatre dispositions, d’une petite fenêtre à un tableau complet. Chaque fonction est dans toutes.",
       "links": "Les liens Mega, Google Drive et autres suivent, avec les mots de passe de la publication.",
       "library": "La bibliothèque est une galerie hors ligne de tout ce que vous avez téléchargé.",
       "watch": "La liste de suivi surveille vos créateurs, Outils range les fichiers que vous avez déjà.",
-      "looks": "Six styles dessinés à la main et neuf langues, à changer pendant que l’application tourne.",
+      "looks": "Six styles dessinés à la main, onze thèmes et neuf langues, à changer pendant que l’application tourne.",
       "outro": "Obtenez-la sur Ko-fi, ou compilez-la vous-même à partir du code source."
     }
   },
@@ -143,7 +153,7 @@
     "items": [
       {
         "title": "Coller ou chercher",
-        "body": "Copiez un lien depuis pawchive.pw, kemono.cr ou coomer.st et collez-le dans la barre en haut d’Explorer (ou appuyez sur Ctrl+L, ou glissez-le sur la fenêtre). Ou tapez le nom d’un créateur et lancez la recherche."
+        "body": "Copiez un lien depuis pawchive.pw, kemono.cr ou coomer.st et collez-le dans l’application (appuyez sur Ctrl+V n’importe où, ou glissez-le sur la fenêtre). Ou tapez le nom d’un créateur et lancez la recherche."
       },
       {
         "title": "Choisir",
@@ -185,7 +195,7 @@
           {
             "icon": "image",
             "title": "Visionneuse",
-            "body": "Regardez les images d’une publication en taille réelle, passez de l’une à l’autre avec les flèches du clavier et sélectionnez-les au passage. Avec zoom, plein écran et lecture des vidéos de la publication depuis le site."
+            "body": "Regardez les images d’une publication en taille réelle, passez de l’une à l’autre avec les flèches du clavier et sélectionnez-les au passage. Avec zoom, lecture des vidéos depuis le site et plein écran : sur un téléphone, on glisse comme dans sa propre galerie."
           },
           {
             "icon": "eye",
@@ -281,7 +291,7 @@
           {
             "icon": "lightning",
             "title": "Mode rapide",
-            "body": "Un seul interrupteur : tous les types de fichiers, vos options enregistrées, aucune question à chaque téléchargement."
+            "body": "Un seul interrupteur : les publications s’ouvrent avec tous les fichiers sélectionnés et vos options enregistrées, sans rien d’autre à choisir."
           }
         ]
       },
@@ -297,7 +307,7 @@
           {
             "icon": "retry",
             "title": "Nouvelles tentatives automatiques",
-            "body": "Les fichiers en échec reviennent seuls dans la file après le délai de votre choix, jusqu’à trois fois. Tout réessayer d’un coup ou exporter la liste des échecs."
+            "body": "Les fichiers en échec reviennent seuls dans la file après le délai de votre choix, jusqu’à trois fois. Tout réessayer d’un coup ou exporter la liste des échecs. Quand des fichiers échouent, l’application dit pourquoi en mots simples et ce qui aide."
           },
           {
             "icon": "clock",
@@ -368,6 +378,11 @@
             "icon": "logs",
             "title": "Journal et aide",
             "body": "Un journal d’activité en direct, avec recherche, également écrit dans un fichier à rotation, et un guide consultable dans l’application."
+          },
+          {
+            "icon": "network",
+            "title": "Aide à la connexion",
+            "body": "Quand un site est injoignable, l’application les essaie tous, dit en mots simples ce qui ne va pas et trouve Tor ou un programme de VPN sur votre ordinateur, utilisable d’un clic."
           }
         ]
       },
@@ -382,8 +397,8 @@
           },
           {
             "icon": "palette",
-            "title": "Six thèmes",
-            "body": "Minuit, Graphite, Prune, Forêt, Braise et Clair, ou celui du système, avec six couleurs d’accent ou la vôtre."
+            "title": "Onze thèmes",
+            "body": "Minuit, Graphite, Prune, Forêt, Braise, Océan, Cerise, Noir absolu, Clair, Papier et Menthe, ou celui du système, avec six couleurs d’accent ou la vôtre."
           },
           {
             "icon": "pencil",
@@ -391,9 +406,9 @@
             "body": "Encre de nuit, Carnet de croquis, Risographie, Plan, Néon et Autocollants. Chacun redessine toutes les icônes et apporte son papier, ses panneaux et ses boutons."
           },
           {
-            "icon": "dock",
-            "title": "Mode compact",
-            "body": "La barre latérale se réduit à ses icônes avec Ctrl+B."
+            "icon": "grid",
+            "title": "Quatre dispositions",
+            "body": "Simple tient dans une petite fenêtre, Standard montre la liste et les détails côte à côte, Avancée est un tableau triable avec la liste des téléchargements sous les yeux, Galerie met les images en avant. Chaque partie se change aussi séparément."
           },
           {
             "icon": "search",
@@ -451,15 +466,15 @@
     "open": "Ouvrir en plein écran",
     "frameTitle": "Démo en direct de Pawchive Downloader",
     "phone": "Sur un téléphone, la démo affiche la disposition Android.",
-    "pages": "À voir : la page d’un créateur, Téléchargements, la bibliothèque, Paramètres > Apparence.",
+    "pages": "À voir : Paramètres > Disposition, la page d’un créateur, Téléchargements, la bibliothèque, Paramètres > Apparence.",
     "loading": "Chargement de la démo…"
   },
   "looks": {
     "title": "Six styles dessinés à la main",
-    "lead": "Chaque style redessine toutes les icônes à sa manière et apporte ses couleurs, son papier, ses panneaux et ses boutons, avec un chat qui fait coucou sur les pages vides. Ce site est habillé du style Autocollants. Essayez-lui les autres.",
+    "lead": "Chaque style redessine toutes les icônes à sa manière et apporte ses couleurs, son papier et ses boutons, avec un chat qui fait coucou sur les pages vides. Ce site peut les porter aussi : cliquez sur l’un d’eux.",
     "tryIt": "Essayer",
     "wearing": "Porté",
-    "reset": "Revenir à Autocollants",
+    "reset": "Revenir à Standard",
     "items": [
       {
         "id": "ink",
@@ -492,8 +507,7 @@
         "body": "Des autocollants découpés."
       }
     ],
-    "standard": "Standard garde votre thème et votre couleur d’accent, si vous préférez vous passer de tout ça.",
-    "tryStandard": "Essayer Standard",
+    "standard": "Standard est le style que vous voyez ici, en onze thèmes et avec la couleur d’accent de votre choix.",
     "standardName": "Standard"
   },
   "android": {
@@ -531,7 +545,7 @@
         "body": "À partir d’Android 12, sous Ouvrir par défaut dans les paramètres système de l’application."
       }
     ],
-    "notOn": "Absent sous Android : la zone de notification, le démarrage à l’ouverture de session, l’extension du navigateur, la surveillance des liens copiés, la mise en veille ou l’arrêt à la fin, un dossier par téléchargement, le plein écran et les raccourcis clavier.",
+    "notOn": "Absent sous Android : la zone de notification, le démarrage à l’ouverture de session, l’extension du navigateur, la surveillance des liens copiés, la mise en veille ou l’arrêt à la fin, un dossier par téléchargement et les raccourcis clavier.",
     "shots": [
       "La page d’accueil",
       "Les publications d’un créateur",
@@ -560,7 +574,7 @@
     "carries": [
       "Les trois mêmes sites, et les anciens liens kemono.su et coomer.su s’ouvrent toujours.",
       "Les limites respectueuses : au plus cinq téléchargements et une nouvelle requête par seconde et par site, un user agent honnête, et une attente commune quand un site répond 429.",
-      "L’historique et les favoris, les miniatures quand un serveur de médias est en panne, Tor et les proxys personnalisés, et les thèmes Minuit, Graphite, Prune, Forêt et Braise (rejoints maintenant par Clair)."
+      "L’historique et les favoris, les miniatures quand un serveur de médias est en panne, Tor et les proxys personnalisés, et les thèmes Minuit, Graphite, Prune, Forêt et Braise (il y en a maintenant onze)."
     ],
     "switchTitle": "Passer à Pawchive Downloader",
     "switch": [
@@ -812,7 +826,7 @@
       "CLI and web UI": "Ligne de commande et interface web",
       "CLI": "Ligne de commande",
       "Windows download": "Téléchargement pour Windows",
-      "5.9 MB zip (19 MB exe)": "5,9 Mo en zip (19 Mo en exe)",
+      "6.0 MB zip (19 MB exe)": "6,0 Mo en zip (19 Mo en exe)",
       "388 MB zip": "388 Mo en zip",
       "43 MB zip": "43 Mo en zip",
       "15 MB exe + 120 MB `_internal.rar`": "15 Mo en exe + 120 Mo `_internal.rar`",
@@ -846,7 +860,7 @@
       "Hundreds": "Des centaines",
       "Kemono, Coomer": "Kemono, Coomer",
       "Latest release": "Dernière version",
-      "2.3.0, 2026-12-06": "2.3.0, 06/12/2026",
+      "2.4.0, 2026-12-24": "2.4.0, 24/12/2026",
       "1.5.3, 2026-12-11": "1.5.3, 11/12/2026",
       "1.1.0, 2026-11-30": "1.1.0, 30/11/2026",
       "10.01, 2026-10-12": "10.01, 12/10/2026",
@@ -954,7 +968,9 @@
       "**RAR and 7z archives, converting images, tagging audio, AI character recognition.** These change your files or need large extra components; dedicated tools do them better. ZIP archives are unpacked.": "**Archives RAR et 7z, conversion d’images, étiquetage audio, reconnaissance de personnages par IA.** Ces fonctions modifient vos fichiers ou demandent de gros composants en plus ; des outils dédiés les font mieux. Les archives ZIP, elles, sont décompressées.",
       "**Hosts that need an account or a captcha** (Bunkr and similar). Their links are still listed and saved to `links.txt`.": "**Les hébergeurs qui demandent un compte ou un captcha** (Bunkr et compagnie). Leurs liens sont tout de même listés et enregistrés dans `links.txt`.",
       "**Signing in.** Everything the app does works without an account, and no password or cookie ever has to be handed to it.": "**La connexion à un compte.** Tout ce que fait l’application fonctionne sans compte, et vous n’avez jamais à lui confier un mot de passe ou un cookie.",
-      "**Discord servers on Kemono.** They are a chat archive rather than posts; they may come later.": "**Les serveurs Discord sur Kemono.** Ce sont des archives de discussion plutôt que des publications ; ils viendront peut-être plus tard."
+      "**Discord servers on Kemono.** They are a chat archive rather than posts; they may come later.": "**Les serveurs Discord sur Kemono.** Ce sont des archives de discussion plutôt que des publications ; ils viendront peut-être plus tard.",
+      "Over 1,000 (Rust, unit, UI) on 3 systems": "Plus de 1 000 (Rust, unitaires, interface) sur 3 systèmes",
+      "11, accents and 6 hand-drawn looks": "11, couleurs d’accent et 6 styles dessinés à la main"
     }
   },
   "develop": {

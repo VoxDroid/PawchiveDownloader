@@ -17,6 +17,7 @@
     "features": "Funktionen",
     "film": "Film",
     "demo": "Live-Demo",
+    "layouts": "Anordnungen",
     "looks": "Stile",
     "android": "Android",
     "extension": "Erweiterung",
@@ -45,7 +46,7 @@
     "demo": "Im Browser ausprobieren",
     "source": "Quellcode lesen",
     "note": "Fertige Installer gibt es auf Ko-fi. Der Quellcode steht unter der MIT-Lizenz, also kann ihn jeder kostenlos selbst bauen.",
-    "shotAlt": "Pawchive Downloader mit den Beiträgen eines Creators, im Stil Stickerset"
+    "shotAlt": "Pawchive Downloader mit den Beiträgen eines Creators"
   },
   "pitch": {
     "title": "Link einfügen oder einfach einen Namen tippen.",
@@ -63,7 +64,7 @@
         "small": "externe Hoster, Mega wird auf deinem Computer entschlüsselt"
       },
       {
-        "big": "5,9 MB",
+        "big": "6 MB",
         "small": "der Download des Windows-Installers"
       },
       {
@@ -75,18 +76,22 @@
         "small": "jede Datei wird mit dem Hash der Seite selbst abgeglichen"
       },
       {
-        "big": "6",
-        "small": "handgezeichnete Stile, die die ganze App neu zeichnen"
+        "big": "4",
+        "small": "Anordnungen, vom kleinen Fenster bis zur vollen Tabelle"
       },
       {
         "big": "9",
         "small": "Sprachen, im laufenden Betrieb umschaltbar"
       },
       {
-        "big": "300+",
+        "big": "1200+",
         "small": "Tests unter Windows, macOS und Linux bei jeder Änderung"
       }
     ]
+  },
+  "layouts": {
+    "title": "Vier Anordnungen, dieselben Werkzeuge.",
+    "lead": "Von einem kleinen Fenster bis zur vollen Tabelle. Nur die Anordnung ändert sich: Jede hat alle Funktionen. Neue Installationen starten mit Einfach."
   },
   "film": {
     "title": "So sieht es aus",
@@ -111,6 +116,10 @@
       },
       {
         "t": 0,
+        "label": "Vier Anordnungen"
+      },
+      {
+        "t": 0,
         "label": "Links zu Mega und Drive"
       },
       {
@@ -131,10 +140,11 @@
       "paste": "Füg einen Link zu einem Creator, Beitrag oder einer Suche ein, oder tipp einen Namen.",
       "pick": "Hak die gewünschten Beiträge an: einzelne Dateien, ein ZIP pro Beitrag oder Vorschaubilder.",
       "download": "Downloads laufen im Hintergrund, überstehen Neustarts, und jede Datei wird geprüft.",
+      "layouts": "Vier Anordnungen, vom kleinen Fenster bis zur vollen Tabelle. Jede hat alle Funktionen.",
       "links": "Links zu Mega, Google Drive und Co. kommen mit, samt den Passwörtern aus dem Beitrag.",
       "library": "Die Bibliothek ist eine Offline-Galerie von allem, was du heruntergeladen hast.",
       "watch": "Die Beobachtungsliste behält Creator im Blick, Werkzeuge sortiert, was du schon hast.",
-      "looks": "Sechs handgezeichnete Stile und neun Sprachen, umschaltbar, während die App läuft.",
+      "looks": "Sechs handgezeichnete Stile, elf Designs und neun Sprachen, umschaltbar, während die App läuft.",
       "outro": "Hol sie dir auf Ko-fi oder bau sie selbst aus dem Quellcode."
     }
   },
@@ -143,7 +153,7 @@
     "items": [
       {
         "title": "Einfügen oder suchen",
-        "body": "Kopiere einen Link von pawchive.pw, kemono.cr oder coomer.st und füge ihn oben unter Durchsuchen in die Leiste ein (oder drück Ctrl+L, oder zieh ihn auf das Fenster). Oder tippe den Namen eines Creators und such danach."
+        "body": "Kopiere einen Link von pawchive.pw, kemono.cr oder coomer.st und füge ihn in die App ein (drück irgendwo Ctrl+V oder zieh ihn auf das Fenster). Oder tippe den Namen eines Creators und such danach."
       },
       {
         "title": "Auswählen",
@@ -185,7 +195,7 @@
           {
             "icon": "image",
             "title": "Bildbetrachter",
-            "body": "Sieh dir die Bilder eines Beitrags in voller Größe mit den Pfeiltasten an und wähle sie gleich beim Ansehen aus. Dazu Zoom, Vollbild und die Videos des Beitrags, direkt von der Seite abgespielt."
+            "body": "Sieh dir die Bilder eines Beitrags in voller Größe mit den Pfeiltasten an und wähle sie gleich beim Ansehen aus. Dazu Zoom, die Videos des Beitrags direkt von der Seite und der ganze Bildschirm: Auf dem Handy wischst du wie in der eigenen Galerie."
           },
           {
             "icon": "eye",
@@ -281,7 +291,7 @@
           {
             "icon": "lightning",
             "title": "Schnellmodus",
-            "body": "Ein Schalter: alle Dateitypen, deine gespeicherten Optionen, keine Rückfragen pro Download."
+            "body": "Ein Schalter: Beiträge öffnen sich mit allen Dateien ausgewählt und deinen gespeicherten Optionen, nichts bleibt zu wählen."
           }
         ]
       },
@@ -297,7 +307,7 @@
           {
             "icon": "retry",
             "title": "Automatische Wiederholung",
-            "body": "Fehlgeschlagene Dateien kommen nach einer Zeit, die du festlegst, von selbst zurück in die Warteschlange, bis zu dreimal. Alles auf einmal wiederholen oder die Liste der Fehlschläge exportieren."
+            "body": "Fehlgeschlagene Dateien kommen nach einer Zeit, die du festlegst, von selbst zurück in die Warteschlange, bis zu dreimal. Alles auf einmal wiederholen oder die Liste der Fehlschläge exportieren. Schlagen Dateien fehl, sagt die App in einfachen Worten, warum, und was hilft."
           },
           {
             "icon": "clock",
@@ -368,6 +378,11 @@
             "icon": "logs",
             "title": "Protokoll und Hilfe",
             "body": "Ein durchsuchbares Live-Protokoll, das auch in eine rotierende Datei geschrieben wird, und eine durchsuchbare Anleitung in der App."
+          },
+          {
+            "icon": "network",
+            "title": "Verbindungshilfe",
+            "body": "Ist eine Seite nicht erreichbar, probiert die App alle durch, sagt in einfachen Worten, was los ist, und findet Tor oder ein VPN-Programm auf deinem Computer, das sie mit einem Klick nutzen kann."
           }
         ]
       },
@@ -382,8 +397,8 @@
           },
           {
             "icon": "palette",
-            "title": "Sechs Designs",
-            "body": "Mitternacht, Graphit, Pflaume, Wald, Glut und Hell, oder passend zum System, mit sechs Akzentfarben oder deiner eigenen."
+            "title": "Elf Designs",
+            "body": "Mitternacht, Graphit, Pflaume, Wald, Glut, Ozean, Kirsche, Tiefschwarz, Hell, Papier und Minze, oder passend zum System, mit sechs Akzentfarben oder deiner eigenen."
           },
           {
             "icon": "pencil",
@@ -391,9 +406,9 @@
             "body": "Nachttinte, Skizzenbuch, Risodruck, Blaupause, Neon und Stickerset. Jeder zeichnet alle Symbole neu und bringt sein eigenes Papier, eigene Flächen und Schaltflächen mit."
           },
           {
-            "icon": "dock",
-            "title": "Kompaktmodus",
-            "body": "Mit Ctrl+B klappt die Seitenleiste zu Symbolen ein."
+            "icon": "grid",
+            "title": "Vier Anordnungen",
+            "body": "Einfach ist ein kleines Fenster, Standard zeigt Liste und Details nebeneinander, Profi ist eine sortierbare Tabelle mit der Downloadliste im Blick, Galerie stellt Bilder nach vorn. Jeder Teil lässt sich auch einzeln umschalten."
           },
           {
             "icon": "search",
@@ -451,15 +466,15 @@
     "open": "Im Vollbild öffnen",
     "frameTitle": "Live-Demo von Pawchive Downloader",
     "phone": "Auf dem Smartphone zeigt die Demo das Android-Layout.",
-    "pages": "Einen Blick wert: die Seite eines Creators, Downloads, die Bibliothek, Einstellungen > Darstellung.",
+    "pages": "Einen Blick wert: Einstellungen > Anordnung, die Seite eines Creators, Downloads, die Bibliothek, Einstellungen > Darstellung.",
     "loading": "Demo wird geladen…"
   },
   "looks": {
     "title": "Sechs handgezeichnete Stile",
-    "lead": "Jeder Stil zeichnet alle Symbole in seiner eigenen Art neu und bringt eigene Farben, eigenes Papier, eigene Flächen und Schaltflächen mit, dazu eine winkende Katze auf leeren Seiten. Diese Website trägt Stickerset. Probier die anderen an ihr aus.",
+    "lead": "Jeder Stil zeichnet alle Symbole in seiner eigenen Art neu und bringt eigene Farben, eigenes Papier und eigene Schaltflächen mit, dazu eine winkende Katze auf leeren Seiten. Auch diese Website kann sie tragen: Drück auf einen.",
     "tryIt": "Anziehen",
     "wearing": "Angezogen",
-    "reset": "Zurück zu Stickerset",
+    "reset": "Zurück zu Standard",
     "items": [
       {
         "id": "ink",
@@ -492,8 +507,7 @@
         "body": "Ausgestanzte Sticker."
       }
     ],
-    "standard": "Standard behält dein Design und deine Akzentfarbe, falls du nichts davon willst.",
-    "tryStandard": "Standard ausprobieren",
+    "standard": "Standard ist der Stil, den du hier siehst, in elf Designs und mit jeder Akzentfarbe, die du magst.",
     "standardName": "Standard"
   },
   "android": {
@@ -531,7 +545,7 @@
         "body": "Ab Android 12 unter Standardmäßig öffnen in den Systemeinstellungen der App."
       }
     ],
-    "notOn": "Nicht unter Android: der Infobereich, Start bei der Anmeldung, die Browser-Erweiterung, das Beobachten kopierter Links, Ruhezustand oder Herunterfahren danach, ein Ordner pro Download, Vollbild und Tastenkürzel.",
+    "notOn": "Nicht unter Android: der Infobereich, Start bei der Anmeldung, die Browser-Erweiterung, das Beobachten kopierter Links, Ruhezustand oder Herunterfahren danach, ein Ordner pro Download und Tastenkürzel.",
     "shots": ["Die Startseite", "Die Beiträge eines Creators", "Downloads", "Die Bibliothek"]
   },
   "extension": {
@@ -555,7 +569,7 @@
     "carries": [
       "Dieselben drei Seiten, und alte Links auf kemono.su und coomer.su öffnen sich weiterhin.",
       "Die rücksichtsvollen Grenzen: höchstens fünf Downloads und eine neue Anfrage pro Sekunde und Seite, ein ehrlicher User-Agent und eine gemeinsame Wartezeit, wenn eine Seite mit 429 antwortet.",
-      "Verlauf und Favoriten, Vorschaubilder, wenn ein Medienserver ausfällt, Tor und eigene Proxys sowie die Designs Mitternacht, Graphit, Pflaume, Wald und Glut (jetzt zusammen mit Hell)."
+      "Verlauf und Favoriten, Vorschaubilder, wenn ein Medienserver ausfällt, Tor und eigene Proxys sowie die Designs Mitternacht, Graphit, Pflaume, Wald und Glut (jetzt sind es elf)."
     ],
     "switchTitle": "Umsteigen",
     "switch": [
@@ -807,7 +821,7 @@
       "CLI and web UI": "Kommandozeile und Weboberfläche",
       "CLI": "Kommandozeile",
       "Windows download": "Download für Windows",
-      "5.9 MB zip (19 MB exe)": "5,9 MB ZIP (19 MB EXE)",
+      "6.0 MB zip (19 MB exe)": "6,0 MB ZIP (19 MB EXE)",
       "388 MB zip": "388 MB ZIP",
       "43 MB zip": "43 MB ZIP",
       "15 MB exe + 120 MB `_internal.rar`": "15 MB EXE + 120 MB `_internal.rar`",
@@ -841,7 +855,7 @@
       "Hundreds": "Hunderte",
       "Kemono, Coomer": "Kemono, Coomer",
       "Latest release": "Neueste Version",
-      "2.3.0, 2026-12-06": "2.3.0, 6.12.2026",
+      "2.4.0, 2026-12-24": "2.4.0, 24.12.2026",
       "1.5.3, 2026-12-11": "1.5.3, 11.12.2026",
       "1.1.0, 2026-11-30": "1.1.0, 30.11.2026",
       "10.01, 2026-10-12": "10.01, 12.10.2026",
@@ -949,7 +963,9 @@
       "**RAR and 7z archives, converting images, tagging audio, AI character recognition.** These change your files or need large extra components; dedicated tools do them better. ZIP archives are unpacked.": "**RAR- und 7z-Archive, Bilder umwandeln, Audio taggen, KI-Figurenerkennung.** Das verändert deine Dateien oder braucht große Zusatzkomponenten; spezialisierte Programme können das besser. ZIP-Archive werden entpackt.",
       "**Hosts that need an account or a captcha** (Bunkr and similar). Their links are still listed and saved to `links.txt`.": "**Hoster, die ein Konto oder ein Captcha verlangen** (Bunkr und ähnliche). Ihre Links werden trotzdem aufgelistet und in `links.txt` gespeichert.",
       "**Signing in.** Everything the app does works without an account, and no password or cookie ever has to be handed to it.": "**Anmelden.** Alles, was die App kann, funktioniert ohne Konto, und du musst ihr nie ein Passwort oder Cookie geben.",
-      "**Discord servers on Kemono.** They are a chat archive rather than posts; they may come later.": "**Discord-Server auf Kemono.** Das ist eher ein Chat-Archiv als Beiträge; vielleicht kommen sie später."
+      "**Discord servers on Kemono.** They are a chat archive rather than posts; they may come later.": "**Discord-Server auf Kemono.** Das ist eher ein Chat-Archiv als Beiträge; vielleicht kommen sie später.",
+      "Over 1,000 (Rust, unit, UI) on 3 systems": "Über 1.000 (Rust, Module, Oberfläche) auf 3 Systemen",
+      "11, accents and 6 hand-drawn looks": "11, Akzentfarben und 6 handgezeichnete Stile"
     }
   },
   "develop": {

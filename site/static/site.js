@@ -148,6 +148,8 @@
   // ---------------------------------------------------------------- looks
 
   const iconSets = {};
+  // The cat of the look the page came with; the others are on the look blocks.
+  const cats = { standard: document.querySelector('[data-mascot]')?.innerHTML };
   async function loadIcons(look) {
     if (!iconSets[look]) {
       const res = await fetch(`${siteRoot}assets/icons/${look}.json`);
@@ -166,7 +168,7 @@
   function apply(look) {
     root.dataset.look = look;
     for (const b of document.querySelectorAll('[data-wear]')) {
-      if (b.hasAttribute('data-reset')) b.hidden = look === 'sticker';
+      if (b.hasAttribute('data-reset')) b.hidden = look === 'standard';
       else if (!b.classList.contains('linklike'))
         b.setAttribute('aria-pressed', String(b.dataset.wear === look));
     }
@@ -175,10 +177,8 @@
     }
     for (const cat of document.querySelectorAll('[data-mascot]')) {
       const src = document.querySelector(`[data-look-card="${look}"] .mascot`);
-      // Standard has no cat in the app either; it shows the app's icon.
-      if (src) cat.innerHTML = src.outerHTML;
-      else
-        cat.innerHTML = `<img class="mascot logo" src="${siteRoot}assets/icon-180.png" width="180" height="180" alt="">`;
+      cats[look] ??= src?.outerHTML;
+      if (cats[look]) cat.innerHTML = cats[look];
     }
     const frame = document.querySelector('.demo-frame iframe');
     if (frame) {
@@ -191,7 +191,7 @@
   }
   // The app picture at the top of the home page, in the look being worn.
   const hero = document.querySelector('img[data-hero]');
-  const heroSrc = (look) => `${hero.dataset.hero}${look === 'sticker' ? '' : `-${look}`}.webp`;
+  const heroSrc = (look) => `${hero.dataset.hero}${look === 'standard' ? '' : `-${look}`}.webp`;
   const heroPicture = (look) => {
     if (!hero) return Promise.resolve();
     const img = new Image();
@@ -201,10 +201,10 @@
   };
   // Looks differ in border widths and spacing, so everything above the reader
   // gets a few pixels taller or shorter on a switch. Browsers don't make up
-  // for it here (the cards' tilt changes too, which turns that off), so the
+  // for it here (the buttons change too, which turns that off), so the
   // page is moved back by hand: the pressed button stays under the pointer,
   // or, from the header, whatever is at the top of the screen stays put.
-  // Positions are read without transforms, so a card's tilt or a hover lift
+  // Positions are read without transforms, so something on its way in
   // doesn't count as the page moving.
   const pageTop = (el) => {
     let y = 0;
@@ -233,9 +233,9 @@
     };
   }
   async function wear(look, save, from) {
-    if (!LOOKS.includes(look)) look = 'sticker';
+    if (!LOOKS.includes(look)) look = 'standard';
     if (save) store.set('pd-look', look);
-    if (!from && look === 'sticker' && root.dataset.look === 'sticker') return apply(look);
+    if (!from && look === 'standard' && root.dataset.look === 'standard') return apply(look);
     // Load the new icons and app picture first, so everything changes in one go.
     await Promise.all([loadIcons(look).catch(() => {}), heroPicture(look)]);
     const swap = () => {
@@ -271,7 +271,35 @@
     });
   }
   const saved = store.get('pd-look');
-  wear(saved && LOOKS.includes(saved) ? saved : 'sticker', false);
+  wear(saved && LOOKS.includes(saved) ? saved : 'standard', false);
+
+  // ---------------------------------------------------------------- layouts
+
+  // The four layouts beside a picture of the app in each. Arrow keys move
+  // between them, as in any row of tabs.
+  const layouts = document.querySelector('[data-layouts]');
+  if (layouts) {
+    const tabs = [...layouts.querySelectorAll('[data-layout]')];
+    const show = (tab) => {
+      for (const t of tabs) {
+        const on = t === tab;
+        t.setAttribute('aria-selected', String(on));
+        t.tabIndex = on ? 0 : -1;
+        layouts.querySelector(`[data-stage="${t.dataset.layout}"]`).classList.toggle('on', on);
+      }
+      layouts.querySelector('.stage').setAttribute('aria-labelledby', tab.id);
+    };
+    for (const t of tabs) t.addEventListener('click', () => show(t));
+    layouts.addEventListener('keydown', (e) => {
+      const step = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key];
+      const at = tabs.indexOf(document.activeElement);
+      if (!step || at < 0) return;
+      e.preventDefault();
+      const next = tabs[(at + step + tabs.length) % tabs.length];
+      next.focus();
+      show(next);
+    });
+  }
 
   // ---------------------------------------------------------------- version
 
@@ -329,7 +357,7 @@
     frameBox.querySelector('[data-start]').addEventListener('click', () => {
       const phone = matchMedia('(max-width: 620px)').matches;
       const url = new URL(phone ? frameBox.dataset.phone : frameBox.dataset.demo, location.href);
-      url.searchParams.set('look', root.dataset.look || 'sticker');
+      url.searchParams.set('look', root.dataset.look || 'standard');
       const iframe = document.createElement('iframe');
       iframe.title = frameBox.dataset.title;
       iframe.src = url.href;
@@ -624,11 +652,10 @@
 
   // ---------------------------------------------------------------- reveal
 
-  // Panels drop in as they come into view, a few at a time, like stickers
-  // being put down.
+  // Things rise into place as they come into view, a few at a time.
   if (!reduced() && 'IntersectionObserver' in window) {
     const targets = document.querySelectorAll(
-      '.sheet > li, .path > li, .fgroup, .tags > li, .look-grid > li, .phones > li, .three > *, .tool-cards > li, .cmp-sec > .table-wrap, .dev-sec, .tgroup > .topic, .qa, .firstrun > li, .get-grid > *',
+      '.part h2, .part .lead, .path > li, .feat, .tags > li, .phones > li, .three > *, .tool-cards > li, .cmp-sec > .table-wrap, .firstrun > li, .layouts-in, .film-grid, .demo-frame',
     );
     let batch = 0;
     let batchTimer = 0;

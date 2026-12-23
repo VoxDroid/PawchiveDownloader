@@ -8,8 +8,7 @@ on top of the music without poking out; raise them in the edit if needed.
 
 Writes 48 kHz stereo 24-bit WAVs into out_dir (default site/.media-work/film/audio):
   click.wav  ~40 ms   soft UI click
-  pop.wav    ~150 ms  sticker pop / slap
-  peel.wav   ~0.6 s   sticker peeling off its backing (swept noise + adhesive crackle)
+  pop.wav    ~150 ms  pop / slap
   done.wav   ~0.6 s   two-note chime (C6 -> F6) for "download finished"
   whoosh.wav ~0.5 s   soft transition
 """
@@ -119,26 +118,6 @@ def pop():
     return stereo(norm_peak(x, -14))
 
 
-def peel():
-    dur = 0.6
-    t = tt(dur)
-    centre = lambda s: 800 * (5200 / 800) ** (s / dur)          # rising sweep
-    hiss = np.stack([swept_noise(dur, centre, 0.7, seed=s) for s in (1, 2, 3)], axis=1)
-    hiss = 0.7 * hiss[:, [0]] + 0.3 * hiss[:, 1:]                 # mostly centred, a bit wide
-    # adhesive crackle: sparse little ticks that get denser as it lets go
-    rate = 90 + 260 * (t / dur) ** 1.5
-    ticks = (rng.random(len(t)) < rate / SR) * rng.uniform(0.2, 1.0, len(t))
-    crackle = band(ticks, 2500, 9000)
-    crackle = np.stack([crackle, np.roll(crackle, 23)], axis=1)
-    crackle /= np.max(np.abs(crackle)) + 1e-12
-    hiss /= np.max(np.abs(hiss)) + 1e-12
-    env = np.clip(t / 0.07, 0, 1) ** 1.5 * (0.75 + 0.25 * t / dur)
-    env *= np.cos(np.clip((t - 0.46) / 0.14, 0, 1) * np.pi / 2) ** 2
-    x = (hiss * 0.8 + crackle * 0.45) * env[:, None]
-    x[-240:] *= np.linspace(1, 0, 240)[:, None]
-    return norm_peak(x, -18)
-
-
 def bell(t, f0, amp):
     env = (1 - np.exp(-t / 0.0015))
     tone = (np.sin(2 * np.pi * f0 * t) * np.exp(-t / 0.28)
@@ -174,7 +153,6 @@ def main():
     OUT.mkdir(parents=True, exist_ok=True)
     write('click.wav', click())
     write('pop.wav', pop())
-    write('peel.wav', peel())
     write('done.wav', done())
     write('whoosh.wav', whoosh())
 
