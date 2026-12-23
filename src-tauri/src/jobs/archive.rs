@@ -101,7 +101,13 @@ pub struct Kept {
     pub hash: Option<String>,
     /// The content is damaged.
     pub broken: bool,
+    /// The name this text of the app was to have (it can be numbered).
+    pub text: Option<String>,
 }
+
+/// Marks a text the app wrote itself, in the comment of its entry: it may be
+/// replaced by a newer one. Nothing else in an archive ever is.
+const TEXT_MARK: &str = "text of the app: ";
 
 /// What an archive holds, read to the last byte. None when it is no archive
 /// that can be read; an error when it cannot be opened right now.
@@ -121,9 +127,11 @@ pub fn contents(archive: &Path) -> std::io::Result<Option<Vec<Kept>>> {
             name: String::new(),
             hash: None,
             broken: false,
+            text: None,
         };
         if let Ok(entry) = zip.by_index_raw(index) {
             kept.name = String::from_utf8_lossy(entry.name_raw()).into_owned();
+            kept.text = entry.comment().strip_prefix(TEXT_MARK).map(str::to_string);
         }
         // (One with a password stays unread, and is none of ours.)
         if let Ok(mut entry) = zip.by_index(index) {
@@ -250,10 +258,14 @@ fn write(
             }
             _ => CompressionMethod::Stored,
         };
-        let options = SimpleFileOptions::default()
+        let mut options = SimpleFileOptions::default()
             .compression_method(method)
             .large_file(size >= 0xFFFF_0000)
-            .unix_permissions(0o644);
+            .unix_permissions(0o644)
+            .into_full_options();
+        if matches!(entry.data, EntryData::Text(_)) {
+            options = options.with_file_comment(format!("{TEXT_MARK}{}", entry.name));
+        }
         zip.start_file(unique_name(&entry.name, &mut used), options)
             .map_err(std::io::Error::other)?;
         match &entry.data {
@@ -272,10 +284,20 @@ fn write(
     Ok((total + current_size, places))
 }
 
+/// Some drives only say here that they could not keep the bytes: then nothing
+/// is replaced by them. Others cannot do this at all, which is no fault.
+fn synced(result: std::io::Result<()>) -> std::io::Result<()> {
+    use std::io::ErrorKind::{InvalidInput, PermissionDenied, Unsupported};
+    match result {
+        Err(e) if !matches!(e.kind(), InvalidInput | PermissionDenied | Unsupported) => Err(e),
+        _ => Ok(()),
+    }
+}
+
 fn close(zip: ZipWriter<BufWriter<File>>, path: &Path) -> std::io::Result<()> {
     let mut inner = zip.finish().map_err(std::io::Error::other)?;
     inner.flush()?;
-    inner.get_ref().sync_all().ok();
+    synced(inner.get_ref().sync_all())?;
     drop(inner);
     std::fs::rename(part_path(path), path)
 }
@@ -422,6 +444,10 @@ mod tests {
         assert_eq!(has[0].name, "1.png");
         assert_eq!(has[0].hash, Some(hex::encode(Sha256::digest(b"first"))));
         assert!(has.iter().all(|k| !k.broken && k.archive == target));
+        assert_eq!(
+            (&has[0].text, has[1].text.as_deref()),
+            (&None, Some("content.txt"))
+        );
         // The same name again is another file: it gets a number.
         let more = [file_entry("1.png", &at("b"))];
         let built = build(&target, Some(&has), &more, 0, |_| {}).unwrap();
@@ -440,6 +466,18 @@ mod tests {
         let built = build(&target, None, &more, 0, |_| {}).unwrap();
         assert_eq!(built.files, [at("x (part 2).zip")]);
         assert_eq!(std::fs::read(&target).unwrap(), before);
+    }
+
+    #[test]
+    fn a_drive_that_loses_the_bytes_is_an_error_and_one_without_sync_is_not() {
+        use std::io::{Error, ErrorKind};
+        assert!(synced(Ok(())).is_ok());
+        assert!(synced(Err(ErrorKind::Unsupported.into())).is_ok());
+        let full: Error = ErrorKind::StorageFull.into();
+        assert_eq!(
+            synced(Err(full)).unwrap_err().kind(),
+            ErrorKind::StorageFull
+        );
     }
 
     #[test]
