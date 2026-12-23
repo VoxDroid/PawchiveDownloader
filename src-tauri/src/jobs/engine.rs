@@ -2177,8 +2177,10 @@ impl Engine {
                         .is_some_and(|h| h.eq_ignore_ascii_case(hash))
                 };
                 let named = |k: &&archive::Kept| !k.broken && k.name.eq_ignore_ascii_case(&e.name);
+                // (A text of the app may be replaced later, so it never stands
+                // for a file, not even with the same words.)
                 if let Some(hash) = &e.hash {
-                    return kept.iter().find(|k| is(k, hash));
+                    return kept.iter().find(|k| k.text.is_none() && is(k, hash));
                 }
                 if let Some(text) = &e.text {
                     let hash = hex::encode(Sha256::digest(text.as_bytes()));
@@ -2200,7 +2202,7 @@ impl Engine {
                 // only one of that name.
                 let alone = entries.iter().filter(|o| o.name == e.name).count() == 1;
                 kept.iter()
-                    .find(named)
+                    .find(|k| k.text.is_none() && named(k))
                     .filter(|_| alone && (!replace || e.fetched))
             })
             .collect();
@@ -2343,7 +2345,8 @@ impl Engine {
                     // after all.
                     if !kept.is_empty() {
                         let hash = super::transfer::sha256_file(file.clone()).await.ok();
-                        if hash.is_some() && kept.iter().any(|k| k.hash == hash) {
+                        let same = |k: &archive::Kept| k.text.is_none() && k.hash == hash;
+                        if hash.is_some() && kept.iter().any(same) {
                             continue;
                         }
                     }
@@ -5084,6 +5087,41 @@ mod tests {
         archived(&rig, "d", vec![text("last")], forced).await;
         let all = ["content (1).txt last", "content.txt content.txt"];
         assert_eq!(inside(&archive), all);
+    }
+
+    #[tokio::test]
+    async fn a_file_with_the_words_of_a_text_is_in_the_archive_itself() {
+        let rig = rig().await;
+        rig.serve("/1.png", b"1.png").await;
+        rig.on("/gone", ResponseTemplate::new(404)).await;
+        let all = |url: &str, words: &str, known: bool| {
+            let mut file = entry(
+                "content.txt",
+                Some(&format!("https://n1.pawchive.pw/{url}")),
+            );
+            file.hash = known.then(|| sha(b"words"));
+            let mut text = entry("content.txt", None);
+            text.text = Some(words.into());
+            vec![pic("1.png"), file, text]
+        };
+        let as_is = |_: &mut JobOptions, _: &mut Item| {};
+        let forced = |_: &mut JobOptions, i: &mut Item| i.force = true;
+        for known in [true, false] {
+            let at = if known { "with" } else { "without" };
+            let archive = rig.out().join("A/z.zip");
+            let _ = std::fs::remove_file(&archive);
+            rig.core.store.forget_files_at(&archive).unwrap();
+            // The file cannot be had at first: only the text is there.
+            let told = archived(&rig, &format!("{at}1"), all("gone", "words", known), as_is).await;
+            assert!(told.starts_with("failed Incomplete"), "{told}");
+            rig.serve(&format!("/{at}"), b"words").await;
+            archived(&rig, &format!("{at}2"), all(at, "words", known), as_is).await;
+            archived(&rig, &format!("{at}3"), all(at, "new", known), forced).await;
+            let has = inside(&archive);
+            assert!(has.iter().any(|f| f.ends_with(" words")), "{at}: {has:?}");
+            assert!(has.iter().any(|f| f.ends_with(" new")), "{at}: {has:?}");
+            assert_eq!(has.len(), 3, "{at}: {has:?}");
+        }
     }
 
     #[tokio::test]
