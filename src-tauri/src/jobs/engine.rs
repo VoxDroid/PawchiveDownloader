@@ -1052,7 +1052,14 @@ impl Engine {
                         job.error = Some("nothing-found".into());
                     }
                     if job.status == JobStatus::Resolving {
-                        job.status = JobStatus::Queued;
+                        // Its files start downloading while posts are still
+                        // looked up.
+                        let active = job.items.iter().any(|i| i.status == ItemStatus::Active);
+                        job.status = if active {
+                            JobStatus::Running
+                        } else {
+                            JobStatus::Queued
+                        };
                     }
                     engine.log.info(format!(
                         "Resolved \"{}\": {} posts, {} items",
@@ -2666,10 +2673,10 @@ impl Engine {
                 if !any && !rescan {
                     return;
                 }
-                job.status = if rescan {
-                    JobStatus::Resolving
-                } else {
-                    JobStatus::Queued
+                job.status = match job.status {
+                    _ if rescan => JobStatus::Resolving,
+                    JobStatus::Running => JobStatus::Running,
+                    _ => JobStatus::Queued,
                 };
                 job.finished_at = None;
                 job.error = None;
@@ -5547,6 +5554,44 @@ mod tests {
         let job = resolved(&rig.core, "j").await;
         assert_eq!((job.request, job.items.len()), (None, 1));
         assert!(rig.server.received_requests().await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_job_whose_files_are_downloading_does_not_read_as_waiting() {
+        let rig = rig().await;
+        let engine = &rig.core.engine;
+        let under_way = |status| {
+            let mut item = file("a.png", None);
+            item.status = status;
+            item
+        };
+        // Files start while the posts are still looked up; the lookup ends
+        // while one downloads, or before any has started.
+        for (job, item, expected) in [
+            ("on", ItemStatus::Active, JobStatus::Running),
+            ("off", ItemStatus::Pending, JobStatus::Queued),
+        ] {
+            queue(&rig.core, job, vec![under_way(item)]);
+            {
+                let mut state = engine.state.lock();
+                let added = state.jobs.last_mut().unwrap();
+                added.status = JobStatus::Resolving;
+                added.request = Some(posts_request(None, vec![]));
+            }
+            engine.spawn_resolve(job.to_string());
+            assert_eq!(resolved(&rig.core, job).await.status, expected);
+        }
+        // Trying a failed file again leaves the others downloading.
+        let mut failed = file("b.png", None);
+        failed.status = ItemStatus::Failed;
+        queue(
+            &rig.core,
+            "more",
+            vec![under_way(ItemStatus::Active), failed],
+        );
+        engine.state.lock().jobs.last_mut().unwrap().status = JobStatus::Running;
+        engine.act("more", JobAction::Retry);
+        assert_eq!(engine.job("more").unwrap().status, JobStatus::Running);
     }
 
     #[tokio::test]

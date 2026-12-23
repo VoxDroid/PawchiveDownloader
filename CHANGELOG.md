@@ -110,6 +110,9 @@ All notable changes to Pawchive Downloader. The format follows
   or written over it with "Replace it". Now the second gets the ID of its post
   in the name. Two files with one name in the same post are numbered, and what
   a post shares elsewhere has a folder of its own there (`<post ID>_Links`).
+- **A download that is running says so.** When every file had started while
+  the posts were still being looked up, as with a single post, the list showed
+  "Queued" with no speed and no file name until the job was done.
 - **Back on Android** goes from a post to its creator and on to the start, as
   the arrow in the app does, and from the start it always leaves the app
   running, so downloads go on. It used to leave the app from any post, and
