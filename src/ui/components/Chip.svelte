@@ -18,7 +18,7 @@
   type="button"
   class="chip"
   class:active
-  title={label}
+  data-tip={label}
   {disabled}
   aria-pressed={active}
   {onclick}

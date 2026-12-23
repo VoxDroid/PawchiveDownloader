@@ -40,7 +40,10 @@
   let dialog = $state<HTMLDivElement>();
 
   $effect(() => {
-    if (open) return takeFocus(dialog!.querySelector<HTMLElement>('.primary, .danger, button'));
+    if (open) {
+      const first = (what: string) => dialog!.querySelector<HTMLElement>(what);
+      return takeFocus(first('[data-focus]') ?? first('.primary, .danger, button'));
+    }
   });
 
   function handleKeydown(e: KeyboardEvent) {

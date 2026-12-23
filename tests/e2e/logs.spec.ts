@@ -37,9 +37,9 @@ test('lines are shown by level and searched, details included', async ({ page })
   await level(page, 'Errors').click();
   await search(page).fill('503');
   await expect(lines(page)).toHaveText(/error\s*Failed\s*HTTP 503 from the node/);
-  await expect(lines(page)).toHaveAttribute('title', 'HTTP 503 from the node');
+  await expect(lines(page)).toHaveAttribute('data-tip', 'HTTP 503 from the node');
   await search(page).fill('started');
-  await expect(lines(page)).toHaveAttribute('title', 'Started');
+  await expect(lines(page)).toHaveAttribute('data-tip', 'Started');
   await search(page).fill('nothing like it');
   await expect(page.getByRole('heading', { name: 'No log lines' })).toBeVisible();
   await expect(button(page, 'Copy')).toBeDisabled();

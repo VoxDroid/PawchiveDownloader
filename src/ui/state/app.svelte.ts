@@ -269,6 +269,11 @@ export function isFinished(job: JobSummary): boolean {
   return job.status === 'done' || job.status === 'failed' || job.status === 'cancelled';
 }
 
+/** How much of a download is there: the files so far and parts of the running ones. */
+export function filesDone({ stats: s }: JobSummary): number {
+  return s.done + s.failed + s.skipped + (s.partial ?? 0);
+}
+
 export function overallProgress(jobs: readonly JobSummary[]): {
   active: number;
   ratio: number;
@@ -281,7 +286,7 @@ export function overallProgress(jobs: readonly JobSummary[]): {
   let total = 0;
   let speed = 0;
   for (const job of running) {
-    done += job.stats.done + job.stats.failed + job.stats.skipped + (job.stats.partial ?? 0);
+    done += filesDone(job);
     total += job.stats.total;
     speed += job.speed;
   }

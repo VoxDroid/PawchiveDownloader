@@ -34,6 +34,8 @@
     onchange: (next: Set<string>) => void;
     /** Told which post was picked or reached last, for the details beside. */
     onfocus?: (post: Post) => void;
+    /** Scrolls by itself beside other things, instead of with the page. */
+    fixed?: boolean;
   }
 
   let {
@@ -46,6 +48,7 @@
     keyOf = (p: Post) => p.id,
     onchange,
     onfocus,
+    fixed = false,
   }: Props = $props();
   let last: string | null = null;
 
@@ -131,14 +134,14 @@
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'a') {
       event.preventDefault();
       onchange(new Set([...selected, ...shown.map(keyOf)]));
-    } else if (event.key === 'ArrowDown' && event.target === document.body) {
+    } else if (event.key === 'ArrowDown' && (event.target as HTMLElement).matches('body, .view')) {
       event.preventDefault();
       list.querySelector<HTMLElement>('[role="option"]')?.focus();
     }
   }
 
   // Another way of showing them, or a new width, starts at a fresh list.
-  const layout = $derived(kind === 'grid' ? `grid${columns}` : kind);
+  const layout = $derived(`${kind === 'grid' ? `grid${columns}` : kind} ${fixed}`);
   $effect(() => {
     void layout;
     untrack(() => (last = null));
@@ -155,7 +158,7 @@
   {/if}
 {/snippet}
 
-<div class="posts {kind}">
+<div class="posts {kind}" class:fixed>
   {#if kind === 'table'}
     <div class="head columns">
       <span></span>
@@ -190,7 +193,13 @@
     {#key layout}
       <div class="come">
         {#if kind === 'grid'}
-          <VirtualList items={tiles} rowHeight={side + NAME} key={(row) => id(row[0]!)} {empty}>
+          <VirtualList
+            flow={!fixed}
+            items={tiles}
+            rowHeight={side + NAME}
+            key={(row) => id(row[0]!)}
+            {empty}
+          >
             {#snippet row(posts)}
               <div class="tiles" style:gap="{GAP}px" style:--n={columns} style:--gap="{GAP}px">
                 {#each posts as post, i (`${id(post)}#${i}`)}
@@ -208,7 +217,7 @@
             {/snippet}
           </VirtualList>
         {:else if kind === 'table'}
-          <VirtualList items={shown} rowHeight={38} key={id} {empty}>
+          <VirtualList flow={!fixed} items={shown} rowHeight={38} key={id} {empty}>
             {#snippet row(post)}
               <PostLine
                 {post}
@@ -222,7 +231,7 @@
             {/snippet}
           </VirtualList>
         {:else}
-          <VirtualList items={posts} rowHeight={76} key={id} {empty}>
+          <VirtualList flow={!fixed} items={posts} rowHeight={76} key={id} {empty}>
             {#snippet row(post)}
               <PostRow
                 {post}
@@ -252,18 +261,26 @@
   }
   .posts {
     container-type: inline-size;
+  }
+  .fixed {
     display: grid;
     grid-template-rows: minmax(0, 1fr);
-    min-height: 280px;
-    height: min(62vh, calc(100vh - 360px));
-  }
-  .table {
-    grid-template-rows: auto minmax(0, 1fr);
-  }
-  .list,
-  .come {
     min-height: 0;
     height: 100%;
+  }
+  .fixed.table {
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  .fixed :is(.list, .come) {
+    min-height: 0;
+    height: 100%;
+  }
+  /* The keys never leave a post behind the download bar. */
+  .posts :global([role='option']) {
+    scroll-margin-block: 44px 120px;
+  }
+  .fixed :global([role='option']) {
+    scroll-margin-block: 0;
   }
   .come {
     animation: come var(--dur-slow) var(--spring);
@@ -277,6 +294,8 @@
   .tiles {
     display: grid;
     grid-template-columns: repeat(var(--n), minmax(0, 1fr));
+    /* As high as its row, however tall a picture is. */
+    grid-template-rows: minmax(0, 1fr);
     height: 100%;
     padding-bottom: var(--gap);
   }
@@ -304,6 +323,10 @@
     }
   }
   .head {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    background: var(--bg);
     align-items: center;
     height: 36px;
     color: var(--text-dim);

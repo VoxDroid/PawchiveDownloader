@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { on as listen } from 'svelte/events';
+  import { keepTab, takeFocus } from './ui/actions/focus';
   import { crossfade, fade, fly, slide } from 'svelte/transition';
   import {
     app,
@@ -243,6 +244,7 @@
   $effect(() => {
     return listen(narrowQuery, 'change', () => (shell.narrow = narrowQuery.matches));
   });
+  let mainHeight = $state(0);
   const phone = $derived(isPhone());
   const compact = $derived(isCompact());
   const titleBar = $derived(hasTitleBar());
@@ -398,6 +400,26 @@
     shell.menuOpen = false;
   });
 
+  /** The keys work in the menu while it is open, and go back after it. */
+  function menuKeys(node: HTMLElement) {
+    const links = [...node.querySelectorAll<HTMLElement>('a')];
+    const giveBack = takeFocus(node.querySelector<HTMLElement>('.active'));
+    const off = listen(node, 'keydown', (event) => {
+      const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
+      if (event.key === 'Tab') keepTab(node, event);
+      if (!step) return;
+      event.preventDefault();
+      const at = links.indexOf(document.activeElement as HTMLElement);
+      links[(at + step + links.length) % links.length]!.focus();
+    });
+    return {
+      destroy() {
+        off();
+        giveBack();
+      },
+    };
+  }
+
   function onwindowkeydown(event: KeyboardEvent) {
     if (shell.menuOpen && event.key === 'Escape') {
       event.preventDefault();
@@ -430,7 +452,10 @@
     data-tip-side="right"
     onclick={(e) => {
       e.preventDefault();
-      go(item.id);
+      shell.menuOpen = false;
+      // Once more on Browse leads to its start.
+      if (item.id === 'browse' && onBrowse) shell.browseHome();
+      else go(item.id);
     }}
   >
     {#if router.route === item.id && !phone}{@render stroke()}{/if}
@@ -558,6 +583,8 @@
 
     <main
       bind:this={scroller}
+      bind:clientHeight={mainHeight}
+      style:--main-h="{mainHeight}px"
       {onscroll}
       class:flush={onBrowse}
       style:--page-width={onBrowse ? '1600px' : '1040px'}
@@ -623,11 +650,11 @@
             <span class="bar"><span></span></span>
           </button>
         {/if}
-        <div class="links">
+        <div class="links" use:fitText={app.locale}>
           <!-- The line above leads to Downloads while something runs. -->
           {#each FOOT.filter((id) => id !== 'downloads' || !progress.active) as id (id)}
             <button onclick={() => go(id)}>
-              {label(id)}
+              <span class="fits" data-fit>{label(id)}</span>
               {#if id === 'watchlist' && app.watchNew > 0}
                 <span class="pct mono-num">{app.watchNew}</span>
               {/if}
@@ -648,6 +675,7 @@
       <nav
         class="menu"
         aria-label={t('window.pages')}
+        use:menuKeys
         transition:fly={{ y: -24, duration: motion(360), easing: spring }}
       >
         <ul>
@@ -1070,12 +1098,20 @@
     padding: 4px 10px 6px;
   }
   .links button {
+    display: flex;
+    gap: 6px;
+    min-width: 0;
     padding: 9px 8px;
     border: 0;
     border-radius: var(--radius-sm);
     background: none;
     font-weight: 500;
     transition: transform var(--dur) var(--spring);
+  }
+  .fits {
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
   }
   .links button:hover {
     color: var(--accent-strong);

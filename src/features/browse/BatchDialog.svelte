@@ -98,6 +98,7 @@
   <p>{t('batch.body')}</p>
   <textarea
     class="links selectable"
+    data-focus
     rows="8"
     spellcheck="false"
     placeholder={PLACEHOLDER}

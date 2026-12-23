@@ -18,9 +18,11 @@
     key: (item: T) => string;
     row: Snippet<[T]>;
     empty?: Snippet;
+    /** Part of the page and scrolled with it, instead of scrolling by itself. */
+    flow?: boolean;
   }
 
-  let { items, rowHeight, key, row, empty }: Props = $props();
+  let { items, rowHeight, key, row, empty, flow = false }: Props = $props();
 
   const BLOCK = 50;
 
@@ -49,15 +51,27 @@
   );
 
   onMount(() => {
-    const observer = new ResizeObserver(() => (height = viewport.clientHeight));
+    const scroller = flow ? viewport.closest('main')! : viewport;
+    const look = () => {
+      height = scroller.clientHeight;
+      scrollTop = flow
+        ? Math.max(0, scroller.getBoundingClientRect().top - viewport.getBoundingClientRect().top)
+        : viewport.scrollTop;
+    };
+    const observer = new ResizeObserver(look);
     observer.observe(viewport);
-    return () => observer.disconnect();
+    observer.observe(scroller);
+    scroller.addEventListener('scroll', look, { passive: true });
+    return () => {
+      observer.disconnect();
+      scroller.removeEventListener('scroll', look);
+    };
   });
 
   // Keep the scroll position valid when the list shrinks (e.g. filtering).
   $effect(() => {
     const max = Math.max(0, items.length * rowHeight - height);
-    if (scrollTop > max) viewport.scrollTop = max;
+    if (!flow && scrollTop > max) viewport.scrollTop = max;
   });
 
   export function scrollToIndex(index: number) {
@@ -65,7 +79,7 @@
   }
 </script>
 
-<div class="viewport" bind:this={viewport} onscroll={() => (scrollTop = viewport.scrollTop)}>
+<div class="viewport" class:flow bind:this={viewport}>
   {#if items.length === 0 && empty}
     {@render empty()}
   {:else}
@@ -90,9 +104,12 @@
   .viewport {
     position: relative;
     overflow-y: auto;
-    overscroll-behavior: contain;
     height: 100%;
     min-height: 0;
+  }
+  .flow {
+    height: auto;
+    overflow: visible;
   }
   .spacer {
     position: relative;

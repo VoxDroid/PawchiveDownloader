@@ -301,7 +301,7 @@
                     onclick={() => act(job.id, 'down')}
                   />
                 {/if}
-                {#if job.status !== 'done'}
+                {#if isLive(job.status)}
                   <IconButton
                     size="sm"
                     icon="folderOpen"
@@ -311,8 +311,8 @@
                   />
                 {/if}
               </span>
-              <!-- Once it is done, where it went is what there is to do. -->
-              {#if job.status === 'done'}
+              <!-- Once it is over, where it went is what there is to do. -->
+              {#if !isLive(job.status)}
                 <Button size="sm" variant="ghost" onclick={() => openFolder(job.folder)}>
                   {t('downloads.openFolder')}
                 </Button>
@@ -369,9 +369,9 @@
                         <div class="item {item.status}">
                           <Icon name={ITEM_ICON[item.status]} />
                           <div class="item-main">
-                            <span class="truncate" title={item.path}>{item.label}</span>
+                            <span class="truncate" data-tip={item.path}>{item.label}</span>
                             {#if item.error || item.skipReason}
-                              <span class="item-note truncate" title={item.error}>
+                              <span class="item-note truncate" data-tip={item.error}>
                                 {item.skipReason
                                   ? t(`skip.${item.skipReason}`)
                                   : describeError(item.error)}

@@ -18,6 +18,8 @@ export const shell = $state({
   atHome: true,
   /** One page back in Browse. */
   browseBack: null as (() => void) | null,
+  /** Back to the start of Browse. */
+  browseHome: () => {},
 });
 
 export function isPhone(): boolean {

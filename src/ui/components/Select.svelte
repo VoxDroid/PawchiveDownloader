@@ -203,7 +203,7 @@
     background: var(--bg-elev-2);
     color: var(--text);
     font-size: var(--fs-md);
-    cursor: pointer;
+    cursor: default;
     transition:
       border-color var(--dur-fast) var(--ease),
       box-shadow var(--dur-fast) var(--ease);
@@ -266,7 +266,7 @@
     height: 34px;
     padding: 0 10px;
     border-radius: 6px;
-    cursor: pointer;
+    cursor: default;
   }
   .option.active {
     background: var(--stroke);

@@ -52,9 +52,14 @@ All notable changes to Pawchive Downloader. The format follows
   apart. The logo takes the colors of the theme and the look.
 - All eleven themes and six hand-drawn looks were done again for the new
   design. Your theme, accent and look stay as they are.
-- The app draws its own title bar, dropdowns and tooltips (with the keys
-  shown as keys), and pages, buttons and lists move more smoothly. Animations
-  still follow the setting and the system's reduced motion.
+- The app draws its own title bar, scrollbars, dropdowns, color picker and
+  tooltips (with the keys shown as keys), and pages, buttons and lists move
+  more smoothly. Animations still follow the setting and the system's reduced
+  motion.
+- What belongs to a web browser is gone: F5 no longer reloads the window,
+  Ctrl+P no longer prints it, and a link held with Ctrl or Shift opens in the
+  app instead of a window of its own.
+- **Fast mode** says what it does: posts open with every file picked.
 - The request to support the project is a line after a larger download and on
   the About page instead of a card in Downloads.
 - docs/COMPARISON.md checked again on 11 December 2026 against each
@@ -105,6 +110,16 @@ All notable changes to Pawchive Downloader. The format follows
 
 ### Fixed
 
+- The Library showed files kept in one folder per creator under a creator
+  that does not exist when it had no record of them. They now stand with
+  their posts.
+- A post's date is the same in the app and in the name of its folder,
+  wherever you are.
+- The progress of a download no longer counts canceled files as saved.
+- Statistics names the months in the app's language, and durations in
+  Japanese are in Japanese.
+- Settings > Network says that nothing connects while a custom proxy is
+  chosen without an address.
 - **Files of different posts are all kept, whatever the folders.** With a
   folder for each creator, a file with the same name as one of another post was
   left out, or written over it with "Replace it"; so could comments,

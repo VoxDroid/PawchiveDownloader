@@ -3,7 +3,7 @@
   import { api } from '../../lib/api';
   import { pageUrls, serviceLabel } from '../../lib/urls';
   import type { LibraryCheck, LibraryStats } from '../../lib/types';
-  import { fmt, t } from '../../ui/state/app.svelte';
+  import { app, fmt, t } from '../../ui/state/app.svelte';
   import { go, openLink } from '../../ui/state/router.svelte';
   import { toast } from '../../ui/state/toasts.svelte';
   import { describeError } from '../../ui/state/errors';
@@ -42,7 +42,9 @@
   const kindPeak = $derived(Math.max(1, ...kinds.map(([, n]) => n)));
   const monthLabel = (month: string) => {
     const [y, m] = month.split('-').map(Number);
-    return new Date(y!, m! - 1, 1).toLocaleDateString(undefined, { month: 'short' });
+    return new Date(y!, m! - 1, 1).toLocaleDateString(app.locale.replace('_', '-'), {
+      month: 'short',
+    });
   };
 
   async function check() {
@@ -206,7 +208,11 @@
         <ul class="missing">
           {#each report.posts.slice(0, 50) as p (p.post)}
             <li>
-              <button class="truncate" title={p.example} onclick={() => openLink(postUrl(p.post))}>
+              <button
+                class="truncate"
+                data-tip={p.example}
+                onclick={() => openLink(postUrl(p.post))}
+              >
                 {p.example}
               </button>
               <span class="faint mono-num">{p.count}</span>
@@ -298,7 +304,7 @@
     font-size: var(--fs-sm);
   }
   .table summary {
-    cursor: pointer;
+    cursor: default;
     color: var(--text-dim);
   }
   .table table {

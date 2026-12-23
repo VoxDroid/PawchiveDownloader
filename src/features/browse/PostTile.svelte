@@ -107,7 +107,7 @@
     grid-template-rows: minmax(0, 1fr) 40px;
     min-width: 0;
     outline: none;
-    cursor: pointer;
+    cursor: default;
     transition: transform var(--dur) var(--spring);
   }
   .pic:active {

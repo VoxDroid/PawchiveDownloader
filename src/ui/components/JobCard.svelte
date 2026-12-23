@@ -4,7 +4,7 @@
   import { api } from '../../lib/api';
   import { timeLeft } from '../../lib/eta';
   import { describeError } from '../state/errors';
-  import { fmt, t } from '../state/app.svelte';
+  import { filesDone, fmt, t } from '../state/app.svelte';
   import { toast } from '../state/toasts.svelte';
   import { openLink } from '../state/router.svelte';
   import IconButton from './IconButton.svelte';
@@ -24,10 +24,9 @@
   const finished = $derived(
     job.status === 'done' || job.status === 'failed' || job.status === 'cancelled',
   );
-  const settled = $derived(s.done + s.failed + s.skipped + s.cancelled);
   // Finished items plus how far the running ones are, so the bar moves
   // during big files instead of jumping when each one completes.
-  const progress = $derived(s.total ? Math.min(1, (settled + (s.partial ?? 0)) / s.total) : 0);
+  const progress = $derived(s.total ? Math.min(1, filesDone(job) / s.total) : 0);
   // Some files saved, some not: a warning rather than a plain failure.
   const partial = $derived(
     (job.status === 'done' || job.status === 'failed') && s.failed > 0 && s.done > 0,
@@ -122,7 +121,7 @@
   <Progress
     value={progress}
     indeterminate={(job.status === 'resolving' && s.total === 0) ||
-      (job.status === 'queued' && settled === 0)}
+      (job.status === 'queued' && progress === 0)}
     {tone}
     height={8}
     label={job.title}
@@ -162,9 +161,9 @@
             {t(left.rough ? 'jobs.about' : 'jobs.eta', { time: fmt.duration(left.ms) })}
           </span>{/if}
         {#if job.current.length && job.status === 'running'}
-          <span class="current truncate" title={job.current.join('\n')}>{job.current[0]}</span>
+          <span class="current truncate" data-tip={job.current.join('\n')}>{job.current[0]}</span>
           {#if job.current.length > 1}
-            <span title={job.current.join('\n')}>+{job.current.length - 1}</span>
+            <span data-tip={job.current.join('\n')}>+{job.current.length - 1}</span>
           {/if}
         {/if}
       {/if}

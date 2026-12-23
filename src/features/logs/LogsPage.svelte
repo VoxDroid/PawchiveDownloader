@@ -156,7 +156,7 @@
 <div class="console">
   <VirtualList bind:this={list} items={shown} rowHeight={36} key={(e) => String(e.id)}>
     {#snippet row(entry)}
-      <div class={`line ${entry.level}`} title={entry.detail ?? entry.message}>
+      <div class={`line ${entry.level}`} data-tip={entry.detail ?? entry.message}>
         <span class="time mono-num">{time(entry.at)}</span>
         <span class="lvl">{entry.level}</span>
         <span class="msg truncate">

@@ -36,8 +36,44 @@ test.describe('on a computer', () => {
     await sends(page, { theme: 'plum' });
     await here.getByRole('button', { name: '#3ccf91' }).click();
     await sends(page, { accent: '#3ccf91' });
-    await here.locator('input[type=color]').fill('#123456');
+    // A color of one's own: typed, or picked with the mouse or the keys.
+    const own = here.getByRole('button', { name: 'Custom color' });
+    const palette = page.getByRole('dialog', { name: 'Custom color' });
+    const field = palette.getByRole('textbox');
+    await own.click();
+    await field.fill('nice');
+    await field.press('Enter');
+    await expect(field).toHaveAttribute('aria-invalid', 'true');
+    await field.fill('123456');
+    await field.press('Enter');
     await sends(page, { accent: '#123456' });
+    await expect(palette).toHaveCount(0);
+    await own.click();
+    await expect(field).toHaveValue('#123456');
+    const colors = palette.getByRole('group').getByRole('button');
+    await expect(colors).toHaveCount(60);
+    await expect(colors.first()).toBeFocused();
+    for (const key of ['ArrowUp', 'ArrowRight', 'ArrowDown', 'ArrowLeft', 'x']) {
+      await page.keyboard.press(key);
+    }
+    await expect(colors.nth(12)).toBeFocused();
+    const color = await colors.nth(12).getAttribute('aria-label');
+    await page.keyboard.press('Enter');
+    await sends(page, { accent: color });
+    await expect(own).toBeFocused();
+    // Left alone with Escape, a click beside it, or the Tab key.
+    await own.click();
+    await expect(colors.nth(12)).toHaveAttribute('aria-pressed', 'true');
+    await page.keyboard.press('Escape');
+    await expect(palette).toHaveCount(0);
+    await own.click();
+    await page.mouse.click(5, 300);
+    await expect(palette).toHaveCount(0);
+    await own.click();
+    await page.keyboard.press('Shift+Tab');
+    await page.keyboard.press('Shift+Tab');
+    await expect(palette).toHaveCount(0);
+    expect(await last(page, 'update_settings')).toEqual({ patch: { accent: color } });
     await here.getByRole('button', { name: 'Sketchbook', exact: true }).click();
     await sends(page, { look: 'sketchbook' });
     await expect(here.getByText('Sketchbook brings its own colors.')).toBeVisible();

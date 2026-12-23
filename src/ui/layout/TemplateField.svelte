@@ -49,7 +49,7 @@
         <button
           type="button"
           class="token"
-          title={t(`token.${token}`)}
+          data-tip={t(`token.${token}`)}
           onclick={() => commit(`${draft}{${token}}`)}
         >
           {`{${token}}`}<span>{t(`token.${token}`)}</span>
