@@ -77,7 +77,15 @@ export interface Creator {
 
 export type PageRef =
   | { kind: 'post'; service: string; creatorId: string; postId: string }
-  | { kind: 'creator'; service: string; creatorId: string; offset: number; query: string | null }
+  | {
+      kind: 'creator';
+      service: string;
+      creatorId: string;
+      offset: number;
+      query: string | null;
+      /** Only the posts with this tag. */
+      tag?: string | null;
+    }
   | { kind: 'listing'; offset: number; query: string | null; site?: SiteId }
   | { kind: 'other' };
 
@@ -188,6 +196,9 @@ export interface PostFilter {
   fileSkipWords: string[];
   extensions: string[];
   skipExtensions: string[];
+  /** Files smaller or larger than this are skipped (KB); 0 is any size. */
+  minSizeKb: number;
+  maxSizeKb: number;
   /** Newest posts a creator scan takes; 0 is no limit. */
   maxPosts: number;
 }
@@ -199,6 +210,8 @@ export const EMPTY_FILTER: Readonly<PostFilter> = Object.freeze({
   fileSkipWords: [],
   extensions: [],
   skipExtensions: [],
+  minSizeKb: 0,
+  maxSizeKb: 0,
   maxPosts: 0,
 } satisfies PostFilter);
 
@@ -209,6 +222,8 @@ export function isFilterEmpty(f: PostFilter): boolean {
     !f.fileSkipWords.length &&
     !f.extensions.length &&
     !f.skipExtensions.length &&
+    !f.minSizeKb &&
+    !f.maxSizeKb &&
     !f.maxPosts
   );
 }
@@ -244,6 +259,10 @@ export interface Settings {
   saveLinks: boolean;
   saveComments: boolean;
   saveAnnouncements: boolean;
+  /** Also what older versions of edited posts had. */
+  saveOlder: boolean;
+  /** Give files the date of their post. */
+  postDates: boolean;
   categories: Record<FileCategory, boolean>;
   speedLimitKbps: number;
   keepAwake: boolean;
@@ -314,6 +333,8 @@ export const DEFAULT_SETTINGS: Readonly<Settings> = Object.freeze({
   saveLinks: true,
   saveComments: false,
   saveAnnouncements: false,
+  saveOlder: false,
+  postDates: false,
   categories: Object.fromEntries(FILE_CATEGORIES.map((c) => [c, true])) as Record<
     FileCategory,
     boolean
@@ -367,7 +388,7 @@ export function resolveLocale(preference: Settings['language'], uiLanguage: stri
 export type JobStatus =
   'resolving' | 'queued' | 'running' | 'paused' | 'done' | 'failed' | 'cancelled';
 export type ItemStatus = 'pending' | 'active' | 'done' | 'failed' | 'skipped' | 'cancelled';
-export type SkipReason = 'duplicate' | 'preview-only' | 'no-relay' | 'exists' | 'empty';
+export type SkipReason = 'duplicate' | 'preview-only' | 'no-relay' | 'exists' | 'empty' | 'size';
 export type JobAction =
   'pause' | 'resume' | 'cancel' | 'retry' | 'redownload' | 'remove' | 'top' | 'up' | 'down';
 
@@ -475,6 +496,7 @@ export interface JobOverrides {
   saveMetadata?: boolean;
   saveComments?: boolean;
   saveAnnouncements?: boolean;
+  saveOlder?: boolean;
   downloadLinks?: boolean;
   previewOnly?: PreviewOnlyAction;
   skipDownloaded?: boolean;
@@ -503,6 +525,8 @@ export type JobRequest =
       service: string;
       creatorId: string;
       query?: string | null;
+      /** Only posts with this tag. */
+      tag?: string | null;
       postIds?: string[];
       since?: string | null;
       until?: string | null;

@@ -1237,5 +1237,19 @@
   "creator.downloadAllCount_other": "Télécharger les {count} publications",
   "nav.running_one": "{count} en cours",
   "nav.running_many": "{count} en cours",
-  "nav.running_other": "{count} en cours"
+  "nav.running_other": "{count} en cours",
+  "creator.tagged": "Publications avec #{tag}",
+  "creator.showAll": "Tout afficher",
+  "post.tagHint": "Afficher les publications de ce créateur avec ce tag",
+  "settings.older": "Anciennes versions des publications modifiées",
+  "settings.olderHint": "Quand une publication a été modifiée, enregistre aussi ses fichiers et textes d'avant, dans un dossier « Older versions ». Demande une requête de plus par publication modifiée.",
+  "settings.postDates": "Donner aux fichiers la date de la publication",
+  "settings.postDatesHint": "La date de chaque fichier devient le jour de la publication, pour les trier dans cet ordre. La bibliothèque suit aussi cette date.",
+  "filter.minSize": "Fichier le plus petit",
+  "filter.maxSize": "Fichier le plus grand",
+  "filter.anySize": "Toutes les tailles",
+  "skip.size": "Pas la taille demandée",
+  "creator.loadedSoFar_one": "{count} publication chargée jusqu'ici",
+  "creator.loadedSoFar_other": "{count} publications chargées jusqu'ici",
+  "creator.loadedSoFar_many": "{count} publications chargées jusqu'ici"
 }

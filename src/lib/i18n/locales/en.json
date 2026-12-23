@@ -1166,5 +1166,18 @@
   "creator.downloadAllCount_one": "Download {count} post",
   "creator.downloadAllCount_other": "Download all {count} posts",
   "nav.running_one": "{count} running",
-  "nav.running_other": "{count} running"
+  "nav.running_other": "{count} running",
+  "creator.tagged": "Posts tagged #{tag}",
+  "creator.showAll": "Show all posts",
+  "post.tagHint": "Show this creator's posts with this tag",
+  "settings.older": "Older versions of edited posts",
+  "settings.olderHint": "When a post was edited, also saves the files and texts it had before, in a folder \"Older versions\". Takes one more request per edited post.",
+  "settings.postDates": "Files get the post's date",
+  "settings.postDatesHint": "Sets each file's date to the day the post was published, so they sort in the order they were posted. The Library sorts by it too.",
+  "filter.minSize": "Smallest file",
+  "filter.maxSize": "Largest file",
+  "filter.anySize": "Any size",
+  "skip.size": "Not the size you asked for",
+  "creator.loadedSoFar_one": "{count} post loaded so far",
+  "creator.loadedSoFar_other": "{count} posts loaded so far"
 }

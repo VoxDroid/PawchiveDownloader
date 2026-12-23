@@ -30,6 +30,10 @@ describe('text helpers', () => {
   });
 
   it('builds page links with encoding', () => {
+    expect(pageUrls.creator('fanbox@kemono', '1', 'a b')).toBe(
+      'https://kemono.cr/fanbox/user/1?tag=a%20b',
+    );
+    expect(pageUrls.creator('fanbox', '1', null)).toBe('https://pawchive.pw/fanbox/user/1');
     expect(pageUrls.post('patreon', '1', '2')).toBe('https://pawchive.pw/patreon/user/1/post/2');
     expect(pageUrls.creator('fanbox', 'a b')).toBe('https://pawchive.pw/fanbox/user/a%20b');
     expect(pageUrls.icon('patreon', '1')).toBe('https://pawchive.pw/icons/patreon/1');

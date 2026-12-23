@@ -1237,5 +1237,19 @@
   "creator.downloadAllCount_other": "Baixar todos os {count} posts",
   "nav.running_one": "{count} em andamento",
   "nav.running_many": "{count} em andamento",
-  "nav.running_other": "{count} em andamento"
+  "nav.running_other": "{count} em andamento",
+  "creator.tagged": "Publicações com #{tag}",
+  "creator.showAll": "Mostrar todas",
+  "post.tagHint": "Mostrar as publicações deste criador com esta tag",
+  "settings.older": "Versões antigas de publicações editadas",
+  "settings.olderHint": "Quando uma publicação foi editada, salva também os arquivos e textos que ela tinha antes, em uma pasta \"Older versions\". Faz uma requisição a mais por publicação editada.",
+  "settings.postDates": "Arquivos com a data da publicação",
+  "settings.postDatesHint": "A data de cada arquivo passa a ser o dia da publicação, para ordená-los assim. A biblioteca também usa essa data.",
+  "filter.minSize": "Menor arquivo",
+  "filter.maxSize": "Maior arquivo",
+  "filter.anySize": "Qualquer tamanho",
+  "skip.size": "Não tem o tamanho pedido",
+  "creator.loadedSoFar_one": "{count} publicação carregada até agora",
+  "creator.loadedSoFar_other": "{count} publicações carregadas até agora",
+  "creator.loadedSoFar_many": "{count} publicações carregadas até agora"
 }

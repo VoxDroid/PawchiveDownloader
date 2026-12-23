@@ -78,9 +78,11 @@ export const pageUrls = {
     const s = splitService(service);
     return `${siteOrigin(s.site)}/${e(s.service)}/user/${e(creatorId)}/post/${e(postId)}`;
   },
-  creator: (service: string, creatorId: string) => {
+  /** The creator's posts, or only those with a tag. */
+  creator: (service: string, creatorId: string, tag?: string | null) => {
     const s = splitService(service);
-    return `${siteOrigin(s.site)}/${e(s.service)}/user/${e(creatorId)}`;
+    const page = `${siteOrigin(s.site)}/${e(s.service)}/user/${e(creatorId)}`;
+    return tag ? `${page}?tag=${e(tag)}` : page;
   },
   /**
    * A creator's picture. Null in the website's live demo (built with

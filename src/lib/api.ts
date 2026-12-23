@@ -137,8 +137,13 @@ export const api = {
       refresh: options.refresh ?? null,
       site: options.site ?? null,
     }),
-  getCreatorPosts: (service: string, creatorId: string, offset: number, query: string | null) =>
-    call<PostPage>('get_creator_posts', { service, creatorId, offset, query }),
+  getCreatorPosts: (
+    service: string,
+    creatorId: string,
+    offset: number,
+    query: string | null,
+    tag: string | null = null,
+  ) => call<PostPage>('get_creator_posts', { service, creatorId, offset, query, tag }),
   getRecentPosts: (offset: number, query: string | null, site: SiteId = 'pawchive') =>
     call<PostPage>('get_recent_posts', { offset, query, site }),
 

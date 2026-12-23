@@ -539,3 +539,10 @@ test.describe('the viewer', () => {
     await expect(viewer(page).getByRole('button', { name: 'Next' })).toHaveCount(0);
   });
 });
+
+test('a tag of the post opens the posts of its creator with it', async ({ page }) => {
+  await show(page);
+  await page.getByRole('button', { name: '#two' }).click();
+  await expect(page.locator('.tagged')).toContainText('Posts tagged #two');
+  expect((await calls(page, 'get_creator_posts')).at(-1)).toMatchObject({ tag: 'two' });
+});

@@ -94,6 +94,8 @@ test.describe('on a computer', () => {
       ['Save outside links', 'saveLinks', false],
       ['Save comments', 'saveComments', true],
       ['Save announcements', 'saveAnnouncements', true],
+      ['Older versions of edited posts', 'saveOlder', true],
+      ["Files get the post's date", 'postDates', true],
     ];
     for (const [name, key, value] of switches) {
       await toggle(page, name).click();

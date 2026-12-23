@@ -1095,5 +1095,17 @@
   "shortcut.selectAll": "すべての投稿を選択",
   "shortcut.extend": "投稿間を移動、Shift を押しながらで選択",
   "creator.downloadAllCount_other": "{count}件の投稿をすべてダウンロード",
-  "nav.running_other": "{count}件実行中"
+  "nav.running_other": "{count}件実行中",
+  "creator.tagged": "#{tag} の投稿",
+  "creator.showAll": "すべての投稿を表示",
+  "post.tagHint": "このクリエイターの、このタグが付いた投稿を表示",
+  "settings.older": "編集された投稿の旧バージョン",
+  "settings.olderHint": "投稿が編集されていた場合、以前のファイルと本文も「Older versions」フォルダーに保存します。編集された投稿ごとにリクエストが 1 回増えます。",
+  "settings.postDates": "ファイルの日付を投稿日にする",
+  "settings.postDatesHint": "各ファイルの日付を投稿の公開日にして、公開順に並ぶようにします。ライブラリの並び順にも使われます。",
+  "filter.minSize": "最小ファイルサイズ",
+  "filter.maxSize": "最大ファイルサイズ",
+  "filter.anySize": "制限なし",
+  "skip.size": "指定したサイズではありません",
+  "creator.loadedSoFar_other": "{count} 件まで読み込み済み"
 }

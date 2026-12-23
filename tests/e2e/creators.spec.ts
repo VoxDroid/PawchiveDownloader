@@ -387,7 +387,7 @@ test.describe('its posts', () => {
     await answer(page, { get_creator_posts: page5({ full: true }) });
     await search.fill('fog');
     await search.press('Enter');
-    await expect(loaded).toHaveText('5 of 5 loaded');
+    await expect(loaded).toHaveText('5 posts loaded so far');
     await page.getByRole('button', { name: 'Load all' }).click();
     await expect(page.getByText('Loading posts, 5 so far')).toBeVisible();
     await page.getByRole('button', { name: 'Stop', exact: true }).click();
@@ -401,7 +401,7 @@ test.describe('its posts', () => {
     await answer(page, { get_creator_posts: { fail: 'timed out' } });
     await page.getByRole('button', { name: 'Load all' }).click();
     await expect(page.locator('.toast.error')).toBeVisible();
-    await expect(loaded).toHaveText('5 of 5 loaded');
+    await expect(loaded).toHaveText('5 posts loaded so far');
   });
 
   test('show even when the site sends one twice, and stay in sight when filtered', async ({
@@ -750,4 +750,30 @@ test.describe('the creator search', () => {
     await page.getByRole('button', { name: 'Retry' }).click();
     await expect(results(page).getByRole('listitem').first()).toBeVisible();
   });
+});
+
+test('a tag shows and downloads only the posts with it', async ({ page }) => {
+  await show(page);
+  const tagged = page.locator('.tagged');
+  await expect(tagged).toHaveCount(0);
+  await answer(page, { get_creator_posts: page5({ posts: [POSTS[1]] }) });
+  const link = page.locator('.linkbar input');
+  await link.fill(`${CREATOR}?tag=Fan%20Art`);
+  await link.press('Enter');
+  await expect(tagged).toContainText('Posts tagged #Fan Art');
+  await expect(row(page, 'Bravo')).toBeVisible();
+  const last = async () => (await calls(page, 'get_creator_posts')).at(-1);
+  expect(await last()).toMatchObject({ tag: 'Fan Art', query: null });
+  // What is shown is what is downloaded.
+  const matching = go(page).filter({ hasText: 'Download matching posts' });
+  await matching.click();
+  await expect.poll(() => queued(page)).toMatchObject([{ tag: 'Fan Art', query: null }]);
+  // All of them are one button away: the page opened before is still there.
+  await tagged.getByRole('button', { name: 'Show all posts' }).click();
+  await expect(tagged.filter({ visible: true })).toHaveCount(0);
+  await expect(row(page, 'Alpha').filter({ visible: true })).toBeVisible();
+  await expect(link).toHaveValue(CREATOR);
+  // The start remembers the tag as a place of its own.
+  await page.goto('/');
+  await expect(page.getByText('Aster Vale #Fan Art')).toBeVisible();
 });

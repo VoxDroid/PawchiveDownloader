@@ -751,6 +751,7 @@ export function createMockBackend(): Backend {
                 creatorId: m[2],
                 offset: 0,
                 query: null,
+                tag: new URLSearchParams(url.split('?')[1]).get('tag'),
               },
             };
           if (/\/posts\/?(\?|$)/.test(url))
@@ -816,9 +817,11 @@ export function createMockBackend(): Backend {
       else hits.sort((a, b) => b.favorited - a.favorited);
       return { creators: hits, total: hits.length, size: 99304, fetchedAt: Date.now() - 3_600_000 };
     },
-    get_creator_posts: ({ creatorId, offset, query }) => {
+    get_creator_posts: ({ creatorId, offset, query, tag }) => {
       const list = posts(String(creatorId)).filter(
-        (p) => !query || p.title.toLowerCase().includes(String(query).toLowerCase()),
+        (p) =>
+          (!query || p.title.toLowerCase().includes(String(query).toLowerCase())) &&
+          (!tag || p.tags.includes(String(tag).toLowerCase())),
       );
       const page = list.slice(Number(offset), Number(offset) + 50);
       return {

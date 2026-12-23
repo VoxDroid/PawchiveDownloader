@@ -97,7 +97,7 @@
   "settings.change": "Cambiar",
   "settings.open": "Abrir",
   "settings.fastMode": "Modo rápido",
-  "settings.fastModeHint": "Una pulsación descarga todo con tus opciones guardadas. No se pregunta nada más.",
+  "settings.fastModeHint": "Las publicaciones se abren con todos los archivos elegidos, sean del tipo que sean, listas para descargar con tus opciones guardadas.",
   "settings.speedLimit": "Límite de velocidad",
   "settings.speedLimitHint": "Limita la velocidad total para que otras aplicaciones conserven su ancho de banda.",
   "settings.unlimited": "Sin límite",
@@ -189,7 +189,7 @@
   "help.group.features": "Funciones",
   "help.group.help": "Conviene saber",
   "help.start.title": "Tu primera descarga",
-  "help.start.body": "Copia un enlace de pawchive.pw y pégalo en la barra superior de Explorar, o pulsa Ctrl+L y pégalo. Una publicación se abre con sus archivos; un creador, con sus publicaciones.\nElige lo que quieres, revisa las opciones de la barra inferior y pulsa Descargar. La descarga aparece en Descargas, donde puedes seguirla, pausarla o cancelarla.",
+  "help.start.body": "Copia un enlace de pawchive.pw y pégalo en el campo de enlace de Explorar, o pulsa Ctrl+L y pégalo. Una publicación se abre con sus archivos; un creador, con sus publicaciones.\nElige lo que quieres, revisa las opciones de la barra inferior y pulsa Descargar. La descarga aparece en Descargas, donde puedes seguirla, pausarla o cancelarla.",
   "help.post.title": "Descargar una publicación",
   "help.post.body": "Una publicación muestra todos sus archivos con miniatura. Haz clic para seleccionarlos, Mayús+clic para un rango, y usa las etiquetas de tipo para filtrar. Los archivos que ya tienes aparecen como Guardado.\nLa pestaña Texto muestra la descripción. Guardar el texto de la publicación la guarda junto a los archivos como content.txt.",
   "help.creator.title": "Descargar un creador",
@@ -476,7 +476,7 @@
   "about.step1.android": "Pega un enlace de publicación o creador en Explorar, o comparte enlaces con la app.",
   "about.step4.android": "Sigue el progreso en Descargas o en la notificación. Aunque salgas de la app, continúa.",
   "about.privacyBody.android": "Sin cuentas, rastreo ni analíticas. Tus ajustes, historial y registros se quedan en el almacenamiento de la aplicación en este dispositivo. Solo se conecta a Pawchive y, si lo activas, a GitHub para buscar actualizaciones.",
-  "help.start.body.android": "Copia un enlace de pawchive.pw y pégalo en la barra superior de Explorar, o compártelo con la app desde el navegador. Una publicación se abre con sus archivos; un creador, con sus publicaciones.\nElige lo que quieres, revisa las opciones de la barra inferior y toca Descargar. La descarga aparece en Descargas, donde puedes seguirla, pausarla o cancelarla.",
+  "help.start.body.android": "Copia un enlace de pawchive.pw y pégalo en el campo de enlace de Explorar, o compártelo con la app desde el navegador. Una publicación se abre con sus archivos; un creador, con sus publicaciones.\nElige lo que quieres, revisa las opciones de la barra inferior y toca Descargar. La descarga aparece en Descargas, donde puedes seguirla, pausarla o cancelarla.",
   "help.batch.body.android": "Lote acepta cualquier cantidad de enlaces: pégalos o importa un archivo de texto. También se abre al compartir con la app un texto con varios enlaces. Cada enlace de creador se convierte en una descarga de ese creador; las publicaciones del mismo creador se agrupan en una sola descarga.",
   "help.tray.title.android": "Segundo plano y notificaciones",
   "help.tray.body.android": "Mientras hay descargas, siguen en segundo plano aunque salgas de la app, y su progreso aparece en una notificación; al tocarla se abre la app. En Android 15 y posteriores, el sistema lo permite seis horas al día. Si Android cierra la app tras mucho tiempo en segundo plano, la cola se reanuda la próxima vez que la abras. La lista de seguimiento se revisa mientras la app está en marcha.",
@@ -604,5 +604,20 @@
   "help.layouts.title": "Distribuciones",
   "help.layouts.body": "Ajustes, Distribución cambia cómo se organiza la ventana, nunca lo que puede hacer la app. Simple es una ventana pequeña: pegar, elegir y listo. Estándar tiene el menú, las publicaciones y sus detalles uno al lado del otro. Avanzada muestra las publicaciones en una tabla que se puede ordenar, con la lista de descargas siempre a la vista. Galería pone las imágenes primero.\nDebajo puedes activar o desactivar cada parte y crear la tuya. El botón junto a Minimizar cambia a la ventana pequeña y vuelve.",
   "options.more": "Más opciones",
-  "watch.autoShort": "Automático"
+  "watch.autoShort": "Automático",
+  "creator.tagged": "Publicaciones con #{tag}",
+  "creator.showAll": "Mostrar todas",
+  "post.tagHint": "Mostrar las publicaciones de este creador con esta etiqueta",
+  "settings.older": "Versiones anteriores de publicaciones editadas",
+  "settings.olderHint": "Si una publicación se editó, guarda también los archivos y textos que tenía antes, en una carpeta «Older versions». Hace una petición más por publicación editada.",
+  "settings.postDates": "Los archivos llevan la fecha de la publicación",
+  "settings.postDatesHint": "La fecha de cada archivo pasa a ser el día de la publicación, para ordenarlos así. La biblioteca también se ordena por ella.",
+  "filter.minSize": "Archivo más pequeño",
+  "filter.maxSize": "Archivo más grande",
+  "filter.anySize": "Cualquier tamaño",
+  "skip.size": "No tiene el tamaño pedido",
+  "creator.loadedSoFar": [
+    "{count} publicación cargada hasta ahora",
+    "{count} publicaciones cargadas hasta ahora"
+  ]
 }

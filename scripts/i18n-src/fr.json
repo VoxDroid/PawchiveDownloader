@@ -97,7 +97,7 @@
   "settings.change": "Changer",
   "settings.open": "Ouvrir",
   "settings.fastMode": "Mode rapide",
-  "settings.fastModeHint": "Un clic télécharge tout avec vos options enregistrées. Rien d’autre n’est demandé.",
+  "settings.fastModeHint": "Les publications s'ouvrent avec tous les fichiers cochés, quel que soit leur type, prêtes à être téléchargées avec vos options enregistrées.",
   "settings.speedLimit": "Limite de vitesse",
   "settings.speedLimitHint": "Plafonne la vitesse totale pour que les autres applications gardent leur bande passante.",
   "settings.unlimited": "Illimitée",
@@ -189,7 +189,7 @@
   "help.group.features": "Fonctions",
   "help.group.help": "Bon à savoir",
   "help.start.title": "Votre premier téléchargement",
-  "help.start.body": "Copiez un lien depuis pawchive.pw et collez-le dans la barre en haut d'Explorer, ou appuyez sur Ctrl+L puis collez. Une publication s'ouvre avec ses fichiers, un créateur avec ses publications.\nChoisissez ce que vous voulez, vérifiez les options de la barre du bas et cliquez sur Télécharger. Le téléchargement apparaît dans Téléchargements, où vous pouvez le suivre, le mettre en pause ou l'annuler.",
+  "help.start.body": "Copiez un lien depuis pawchive.pw et collez-le dans le champ de lien d'Explorer, ou appuyez sur Ctrl+L puis collez. Une publication s'ouvre avec ses fichiers, un créateur avec ses publications.\nChoisissez ce que vous voulez, vérifiez les options de la barre du bas et cliquez sur Télécharger. Le téléchargement apparaît dans Téléchargements, où vous pouvez le suivre, le mettre en pause ou l'annuler.",
   "help.post.title": "Télécharger une publication",
   "help.post.body": "Une publication affiche tous ses fichiers avec une miniature. Cliquez pour sélectionner, Maj+clic pour une plage, et utilisez les étiquettes de type pour filtrer. Les fichiers que vous avez déjà sont marqués Enregistré.\nL'onglet Texte affiche la description. Enregistrer le texte de la publication la place à côté des fichiers sous le nom content.txt.",
   "help.creator.title": "Télécharger un créateur",
@@ -479,7 +479,7 @@
   "about.step1.android": "Collez un lien de publication ou de créateur dans Explorer, ou partagez des liens avec l'application.",
   "about.step4.android": "Suivez la progression dans Téléchargements ou dans la notification. Même en quittant l'application, cela continue.",
   "about.privacyBody.android": "Ni compte, ni pistage, ni statistiques. Vos paramètres, votre historique et vos journaux restent dans le stockage de l'application sur cet appareil. Les seules connexions vont à Pawchive et, si vous l'activez, à GitHub pour les mises à jour.",
-  "help.start.body.android": "Copiez un lien depuis pawchive.pw et collez-le dans la barre en haut d'Explorer, ou partagez-le avec l'application depuis le navigateur. Une publication s'ouvre avec ses fichiers, un créateur avec ses publications.\nChoisissez ce que vous voulez, vérifiez les options de la barre du bas et appuyez sur Télécharger. Le téléchargement apparaît dans Téléchargements, où vous pouvez le suivre, le mettre en pause ou l'annuler.",
+  "help.start.body.android": "Copiez un lien depuis pawchive.pw et collez-le dans le champ de lien d'Explorer, ou partagez-le avec l'application depuis le navigateur. Une publication s'ouvre avec ses fichiers, un créateur avec ses publications.\nChoisissez ce que vous voulez, vérifiez les options de la barre du bas et appuyez sur Télécharger. Le téléchargement apparaît dans Téléchargements, où vous pouvez le suivre, le mettre en pause ou l'annuler.",
   "help.batch.body.android": "Lot accepte autant de liens que vous voulez : collez-les ou importez un fichier texte. Il s'ouvre aussi quand vous partagez avec l'application un texte contenant plusieurs liens. Chaque lien de créateur devient un téléchargement de ce créateur ; les publications d'un même créateur sont regroupées en un téléchargement.",
   "help.tray.title.android": "Arrière-plan et notifications",
   "help.tray.body.android": "Pendant les téléchargements, ils continuent en arrière-plan même si vous quittez l'application, et leur progression s'affiche dans une notification ; un appui dessus ouvre l'application. Depuis Android 15, le système l'autorise six heures par jour. Si Android ferme l'application après un long moment en arrière-plan, la file reprend à la prochaine ouverture. La liste de suivi est vérifiée tant que l'application fonctionne.",
@@ -607,5 +607,20 @@
   "help.layouts.title": "Dispositions",
   "help.layouts.body": "Paramètres, Disposition change l'organisation de la fenêtre, jamais ce que l'application sait faire. Simple est une petite fenêtre : coller, choisir, c'est fait. Standard place le menu, les posts et leurs détails côte à côte. Avancée montre les posts dans un tableau que l'on peut trier, avec la liste des téléchargements toujours visible. Galerie met les images en avant.\nEn dessous, chaque partie peut être activée ou non pour composer la vôtre. Le bouton à côté de Réduire passe à la petite fenêtre et revient.",
   "options.more": "Plus d'options",
-  "watch.autoShort": "Automatique"
+  "watch.autoShort": "Automatique",
+  "creator.tagged": "Publications avec #{tag}",
+  "creator.showAll": "Tout afficher",
+  "post.tagHint": "Afficher les publications de ce créateur avec ce tag",
+  "settings.older": "Anciennes versions des publications modifiées",
+  "settings.olderHint": "Quand une publication a été modifiée, enregistre aussi ses fichiers et textes d'avant, dans un dossier « Older versions ». Demande une requête de plus par publication modifiée.",
+  "settings.postDates": "Donner aux fichiers la date de la publication",
+  "settings.postDatesHint": "La date de chaque fichier devient le jour de la publication, pour les trier dans cet ordre. La bibliothèque suit aussi cette date.",
+  "filter.minSize": "Fichier le plus petit",
+  "filter.maxSize": "Fichier le plus grand",
+  "filter.anySize": "Toutes les tailles",
+  "skip.size": "Pas la taille demandée",
+  "creator.loadedSoFar": [
+    "{count} publication chargée jusqu'ici",
+    "{count} publications chargées jusqu'ici"
+  ]
 }

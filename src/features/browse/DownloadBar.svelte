@@ -52,6 +52,7 @@
       filter.fileSkipWords.length +
       filter.extensions.length +
       filter.skipExtensions.length +
+      (filter.minSizeKb || filter.maxSizeKb ? 1 : 0) +
       (filter.maxPosts ? 1 : 0),
   );
 

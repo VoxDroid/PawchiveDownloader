@@ -1095,5 +1095,17 @@
   "shortcut.selectAll": "选择所有帖子",
   "shortcut.extend": "在帖子间移动，按住 Shift 可边移动边选择",
   "creator.downloadAllCount_other": "下载全部 {count} 篇帖子",
-  "nav.running_other": "{count} 个进行中"
+  "nav.running_other": "{count} 个进行中",
+  "creator.tagged": "带有 #{tag} 标签的帖子",
+  "creator.showAll": "显示所有帖子",
+  "post.tagHint": "显示该创作者带有此标签的帖子",
+  "settings.older": "已编辑帖子的旧版本",
+  "settings.olderHint": "帖子被编辑过时,把之前的文件和文字也保存到“Older versions”文件夹。每个编辑过的帖子多一次请求。",
+  "settings.postDates": "文件使用帖子的日期",
+  "settings.postDatesHint": "把每个文件的日期设为帖子的发布日期,让文件按发布顺序排列。资料库也按此日期排序。",
+  "filter.minSize": "最小文件",
+  "filter.maxSize": "最大文件",
+  "filter.anySize": "任意大小",
+  "skip.size": "不符合所选大小",
+  "creator.loadedSoFar_other": "目前已加载 {count} 篇帖子"
 }

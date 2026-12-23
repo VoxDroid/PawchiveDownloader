@@ -120,7 +120,13 @@
           ? { service: view.creator.service, id: view.creator.id, name: view.creator.name }
           : null,
         posts: [{ post: { ...post, links: [url] }, fileIndexes: [] }],
-        options: { downloadLinks: true, saveContent: 'none', saveMetadata: false },
+        options: {
+          downloadLinks: true,
+          saveContent: 'none',
+          saveMetadata: false,
+          saveComments: false,
+          saveOlder: false,
+        },
       },
       t('toast.queuedLink'),
     );
@@ -310,9 +316,15 @@
         </p>
         {#if post.tags.length}
           <div class="tags">
-            {#each post.tags.slice(0, 12) as tag, i (`${tag}:${i}`)}<span class="tag">
+            {#each post.tags.slice(0, 12) as tag, i (`${tag}:${i}`)}
+              <button
+                class="tag"
+                data-tip={t('post.tagHint')}
+                onclick={() => openLink(pageUrls.creator(post.service, post.creatorId, tag))}
+              >
                 #{tag}
-              </span>{/each}
+              </button>
+            {/each}
           </div>
         {/if}
       </div>
@@ -624,8 +636,14 @@
     margin-top: 2px;
   }
   .tag {
+    padding: 0;
+    border: 0;
+    background: none;
     font-size: var(--fs-sm);
     color: var(--text-dim);
+  }
+  .tag:hover {
+    color: var(--second);
   }
   .head-actions {
     display: flex;

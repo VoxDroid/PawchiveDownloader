@@ -1,5 +1,6 @@
 import { expect, test, type Page } from './test';
-import { menu } from './demo';
+import { answer, calls, menu } from './demo';
+import { EMPTY_FILTER } from '../../src/lib/types';
 
 const CREATOR = 'https://pawchive.pw/patreon/user/48151623';
 
@@ -375,4 +376,38 @@ test('files are organized from the Tools page and the run is undone', async ({ p
   await expect(page.getByText(/^\s*Moved \d+ files back\s*$/)).toBeVisible({ timeout: 15_000 });
   // An undone run offers no second undo.
   await expect(page.getByRole('button', { name: 'Undo', exact: true })).toHaveCount(0);
+});
+
+test('a download can leave out files that are too small or too large', async ({ page }) => {
+  // A size set by hand, or by a later version, stays among the choices.
+  await answer(page, {
+    get_settings: { patch: { filter: { ...EMPTY_FILTER, minSizeKb: 33 } } },
+  });
+  await page.goto('/');
+  await openLink(page, CREATOR);
+  await page.getByRole('button', { name: 'More options' }).click();
+  const button = page.getByRole('button', { name: /File filters/ });
+  await expect(button).toContainText('1');
+  await button.click();
+  const dialog = page.getByRole('dialog');
+  // Each rule has its room, with none over the next.
+  const boxes = await dialog.locator('.editor > *').evaluateAll((all) =>
+    all.map((el) => {
+      const inside = [...el.querySelectorAll('*')].map((e) => e.getBoundingClientRect().bottom);
+      return { top: el.getBoundingClientRect().top, bottom: Math.max(...inside, 0) };
+    }),
+  );
+  for (const [i, box] of boxes.slice(1).entries())
+    expect(box.top, `rule ${i + 1}`).toBeGreaterThanOrEqual(boxes[i]!.bottom + 8);
+  const smallest = dialog.getByRole('combobox', { name: 'Smallest file' });
+  await expect(smallest).toHaveValue('33');
+  await smallest.selectOption({ label: '100 KB' });
+  await dialog.getByRole('combobox', { name: 'Largest file' }).selectOption({ label: '500 MB' });
+  await dialog.getByRole('button', { name: 'Close' }).last().click();
+  // Both are one rule.
+  await expect(button).toContainText('1');
+  await page.locator('footer.bar .go button').click();
+  await expect
+    .poll(async () => (await calls(page, 'create_job')).at(-1))
+    .toMatchObject({ request: { options: { filter: { minSizeKb: 100, maxSizeKb: 512000 } } } });
 });

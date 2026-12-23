@@ -755,6 +755,20 @@
         onchange={(v) => set('saveAnnouncements', v)}
       />
     </SettingRow>
+    <SettingRow label={t('settings.older')} description={t('settings.olderHint')}>
+      <Switch
+        label={t('settings.older')}
+        checked={s.saveOlder}
+        onchange={(v) => set('saveOlder', v)}
+      />
+    </SettingRow>
+    <SettingRow label={t('settings.postDates')} description={t('settings.postDatesHint')}>
+      <Switch
+        label={t('settings.postDates')}
+        checked={s.postDates}
+        onchange={(v) => set('postDates', v)}
+      />
+    </SettingRow>
     <SettingRow label={t('settings.categories')} description={t('settings.categoriesHint')} stacked>
       <div class="chips">
         {#each FILE_CATEGORIES as category (category)}

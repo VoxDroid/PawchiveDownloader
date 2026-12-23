@@ -1,6 +1,6 @@
 <script lang="ts">
   import { siteSrc } from '../../lib/media';
-  import { serviceLabel } from '../../lib/urls';
+  import { pageUrls, serviceLabel } from '../../lib/urls';
   import { describeError } from '../../ui/state/errors';
   import { onMount } from 'svelte';
   import { fade, slide } from 'svelte/transition';
@@ -30,11 +30,13 @@
     service: string;
     creatorId: string;
     initialQuery: string | null;
+    /** Only the posts with this tag. */
+    tag?: string | null;
     /** Called with the creator's name once it is known. */
     ontitle?: (title: string) => void;
   }
 
-  let { service, creatorId, initialQuery, ontitle }: Props = $props();
+  let { service, creatorId, initialQuery, tag = null, ontitle }: Props = $props();
   const PAGE = 50;
 
   let view = $state<CreatorView | null>(null);
@@ -87,7 +89,7 @@
     Boolean(from || to || onlyFiles || hideDownloaded || titleFilter.trim()),
   );
   /** Not every post of the creator, also when the site did the search. */
-  const narrowed = $derived(filtered || Boolean(appliedQuery));
+  const narrowed = $derived(filtered || Boolean(appliedQuery || tag));
   /** The filters fold behind one button, so posts start higher. */
   let filtersOpen = $state(kept('pdl.creatorFilters', false));
   const activeFilters = $derived(
@@ -103,13 +105,14 @@
     appliedQuery = initialQuery;
     try {
       view = await api.getCreator(service, creatorId);
+      const title = tag ? `${view.creator.name} #${tag}` : view.creator.name;
       rememberRecent({
-        url: view.creator.url,
-        title: view.creator.name,
+        url: tag ? pageUrls.creator(service, creatorId, tag) : view.creator.url,
+        title,
         kind: 'creator',
         at: Date.now(),
       });
-      ontitle?.(view.creator.name);
+      ontitle?.(title);
       await loadMore();
       // Other accounts of the same creator; quietly absent when unavailable.
       void api
@@ -127,7 +130,7 @@
     const current = generation;
     loading = true;
     try {
-      const page = await api.getCreatorPosts(service, creatorId, offset, appliedQuery);
+      const page = await api.getCreatorPosts(service, creatorId, offset, appliedQuery, tag);
       if (current !== generation) return false;
       const seen = new Set(posts.map((p) => p.id));
       posts = [...posts, ...page.posts.filter((p) => !seen.has(p.id))];
@@ -219,6 +222,7 @@
         creatorId,
         // Picks from before this search are not in what it finds.
         query: picked.every((p) => posts.includes(p)) ? appliedQuery : null,
+        tag,
         postIds: ids,
         since: !ids && from ? `${from}T00:00:00` : null,
         until: !ids && to ? `${to}T23:59:59` : null,
@@ -313,6 +317,14 @@
     </header>
 
     <div class="toolbar">
+      {#if tag}
+        <p class="tagged">
+          <span>{t('creator.tagged', { tag })}</span>
+          <Button size="sm" onclick={() => openLink(pageUrls.creator(service, creatorId))}>
+            {t('creator.showAll')}
+          </Button>
+        </p>
+      {/if}
       <form
         class="search"
         onsubmit={(e) => {
@@ -401,11 +413,16 @@
     <div class="more">
       {#if !end || filtered}
         <span class="mono-num count">
-          {t('creator.loaded', {
-            shown: shown.length,
-            // Without a filter the question is how many there are at all.
-            total: narrowed ? posts.length : Math.max(creator.postCount ?? 0, posts.length),
-          })}
+          {#if narrowed && !filtered}
+            <!-- How many match is only known at the end. -->
+            {t('creator.loadedSoFar', { count: posts.length })}
+          {:else}
+            {t('creator.loaded', {
+              shown: shown.length,
+              // Without a filter the question is how many there are at all.
+              total: narrowed ? posts.length : Math.max(creator.postCount ?? 0, posts.length),
+            })}
+          {/if}
         </span>
       {/if}
       {#if loadingAll}
@@ -492,6 +509,21 @@
   }
   .link-chip:hover {
     color: var(--second);
+  }
+  .tagged {
+    flex: 1 0 100%;
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    min-width: 0;
+    margin: 0;
+    font-size: var(--fs-lg);
+    font-weight: 700;
+    /* A long tag goes on in the next line. */
+    overflow-wrap: anywhere;
+  }
+  .tagged :global(.btn) {
+    flex: none;
   }
   .loading {
     display: flex;

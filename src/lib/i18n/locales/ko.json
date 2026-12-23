@@ -1095,5 +1095,17 @@
   "shortcut.selectAll": "모든 게시물 선택",
   "shortcut.extend": "게시물 사이 이동, Shift를 누르면 이동하며 선택",
   "creator.downloadAllCount_other": "게시물 {count}개 모두 다운로드",
-  "nav.running_other": "{count}개 실행 중"
+  "nav.running_other": "{count}개 실행 중",
+  "creator.tagged": "#{tag} 태그가 있는 게시물",
+  "creator.showAll": "모든 게시물 보기",
+  "post.tagHint": "이 크리에이터의 이 태그가 있는 게시물 보기",
+  "settings.older": "수정된 게시물의 이전 버전",
+  "settings.olderHint": "게시물이 수정되었으면 이전 파일과 글도 \"Older versions\" 폴더에 저장합니다. 수정된 게시물마다 요청이 한 번 더 필요합니다.",
+  "settings.postDates": "파일 날짜를 게시물 날짜로",
+  "settings.postDatesHint": "각 파일의 날짜를 게시일로 바꿔 올라온 순서대로 정렬되게 합니다. 라이브러리도 이 날짜로 정렬합니다.",
+  "filter.minSize": "최소 파일 크기",
+  "filter.maxSize": "최대 파일 크기",
+  "filter.anySize": "제한 없음",
+  "skip.size": "원하는 크기가 아님",
+  "creator.loadedSoFar_other": "지금까지 {count}개 불러옴"
 }

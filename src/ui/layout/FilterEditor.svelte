@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { PostFilter } from '../../lib/types';
-  import { t } from '../state/app.svelte';
+  import { fmt, t } from '../state/app.svelte';
   import Segmented from '../components/Segmented.svelte';
   import Select from '../components/Select.svelte';
   import TermsInput from '../components/TermsInput.svelte';
@@ -19,11 +19,21 @@
   }
 
   const LIMITS = [0, 1, 5, 10, 25, 50, 100, 250, 500];
+  const [MB, GB] = [1024, 1024 * 1024];
+  const SMALLEST = [0, 50, 100, 250, 500, MB, 5 * MB, 10 * MB, 50 * MB];
+  const LARGEST = [0, MB, 5 * MB, 10 * MB, 50 * MB, 100 * MB, 500 * MB, GB, 2 * GB, 5 * GB];
+  /** The choices, with the value in use among them wherever it came from. */
+  const choices = (list: number[], value: number, label: (n: number) => string) =>
+    (list.includes(value) ? list : [...list, value].sort((a, b) => a - b)).map((n) => ({
+      value: n,
+      label: label(n),
+    }));
+  const size = (kb: number) => (kb ? fmt.bytes(kb * 1024) : t('filter.anySize'));
 </script>
 
 <div class="editor">
   {#if posts}
-    <div class="field">
+    <div class="rule">
       <span class="label">{t('filter.keywords')}</span>
       <TermsInput
         label={t('filter.keywords')}
@@ -32,7 +42,7 @@
         onchange={(keywords) => patch({ keywords })}
       />
     </div>
-    <div class="field">
+    <div class="rule">
       <span class="label">{t('filter.skipWords')}</span>
       <TermsInput
         label={t('filter.skipWords')}
@@ -42,7 +52,7 @@
       />
     </div>
     <div class="row">
-      <div class="field">
+      <div class="rule">
         <span class="label">{t('filter.scope')}</span>
         <Segmented
           size="sm"
@@ -55,24 +65,20 @@
           ]}
         />
       </div>
-      <div class="field">
+      <div class="rule">
         <span class="label">{t('filter.maxPosts')}</span>
         <Select
           label={t('filter.maxPosts')}
           value={value.maxPosts}
           onchange={(maxPosts) => patch({ maxPosts })}
-          options={(LIMITS.includes(value.maxPosts)
-            ? LIMITS
-            : [...LIMITS, value.maxPosts].sort((a, b) => a - b)
-          ).map((n) => ({
-            value: n,
-            label: n === 0 ? t('filter.noLimit') : t('filter.newest', { count: n }),
-          }))}
+          options={choices(LIMITS, value.maxPosts, (n) =>
+            n === 0 ? t('filter.noLimit') : t('filter.newest', { count: n }),
+          )}
         />
       </div>
     </div>
   {/if}
-  <div class="field">
+  <div class="rule">
     <span class="label">{t('filter.extensions')}</span>
     <TermsInput
       extensions
@@ -82,7 +88,7 @@
       onchange={(extensions) => patch({ extensions })}
     />
   </div>
-  <div class="field">
+  <div class="rule">
     <span class="label">{t('filter.skipExtensions')}</span>
     <TermsInput
       extensions
@@ -92,7 +98,7 @@
       onchange={(skipExtensions) => patch({ skipExtensions })}
     />
   </div>
-  <div class="field">
+  <div class="rule">
     <span class="label">{t('filter.fileSkipWords')}</span>
     <TermsInput
       label={t('filter.fileSkipWords')}
@@ -100,6 +106,26 @@
       value={value.fileSkipWords}
       onchange={(fileSkipWords) => patch({ fileSkipWords })}
     />
+  </div>
+  <div class="row">
+    <div class="rule">
+      <span class="label">{t('filter.minSize')}</span>
+      <Select
+        label={t('filter.minSize')}
+        value={value.minSizeKb}
+        onchange={(minSizeKb) => patch({ minSizeKb })}
+        options={choices(SMALLEST, value.minSizeKb, size)}
+      />
+    </div>
+    <div class="rule">
+      <span class="label">{t('filter.maxSize')}</span>
+      <Select
+        label={t('filter.maxSize')}
+        value={value.maxSizeKb}
+        onchange={(maxSizeKb) => patch({ maxSizeKb })}
+        options={choices(LARGEST, value.maxSizeKb, size)}
+      />
+    </div>
   </div>
   <p class="hint">{t('filter.hint')}</p>
 </div>
@@ -115,7 +141,7 @@
     flex-wrap: wrap;
     gap: 14px 24px;
   }
-  .field {
+  .rule {
     display: grid;
     gap: 6px;
     min-width: 0;

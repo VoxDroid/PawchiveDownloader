@@ -1308,5 +1308,20 @@
   "nav.running_one": "{count} идёт",
   "nav.running_few": "{count} идут",
   "nav.running_many": "{count} идут",
-  "nav.running_other": "{count} идут"
+  "nav.running_other": "{count} идут",
+  "creator.tagged": "Посты с тегом #{tag}",
+  "creator.showAll": "Показать все посты",
+  "post.tagHint": "Показать посты этого автора с этим тегом",
+  "settings.older": "Старые версии изменённых постов",
+  "settings.olderHint": "Если пост меняли, сохраняет и прежние файлы и тексты в папку «Older versions». На каждый изменённый пост нужен ещё один запрос.",
+  "settings.postDates": "Файлам ставится дата поста",
+  "settings.postDatesHint": "Дата каждого файла становится днём публикации, чтобы файлы шли в этом порядке. Библиотека тоже сортирует по ней.",
+  "filter.minSize": "Самый маленький файл",
+  "filter.maxSize": "Самый большой файл",
+  "filter.anySize": "Любой размер",
+  "skip.size": "Размер не подходит",
+  "creator.loadedSoFar_one": "Пока загружен {count} пост",
+  "creator.loadedSoFar_other": "Пока загружено {count} поста",
+  "creator.loadedSoFar_few": "Пока загружено {count} поста",
+  "creator.loadedSoFar_many": "Пока загружено {count} постов"
 }

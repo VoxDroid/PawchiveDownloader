@@ -1166,5 +1166,18 @@
   "creator.downloadAllCount_one": "{count} Beitrag herunterladen",
   "creator.downloadAllCount_other": "Alle {count} Beiträge herunterladen",
   "nav.running_one": "{count} läuft",
-  "nav.running_other": "{count} laufen"
+  "nav.running_other": "{count} laufen",
+  "creator.tagged": "Beiträge mit #{tag}",
+  "creator.showAll": "Alle Beiträge zeigen",
+  "post.tagHint": "Beiträge dieses Creators mit diesem Tag zeigen",
+  "settings.older": "Ältere Fassungen bearbeiteter Beiträge",
+  "settings.olderHint": "Wurde ein Beitrag bearbeitet, werden auch die Dateien und Texte von vorher gespeichert, in einem Ordner „Older versions“. Kostet eine Anfrage mehr pro bearbeitetem Beitrag.",
+  "settings.postDates": "Dateien erhalten das Datum des Beitrags",
+  "settings.postDatesHint": "Setzt das Datum jeder Datei auf den Tag der Veröffentlichung, damit sie in dieser Reihenfolge sortiert werden. Auch die Bibliothek sortiert danach.",
+  "filter.minSize": "Kleinste Datei",
+  "filter.maxSize": "Größte Datei",
+  "filter.anySize": "Jede Größe",
+  "skip.size": "Nicht die gewünschte Größe",
+  "creator.loadedSoFar_one": "Bisher {count} Beitrag geladen",
+  "creator.loadedSoFar_other": "Bisher {count} Beiträge geladen"
 }

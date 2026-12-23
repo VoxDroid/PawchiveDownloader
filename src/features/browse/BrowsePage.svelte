@@ -68,7 +68,7 @@
       case 'post':
         return `post/${c.service}/${c.creatorId}/${c.postId}`;
       case 'creator':
-        return `creator/${c.service}/${c.creatorId}/${c.query ?? ''}`;
+        return JSON.stringify(['creator', c.service, c.creatorId, c.query ?? '', c.tag ?? '']);
       case 'listing':
         return `listing/${c.site ?? 'pawchive'}/${c.query ?? ''}`;
       case 'search':
@@ -454,6 +454,7 @@
           service={c.service}
           creatorId={c.creatorId}
           initialQuery={c.query}
+          tag={c.tag ?? null}
           ontitle={(title) => (view.title = title)}
         />
       {:else if c.kind === 'listing'}
