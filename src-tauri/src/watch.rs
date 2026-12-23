@@ -346,4 +346,23 @@ mod tests {
         assert_eq!((report.checked, report.failed), (0, 0));
         assert_eq!(rig.core.watcher.list()[0].last_checked_at, None);
     }
+
+    #[test]
+    fn a_creator_no_longer_watched_when_the_answer_comes_is_passed_over() {
+        let rig = rig();
+        rig.core.watcher.add("patreon", "7", "Aster").unwrap();
+        let core = std::sync::Arc::downgrade(&rig.core);
+        block(
+            wiremock::Mock::given(wiremock::matchers::path("/api/v1/patreon/user/7/posts"))
+                .respond_with(move |_: &wiremock::Request| {
+                    let core = core.upgrade().unwrap();
+                    core.watcher.update(|entries| entries.clear()).unwrap();
+                    wiremock::ResponseTemplate::new(200).set_body_json(serde_json::json!([]))
+                })
+                .mount(&rig.server),
+        );
+        let report = block(rig.core.watcher.check(None, &rig.core.cancel.child_token()));
+        assert_eq!((report.checked, report.found, report.failed), (1, 0, 0));
+        assert!(rig.core.watcher.list().is_empty());
+    }
 }

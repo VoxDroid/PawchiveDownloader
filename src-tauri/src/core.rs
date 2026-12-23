@@ -863,6 +863,11 @@ mod tests {
             "the other number",
             || matches!(core.engine.hold(), Some(Hold::Disk { need: n, .. }) if n == need),
         );
+        // A folder whose drive cannot be told does not hold anything up.
+        let out = core.settings().download_dir;
+        set(&core, |s| s.download_dir = "no-such-folder".into());
+        wait_until("no hold", || core.engine.hold().is_none());
+        set(&core, |s| s.download_dir = out.clone());
         set(&core, |s| s.min_free_space_mb = 0);
         wait_until("room again", || core.engine.hold().is_none());
         let full = |e: &&crate::logs::LogEntry| e.message.starts_with("Downloads wait: only ");

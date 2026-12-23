@@ -898,4 +898,14 @@ mod tests {
         let got = get(&fetcher(0), &server.uri(), Path::new("")).await;
         assert!(matches!(got, Err(FetchError::Disk(_))), "{got:?}");
     }
+
+    #[tokio::test]
+    async fn a_fault_while_hashing_is_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("a.png");
+        std::fs::write(&file, "x").unwrap();
+        let _fault = crate::seam::testing::at("hash", file.display(), |_| panic!("broke"));
+        let error = sha256_file(file).await.unwrap_err();
+        assert!(error.to_string().contains("panicked"), "{error}");
+    }
 }
