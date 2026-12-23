@@ -12,7 +12,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::{de::DeserializeOwned, Serialize};
 
 use crate::gallery::fold_path;
-use crate::jobs::model::{ItemStatus, Job};
+use crate::jobs::model::{Item, ItemStatus, Job};
 use records::{Favorite, HistoryEntry, WatchEntry};
 
 pub struct Store {
@@ -309,11 +309,28 @@ impl Store {
                 own.execute([fold_path(Path::new(&path)), post])
                     .map_err(err)?;
             }
-            let done = jobs.iter().flat_map(|j| &j.items);
-            for item in done.filter(|i| i.status == ItemStatus::Done) {
-                if let Some(path) = &item.target {
-                    own.execute([fold_path(Path::new(path)), item.post.key()])
-                        .map_err(err)?;
+            // The list does not say when: where it names another post than
+            // the files do, the name is nobody's, and what is there is looked
+            // at when it matters.
+            let mut other = tx
+                .prepare("DELETE FROM names WHERE path = ?1 AND post <> ?2")
+                .map_err(err)?;
+            let mut add = tx
+                .prepare(
+                    "INSERT INTO names (path, post) VALUES (?1, ?2) ON CONFLICT(path) DO NOTHING",
+                )
+                .map_err(err)?;
+            let mut unsure = HashSet::new();
+            let saved = |i: &&Item| i.status == ItemStatus::Done;
+            let items = || jobs.iter().flat_map(|j| &j.items);
+            // (Files that are done first, then those on their way.)
+            for item in items().filter(saved).chain(items().filter(|i| !saved(i))) {
+                let Some(path) = &item.target else { continue };
+                let (path, post) = (fold_path(Path::new(path)), item.post.key());
+                if saved(&item) && other.execute([&path, &post]).map_err(err)? > 0 {
+                    unsure.insert(path);
+                } else if !unsure.contains(&path) {
+                    add.execute([&path, &post]).map_err(err)?;
                 }
             }
         }
@@ -857,6 +874,49 @@ mod failure_tests {
             "status": "queued", "options": options, "postCount": 0, "items": [], "refs": [],
         }))
         .unwrap()
+    }
+
+    /// The files say who wrote last, the list does not: where they disagree
+    /// a name is nobody's. A file on its way keeps its name.
+    #[test]
+    fn an_older_list_does_not_overrule_the_files() {
+        let store = Store::in_memory();
+        store
+            .record_file("h", "patreon:7:22", "/d/a.png", 1)
+            .unwrap();
+        store
+            .record_file("k", "patreon:7:11", "/d/k.png", 1)
+            .unwrap();
+        store.conn.lock().execute("DELETE FROM names", []).unwrap();
+        let mut job = job("j");
+        let options = job.options.clone();
+        let of = |path: Option<&str>, status: ItemStatus| {
+            let creator = crate::jobs::model::CreatorInfo {
+                service: "patreon".into(),
+                id: "7".into(),
+                name: "Aster".into(),
+            };
+            let mut i = crate::jobs::plan::announcements_item(&options, &creator, 0);
+            i.post.post_id = "1".into();
+            i.target = path.map(str::to_string);
+            i.status = status;
+            i
+        };
+        job.items = vec![
+            of(Some("/d/wait.png"), ItemStatus::Pending),
+            of(Some("/d/k.png"), ItemStatus::Failed),
+            of(Some("/d/a.png"), ItemStatus::Done),
+            of(Some("/d/a.png"), ItemStatus::Done),
+            of(Some("/d/text.txt"), ItemStatus::Done),
+            of(None, ItemStatus::Done),
+        ];
+        store.learn_names(&[job]).unwrap();
+        let owner = |path: &str| store.owner_of(Path::new(path));
+        assert_eq!(owner("/d/a.png"), None);
+        assert_eq!(owner("/d/k.png").as_deref(), Some("patreon:7:11"));
+        for path in ["/d/wait.png", "/d/text.txt"] {
+            assert_eq!(owner(path).as_deref(), Some("patreon:7:1"), "{path}");
+        }
     }
 
     #[test]

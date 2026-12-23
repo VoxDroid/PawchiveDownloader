@@ -212,12 +212,23 @@ fn names_post(path: &str, item: &Item) -> bool {
     }
 }
 
+/// Who a file name of this item belongs to: its post, or the outside link a
+/// file is from, so a link that several posts have is downloaded once.
+fn owner(item: &Item) -> String {
+    match &item.kind {
+        ItemKind::External { url, .. } => {
+            format!("link:{}", hex::encode(Sha256::digest(url.as_bytes())))
+        }
+        _ => item.post.key(),
+    }
+}
+
 /// Whose a file name is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Whose {
-    /// Of the item's own post, or nobody's.
+    /// The item's own (see `owner`), or nobody's.
     Ours,
-    /// Of another post, whose file is there or on its way.
+    /// Another's, whose file is there or on its way.
     Theirs,
     /// A file is there that nobody remembers.
     Unknown,
@@ -1539,8 +1550,10 @@ impl Engine {
     /// Whose the name at `path` is, for an item of the download folder `root`.
     fn whose(&self, state: &State, path: &Path, me: &str, item: &Item, root: &Path) -> Whose {
         let there = path.exists();
+        let mine = owner(item);
+        let second = archive::part_name(path, 2);
         match self.store.owner_of(path) {
-            Some(post) if post == item.post.key() => Whose::Ours,
+            Some(who) if who == mine => Whose::Ours,
             Some(_) if there || part_path(path).exists() || state.held_by_another(path, me) => {
                 Whose::Theirs
             }
@@ -1552,6 +1565,13 @@ impl Engine {
                     Whose::Unknown
                 }
             }
+            // The first part of a split archive is gone, but not the others.
+            _ if matches!(item.kind, ItemKind::Zip { .. })
+                && second.exists()
+                && self.store.owner_of(&second).is_some_and(|o| o != mine) =>
+            {
+                Whose::Theirs
+            }
             _ => Whose::Ours,
         }
     }
@@ -1559,7 +1579,7 @@ impl Engine {
     /// Takes a name for an item (`me`), and remembers whose it is.
     fn take(&self, state: &mut State, path: &Path, me: &str, item: &Item) {
         state.reserved.insert(fold(path), me.to_string());
-        if let Err(e) = self.store.own(path, &item.post.key()) {
+        if let Err(e) = self.store.own(path, &owner(item)) {
             self.log.warn("Could not remember whose a file is", Some(e));
         }
     }
@@ -1960,7 +1980,9 @@ impl Engine {
                         let mine = state.hosted.get(me);
                         !replace || mine.is_some_and(|m| m.contains(&fold(&full)))
                     };
-                    let same = meta.is_file() && f.size.map_or_else(saved, |s| s == meta.len());
+                    let same = meta.is_file()
+                        && f.size
+                            .map_or_else(|| whose == Whose::Ours && saved(), |s| s == meta.len());
                     if same {
                         there = Some(meta.len());
                     } else if whose == Whose::Unknown {
@@ -2266,6 +2288,9 @@ impl Engine {
         .map_err(|e| FetchError::Disk(e.to_string()))?;
         let _ = tokio::fs::remove_dir_all(&staging).await;
         let parts = built.0.len() as u32;
+        for part in &built.0 {
+            let _ = self.store.own(part, &item.post.key());
+        }
         let failed: Vec<String> = entries
             .iter()
             .enumerate()
@@ -4883,6 +4908,76 @@ mod tests {
         assert_eq!(save(&rig, files).await, "done 13");
         assert_eq!(std::fs::read(at("b.txt")).unwrap(), b"second");
         assert!(rig.core.engine.state.lock().hosted.is_empty());
+    }
+
+    /// Several posts of a folder can have the same link, and others a file of
+    /// the same name.
+    #[tokio::test]
+    async fn a_link_that_two_posts_have_is_downloaded_once() {
+        let rig = rig().await;
+        rig.serve("/1", b"fetched").await;
+        rig.serve("/2", b"another").await;
+        let options = options_of(&rig.core);
+        for (post, link, at, bytes) in [
+            ("11", "https://mega.nz/x", "/1", 7),
+            ("22", "https://mega.nz/x", "/gone", 7),
+            ("33", "https://mega.nz/y", "/2", 7),
+        ] {
+            let kind = ItemKind::External {
+                url: link.into(),
+                host: crate::hosts::Host::Mega,
+            };
+            let mut i = item("Links", kind);
+            i.post.post_id = post.into();
+            let mut file = hosted("pack.bin", &format!("{}{at}", rig.server.uri()));
+            file.size = Some(7);
+            let (cancel, progress) = (CancellationToken::new(), Progress::new());
+            let engine = &rig.core.engine;
+            let done = engine
+                .save_hosted(post, link, vec![file], &i, &options, &cancel, &progress)
+                .await;
+            assert_eq!(told(done.unwrap()), format!("done {bytes}"));
+        }
+        let expected = [("pack (1).bin", "another"), ("pack.bin", "fetched")];
+        assert_eq!(saved(&rig.out().join("A/Links")), pairs(&expected));
+    }
+
+    /// Some hosts do not say how large a file is.
+    #[tokio::test]
+    async fn a_file_nobody_remembers_is_not_taken_for_one_of_unknown_size() {
+        let rig = rig().await;
+        rig.serve("/1", b"fetched").await;
+        rig.core.settings.write().conflict_action = ConflictAction::Skip;
+        let at = |name: &str| rig.out().join("A/Links").join(name);
+        put(&at("a.txt"), b"whose?");
+        let file = hosted("a.txt", &format!("{}/1", rig.server.uri()));
+        assert_eq!(save(&rig, vec![file]).await, "done 7");
+        assert_eq!(std::fs::read(at("a.txt")).unwrap(), b"whose?");
+        assert_eq!(std::fs::read(at("a (1).txt")).unwrap(), b"fetched");
+    }
+
+    /// The first part of a split archive was moved away: its name is not
+    /// free as long as the second is there.
+    #[tokio::test]
+    async fn the_other_parts_of_an_archive_are_not_written_over() {
+        let rig = rig().await;
+        rig.serve("/one", b"one").await;
+        rig.core.settings.write().conflict_action = ConflictAction::Overwrite;
+        let second = rig.out().join("A/z (part 2).zip");
+        put(&second, b"theirs");
+        for (whose, name) in [("patreon:7:9", "z [1].zip"), ("patreon:7:1", "z.zip")] {
+            rig.core.store.own(&second, whose).unwrap();
+            *rig.core.engine.state.lock() = State::default();
+            let url = Some("https://n1.pawchive.pw/one");
+            queue(
+                &rig.core,
+                "j",
+                vec![zip("z.zip", vec![entry("1.png", url)])],
+            );
+            let _ = std::fs::remove_file(rig.out().join("A/z [1].zip"));
+            assert!(run(&rig.core, "j", "z.zip").await.starts_with("done"));
+            assert!(rig.out().join("A").join(name).is_file(), "{name}");
+        }
     }
 
     /// Nobody knows whose the file is, and its folder does not say.
