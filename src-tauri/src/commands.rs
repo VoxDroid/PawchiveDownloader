@@ -2900,6 +2900,128 @@ mod tests {
         assert_eq!(chosen(), "nothing");
     }
 
+    /// Each command with arguments from the page: all as the interface names
+    /// them, the last one of a kind it cannot be.
+    #[test]
+    fn an_argument_that_cannot_be_read_is_named_and_nothing_runs() {
+        let rig = rig();
+        let post = json!({ "service": "patreon", "creatorId": "7" });
+        let creator = |last: &str| {
+            let mut args = post.clone();
+            args[last] = json!(5);
+            args
+        };
+        let calls = [
+            (
+                "fit_window",
+                "animate",
+                json!({ "small": true, "animate": 5 }),
+            ),
+            ("update_settings", "patch", json!({})),
+            ("export_settings", "path", json!({ "path": 5 })),
+            ("import_settings", "path", json!({ "path": 5 })),
+            (
+                "preview_templates",
+                "sample",
+                json!({ "folder": "a", "file": "b", "archive": "c", "sample": 5 }),
+            ),
+            ("check_connection", "proxy", json!({ "proxy": 5 })),
+            (
+                "get_post",
+                "postId",
+                json!({ "service": "patreon", "creatorId": "7", "postId": 5 }),
+            ),
+            ("get_creator", "creatorId", creator("creatorId")),
+            ("get_linked_accounts", "creatorId", creator("creatorId")),
+            (
+                "search_creators",
+                "site",
+                json!({ "query": "a", "service": null, "sort": null, "limit": null,
+                    "refresh": null, "site": 5 }),
+            ),
+            (
+                "get_creator_posts",
+                "query",
+                json!({ "service": "patreon", "creatorId": "7", "offset": 0, "query": 5 }),
+            ),
+            (
+                "get_recent_posts",
+                "site",
+                json!({ "offset": 0, "query": null, "site": 5 }),
+            ),
+            ("open_media", "hash", json!({ "hash": 5 })),
+            ("organize_find", "source", json!({ "source": 5 })),
+            (
+                "organize_scan",
+                "creators",
+                json!({ "source": null, "creators": 5 }),
+            ),
+            (
+                "repair_library",
+                "redownload",
+                json!({ "posts": [], "redownload": 5 }),
+            ),
+            (
+                "set_watch_options",
+                "options",
+                json!({ "key": "k", "options": 5 }),
+            ),
+            ("export_backup", "path", json!({ "path": 5 })),
+            ("import_backup", "path", json!({ "path": 5 })),
+            ("check_media", "url", json!({ "url": 5 })),
+            ("bridge_revoke", "id", json!({ "id": 5 })),
+            ("set_when_done", "action", json!({ "action": 5 })),
+            ("create_job", "request", json!({ "request": 5 })),
+            (
+                "queue_links",
+                "options",
+                json!({ "text": "", "options": 5 }),
+            ),
+            ("job_items", "jobId", json!({ "jobId": 5 })),
+            ("job_action", "action", json!({ "jobId": "j", "action": 5 })),
+            ("jobs_action_all", "action", json!({ "action": 5 })),
+            ("retry_item", "itemId", json!({ "jobId": "j", "itemId": 5 })),
+            ("remove_history", "ids", json!({ "ids": 5 })),
+            (
+                "clear_history",
+                "alsoKnownFiles",
+                json!({ "alsoKnownFiles": 5 }),
+            ),
+            ("export_history_csv", "path", json!({ "path": 5 })),
+            ("redownload", "id", json!({ "id": 5 })),
+            ("add_watch", "name", creator("name")),
+            ("remove_watch", "keys", json!({ "keys": 5 })),
+            ("set_watch_auto", "on", json!({ "key": "k", "on": 5 })),
+            ("mark_watch_seen", "ids", json!({ "key": null, "ids": 5 })),
+            ("check_watch", "keys", json!({ "keys": 5 })),
+            ("queue_watch_new", "ids", json!({ "key": "k", "ids": 5 })),
+            ("add_favorite", "input", json!({ "input": 5 })),
+            (
+                "update_favorite",
+                "note",
+                json!({ "key": "k", "title": "t", "note": 5 }),
+            ),
+            ("remove_favorites", "keys", json!({ "keys": 5 })),
+            ("queue_favorites", "keys", json!({ "keys": 5 })),
+            ("export_favorites", "path", json!({ "path": 5 })),
+            ("import_favorites", "path", json!({ "path": 5 })),
+            ("export_logs", "path", json!({ "path": 5 })),
+            ("write_text_file", "text", json!({ "path": "p", "text": 5 })),
+            (
+                "set_system_bars",
+                "color",
+                json!({ "dark": true, "color": 5 }),
+            ),
+        ];
+        for (command, argument, args) in calls {
+            let error = rig.fail(command, args);
+            assert!(
+                error.contains(&format!("`{argument}`")),
+                "{command}: {error}"
+            );
+        }
+    }
+
     #[test]
     fn a_failed_update_check_says_why_and_offers_nothing() {
         let rig = rig();
