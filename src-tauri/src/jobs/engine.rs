@@ -230,7 +230,8 @@ enum Whose {
     Ours,
     /// Another's, whose file is there or on its way.
     Theirs,
-    /// A file is there that nobody remembers.
+    /// What is there has to be looked at: nobody remembers it, or it seems to
+    /// be the very same file.
     Unknown,
 }
 
@@ -1547,6 +1548,12 @@ impl Engine {
         }
     }
 
+    /// Whether the file of this item was saved at `path` before, by any post.
+    fn recorded_at(&self, path: &Path, item: &Item) -> bool {
+        let at = item.hash().and_then(|h| self.store.path_of(h));
+        at.is_some_and(|at| fold(Path::new(&at)) == fold(path))
+    }
+
     /// Whose the name at `path` is, for an item of the download folder `root`.
     fn whose(&self, state: &State, path: &Path, me: &str, item: &Item, root: &Path) -> Whose {
         let there = path.exists();
@@ -1554,6 +1561,8 @@ impl Engine {
         let second = archive::part_name(path, 2);
         match self.store.owner_of(path) {
             Some(who) if who == mine => Whose::Ours,
+            // The very same file can be in two posts: a look at it tells.
+            Some(_) if there && self.recorded_at(path, item) => Whose::Unknown,
             Some(_) if there || part_path(path).exists() || state.held_by_another(path, me) => {
                 Whose::Theirs
             }
@@ -4077,6 +4086,33 @@ mod tests {
             ("t.txt", "old"),
         ];
         assert_eq!(saved(&folder), pairs(&expected));
+    }
+
+    /// A picture that is in both posts is one file. When the record of it is
+    /// out of date, what is there is left alone.
+    #[tokio::test]
+    async fn the_same_file_of_two_posts_is_not_doubled() {
+        for action in [ConflictAction::Skip, ConflictAction::Overwrite] {
+            let rig = rig().await;
+            let hash = sha(b"same");
+            for post in ["11", "22"] {
+                rig.serve(&format!("/data/{post}"), b"same").await;
+            }
+            rig.core.settings.write().conflict_action = action;
+            rig.core.settings.write().skip_downloaded = false;
+            let folder = rig.out().join("A");
+            for post in ["11", "22", "11"] {
+                queue(&rig.core, post, vec![of_post(post, Some(&hash))]);
+                go(&rig.core, post, "a.png").await;
+                assert_eq!(saved(&folder), pairs(&[("a.png", "same")]), "{action:?}");
+                rig.core.engine.state.lock().jobs.clear();
+            }
+            std::fs::write(folder.join("a.png"), b"changed").unwrap();
+            queue(&rig.core, "22", vec![of_post("22", Some(&hash))]);
+            assert_eq!(go(&rig.core, "22", "a.png").await, "Done");
+            let both = [("a [22].png", "same"), ("a.png", "changed")];
+            assert_eq!(saved(&folder), pairs(&both), "{action:?}");
+        }
     }
 
     /// Previews come without a checksum, so only the download list and what
