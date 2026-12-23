@@ -1,6 +1,6 @@
 <script lang="ts">
   import { siteSrc } from '../../lib/media';
-  import { pageUrls, serviceLabel } from '../../lib/urls';
+  import { pageUrls, serviceLabel, watchKey, withTag } from '../../lib/urls';
   import { describeError } from '../../ui/state/errors';
   import { onMount } from 'svelte';
   import { fade, slide } from 'svelte/transition';
@@ -104,8 +104,8 @@
     query = initialQuery ?? '';
     appliedQuery = initialQuery;
     try {
-      view = await api.getCreator(service, creatorId);
-      const title = tag ? `${view.creator.name} #${tag}` : view.creator.name;
+      view = await api.getCreator(service, creatorId, tag);
+      const title = withTag(view.creator.name, tag);
       rememberRecent({
         url: tag ? pageUrls.creator(service, creatorId, tag) : view.creator.url,
         title,
@@ -172,16 +172,18 @@
 
   const selectShown = () => (selected = new Set([...selected, ...shown.map((p) => p.id)]));
 
+  /** Follows the creator, or with a tag on show only that tag. */
   async function toggleWatch(view: CreatorView) {
+    const name = withTag(view.creator.name, tag);
     try {
       if (view.watched) {
-        await api.removeWatch([`${service}:${creatorId}`]);
+        await api.removeWatch([watchKey(service, creatorId, tag)]);
         view.watched = false;
-        toast(t('watch.removed', { name: view.creator.name }), 'info');
+        toast(t('watch.removed', { name }), 'info');
       } else {
-        await api.addWatch(service, creatorId, view.creator.name);
+        await api.addWatch(service, creatorId, view.creator.name, tag);
         view.watched = true;
-        toast(t('watch.added', { name: view.creator.name }), 'success');
+        toast(t('watch.added', { name }), 'success');
       }
     } catch (e) {
       toast(describeError(e), 'error');
@@ -298,7 +300,7 @@
             title={view.watched ? t('creator.unwatch') : undefined}
             onclick={() => toggleWatch(loaded)}
           >
-            {view.watched ? t('creator.watching') : t('creator.watch')}
+            {view.watched ? t('creator.watching') : t(tag ? 'creator.watchTag' : 'creator.watch')}
           </Button>
           <IconButton
             icon={view.favorite ? 'star' : 'starOutline'}

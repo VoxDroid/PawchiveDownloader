@@ -75,16 +75,22 @@ test.describe('links from outside', () => {
 
   test('links and text files dropped on the window', async ({ page }) => {
     /** Drags over the window and drops: text, a file's content, or nothing. */
-    const drop = (what: { text?: string; file?: string; big?: boolean; nothing?: boolean }) =>
+    const drop = (what: {
+      text?: string;
+      file?: string;
+      type?: string;
+      big?: boolean;
+      nothing?: boolean;
+    }) =>
       page.evaluate((w) => {
         const el = document.querySelector('.layout') as HTMLElement;
         const data = new DataTransfer();
         if (w.text !== undefined) data.setData('text/plain', w.text);
         if (w.file !== undefined) {
-          const file = new File([w.file], 'links.txt');
+          const file = new File([w.file], 'links.txt', { type: w.type ?? 'text/plain' });
           if (w.big) Object.defineProperty(file, 'size', { value: 9e6 });
           data.items.add(file);
-          if (w.big) Object.defineProperty(data, 'files', { value: { 0: file, length: 1 } });
+          if (w.big) Object.defineProperty(data, 'files', { value: [file] });
         }
         const init = { bubbles: true, cancelable: true, dataTransfer: w.nothing ? null : data };
         const taken = !el.dispatchEvent(new DragEvent('dragover', init));
@@ -94,8 +100,20 @@ test.describe('links from outside', () => {
     expect(await drop({ nothing: true })).toBe(false);
     expect(await drop({})).toBe(false);
     expect(await drop({ text: 'no links here' })).toBe(true);
-    expect(await drop({ file: CREATOR, big: true })).toBe(true);
     await expect(home(page)).toBeVisible();
+    // What has no links in it is a file to find the post of, and what a
+    // picture says about itself is no link.
+    const source = page.getByRole('region', { name: 'Where is this from?' });
+    for (const file of [
+      { file: 'nothing', type: 'application/zip' },
+      { file: CREATOR, type: 'image/png' },
+      { file: CREATOR, big: true },
+    ]) {
+      expect(await drop(file)).toBe(true);
+      await expect(source.getByText('In 2 posts on Pawchive')).toBeVisible();
+      await page.goBack();
+      await expect(home(page)).toBeVisible();
+    }
     await drop({ file: `${CREATOR}\n${OTHER}` });
     await expect(batch(page)).toHaveValue(`${CREATOR}\n${OTHER}`);
     await page.keyboard.press('Escape');

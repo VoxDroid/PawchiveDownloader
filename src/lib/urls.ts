@@ -58,6 +58,15 @@ export function serviceLabel(service: string): string {
 
 const e = encodeURIComponent;
 
+/** The watchlist's key of a creator, or of one of their tags. */
+export function watchKey(service: string, creatorId: string, tag?: string | null): string {
+  const creator = `${service}:${creatorId}`;
+  return tag ? `${creator}?${tag.toLowerCase()}` : creator;
+}
+
+/** A creator's name, with the tag their posts are narrowed to. */
+export const withTag = (name: string, tag?: string | null) => (tag ? `${name} #${tag}` : name);
+
 /** The page a download came from: its post, else its creator. */
 export function browseUrlOf(
   creator: { service: string; id: string } | null | undefined,

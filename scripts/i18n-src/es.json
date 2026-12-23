@@ -14,7 +14,7 @@
   "browse.batch": "Lote",
   "browse.home": "Volver al inicio",
   "browse.invalid": "Eso no es un enlace de publicación, creador o búsqueda de Pawchive.",
-  "browse.dropHint": "Suelta enlaces para abrirlos o ponerlos en cola",
+  "browse.dropHint": "Suelta enlaces para abrirlos, o un archivo para buscar su publicación",
   "browse.welcomeTitle": "¿Qué quieres descargar?",
   "browse.recentPosts": "Publicaciones recientes",
   "browse.recentPostsBody": "Explora y busca las publicaciones más nuevas de Pawchive.",
@@ -205,7 +205,7 @@
   "help.preview.title": "Archivos con solo vista previa",
   "help.preview.body": "Pawchive guarda solo una vista previa de algunos archivos. La versión completa suele ofrecerse mediante un enlace temporal en la página de la publicación, que la aplicación encuentra y usa. En Ajustes puedes guardar la vista previa o saltarte esos archivos.",
   "help.watch.title": "Lista de seguimiento",
-  "help.watch.body": "Sigue a un creador para que la aplicación busque publicaciones nuevas periódicamente. Las novedades se marcan con una insignia y una notificación. Activa la descarga automática por creador para poner en cola las publicaciones nuevas en cuanto aparezcan.",
+  "help.watch.body": "Sigue a un creador para que la aplicación busque publicaciones nuevas periódicamente. Las novedades se marcan con una insignia y una notificación. Activa la descarga automática por creador para poner en cola las publicaciones nuevas en cuanto aparezcan.\nPara seguir solo un tipo de publicación, pulsa una etiqueta en una de sus publicaciones y después «Seguir esta etiqueta».",
   "help.favorites.title": "Favoritos",
   "help.favorites.body": "La estrella de una publicación o creador lo añade a Favoritos. Añade una nota, descárgalo de nuevo con un clic y exporta o importa la lista como un archivo de texto con un enlace por línea.",
   "help.naming.title": "Nombres de archivos y carpetas",
@@ -619,5 +619,19 @@
   "creator.loadedSoFar": [
     "{count} publicación cargada hasta ahora",
     "{count} publicaciones cargadas hasta ahora"
-  ]
+  ],
+  "source.title": "¿De dónde es esto?",
+  "source.body": "Suelta una imagen, un vídeo o cualquier otro archivo en esta ventana para encontrar la publicación en la que estaba. El archivo no sale de tu ordenador: a los sitios solo se envía su huella, un número largo calculado a partir de su contenido.",
+  "source.body.android": "Elige una imagen, un vídeo o cualquier otro archivo para encontrar la publicación en la que estaba. El archivo no sale de tu teléfono: a los sitios solo se envía su huella, un número largo calculado a partir de su contenido.",
+  "source.choose": "Elegir un archivo",
+  "source.reading": "Leyendo el archivo...",
+  "source.asking": "Preguntando a los sitios...",
+  "source.saved": "Descargaste este archivo con la aplicación",
+  "source.found": ["En {count} publicación de {site}", "En {count} publicaciones de {site}"],
+  "source.none": "Ningún sitio conoce este archivo.",
+  "source.exact": "Solo se encuentran copias exactas. Una imagen redimensionada, editada o enviada por una aplicación de chat es otro archivo, aunque se vea igual.",
+  "source.silent": "{sites} no ha respondido, así que el archivo podría estar allí.",
+  "help.source.title": "Encontrar la publicación de un archivo",
+  "help.source.body": "En Herramientas, «¿De dónde es esto?» encuentra las publicaciones en las que estaba un archivo, aunque le hayan cambiado el nombre. En un ordenador también puedes soltar el archivo en cualquier parte de la ventana.\nSolo se encuentran copias exactas. Una imagen redimensionada, editada o enviada por una aplicación de chat es otro archivo, aunque se vea igual.\nEl archivo nunca se envía a ninguna parte. Los sitios solo reciben su huella (SHA-256), un número largo calculado a partir de su contenido.",
+  "creator.watchTag": "Seguir esta etiqueta"
 }

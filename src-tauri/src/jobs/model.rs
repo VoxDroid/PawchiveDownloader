@@ -176,6 +176,15 @@ impl PostRef {
     pub fn key(&self) -> String {
         format!("{}:{}:{}", self.service, self.creator_id, self.post_id)
     }
+
+    pub fn from_key(key: &str) -> Option<Self> {
+        let mut parts = key.splitn(3, ':').map(str::to_string);
+        Some(Self {
+            service: parts.next()?,
+            creator_id: parts.next()?,
+            post_id: parts.next()?,
+        })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

@@ -1,6 +1,7 @@
 //! The commands the interface calls. Every one returns plain data or a short
 //! error message the UI can show.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -25,7 +26,9 @@ use crate::pawchive::client::{interactive, ApiError, PostsPage};
 use crate::pawchive::types::{Creator, Post};
 use crate::pawchive::urls::{extract_links, parse_page_url, PageRef, Site};
 use crate::settings::{self, Settings};
-use crate::store::records::{history_to_csv, Favorite, FavoriteKind, HistoryEntry, WatchEntry};
+use crate::store::records::{
+    history_to_csv, watch_key, Favorite, FavoriteKind, HistoryEntry, WatchEntry,
+};
 use crate::store::Counts;
 use crate::updates::{self, UpdateInfo};
 use crate::watch::CheckReport;
@@ -386,10 +389,94 @@ pub async fn get_post(
     })
 }
 
+/// Where a file on this computer comes from.
+#[derive(Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileSource {
+    /// The app downloaded this very file.
+    saved: Option<SavedFile>,
+    /// The site that knows it, and its posts that have it.
+    site: Option<Site>,
+    posts: Vec<PostWithFile>,
+    /// Sites that did not answer, so nothing is known about them.
+    silent: Vec<Site>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SavedFile {
+    #[serde(flatten)]
+    post: PostRef,
+    path: String,
+    /// Whether it is still there.
+    there: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PostWithFile {
+    post: Post,
+    creator_name: Option<String>,
+}
+
+/// Creators asked for by name at most, for a file that is in many posts.
+const NAMES_ASKED: usize = 5;
+
+/// Finds the posts that have a file, by its SHA-256. The window works that out
+/// itself, so neither the file nor its name goes anywhere. The sites are asked
+/// one after another, until one knows it.
+#[tauri::command]
+pub async fn find_file_source(core: State<'_, Core_>, hash: String) -> R<FileSource> {
+    let hash = hash.to_ascii_lowercase();
+    if hash.len() != 64 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err("bad-hash".into());
+    }
+    let mut found = FileSource {
+        saved: core.store.file_record(&hash).and_then(|(post, path, _)| {
+            Some(SavedFile {
+                post: PostRef::from_key(&post)?,
+                there: Path::new(&path).is_file(),
+                path,
+            })
+        }),
+        ..Default::default()
+    };
+    let cancel = CancellationToken::new();
+    interactive(async {
+        for site in Site::ALL {
+            let posts = core.client.get_posts_with_file(site, &hash, &cancel).await;
+            let Ok(posts) = posts else {
+                found.silent.push(site);
+                continue;
+            };
+            if posts.is_empty() {
+                continue;
+            }
+            found.site = Some(site);
+            let mut names: HashMap<(String, String), Option<String>> = HashMap::new();
+            for post in posts {
+                let key = (post.service.clone(), post.creator_id.clone());
+                if !names.contains_key(&key) && names.len() < NAMES_ASKED {
+                    let creator = core.client.get_creator(&key.0, &key.1, &cancel).await;
+                    names.insert(key.clone(), creator.ok().map(|c| c.name));
+                }
+                found.posts.push(PostWithFile {
+                    creator_name: names.get(&key).cloned().flatten(),
+                    post,
+                });
+            }
+            break;
+        }
+    })
+    .await;
+    Ok(found)
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CreatorView {
     creator: Creator,
+    /// Followed, or with a tag: that tag is.
     watched: bool,
     favorite: bool,
 }
@@ -399,16 +486,14 @@ pub async fn get_creator(
     core: State<'_, Core_>,
     service: String,
     creator_id: String,
+    tag: Option<String>,
 ) -> R<CreatorView> {
     let cancel = CancellationToken::new();
     let creator = interactive(core.client.get_creator(&service, &creator_id, &cancel))
         .await
         .map_err(api)?;
-    let watched = core
-        .store
-        .list_watch()
-        .iter()
-        .any(|w| w.service == service && w.creator_id == creator_id);
+    let key = watch_key(&service, &creator_id, tag.as_deref());
+    let watched = core.store.list_watch().iter().any(|w| w.key == key);
     let favorite = core
         .store
         .list_favorites()
@@ -631,14 +716,7 @@ pub fn repair_library(
     }
     let refs: Vec<PostRef> = posts
         .iter()
-        .filter_map(|p| {
-            let mut parts = p.post.splitn(3, ':');
-            Some(PostRef {
-                service: parts.next()?.to_string(),
-                creator_id: parts.next()?.to_string(),
-                post_id: parts.next()?.to_string(),
-            })
-        })
+        .filter_map(|p| PostRef::from_key(&p.post))
         .collect();
     if refs.is_empty() {
         return Ok(None);
@@ -1245,9 +1323,11 @@ pub fn add_watch(
     core: State<'_, Core_>,
     service: String,
     creator_id: String,
+    tag: Option<String>,
     name: String,
 ) -> R<bool> {
-    core.watcher.add(&service, &creator_id, &name)
+    core.watcher
+        .add(&service, &creator_id, tag.as_deref(), &name)
 }
 
 #[tauri::command(async)]
@@ -2026,6 +2106,88 @@ mod tests {
     }
 
     #[test]
+    fn a_file_leads_to_the_posts_it_is_in() {
+        let rig = rig();
+        let hash = "ab".repeat(32);
+        let find = |hash: &str| rig.ok("find_file_source", json!({ "hash": hash }));
+        assert_eq!(
+            rig.fail("find_file_source", json!({ "hash": "../creators" })),
+            "bad-hash"
+        );
+        assert_eq!(
+            rig.fail("find_file_source", json!({ "hash": "z".repeat(64) })),
+            "bad-hash"
+        );
+        // Downloaded before, and gone from the sites: the library knows.
+        let mine = rig.dir.path().join("mine.png");
+        std::fs::write(&mine, "x").unwrap();
+        rig.core
+            .store
+            .record_file(&hash, "patreon:7:3", &text(&mine), 1)
+            .unwrap();
+        let found = find(&hash.to_uppercase());
+        assert_eq!(found["saved"]["postId"], "3");
+        assert_eq!(found["saved"]["there"], true);
+        assert_eq!(found["site"], Value::Null);
+        assert_eq!(len(&found["posts"]) + len(&found["silent"]), 0);
+
+        // In posts of more creators than are asked for by name, and one entry
+        // that is no post.
+        let mut posts: Vec<Value> = (1..=7)
+            .map(|n| json!({ "id": format!("{n}"), "user": format!("{n}"), "service": "patreon" }))
+            .collect();
+        posts.push(json!({ "id": "8", "user": "1", "service": "patreon" }));
+        posts.push(json!({ "id": "../x", "user": "1", "service": "patreon" }));
+        rig.serve(
+            &format!("/api/v1/search_hash/{hash}"),
+            json!({ "hash": hash, "posts": posts, "discord_posts": [] }),
+        );
+        for id in 1..=6 {
+            rig.serve(
+                &format!("/api/v1/patreon/user/{id}/profile"),
+                json!({ "id": id.to_string(), "name": format!("N{id}"), "service": "patreon" }),
+            );
+        }
+        let found = find(&hash);
+        assert_eq!(found["site"], "pawchive");
+        let names: Vec<&Value> = found["posts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| &p["creatorName"])
+            .collect();
+        assert_eq!(names[..5], ["N1", "N2", "N3", "N4", "N5"]);
+        assert_eq!(names[5..], [&Value::Null, &Value::Null, &json!("N1")]);
+    }
+
+    #[test]
+    fn a_site_that_does_not_answer_is_named_and_the_next_one_asked() {
+        let rig = rig();
+        let hash = "cd".repeat(32);
+        let at = format!("/api/v1/search_hash/{hash}");
+        // Pawchive refuses, Kemono does not know it, Coomer does.
+        for (times, answer) in [
+            (1, ResponseTemplate::new(403)),
+            (1, ResponseTemplate::new(200).set_body_json(Value::Null)),
+            (
+                9,
+                ResponseTemplate::new(200).set_body_json(
+                    json!({ "posts": [{ "id": "1", "user": "7", "service": "onlyfans" }] }),
+                ),
+            ),
+        ] {
+            let mock = Mock::given(path(at.as_str())).respond_with(answer);
+            block(mock.up_to_n_times(times).mount(&rig.server));
+        }
+        let found = rig.ok("find_file_source", json!({ "hash": hash }));
+        assert_eq!(found["silent"], json!(["pawchive"]));
+        assert_eq!(found["site"], "coomer");
+        assert_eq!(found["posts"][0]["post"]["service"], "onlyfans@coomer");
+        assert_eq!(found["posts"][0]["creatorName"], Value::Null);
+        assert_eq!(found["saved"], Value::Null);
+    }
+
+    #[test]
     fn a_connection_check_goes_through_the_proxy_asked_about() {
         let rig = rig();
         let problems = |report: Value| -> Vec<String> {
@@ -2132,6 +2294,14 @@ mod tests {
         assert_eq!(creator["creator"]["name"], "Aster Vale");
         assert_eq!(creator["watched"], true);
         assert_eq!(creator["favorite"], true);
+        // A tag is followed on its own.
+        let mut tag = creator_args();
+        tag["tag"] = json!("Art");
+        assert_eq!(rig.ok("get_creator", tag.clone())["watched"], false);
+        let mut add = tag.clone();
+        add["name"] = json!("Aster");
+        assert_eq!(rig.ok("add_watch", add), true);
+        assert_eq!(rig.ok("get_creator", tag)["watched"], true);
 
         rig.serve(
             "/api/v1/patreon/user/7/links",
@@ -3128,7 +3298,7 @@ mod tests {
             entry.folder = folder;
             rig.core.store.add_history(&entry).unwrap();
         }
-        rig.core.watcher.add("patreon", "7", "Aster").unwrap();
+        rig.core.watcher.add("patreon", "7", None, "Aster").unwrap();
 
         let gallery = rig.ok("library_media", json!({}));
         let files: Vec<(String, String)> = gallery["posts"]

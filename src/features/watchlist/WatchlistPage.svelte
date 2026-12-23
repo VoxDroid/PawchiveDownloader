@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { serviceLabel } from '../../lib/urls';
   import { describeError } from '../../ui/state/errors';
   import { flip } from 'svelte/animate';
   import { slide } from 'svelte/transition';
@@ -7,7 +6,7 @@
   import { api } from '../../lib/api';
   import { openTextFile, saveTextFile, stamp } from '../../lib/files';
   import type { WatchEntry } from '../../lib/types';
-  import { pageUrls } from '../../lib/urls';
+  import { pageUrls, serviceLabel, watchKey, withTag } from '../../lib/urls';
   import { openLink } from '../../ui/state/router.svelte';
   import { app, fmt, t } from '../../ui/state/app.svelte';
   import { toast } from '../../ui/state/toasts.svelte';
@@ -34,12 +33,13 @@
   let optionsFor = $state<WatchEntry | null>(null);
   /** Asked before it is removed, with its filters and settings. */
   let removing = $state<WatchEntry | null>(null);
+  const title = (e: WatchEntry) => withTag(e.name, e.tag);
   const customized = (e: WatchEntry) =>
     Boolean(e.options?.downloadDir || e.options?.mode || e.options?.filter);
 
   const sorted = $derived(
     [...entries!].sort(
-      (a, b) => b.newPosts.length - a.newPosts.length || a.name.localeCompare(b.name),
+      (a, b) => b.newPosts.length - a.newPosts.length || title(a).localeCompare(title(b)),
     ),
   );
   let query = $state('');
@@ -50,7 +50,7 @@
     return sorted.filter(
       (e) =>
         (!onlyNew || e.newPosts.length > 0) &&
-        (!word || `${e.name} ${serviceLabel(e.service)}`.toLowerCase().includes(word)),
+        (!word || `${title(e)} ${serviceLabel(e.service)}`.toLowerCase().includes(word)),
     );
   });
   const interval = $derived(app.settings.watchIntervalMinutes);
@@ -59,7 +59,7 @@
     removing = null;
     try {
       await api.removeWatch([entry.key]);
-      toast(t('watch.removed', { name: entry.name }), 'info');
+      toast(t('watch.removed', { name: title(entry) }), 'info');
       await load();
     } catch (e) {
       showError(e);
@@ -77,30 +77,30 @@
     }
   }
 
-  /** Watches every creator linked in the text (post links count for their creator). */
+  /**
+   * Watches every creator linked in the text (post links count for their
+   * creator), and of a link to a tag only that.
+   */
   async function addLinks(text: string): Promise<number> {
     const links = await api.parseLinks(text).catch(() => []);
-    const creators = new Map<string, { service: string; creatorId: string }>();
+    const creators = new Map<string, { service: string; creatorId: string; tag: string | null }>();
     // Creators already followed are not looked up again: an import of a
     // long list would otherwise ask the site for every one of them.
     const watched = new Set((entries ?? []).map((e) => e.key));
     for (const { ref } of links) {
-      if (
-        (ref.kind === 'creator' || ref.kind === 'post') &&
-        !watched.has(`${ref.service}:${ref.creatorId}`)
-      )
-        creators.set(`${ref.service}:${ref.creatorId}`, {
-          service: ref.service,
-          creatorId: ref.creatorId,
-        });
+      if (ref.kind !== 'creator' && ref.kind !== 'post') continue;
+      const { service, creatorId } = ref;
+      const tag = (ref.kind === 'creator' && ref.tag) || null;
+      const key = watchKey(service, creatorId, tag);
+      if (!watched.has(key)) creators.set(key, { service, creatorId, tag });
     }
     let added = 0;
-    for (const { service, creatorId } of creators.values()) {
+    for (const { service, creatorId, tag } of creators.values()) {
       const name = await api
         .getCreator(service, creatorId)
         .then((v) => v.creator.name)
         .catch(() => creatorId);
-      if (await api.addWatch(service, creatorId, name).catch(() => false)) added += 1;
+      if (await api.addWatch(service, creatorId, name, tag).catch(() => false)) added += 1;
     }
     return added;
   }
@@ -181,7 +181,7 @@
   function exportList() {
     void saveTextFile(
       `pawchive-watchlist-${stamp()}.txt`,
-      `${entries!.map((e) => pageUrls.creator(e.service, e.creatorId)).join('\n')}\n`,
+      `${entries!.map((e) => pageUrls.creator(e.service, e.creatorId, e.tag)).join('\n')}\n`,
       t('common.export'),
     );
   }
@@ -269,13 +269,13 @@
         <div class="who">
           <a
             class="name truncate"
-            href={pageUrls.creator(entry.service, entry.creatorId)}
+            href={pageUrls.creator(entry.service, entry.creatorId, entry.tag)}
             onclick={(e) => {
               e.preventDefault();
-              openLink(pageUrls.creator(entry.service, entry.creatorId));
+              openLink(pageUrls.creator(entry.service, entry.creatorId, entry.tag));
             }}
           >
-            {entry.name}
+            {title(entry)}
           </a>
           <span class="faint checked">
             {serviceLabel(entry.service)},
@@ -309,7 +309,7 @@
             <IconButton
               icon="compass"
               label={t('common.openInBrowse')}
-              onclick={() => openLink(pageUrls.creator(entry.service, entry.creatorId))}
+              onclick={() => openLink(pageUrls.creator(entry.service, entry.creatorId, entry.tag))}
             />
             <IconButton
               icon="filter"
@@ -383,7 +383,7 @@
 
 <Dialog
   open={removing !== null}
-  title={t('watch.removeTitle', { name: removing?.name as string })}
+  title={t('watch.removeTitle', { name: removing ? title(removing) : '' })}
   confirmLabel={t('common.remove')}
   danger
   onconfirm={() => remove(removing!)}

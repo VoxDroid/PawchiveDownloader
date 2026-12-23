@@ -223,6 +223,7 @@ fn handler<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync
         commands::find_proxies,
         commands::parse_links,
         commands::get_post,
+        commands::find_file_source,
         commands::get_creator,
         commands::get_linked_accounts,
         commands::search_creators,
@@ -903,7 +904,7 @@ mod tests {
         assert_eq!(logs.try_recv().unwrap()["message"], "hello window");
         core.set_when_done(power::WhenDone::Quit);
         assert_eq!(queue.try_recv().unwrap()["whenDone"], "quit");
-        core.watcher.add("patreon", "7", "Aster").unwrap();
+        core.watcher.add("patreon", "7", None, "Aster").unwrap();
         assert_eq!(
             watch.try_recv().unwrap(),
             json!({ "newCount": 0, "checking": false })

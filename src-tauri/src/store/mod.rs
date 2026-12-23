@@ -832,7 +832,7 @@ mod tests {
         store.clear_history(false).unwrap();
         assert!(store.list_history().is_empty());
 
-        let w = WatchEntry::new("patreon", "1", "Cat", 0);
+        let w = WatchEntry::new("patreon", "1", None, "Cat", 0);
         store.save_watch(std::slice::from_ref(&w)).unwrap();
         assert_eq!(store.list_watch(), vec![w]);
 
@@ -994,7 +994,7 @@ mod failure_tests {
             .unwrap();
         let one = ["x".to_string()];
         let entry = HistoryEntry::sample("h", 1);
-        let watched = WatchEntry::new("patreon", "1", "Cat", 0);
+        let watched = WatchEntry::new("patreon", "1", None, "Cat", 0);
         let favorite = Favorite::creator("patreon", "1", "Cat", 5);
 
         assert_eq!(store.get::<i32>("k"), None);
@@ -1058,7 +1058,7 @@ mod failure_tests {
     fn a_change_the_library_refuses_is_an_error_and_changes_nothing() {
         let store = Store::in_memory();
         let one = ["a".to_string()];
-        let watched = [WatchEntry::new("patreon", "1", "Cat", 0)];
+        let watched = [WatchEntry::new("patreon", "1", None, "Cat", 0)];
         let favorite = Favorite::creator("patreon", "1", "Cat", 5);
         store.save_jobs(&[job("a")]).unwrap();
         store.add_history(&HistoryEntry::sample("a", 1)).unwrap();
@@ -1116,7 +1116,7 @@ mod failure_tests {
     #[test]
     fn a_change_that_cannot_be_started_or_kept_is_an_error() {
         let store = Store::in_memory();
-        let watched = [WatchEntry::new("patreon", "1", "Cat", 0)];
+        let watched = [WatchEntry::new("patreon", "1", None, "Cat", 0)];
         let favorite = Favorite::creator("patreon", "1", "Cat", 5);
         store.put_favorite(&favorite).unwrap();
         let failed = |result: Result<()>, because: &str| {

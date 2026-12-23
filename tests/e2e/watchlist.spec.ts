@@ -101,7 +101,7 @@ test('a creator is watched from a pasted link', async ({ page }) => {
   await expect(card(page, 'Lumen Studio')).toBeVisible();
   await expect(linkField(page)).toHaveValue('');
   expect(await calls(page, 'add_watch')).toEqual([
-    { service: 'patreon', creatorId: '777001', name: 'Lumen Studio' },
+    { service: 'patreon', creatorId: '777001', tag: null, name: 'Lumen Studio' },
   ]);
 
   // Followed already: it is not looked up or added again.
@@ -111,6 +111,30 @@ test('a creator is watched from a pasted link', async ({ page }) => {
   await expect(toast(page, 'already watched')).toBeVisible();
   await expect(linkField(page)).toHaveValue(LUMEN);
   expect(await times(page, 'get_creator')).toBe(before);
+});
+
+test('a link to a tag follows that tag, next to the creator', async ({ page }) => {
+  await open(page, '/#watchlist', 'Watchlist');
+  await linkField(page).fill(`${LUMEN}?tag=Fan%20Art ${LUMEN} ${LUMEN}?tag=fan+art`);
+  await button(page, 'Watch').click();
+  await expect(toast(page, 'Added 2 creators')).toBeVisible();
+  await expect(names(page)).toHaveText([
+    'Aster Vale',
+    'Lumen Studio',
+    /^Lumen Studio #fan art$/i,
+    'Moss and Marrow',
+  ]);
+  const tagged = card(page, '#');
+  await expect(tagged.locator('.name')).toHaveAttribute('href', /777001\?tag=fan/i);
+  // The list goes out and comes back with the tag.
+  const list = await saved(page, () => button(page, 'Export').click());
+  expect(list.text).toMatch(/777001\?tag=fan%20art\n/i);
+  await tagged.getByRole('button', { name: 'Download options' }).click();
+  await expect(page.getByRole('dialog', { name: /Lumen Studio #fan art/i })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await drop(page, 'Lumen Studio #fan art');
+  await expect(tagged).toHaveCount(0);
+  await expect(card(page, 'Lumen Studio')).toHaveCount(1);
 });
 
 test('a creator that cannot be looked up is watched under its number', async ({ page }) => {

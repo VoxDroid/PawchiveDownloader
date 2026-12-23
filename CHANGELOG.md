@@ -8,6 +8,13 @@ All notable changes to Pawchive Downloader. The format follows
 
 ### Added
 
+- **Where is this from?** (Tools): drop a picture, video or any other file on
+  the window, or choose one, and the app finds the posts it was in on
+  Pawchive, Kemono or Coomer, even when it was renamed. Only the file's SHA-256
+  is sent, never the file or its name. Tools is in the Android app now, too.
+- **Follow one tag**: the watchlist takes a creator's tag, so only posts with
+  it count as new. Press a tag, then "Watch this tag", or paste a link with
+  `?tag=`. The browser extension can add one, too.
 - **Posts by tag**: a creator link with `?tag=` shows and downloads only the
   posts with that tag. The tags on a post can be pressed, and open that
   creator's posts with the tag.

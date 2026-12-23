@@ -5720,7 +5720,7 @@ mod tests {
         )
         .await;
         core.store
-            .save_watch(&[WatchEntry::new("fanbox", "21", "Watched", 1)])
+            .save_watch(&[WatchEntry::new("fanbox", "21", None, "Watched", 1)])
             .unwrap();
         core.store
             .put_favorite(&Favorite::creator("patreon", "22", "Liked", 1))

@@ -18,8 +18,6 @@ export const ROUTES: Array<{
   id: Route;
   icon: IconName;
   group: 'main' | 'library' | 'app';
-  /** Not offered on Android (moving files in its shared storage is not supported). */
-  desktopOnly?: boolean;
 }> = [
   { id: 'browse', icon: 'compass', group: 'main' },
   { id: 'downloads', icon: 'queue', group: 'main' },
@@ -28,7 +26,7 @@ export const ROUTES: Array<{
   { id: 'watchlist', icon: 'eye', group: 'library' },
   { id: 'favorites', icon: 'starOutline', group: 'library' },
   { id: 'stats', icon: 'database', group: 'library' },
-  { id: 'tools', icon: 'tools', group: 'library', desktopOnly: true },
+  { id: 'tools', icon: 'tools', group: 'library' },
   { id: 'logs', icon: 'logs', group: 'app' },
   { id: 'settings', icon: 'settings', group: 'app' },
   { id: 'help', icon: 'book', group: 'app' },

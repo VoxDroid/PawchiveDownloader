@@ -1206,7 +1206,7 @@ mod tests {
         menu_action(handle, "folder");
         assert!(rig.out().is_dir(), "the folder is there to be opened");
 
-        rig.core.watcher.add("patreon", "7", "Aster").unwrap();
+        rig.core.watcher.add("patreon", "7", None, "Aster").unwrap();
         rig.serve("/api/v1/patreon/user/7/posts", json!([]));
         menu_action(handle, "check");
         wait_until("the check", || {

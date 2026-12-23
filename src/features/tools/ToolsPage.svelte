@@ -2,29 +2,27 @@
   import { isAndroid, t } from '../../ui/state/app.svelte';
   import { go } from '../../ui/state/router.svelte';
   import Button from '../../ui/components/Button.svelte';
-  import Empty from '../../ui/components/Empty.svelte';
   import PageHeader from '../../ui/layout/PageHeader.svelte';
   import ConnectionHelp from '../settings/ConnectionHelp.svelte';
   import OrganizeTool from './OrganizeTool.svelte';
+  import SourceTool from './SourceTool.svelte';
 </script>
 
 <PageHeader title={t('nav.tools')} />
 
+<div class="box"><SourceTool /></div>
 <div class="box"><ConnectionHelp /></div>
 
-{#if isAndroid()}
-  <Empty icon="tools" title={t('tools.desktopOnly')} />
-{:else}
-  <OrganizeTool />
+<!-- Moving files in Android's shared storage is not supported. -->
+{#if !isAndroid()}<OrganizeTool />{/if}
 
-  <section class="card">
-    <div class="text">
-      <h3>{t('tools.missingTitle')}</h3>
-      <p>{t('tools.missingBody')}</p>
-    </div>
-    <Button icon="database" onclick={() => go('stats')}>{t('tools.openStats')}</Button>
-  </section>
-{/if}
+<section class="card">
+  <div class="text">
+    <h3>{t('tools.missingTitle')}</h3>
+    <p>{t('tools.missingBody')}</p>
+  </div>
+  <Button icon="database" onclick={() => go('stats')}>{t('tools.openStats')}</Button>
+</section>
 
 <style>
   .box {

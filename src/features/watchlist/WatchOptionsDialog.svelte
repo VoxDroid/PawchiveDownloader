@@ -6,6 +6,7 @@
     type PostFilter,
     type WatchEntry,
   } from '../../lib/types';
+  import { withTag } from '../../lib/urls';
   import { app, isAndroid, t } from '../../ui/state/app.svelte';
   import { toast } from '../../ui/state/toasts.svelte';
   import { describeError } from '../../ui/state/errors';
@@ -68,7 +69,7 @@
 
 <Dialog
   open={entry !== null}
-  title={t('watch.optionsTitle', { name: String(entry?.name) })}
+  title={t('watch.optionsTitle', { name: entry ? withTag(entry.name, entry.tag) : '' })}
   width={580}
   confirmLabel={t('common.save')}
   busy={saving}

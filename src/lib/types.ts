@@ -41,6 +41,24 @@ export interface Post {
   passwords?: string[];
 }
 
+/** Where a file on this computer comes from. */
+export interface FileSource {
+  /** The app downloaded this very file. */
+  saved: {
+    service: string;
+    creatorId: string;
+    postId: string;
+    path: string;
+    /** Whether it is still there. */
+    there: boolean;
+  } | null;
+  /** The site that knows it, and its posts that have it. */
+  site: SiteId | null;
+  posts: Array<{ post: Post; creatorName: string | null }>;
+  /** Sites that did not answer. */
+  silent: SiteId[];
+}
+
 /** One creator in the site-wide creator search. */
 export interface CreatorHit {
   id: string;
@@ -626,6 +644,9 @@ export interface WatchEntry {
   key: string;
   service: string;
   creatorId: string;
+  /** Only the posts with this tag. */
+  tag?: string | null;
+  /** The creator's name. */
   name: string;
   addedAt: number;
   lastCheckedAt: number | null;

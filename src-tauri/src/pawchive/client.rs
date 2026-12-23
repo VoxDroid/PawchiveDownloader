@@ -373,6 +373,29 @@ impl PawchiveClient {
         Ok(older.collect())
     }
 
+    /// The posts of a site that have a file with this SHA-256, whatever the
+    /// file is called. For one it does not know Pawchive answers 404 and the
+    /// others `null`.
+    pub async fn get_posts_with_file(
+        &self,
+        site: Site,
+        hash: &str,
+        cancel: &CancellationToken,
+    ) -> Result<Vec<Post>, ApiError> {
+        let answer: serde_json::Value = match self.json(&api::with_file(site, hash), cancel).await {
+            Ok(answer) => answer,
+            Err(e) if e.not_found() => return Ok(Vec::new()),
+            Err(e) => return Err(e),
+        };
+        let posts = answer.get("posts").and_then(|p| p.as_array());
+        let posts = each::<RawPost>(posts.cloned().unwrap_or_default());
+        Ok(posts
+            .into_iter()
+            .filter(|p| usable_id(&p.id) && usable_id(&p.user))
+            .map(|p| normalize_post_on(site, p))
+            .collect())
+    }
+
     /// Every creator on the site (a large list; see `directory`).
     pub async fn get_creator_list(
         &self,

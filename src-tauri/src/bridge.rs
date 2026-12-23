@@ -460,6 +460,8 @@ struct WatchBody {
     service: String,
     creator_id: String,
     #[serde(default)]
+    tag: Option<String>,
+    #[serde(default)]
     name: String,
 }
 
@@ -482,13 +484,18 @@ async fn watch(
     {
         return error(StatusCode::BAD_REQUEST, "bad-creator");
     }
+    // A tag cut short would be another tag.
+    let tag = body.tag.as_deref().map(str::trim).filter(|t| !t.is_empty());
+    if tag.is_some_and(|t| t.chars().count() > 200) {
+        return error(StatusCode::BAD_REQUEST, "bad-tag");
+    }
     let name: String = body.name.trim().chars().take(200).collect();
     let name = if name.is_empty() {
         creator_id.to_string()
     } else {
         name
     };
-    match ctx.core.watcher.add(service, creator_id, &name) {
+    match ctx.core.watcher.add(service, creator_id, tag, &name) {
         Ok(added) => Json(serde_json::json!({ "added": added })).into_response(),
         Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, &e),
     }
@@ -844,6 +851,7 @@ mod tests {
             json!({ "service": "", "creatorId": "7" }),
             json!({ "service": "patreon", "creatorId": "7".repeat(101) }),
             json!({ "service": "patreon", "creatorId": "../7" }),
+            json!({ "service": "patreon", "creatorId": "7", "tag": "t".repeat(201) }),
         ] {
             assert_eq!(watch(bad).await.0, 400);
         }
@@ -851,8 +859,12 @@ mod tests {
         assert_eq!(watch(creator.clone()).await.2["added"], false);
         let named = json!({ "service": "patreon", "creatorId": "8", "name": " Aster " });
         watch(named).await;
-        let names: Vec<String> = core.watcher.list().into_iter().map(|w| w.name).collect();
-        assert!(names.contains(&"7".to_string()) && names.contains(&"Aster".to_string()));
+        for (tag, added) in [("Fan Art", true), (" fan art ", false), (" ", false)] {
+            let tagged = json!({ "service": "patreon", "creatorId": "8", "tag": tag });
+            assert_eq!(watch(tagged).await.2["added"], added, "{tag}");
+        }
+        let names: Vec<String> = core.watcher.list().iter().map(|w| w.title()).collect();
+        assert_eq!(names, ["7", "Aster", "8 #Fan Art"]);
 
         // Unpairing forgets this browser only.
         let leave = post("unpair").header("authorization", &second);

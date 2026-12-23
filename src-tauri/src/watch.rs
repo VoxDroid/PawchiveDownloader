@@ -12,7 +12,7 @@ use tokio_util::sync::CancellationToken;
 use crate::jobs::engine::{now_ms, Engine};
 use crate::jobs::model::{CreatorInfo, JobOverrides, JobRequest, PostRef};
 use crate::logs::Logger;
-use crate::pawchive::client::{ApiError, PawchiveClient};
+use crate::pawchive::client::{ApiError, PawchiveClient, PostsPage};
 use crate::pawchive::types::Post;
 use crate::pawchive::urls::PAGE_SIZE;
 use crate::settings::Settings;
@@ -120,16 +120,22 @@ impl Watcher {
         Ok(result)
     }
 
-    pub fn add(&self, service: &str, creator_id: &str, name: &str) -> Result<bool, String> {
+    /// Follows a creator, or only their posts with a tag. False when that is
+    /// followed already.
+    pub fn add(
+        &self,
+        service: &str,
+        creator_id: &str,
+        tag: Option<&str>,
+        name: &str,
+    ) -> Result<bool, String> {
+        let entry = WatchEntry::new(service, creator_id, tag, name, now_ms());
         self.update(|entries| {
-            if entries
-                .iter()
-                .any(|e| e.service == service && e.creator_id == creator_id)
-            {
-                return false;
+            let new = entries.iter().all(|e| e.key != entry.key);
+            if new {
+                entries.push(entry);
             }
-            entries.push(WatchEntry::new(service, creator_id, name, now_ms()));
-            true
+            new
         })
     }
 
@@ -154,10 +160,7 @@ impl Watcher {
             if cancel.is_cancelled() {
                 break;
             }
-            let page = self
-                .client
-                .get_creator_page(&target.service, &target.creator_id, 0, None, None, cancel)
-                .await;
+            let page = self.page(&target, 0, cancel).await;
             if matches!(page, Err(ApiError::Cancelled)) {
                 break;
             }
@@ -213,14 +216,14 @@ impl Watcher {
                 Ok(Some(Err(e))) => {
                     report.failed += 1;
                     self.log
-                        .warn(format!("Could not check {}", target.name), Some(e));
+                        .warn(format!("Could not check {}", target.title()), Some(e));
                 }
                 _ => {}
             }
         }
         for (entry, found, claimed) in &found_all {
             self.log
-                .info(format!("{} new posts from {}", found.len(), entry.name));
+                .info(format!("{} new posts from {}", found.len(), entry.title()));
             self.queue(entry, claimed.clone());
         }
         if !found_all.is_empty() && self.settings.read().notifications == "all" {
@@ -228,7 +231,7 @@ impl Watcher {
                 let total: usize = found_all.iter().map(|(_, f, _)| f.len()).sum();
                 let names: Vec<String> = found_all
                     .iter()
-                    .map(|(e, _, _)| e.name.clone())
+                    .map(|(e, _, _)| e.title())
                     .take(3)
                     .collect();
                 notify(total, names.join(", "));
@@ -240,6 +243,18 @@ impl Watcher {
         self.checking.store(false, Ordering::Relaxed);
         self.changed();
         report
+    }
+
+    async fn page(
+        &self,
+        entry: &WatchEntry,
+        offset: u32,
+        cancel: &CancellationToken,
+    ) -> Result<PostsPage, ApiError> {
+        let (service, id, tag) = (&entry.service, &entry.creator_id, entry.tag.as_deref());
+        self.client
+            .get_creator_page(service, id, offset, None, tag, cancel)
+            .await
     }
 
     /// Looks for posts that the site added since the last look but that have
@@ -264,11 +279,7 @@ impl Watcher {
         }
         late.looked = true;
         for n in 1..=LATE_PAGES {
-            let page = self
-                .client
-                .get_creator_page(service, id, n * PAGE_SIZE, None, None, cancel)
-                .await
-                .ok()?;
+            let page = self.page(entry, n * PAGE_SIZE, cancel).await.ok()?;
             let full = page.full();
             let added = |p: &Post| p.added.as_ref().is_some_and(|a| a > seen);
             late.posts.extend(page.posts.into_iter().filter(added));
@@ -294,7 +305,7 @@ impl Watcher {
             })
             .collect();
         Some(self.engine.create(JobRequest::Refs {
-            title: Some(format!("{} ({count} new)", entry.name)),
+            title: Some(format!("{} ({count} new)", entry.title())),
             creator: Some(CreatorInfo {
                 service: entry.service.clone(),
                 id: entry.creator_id.clone(),
@@ -347,7 +358,7 @@ mod tests {
         let rig = rig();
         rig.core.log.set_level(crate::logs::Level::Debug);
         // The site has no posts page for this creator.
-        rig.core.watcher.add("patreon", "7", "Aster").unwrap();
+        rig.core.watcher.add("patreon", "7", None, "Aster").unwrap();
         rig.start();
         wait_until("the first check", || {
             rig.core
@@ -381,7 +392,7 @@ mod tests {
         };
         block(page(&["1"]).up_to_n_times(1).mount(&rig.server));
         block(page(&["2", "1"]).mount(&rig.server));
-        rig.core.watcher.add("patreon", "7", "Aster").unwrap();
+        rig.core.watcher.add("patreon", "7", None, "Aster").unwrap();
         rig.core
             .watcher
             .update(|entries| entries[0].auto_download = true)
@@ -399,7 +410,7 @@ mod tests {
     fn a_check_stops_in_the_middle_of_an_answer() {
         let rig = rig();
         rig.slow("/api/v1/patreon/user/7/posts");
-        rig.core.watcher.add("patreon", "7", "Aster").unwrap();
+        rig.core.watcher.add("patreon", "7", None, "Aster").unwrap();
         let cancel = rig.core.cancel.child_token();
         let stop = cancel.clone();
         std::thread::spawn(move || {
@@ -414,7 +425,7 @@ mod tests {
     #[test]
     fn a_check_stops_when_the_app_is_leaving() {
         let rig = rig();
-        rig.core.watcher.add("patreon", "7", "Aster").unwrap();
+        rig.core.watcher.add("patreon", "7", None, "Aster").unwrap();
         let cancel = rig.core.cancel.child_token();
         cancel.cancel();
         let report = block(rig.core.watcher.check(None, &cancel));
@@ -425,7 +436,7 @@ mod tests {
     #[test]
     fn a_creator_no_longer_watched_when_the_answer_comes_is_passed_over() {
         let rig = rig();
-        rig.core.watcher.add("patreon", "7", "Aster").unwrap();
+        rig.core.watcher.add("patreon", "7", None, "Aster").unwrap();
         let core = std::sync::Arc::downgrade(&rig.core);
         block(
             wiremock::Mock::given(wiremock::matchers::path("/api/v1/patreon/user/7/posts"))

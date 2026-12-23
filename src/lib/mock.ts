@@ -1,5 +1,6 @@
 import type { Backend } from './api';
 import pkg from '../../package.json';
+import { watchKey } from './urls';
 import { PRESETS, PRESET_NAMES, type Preset } from './layout';
 import {
   DEFAULT_SETTINGS,
@@ -9,6 +10,7 @@ import {
   type Look,
   type Creator,
   type Favorite,
+  type FileSource,
   type Gallery,
   type MediaCreator,
   type MediaFile,
@@ -784,12 +786,26 @@ export function createMockBackend(): Backend {
         favorite: false,
       };
     },
-    get_creator: ({ creatorId }) => {
+    find_file_source: () => {
+      const posts = [...POSTS.values()].flat().slice(1, 3);
+      return {
+        saved: null,
+        site: 'pawchive',
+        posts: posts.map((post) => ({
+          post,
+          creatorName: CREATORS.find((c) => c.id === post.creatorId)!.name,
+        })),
+        silent: [],
+      } satisfies FileSource;
+    },
+    get_creator: ({ service, creatorId, tag }) => {
       const creator = CREATORS.find((c) => c.id === creatorId);
       if (!creator) throw 'not-found';
       return {
         creator,
-        watched: watch.some((w) => w.creatorId === creatorId),
+        watched: watch.some(
+          (w) => w.key === watchKey(String(service), String(creatorId), tag as string | null),
+        ),
         favorite: favorites.some((f) => f.key === `c:${creator.service}:${creator.id}`),
       };
     },
@@ -1150,13 +1166,14 @@ export function createMockBackend(): Backend {
     }),
     forget_known: () => undefined,
     list_watch: () => watch,
-    add_watch: ({ service, creatorId, name }) => {
+    add_watch: ({ service, creatorId, tag, name }) => {
       watch = [
         ...watch,
         {
-          key: `${service}:${creatorId}`,
+          key: watchKey(String(service), String(creatorId), tag as string | null),
           service: String(service),
           creatorId: String(creatorId),
+          tag: tag as string | null,
           name: String(name),
           addedAt: Date.now(),
           lastCheckedAt: null,

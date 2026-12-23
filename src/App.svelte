@@ -28,6 +28,7 @@
   import MediaDownDialog from './ui/components/MediaDownDialog.svelte';
   import StatsPage from './features/stats/StatsPage.svelte';
   import ToolsPage from './features/tools/ToolsPage.svelte';
+  import { findSource } from './features/tools/source.svelte';
   import BrowsePage from './features/browse/BrowsePage.svelte';
   import BatchDialog from './features/browse/BatchDialog.svelte';
   import DownloadsPage from './features/downloads/DownloadsPage.svelte';
@@ -145,9 +146,9 @@
     const mod = event.ctrlKey || event.metaKey;
     if (!mod || event.altKey) return;
     const n = Number(event.key);
-    if (n >= 1 && n <= NAV.length) {
+    if (n >= 1 && n <= ROUTES.length) {
       event.preventDefault();
-      go((NAV[n - 1] as (typeof NAV)[number]).id);
+      go((ROUTES[n - 1] as (typeof ROUTES)[number]).id);
     } else if (event.key === ',') {
       event.preventDefault();
       go('settings');
@@ -173,7 +174,8 @@
     }
   }
 
-  // Links dragged from a browser onto the window.
+  // Links dragged from a browser onto the window, or a file someone wants to
+  // know the post of.
   function ondragover(event: DragEvent) {
     if (
       !event.dataTransfer?.types.some(
@@ -190,23 +192,23 @@
     dragging = false;
     const data = event.dataTransfer;
     if (!data) return;
+    const [file] = data.files;
     let text = data.getData('text/uri-list') || data.getData('text/plain');
-    if (!text && data.files.length) {
-      const file = data.files[0] as File;
-      if (file.size < 4 * 1024 * 1024) text = await file.text();
-    }
-    if (!text) return;
+    // Pictures can have an address inside that has nothing to do with them.
+    const media = /^(image|video|audio)\//.test(file?.type ?? '');
+    if (!text && file && !media && file.size < 4 * 1024 * 1024) text = await file.text();
     const links = text.split(/\s+/).filter((l) => mentionsSite(l));
     if (links.length === 1) openLink(links[0] as string);
     else if (links.length > 1) batch.show(links.join('\n'));
+    else if (file) {
+      go('tools');
+      void findSource(file);
+    }
   }
 
-  /** The pages offered here: some are desktop only. */
-  // Known once the app info has arrived.
-  const NAV = $derived(ROUTES.filter((r) => !(r.desktopOnly && isAndroid())));
   /** A page's name with the key that opens it, if one does (Ctrl+1 to 9). */
-  function withShortcut(item: (typeof NAV)[number]): string {
-    const n = NAV.indexOf(item) + 1;
+  function withShortcut(item: (typeof ROUTES)[number]): string {
+    const n = ROUTES.indexOf(item) + 1;
     const key = n <= 9 ? `Ctrl+${n}` : item.id === 'settings' ? 'Ctrl+,' : '';
     return key ? `${label(item.id)} (${key})` : label(item.id);
   }
@@ -339,7 +341,7 @@
     };
   });
   const TABS: Route[] = ['browse', 'downloads', 'library', 'watchlist'];
-  const MORE = $derived(NAV.filter((r) => !TABS.includes(r.id)));
+  const MORE = $derived(ROUTES.filter((r) => !TABS.includes(r.id)));
   const onMore = $derived(!TABS.includes(router.route));
   // The side menu: the pages used most, the rest under More, then Settings.
   const REST = $derived(MORE.filter((r) => r.id !== 'settings'));
@@ -442,7 +444,7 @@
   ></span>
 {/snippet}
 
-{#snippet page(item: (typeof NAV)[number])}
+{#snippet page(item: (typeof ROUTES)[number])}
   <a
     href="#{item.id}"
     class:active={router.route === item.id}
@@ -679,7 +681,7 @@
         transition:fly={{ y: -24, duration: motion(360), easing: spring }}
       >
         <ul>
-          {#each NAV as item (item.id)}
+          {#each ROUTES as item (item.id)}
             <li>{@render page(item)}</li>
           {/each}
         </ul>

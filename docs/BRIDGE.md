@@ -60,7 +60,7 @@ All bodies are JSON. Errors use HTTP status codes with `{ "error": "<code>" }`.
 | `POST /v1/jobs`               | a `JobRequest` (`posts`, `refs` or `creator`, as in `src-tauri/src/jobs/model.rs`) | `{ jobId, duplicate }`                                                        |
 | `GET /v1/jobs`                |                                                                                    | `JobSummary[]`                                                                |
 | `POST /v1/jobs/{id}/{action}` |                                                                                    | `204` (`pause`, `resume`, `cancel`, `retry`, `redownload`)                    |
-| `POST /v1/watch`              | `{ service, creatorId, name }`                                                     | `{ added }`                                                                   |
+| `POST /v1/watch`              | `{ service, creatorId, name, tag? }`                                               | `{ added }`                                                                   |
 
 `JobRequest` already exists on both sides with the same shape, so the
 extension can send exactly what its own engine would have run. Its
@@ -71,6 +71,9 @@ download folder in Settings, so a caller cannot write into another folder
 Since 2.5.0 a `creator` request may carry a `tag`: only the posts with that
 tag are downloaded. Older versions of the app ignore it and would take every
 post, so check `version` in the answer of `GET /v1/hello` before sending one.
+
+Since 2.5.0 `POST /v1/watch` takes a `tag` too, to follow only the posts with
+it. Older versions ignore it and would follow every post of the creator.
 
 Since 2.5.0 a post in a `posts` request may carry the video or page embedded in
 it as `embed: { url, title }`; it is saved with the post's text and links.
@@ -90,7 +93,7 @@ it as `embed: { url, title }`; it is saved with the post's text and links.
   judged as it is written, not by the address it leads to.
 - Bodies over 2 MB are refused (`413`). `POST /v1/watch` takes a `service`
   and `creatorId` of 1 to 100 characters (else `400 bad-creator`) and cuts
-  `name` at 200.
+  `name` at 200. A `tag` over 200 is refused (`400 bad-tag`).
 - The bridge is a desktop feature: the Android app never starts it, even
   with the setting on from a computer's backup.
 - Tested end to end in `src-tauri/tests/engine.rs`

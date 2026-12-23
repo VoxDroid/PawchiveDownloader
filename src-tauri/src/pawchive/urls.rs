@@ -395,6 +395,10 @@ pub mod api {
     pub fn older(service: &str, creator_id: &str, post_id: &str) -> String {
         format!("{}/revisions", post(service, creator_id, post_id))
     }
+    /// The posts that have a file with this content.
+    pub fn with_file(site: Site, hash: &str) -> String {
+        format!("{}/search_hash/{}", site.api_base(), enc(hash))
+    }
     pub fn creators(site: Site) -> String {
         format!("{}/creators", site.api_base())
     }

@@ -768,6 +768,14 @@ test('a tag shows and downloads only the posts with it', async ({ page }) => {
   const matching = go(page).filter({ hasText: 'Download matching posts' });
   await matching.click();
   await expect.poll(() => queued(page)).toMatchObject([{ tag: 'Fan Art', query: null }]);
+  // It can be followed without the rest.
+  await page.getByRole('button', { name: 'Watch this tag' }).click();
+  await expect(toast(page, 'Aster Vale #Fan Art')).toBeVisible();
+  expect((await calls(page, 'add_watch')).at(-1)).toMatchObject({ tag: 'Fan Art' });
+  await page.getByRole('button', { name: 'Watching' }).filter({ visible: true }).click();
+  expect((await calls(page, 'remove_watch')).at(-1)).toEqual({
+    keys: ['patreon:48151623?fan art'],
+  });
   // All of them are one button away: the page opened before is still there.
   await tagged.getByRole('button', { name: 'Show all posts' }).click();
   await expect(tagged.filter({ visible: true })).toHaveCount(0);

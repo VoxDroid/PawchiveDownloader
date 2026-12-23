@@ -133,6 +133,10 @@ pub struct WatchEntry {
     pub key: String,
     pub service: String,
     pub creator_id: String,
+    /// Only the posts with this tag.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tag: Option<String>,
+    /// The creator's name.
     pub name: String,
     pub added_at: i64,
     pub last_checked_at: Option<i64>,
@@ -165,16 +169,23 @@ pub struct WatchOptions {
     pub filter: Option<crate::jobs::filter::PostFilter>,
 }
 
-pub fn watch_key(service: &str, creator_id: &str) -> String {
-    format!("{service}:{creator_id}")
+/// `service:creator`, or `service:creator?tag`. A site takes a tag however it
+/// is written, so two spellings are one entry.
+pub fn watch_key(service: &str, creator_id: &str, tag: Option<&str>) -> String {
+    let creator = format!("{service}:{creator_id}");
+    match tag {
+        Some(tag) => format!("{creator}?{}", tag.to_lowercase()),
+        None => creator,
+    }
 }
 
 impl WatchEntry {
-    pub fn new(service: &str, creator_id: &str, name: &str, now: i64) -> Self {
+    pub fn new(service: &str, creator_id: &str, tag: Option<&str>, name: &str, now: i64) -> Self {
         Self {
-            key: watch_key(service, creator_id),
+            key: watch_key(service, creator_id, tag),
             service: service.into(),
             creator_id: creator_id.into(),
+            tag: tag.map(str::to_string),
             name: name.into(),
             added_at: now,
             last_checked_at: None,
@@ -185,6 +196,14 @@ impl WatchEntry {
             options: WatchOptions::default(),
             updated_seen: None,
             late_checked_at: None,
+        }
+    }
+
+    /// The creator's name, with the tag that is followed.
+    pub fn title(&self) -> String {
+        match &self.tag {
+            Some(tag) => format!("{} #{tag}", self.name),
+            None => self.name.clone(),
         }
     }
 
@@ -344,7 +363,7 @@ mod tests {
 
     #[test]
     fn first_check_is_a_baseline() {
-        let mut w = WatchEntry::new("s", "1", "C", 0);
+        let mut w = WatchEntry::new("s", "1", None, "C", 0);
         assert!(w.apply_check(&posts(&["3", "2", "1"]), 10).is_empty());
         assert_eq!(w.seen_ids, ["3", "2", "1"]);
         let found = w.apply_check(&posts(&["5", "4", "3"]), 20);
@@ -365,7 +384,7 @@ mod tests {
 
     #[test]
     fn a_failed_first_check_still_takes_a_baseline() {
-        let mut w = WatchEntry::new("s", "1", "C", 0);
+        let mut w = WatchEntry::new("s", "1", None, "C", 0);
         // What a failed check leaves behind.
         w.error = Some("offline".into());
         w.last_checked_at = Some(5);
@@ -373,7 +392,7 @@ mod tests {
         assert!(w.new_posts.is_empty());
         assert_eq!(w.apply_check(&posts(&["4", "3"]), 20).len(), 1);
         // A creator with no posts yet: their first post is new.
-        let mut empty = WatchEntry::new("s", "2", "D", 0);
+        let mut empty = WatchEntry::new("s", "2", None, "D", 0);
         assert!(empty.apply_check(&[], 10).is_empty());
         assert_eq!(empty.apply_check(&posts(&["1"]), 20).len(), 1);
     }

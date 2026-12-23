@@ -68,12 +68,11 @@ test('missing files are looked for in Statistics', async ({ page }) => {
   await expect(page.getByRole('heading', { level: 1, name: 'Statistics' })).toBeVisible();
 });
 
-test('on Android the file tools are left to the desktop app', async ({ page }) => {
+test('on Android organizing is left to the desktop app', async ({ page }) => {
   await answer(page, { storage_access: { value: true } });
   await open(page, '/?platform=android#tools', 'Tools');
-  await expect(
-    page.getByRole('heading', { name: 'These tools are in the desktop app.' }),
-  ).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Where is this from?' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Missing files' })).toBeVisible();
   await expect(page.getByText('Organize downloaded files')).toHaveCount(0);
 });
 

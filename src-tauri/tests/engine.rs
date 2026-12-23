@@ -12,7 +12,7 @@ use pawchive_downloader_lib::jobs::model::{
 use pawchive_downloader_lib::settings::{ContentFormat, DownloadMode, PreviewOnlyAction};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use wiremock::matchers::{header, method, path, query_param};
+use wiremock::matchers::{header, method, path, query_param, query_param_is_missing};
 use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
 
 fn sha(bytes: &[u8]) -> String {
@@ -578,7 +578,11 @@ async fn the_watchlist_finds_new_posts() {
     let env = env().await;
     let a = Fixture::new("a.png", 100, 11);
     env.mount_creator(vec![post("108", "Old", &[&a])]).await;
-    assert!(env.core.watcher.add("patreon", "7", "Aster Vale").unwrap());
+    assert!(env
+        .core
+        .watcher
+        .add("patreon", "7", None, "Aster Vale")
+        .unwrap());
     let cancel = tokio_util::sync::CancellationToken::new();
     // The first check records a baseline.
     assert_eq!(env.core.watcher.check(None, &cancel).await.found, 0);
@@ -3591,7 +3595,7 @@ async fn the_watchlist_finds_posts_the_site_added_late() {
     let check = || async { env.core.watcher.check(None, &cancel).await };
     let entry = || env.core.watcher.list().remove(0);
     let asked = || async { env.server.received_requests().await.unwrap().len() };
-    env.core.watcher.add("patreon", "7", "Aster").unwrap();
+    env.core.watcher.add("patreon", "7", None, "Aster").unwrap();
 
     // The first look only notes when the site last had news.
     mount(Some("2026-02-01T00:00:00"), vec![ok(posts(100..150, old))]).await;
@@ -3663,6 +3667,77 @@ async fn the_watchlist_finds_posts_the_site_added_late() {
     assert_eq!((report.found, report.failed), (50, 0));
 }
 
+/// Following a tag looks at that tag's posts only, next to following the
+/// creator as a whole.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_watchlist_follows_a_tag() {
+    let env = env().await;
+    let cancel = tokio_util::sync::CancellationToken::new();
+    let post = |id: u32, tag: &str| {
+        json!({ "id": id.to_string(), "user": "7", "service": "patreon", "title": "T",
+                "tags": format!("{{\"{tag}\"}}"), "added": "2026-02-02T00:00:00" })
+    };
+    let server = &env.server;
+    let mount = |all: Vec<Value>, first: Vec<Value>, second: Vec<Value>| async move {
+        server.reset().await;
+        let ok = |body: Value| ResponseTemplate::new(200).set_body_json(body);
+        for (offset, page) in [("0", first), ("50", second)] {
+            Mock::given(path("/api/v1/patreon/user/7/posts"))
+                .and(query_param("tag", "Fan Art"))
+                .and(query_param("o", offset))
+                .respond_with(ok(json!(page)))
+                .mount(server)
+                .await;
+        }
+        Mock::given(path("/api/v1/patreon/user/7/posts"))
+            .and(query_param_is_missing("tag"))
+            .respond_with(ok(json!(all)))
+            .mount(server)
+            .await;
+        Mock::given(path("/api/v1/patreon/user/7/profile"))
+            .respond_with(ok(
+                json!({ "id": "7", "name": "Aster", "service": "patreon",
+                        "updated": "2026-02-02T00:00:00" }),
+            ))
+            .mount(server)
+            .await;
+    };
+    let watcher = &env.core.watcher;
+    let add = |tag| watcher.add("patreon", "7", tag, "Aster").unwrap();
+    assert!(add(Some("Fan Art")));
+    // However it is written, it is the same tag.
+    assert!(!add(Some("fan art")));
+    assert!(add(None));
+    let list = watcher.list();
+    assert_eq!(list[0].key, "patreon:7?fan art");
+    assert_eq!(list[1].key, "patreon:7");
+    assert_eq!(list[0].title(), "Aster #Fan Art");
+
+    // Nothing has the tag yet; then a post comes with it, one without.
+    mount(vec![post(1, "Wip")], vec![], vec![]).await;
+    assert_eq!(watcher.check(None, &cancel).await.found, 0);
+    let all = vec![post(3, "Wip"), post(2, "fan art"), post(1, "Wip")];
+    mount(all, vec![post(2, "fan art")], vec![]).await;
+    assert_eq!(watcher.check(None, &cancel).await.found, 3);
+    let list = watcher.list();
+    assert_eq!((list[0].new_posts.len(), list[1].new_posts.len()), (1, 2));
+
+    // Late posts are looked for under the tag, too.
+    watcher
+        .update(|e| e[0].updated_seen = Some("2026-01-01T00:00:00".into()))
+        .unwrap();
+    let page = (100..150).map(|id| post(id, "Fan Art")).collect();
+    mount(vec![], page, vec![post(9, "Fan Art")]).await;
+    let only = Some(vec!["patreon:7?fan art".to_string()]);
+    assert_eq!(watcher.check(only, &cancel).await.found, 51);
+
+    // The download is named after the tag, its folder after the creator.
+    let entry = watcher.list().remove(0);
+    let id = watcher.queue(&entry, vec!["2".into()]).unwrap();
+    let job = env.wait(&id).await;
+    assert_eq!(job.title, "Aster #Fan Art (1 new)");
+}
+
 /// A few posts the site added late are downloaded like other new ones; all a
 /// creator ever posted, taken in at once, is only shown.
 #[tokio::test(flavor = "multi_thread")]
@@ -3694,7 +3769,7 @@ async fn a_whole_back_catalogue_is_not_downloaded_unasked() {
                 "name": "A", "service": "patreon", "updated": "2026-02-02T00:00:00" })))
             .mount(&env.server)
             .await;
-        env.core.watcher.add("patreon", "7", "Aster").unwrap();
+        env.core.watcher.add("patreon", "7", None, "Aster").unwrap();
         env.core
             .watcher
             .update(|e| {
@@ -3773,7 +3848,8 @@ async fn ext_contract() {
         "verified.json",
         json!({
             "jobs": jobs, "files": saved_names(&env), "texts": texts,
-            "watched": [], "pairings": pairings,
+            "watched": env.core.watcher.list().iter().map(|w| w.title()).collect::<Vec<_>>(),
+            "pairings": pairings,
         }),
     );
 }

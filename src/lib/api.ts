@@ -1,4 +1,5 @@
 import type {
+  FileSource,
   FoundProxy,
   ConnectionReport,
   AppInfo,
@@ -115,8 +116,11 @@ export const api = {
   parseLinks: (text: string) => call<ParsedLink[]>('parse_links', { text }),
   getPost: (service: string, creatorId: string, postId: string) =>
     call<PostView>('get_post', { service, creatorId, postId }),
-  getCreator: (service: string, creatorId: string) =>
-    call<CreatorView>('get_creator', { service, creatorId }),
+  /** The posts that have a file, by its SHA-256. */
+  findFileSource: (hash: string) => call<FileSource>('find_file_source', { hash }),
+  /** `watched` is about the tag, when one is given. */
+  getCreator: (service: string, creatorId: string, tag: string | null = null) =>
+    call<CreatorView>('get_creator', { service, creatorId, tag }),
   linkedAccounts: (service: string, creatorId: string) =>
     call<Creator[]>('get_linked_accounts', { service, creatorId }),
   searchCreators: (
@@ -193,8 +197,9 @@ export const api = {
   forgetKnown: () => call<void>('forget_known'),
 
   listWatch: () => call<WatchEntry[]>('list_watch'),
-  addWatch: (service: string, creatorId: string, name: string) =>
-    call<boolean>('add_watch', { service, creatorId, name }),
+  /** Follows a creator, or only their posts with a tag. */
+  addWatch: (service: string, creatorId: string, name: string, tag: string | null = null) =>
+    call<boolean>('add_watch', { service, creatorId, tag, name }),
   removeWatch: (keys: string[]) => call<void>('remove_watch', { keys }),
   setWatchAuto: (key: string, on: boolean) => call<void>('set_watch_auto', { key, on }),
   markWatchSeen: (key: string | null, ids?: string[]) =>
