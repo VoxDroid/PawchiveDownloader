@@ -12,7 +12,7 @@
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, relative, resolve, sep } from 'node:path';
-import { driveApp, IDENTIFIER } from './rust-coverage-app.mjs';
+import { driveApp, freePort, IDENTIFIER } from './rust-coverage-app.mjs';
 
 const OUT = 'coverage/rust.json';
 const MANIFEST = ['--manifest-path', 'src-tauri/Cargo.toml'];
@@ -32,7 +32,18 @@ async function record() {
   // and without it nothing is looked up on its own.
   mkdirSync('src-tauri/target/coverage-app', { recursive: true });
   writeFileSync('src-tauri/target/coverage-app/index.html', '<!doctype html>');
-  const config = { identifier: IDENTIFIER, build: { frontendDist: 'target/coverage-app' } };
+  // The debugger is built in: a web view of an app run as administrator, as on
+  // GitHub, takes no arguments from the environment. (The first are Tauri's.)
+  const port = await freePort();
+  const additionalBrowserArgs =
+    '--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection ' +
+    `--remote-debugging-port=${port}`;
+  const { app: usual } = JSON.parse(readFileSync('src-tauri/tauri.conf.json', 'utf8'));
+  const config = {
+    identifier: IDENTIFIER,
+    build: { frontendDist: 'target/coverage-app' },
+    app: { windows: usual.windows.map((window) => ({ ...window, additionalBrowserArgs })) },
+  };
   const env = { ...process.env, CARGO_TARGET_DIR: target, TAURI_CONFIG: JSON.stringify(config) };
   for (const line of cargo(['llvm-cov', 'show-env', ...MANIFEST], env, 'pipe').split(/\r?\n/)) {
     const [, name, value] = /^(\w+)='?(.*?)'?$/.exec(line) ?? [];
@@ -47,7 +58,7 @@ async function record() {
   const built = readFileSync(exe);
   if (!built.includes(IDENTIFIER) || built.includes('io.github.voxdroid.pawchivedownloader'))
     throw new Error('the app was not built with the identifier for coverage');
-  await driveApp(exe, env);
+  await driveApp(exe, env, port);
   cargo(['llvm-cov', 'report', ...MANIFEST, '--json', '--output-path', OUT], env);
 }
 

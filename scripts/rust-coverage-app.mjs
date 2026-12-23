@@ -19,7 +19,7 @@ const listen = (server) =>
   new Promise((done) => server.listen(0, '127.0.0.1', () => done(server.address().port)));
 
 /** A port nothing uses, for the debugger. */
-async function freePort() {
+export async function freePort() {
   for (;;) {
     const server = createServer();
     const port = await listen(server);
@@ -64,18 +64,21 @@ function site() {
 }
 
 /** The page of the running app, as the debugger sees it. */
-async function connect(port) {
+async function connect(port, app) {
   let page;
-  for (let i = 0; i < 300 && !page; i++) {
+  let seen = 'nothing answers';
+  // (The first start of the web view on a new computer takes a while.)
+  for (let i = 0; i < 900 && !page && app.exitCode === null; i++) {
     await sleep(100);
     try {
       const list = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
+      seen = JSON.stringify(list.map((t) => `${t.type} ${t.url}`));
       page = list.find((t) => t.type === 'page' && t.url.includes('tauri.localhost'));
     } catch {
       // Not listening yet.
     }
   }
-  if (!page) throw new Error('the app did not show a page');
+  if (!page) throw new Error(`no page of the app (it ended with ${app.exitCode}; ${seen})`);
   const socket = new WebSocket(page.webSocketDebuggerUrl);
   await new Promise((done, failed) => {
     socket.onopen = done;
@@ -122,8 +125,11 @@ function expect(what, holds) {
   if (!holds) throw new Error(`the app: ${what}`);
 }
 
-/** `base` is what the app is started with; it says where the counts go. */
-export async function driveApp(exe, base) {
+/**
+ * `base` is what the app is started with; it says where the counts go. `port`
+ * is the debugger's, which the app was built with.
+ */
+export async function driveApp(exe, base, port) {
   const data = resolve(dirname(exe), 'data');
   // What the web view and the window's saved place leave behind.
   const theirs = [process.env.APPDATA, process.env.LOCALAPPDATA].map((dir) =>
@@ -149,16 +155,14 @@ export async function driveApp(exe, base) {
 
   const server = site();
   const origin = `http://127.0.0.1:${await listen(server)}`;
-  const port = await freePort();
   const env = {
     ...base,
-    WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}`,
     PAWCHIVE_TEST_ORIGIN: origin,
   };
   const app = spawn(exe, [], { env, stdio: 'inherit' });
   const exited = new Promise((done) => app.on('exit', done));
   try {
-    const { evaluate, invoke } = await connect(port);
+    const { evaluate, invoke } = await connect(port, app);
     const info = await invoke('app_info');
     expect('runs in portable mode', info.portable && resolve(info.dataDir) === data);
 
