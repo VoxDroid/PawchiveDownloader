@@ -86,6 +86,7 @@
           saveContent: 'txt',
           saveMetadata: false,
           saveComments: false,
+          linksInComments: false,
           downloadLinks: false,
           saveOlder: true,
         },

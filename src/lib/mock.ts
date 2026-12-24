@@ -910,10 +910,11 @@ export function createMockBackend(): Backend {
         full: page.length === 50,
       };
     },
-    get_recent_posts: ({ offset }) => {
+    get_recent_posts: ({ offset, query }) => {
       const all = CREATORS.flatMap((c) => posts(c.id).slice(0, 20));
       const page = all.slice(Number(offset), Number(offset) + 50);
-      return { posts: page, downloaded: [], full: page.length === 50 };
+      const total = query ? all.length : null;
+      return { posts: page, downloaded: [], full: page.length === 50, total };
     },
     create_job: ({ request }) => {
       const signature = JSON.stringify(request);
@@ -931,7 +932,9 @@ export function createMockBackend(): Backend {
           ? (r.title ?? 'Post')
           : r.kind === 'refs'
             ? (r.title ?? `${r.refs.length} posts`)
-            : (CREATORS.find((c) => c.id === r.creatorId)?.name ?? r.creatorId);
+            : r.kind === 'search'
+              ? `"${r.query}"`
+              : (CREATORS.find((c) => c.id === r.creatorId)?.name ?? r.creatorId);
       jobs = [
         ...jobs,
         summary({

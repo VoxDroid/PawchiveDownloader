@@ -3,13 +3,14 @@
   import { onMount } from 'svelte';
   import { fade } from 'svelte/transition';
   import { api } from '../../lib/api';
-  import { pageUrls, SITES, type SiteId } from '../../lib/urls';
+  import { pageUrls, siteName, SITES, type SiteId } from '../../lib/urls';
   import LoadError from '../../ui/components/LoadError.svelte';
   import Segmented from '../../ui/components/Segmented.svelte';
   import type { JobOverrides, Post } from '../../lib/types';
-  import { t } from '../../ui/state/app.svelte';
+  import { fmt, t } from '../../ui/state/app.svelte';
   import { toast } from '../../ui/state/toasts.svelte';
   import Button from '../../ui/components/Button.svelte';
+  import Dialog from '../../ui/components/Dialog.svelte';
   import Spinner from '../../ui/components/Spinner.svelte';
   import TextInput from '../../ui/components/TextInput.svelte';
   import DownloadBar from './DownloadBar.svelte';
@@ -43,6 +44,13 @@
   let query = $state('');
   let applied = $state<string | null>(null);
   let busy = $state(false);
+  /** How many posts the search finds in all, where the site says it. */
+  let total = $state<number | null>(null);
+  /** The first results of a search can be downloaded without picking them:
+   * how, while it is asked how many. */
+  let asked = $state<{ query: string; options: JobOverrides } | null>(null);
+  const LIMITS = [50, 100, 250, 500, 1000];
+  let limit = $state(100);
   // Bumped when the list starts over: an answer for an earlier site or
   // query that arrives late is dropped.
   let generation = 0;
@@ -59,6 +67,7 @@
       downloaded = new Set([...downloaded, ...page.downloaded]);
       opened = new Set([...opened, ...(page.seen ?? [])]);
       offset += PAGE;
+      total = page.total ?? null;
       // `full` says the site sent a whole page even when broken entries
       // were dropped; older backends leave it out.
       if (!(page.full ?? page.posts.length >= PAGE)) end = true;
@@ -85,10 +94,21 @@
     void loadMore();
   }
 
+  /** Nothing is picked: the button is for what the search finds. */
+  const found = $derived(posts.length && !selected.size ? applied : null);
+
   onMount(() => {
     site = initialSite;
     reset(initialQuery);
   });
+
+  async function downloadFound({ query, options }: { query: string; options: JobOverrides }) {
+    asked = null;
+    busy = true;
+    const request = { kind: 'search', site, query, limit, options } as const;
+    await queueJob(request, t('toast.queuedSearch', { query }), sampleFile(posts));
+    busy = false;
+  }
 
   async function download(options: JobOverrides) {
     busy = true;
@@ -172,12 +192,32 @@
       </div>
     {/if}
     <DownloadBar
-      filters="files"
-      label={t('selection.download', { count: selected.size })}
-      disabled={selected.size === 0}
+      filters={found ? 'posts' : 'files'}
+      label={found ? t('listing.downloadAll') : t('selection.download', { count: selected.size })}
+      disabled={!found && selected.size === 0}
       {busy}
-      ondownload={download}
+      ondownload={(options) => (found ? (asked = { query: found, options }) : download(options))}
     />
+  {/if}
+  {#if asked}
+    {@const what = asked}
+    <Dialog
+      open
+      title={t('listing.allTitle', { query: what.query })}
+      width={560}
+      confirmLabel={t('listing.allGo', { count: fmt.number(limit) })}
+      onconfirm={() => downloadFound(what)}
+      oncancel={() => (asked = null)}
+    >
+      <p>{t('listing.allBody', { site: siteName(site) })}</p>
+      {#if total}<p>{t('listing.allTotal', { count: total })}</p>{/if}
+      <Segmented
+        label={t('listing.allCount')}
+        bind:value={limit}
+        options={LIMITS.map((n) => ({ value: n, label: fmt.number(n) }))}
+      />
+      <p>{t('listing.allSlow')}</p>
+    </Dialog>
   {/if}
 </section>
 

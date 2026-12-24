@@ -91,6 +91,7 @@ test.describe('on a computer', () => {
       ['Skip files already downloaded', 'skipDownloaded', false],
       ['Verify downloaded files', 'verifyHashes', false],
       ['Download outside links', 'downloadOutsideLinks', true],
+      ['Look for links in comments', 'linksInComments', true],
       ['Fall back to thumbnails', 'thumbnailFallback', true],
       ['Save metadata', 'saveMetadata', true],
       ['Save outside links', 'saveLinks', false],

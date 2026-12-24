@@ -220,6 +220,9 @@ const GONE_FOR_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 /// posts the site got late.
 const KNOWN_IN_A_ROW: usize = 20;
 
+/// The most results of a search over a whole site in one download.
+const MOST_RESULTS: u32 = 1000;
+
 /// What a creator was scanned with, as far as it decides which files come.
 fn how_of(options: &JobOptions) -> String {
     let options = JobOptions {
@@ -852,12 +855,7 @@ impl Engine {
             return (existing.id.clone(), true);
         }
         let settings = self.settings.read().clone();
-        let overrides = match &request {
-            JobRequest::Posts { options, .. }
-            | JobRequest::Refs { options, .. }
-            | JobRequest::Creator { options, .. } => options.clone(),
-        };
-        let options = JobOptions::from_settings(&settings, &overrides);
+        let options = JobOptions::from_settings(&settings, request.options());
         let mut job = Job {
             id: uuid::Uuid::new_v4().to_string(),
             created_at: now_ms(),
@@ -877,7 +875,11 @@ impl Engine {
             signature: Some(sig),
             whole: None,
         };
-        let mut resolve = false;
+        // (The comments of posts that came with it are looked up first.)
+        let resolve = !matches!(request, JobRequest::Posts { .. }) || job.options.comment_links;
+        if resolve {
+            job.request = Some(request.clone());
+        }
         match &request {
             JobRequest::Posts {
                 title,
@@ -903,13 +905,15 @@ impl Engine {
                     .as_ref()
                     .map(|c| c.name.clone())
                     .unwrap_or_default();
-                let selected: Vec<(Post, Option<Vec<u32>>)> = posts
-                    .iter()
-                    .map(|p| (p.post.clone(), p.file_indexes.clone()))
-                    .collect();
-                let mut known = self.known_for(&job.options, selected.iter().map(|(p, _)| p));
-                self.plan_into(&mut job, &selected, &mut known);
-                job.status = JobStatus::Queued;
+                if !resolve {
+                    let selected: Vec<(Post, Option<Vec<u32>>)> = posts
+                        .iter()
+                        .map(|p| (p.post.clone(), p.file_indexes.clone()))
+                        .collect();
+                    let mut known = self.known_for(&job.options, selected.iter().map(|(p, _)| p));
+                    self.plan_into(&mut job, &selected, &mut known);
+                    job.status = JobStatus::Queued;
+                }
             }
             JobRequest::Refs {
                 title,
@@ -926,8 +930,6 @@ impl Engine {
                     .as_ref()
                     .map(|c| c.name.clone())
                     .unwrap_or_default();
-                job.request = Some(request.clone());
-                resolve = true;
             }
             JobRequest::Creator {
                 service,
@@ -940,8 +942,10 @@ impl Engine {
                     id: creator_id.clone(),
                     name: creator_id.clone(),
                 });
-                job.request = Some(request.clone());
-                resolve = true;
+            }
+            JobRequest::Search { site, query, .. } => {
+                job.title = format!("\"{query}\"");
+                job.subtitle = site.name().to_string();
             }
         }
         let id = job.id.clone();
@@ -1149,6 +1153,7 @@ impl Engine {
         let wants_text = options.save_content != ContentFormat::None
             || options.save_metadata
             || options.save_links
+            || options.download_links
             || filters_text;
         if !needed && !post.incomplete && !wants_text && !post.content_html.contains("<img") {
             return Ok((post, false));
@@ -1197,7 +1202,20 @@ impl Engine {
         seam!("resolve", options.download_dir);
         let mut known: HashSet<String> = HashSet::new();
         match request {
-            JobRequest::Posts { .. } => {}
+            JobRequest::Posts { posts, .. } => {
+                for selected in posts {
+                    let SelectedPost { post, file_indexes } = selected;
+                    if !planned.insert(post_key(&post.service, &post.creator_id, &post.id)) {
+                        continue;
+                    }
+                    let post = self.with_comment_links(post, &options, cancel).await?;
+                    known.extend(self.known_for(&options, [&post]));
+                    self.found(job_id, cancel, |job| {
+                        self.plan_into(job, &[(post, file_indexes)], &mut known);
+                    });
+                    self.changed();
+                }
+            }
             JobRequest::Refs {
                 refs,
                 creator,
@@ -1221,33 +1239,15 @@ impl Engine {
                     if !planned.insert(post_key(&r.service, &r.creator_id, &r.post_id)) {
                         continue;
                     }
-                    let ckey = format!("{}:{}", r.service, r.creator_id);
-                    if !creators.contains_key(&ckey) {
-                        let info = match self
-                            .client
-                            .get_creator(&r.service, &r.creator_id, cancel)
-                            .await
-                        {
-                            Ok(c) => CreatorInfo {
-                                service: c.service,
-                                id: c.id,
-                                name: c.name,
-                            },
-                            Err(ApiError::Cancelled) => return Err(ApiError::Cancelled),
-                            Err(_) => CreatorInfo {
-                                service: r.service.clone(),
-                                id: r.creator_id.clone(),
-                                name: r.creator_id.clone(),
-                            },
-                        };
-                        creators.insert(ckey.clone(), info);
-                    }
+                    let creator = self
+                        .creator_of(&mut creators, &r.service, &r.creator_id, cancel)
+                        .await?;
                     let post = match self
                         .client
                         .get_post(&r.service, &r.creator_id, &r.post_id, cancel)
                         .await
                     {
-                        Ok(p) => Some(p),
+                        Ok(p) => Some(self.with_comment_links(p, &options, cancel).await?),
                         Err(ApiError::Cancelled) => return Err(ApiError::Cancelled),
                         Err(e) => {
                             self.log.warn(
@@ -1257,7 +1257,6 @@ impl Engine {
                             None
                         }
                     };
-                    let creator = creators.get(&ckey).cloned();
                     let mut job_known = std::mem::take(&mut known);
                     let mut fresh = post
                         .as_ref()
@@ -1266,9 +1265,8 @@ impl Engine {
                     job_known.extend(fresh.drain());
                     self.found(job_id, cancel, |job| {
                         if single && job.creator.is_none() {
-                            job.creator = creator.clone();
-                            job.subtitle =
-                                creator.as_ref().map(|c| c.name.clone()).unwrap_or_default();
+                            job.creator = Some(creator.clone());
+                            job.subtitle = creator.name.clone();
                         }
                         let scan = job.scan.get_or_insert_with(Scan::default);
                         scan.posts += 1;
@@ -1276,15 +1274,12 @@ impl Engine {
                             post.filter(|p| !options.apply_post_filter || matcher.accepts_post(p));
                         if let Some(post) = post {
                             scan.matched += 1;
-                            let saved = job.creator.clone();
-                            job.creator = creator.clone();
                             let title = if post.title.is_empty() {
                                 post.id.clone()
                             } else {
                                 post.title.clone()
                             };
-                            self.plan_into(job, &[(post, None)], &mut job_known);
-                            job.creator = saved;
+                            self.plan_of(job, creator, post, &mut job_known);
                             if one_post && untitled {
                                 job.title = title;
                             }
@@ -1453,6 +1448,7 @@ impl Engine {
                         if filtering && full_text && !matcher.accepts_post(&post) {
                             continue;
                         }
+                        let post = self.with_comment_links(post, &options, cancel).await?;
                         taken += 1;
                         let fresh = self.known_for(&options, [&post]);
                         known.extend(fresh);
@@ -1494,8 +1490,149 @@ impl Engine {
                     job.whole = whole.filter(|w| !w.newest.is_empty());
                 });
             }
+            JobRequest::Search {
+                site, query, limit, ..
+            } => {
+                let limit = limit.min(MOST_RESULTS);
+                let most = match options.filter.max_posts {
+                    0 => limit,
+                    n => n,
+                };
+                let matcher = options.filter.matcher();
+                let full_text = options.filter.scope == super::filter::FilterScope::All;
+                let mut creators = HashMap::new();
+                let mut scan = Scan::default();
+                let mut taken = planned.len() as u32;
+                let mut offset = 0;
+                let mut more = true;
+                while more && scan.posts < limit && taken < most {
+                    let page = self
+                        .client
+                        .get_recent_posts(site, offset, Some(&query), cancel)
+                        .await?;
+                    offset += crate::pawchive::urls::PAGE_SIZE;
+                    scan.pages += 1;
+                    more = page.full();
+                    for post in page.posts {
+                        if scan.posts >= limit || taken >= most {
+                            break;
+                        }
+                        scan.posts += 1;
+                        if !planned.insert(post_key(&post.service, &post.creator_id, &post.id))
+                            || !full_text && !matcher.accepts_post(&post)
+                        {
+                            continue;
+                        }
+                        let (post, _) = self.hydrate(post, &options, false, cancel).await?;
+                        if full_text && !matcher.accepts_post(&post) {
+                            continue;
+                        }
+                        let post = self.with_comment_links(post, &options, cancel).await?;
+                        let creator = self
+                            .creator_of(&mut creators, &post.service, &post.creator_id, cancel)
+                            .await?;
+                        taken += 1;
+                        scan.matched += 1;
+                        known.extend(self.known_for(&options, [&post]));
+                        self.found(job_id, cancel, |job| {
+                            job.scan = Some(scan);
+                            self.plan_of(job, creator, post, &mut known);
+                        });
+                        self.changed();
+                    }
+                    self.found(job_id, cancel, |job| job.scan = Some(scan));
+                    self.changed();
+                }
+            }
         }
         Ok(())
+    }
+
+    /// Plans a post by this creator into a job that has posts of several.
+    fn plan_of(
+        &self,
+        job: &mut Job,
+        creator: CreatorInfo,
+        post: Post,
+        known: &mut HashSet<String>,
+    ) {
+        let own = job.creator.replace(creator);
+        self.plan_into(job, &[(post, None)], known);
+        job.creator = own;
+    }
+
+    /// Who a post is by, each looked up once. Who cannot be is named by the id.
+    async fn creator_of(
+        &self,
+        found: &mut HashMap<String, CreatorInfo>,
+        service: &str,
+        id: &str,
+        cancel: &CancellationToken,
+    ) -> Result<CreatorInfo, ApiError> {
+        let key = format!("{service}:{id}");
+        if let Some(creator) = found.get(&key) {
+            return Ok(creator.clone());
+        }
+        let creator = match self.client.get_creator(service, id, cancel).await {
+            Ok(c) => CreatorInfo {
+                service: c.service,
+                id: c.id,
+                name: c.name,
+            },
+            Err(ApiError::Cancelled) => return Err(ApiError::Cancelled),
+            Err(_) => CreatorInfo {
+                service: service.to_string(),
+                id: id.to_string(),
+                name: id.to_string(),
+            },
+        };
+        found.insert(key, creator.clone());
+        Ok(creator)
+    }
+
+    /// Adds the links to file hosts and the passwords in a post's comments to
+    /// those of the post, when asked for. A post that was downloaded before is
+    /// not looked at again.
+    async fn with_comment_links(
+        &self,
+        mut post: Post,
+        options: &JobOptions,
+        cancel: &CancellationToken,
+    ) -> Result<Post, ApiError> {
+        let key = post_key(&post.service, &post.creator_id, &post.id);
+        let again = options.mode == DownloadMode::Links || !options.skip_downloaded;
+        if !options.comment_links || !again && !self.store.known_posts(&[key]).is_empty() {
+            return Ok(post);
+        }
+        let comments = self
+            .client
+            .get_comments(&post.service, &post.creator_id, &post.id, cancel);
+        match comments.await {
+            Ok(comments) => {
+                use crate::pawchive::links::{file_host_links, passwords};
+                for text in comments.iter().filter_map(|c| c.content.as_deref()) {
+                    for link in file_host_links(text) {
+                        if !post.links.contains(&link) {
+                            post.links.push(link);
+                        }
+                    }
+                    for password in passwords(text) {
+                        if !post.passwords.contains(&password) {
+                            post.passwords.push(password);
+                        }
+                    }
+                }
+            }
+            Err(ApiError::Cancelled) => return Err(ApiError::Cancelled),
+            Err(e) => self.log.warn(
+                format!(
+                    "Could not look for links in the comments of post {}",
+                    post.id
+                ),
+                Some(e.to_string()),
+            ),
+        }
+        Ok(post)
     }
 
     /// The files of these posts that are not to be fetched again. With
@@ -6680,6 +6817,85 @@ mod tests {
         assert_eq!((job.request, job.error), (None, None));
         assert_eq!(job.status, JobStatus::Queued);
         assert!(job.items.iter().all(|i| i.status == ItemStatus::Pending));
+    }
+
+    /// Cancelled while any of the answers a download waits for is on its way.
+    #[tokio::test]
+    async fn a_lookup_can_be_called_off_at_every_step() {
+        const POST: &str = "/api/v1/patreon/user/7/post/1";
+        const COMMENTS: &str = "/api/v1/patreon/user/7/post/1/comments";
+        const PROFILE: &str = "/api/v1/patreon/user/7/profile";
+        const FOUND: &str = "/api/v1/posts";
+        let raw = || creator_posts(&["1"])[0].clone();
+        let one =
+            || crate::pawchive::normalize::normalize_post(serde_json::from_value(raw()).unwrap());
+        let search = || JobRequest::Search {
+            site: crate::pawchive::urls::Site::Pawchive,
+            query: "cat".into(),
+            limit: 5,
+            options: JobOverrides::default(),
+        };
+        let refs = || JobRequest::Refs {
+            title: None,
+            creator: None,
+            refs: vec![PostRef {
+                service: "patreon".into(),
+                creator_id: "7".into(),
+                post_id: "1".into(),
+            }],
+            options: JobOverrides::default(),
+        };
+        let posts = || JobRequest::Posts {
+            title: None,
+            creator: None,
+            posts: vec![SelectedPost {
+                post: one(),
+                file_indexes: None,
+            }],
+            options: JobOverrides::default(),
+        };
+        let steps = [
+            (search(), FOUND),
+            (search(), POST),
+            (search(), COMMENTS),
+            (search(), PROFILE),
+            (refs(), PROFILE),
+            (refs(), COMMENTS),
+            (creator_request(|_| {}), COMMENTS),
+            (posts(), COMMENTS),
+        ];
+        for (request, slow) in steps {
+            let rig = rig().await;
+            rig.core.settings.write().links_in_comments = true;
+            for (at, answer) in [
+                (FOUND, json!([raw()])),
+                ("/api/v1/patreon/user/7/posts", json!([raw()])),
+                (POST, raw()),
+                (COMMENTS, json!([])),
+                (
+                    PROFILE,
+                    json!({ "id": "7", "name": "Cat", "service": "patreon" }),
+                ),
+            ] {
+                let mut answer = ResponseTemplate::new(200).set_body_json(answer);
+                if at == slow {
+                    answer = answer.set_delay(Duration::from_secs(60));
+                }
+                rig.on(at, answer).await;
+            }
+            let engine = &rig.core.engine;
+            let id = engine.create(request);
+            asked(&rig.server, slow, 1).await;
+            engine.act(&id, JobAction::Cancel);
+            // Long enough for the lookup to end, which changes nothing.
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            let job = engine.job(&id).unwrap();
+            assert_eq!(
+                (job.status, job.post_count),
+                (JobStatus::Cancelled, 0),
+                "{slow}"
+            );
+        }
     }
 
     #[test]

@@ -455,7 +455,7 @@ mod tests {
                     let posts = refs.into_iter().map(|r| r.post_id).collect();
                     (options.mode.unwrap(), posts)
                 }
-                JobRequest::Posts { .. } | JobRequest::Creator { .. } => unreachable!(),
+                _ => unreachable!(),
             });
             (done.again, done.left, jobs.collect())
         }

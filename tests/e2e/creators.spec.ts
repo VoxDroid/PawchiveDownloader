@@ -627,6 +627,38 @@ test.describe('the recent posts', () => {
     await expect(list(page).getByRole('heading')).toHaveText('Recent posts');
   });
 
+  test('that a search finds are downloaded without picking them', async ({ page }) => {
+    await recent(page, { get_settings: { patch: { postView: 'list' } } });
+    const search = list(page).getByRole('textbox', { name: 'Search all posts' });
+    await search.fill('fog');
+    await search.press('Enter');
+    const all = page.getByRole('button', { name: 'Download the results', exact: true });
+    await all.click();
+    const ask = page.getByRole('dialog');
+    await expect(ask).toContainText('on Pawchive, by any creator');
+    await expect(ask).toContainText(/The search finds \d+ posts in all/);
+    await ask.getByRole('button', { name: 'Cancel' }).click();
+    await expect(ask).toHaveCount(0);
+    expect(await queued(page)).toEqual([]);
+
+    // Not every site says how many there are.
+    await answer(page, { get_recent_posts: { value: { posts: POSTS, downloaded: [] } } });
+    await list(page).getByRole('radio', { name: 'Kemono' }).click();
+    await all.click();
+    await expect(ask).toContainText('on Kemono, by any creator');
+    await expect(ask).not.toContainText('in all');
+    await ask.getByRole('radio', { name: '250' }).click();
+    await ask.getByRole('button', { name: 'Download the first 250' }).click();
+    await expect
+      .poll(() => queued(page))
+      .toMatchObject([{ kind: 'search', site: 'kemono', query: 'fog', limit: 250 }]);
+    await expect(page.getByText('Queued the results for "fog"')).toBeVisible();
+    // With some picked, it is about those.
+    await page.getByRole('option').first().click();
+    await expect(all).toHaveCount(0);
+    await expect(go(page)).toHaveText('Download 1 post');
+  });
+
   test('come from each site; a late answer of the one before is dropped', async ({ page }) => {
     await recent(page);
     await expect(page.getByRole('option').first()).toBeVisible();

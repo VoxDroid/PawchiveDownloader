@@ -159,6 +159,8 @@ pub struct Settings {
     pub watch_clipboard: bool,
     /// Download what posts link to on Mega, Google Drive, Dropbox and others.
     pub download_outside_links: bool,
+    /// Look for outside links and passwords in the comments, too.
+    pub links_in_comments: bool,
     /// Unpack downloaded ZIP archives: "off", "keep" or "delete" the ZIP.
     pub extract_archives: String,
     /// Let a paired browser extension hand downloads to the app.
@@ -300,6 +302,7 @@ impl Default for Settings {
             private_notifications: false,
             watch_clipboard: false,
             download_outside_links: false,
+            links_in_comments: false,
             extract_archives: "off".into(),
             bridge_enabled: false,
             min_free_space_mb: 1024,
@@ -485,6 +488,7 @@ fn coerce_or(input: &Value, d: Settings) -> Settings {
         private_notifications: boolean(g("privateNotifications"), d.private_notifications),
         watch_clipboard: boolean(g("watchClipboard"), d.watch_clipboard),
         download_outside_links: boolean(g("downloadOutsideLinks"), d.download_outside_links),
+        links_in_comments: boolean(g("linksInComments"), d.links_in_comments),
         bridge_enabled: boolean(g("bridgeEnabled"), d.bridge_enabled),
         extract_archives: one_of(
             g("extractArchives"),

@@ -126,6 +126,7 @@
           saveContent: 'none',
           saveMetadata: false,
           saveComments: false,
+          linksInComments: false,
           saveOlder: false,
         },
       },

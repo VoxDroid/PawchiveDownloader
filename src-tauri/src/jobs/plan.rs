@@ -900,7 +900,10 @@ fn add_to_list(
     mut lines: Vec<String>,
     now_ms: i64,
 ) {
-    if lines.is_empty() {
+    let at = job.items.iter().position(|i| i.id == id);
+    // (A list that is there is no longer that of its first post, also when
+    // this one adds nothing.)
+    if at.is_none() && lines.is_empty() {
         return;
     }
     let name = if job.post_count == 0 && !post.title.is_empty() {
@@ -909,7 +912,6 @@ fn add_to_list(
     } else {
         file.to_string()
     };
-    let at = job.items.iter().position(|i| i.id == id);
     let mut list = match at {
         Some(at) => job.items.remove(at),
         None => {

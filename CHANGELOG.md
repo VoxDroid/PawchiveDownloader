@@ -44,6 +44,13 @@ All notable changes to Pawchive Downloader. The format follows
 - **Move to another site** (Tools): creators you follow or starred on Kemono
   move to Pawchive in one press, or the other way round, with their settings,
   notes and what you saw already. It says first who the other site has.
+- **Download what a search finds**: search all posts of a site, press "Download
+  the results" and choose how many, from the first 50 to the first 1,000. They
+  can be by any creator, each goes into its creator's folder, and your filters
+  pick from them.
+- **Look for links in comments** (Settings > Downloads, off at first): links to
+  Mega, Google Drive and other hosts, and archive passwords, count when they
+  are in the comments of a post, too.
 - **Google Docs, Sheets and Slides** that a post links to are saved as Word,
   Excel and PowerPoint files.
 - **All of the words**: a filter can ask for posts with all of its words, not
@@ -93,6 +100,8 @@ All notable changes to Pawchive Downloader. The format follows
 - **GoFile links** work again: GoFile asks every visitor for something new.
   Folders with a password open with the password the post gives, and folders
   with more than a thousand files come whole.
+- **Outside links** further down in a long post were missed when a creator was
+  downloaded with neither the post text nor the links saved.
 - The filters of a download were squeezed into each other.
 - A search in a creator's posts said "50 of 50 loaded" while there were more.
 - The filters "Only posts with" and "Skip posts with" find words in the tags of

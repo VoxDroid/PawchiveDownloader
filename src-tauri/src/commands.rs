@@ -1113,10 +1113,12 @@ pub struct PostPage {
     /// posts may have been left out as unreadable, so the count of `posts`
     /// does not tell.
     full: bool,
+    /// How many posts there are in all, where the site says it.
+    total: Option<u64>,
 }
 
 fn post_page(core: &Core, page: PostsPage) -> PostPage {
-    let full = page.full();
+    let (full, total) = (page.full(), page.total);
     let posts = page.posts;
     let keys: Vec<String> = posts
         .iter()
@@ -1140,6 +1142,7 @@ fn post_page(core: &Core, page: PostsPage) -> PostPage {
         downloaded,
         seen,
         full,
+        total,
     }
 }
 
@@ -1247,14 +1250,6 @@ fn folder_of(core: &Core, options: &JobOverrides) -> String {
         .unwrap_or_else(|| core.settings().download_dir)
 }
 
-fn overrides_of(request: &JobRequest) -> &JobOverrides {
-    match request {
-        JobRequest::Posts { options, .. }
-        | JobRequest::Refs { options, .. }
-        | JobRequest::Creator { options, .. } => options,
-    }
-}
-
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CreatedJob {
@@ -1265,7 +1260,7 @@ pub struct CreatedJob {
 
 #[tauri::command(async)]
 pub fn create_job(core: State<'_, Core_>, request: JobRequest) -> R<CreatedJob> {
-    check_folder(&folder_of(&core, overrides_of(&request)))?;
+    check_folder(&folder_of(&core, request.options()))?;
     let (job_id, duplicate) = core.engine.create_checked(request);
     Ok(CreatedJob { job_id, duplicate })
 }

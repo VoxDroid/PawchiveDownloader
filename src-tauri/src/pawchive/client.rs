@@ -27,6 +27,8 @@ pub struct PostsPage {
     pub sent: usize,
     /// Whether there are more, where that is known.
     pub more: Option<bool>,
+    /// How many posts there are in all, where the site says it.
+    pub total: Option<u64>,
 }
 
 impl PostsPage {
@@ -58,6 +60,7 @@ pub(super) fn read_posts(site: Site, items: Vec<serde_json::Value>) -> PostsPage
         posts,
         sent,
         more: None,
+        total: None,
     }
 }
 
@@ -566,6 +569,7 @@ impl PawchiveClient {
         let raw: serde_json::Value = self.json(&url, cancel).await?;
         // The listing may come bare or wrapped as { posts: [...] }. Anything
         // else is a broken answer, not an empty page: it would end the list.
+        let total = raw["count"].as_u64();
         let items = match raw {
             serde_json::Value::Array(items) => items,
             serde_json::Value::Object(mut map) => match map.remove("posts") {
@@ -574,7 +578,10 @@ impl PawchiveClient {
             },
             _ => return Err(ApiError::Format { url }),
         };
-        Ok(read_posts(site, items))
+        Ok(PostsPage {
+            total,
+            ..read_posts(site, items)
+        })
     }
 
     /// Temporary relay links for the post's preview-only files.

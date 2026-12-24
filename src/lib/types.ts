@@ -144,6 +144,8 @@ export interface PostPage {
   seen?: string[];
   /** The site sent a full page (more may follow), even if broken entries were dropped. */
   full?: boolean;
+  /** How many posts a search finds in all, where the site says it. */
+  total?: number | null;
 }
 
 // ------------------------------------------------------------------ settings
@@ -312,6 +314,8 @@ export interface Settings {
   watchClipboard: boolean;
   /** Download what posts link to on Mega, Google Drive and other hosts. */
   downloadOutsideLinks: boolean;
+  /** Look for such links and passwords in the comments, too. */
+  linksInComments: boolean;
   /** Unpack downloaded ZIPs: keep or delete the ZIP afterwards. */
   extractArchives: 'off' | 'keep' | 'delete';
   /** Let a paired browser extension hand downloads to the app. */
@@ -384,6 +388,7 @@ export const DEFAULT_SETTINGS: Readonly<Settings> = Object.freeze({
   privateNotifications: false,
   watchClipboard: false,
   downloadOutsideLinks: false,
+  linksInComments: false,
   extractArchives: 'off',
   bridgeEnabled: false,
   minFreeSpaceMb: 1024,
@@ -537,6 +542,7 @@ export interface JobOverrides {
   saveAnnouncements?: boolean;
   saveOlder?: boolean;
   downloadLinks?: boolean;
+  linksInComments?: boolean;
   previewOnly?: PreviewOnlyAction;
   skipDownloaded?: boolean;
   downloadDir?: string;
@@ -545,6 +551,14 @@ export interface JobOverrides {
 }
 
 export type JobRequest =
+  | {
+      kind: 'search';
+      site: SiteId;
+      query: string;
+      /** How many of the results are looked at. */
+      limit: number;
+      options?: JobOverrides;
+    }
   | {
       kind: 'posts';
       title?: string;

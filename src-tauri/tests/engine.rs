@@ -6,9 +6,11 @@ use std::time::Duration;
 
 use pawchive_downloader_lib::core::{Core, CoreOptions};
 use pawchive_downloader_lib::jobs::engine::JobAction;
+use pawchive_downloader_lib::jobs::filter::{FilterScope, PostFilter};
 use pawchive_downloader_lib::jobs::model::{
     ItemStatus, JobOverrides, JobRequest, JobStatus, JobSummary, PostRef, SkipReason,
 };
+use pawchive_downloader_lib::pawchive::urls::Site;
 use pawchive_downloader_lib::settings::{ContentFormat, DownloadMode, PreviewOnlyAction};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -4037,8 +4039,11 @@ impl Shelf {
         let posts = self.posts.lock().unwrap();
         let ok = ResponseTemplate::new(200);
         if at.ends_with("/profile") {
-            return ok
-                .set_body_json(json!({"id": "7", "name": "Aster Vale", "service": "patreon"}));
+            let (id, name) = match at.contains("/user/8/") {
+                true => ("8", "Bram Oak"),
+                false => ("7", "Aster Vale"),
+            };
+            return ok.set_body_json(json!({"id": id, "name": name, "service": "patreon"}));
         }
         if at.ends_with("/posts") {
             let from = r.url.query_pairs().find(|(k, _)| k == "o");
@@ -4502,6 +4507,144 @@ async fn a_link_list_names_what_is_on_other_hosts_once() {
         assert!(text.contains(part), "{text}");
     }
     assert!(!text.contains("Post 4"));
+}
+
+/// The first results are downloaded, each into the folder of its creator.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_search_of_a_whole_site_is_downloaded_up_to_its_limit() {
+    let env = env().await;
+    let shelf = Shelf::on(&env).await;
+    for n in 0..70 {
+        shelf.put(0, 1000 + n, 100 + n, true);
+        let mut posts = shelf.posts.lock().unwrap();
+        posts[0]["user"] = json!(if n % 2 == 0 { "7" } else { "8" });
+        posts[0]["content"] = json!(if n == 69 { "<p>rare</p>" } else { "" });
+    }
+    let search = |limit: u32, options: JobOverrides| JobRequest::Search {
+        site: Site::Pawchive,
+        query: "bin".into(),
+        limit,
+        options,
+    };
+    let run = async |request: JobRequest| {
+        let id = env.core.engine.create(request);
+        let job = env.wait(&id).await;
+        let scan = job.scan.unwrap();
+        let _ = shelf.asked_for("/profile");
+        (
+            job.status,
+            job.stats.done,
+            scan.pages,
+            scan.posts,
+            scan.matched,
+        )
+    };
+    let filter = |change: fn(&mut PostFilter)| {
+        let mut filter = PostFilter::default();
+        change(&mut filter);
+        JobOverrides {
+            filter: Some(filter),
+            skip_downloaded: Some(false),
+            ..no_text()
+        }
+    };
+    let id = env.core.engine.create(search(60, no_text()));
+    let job = env.wait(&id).await;
+    assert_eq!(
+        (job.title.as_str(), job.subtitle.as_str()),
+        ("\"bin\"", "Pawchive")
+    );
+    assert_eq!((job.status, job.stats.done), (JobStatus::Done, 60));
+    assert_eq!(shelf.asked_for("/profile"), 2, "each creator once");
+    let there = saved_names(&env);
+    let of = |name: &str| there.iter().filter(|n| n.contains(name)).count();
+    assert_eq!(
+        (of("Aster Vale (patreon)"), of("Bram Oak (patreon)")),
+        (30, 30)
+    );
+
+    // What is there already is not loaded again, and the end is the end.
+    assert_eq!(
+        run(search(1000, no_text())).await,
+        (JobStatus::Done, 10, 2, 70, 70)
+    );
+    // Filters pick from the results, and do not look for more of them.
+    let title = filter(|f| f.keywords = vec!["Post 1069".into()]);
+    assert_eq!(run(search(3, title)).await.4, 1);
+    let text = filter(|f| {
+        f.keywords = vec!["rare".into()];
+        f.scope = FilterScope::All;
+    });
+    assert_eq!(run(search(3, text)).await.4, 1);
+    let most = filter(|f| f.max_posts = 2);
+    assert_eq!(run(search(60, most)).await.4, 2);
+
+    // The site is down.
+    env.server.reset().await;
+    let id = env.core.engine.create(search(5, no_text()));
+    assert_eq!(env.wait(&id).await.status, JobStatus::Failed);
+}
+
+/// Creators answer questions there, and give the link that was missing.
+#[tokio::test(flavor = "multi_thread")]
+async fn links_and_passwords_in_comments_count_when_asked_for() {
+    let env = env().await;
+    let shelf = Shelf::on(&env).await;
+    for id in ["1", "2"] {
+        let mut p = post(id, &format!("Post {id}"), &[]);
+        p["content"] = json!("<p>https://mega.nz/folder/abc#key</p>");
+        shelf.posts.lock().unwrap().push(p);
+    }
+    // Those of the second post cannot be read.
+    let said = json!([
+        { "id": "a", "content": "Where is it?" },
+        { "id": "b", "content": "Here: https://pixeldrain.com/u/xyz\nPassword: hunter2" },
+        { "id": "c", "content": "Thanks! https://pixeldrain.com/u/xyz\nPassword: hunter2" },
+    ]);
+    let at = "/api/v1/patreon/user/7/post/1/comments".to_string();
+    shelf.files.lock().unwrap().extend([
+        (at.replace("/1/", "/2/"), b"broken".to_vec()),
+        (at, said.to_string().into_bytes()),
+    ]);
+    let list = async |env: &Env| {
+        let options = JobOverrides {
+            mode: Some(DownloadMode::Links),
+            ..Default::default()
+        };
+        let id = env.core.engine.create(creator_request(options));
+        assert_eq!(env.wait(&id).await.status, JobStatus::Done);
+        let name = "Pawchive/Aster Vale (patreon)/outside links.txt";
+        let text = std::fs::read_to_string(env.out().join(name)).unwrap();
+        std::fs::remove_file(env.out().join(name)).unwrap();
+        (text, shelf.asked_for("/comments"))
+    };
+    let (text, asked) = list(&env).await;
+    assert!(!text.contains("pixeldrain") && asked == 0, "{text}");
+    env.core.settings.write().links_in_comments = true;
+    let (text, asked) = list(&env).await;
+    for once in ["https://mega.nz", "https://pixeldrain.com/u/xyz", "hunter2"] {
+        assert_eq!(text.matches(once).count(), 1, "{text}");
+    }
+    assert_eq!(asked, 2);
+
+    // In a normal download, a post that was downloaded is not looked at again.
+    for asked in [2, 0] {
+        let id = env
+            .core
+            .engine
+            .create(creator_request(JobOverrides::default()));
+        assert_eq!(env.wait(&id).await.status, JobStatus::Done);
+        assert_eq!(shelf.asked_for("/comments"), asked);
+    }
+    let links = |id: &str| {
+        let there = saved_names(&env);
+        let name = there
+            .iter()
+            .find(|n| n.contains(&format!("[{id}]/links.txt")));
+        std::fs::read_to_string(env.out().join(name.unwrap())).unwrap()
+    };
+    assert!(links("1").contains("https://pixeldrain.com/u/xyz"));
+    assert!(!links("2").contains("pixeldrain"));
 }
 
 /// What is in an archive, by name.

@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use super::filter::{PostFilter, Sizes};
 use crate::pawchive::types::{FileCategory, Post, PostFile};
+use crate::pawchive::urls::Site;
 use crate::settings::{ConflictAction, ContentFormat, DownloadMode, PreviewOnlyAction, Settings};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -83,6 +84,10 @@ pub struct JobOptions {
     pub post_dates: bool,
     #[serde(default)]
     pub download_links: bool,
+    /// Look for links in the comments, too. (Only said when it is on, like
+    /// `complete_folders`.)
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub comment_links: bool,
     /// "off", "keep" or "delete".
     #[serde(default = "extract_off")]
     pub extract_archives: String,
@@ -122,6 +127,7 @@ pub struct JobOverrides {
     pub save_announcements: Option<bool>,
     pub save_older: Option<bool>,
     pub download_links: Option<bool>,
+    pub links_in_comments: Option<bool>,
     pub preview_only: Option<PreviewOnlyAction>,
     pub skip_downloaded: Option<bool>,
     pub download_dir: Option<String>,
@@ -154,6 +160,9 @@ impl JobOptions {
         // Single files wanted again come without the texts of their posts.
         let extras = files && (o.only.is_none() || mode.archive().is_some());
         let save_content = o.save_content.unwrap_or(s.save_content);
+        // (That list has a second one, of the outside links.)
+        let save_links = (extras || !files) && s.save_links;
+        let download_links = extras && o.download_links.unwrap_or(s.download_outside_links);
         Self {
             mode,
             categories,
@@ -163,15 +172,17 @@ impl JobOptions {
                 ContentFormat::None
             },
             save_metadata: extras && o.save_metadata.unwrap_or(s.save_metadata),
-            // (That list has a second one, of the outside links.)
-            save_links: (extras || !files) && s.save_links,
+            save_links,
             save_comments: extras && o.save_comments.unwrap_or(s.save_comments),
             save_announcements: extras && o.save_announcements.unwrap_or(s.save_announcements),
             save_older: files && o.save_older.unwrap_or(s.save_older),
             stop_at_known: s.stop_at_known,
             complete_folders: s.complete_folders && o.skip_downloaded.unwrap_or(s.skip_downloaded),
             post_dates: s.post_dates,
-            download_links: extras && o.download_links.unwrap_or(s.download_outside_links),
+            download_links,
+            comment_links: o.only.is_none()
+                && o.links_in_comments.unwrap_or(s.links_in_comments)
+                && (save_links || download_links),
             extract_archives: s.extract_archives.clone(),
             preview_only: o.preview_only.unwrap_or(s.preview_only),
             skip_downloaded: o.skip_downloaded.unwrap_or(s.skip_downloaded),
@@ -491,6 +502,16 @@ pub enum JobRequest {
         #[serde(default)]
         options: JobOverrides,
     },
+    /// The first posts that a search of a whole site finds, by any creator.
+    #[serde(rename_all = "camelCase")]
+    Search {
+        site: Site,
+        query: String,
+        /// How many results are looked at.
+        limit: u32,
+        #[serde(default)]
+        options: JobOverrides,
+    },
 }
 
 impl JobRequest {
@@ -498,7 +519,17 @@ impl JobRequest {
         match self {
             JobRequest::Posts { options, .. }
             | JobRequest::Refs { options, .. }
-            | JobRequest::Creator { options, .. } => options,
+            | JobRequest::Creator { options, .. }
+            | JobRequest::Search { options, .. } => options,
+        }
+    }
+
+    pub fn options(&self) -> &JobOverrides {
+        match self {
+            JobRequest::Posts { options, .. }
+            | JobRequest::Refs { options, .. }
+            | JobRequest::Creator { options, .. }
+            | JobRequest::Search { options, .. } => options,
         }
     }
 }

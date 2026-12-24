@@ -713,6 +713,13 @@
         onchange={(v) => set('downloadOutsideLinks', v)}
       />
     </SettingRow>
+    <SettingRow label={t('settings.commentLinks')} description={t('settings.commentLinksHint')}>
+      <Switch
+        label={t('settings.commentLinks')}
+        checked={s.linksInComments}
+        onchange={(v) => set('linksInComments', v)}
+      />
+    </SettingRow>
     <SettingRow label={t('settings.extract')} description={t('settings.extractHint')}>
       <Select
         label={t('settings.extract')}
