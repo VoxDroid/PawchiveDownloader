@@ -78,6 +78,10 @@ it. Older versions ignore it and would follow every post of the creator.
 Since 2.5.0 a post in a `posts` request may carry the video or page embedded in
 it as `embed: { url, title }`; it is saved with the post's text and links.
 
+Since 2.5.0 the `mode` of a request's `options` can also be `cbz` (each post as
+a comic book file) or `links` (a text file with the addresses of the files, and
+no files). Older versions refuse a request with a mode they do not know.
+
 ## Implementation notes
 
 - Rust: a small `axum` server in `src-tauri/src/bridge.rs`, started and

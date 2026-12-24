@@ -383,7 +383,7 @@
 
 <Dialog
   open={removing !== null}
-  title={t('watch.removeTitle', { name: removing ? title(removing) : '' })}
+  title={t('watch.removeTitle', { name: withTag(String(removing?.name), removing?.tag) })}
   confirmLabel={t('common.remove')}
   danger
   onconfirm={() => remove(removing!)}

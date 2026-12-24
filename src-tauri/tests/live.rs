@@ -366,3 +366,119 @@ async fn live_downloads_of_a_tag_and_an_older_version() {
         }
     }
 }
+
+/// The newest parts of 2.5.0 with a real post: a comic of it, its files found
+/// by their content, and one that is damaged brought back from the site.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore]
+async fn live_comic_search_and_repair() {
+    use pawchive_downloader_lib::core::{Core, CoreOptions};
+    use pawchive_downloader_lib::jobs::model::{JobOverrides, JobRequest, PostRef};
+    use pawchive_downloader_lib::pawchive::types::FileCategory;
+    use pawchive_downloader_lib::settings::DownloadMode;
+
+    let c = client();
+    let cancel = CancellationToken::new();
+    let recent = c
+        .get_recent_posts(Default::default(), 1000, None, &cancel)
+        .await
+        .unwrap()
+        .posts;
+    let post = recent
+        .into_iter()
+        .find(|p| {
+            let full = |f: &pawchive_downloader_lib::pawchive::types::PostFile| {
+                f.category == FileCategory::Image && !f.preview_only && f.hash.is_some()
+            };
+            (2..5).contains(&p.files.len()) && p.files.iter().all(full)
+        })
+        .expect("a new post with a few pictures");
+    let hash = post.files[0].hash.clone().unwrap();
+
+    let dir = tempfile::tempdir().unwrap();
+    let core = Core::new(CoreOptions {
+        data_dir: dir.path().join("data"),
+        log_file: None,
+        origin_override: None,
+        in_memory: true,
+        fast_timing: false,
+    })
+    .unwrap();
+    {
+        let mut s = core.settings.write();
+        s.download_dir = dir.path().join("out").to_string_lossy().into_owned();
+        s.concurrency = 1;
+    }
+    core.start();
+    let run = async |request: JobRequest| {
+        let id = core.engine.create(request);
+        loop {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            let jobs = core.engine.summaries();
+            let job = jobs.into_iter().find(|j| j.id == id).unwrap();
+            if job.status.finished() {
+                println!("{}: {:?}, {} saved", job.title, job.status, job.stats.done);
+                assert_eq!(job.stats.failed, 0);
+                break;
+            }
+        }
+    };
+    let saved_as = |mode| JobRequest::Refs {
+        title: None,
+        creator: None,
+        refs: vec![PostRef {
+            service: post.service.clone(),
+            creator_id: post.creator_id.clone(),
+            post_id: post.id.clone(),
+        }],
+        options: JobOverrides {
+            mode: Some(mode),
+            ..Default::default()
+        },
+    };
+    run(saved_as(DownloadMode::Cbz)).await;
+    let comic = core.store.path_of(&hash).unwrap();
+    assert!(comic.ends_with(".cbz"), "{comic}");
+    let mut zip = zip::ZipArchive::new(std::fs::File::open(&comic).unwrap()).unwrap();
+    let info = zip.by_name("ComicInfo.xml").unwrap();
+    let info = std::io::read_to_string(info).unwrap();
+    assert!(info.contains(&format!("<PageCount>{}</PageCount>", post.files.len())));
+    assert!(info.contains(&post.url), "{info}");
+    drop(zip);
+
+    let found = c
+        .get_posts_with_file(
+            pawchive_downloader_lib::pawchive::urls::Site::Pawchive,
+            &hash,
+            &cancel,
+        )
+        .await
+        .unwrap();
+    println!("the site knows the file from {} posts", found.len());
+    assert!(found.iter().any(|p| p.id == post.id));
+
+    // One byte of the comic turns, and its date stays.
+    let sound = std::fs::read(&comic).unwrap();
+    let date = std::fs::metadata(&comic).unwrap().modified().unwrap();
+    let mut bytes = sound.clone();
+    let middle = bytes.len() / 2;
+    bytes[middle] ^= 1;
+    std::fs::write(&comic, &bytes).unwrap();
+    let file = std::fs::File::options().write(true).open(&comic).unwrap();
+    file.set_modified(date).unwrap();
+    drop(file);
+    let check = || {
+        assert!(core.health.begin());
+        core.health.run(core.store.list_known_files_with_time());
+        core.health.status()
+    };
+    assert_eq!((check().damaged, check().healthy), (1, 0));
+    let repair = core.health.repair(&core.store);
+    assert_eq!((repair.again, repair.left), (1, 0));
+    for job in repair.jobs {
+        run(job).await;
+    }
+    let status = check();
+    assert_eq!((status.damaged, status.healthy), (0, 1), "{status:?}");
+    assert!(std::path::Path::new(&comic.replace(".cbz", " (damaged).cbz")).is_file());
+}

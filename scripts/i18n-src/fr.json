@@ -196,8 +196,8 @@
   "help.creator.body": "La page d'un créateur charge ses publications par 50. Recherchez sur le site, limitez par date, ou filtrez les publications chargées par titre et type de fichier.\nSans sélection, Tout télécharger analyse tout le créateur en arrière-plan et commence à télécharger pendant l'analyse. Sélectionnez des publications pour ne télécharger qu'elles.",
   "help.batch.title": "File par lot et import de liens",
   "help.batch.body": "Lot (Ctrl+Maj+B) accepte autant de liens que vous voulez : collez-les, importez un fichier texte ou glissez-les sur la fenêtre. Chaque lien de créateur devient un téléchargement de ce créateur ; les publications d'un même créateur sont regroupées en un téléchargement.",
-  "help.formats.title": "Fichiers séparés, ZIP et miniatures",
-  "help.formats.body": "Fichiers séparés enregistre chaque publication dans son propre dossier, nommé selon les modèles des paramètres. ZIP écrit une archive par publication, sans limite de taille ; les paramètres peuvent découper les très grosses publications en parties.\nMiniatures n'enregistre que les aperçus et le texte. C'est la solution de repli quand les serveurs de médias de Pawchive sont hors service.",
+  "help.formats.title": "Formats de téléchargement",
+  "help.formats.body": "Fichiers séparés enregistre chaque publication dans son propre dossier, nommé selon les modèles des paramètres. ZIP écrit une archive par publication, sans limite de taille ; les paramètres peuvent découper les très grosses publications en parties.\nMiniatures n'enregistre que les aperçus et le texte. C'est la solution de repli quand les serveurs de médias de Pawchive sont hors service.\nBD réunit les images de chaque publication dans un fichier CBZ, pour les lecteurs de BD. Liste de liens n'enregistre qu'un fichier texte avec l'adresse de chaque fichier, pour un autre logiciel de téléchargement.",
   "help.queue.title": "La file de téléchargement",
   "help.queue.body": "Les téléchargements s'exécutent dans l'ordre de la file, jusqu'au nombre de téléchargements simultanés des paramètres. Montez un téléchargement en attente, ou placez-le en tête, pour qu'il démarre plus tôt.\nLa pause conserve les fichiers à moitié téléchargés ; Reprendre les continue. Les fichiers en échec sont réessayés automatiquement avec des pauses croissantes, et vous pouvez aussi les relancer depuis la liste des éléments. La liste des éléments d'un téléchargement avec des échecs dit pourquoi et que faire.",
   "help.resume.title": "Reprise et sommes de contrôle",
@@ -692,5 +692,9 @@
   "health.missing": [
     "{count} fichier n'est plus là où il a été enregistré.",
     "{count} fichiers ne sont plus là où ils ont été enregistrés."
-  ]
+  ],
+  "help.older.title": "Anciennes versions d'une publication",
+  "help.older.body": "Quand une publication est modifiée, le site garde parfois ce qu'elle était avant. Une telle publication a un onglet « Anciennes versions » : il montre quels fichiers ont disparu ou sont nouveaux, et ce qui a changé dans le titre et le texte.\n« Enregistrer ce qui a disparu » télécharge les fichiers et le texte que la publication n'a plus. Pour toujours les enregistrer, activez les anciennes versions dans Paramètres > Téléchargements.",
+  "help.health.title": "Vérifier vos fichiers enregistrés",
+  "help.health.body": "Des fichiers peuvent s'abîmer sur un disque sans aucun avertissement. Dans Outils, « Mes fichiers sont-ils toujours intacts ? » lit chaque fichier enregistré par l'application et vous dit lesquels ne sont plus tels qu'ils ont été enregistrés. Avec beaucoup de fichiers, cela prend un moment ; vous pouvez arrêter à tout moment.\n« Télécharger à nouveau » reprend les fichiers abîmés sur le site. Le fichier abîmé reste à côté du nouveau, avec « (damaged) » dans son nom. Les fichiers que vous avez modifiés vous-même sont seulement listés, jamais remplacés."
 }

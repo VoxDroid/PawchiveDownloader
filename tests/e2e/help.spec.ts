@@ -29,6 +29,15 @@ test('a search shows the matching topics opened up', async ({ page }) => {
   await expect(page.locator('.topic')).toHaveCount(1);
   await expect(bodies(page)).toContainText('select a range');
   await expect(page.getByRole('heading', { level: 2 })).toHaveText(['Basics']);
+  // What the newer formats and tools do is explained, too.
+  for (const [words, title] of [
+    ['CBZ', 'Download formats'],
+    ['Save what is gone', 'Older versions of a post'],
+    ['(damaged)', 'Checking your saved files'],
+  ] as const) {
+    await search(page).fill(words);
+    await expect(topic(page, title)).toBeVisible();
+  }
   await search(page).fill('nothing like it');
   await expect(page.getByRole('heading', { name: 'Nothing matches your search' })).toBeVisible();
   await expect(page.locator('.topic')).toHaveCount(0);

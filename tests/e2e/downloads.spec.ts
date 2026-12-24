@@ -248,6 +248,8 @@ test.describe('a download', () => {
         { speed: 1024, current: ['a.png', 'b.png'] },
       ),
       job('', 'queued', { done: 0 }),
+      job('Pages', 'done', {}, { mode: 'cbz' }),
+      job('Addresses', 'done', {}, { mode: 'links' }),
       job('Mixed', 'failed', { failed: 1, done: 3 }, { error: 'timed out' }),
       job('Broken', 'failed', { failed: 4, done: 0 }),
       job('Empty', 'done', { total: 0, done: 0 }, { error: 'nothing-found' }),
@@ -259,6 +261,8 @@ test.describe('a download', () => {
     await expect(card(page, 'First')).toContainText('Page 3, 120 posts found');
     await expect(card(page, 'Both')).toContainText('still looking up posts, 200 so far');
     await expect(card(page, 'Both')).toContainText(/Aster Vale\s*\/\s*ZIP/);
+    await expect(card(page, 'Pages')).toContainText(/\/\s*CBZ/);
+    await expect(card(page, 'Addresses')).toContainText(/\/\s*Link list/);
     await expect(card(page, 'Ends soon')).toContainText('left');
     await expect(card(page, 'Ends soon')).toContainText(/a\.png\s*\+1/);
     await expect(card(page, 'Untitled')).toContainText('Queued');

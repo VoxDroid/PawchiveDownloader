@@ -47,14 +47,13 @@
     return date ? `${fmt.date(date)} (${v.id})` : v.id;
   };
 
-  /** The groups of files, each with its own order in the viewer. */
+  /** The groups of files, each with its own order in the viewer. (These and
+      the lines are only asked for with a version on show.) */
   const groups = $derived(
-    changes
-      ? [
-          { id: 'gone', title: t('older.gone'), files: changes.gone },
-          { id: 'added', title: t('older.added'), files: changes.added },
-        ].filter((g) => g.files.length)
-      : [],
+    [
+      { id: 'gone', title: t('older.gone'), files: changes!.gone },
+      { id: 'added', title: t('older.added'), files: changes!.added },
+    ].filter((g) => g.files.length),
   );
   const viewable = (f: PostFile) =>
     Boolean(f.thumbnailUrl || (f.category === 'video' && f.url && !f.previewOnly));
@@ -63,7 +62,7 @@
 
   /** Text that did not change is left out, but for the lines beside. */
   const lines = $derived.by(() => {
-    const all = changes?.text ?? [];
+    const all = changes!.text;
     const near = (i: number) =>
       [i - 2, i - 1, i, i + 1, i + 2].some((n) => all[n] && all[n].kind !== 'same');
     const kept: Array<{ kind: 'same' | 'gone' | 'new' | 'cut'; text: string }> = [];
@@ -135,7 +134,9 @@
 
   {#each groups as group (group.id)}
     <section>
-      <h3>{group.title} <span class="count">{fmt.number(group.files.length)}</span></h3>
+      <h3>
+        <span>{group.title}</span> <span class="count">{fmt.number(group.files.length)}</span>
+      </h3>
       <ul class="files">
         {#each group.files as file (file.index)}
           <li>

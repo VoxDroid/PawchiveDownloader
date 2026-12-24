@@ -193,8 +193,8 @@
   "help.creator.body": "A página de um criador carrega as publicações de 50 em 50. Pesquise no site, limite por data ou filtre as publicações carregadas por título e tipo de arquivo.\nSem nada selecionado, Baixar todas analisa o criador inteiro em segundo plano e começa a baixar durante a análise. Selecione publicações para baixar só essas.",
   "help.batch.title": "Fila em lote e importação de links",
   "help.batch.body": "Lote (Ctrl+Shift+B) aceita qualquer quantidade de links: cole, importe um arquivo de texto ou arraste para a janela. Cada link de criador vira um download desse criador; publicações do mesmo criador são agrupadas em um download.",
-  "help.formats.title": "Arquivos separados, ZIP e miniaturas",
-  "help.formats.body": "Arquivos separados salva cada publicação na própria pasta, nomeada pelos modelos das Configurações. ZIP grava um arquivo por publicação, sem limite de tamanho; as Configurações podem dividir publicações muito grandes em partes.\nMiniaturas salva só as prévias e o texto. É a alternativa para quando os servidores de mídia do Pawchive estão fora do ar.",
+  "help.formats.title": "Formatos de download",
+  "help.formats.body": "Arquivos separados salva cada publicação na própria pasta, nomeada pelos modelos das Configurações. ZIP grava um arquivo por publicação, sem limite de tamanho; as Configurações podem dividir publicações muito grandes em partes.\nMiniaturas salva só as prévias e o texto. É a alternativa para quando os servidores de mídia do Pawchive estão fora do ar.\nQuadrinho reúne as imagens de cada publicação em um arquivo CBZ, para leitores de quadrinhos. Lista de links salva só um arquivo de texto com o endereço de cada arquivo, para outro programa de download.",
   "help.queue.title": "A fila de downloads",
   "help.queue.body": "Os downloads rodam na ordem da fila, até o número de downloads simultâneos das Configurações. Suba um download em espera, ou leve ao topo, para que comece antes.\nPausar mantém os arquivos pela metade; Retomar continua de onde parou. Arquivos com falha são tentados de novo sozinhos com pausas crescentes, e você também pode tentar de novo pela lista de itens. A lista de itens de um download com falhas diz por que falharam e o que fazer.",
   "help.resume.title": "Retomada e checksums",
@@ -689,5 +689,9 @@
   "health.missing": [
     "{count} arquivo não está onde foi salvo.",
     "{count} arquivos não estão onde foram salvos."
-  ]
+  ],
+  "help.older.title": "Versões antigas de uma publicação",
+  "help.older.body": "Quando uma publicação é editada, o site pode guardar como ela era antes. Essas publicações têm a aba \"Versões antigas\": ela mostra quais arquivos sumiram ou são novos e o que mudou no título e no texto.\n\"Salvar o que sumiu\" baixa os arquivos e o texto que a publicação não tem mais. Para salvar sempre, ative as versões antigas em Configurações > Downloads.",
+  "help.health.title": "Verificar seus arquivos salvos",
+  "help.health.body": "Arquivos podem estragar em um disco sem nenhum aviso. Em Ferramentas, \"Meus arquivos continuam íntegros?\" lê cada arquivo que o aplicativo salvou e diz quais não estão mais como foram salvos. Com muitos arquivos isso demora um pouco; você pode parar quando quiser.\n\"Baixar de novo\" busca de novo no site os arquivos danificados. O danificado fica ao lado do novo, com \"(damaged)\" no nome. Arquivos que você mesmo editou são só listados, nunca substituídos."
 }

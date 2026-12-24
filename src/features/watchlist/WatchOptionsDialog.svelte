@@ -69,7 +69,7 @@
 
 <Dialog
   open={entry !== null}
-  title={t('watch.optionsTitle', { name: entry ? withTag(entry.name, entry.tag) : '' })}
+  title={t('watch.optionsTitle', { name: withTag(String(entry?.name), entry?.tag) })}
   width={580}
   confirmLabel={t('common.save')}
   busy={saving}

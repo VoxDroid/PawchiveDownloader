@@ -278,7 +278,7 @@ test('a list of links is imported', async ({ page }) => {
 
   await answer(page, {
     read_text_file: {
-      value: `${LUMEN}\nhttps://pawchive.pw/patreon/user/48151623\nhttps://example.com`,
+      value: `${LUMEN}\nhttps://pawchive.pw/patreon/user/48151623\nhttps://pawchive.pw/posts?q=cat\nhttps://example.com`,
     },
   });
   await clickTwice(button_);

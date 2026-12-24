@@ -745,8 +745,8 @@
   "help.creator.body": "La página de un creador carga sus publicaciones de 50 en 50. Busca en el sitio, limita por fecha o filtra las publicaciones cargadas por título y tipo de archivo.\nSin nada seleccionado, Descargar todas analiza todo el creador en segundo plano y empieza a descargar mientras analiza. Selecciona publicaciones para descargar solo esas.",
   "help.batch.title": "Cola por lotes e importación de enlaces",
   "help.batch.body": "Lote (Ctrl+Shift+B) acepta cualquier cantidad de enlaces: pégalos, importa un archivo de texto o arrástralos a la ventana. Cada enlace de creador se convierte en una descarga de ese creador; las publicaciones del mismo creador se agrupan en una sola descarga.",
-  "help.formats.title": "Archivos sueltos, ZIP y miniaturas",
-  "help.formats.body": "Archivos sueltos guarda cada publicación en su propia carpeta, nombrada con las plantillas de Ajustes. ZIP escribe un archivo por publicación, sin límite de tamaño; Ajustes puede dividir las publicaciones muy grandes en partes.\nMiniaturas guarda solo las vistas previas y el texto. Es la alternativa cuando los servidores de medios de Pawchive están caídos.",
+  "help.formats.title": "Formatos de descarga",
+  "help.formats.body": "Archivos sueltos guarda cada publicación en su propia carpeta, nombrada con las plantillas de Ajustes. ZIP escribe un archivo por publicación, sin límite de tamaño; Ajustes puede dividir las publicaciones muy grandes en partes.\nMiniaturas guarda solo las vistas previas y el texto. Es la alternativa cuando los servidores de medios de Pawchive están caídos.\nCómic reúne las imágenes de cada publicación en un archivo CBZ, para lectores de cómics. Lista de enlaces guarda solo un archivo de texto con la dirección de cada archivo, para otro programa de descargas.",
   "help.queue.title": "La cola de descargas",
   "help.queue.body": "Las descargas se ejecutan en el orden de la cola, hasta el número de descargas simultáneas de Ajustes. Sube una descarga en espera, o llévala al principio, para que empiece antes.\nPausar conserva los archivos a medias; Reanudar los continúa. Los archivos fallidos se reintentan solos con pausas cada vez mayores, y también puedes reintentarlos a mano desde la lista. La lista de elementos de una descarga con archivos fallidos dice por qué fallaron y qué hacer.",
   "help.resume.title": "Reanudación y sumas de verificación",
@@ -1326,5 +1326,9 @@
   "health.more_many": "y {count} más",
   "health.again_many": "{count} archivos se descargarán de nuevo",
   "health.left_many": "{count} archivos se dejaron como están: cambiaron desde entonces o están en uso",
-  "health.missing_many": "{count} archivos no están donde se guardaron."
+  "health.missing_many": "{count} archivos no están donde se guardaron.",
+  "help.older.title": "Versiones anteriores de una publicación",
+  "help.older.body": "Cuando una publicación se edita, el sitio puede conservar cómo era antes. Esas publicaciones tienen la pestaña \"Versiones anteriores\": muestra qué archivos ya no están o son nuevos, y qué cambió en el título y el texto.\n\"Guardar lo que ya no está\" descarga los archivos y el texto que la publicación ya no tiene. Para guardarlos siempre, activa las versiones anteriores en Ajustes > Descargas.",
+  "help.health.title": "Comprobar tus archivos guardados",
+  "help.health.body": "Los archivos pueden estropearse en un disco sin ningún aviso. En Herramientas, \"¿Mis archivos siguen sanos?\" lee cada archivo que guardó la aplicación y te dice cuáles ya no están como se guardaron. Con muchos archivos tarda un rato; puedes pararlo cuando quieras.\n\"Descargar de nuevo\" vuelve a traer del sitio los archivos dañados. El dañado se queda junto al nuevo, con \"(damaged)\" en el nombre. Los archivos que editaste tú solo se muestran, nunca se reemplazan."
 }

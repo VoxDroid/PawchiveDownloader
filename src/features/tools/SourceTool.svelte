@@ -23,7 +23,7 @@
   const busy = $derived(source.phase === 'reading' || source.phase === 'asking');
   const found = $derived(source.phase === 'done' ? source.found : null);
   const saved = $derived(found?.saved);
-  const silent = $derived((found?.silent ?? []).map(siteName).join(', '));
+  const silent = $derived(found?.silent.map(siteName).join(', '));
 
   function choose() {
     const [file] = input.files!;
@@ -193,6 +193,10 @@
     gap: 12px;
     min-width: 0;
   }
+  .file .muted {
+    flex: none;
+    white-space: nowrap;
+  }
   .file :global(.btn) {
     margin-left: auto;
   }
@@ -262,6 +266,10 @@
     }
     .what {
       flex-basis: calc(100% - 80px);
+    }
+    /* The date is at the end: a second line rather than cut off. */
+    .what .muted {
+      white-space: normal;
     }
   }
 </style>

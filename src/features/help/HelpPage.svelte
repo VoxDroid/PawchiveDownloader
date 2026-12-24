@@ -28,6 +28,8 @@
     { id: 'naming', group: 'features' },
     { id: 'organize', group: 'features' },
     { id: 'source', group: 'features' },
+    { id: 'older', group: 'features' },
+    { id: 'health', group: 'features' },
     { id: 'schedule', group: 'features' },
     { id: 'library', group: 'features' },
     { id: 'outside', group: 'features' },

@@ -743,8 +743,8 @@
   "help.creator.body": "Eine Creator-Seite lädt die Beiträge in Schritten von 50. Durchsuche die Beiträge auf der Seite, begrenze sie nach Datum oder filtere geladene Beiträge nach Titel und Dateityp.\nOhne Auswahl scannt Alle herunterladen den ganzen Creator im Hintergrund und beginnt schon während des Scans mit dem Herunterladen. Wähle Beiträge aus, um nur diese zu laden.",
   "help.batch.title": "Stapel-Warteschlange und Link-Import",
   "help.batch.body": "Stapel (Strg+Umschalt+B) nimmt beliebig viele Links: einfügen, eine Textdatei importieren oder auf das Fenster ziehen. Jeder Creator-Link wird ein Download dieses Creators; Beiträge desselben Creators werden zu einem Download zusammengefasst.",
-  "help.formats.title": "Einzelne Dateien, ZIP und Vorschaubilder",
-  "help.formats.body": "Einzelne Dateien speichert jeden Beitrag in einem eigenen Ordner, benannt nach den Vorlagen in den Einstellungen. ZIP schreibt ein Archiv pro Beitrag ohne Größengrenze; sehr große Beiträge lassen sich in den Einstellungen in Teile aufteilen.\nVorschaubilder speichert nur Vorschauen und Text. Das ist die Ausweichlösung, wenn die Medienserver von Pawchive ausfallen.",
+  "help.formats.title": "Download-Formate",
+  "help.formats.body": "Einzelne Dateien speichert jeden Beitrag in einem eigenen Ordner, benannt nach den Vorlagen in den Einstellungen. ZIP schreibt ein Archiv pro Beitrag ohne Größengrenze; sehr große Beiträge lassen sich in den Einstellungen in Teile aufteilen.\nVorschaubilder speichert nur Vorschauen und Text. Das ist die Ausweichlösung, wenn die Medienserver von Pawchive ausfallen.\nComic macht aus den Bildern jedes Beitrags eine CBZ-Datei für Comic-Lese-Apps. Linkliste speichert nur eine Textdatei mit der Adresse jeder Datei, für ein anderes Download-Programm.",
   "help.queue.title": "Die Download-Warteschlange",
   "help.queue.body": "Downloads laufen in der Reihenfolge der Warteschlange, bis zur Zahl gleichzeitiger Downloads aus den Einstellungen. Schiebe einen wartenden Download nach oben oder ganz nach vorn, damit er früher startet.\nPausieren behält halb geladene Dateien; Fortsetzen macht dort weiter. Fehlgeschlagene Dateien werden automatisch mit wachsenden Pausen wiederholt, und du kannst sie in der Elementliste auch selbst wiederholen. Die Elementliste eines Downloads mit fehlgeschlagenen Dateien sagt, woran es lag und was hilft.",
   "help.resume.title": "Fortsetzen und Prüfsummen",
@@ -1245,5 +1245,9 @@
   "health.left_one": "{count} Datei blieb, wie sie ist: seitdem geändert oder in Benutzung",
   "health.left_other": "{count} Dateien blieben, wie sie sind: seitdem geändert oder in Benutzung",
   "health.missing_one": "{count} Datei ist nicht mehr dort, wo sie gespeichert wurde.",
-  "health.missing_other": "{count} Dateien sind nicht mehr dort, wo sie gespeichert wurden."
+  "health.missing_other": "{count} Dateien sind nicht mehr dort, wo sie gespeichert wurden.",
+  "help.older.title": "Ältere Fassungen eines Beitrags",
+  "help.older.body": "Wird ein Beitrag bearbeitet, behält die Seite manchmal, wie er vorher war. So ein Beitrag hat den Reiter „Ältere Fassungen“: Er zeigt, welche Dateien weg oder neu sind und was sich an Titel und Text geändert hat.\n„Verschwundenes speichern“ lädt die Dateien und den Text, die der Beitrag nicht mehr hat. Sollen sie immer gespeichert werden, schalte ältere Fassungen unter Einstellungen > Downloads ein.",
+  "help.health.title": "Gespeicherte Dateien prüfen",
+  "help.health.body": "Dateien können auf einer Festplatte ohne jede Warnung kaputtgehen. Unter Werkzeuge liest „Sind meine Dateien noch heil?“ jede Datei, die die App gespeichert hat, und zeigt, welche nicht mehr so sind wie beim Speichern. Bei vielen Dateien dauert das eine Weile; du kannst jederzeit anhalten.\n„Erneut herunterladen“ holt beschädigte Dateien noch einmal von der Seite. Die beschädigte bleibt neben der neuen, mit \"(damaged)\" im Namen. Dateien, die du selbst bearbeitet hast, werden nur aufgelistet und nie ersetzt."
 }

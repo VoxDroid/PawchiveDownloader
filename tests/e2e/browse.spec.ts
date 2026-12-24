@@ -381,6 +381,19 @@ test.describe('the batch', () => {
     await expect(page).toHaveTitle(/^Downloads/);
   });
 
+  test('queues in the format picked, which says what it makes', async ({ page }) => {
+    await text(page).fill(CREATOR);
+    const format = (name: string) => dialog(page).getByRole('radio', { name });
+    await format('Link list').click();
+    const links = await dialog(page).locator('.mode-hint').innerText();
+    await format('Comic book').click();
+    await expect(dialog(page).locator('.mode-hint')).toContainText('CBZ');
+    await expect(dialog(page).locator('.mode-hint')).not.toHaveText(links);
+    await queue(page).click();
+    await expect(dialog(page)).toHaveCount(0);
+    expect((await calls(page, 'queue_links')).at(-1)).toMatchObject({ options: { mode: 'cbz' } });
+  });
+
   test('finds no links in other text, nor when they cannot be read', async ({ page }) => {
     await text(page).fill('nothing here');
     await expect(dialog(page)).toContainText('No Pawchive links found yet');

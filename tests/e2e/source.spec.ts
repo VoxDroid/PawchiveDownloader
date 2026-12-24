@@ -40,6 +40,20 @@ test('a file leads to the posts it is in, and only its fingerprint is sent', asy
   await expect(tool(page).locator('.file')).toHaveCount(0);
 });
 
+test('on a phone the size and the date are whole', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 780 });
+  await answer(page, { storage_access: { value: true } });
+  await tools(page, '/?platform=android#tools');
+  await choose(page, 'a rather long name of a saved picture.png');
+  await expect(posts(page)).toHaveCount(2);
+  const size = (await tool(page).locator('.file .muted').boundingBox())!;
+  expect(size.height).toBeLessThan(30);
+  const line = posts(page).first().locator('.what .muted');
+  await expect(line).toContainText('2026');
+  expect(await line.evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
+  await tool(page).evaluate((e) => e.scrollIntoView());
+});
+
 test('a post with next to nothing in it is shown too', async ({ page }) => {
   await tools(page);
   const post = {

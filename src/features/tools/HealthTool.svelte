@@ -26,36 +26,33 @@
 
   const reading = $derived(status?.phase === 'reading');
   /** The files worth a look, with what to say of them. */
-  const groups = $derived(
-    status
-      ? [
-          {
-            id: 'damaged',
-            icon: 'warning' as const,
-            title: t('health.damaged', { count: status.damaged }),
-            hint: t('health.damagedHint'),
-            count: status.damaged,
-            files: status.damagedFiles,
-          },
-          {
-            id: 'changed',
-            icon: 'info' as const,
-            title: t('health.changed', { count: status.changed }),
-            hint: t('health.changedHint'),
-            count: status.changed,
-            files: status.changedFiles,
-          },
-          {
-            id: 'unread',
-            icon: 'info' as const,
-            title: t('health.unread', { count: status.unread }),
-            hint: t('health.unreadHint'),
-            count: status.unread,
-            files: status.unreadFiles,
-          },
-        ].filter((g) => g.count)
-      : [],
-  );
+  const groupsOf = (status: HealthStatus) =>
+    [
+      {
+        id: 'damaged',
+        icon: 'warning' as const,
+        title: t('health.damaged', { count: status.damaged }),
+        hint: t('health.damagedHint'),
+        count: status.damaged,
+        files: status.damagedFiles,
+      },
+      {
+        id: 'changed',
+        icon: 'info' as const,
+        title: t('health.changed', { count: status.changed }),
+        hint: t('health.changedHint'),
+        count: status.changed,
+        files: status.changedFiles,
+      },
+      {
+        id: 'unread',
+        icon: 'info' as const,
+        title: t('health.unread', { count: status.unread }),
+        hint: t('health.unreadHint'),
+        count: status.unread,
+        files: status.unreadFiles,
+      },
+    ].filter((g) => g.count);
 
   async function refresh() {
     clearTimeout(timer);
@@ -116,6 +113,7 @@
   </div>
 
   {#if status && status.phase !== 'idle'}
+    {@const groups = groupsOf(status)}
     <div class="result" transition:slide={{ duration: 320, easing: spring }}>
       {#if reading}
         <Progress value={status.done / (status.total || 1)} label={t('health.title')} />

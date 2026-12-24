@@ -49,7 +49,7 @@
   role="radiogroup"
   aria-label={label}
   style="--count:{options.length};--index:{index};--col:{index % 2};--row:{index >>
-    1};--rows:{Math.ceil(options.length / 2)}"
+    1};--rows:{(options.length + 1) >> 1}"
   use:fitText={options.map((o) => o.label).join()}
   tabindex="0"
   {onkeydown}

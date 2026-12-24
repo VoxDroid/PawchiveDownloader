@@ -502,8 +502,12 @@ test.describe('reading the saved files', () => {
     await answer(page, { health_status: { value: status({}) } });
     await page.goto('/#tools');
     await expect(tool(page).getByText('All 9 files are as they were saved.')).toBeVisible();
-    await answer(page, { health_status: { value: status({ total: 0, done: 0, healthy: 0 }) } });
+    const none = { total: 0, done: 0, healthy: 0 };
+    // Just begun: how many there are is not known yet.
+    await answer(page, { health_status: { value: status({ ...none, phase: 'reading' }) } });
     await check(page).click();
+    await expect(tool(page).getByRole('progressbar')).toHaveAttribute('aria-valuenow', '0');
+    await answer(page, { health_status: { value: status(none) } });
     await expect(tool(page).getByText('There are no files to read yet.')).toBeVisible();
   });
 
@@ -527,5 +531,10 @@ test.describe('reading the saved files', () => {
     await expect(page.locator('.toast').filter({ hasText: 'not there' })).toBeVisible();
     await tool(page).getByRole('button', { name: 'Download again' }).click();
     await expect(page.locator('.toast').filter({ hasText: '5 files were left' })).toBeVisible();
+    // What can be downloaded again leads to the downloads.
+    await answer(page, { health_repair: { value: { again: 2, left: 0 } } });
+    await tool(page).getByRole('button', { name: 'Download again' }).click();
+    await page.locator('.toast').getByRole('button', { name: 'Downloads' }).click();
+    await expect(page).toHaveTitle(/^Downloads/);
   });
 });

@@ -743,8 +743,8 @@
   "help.creator.body": "A creator page loads their posts 50 at a time. Search their posts on the site, limit them by date, or filter loaded posts by title and file type.\nWith nothing selected, Download all scans the whole creator in the background and starts downloading while it is still scanning. Select posts to download only those.",
   "help.batch.title": "Batch queue and URL import",
   "help.batch.body": "Batch (Ctrl+Shift+B) takes any number of links: paste them, import a text file, or drag them onto the window. Every creator link becomes a download of that creator; posts from the same creator are grouped into one download.",
-  "help.formats.title": "Separate files, ZIP and thumbnails",
-  "help.formats.body": "Separate files saves each post into its own folder, named by the templates in Settings. ZIP writes one archive per post, with no size limit; Settings can split very large posts into parts.\nThumbnails saves only the previews and post text. It is the fallback for when Pawchive's media servers are down.",
+  "help.formats.title": "Download formats",
+  "help.formats.body": "Separate files saves each post into its own folder, named by the templates in Settings. ZIP writes one archive per post, with no size limit; Settings can split very large posts into parts.\nThumbnails saves only the previews and post text. It is the fallback for when Pawchive's media servers are down.\nComic book makes one CBZ file of each post's pictures, for comic reader apps. Link list saves only a text file with the address of each file, for another download program.",
   "help.queue.title": "The download queue",
   "help.queue.body": "Downloads run in queue order, up to the number of simultaneous downloads set in Settings. Move a waiting download up or to the top to run it sooner.\nPause keeps partly downloaded files; Resume continues them. Failed files are retried automatically with growing pauses, and you can retry them by hand from the item list. Show items on a download with failed files says why they failed and what to do about it.",
   "help.resume.title": "Resuming and checksums",
@@ -1245,5 +1245,9 @@
   "health.left_one": "{count} file was left as it is: it changed since, or is in use",
   "health.left_other": "{count} files were left as they are: they changed since, or are in use",
   "health.missing_one": "{count} file is not where it was saved.",
-  "health.missing_other": "{count} files are not where they were saved."
+  "health.missing_other": "{count} files are not where they were saved.",
+  "help.older.title": "Older versions of a post",
+  "help.older.body": "When a post was edited, the site may keep how it was before. Such a post has an \"Older versions\" tab: it shows which files are gone or new, and what changed in the title and text.\n\"Save what is gone\" downloads the files and text the post no longer has. To always save them, turn on older versions in Settings > Downloads.",
+  "help.health.title": "Checking your saved files",
+  "help.health.body": "Files can break on a disk without any warning. Under Tools, \"Are my files still healthy?\" reads every file the app saved and tells you which ones are no longer as they were saved. With many files this takes a while; you can stop it at any time.\n\"Download again\" gets damaged files from the site once more. The damaged one is kept beside the new one, with \"(damaged)\" in its name. Files you edited yourself are only listed, never replaced."
 }
