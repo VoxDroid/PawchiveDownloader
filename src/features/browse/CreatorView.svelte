@@ -1,6 +1,6 @@
 <script lang="ts">
   import { siteSrc } from '../../lib/media';
-  import { pageUrls, serviceLabel, watchKey, withTag } from '../../lib/urls';
+  import { isDiscord, pageUrls, serviceLabel, watchKey, withTag } from '../../lib/urls';
   import { describeError } from '../../ui/state/errors';
   import { onMount } from 'svelte';
   import { fade, slide } from 'svelte/transition';
@@ -18,6 +18,7 @@
   import DateField from '../../ui/components/DateField.svelte';
   import Icon from '../../ui/components/Icon.svelte';
   import IconButton from '../../ui/components/IconButton.svelte';
+  import Select from '../../ui/components/Select.svelte';
   import Spinner from '../../ui/components/Spinner.svelte';
   import TextInput from '../../ui/components/TextInput.svelte';
   import DownloadBar from './DownloadBar.svelte';
@@ -36,10 +37,15 @@
     ontitle?: (title: string) => void;
   }
 
-  let { service, creatorId, initialQuery, tag = null, ontitle }: Props = $props();
+  let { service, creatorId, initialQuery, tag: asked = null, ontitle }: Props = $props();
   const PAGE = 50;
 
   let view = $state<CreatorView | null>(null);
+  /** Links have the id of a Discord channel, people know its name. */
+  const tag = $derived(view?.creator.channels?.find((c) => c.id === asked)?.name ?? asked);
+  const watchLabel = $derived(
+    isDiscord(service) ? 'creator.watchChannel' : tag ? 'creator.watchTag' : 'creator.watch',
+  );
   let error = $state<string | null>(null);
   let posts = $state<Post[]>([]);
   let downloaded = $state(new Set<string>());
@@ -104,7 +110,7 @@
     query = initialQuery ?? '';
     appliedQuery = initialQuery;
     try {
-      view = await api.getCreator(service, creatorId, tag);
+      view = await api.getCreator(service, creatorId, asked);
       const title = withTag(view.creator.name, tag);
       rememberRecent({
         url: tag ? pageUrls.creator(service, creatorId, tag) : view.creator.url,
@@ -130,16 +136,21 @@
     const current = generation;
     loading = true;
     try {
-      const page = await api.getCreatorPosts(service, creatorId, offset, appliedQuery, tag);
-      if (current !== generation) return false;
-      const seen = new Set(posts.map((p) => p.id));
-      posts = [...posts, ...page.posts.filter((p) => !seen.has(p.id))];
-      downloaded = new Set([...downloaded, ...page.downloaded]);
-      opened = new Set([...opened, ...(page.seen ?? [])]);
-      offset += PAGE;
-      // `full` says the site sent a whole page even when broken entries
-      // were dropped; older backends leave it out.
-      if (!(page.full ?? page.posts.length >= PAGE)) end = true;
+      // A page can hold nothing of what is wanted (a channel full of chat):
+      // a few more are looked at.
+      for (let n = 0, found = 0; n < 5 && !end && !found; n += 1) {
+        const page = await api.getCreatorPosts(service, creatorId, offset, appliedQuery, tag);
+        if (current !== generation) return false;
+        found = page.posts.length;
+        const seen = new Set(posts.map((p) => p.id));
+        posts = [...posts, ...page.posts.filter((p) => !seen.has(p.id))];
+        downloaded = new Set([...downloaded, ...page.downloaded]);
+        opened = new Set([...opened, ...(page.seen ?? [])]);
+        offset += PAGE;
+        // `full` says the site sent a whole page even when broken entries
+        // were dropped; older backends leave it out.
+        if (!(page.full ?? page.posts.length >= PAGE)) end = true;
+      }
       return true;
     } catch (e) {
       if (current === generation) toast(describeError(e), 'error');
@@ -294,14 +305,16 @@
           {/if}
         </div>
         <div class="hero-actions">
-          <Button
-            variant={view.watched ? 'subtle' : 'secondary'}
-            icon={view.watched ? 'bellRing' : 'bell'}
-            title={view.watched ? t('creator.unwatch') : undefined}
-            onclick={() => toggleWatch(loaded)}
-          >
-            {view.watched ? t('creator.watching') : t(tag ? 'creator.watchTag' : 'creator.watch')}
-          </Button>
+          {#if tag || !isDiscord(service)}
+            <Button
+              variant={view.watched ? 'subtle' : 'secondary'}
+              icon={view.watched ? 'bellRing' : 'bell'}
+              title={view.watched ? t('creator.unwatch') : undefined}
+              onclick={() => toggleWatch(loaded)}
+            >
+              {view.watched ? t('creator.watching') : t(watchLabel)}
+            </Button>
+          {/if}
           <IconButton
             icon={view.favorite ? 'star' : 'starOutline'}
             active={view.favorite}
@@ -319,7 +332,17 @@
     </header>
 
     <div class="toolbar">
-      {#if tag}
+      {#if creator.channels}
+        <Select
+          label={t('creator.channel')}
+          value={tag ?? ''}
+          options={[
+            { value: '', label: t('creator.allChannels') },
+            ...creator.channels.map(({ name }) => ({ value: name, label: name })),
+          ]}
+          onchange={(name) => openLink(pageUrls.creator(service, creatorId, name))}
+        />
+      {:else if tag}
         <p class="tagged">
           <span>{t('creator.tagged', { tag })}</span>
           <Button size="sm" onclick={() => openLink(pageUrls.creator(service, creatorId))}>
@@ -415,14 +438,14 @@
     <div class="more">
       {#if !end || filtered}
         <span class="mono-num count">
-          {#if narrowed && !filtered}
-            <!-- How many match is only known at the end. -->
+          {#if (narrowed || !creator.postCount) && !filtered}
+            <!-- How many there are is only known at the end. -->
             {t('creator.loadedSoFar', { count: posts.length })}
           {:else}
             {t('creator.loaded', {
               shown: shown.length,
               // Without a filter the question is how many there are at all.
-              total: narrowed ? posts.length : Math.max(creator.postCount ?? 0, posts.length),
+              total: narrowed ? posts.length : Math.max(creator.postCount!, posts.length),
             })}
           {/if}
         </span>

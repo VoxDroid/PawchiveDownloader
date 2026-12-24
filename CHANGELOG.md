@@ -37,6 +37,9 @@ All notable changes to Pawchive Downloader. The format follows
 - **Link list**, beside Separate files, ZIP archive and Thumbnails: saves a
   text file with the address of each file for another download program, and
   downloads nothing.
+- **Discord servers** that Kemono keeps open like a creator: pick a channel,
+  see its messages with files or links, download them, and follow a channel in
+  the watchlist. The creator search listed them before, but could not open them.
 - **Google Docs, Sheets and Slides** that a post links to are saved as Word,
   Excel and PowerPoint files.
 - **All of the words**: a filter can ask for posts with all of its words, not

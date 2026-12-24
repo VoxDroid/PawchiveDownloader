@@ -11,6 +11,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::net::limiter::{is_transient_status, site_key, Cancelled, SiteLimiter};
 
+use super::discord::is_discord;
 use super::normalize::{normalize_creator_on, normalize_post_on};
 use super::relay::{parse_relay_links, RelayIndex};
 use super::types::{usable_id, Announcement, Comment, Creator, Older, Post, RawPost, RawProfile};
@@ -42,7 +43,7 @@ fn each<T: DeserializeOwned>(items: Vec<serde_json::Value>) -> Vec<T> {
 }
 
 /// Posts that can be read, each once (the site may list one twice).
-fn read_posts(site: Site, items: Vec<serde_json::Value>) -> PostsPage {
+pub(super) fn read_posts(site: Site, items: Vec<serde_json::Value>) -> PostsPage {
     let sent = items.len();
     let mut seen = std::collections::HashSet::new();
     let posts = each::<RawPost>(items)
@@ -158,6 +159,8 @@ pub struct PawchiveClient {
     site_ok: Mutex<std::collections::HashMap<String, String>>,
     /// Sites whose media servers stopped answering, and until when to skip them.
     media_down: Mutex<std::collections::HashMap<String, Instant>>,
+    /// What was last read of Discord servers.
+    pub(super) answers: Mutex<super::discord::Answers>,
 }
 
 /// `host` or `host:port` of a URL.
@@ -248,6 +251,7 @@ impl PawchiveClient {
             on_retry: None,
             site_ok: Mutex::new(Default::default()),
             media_down: Mutex::new(Default::default()),
+            answers: Mutex::new(Default::default()),
         }
     }
 
@@ -295,6 +299,9 @@ impl PawchiveClient {
         post_id: &str,
         cancel: &CancellationToken,
     ) -> Result<Post, ApiError> {
+        if is_discord(service) {
+            return self.get_message(service, creator_id, post_id, cancel).await;
+        }
         let url = api::post(service, creator_id, post_id);
         let value: serde_json::Value = self.json(&url, cancel).await?;
         // Kemono wraps the post in { post }, Pawchive returns it bare; accept both.
@@ -315,6 +322,9 @@ impl PawchiveClient {
         creator_id: &str,
         cancel: &CancellationToken,
     ) -> Result<Creator, ApiError> {
+        if is_discord(service) {
+            return self.get_server(service, creator_id, cancel).await;
+        }
         let raw: RawProfile = self
             .json(&api::profile(service, creator_id), cancel)
             .await?;
@@ -330,6 +340,9 @@ impl PawchiveClient {
         post_id: &str,
         cancel: &CancellationToken,
     ) -> Result<Vec<Comment>, ApiError> {
+        if is_discord(service) {
+            return Ok(Vec::new());
+        }
         match self
             .json::<Vec<serde_json::Value>>(&api::comments(service, creator_id, post_id), cancel)
             .await
@@ -349,6 +362,9 @@ impl PawchiveClient {
         post_id: &str,
         cancel: &CancellationToken,
     ) -> Result<Vec<Older>, ApiError> {
+        if is_discord(service) {
+            return Ok(Vec::new());
+        }
         let items: Vec<serde_json::Value> = match self
             .json(&api::older(service, creator_id, post_id), cancel)
             .await
@@ -420,6 +436,9 @@ impl PawchiveClient {
         creator_id: &str,
         cancel: &CancellationToken,
     ) -> Result<Vec<Creator>, ApiError> {
+        if is_discord(service) {
+            return Ok(Vec::new());
+        }
         match self
             .json::<Vec<serde_json::Value>>(&api::linked(service, creator_id), cancel)
             .await
@@ -446,6 +465,9 @@ impl PawchiveClient {
         creator_id: &str,
         cancel: &CancellationToken,
     ) -> Result<Vec<Announcement>, ApiError> {
+        if is_discord(service) {
+            return Ok(Vec::new());
+        }
         match self
             .json::<Vec<serde_json::Value>>(&api::announcements(service, creator_id), cancel)
             .await
@@ -465,6 +487,11 @@ impl PawchiveClient {
         tag: Option<&str>,
         cancel: &CancellationToken,
     ) -> Result<PostsPage, ApiError> {
+        if is_discord(service) {
+            return self
+                .get_server_page(service, creator_id, offset, query, tag, cancel)
+                .await;
+        }
         let url = api::creator_posts(service, creator_id, offset, query, tag);
         let items: Vec<serde_json::Value> = self.json(&url, cancel).await?;
         let mut page = read_posts(split_service(service).0, items);
@@ -566,7 +593,7 @@ impl PawchiveClient {
         Ok(parse_relay_links(&html))
     }
 
-    async fn json<T: DeserializeOwned>(
+    pub(super) async fn json<T: DeserializeOwned>(
         &self,
         url: &str,
         cancel: &CancellationToken,

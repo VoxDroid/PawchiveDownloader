@@ -763,5 +763,8 @@
   "help.pdf.body": "„PDF erstellen“ macht aus heruntergeladenen Bildern ein PDF. Es steht unter Werkzeuge und bei jedem Beitrag und Creator mit Bildern in der Bibliothek.\nHake die Beiträge an, die du willst. Öffne einen, um Bilder wegzulassen oder ihre Reihenfolge zu ändern. Wähle dann ein PDF je Beitrag oder eines für alles, und die Seitengröße: „Bild“ ist am besten zum Lesen am Bildschirm, A4 und Letter zum Drucken.\n„Kleinere Datei“ verkleinert große Bilder, gut fürs Handy und zum Verschicken. Deine Dateien werden nur gelesen, nie geändert.",
   "error.locked": "Dieser Ordner hat ein Passwort, das im Beitrag nicht steht. Wenn du es kennst, öffne den Link im Browser.",
   "settings.completeFolders": "Dateien kopieren, die ein anderer Beitrag hat",
-  "settings.completeFoldersHint": "Oft wird dieselbe Datei mehrmals veröffentlicht. Normalerweise wird sie einmal gespeichert. Hiermit ist jeder Beitragsordner vollständig: Die Datei wird auf deinem Datenträger kopiert, nicht erneut heruntergeladen. Braucht mehr Platz."
+  "settings.completeFoldersHint": "Oft wird dieselbe Datei mehrmals veröffentlicht. Normalerweise wird sie einmal gespeichert. Hiermit ist jeder Beitragsordner vollständig: Die Datei wird auf deinem Datenträger kopiert, nicht erneut heruntergeladen. Braucht mehr Platz.",
+  "creator.channel": "Kanal",
+  "creator.allChannels": "Alle Kanäle",
+  "creator.watchChannel": "Diesen Kanal beobachten"
 }

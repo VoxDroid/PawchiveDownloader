@@ -255,6 +255,30 @@ pub fn parse_page_url(input: &str) -> PageRef {
         }
         return PageRef::Other;
     }
+    // A Discord server, one of its channels, or a message in it.
+    if matches!(parts.len(), 3 | 4) && parts[0] == "discord" && parts[1] == "server" {
+        let service = qualify(site, "discord");
+        let creator_id = parts[2].clone();
+        let channel = parts.get(3).cloned();
+        if site != Site::Kemono || !ID_RE.is_match(&creator_id) {
+            return PageRef::Other;
+        }
+        let message = url.fragment().filter(|f| ID_RE.is_match(f));
+        if let (Some(channel), Some(message)) = (&channel, message) {
+            return PageRef::Post {
+                service,
+                creator_id,
+                post_id: format!("{channel}-{message}"),
+            };
+        }
+        return PageRef::Creator {
+            service,
+            creator_id,
+            offset: 0,
+            query,
+            tag: channel.or(tag),
+        };
+    }
     if parts.len() == 1 && parts[0] == "posts" {
         return PageRef::Listing {
             offset,
@@ -326,6 +350,10 @@ pub mod page {
 
     pub fn post(service: &str, creator_id: &str, post_id: &str) -> String {
         let (site, bare) = split_service(service);
+        if let ("discord", Some((channel, message))) = (bare, post_id.split_once('-')) {
+            let server = creator(service, creator_id);
+            return format!("{server}/{}#{}", enc(channel), enc(message));
+        }
         format!(
             "{}/{}/user/{}/post/{}",
             site.origin(),
@@ -336,7 +364,8 @@ pub mod page {
     }
     pub fn creator(service: &str, creator_id: &str) -> String {
         let (site, bare) = split_service(service);
-        format!("{}/{}/user/{}", site.origin(), enc(bare), enc(creator_id))
+        let kind = if bare == "discord" { "server" } else { "user" };
+        format!("{}/{}/{kind}/{}", site.origin(), enc(bare), enc(creator_id))
     }
     pub fn icon(service: &str, creator_id: &str) -> String {
         let (site, bare) = split_service(service);
@@ -398,6 +427,16 @@ pub mod api {
     /// The posts that have a file with this content.
     pub fn with_file(site: Site, hash: &str) -> String {
         format!("{}/search_hash/{}", site.api_base(), enc(hash))
+    }
+    /// A Discord server with its channels.
+    pub fn discord_server(service: &str, server: &str) -> String {
+        let site = split_service(service).0;
+        format!("{}/discord/server/{}", site.api_base(), enc(server))
+    }
+    pub fn discord_channel(service: &str, channel: &str, offset: u64) -> String {
+        let site = split_service(service).0;
+        let base = format!("{}/discord/channel", site.api_base());
+        format!("{base}/{}?o={offset}", enc(channel))
     }
     pub fn creators(site: Site) -> String {
         format!("{}/creators", site.api_base())
@@ -496,6 +535,44 @@ pub fn file_url(site: Site, file: &RawFile) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_links_to_discord_servers() {
+        let creator = |tag: Option<&str>| PageRef::Creator {
+            service: "discord@kemono".into(),
+            creator_id: "9".into(),
+            offset: 0,
+            query: None,
+            tag: tag.map(str::to_string),
+        };
+        let base = page::creator("discord@kemono", "9");
+        assert_eq!(base, "https://kemono.cr/discord/server/9");
+        assert_eq!(parse_page_url(&base), creator(None));
+        assert_eq!(
+            parse_page_url(&format!("{base}?tag=art")),
+            creator(Some("art"))
+        );
+        assert_eq!(parse_page_url(&format!("{base}/11")), creator(Some("11")));
+        assert_eq!(parse_page_url(&format!("{base}/11#")), creator(Some("11")));
+        let message = page::post("discord@kemono", "9", "11-1000");
+        assert_eq!(message, format!("{base}/11#1000"));
+        assert_eq!(
+            parse_page_url(&message),
+            PageRef::Post {
+                service: "discord@kemono".into(),
+                creator_id: "9".into(),
+                post_id: "11-1000".into(),
+            }
+        );
+        for other in [
+            "https://pawchive.pw/discord/server/9",
+            "https://kemono.cr/discord/server/a%2Fb",
+            "https://kemono.cr/discord/server",
+            "https://kemono.cr/discord/channel/9",
+        ] {
+            assert_eq!(parse_page_url(other), PageRef::Other, "{other}");
+        }
+    }
 
     #[test]
     fn parses_post_creator_and_listing_links() {

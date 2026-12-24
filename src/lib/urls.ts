@@ -58,6 +58,9 @@ export function serviceLabel(service: string): string {
 
 const e = encodeURIComponent;
 
+/** Discord servers are shown as creators, and their channels as tags. */
+export const isDiscord = (service: string) => splitService(service).service === 'discord';
+
 /** The watchlist's key of a creator, or of one of their tags. */
 export function watchKey(service: string, creatorId: string, tag?: string | null): string {
   const creator = `${service}:${creatorId}`;
@@ -85,12 +88,17 @@ export function browseUrlOf(
 export const pageUrls = {
   post: (service: string, creatorId: string, postId: string) => {
     const s = splitService(service);
+    if (s.service === 'discord') {
+      const [channel = '', message = ''] = postId.split('-');
+      return `${pageUrls.creator(service, creatorId)}/${e(channel)}#${e(message)}`;
+    }
     return `${siteOrigin(s.site)}/${e(s.service)}/user/${e(creatorId)}/post/${e(postId)}`;
   },
   /** The creator's posts, or only those with a tag. */
-  creator: (service: string, creatorId: string, tag?: string | null) => {
+  creator: (service: string, creatorId: string, tag?: string | null): string => {
     const s = splitService(service);
-    const page = `${siteOrigin(s.site)}/${e(s.service)}/user/${e(creatorId)}`;
+    const kind = s.service === 'discord' ? 'server' : 'user';
+    const page = `${siteOrigin(s.site)}/${e(s.service)}/${kind}/${e(creatorId)}`;
     return tag ? `${page}?tag=${e(tag)}` : page;
   },
   /**

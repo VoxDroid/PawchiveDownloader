@@ -18,6 +18,7 @@ use crate::logs::Logger;
 use crate::net::limiter::Cancelled;
 use crate::net::throttle::Throttle;
 use crate::pawchive::client::{ApiError, PawchiveClient};
+use crate::pawchive::discord::is_discord;
 use crate::pawchive::normalize::category_of;
 use crate::pawchive::relay::{find_relay, is_live_relay, RelayIndex};
 use crate::pawchive::types::{FileCategory, Post, RelayLink};
@@ -1139,6 +1140,10 @@ impl Engine {
         needed: bool,
         cancel: &CancellationToken,
     ) -> Result<(Post, bool), ApiError> {
+        // A message is all there is of it.
+        if is_discord(&post.service) {
+            return Ok((post, true));
+        }
         let filters_text = options.filter.scope == super::filter::FilterScope::All
             && !(options.filter.keywords.is_empty() && options.filter.skip_words.is_empty());
         let wants_text = options.save_content != ContentFormat::None
@@ -1345,7 +1350,11 @@ impl Engine {
                     0
                 };
                 // Up to when all of this was downloaded before, without a gap.
-                let whole = filtering && limit == 0 && since.is_none() && until.is_none();
+                // The channels of a Discord server come one after the other:
+                // only in one of them the newest are first.
+                let in_order = tag.is_some() || !is_discord(&service);
+                let whole =
+                    in_order && filtering && limit == 0 && since.is_none() && until.is_none();
                 let mut whole = whole.then(|| Whole {
                     of: serde_json::json!([service, creator_id, query, tag]).to_string(),
                     how: how_of(&options),
@@ -1385,7 +1394,7 @@ impl Engine {
                     // Posts come newest first.
                     // (A page can be empty here, and not the last, when none of
                     // it has the tag.)
-                    if let Some(since) = since.as_ref().filter(|_| !page.is_empty()) {
+                    if let Some(since) = since.as_ref().filter(|_| in_order && !page.is_empty()) {
                         if page
                             .iter()
                             .all(|p| p.published.as_deref().unwrap_or("") <= since.as_str())

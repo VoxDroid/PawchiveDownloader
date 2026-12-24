@@ -82,7 +82,7 @@ Sizes are the Windows download of each project's latest release, checked on
 | Creators' direct messages                                | -                                                                    | Yes                                     | -               | -                 | -               | Kemono only |
 | Older versions of edited posts                           | Yes                                                                  | Partly                                  | Yes             | Yes               | Yes             | Yes         |
 | Shows what changed between versions of a post            | **Yes**                                                              | -                                       | -               | -                 | -               | -           |
-| Discord servers                                          | -                                                                    | -                                       | -               | Yes               | Yes             | Kemono only |
+| Discord servers                                          | Yes, by channel                                                      | -                                       | -               | Yes               | Yes             | Kemono only |
 | Outside links (Mega, Drive...) and passwords             | Saved, listed, downloaded                                            | Downloads them                          | Links saved     | Downloads them    | Downloads them  | Metadata    |
 | Downloads from outside hosts                             | Yes: Mega (decrypted), Drive, Dropbox, Pixeldrain, GoFile, MediaFire | Yes: also OneDrive, Proton Drive, Bunkr | -               | Yes               | Yes             | Some        |
 | Pick files inside a shared folder before downloading     | -                                                                    | Yes                                     | -               | -                 | -               | -           |
@@ -170,5 +170,3 @@ Sizes are the Windows download of each project's latest release, checked on
   links are still listed and saved to `links.txt`.
 - **Signing in.** Everything the app does works without an account, and no
   password or cookie ever has to be handed to it.
-- **Discord servers on Kemono.** They are a chat archive rather than posts;
-  they may come later.

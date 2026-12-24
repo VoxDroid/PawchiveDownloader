@@ -754,5 +754,8 @@
   "help.pdf.body": "\"Criar um PDF\" transforma as imagens baixadas em um PDF. Fica em Ferramentas e em cada postagem e criador com imagens na Biblioteca.\nMarque as postagens que quiser. Abra uma para deixar imagens de fora ou mudar a ordem. Depois escolha um PDF por postagem ou um para tudo, e o tamanho da página: \"Imagem\" é melhor para ler na tela; A4 e Letter, para imprimir.\n\"Arquivo menor\" reduz as imagens grandes, bom para o celular e para enviar. Seus arquivos são apenas lidos, nunca alterados.",
   "error.locked": "Esta pasta tem senha, e a postagem não a informa. Se você souber a senha, abra o link no navegador.",
   "settings.completeFolders": "Copiar arquivos que outra postagem já tem",
-  "settings.completeFoldersHint": "Criadores costumam postar o mesmo arquivo duas vezes. Normalmente ele é salvo uma vez só. Com isto, a pasta de cada postagem fica completa: o arquivo é copiado no seu disco, sem baixar de novo. Ocupa mais espaço."
+  "settings.completeFoldersHint": "Criadores costumam postar o mesmo arquivo duas vezes. Normalmente ele é salvo uma vez só. Com isto, a pasta de cada postagem fica completa: o arquivo é copiado no seu disco, sem baixar de novo. Ocupa mais espaço.",
+  "creator.channel": "Canal",
+  "creator.allChannels": "Todos os canais",
+  "creator.watchChannel": "Acompanhar este canal"
 }

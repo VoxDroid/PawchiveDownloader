@@ -1499,6 +1499,79 @@ async fn a_post_gets_a_copy_of_a_file_another_post_has() {
     assert_eq!(fetched().await, 3);
 }
 
+/// A Discord server: its channels are not in the order of their dates, so
+/// "since" looks at all of them, and each message is what the list says.
+#[tokio::test(flavor = "multi_thread")]
+async fn downloads_a_discord_server_and_only_the_new_messages() {
+    let env = env().await;
+    let [old, new, late] = [140, 141, 142].map(|n| Fixture::new("pic.png", 400, n));
+    let message = |id: &str, day: &str, file: &Fixture| {
+        json!({
+            "id": id, "content": format!("Picture {id}"), "embeds": [],
+            "published": format!("2026-05-{day}T10:00:00"), "attachments": [
+                { "name": file.name, "path": file.path() },
+            ],
+        })
+    };
+    let answers = [
+        (
+            "/api/v1/discord/server/9",
+            json!({ "id": "9", "name": "Den", "channels": [
+                { "id": "11", "name": "art", "post_count": 1 },
+                { "id": "12", "name": "wips", "post_count": 2 },
+            ]}),
+        ),
+        (
+            "/api/v1/discord/channel/11",
+            json!([message("1001", "01", &old)]),
+        ),
+        (
+            "/api/v1/discord/channel/12",
+            json!([message("2001", "08", &new), message("2002", "09", &late)]),
+        ),
+    ];
+    for (at, body) in answers {
+        Mock::given(path(at))
+            .respond_with(ResponseTemplate::new(200).set_body_json(body))
+            .mount(&env.server)
+            .await;
+    }
+    for file in [&old, &new, &late] {
+        env.serve(file).await;
+    }
+    let request = |since: Option<&str>| JobRequest::Creator {
+        service: "discord@kemono".into(),
+        creator_id: "9".into(),
+        query: None,
+        tag: None,
+        post_ids: None,
+        since: since.map(str::to_string),
+        until: None,
+        options: JobOverrides::default(),
+    };
+    let id = env.core.engine.create(request(Some("2026-05-05T00:00:00")));
+    let job = env.wait(&id).await;
+    // (With the text of each.)
+    assert_eq!((job.status, job.stats.done), (JobStatus::Done, 4));
+    let id = env.core.engine.create(request(None));
+    let job = env.wait(&id).await;
+    assert_eq!((job.status, job.stats.already), (JobStatus::Done, 2));
+    let names: Vec<String> = files_under(&env.out())
+        .iter()
+        .map(|f| f.to_string_lossy().replace('\\', "/"))
+        .collect();
+    let has = |part: &str| {
+        names
+            .iter()
+            .any(|n| n.contains(part) && n.ends_with(".png"))
+    };
+    assert!(has("Den") && has("Picture 1001 [11-1001]"), "{names:?}");
+    // One server and two channels: no message was asked for by itself.
+    let asked = env.server.received_requests().await.unwrap();
+    let api = asked.iter().filter(|r| r.url.path().starts_with("/api"));
+    assert_eq!(api.count(), 3);
+}
+
 /// A different file under the same name is skipped too, but never taken for
 /// the one the post has.
 #[tokio::test(flavor = "multi_thread")]

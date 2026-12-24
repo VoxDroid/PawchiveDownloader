@@ -1499,5 +1499,8 @@
   "pdf.made_few": "Создано {count} PDF, {size}",
   "pdf.made_many": "Создано {count} PDF, {size}",
   "pdf.out_few": "Пропущено {count} изображения",
-  "pdf.out_many": "Пропущено {count} изображений"
+  "pdf.out_many": "Пропущено {count} изображений",
+  "creator.channel": "Канал",
+  "creator.allChannels": "Все каналы",
+  "creator.watchChannel": "Отслеживать этот канал"
 }

@@ -120,7 +120,7 @@ pub fn metadata_json(post: &Post, creator: Option<&CreatorInfo>) -> String {
     format!("{}\n", serde_json::to_string_pretty(&value).unwrap())
 }
 
-fn escape_html(text: &str) -> String {
+pub(crate) fn escape_html(text: &str) -> String {
     text.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")

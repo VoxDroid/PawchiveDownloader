@@ -33,6 +33,10 @@ describe('text helpers', () => {
     expect(pageUrls.creator('fanbox@kemono', '1', 'a b')).toBe(
       'https://kemono.cr/fanbox/user/1?tag=a%20b',
     );
+    const server = 'https://kemono.cr/discord/server/9';
+    expect(pageUrls.creator('discord@kemono', '9')).toBe(server);
+    expect(pageUrls.creator('discord@kemono', '9', 'art')).toBe(`${server}?tag=art`);
+    expect(pageUrls.post('discord@kemono', '9', '11-1000')).toBe(`${server}/11#1000`);
     expect(pageUrls.creator('fanbox', '1', null)).toBe('https://pawchive.pw/fanbox/user/1');
     expect(pageUrls.post('patreon', '1', '2')).toBe('https://pawchive.pw/patreon/user/1/post/2');
     expect(pageUrls.creator('fanbox', 'a b')).toBe('https://pawchive.pw/fanbox/user/a%20b');

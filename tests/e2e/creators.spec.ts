@@ -805,3 +805,75 @@ test('a tag shows and downloads only the posts with it', async ({ page }) => {
   await page.goto('/');
   await expect(page.getByText('Aster Vale #Fan Art')).toBeVisible();
 });
+
+test('a Discord server opens like a creator, with its channels', async ({ page }) => {
+  const SERVER = 'https://kemono.cr/discord/server/9';
+  const message = (id: string, title: string, channel: string) =>
+    post(id, title, '05', [file(1)], {
+      service: 'discord@kemono',
+      creatorId: '9',
+      tags: [channel],
+      url: `${SERVER}/${id.replace('-', '#')}`,
+    });
+  await show(page);
+  const creator = {
+    id: '9',
+    service: 'discord@kemono',
+    name: "Cat's den",
+    publicId: null,
+    url: SERVER,
+    iconUrl: PNG,
+    bannerUrl: PNG,
+    updated: null,
+    postCount: null,
+    channels: [
+      { id: '11', name: 'art' },
+      { id: '12', name: 'sketches' },
+    ],
+  };
+  await answer(page, {
+    get_creator: { value: { creator, watched: false, favorite: false } },
+    get_creator_posts: page5({ posts: [message('11-1000', 'Finished', 'art')], downloaded: [] }),
+  });
+  const link = page.locator('.linkbar input');
+  const visit = async (url: string) => {
+    await link.fill(url);
+    await link.press('Enter');
+  };
+  const channel = page.getByRole('combobox', { name: 'Channel' }).filter({ visible: true });
+  const watch = page.getByRole('button', { name: 'Watch this channel' }).filter({ visible: true });
+  await visit(SERVER);
+  await expect(channel).toHaveValue('');
+  await expect(row(page, 'Finished')).toBeVisible();
+  // New messages turn up in any channel: only one can be followed.
+  await expect(page.getByRole('button', { name: /^Watch/ }).filter({ visible: true })).toHaveCount(
+    0,
+  );
+  await channel.selectOption('sketches');
+  await expect(link).toHaveValue(`${SERVER}?tag=sketches`);
+  await expect(channel).toHaveValue('sketches');
+  expect((await calls(page, 'get_creator_posts')).at(-1)).toMatchObject({ tag: 'sketches' });
+  await watch.click();
+  await expect(toast(page, "Cat's den #sketches")).toBeVisible();
+  expect((await calls(page, 'add_watch')).at(-1)).toMatchObject({ tag: 'sketches' });
+  // A link has the channel's id: people see its name.
+  await visit(`${SERVER}/11`);
+  await expect(channel).toHaveValue('art');
+  await go(page).filter({ visible: true }).filter({ hasText: 'Download' }).click();
+  await expect.poll(() => queued(page)).toMatchObject([{ creatorId: '9', tag: 'art' }]);
+});
+
+test('pages without a post are passed over, a few at a time', async ({ page }) => {
+  await show(page);
+  await answer(page, { get_creator_posts: page5({ posts: [], downloaded: [], full: true }) });
+  const link = page.locator('.linkbar input');
+  await link.fill(`${CREATOR}?tag=rare`);
+  await link.press('Enter');
+  const rare = async () =>
+    (await calls(page, 'get_creator_posts')).filter((c) => c.tag === 'rare').map((c) => c.offset);
+  await expect.poll(rare).toEqual([0, 50, 100, 150, 200]);
+  await answer(page, { get_creator_posts: page5({ posts: [POSTS[1]], full: true }) });
+  await page.getByRole('button', { name: 'Load 50 more' }).filter({ visible: true }).click();
+  await expect(row(page, 'Bravo').filter({ visible: true })).toBeVisible();
+  expect((await rare()).at(-1)).toBe(250);
+});

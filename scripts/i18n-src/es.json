@@ -754,5 +754,8 @@
   "help.pdf.body": "\"Crear un PDF\" convierte las imágenes descargadas en un PDF. Está en Herramientas y en cada publicación y creador con imágenes de la Biblioteca.\nMarca las publicaciones que quieras. Abre una para dejar fuera imágenes o cambiar su orden. Luego elige un PDF por publicación o uno para todo, y el tamaño de página: \"Imagen\" es lo mejor para leer en pantalla; A4 y Letter, para imprimir.\n\"Archivo más pequeño\" reduce las imágenes grandes, bueno para el móvil y para enviar. Tus archivos solo se leen, nunca se cambian.",
   "error.locked": "Esta carpeta tiene contraseña y la publicación no la da. Si la sabes, abre el enlace en tu navegador.",
   "settings.completeFolders": "Copiar los archivos que ya tiene otra publicación",
-  "settings.completeFoldersHint": "Los creadores suelen publicar el mismo archivo dos veces. Normalmente se guarda una sola vez. Con esto, la carpeta de cada publicación está completa: el archivo se copia en tu disco, sin descargarlo otra vez. Ocupa más espacio."
+  "settings.completeFoldersHint": "Los creadores suelen publicar el mismo archivo dos veces. Normalmente se guarda una sola vez. Con esto, la carpeta de cada publicación está completa: el archivo se copia en tu disco, sin descargarlo otra vez. Ocupa más espacio.",
+  "creator.channel": "Canal",
+  "creator.allChannels": "Todos los canales",
+  "creator.watchChannel": "Seguir este canal"
 }

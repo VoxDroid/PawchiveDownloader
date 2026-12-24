@@ -748,5 +748,8 @@
   "help.pdf.body": "\"Make a PDF\" turns pictures you have downloaded into a PDF. It is under Tools, and on every post and creator with pictures in the Library.\nTick the posts you want. Open one to leave pictures out or change their order. Then choose one PDF per post or one for all, and the page size: \"Picture\" is best for reading on a screen, A4 and Letter for printing.\n\"Smaller file\" makes large pictures smaller, which is good for phones and for sending. Your own files are only read, never changed.",
   "error.locked": "This folder has a password, and the post does not give it. Open the link in your browser if you know it.",
   "settings.completeFolders": "Copy files that another post has",
-  "settings.completeFoldersHint": "Creators often post the same file twice. Normally it is saved once. With this on, every post folder is complete: the file is copied on your disk, not downloaded again. Takes more space."
+  "settings.completeFoldersHint": "Creators often post the same file twice. Normally it is saved once. With this on, every post folder is complete: the file is copied on your disk, not downloaded again. Takes more space.",
+  "creator.channel": "Channel",
+  "creator.allChannels": "All channels",
+  "creator.watchChannel": "Watch this channel"
 }

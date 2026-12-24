@@ -91,6 +91,8 @@ export interface Creator {
   bannerUrl: string;
   updated: string | null;
   postCount: number | null;
+  /** The channels of a Discord server. */
+  channels?: Array<{ id: string; name: string }>;
 }
 
 export type PageRef =

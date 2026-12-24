@@ -499,3 +499,23 @@ async fn live_gofile_accepts_the_visitor() {
     let found = resolve(&http, "https://gofile.io/d/zzZZ00", &[], &cancel).await;
     assert_eq!(found, Err(HostError::NotFound));
 }
+
+/// Kemono's Discord servers: one with a channel of two thousand messages.
+#[tokio::test]
+#[ignore = "talks to the real site"]
+async fn live_discord_server() {
+    const DISCORD: &str = "discord@kemono";
+    const SERVER: &str = "963026080204214313";
+    let c = client();
+    let cancel = CancellationToken::new();
+    let creator = c.get_creator(DISCORD, SERVER, &cancel).await.unwrap();
+    println!("{}: {:?}", creator.name, creator.channels);
+    let channel = creator.channels[0].id.as_str();
+    let page = c.get_creator_page(DISCORD, SERVER, 100, None, Some(channel), &cancel);
+    let page = page.await.unwrap();
+    println!("{} posts", page.posts.len());
+    assert!(page.full() && page.posts.iter().any(|p| !p.files.is_empty()));
+    let first = &page.posts[0];
+    let same = c.get_post(DISCORD, SERVER, &first.id, &cancel).await;
+    assert_eq!(&same.unwrap(), first);
+}

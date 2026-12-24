@@ -1409,5 +1409,8 @@
   "pdf.pages_many": "{count} páginas",
   "pdf.progress_many": "{done} de {count} imagens",
   "pdf.made_many": "{count} PDFs criados, {size}",
-  "pdf.out_many": "{count} imagens ficaram de fora"
+  "pdf.out_many": "{count} imagens ficaram de fora",
+  "creator.channel": "Canal",
+  "creator.allChannels": "Todos os canais",
+  "creator.watchChannel": "Acompanhar este canal"
 }

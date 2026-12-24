@@ -772,7 +772,7 @@ export function createMockBackend(): Backend {
         .map((url) => {
           const site = /kemono\./i.test(url) ? 'kemono' : /coomer\./i.test(url) ? 'coomer' : null;
           const qualify = (service: string) => (site ? `${service}@${site}` : service);
-          const m = /\/([\w-]+)\/user\/([\w.-]+)(?:\/post\/([\w.-]+))?\/?$/.exec(
+          const m = /\/([\w-]+)\/(?:user|server)\/([\w.-]+)(?:\/post\/([\w.-]+)|\/(\d+))?\/?$/.exec(
             url.split(/[?#]/)[0] ?? '',
           );
           if (m?.[3])
@@ -789,7 +789,7 @@ export function createMockBackend(): Backend {
                 creatorId: m[2],
                 offset: 0,
                 query: null,
-                tag: new URLSearchParams(url.split('?')[1]).get('tag'),
+                tag: m[4] ?? new URLSearchParams(url.split('?')[1]).get('tag'),
               },
             };
           if (/\/posts\/?(\?|$)/.test(url))

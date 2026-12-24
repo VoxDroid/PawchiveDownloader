@@ -757,5 +757,8 @@
   "help.pdf.body": "« Créer un PDF » transforme les images téléchargées en PDF. Vous le trouvez dans Outils, et sur chaque post et créateur avec des images dans la Bibliothèque.\nCochez les posts voulus. Ouvrez-en un pour exclure des images ou changer leur ordre. Choisissez ensuite un PDF par post ou un seul pour tout, puis la taille des pages : « Image » est idéal pour lire à l'écran, A4 et Letter pour imprimer.\n« Fichier plus léger » réduit les grandes images, pratique sur téléphone et pour l'envoi. Vos fichiers sont seulement lus, jamais modifiés.",
   "error.locked": "Ce dossier a un mot de passe que le post ne donne pas. Si vous le connaissez, ouvrez le lien dans votre navigateur.",
   "settings.completeFolders": "Copier les fichiers qu’un autre post a déjà",
-  "settings.completeFoldersHint": "Un même fichier est souvent publié deux fois. Normalement, il est enregistré une seule fois. Avec cette option, le dossier de chaque post est complet : le fichier est copié sur votre disque, sans être téléchargé à nouveau. Prend plus de place."
+  "settings.completeFoldersHint": "Un même fichier est souvent publié deux fois. Normalement, il est enregistré une seule fois. Avec cette option, le dossier de chaque post est complet : le fichier est copié sur votre disque, sans être téléchargé à nouveau. Prend plus de place.",
+  "creator.channel": "Salon",
+  "creator.allChannels": "Tous les salons",
+  "creator.watchChannel": "Suivre ce salon"
 }

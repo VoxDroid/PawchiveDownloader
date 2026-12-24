@@ -13,6 +13,7 @@ use crate::jobs::engine::{now_ms, Engine};
 use crate::jobs::model::{CreatorInfo, JobOverrides, JobRequest, PostRef};
 use crate::logs::Logger;
 use crate::pawchive::client::{ApiError, PawchiveClient, PostsPage};
+use crate::pawchive::discord::is_discord;
 use crate::pawchive::types::Post;
 use crate::pawchive::urls::PAGE_SIZE;
 use crate::settings::Settings;
@@ -129,6 +130,10 @@ impl Watcher {
         tag: Option<&str>,
         name: &str,
     ) -> Result<bool, String> {
+        // (New messages turn up in any channel of a server: one is followed.)
+        if tag.is_none() && is_discord(service) {
+            return Ok(false);
+        }
         let entry = WatchEntry::new(service, creator_id, tag, name, now_ms());
         self.update(|entries| {
             let new = entries.iter().all(|e| e.key != entry.key);

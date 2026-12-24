@@ -369,6 +369,7 @@ pub fn normalize_creator_on(site: Site, mut raw: RawProfile) -> Creator {
         updated: to_iso(&raw.updated),
         public_id: raw.public_id,
         post_count: raw.post_count,
+        channels: Vec::new(),
         id: raw.id,
         service: raw.service,
     }

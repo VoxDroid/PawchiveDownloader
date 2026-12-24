@@ -526,6 +526,12 @@ pub async fn get_creator(
     let creator = interactive(core.client.get_creator(&service, &creator_id, &cancel))
         .await
         .map_err(api)?;
+    // (A link has the id of a Discord channel, the watchlist its name.)
+    let channel = creator
+        .channels
+        .iter()
+        .find(|c| Some(&c.id) == tag.as_ref());
+    let tag = channel.map(|c| c.name.clone()).or(tag);
     let key = watch_key(&service, &creator_id, tag.as_deref());
     let watched = core.store.list_watch().iter().any(|w| w.key == key);
     let favorite = core
@@ -2441,6 +2447,21 @@ mod tests {
         add["name"] = json!("Aster");
         assert_eq!(rig.ok("add_watch", add), true);
         assert_eq!(rig.ok("get_creator", tag)["watched"], true);
+
+        // A Discord server is followed by its channels, which links name by
+        // their ids.
+        let info = json!({ "name": "Den", "channels": [
+            { "id": "11", "name": "art", "post_count": 1 },
+        ]});
+        rig.serve("/api/v1/discord/server/9", info);
+        let mut server = json!({ "service": "discord@kemono", "creatorId": "9", "name": "Den" });
+        assert_eq!(rig.ok("add_watch", server.clone()), false);
+        server["tag"] = json!("art");
+        assert_eq!(rig.ok("add_watch", server.clone()), true);
+        server["tag"] = json!("11");
+        let view = rig.ok("get_creator", server);
+        assert_eq!(view["watched"], true);
+        assert_eq!(view["creator"]["channels"][0]["name"], "art");
 
         rig.serve(
             "/api/v1/patreon/user/7/links",

@@ -306,6 +306,15 @@ pub struct Creator {
     pub banner_url: String,
     pub updated: Option<String>,
     pub post_count: Option<u64>,
+    /// The channels of a Discord server.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub channels: Vec<ChannelName>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ChannelName {
+    pub id: String,
+    pub name: String,
 }
 
 /// A temporary, signed link to the full version of a preview-only file.

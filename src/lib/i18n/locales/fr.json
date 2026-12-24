@@ -1409,5 +1409,8 @@
   "pdf.pages_many": "{count} pages",
   "pdf.progress_many": "{done} images sur {count}",
   "pdf.made_many": "{count} PDF créés, {size}",
-  "pdf.out_many": "{count} images laissées de côté"
+  "pdf.out_many": "{count} images laissées de côté",
+  "creator.channel": "Salon",
+  "creator.allChannels": "Tous les salons",
+  "creator.watchChannel": "Suivre ce salon"
 }
