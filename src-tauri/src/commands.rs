@@ -2682,6 +2682,48 @@ mod tests {
         assert_eq!(rig.fail("move_creators", back), "not-found");
     }
 
+    /// A full disk, say, in the middle of it: the move can be done again, and
+    /// at no point is anybody lost.
+    #[test]
+    fn a_move_that_breaks_off_loses_nobody() {
+        let rig = rig();
+        rig.serve(
+            "/api/v1/creators",
+            json!([{ "id": "1", "name": "Aster", "service": "patreon" }]),
+        );
+        rig.core
+            .store
+            .record_post("patreon@kemono:1:5", "T", 1)
+            .unwrap();
+        let args = json!({ "service": "patreon@kemono", "creatorId": "1", "name": "Aster" });
+        rig.ok("add_watch", args);
+        let star = json!({ "service": "patreon@kemono", "creatorId": "1", "title": "Aster" });
+        rig.ok("add_favorite", json!({ "input": star }));
+        let library = rusqlite::Connection::open(rig.core.data_dir.join("library.db")).unwrap();
+        let go = json!({ "from": "kemono", "to": "pawchive", "apply": true });
+        let steps = [
+            ("INSERT", "posts", 1, 1),
+            ("INSERT", "watch", 1, 1),
+            ("INSERT", "favorites", 1, 1),
+            // (Both the old and the new one, rather than none.)
+            ("DELETE", "favorites", 1, 2),
+        ];
+        for (what, table, watched, starred) in steps {
+            let trigger = format!(
+                "CREATE TRIGGER no BEFORE {what} ON {table}
+                 BEGIN SELECT RAISE(ABORT, 'full'); END"
+            );
+            library.execute_batch(&trigger).unwrap();
+            let error = rig.fail("move_creators", go.clone());
+            assert!(error.contains("full"), "{table}: {error}");
+            assert_eq!(len(&rig.ok("list_watch", json!({}))), watched);
+            assert_eq!(len(&rig.ok("list_favorites", json!({}))), starred);
+            library.execute_batch("DROP TRIGGER no").unwrap();
+        }
+        rig.ok("move_creators", go);
+        assert_eq!(rig.ok("list_watch", json!({}))[0]["key"], "patreon:1");
+    }
+
     #[test]
     fn creators_are_found_in_the_site_list() {
         let rig = rig();

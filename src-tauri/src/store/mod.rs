@@ -1229,6 +1229,7 @@ mod failure_tests {
         failed(store.sync_jobs(&[], &[]), "within a transaction");
         failed(store.forget_files(&[], &[]), "within a transaction");
         failed(store.save_watch(&watched), "within a transaction");
+        failed(store.copy_marks("a:1", "b:1"), "within a transaction");
         failed(
             store.edit_favorite(&favorite.key, |_| {}).map(drop),
             "within a transaction",
