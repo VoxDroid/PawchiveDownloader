@@ -30,6 +30,8 @@ import type {
   ParsedLink,
   PostPage,
   HealthStatus,
+  PdfRequest,
+  PdfStatus,
   OlderPost,
   PostView,
   QueueStatus,
@@ -182,6 +184,10 @@ export const api = {
   healthCheck: () => call<void>('health_check'),
   healthStatus: () => call<HealthStatus>('health_status'),
   healthStop: () => call<void>('health_stop'),
+  /** Starts making PDFs of saved pictures; `pdfStatus` follows it. */
+  pdfMake: (request: PdfRequest) => call<string>('pdf_make', { request }),
+  pdfStatus: () => call<PdfStatus>('pdf_status'),
+  pdfStop: () => call<void>('pdf_stop'),
   /** Sets the damaged files aside and downloads them again. */
   healthRepair: () => call<{ again: number; left: number }>('health_repair'),
   organizeFind: (source: string | null) => call<OrganizeFound>('organize_find', { source }),

@@ -591,6 +591,12 @@ test.describe('why files failed', () => {
     await expect(why(page).getByRole('button')).toHaveCount(0);
   });
 
+  test('a folder with an unknown password says so', async ({ page }) => {
+    await openWith(page, ['the folder needs a password that the post does not give']);
+    await expect(why(page)).toContainText('This folder has a password');
+    await expect(why(page).getByRole('button')).toHaveCount(0);
+  });
+
   test('a used-up Mega limit explains itself', async ({ page }) => {
     await openWith(page, ["Mega's free transfer quota is used up"]);
     await expect(why(page)).toContainText('free transfer limit is used up');

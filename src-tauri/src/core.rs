@@ -68,6 +68,7 @@ pub struct Core {
     pub organizer: crate::organize::Organizer,
     /// The check of the saved files, and what it found.
     pub health: crate::health::Health,
+    pub pdf: crate::pdf::Maker,
     pub cancel: CancellationToken,
     fast_timing: bool,
     pub awake: KeepAwake,
@@ -277,6 +278,7 @@ impl Core {
             media_index: Default::default(),
             organizer: Default::default(),
             health: Default::default(),
+            pdf: Default::default(),
             cancel: CancellationToken::new(),
             fast_timing: options.fast_timing,
             awake: KeepAwake::default(),
@@ -521,7 +523,8 @@ impl Core {
             }
             let busy = !folders.is_empty();
             let transferring = self.engine.active_count() > 0 || (busy && hold.is_none());
-            self.awake.set(s.keep_awake && transferring);
+            self.awake
+                .set(s.keep_awake && (transferring || self.pdf.at_work()));
             // A job finished since the last check (even one too quick to be
             // seen running) and nothing is left: the queue is done.
             let finished = self.engine.finished_total();
@@ -626,6 +629,7 @@ impl Core {
     pub fn shutdown(&self) {
         self.cancel.cancel();
         self.engine.shutdown();
+        self.pdf.stop_and_wait();
     }
 }
 

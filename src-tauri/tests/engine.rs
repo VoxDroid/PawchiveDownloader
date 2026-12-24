@@ -1418,6 +1418,87 @@ async fn a_file_already_in_the_folder_is_skipped_not_copied() {
         .is_empty());
 }
 
+/// With complete folders, a file two posts have is fetched once and is in
+/// the folders of both.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_post_gets_a_copy_of_a_file_another_post_has() {
+    let env = env().await;
+    env.core.settings.write().complete_folders = true;
+    let both = Fixture::new("both.png", 900, 130);
+    let set = Fixture::new("set.zip", 700, 131);
+    let own = Fixture::new("own.png", 500, 132);
+    env.mount_creator(vec![
+        post("701", "One", &[&both, &set]),
+        post("702", "Two", &[&both, &set, &own]),
+        post("703", "Three", &[&both]),
+        post("704", "Four", &[&both]),
+    ])
+    .await;
+    for file in [&both, &set, &own] {
+        env.serve(file).await;
+    }
+    let get = |posts: &[&str], options: JobOverrides| {
+        let mut request = refs_request("", options);
+        if let JobRequest::Refs { refs, .. } = &mut request {
+            let first = refs.remove(0);
+            refs.extend(posts.iter().map(|id| PostRef {
+                post_id: id.to_string(),
+                ..first.clone()
+            }));
+        }
+        env.core.engine.create(request)
+    };
+    let fetched = || async {
+        let all = env.server.received_requests().await.unwrap();
+        let files = all.iter().filter(|r| r.url.path().starts_with("/data"));
+        files.count()
+    };
+    let job = env.wait(&get(&["701", "702"], no_text())).await;
+    assert_eq!((job.status, job.stats.done), (JobStatus::Done, 5));
+    assert_eq!(files_under(&env.out()).len(), 5);
+    assert_eq!(fetched().await, 3);
+    // The library shows it once, where it was saved first.
+    assert_eq!(env.core.store.list_known_files().len(), 3);
+
+    // Both posts are complete now. A copy that was deleted comes back, and
+    // not from the site.
+    let job = env.wait(&get(&["702", "701"], no_text())).await;
+    assert_eq!((job.stats.done, job.stats.already), (0, 5));
+    let copy = files_under(&env.out())
+        .into_iter()
+        .find(|f| {
+            !env.core
+                .store
+                .list_known_files()
+                .iter()
+                .any(|k| Path::new(&k.path) == f)
+        })
+        .unwrap();
+    std::fs::remove_file(&copy).unwrap();
+    let job = env.wait(&get(&["701", "702"], no_text())).await;
+    assert_eq!((job.stats.done, job.stats.already), (1, 4));
+    assert!(copy.exists());
+
+    // Even when the site does not have it any more, and in archives.
+    let now = chrono::Utc::now().timestamp_millis();
+    env.core.store.mark_gone(&both.hash, now, 0).unwrap();
+    let job = env.wait(&get(&["703"], no_text())).await;
+    assert_eq!(job.stats.done, 1);
+    let zip = JobOverrides {
+        mode: Some(DownloadMode::Zip),
+        ..no_text()
+    };
+    let job = env.wait(&get(&["704"], zip)).await;
+    assert_eq!(job.stats.done, 1);
+    let archive = files_under(&env.out())
+        .into_iter()
+        .find(|f| f.to_string_lossy().ends_with("[704].zip"))
+        .unwrap();
+    let archive = zip::ZipArchive::new(std::fs::File::open(archive).unwrap()).unwrap();
+    assert_eq!(archive.len(), 1);
+    assert_eq!(fetched().await, 3);
+}
+
 /// A different file under the same name is skipped too, but never taken for
 /// the one the post has.
 #[tokio::test(flavor = "multi_thread")]

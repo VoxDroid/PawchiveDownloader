@@ -668,6 +668,17 @@
         onchange={(v) => set('skipDownloaded', v)}
       />
     </SettingRow>
+    <SettingRow
+      label={t('settings.completeFolders')}
+      description={t('settings.completeFoldersHint')}
+    >
+      <Switch
+        label={t('settings.completeFolders')}
+        checked={s.completeFolders}
+        disabled={!s.skipDownloaded}
+        onchange={(v) => set('completeFolders', v)}
+      />
+    </SettingRow>
     <SettingRow label={t('settings.stopAtKnown')} description={t('settings.stopAtKnownHint')}>
       <Switch
         label={t('settings.stopAtKnown')}

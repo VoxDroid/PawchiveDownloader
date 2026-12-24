@@ -798,7 +798,7 @@ fn status_of(error: std::io::ErrorKind) -> u16 {
 
 /// Reads `want` bytes at `start`, failing rather than aborting the app when
 /// the memory is not there. Stops early (and fails) if the file shrank.
-fn read_exactly(path: &Path, start: u64, want: u64) -> std::io::Result<Vec<u8>> {
+pub(crate) fn read_exactly(path: &Path, start: u64, want: u64) -> std::io::Result<Vec<u8>> {
     let size = usize::try_from(want).map_err(|_| std::io::ErrorKind::OutOfMemory)?;
     let mut buf = Vec::new();
     buf.try_reserve_exact(size)

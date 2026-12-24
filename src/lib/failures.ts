@@ -9,6 +9,7 @@ export type FailureKind =
   | 'folder'
   | 'megaQuota'
   | 'megaKey'
+  | 'locked'
   | 'other';
 
 export interface FailureGroup {
@@ -39,6 +40,7 @@ export function failureKind(message: string): FailureKind {
   if (error === 'the disk is full') return 'full';
   if (error === 'permission denied' || error.startsWith('folder-unwritable')) return 'folder';
   if (error.startsWith("Mega's free transfer quota is used up")) return 'megaQuota';
+  if (error === 'the folder needs a password that the post does not give') return 'locked';
   if (error === 'the key in the Mega link does not open its files') return 'megaKey';
   return 'other';
 }
@@ -60,4 +62,4 @@ export function failureGroups(
 }
 
 /** Trying again gives the same answer. */
-export const HOPELESS: ReadonlySet<FailureKind> = new Set(['gone', 'megaKey']);
+export const HOPELESS: ReadonlySet<FailureKind> = new Set(['gone', 'megaKey', 'locked']);

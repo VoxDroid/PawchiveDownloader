@@ -262,8 +262,9 @@
   // Ctrl+V anywhere on the page (outside text fields) opens the pasted link.
   function onpaste(event: ClipboardEvent) {
     if (!active) return;
-    const target = event.target as HTMLElement | null;
-    if (target?.closest('input, textarea, [contenteditable]')) return;
+    // (With nothing in focus it can be the document, which is no element.)
+    const { target } = event;
+    if (target instanceof Element && target.closest('input, textarea, [contenteditable]')) return;
     const text = event.clipboardData?.getData('text')?.trim() ?? '';
     if (!mentionsSite(text)) return;
     event.preventDefault();

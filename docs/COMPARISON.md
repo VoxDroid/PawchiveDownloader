@@ -36,8 +36,8 @@ The tools:
   line downloader that also supports Pawchive.
 - **[CoomerDL](https://github.com/Emy69/CoomerDL)**: Windows app for Pawchive and
   several other sites, with a paid version that adds more.
-- **[Kemonos](https://github.com/Helandy/Kemonos)**: Android app for Kemono and
-  Coomer, made mainly for browsing them, which can also download.
+- **[Kemonos](https://github.com/Helandy/Kemonos)**: Android app for Pawchive, Kemono,
+  Coomer and cum.st, made mainly for browsing them, which can also download.
 - **[Pawstash](https://github.com/pawstash/pawstash)**: app for Android and
   computers, made mainly for browsing the sites, which can also download.
 - **[Pawchive File Ripper](https://openuserjs.org/scripts/Ementhia/Pawchive_File_Ripper)**:
@@ -141,6 +141,7 @@ Sizes are the Windows download of each project's latest release, checked on
 | Offline gallery of everything downloaded                 | Yes      | Yes               | -          | -                 | -                 | -                 |
 | Find deleted or moved files and get them back            | Yes      | Yes               | -          | Moved files       | Moved files       | -                 |
 | Finds files the disk damaged, and gets them back         | **Yes**  | Empty files       | -          | -                 | -                 | -                 |
+| Make a PDF of saved pictures                             | **Yes**  | -                 | -          | Text only         | Text only         | -                 |
 | Sort files you already have, also from other downloaders | Yes      | Yes               | Partly     | -                 | -                 | -                 |
 | Crash-safe queue                                         | Yes      | Yes               | Yes        | Yes               | Yes               | -                 |
 | Read markers on posts                                    | **Yes**  | -                 | -          | -                 | -                 | -                 |

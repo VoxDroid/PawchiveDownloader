@@ -11,8 +11,11 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use tokio_util::sync::CancellationToken;
 use url::Url;
+
+use crate::pawchive::client::describe;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -76,6 +79,10 @@ pub enum HostError {
     /// trying again cannot help.
     #[error("the key in the Mega link does not open its files")]
     WrongKey,
+    /// A folder with a password the post does not give: trying again cannot
+    /// help either.
+    #[error("the folder needs a password that the post does not give")]
+    Locked,
     #[error("{0}")]
     Network(String),
     #[error("cancelled")]
@@ -205,8 +212,10 @@ pub fn detect(link: &str) -> Option<Host> {
         || host == "docs.google.com"
         || host == "drive.usercontent.google.com"
     {
-        return (drive_file_id(&url).is_some() || drive_folder_id(&url).is_some())
-            .then_some(Host::Drive);
+        let known = drive_file_id(&url).is_some()
+            || drive_folder_id(&url).is_some()
+            || google_doc(link).is_some();
+        return known.then_some(Host::Drive);
     }
     if in_domain("dropbox.com") || host == "db.tt" {
         return Some(Host::Dropbox);
@@ -241,6 +250,26 @@ fn drive_file_id(url: &Url) -> Option<String> {
             .filter(|v| v.len() >= 10);
     }
     None
+}
+
+/// A document written in Google Docs, Sheets or Slides: where Google gives it
+/// as a file, and the ending of that.
+pub(crate) fn google_doc(link: &str) -> Option<(String, &'static str)> {
+    static DOC_RE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r"^https?://docs\.google\.com/(document|spreadsheets|presentation)/(?:u/\d+/)?d/([\w-]{10,})",
+        )
+        .unwrap()
+    });
+    let c = DOC_RE.captures(link)?;
+    let (how, ext) = match &c[1] {
+        "document" => ("export?format=docx", "docx"),
+        "spreadsheets" => ("export?format=xlsx", "xlsx"),
+        _ => ("export/pptx", "pptx"),
+    };
+    let (kind, id) = (&c[1], &c[2]);
+    let url = format!("https://docs.google.com/{kind}/d/{id}/{how}");
+    Some((url, ext))
 }
 
 fn drive_folder_id(url: &Url) -> Option<String> {
@@ -299,7 +328,7 @@ async fn send(
     cancel: &CancellationToken,
 ) -> Result<reqwest::Response, HostError> {
     let response = tokio::select! {
-        r = request.send() => r.map_err(|e| HostError::Network(e.to_string()))?,
+        r = request.send() => r.map_err(|e| HostError::Network(describe(&e)))?,
         _ = cancel.cancelled() => return Err(HostError::Cancelled),
     };
     match response.status().as_u16() {
@@ -315,7 +344,7 @@ async fn text(
 ) -> Result<String, HostError> {
     let response = send(request, cancel).await?;
     tokio::select! {
-        r = response.text() => r.map_err(|e| HostError::Network(e.to_string())),
+        r = response.text() => r.map_err(|e| HostError::Network(describe(&e))),
         _ = cancel.cancelled() => Err(HostError::Cancelled),
     }
 }
@@ -332,7 +361,6 @@ async fn json(
 struct Origins<'a> {
     pixeldrain: &'a str,
     drive: &'a str,
-    gofile: &'a str,
     gofile_api: &'a str,
     mega_api: &'a str,
 }
@@ -340,7 +368,6 @@ struct Origins<'a> {
 const ORIGINS: Origins<'static> = Origins {
     pixeldrain: "https://pixeldrain.com",
     drive: "https://drive.google.com",
-    gofile: "https://gofile.io",
     gofile_api: "https://api.gofile.io",
     mega_api: mega::API,
 };
@@ -349,15 +376,17 @@ const ORIGINS: Origins<'static> = Origins {
 pub async fn resolve(
     http: &reqwest::Client,
     link: &str,
+    passwords: &[String],
     cancel: &CancellationToken,
 ) -> Result<Vec<HostFile>, HostError> {
-    resolve_at(&ORIGINS, http, link, cancel).await
+    resolve_at(&ORIGINS, http, link, passwords, cancel).await
 }
 
 async fn resolve_at(
     at: &Origins<'_>,
     http: &reqwest::Client,
     link: &str,
+    passwords: &[String],
     cancel: &CancellationToken,
 ) -> Result<Vec<HostFile>, HostError> {
     let url = Url::parse(link).map_err(|_| HostError::Unsupported)?;
@@ -367,7 +396,7 @@ async fn resolve_at(
         Host::Drive => drive(at, http, &url, cancel).await,
         Host::Dropbox => Ok(vec![dropbox(&url)]),
         Host::Pixeldrain => pixeldrain(at, http, &url, cancel).await,
-        Host::Gofile => gofile(at, http, &url, cancel).await,
+        Host::Gofile => gofile(at, http, &url, passwords, cancel).await,
         Host::Mediafire => mediafire(http, &url, cancel).await,
         Host::Direct => Ok(vec![HostFile {
             name: last_segment(&url),
@@ -460,6 +489,9 @@ async fn pixeldrain(
     )])
 }
 
+/// A share with more files than this is cut there.
+const MOST_FILES: usize = 2000;
+
 async fn drive(
     at: &Origins<'_>,
     http: &reqwest::Client,
@@ -468,6 +500,11 @@ async fn drive(
 ) -> Result<Vec<HostFile>, HostError> {
     if let Some(id) = drive_file_id(url) {
         return Ok(vec![drive_file(&id, None, "")]);
+    }
+    if let Some((export, _)) = google_doc(url.as_str()) {
+        let mut doc = drive_file("", None, "");
+        doc.url = export;
+        return Ok(vec![doc]);
     }
     let folder = drive_folder_id(url).ok_or(HostError::Unsupported)?;
     let mut out = Vec::new();
@@ -481,6 +518,11 @@ async fn drive(
         for entry in drive_folder_entries(&html) {
             match entry {
                 DriveEntry::File { id, name } => out.push(drive_file(&id, Some(name), &path)),
+                DriveEntry::Doc { url, name } => {
+                    let mut doc = drive_file("", Some(name), &path);
+                    doc.url = url;
+                    out.push(doc);
+                }
                 DriveEntry::Folder { id, name } if depth < 4 => {
                     let sub = if path.is_empty() {
                         name
@@ -491,7 +533,7 @@ async fn drive(
                 }
                 DriveEntry::Folder { .. } => {}
             }
-            if out.len() >= 2000 {
+            if out.len() >= MOST_FILES {
                 return Ok(out);
             }
         }
@@ -518,6 +560,7 @@ fn drive_file(id: &str, name: Option<String>, folder: &str) -> HostFile {
 #[derive(Debug, PartialEq)]
 enum DriveEntry {
     File { id: String, name: String },
+    Doc { url: String, name: String },
     Folder { id: String, name: String },
 }
 
@@ -525,19 +568,23 @@ enum DriveEntry {
 fn drive_folder_entries(html: &str) -> Vec<DriveEntry> {
     static ENTRY_RE: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(
-            r#"(?s)<a href="https://drive\.google\.com/(file/d|drive/folders)/([\w-]+)[^"]*".*?<div class="flip-entry-title">([^<]*)</div>"#,
+            r#"(?s)<a href="(https://(?:drive|docs)\.google\.com/(?:(file/d|drive/folders)/([\w-]+))?[^"]*)".*?<div class="flip-entry-title">([^<]*)</div>"#,
         )
         .unwrap()
     });
     ENTRY_RE
         .captures_iter(html)
-        .map(|c| {
-            let name = html_unescape(c[3].trim());
-            let id = c[2].to_string();
-            if &c[1] == "file/d" {
-                DriveEntry::File { id, name }
-            } else {
-                DriveEntry::Folder { id, name }
+        .filter_map(|c| {
+            let name = html_unescape(c[4].trim());
+            let id = c.get(3).map(|id| id.as_str().to_string());
+            match (c.get(2).map(|kind| kind.as_str()), id) {
+                (Some("file/d"), Some(id)) => Some(DriveEntry::File { id, name }),
+                (Some(_), Some(id)) => Some(DriveEntry::Folder { id, name }),
+                // (A form, a drawing or a map is no file.)
+                _ => google_doc(&c[1]).map(|(url, ext)| DriveEntry::Doc {
+                    url,
+                    name: format!("{name}.{ext}"),
+                }),
             }
         })
         .collect()
@@ -547,10 +594,68 @@ fn html_unescape(s: &str) -> String {
     crate::pawchive::normalize::decode_entities(s)
 }
 
+/// What GoFile's own page works out for its requests (its `wt.obf.js`), a new
+/// one every four hours. It is made of the browser's name, so the request must
+/// come with the same one.
+fn gofile_page_token(browser: &str, account: &str, now: u64) -> String {
+    const SALT: &str = "5d4f7g8sd45fsd";
+    let period = now / 14_400;
+    let parts = format!("{browser}::{GOFILE_LANGUAGE}::{account}::{period}::{SALT}");
+    hex::encode(Sha256::digest(parts))
+}
+
+const GOFILE_LANGUAGE: &str = "en-US";
+/// Each is a question to GoFile; a post seldom gives more than one.
+const MOST_PASSWORDS: usize = 5;
+
+/// One page of a folder. `Locked` when it wants a password, or another one.
+async fn gofile_page(
+    at: &Origins<'_>,
+    http: &reqwest::Client,
+    account: &str,
+    (id, page): (&str, u32),
+    password: Option<&String>,
+    cancel: &CancellationToken,
+) -> Result<serde_json::Value, HostError> {
+    let browser = crate::net::http::user_agent();
+    let now = std::time::UNIX_EPOCH
+        .elapsed()
+        .unwrap_or_default()
+        .as_secs();
+    let mut request = http
+        .get(format!("{}/contents/{id}", at.gofile_api))
+        .query(&[("page", page), ("pageSize", 1000), ("sortDirection", 1)])
+        .query(&[("sortField", "name")])
+        .bearer_auth(account)
+        .header("Origin", "https://gofile.io")
+        .header("Referer", "https://gofile.io/")
+        .header("X-BL", GOFILE_LANGUAGE)
+        .header("X-Website-Token", gofile_page_token(&browser, account, now))
+        .header(reqwest::header::USER_AGENT, browser);
+    if let Some(password) = password {
+        request = request.query(&[("password", hex::encode(Sha256::digest(password)))]);
+    }
+    let v = json(request, cancel).await?;
+    match v["status"].as_str() {
+        Some("ok") => {}
+        Some("error-notFound") => return Err(HostError::NotFound),
+        Some(s) if s.starts_with("error-password") => return Err(HostError::Locked),
+        Some(other) => return Err(HostError::Refused(other.to_string())),
+        None => return Err(HostError::Refused("unexpected answer".into())),
+    }
+    let shut = v["data"]["canAccess"] == false;
+    match v["data"]["passwordStatus"].as_str() {
+        Some("passwordRequired" | "passwordWrong") if shut => Err(HostError::Locked),
+        _ if shut => Err(HostError::NotFound),
+        _ => Ok(v),
+    }
+}
+
 async fn gofile(
     at: &Origins<'_>,
     http: &reqwest::Client,
     url: &Url,
+    passwords: &[String],
     cancel: &CancellationToken,
 ) -> Result<Vec<HostFile>, HostError> {
     let code = gofile_code(url).ok_or(HostError::Unsupported)?;
@@ -560,53 +665,53 @@ async fn gofile(
         .as_str()
         .ok_or_else(|| HostError::Refused("no guest account".into()))?
         .to_string();
-    // The website token that GoFile's own page sends along.
-    let script = text(http.get(format!("{}/dist/js/global.js", at.gofile)), cancel)
-        .await
-        .unwrap_or_default();
-    static WT_RE: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r#"wt\s*[:=]\s*"([^"]+)""#).unwrap());
-    let wt = WT_RE
-        .captures(&script)
-        .map(|c| c[1].to_string())
-        .unwrap_or_else(|| "4fd6sg89d7s6".into());
     let mut out = Vec::new();
+    // The one that opened a folder is likely the one of the folders in it.
+    let mut key: Option<&String> = None;
     let mut queue = vec![(code, String::new(), 0u8)];
     while let Some((id, path, depth)) = queue.pop() {
-        let v = json(
-            http.get(format!("{}/contents/{id}?wt={wt}", at.gofile_api))
-                .bearer_auth(&token),
-            cancel,
-        )
-        .await?;
-        if v["status"].as_str() != Some("ok") {
-            return Err(match v["status"].as_str() {
-                Some("error-notFound") => HostError::NotFound,
-                Some(other) => HostError::Refused(other.to_string()),
-                None => HostError::Refused("unexpected answer".into()),
-            });
-        }
-        let data = &v["data"];
-        let children = data["children"].as_object().cloned().unwrap_or_default();
-        if children.is_empty() && data["type"] == "file" {
-            children_push(&mut out, data, &path, &token);
-        }
-        for (_, child) in children {
-            match child["type"].as_str() {
-                Some("file") => children_push(&mut out, &child, &path, &token),
-                Some("folder") if depth < 4 => {
-                    let name = child["name"].as_str().unwrap_or("folder");
-                    let sub = if path.is_empty() {
-                        name.to_string()
-                    } else {
-                        format!("{path}/{name}")
-                    };
-                    if let Some(id) = child["id"].as_str() {
+        let mut page = 1;
+        loop {
+            let ask = |key| gofile_page(at, http, &token, (&id, page), key, cancel);
+            let mut answer = ask(key).await;
+            for password in passwords.iter().take(MOST_PASSWORDS) {
+                if answer != Err(HostError::Locked) {
+                    break;
+                }
+                key = Some(password);
+                answer = ask(key).await;
+            }
+            let v = answer?;
+            let data = &v["data"];
+            if data["type"] == "file" {
+                children_push(&mut out, data, &path, &token);
+            }
+            for child in data["children"]
+                .as_object()
+                .into_iter()
+                .flat_map(|c| c.values())
+            {
+                match (child["type"].as_str(), child["id"].as_str()) {
+                    (Some("file"), _) => children_push(&mut out, child, &path, &token),
+                    (Some("folder"), Some(id)) if depth < 4 => {
+                        let name = child["name"].as_str().unwrap_or("folder");
+                        let sub = if path.is_empty() {
+                            name.to_string()
+                        } else {
+                            format!("{path}/{name}")
+                        };
                         queue.push((id.to_string(), sub, depth + 1));
                     }
+                    _ => {}
                 }
-                _ => {}
             }
+            if out.len() >= MOST_FILES {
+                return Ok(out);
+            }
+            if v["metadata"]["hasNextPage"] != true {
+                break;
+            }
+            page += 1;
         }
     }
     Ok(out)
@@ -683,7 +788,7 @@ mod tests {
         );
         assert_eq!(
             detect("https://docs.google.com/document/d/1AbCdEfGhIjK"),
-            None
+            Some(Host::Drive)
         );
         assert_eq!(
             detect("https://www.dropbox.com/scl/fi/x/a.zip?rlkey=y&dl=0"),
@@ -874,7 +979,6 @@ mod tests {
         Origins {
             pixeldrain: base,
             drive: base,
-            gofile: base,
             gofile_api: base,
             mega_api: base,
         }
@@ -893,7 +997,7 @@ mod tests {
 
     async fn files_of(server: &MockServer, link: &str) -> Result<Vec<HostFile>, HostError> {
         let cancel = CancellationToken::new();
-        resolve_at(&local(&server.uri()), &client(), link, &cancel).await
+        resolve_at(&local(&server.uri()), &client(), link, &[], &cancel).await
     }
 
     fn names(files: &[HostFile]) -> Vec<String> {
@@ -956,21 +1060,23 @@ mod tests {
         let cancel = CancellationToken::new();
         // A client that could reach nothing.
         let http = crate::net::http::blocked_client();
-        let found = resolve(&http, "https://files.catbox.moe/my%20set.zip", &cancel)
+        let found = resolve(&http, "https://files.catbox.moe/my%20set.zip", &[], &cancel)
             .await
             .unwrap();
         assert_eq!(found[0].name, "my set.zip");
         assert_eq!(found[0].url, "https://files.catbox.moe/my%20set.zip");
-        let bare = resolve(&http, "https://catbox.moe", &cancel).await.unwrap();
+        let bare = resolve(&http, "https://catbox.moe", &[], &cancel)
+            .await
+            .unwrap();
         assert_eq!(bare[0].name, "download");
-        let shared = resolve(&http, "https://www.dropbox.com/sh/x/y?raw=1", &cancel)
+        let shared = resolve(&http, "https://www.dropbox.com/sh/x/y?raw=1", &[], &cancel)
             .await
             .unwrap();
         assert_eq!(shared[0].url, "https://www.dropbox.com/sh/x/y?dl=1");
         assert_eq!(shared[0].name, "y.zip");
         for link in ["https://twitter.com/x", "nonsense"] {
             assert_eq!(
-                resolve(&http, link, &cancel).await,
+                resolve(&http, link, &[], &cancel).await,
                 Err(HostError::Unsupported),
                 "{link}"
             );
@@ -988,7 +1094,10 @@ mod tests {
             unsupported
         );
         assert_eq!(drive(&ORIGINS, &http, &url, &cancel).await, unsupported);
-        assert_eq!(gofile(&ORIGINS, &http, &url, &cancel).await, unsupported);
+        assert_eq!(
+            gofile(&ORIGINS, &http, &url, &[], &cancel).await,
+            unsupported
+        );
     }
 
     #[test]
@@ -1177,44 +1286,111 @@ mod tests {
         assert_eq!(files_of(&server, gone).await, Err(HostError::NotFound));
     }
 
-    /// GoFile's guest account and website script.
-    async fn gofile_site(script: &str) -> MockServer {
+    #[tokio::test]
+    async fn google_documents_come_as_office_files() {
+        let id = "1AbCdEfGhIjK";
+        for (kind, how) in [
+            ("document", "export?format=docx"),
+            ("spreadsheets", "export?format=xlsx"),
+            ("presentation", "export/pptx"),
+        ] {
+            let link = format!("https://docs.google.com/{kind}/u/0/d/{id}/edit?usp=sharing");
+            assert_eq!(detect(&link), Some(Host::Drive));
+            let server = MockServer::start().await;
+            let found = files_of(&server, &link).await.unwrap();
+            assert_eq!(names(&found), ["/"]);
+            let export = format!("https://docs.google.com/{kind}/d/{id}/{how}");
+            assert_eq!(found[0].url, export);
+        }
+        assert_eq!(
+            detect("https://docs.google.com/forms/d/1AbCdEfGhIjK/edit"),
+            None
+        );
+        let entry = |href: &str, name: &str| {
+            format!(
+                r#"<a href="{href}" target="_blank"><div class="flip-entry-title">{name}</div></a>"#
+            )
+        };
+        let html = [
+            entry(
+                "https://docs.google.com/document/d/1AbCdEfGhIjK/edit",
+                "Notes",
+            ),
+            entry("https://docs.google.com/forms/d/1AbCdEfGhIjK/edit", "Poll"),
+            entry("https://drive.google.com/file/d/2AbCdEfGhIjK/view", "a.png"),
+        ]
+        .concat();
+        let server = MockServer::start().await;
+        serves(&server, "/embeddedfolderview", 200, &html).await;
+        let folder = "https://drive.google.com/drive/folders/folder1234";
+        let found = files_of(&server, folder).await.unwrap();
+        assert_eq!(names(&found), ["/Notes.docx", "/a.png"]);
+    }
+
+    /// GoFile's guest account.
+    async fn gofile_site() -> MockServer {
         let server = MockServer::start().await;
         Mock::given(method("POST"))
             .and(path("/accounts"))
             .respond_with(ResponseTemplate::new(200).set_body_string(r#"{"data":{"token":"tk"}}"#))
             .mount(&server)
             .await;
-        serves(&server, "/dist/js/global.js", 200, script).await;
         server
     }
 
-    async fn gofile_folder(server: &MockServer, id: &str, wt: &str, body: serde_json::Value) {
-        Mock::given(path(format!("/contents/{id}")))
-            .and(query_param("wt", wt))
-            .and(header("authorization", "Bearer tk"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(body))
-            .mount(server)
-            .await;
+    /// Answers like GoFile: only to what comes as from its own page.
+    async fn gofile_folder(server: &MockServer, id: &str, page: &str, body: serde_json::Value) {
+        let browser = crate::net::http::user_agent();
+        let now = std::time::UNIX_EPOCH.elapsed().unwrap().as_secs();
+        for at in [now, now + 5] {
+            let token = gofile_page_token(&browser, "tk", at);
+            Mock::given(path(format!("/contents/{id}")))
+                .and(query_param("page", page))
+                .and(header("authorization", "Bearer tk"))
+                .and(header("x-website-token", token.as_str()))
+                .and(header("user-agent", browser.as_str()))
+                .respond_with(ResponseTemplate::new(200).set_body_json(body.clone()))
+                .mount(server)
+                .await;
+        }
+    }
+
+    #[test]
+    fn works_out_the_token_of_gofiles_page() {
+        let token = |now| gofile_page_token("Mozilla/5.0", "tk", now);
+        // (Worked out once with another program.)
+        assert_eq!(
+            token(14_400 * 3),
+            "cee9dd8da88302f6178c18562caadae2eae76920c71f67dffc57c15b5408ae75"
+        );
+        assert_eq!(token(14_400 * 3), token(14_400 * 4 - 1));
+        assert_ne!(token(14_400 * 3), token(14_400 * 4));
     }
 
     #[tokio::test]
     async fn walks_a_gofile_folder_with_the_guest_token() {
-        let server = gofile_site(r#"var appdata = {}; appdata.wt = "fresh""#).await;
+        let server = gofile_site().await;
         let folder =
             |id: &str, name: &str| serde_json::json!({"type": "folder", "id": id, "name": name});
         gofile_folder(
             &server,
             "top",
-            "fresh",
-            serde_json::json!({"status": "ok", "data": {"type": "folder", "children": {
+            "1",
+            serde_json::json!({"status": "ok", "metadata": {"hasNextPage": true},
+                "data": {"type": "folder", "canAccess": true, "children": {
                 "1": {"type": "file", "name": "a.zip", "size": 4, "link": "https://s1.gofile.io/a"},
                 "2": {"type": "file", "link": "https://s1.gofile.io/b"},
                 "3": {"type": "file", "name": "no link"},
-                "4": folder("sub", "Sub"),
                 "5": {"type": "folder", "name": "no id"},
                 "6": {"type": "something"},
             }}}),
+        )
+        .await;
+        gofile_folder(
+            &server,
+            "top",
+            "2",
+            serde_json::json!({"status": "ok", "data": {"children": {"4": folder("sub", "Sub")}}}),
         )
         .await;
         // Folders without a name, inside each other past the limit.
@@ -1222,7 +1398,7 @@ mod tests {
             gofile_folder(
                 &server,
                 id,
-                "fresh",
+                "1",
                 serde_json::json!({"status": "ok", "data": {"children": {
                     "f": {"type": "file", "name": id, "link": "https://s1.gofile.io/x"},
                     "d": {"type": "folder", "id": next},
@@ -1249,44 +1425,115 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_gofile_folder_without_an_end_is_cut() {
+        let server = gofile_site().await;
+        let child =
+            serde_json::json!({"type": "file", "name": "a", "link": "https://x.gofile.io/a"});
+        let children: serde_json::Map<_, _> = (0..MOST_FILES)
+            .map(|n| (n.to_string(), child.clone()))
+            .collect();
+        let body = serde_json::json!({"status": "ok", "metadata": {"hasNextPage": true},
+            "data": {"children": children}});
+        gofile_folder(&server, "top", "1", body).await;
+        let found = files_of(&server, "https://gofile.io/d/top").await.unwrap();
+        assert_eq!(found.len(), MOST_FILES);
+    }
+
+    #[tokio::test]
+    async fn opens_a_gofile_folder_with_a_password_of_the_post() {
+        let server = gofile_site().await;
+        let open = |children: serde_json::Value| {
+            serde_json::json!({"status": "ok",
+                "data": {"canAccess": true, "passwordStatus": "passwordOk", "children": children}})
+        };
+        let with = |id: &str, body| {
+            Mock::given(path(format!("/contents/{id}")))
+                .and(query_param("password", hex::encode(Sha256::digest("meow"))))
+                .respond_with(ResponseTemplate::new(200).set_body_json(body))
+                .with_priority(1)
+        };
+        let file = |name: &str| serde_json::json!({"type": "file", "name": name, "link": "https://x.gofile.io/a"});
+        let sub = serde_json::json!({"type": "folder", "id": "in", "name": "In"});
+        with(
+            "top",
+            open(serde_json::json!({"1": file("a.zip"), "2": sub})),
+        )
+        .mount(&server)
+        .await;
+        with("in", open(serde_json::json!({"1": file("b.zip")})))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let shut = |status: &str| {
+            serde_json::json!({"status": "ok",
+                "data": {"canAccess": false, "passwordStatus": status}})
+        };
+        gofile_folder(&server, "top", "1", shut("passwordRequired")).await;
+        let cancel = CancellationToken::new();
+        let base = server.uri();
+        let link = "https://gofile.io/d/top";
+        let try_with = |words: &[&str]| {
+            let words: Vec<String> = words.iter().map(|w| w.to_string()).collect();
+            let (base, cancel) = (base.clone(), cancel.clone());
+            async move { resolve_at(&local(&base), &client(), link, &words, &cancel).await }
+        };
+        let found = try_with(&["wrong", "meow", "other"]).await.unwrap();
+        assert_eq!(names(&found), ["/a.zip", "In/b.zip"]);
+        assert_eq!(try_with(&[]).await, Err(HostError::Locked));
+        assert_eq!(try_with(&["wrong"]).await, Err(HostError::Locked));
+        // Not one question after another for a post full of them.
+        let many = ["1", "2", "3", "4", "5", "meow"];
+        assert_eq!(try_with(&many).await, Err(HostError::Locked));
+    }
+
+    #[tokio::test]
     async fn gofile_shares_of_one_file_and_refusals() {
-        // No website token in the script: the usual one is sent.
-        let server = gofile_site("nothing here").await;
-        let usual = "4fd6sg89d7s6";
+        let server = gofile_site().await;
         gofile_folder(
             &server,
             "single",
-            usual,
+            "1",
             serde_json::json!({"status": "ok", "data":
                 {"type": "file", "name": "v.mp4", "link": "https://s1.gofile.io/v"}}),
         )
         .await;
-        for (id, answer) in [
-            ("gone", serde_json::json!({"status": "error-notFound"})),
+        for (id, answer, error) in [
+            (
+                "gone",
+                serde_json::json!({"status": "error-notFound"}),
+                HostError::NotFound,
+            ),
             (
                 "locked",
                 serde_json::json!({"status": "error-passwordRequired"}),
+                HostError::Locked,
             ),
-            ("odd", serde_json::json!({})),
+            (
+                "private",
+                serde_json::json!({"status": "ok", "data": {"canAccess": false}}),
+                HostError::NotFound,
+            ),
+            (
+                "busy",
+                serde_json::json!({"status": "error-rateLimit"}),
+                HostError::Refused("error-rateLimit".into()),
+            ),
+            (
+                "odd",
+                serde_json::json!({}),
+                HostError::Refused("unexpected answer".into()),
+            ),
         ] {
-            gofile_folder(&server, id, usual, answer).await;
+            gofile_folder(&server, id, "1", answer).await;
+            let link = format!("https://gofile.io/d/{id}");
+            assert_eq!(files_of(&server, &link).await, Err(error), "{id}");
         }
         let single = files_of(&server, "https://gofile.io/d/single")
             .await
             .unwrap();
         assert_eq!(names(&single), ["/v.mp4"]);
-        for (id, error) in [
-            ("gone", HostError::NotFound),
-            (
-                "locked",
-                HostError::Refused("error-passwordRequired".into()),
-            ),
-            ("odd", HostError::Refused("unexpected answer".into())),
-            ("unmounted", HostError::NotFound),
-        ] {
-            let link = format!("https://gofile.io/d/{id}");
-            assert_eq!(files_of(&server, &link).await, Err(error), "{id}");
-        }
+        let unknown = files_of(&server, "https://gofile.io/d/unknown").await;
+        assert_eq!(unknown, Err(HostError::NotFound));
     }
 
     #[tokio::test]
@@ -1318,26 +1565,26 @@ mod tests {
             .unwrap();
         let cancel = CancellationToken::new();
         let link = |id: &str| format!("http://www.mediafire.com/file/{id}/x/file");
-        let found = resolve(&http, &link("a"), &cancel).await.unwrap();
+        let found = resolve(&http, &link("a"), &[], &cancel).await.unwrap();
         assert_eq!(found[0].name, "C. Valley 1.1.zip");
         assert!(found[0].guessed_name);
         assert_eq!(
             found[0].url,
             "https://download1.mediafire.com/k/C.+Valley+1.1.zip"
         );
-        let found = resolve(&http, &link("b"), &cancel).await.unwrap();
+        let found = resolve(&http, &link("b"), &[], &cancel).await.unwrap();
         assert_eq!(
             found[0].url,
             "https://download2.mediafire.com/k/b.zip?a=1&b=2"
         );
-        let found = resolve(&http, &link("c"), &cancel).await.unwrap();
+        let found = resolve(&http, &link("c"), &[], &cancel).await.unwrap();
         assert_eq!(found[0].name, "download");
         assert_eq!(
-            resolve(&http, &link("d"), &cancel).await,
+            resolve(&http, &link("d"), &[], &cancel).await,
             Err(HostError::NotFound)
         );
         assert_eq!(
-            resolve(&http, &link("e"), &cancel).await,
+            resolve(&http, &link("e"), &[], &cancel).await,
             Err(HostError::NotFound)
         );
     }

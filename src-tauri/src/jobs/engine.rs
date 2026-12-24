@@ -143,6 +143,7 @@ struct Active {
     progress: Arc<Progress>,
     label: String,
     job_id: String,
+    hash: Option<String>,
 }
 
 #[derive(Default)]
@@ -905,7 +906,7 @@ impl Engine {
                     .iter()
                     .map(|p| (p.post.clone(), p.file_indexes.clone()))
                     .collect();
-                let mut known = self.known_for(&job, selected.iter().map(|(p, _)| p));
+                let mut known = self.known_for(&job.options, selected.iter().map(|(p, _)| p));
                 self.plan_into(&mut job, &selected, &mut known);
                 job.status = JobStatus::Queued;
             }
@@ -972,18 +973,6 @@ impl Engine {
         (id, false)
     }
 
-    fn known_for<'a>(
-        &self,
-        job: &Job,
-        posts: impl IntoIterator<Item = &'a Post>,
-    ) -> HashSet<String> {
-        if job.options.skip_downloaded {
-            self.store.known_hashes(&hashes_of(posts))
-        } else {
-            HashSet::new()
-        }
-    }
-
     /// Plans posts into the job. `known` collects hashes so the same file in
     /// several posts is fetched once per job.
     fn plan_into(
@@ -1008,6 +997,9 @@ impl Engine {
                 post.id.clone(),
             )) {
                 continue;
+            }
+            if job.options.complete_folders {
+                *known = self.known_for(&job.options, [post]);
             }
             let mut items = plan_post(
                 post,
@@ -1264,7 +1256,7 @@ impl Engine {
                     let mut job_known = std::mem::take(&mut known);
                     let mut fresh = post
                         .as_ref()
-                        .map(|p| self.known_for_options(&options, [p]))
+                        .map(|p| self.known_for(&options, [p]))
                         .unwrap_or_default();
                     job_known.extend(fresh.drain());
                     self.found(job_id, cancel, |job| {
@@ -1453,7 +1445,7 @@ impl Engine {
                             continue;
                         }
                         taken += 1;
-                        let fresh = self.known_for_options(&options, [&post]);
+                        let fresh = self.known_for(&options, [&post]);
                         known.extend(fresh);
                         let there = complete.as_ref().is_some_and(|to| {
                             let key = post_key(&post.service, &post.creator_id, &post.id);
@@ -1497,12 +1489,20 @@ impl Engine {
         Ok(())
     }
 
-    fn known_for_options<'a>(
+    /// The files of these posts that are not to be fetched again. With
+    /// complete folders that is told post by post.
+    fn known_for<'a>(
         &self,
         options: &JobOptions,
         posts: impl IntoIterator<Item = &'a Post>,
     ) -> HashSet<String> {
-        if options.skip_downloaded {
+        if options.complete_folders {
+            let own = |p: &Post| {
+                let key = post_key(&p.service, &p.creator_id, &p.id);
+                self.store.known_in(&key, &hashes_of([p]))
+            };
+            posts.into_iter().flat_map(own).collect()
+        } else if options.skip_downloaded {
             self.store.known_hashes(&hashes_of(posts))
         } else {
             HashSet::new()
@@ -1524,6 +1524,9 @@ impl Engine {
         }
         let now = now_ms();
         let mut starts = Vec::new();
+        // What is being fetched: another post that has it, too, copies it then.
+        let mut fetching: Vec<String> =
+            (state.active.values().filter_map(|a| a.hash.clone())).collect();
         // Files the site has only for a while go before all others, whichever
         // download they are in: they may be gone by the time it is their turn.
         'jobs: for temporary in [true, false] {
@@ -1538,9 +1541,12 @@ impl Engine {
                         || (temporary && !item.is_temporary())
                         // (The list is written when it is complete.)
                         || (looking && matches!(item.kind, ItemKind::Links { .. }))
+                        || (job.options.complete_folders
+                            && item.hash().is_some_and(|h| fetching.iter().any(|f| f == h)))
                     {
                         continue;
                     }
+                    fetching.extend(item.hash().map(str::to_string));
                     item.status = ItemStatus::Active;
                     if job.status == JobStatus::Queued {
                         job.status = JobStatus::Running;
@@ -1565,6 +1571,7 @@ impl Engine {
                     progress: Arc::clone(&progress),
                     label: item.label.clone(),
                     job_id: job_id.clone(),
+                    hash: item.hash().map(str::to_string),
                 },
             );
             let engine = Arc::clone(self);
@@ -1711,7 +1718,7 @@ impl Engine {
             return Ok(Outcome::Skipped(SkipReason::Empty));
         }
         let creator = self.with_job(job_id, |j| j.creator.clone()).flatten();
-        let known = self.known_for_options(options, older.iter().map(|o| &o.post));
+        let known = self.known_for(options, older.iter().map(|o| &o.post));
         let mut item = item.clone();
         if let ItemKind::Older { now, .. } = &mut item.kind {
             // Files that were there for a limited time, and were fetched in
@@ -2012,17 +2019,25 @@ impl Engine {
         progress: &Arc<Progress>,
     ) -> Result<Outcome, FetchError> {
         // Another job may have saved the same file since this one was planned.
-        if options.skip_downloaded && !item.fallback && !item.force {
-            if let Some(h) = hash {
-                if !self.store.known_hashes(&[h.to_string()]).is_empty() {
-                    if let Some(t) = &item.target {
-                        let _ = tokio::fs::remove_file(part_path(Path::new(t))).await;
-                    }
-                    return Ok(Outcome::Skipped(SkipReason::Duplicate));
+        let mut elsewhere = None;
+        let known = options.skip_downloaded && !item.fallback && !item.force;
+        if let Some(h) = hash.filter(|_| known) {
+            let this = [h.to_string()];
+            let saved = !self.store.known_hashes(&this).is_empty();
+            let done = if options.complete_folders {
+                !self.store.known_in(&item.post.key(), &this).is_empty()
+            } else {
+                saved
+            };
+            if done {
+                if let Some(t) = &item.target {
+                    let _ = tokio::fs::remove_file(part_path(Path::new(t))).await;
                 }
+                return Ok(Outcome::Skipped(SkipReason::Duplicate));
             }
+            elsewhere = hash.filter(|_| saved);
         }
-        if hash.is_some_and(|h| !item.force && self.gone(h)) {
+        if hash.is_some_and(|h| !item.force && elsewhere.is_none() && self.gone(h)) {
             // Its thumbnail will do, where one is wanted.
             return if options.thumbnail_fallback && source.thumbnail.is_some() {
                 Err(FetchError::Status(404))
@@ -2039,12 +2054,7 @@ impl Engine {
                 let there = Path::new(&options.download_dir).join(self.path_of(job_id, item));
                 if let Ok(found) = super::transfer::sha256_file(there.clone()).await {
                     if found.eq_ignore_ascii_case(h) {
-                        let _ = self.store.record_file(
-                            h,
-                            &item.post.key(),
-                            &there.to_string_lossy(),
-                            now_ms(),
-                        );
+                        self.remember(options, h, &item.post.key(), &there.to_string_lossy());
                     }
                 }
             }
@@ -2078,6 +2088,25 @@ impl Engine {
             target = next;
         }
         let part = part_path(&target);
+        // Another post has it: a copy will do, without asking the site.
+        if let Some(h) = elsewhere {
+            let archive = matches!(
+                item.kind,
+                ItemKind::File {
+                    category: FileCategory::Archive,
+                    ..
+                }
+            );
+            if let Some(bytes) = self.copy_saved(h, &part, archive).await {
+                if item.sizes.is_some_and(|sizes| !sizes.allow(bytes)) {
+                    let _ = tokio::fs::remove_file(&part).await;
+                    return Err(FetchError::Size);
+                }
+                finish(&part, &target).await?;
+                self.maybe_extract(&target, item, options).await;
+                return Ok(Outcome::Done { target, bytes });
+            }
+        }
         let mut source = source.clone();
         let (bytes, _permit) = loop {
             let Some(url) = self.source_url(&item.post, &source, cancel).await? else {
@@ -2119,15 +2148,29 @@ impl Engine {
         Ok(Outcome::Done { target, bytes })
     }
 
+    /// Remembers a saved file. With complete folders, one another post has too
+    /// stays that post's in the library.
+    fn remember(&self, options: &JobOptions, hash: &str, post: &str, path: &str) {
+        let first = |(owner, at, _): (String, String, i64)| {
+            owner != post && at != path && Path::new(&at).exists()
+        };
+        let _ = if options.complete_folders && self.store.file_record(hash).is_some_and(first) {
+            self.store.record_copy(hash, post, path)
+        } else {
+            self.store.record_file(hash, post, path, now_ms())
+        };
+    }
+
     /// Copies a file the library knows, when it is still what it was. Gives
     /// its size.
-    async fn copy_saved(&self, hash: &str, to: &Path) -> Option<u64> {
+    async fn copy_saved(&self, hash: &str, to: &Path, archive: bool) -> Option<u64> {
         let from = PathBuf::from(self.store.path_of(hash)?);
         // (Of what is in an archive the library knows only the archive.)
         let ext = from.extension()?.to_string_lossy();
-        if category_of(&ext) == FileCategory::Archive {
+        if !archive && category_of(&ext) == FileCategory::Archive {
             return None;
         }
+        tokio::fs::create_dir_all(to.parent()?).await.ok()?;
         let size = tokio::fs::copy(&from, to).await.ok()?;
         let found = super::transfer::sha256_file(to.to_path_buf()).await.ok()?;
         if found.eq_ignore_ascii_case(hash) {
@@ -2234,7 +2277,7 @@ impl Engine {
         progress: &Arc<Progress>,
     ) -> Result<Outcome, FetchError> {
         let http = self.client.http();
-        let files = match crate::hosts::resolve(&http, link, cancel).await {
+        let files = match crate::hosts::resolve(&http, link, &item.passwords, cancel).await {
             Ok(f) => f,
             Err(e) => return unresolved(e),
         };
@@ -2603,8 +2646,10 @@ impl Engine {
             if status[i].1 {
                 continue;
             }
-            if let Some(hash) = entry.hash.as_ref().filter(|_| comic) {
-                if let Some(size) = self.copy_saved(hash, &done_file).await {
+            let saved = comic || (options.complete_folders && !item.force);
+            if let Some(hash) = entry.hash.as_ref().filter(|_| saved) {
+                let archive = entry.category == FileCategory::Archive;
+                if let Some(size) = self.copy_saved(hash, &done_file, archive).await {
                     fetched_bytes += size;
                     status[i] = (true, false);
                     continue;
@@ -2838,10 +2883,7 @@ impl Engine {
                 if comic && known.is_some_and(|p| p != place && p.exists()) {
                     continue;
                 }
-                let place = place.to_string_lossy();
-                let _ = self
-                    .store
-                    .record_file(h, &item.post.key(), &place, now_ms());
+                self.remember(options, h, &item.post.key(), &place.to_string_lossy());
             }
         }
         self.with_item(job_id, &item.id, |it| {
@@ -3057,7 +3099,7 @@ impl Engine {
         if let Some((hash, post, path)) = record {
             // What had the name before is not there any more.
             let _ = self.store.forget_files_at(Path::new(&path));
-            let _ = self.store.record_file(&hash, &post, &path, now_ms());
+            self.remember(&state.jobs[job_index].options, &hash, &post, &path);
         }
         if state.jobs[job_index].items[item_index].status == ItemStatus::Cancelled {
             state.release(|owner| owner == me);
@@ -3515,7 +3557,7 @@ fn unresolved(error: crate::hosts::HostError) -> Result<Outcome, FetchError> {
         HostError::Cancelled => Err(FetchError::Cancelled),
         HostError::NotFound => Err(FetchError::Status(404)),
         HostError::Unsupported => Ok(Outcome::Skipped(SkipReason::Empty)),
-        e @ HostError::WrongKey => Err(FetchError::Unusable(e.to_string())),
+        e @ (HostError::WrongKey | HostError::Locked) => Err(FetchError::Unusable(e.to_string())),
         HostError::Refused(m) | HostError::Network(m) => Err(FetchError::Network(m)),
     }
 }
@@ -4282,6 +4324,7 @@ mod tests {
                     progress: Progress::new(),
                     label: "a.png".into(),
                     job_id: id.into(),
+                    hash: None,
                 },
             );
             engine.settle(id, "a.png", outcome);
@@ -4360,6 +4403,7 @@ mod tests {
                 progress: Arc::clone(&progress),
                 label: "a.png".into(),
                 job_id: "j".into(),
+                hash: None,
             },
         );
         let job = core.engine.summaries().remove(0);
@@ -4801,6 +4845,61 @@ mod tests {
                 "{name}"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn a_copy_for_another_post_leaves_the_library_as_it_is() {
+        // No file is served: only what is saved can be had.
+        let rig = rig().await;
+        rig.core.settings.write().complete_folders = true;
+        rig.core.settings.write().conflict_action = ConflictAction::Skip;
+        let hash = sha(b"both");
+        let first = rig.out().join("B/first.png");
+        put(&first, b"both");
+        let first = first.to_string_lossy().into_owned();
+        let store = &rig.core.store;
+        store.record_file(&hash, "patreon:7:9", &first, 1).unwrap();
+        let has = |post: &str| !store.known_in(post, std::slice::from_ref(&hash)).is_empty();
+
+        // One of a size that is not wanted stays out.
+        let mut big = own(file("big.png", Some(&hash)));
+        big.sizes = Some(crate::jobs::filter::Sizes { min: 5, max: 9 });
+        queue(&rig.core, "big", vec![big]);
+        assert_eq!(run(&rig.core, "big", "big.png").await, "skipped Size");
+        assert!(!rig.out().join("A [1]").exists() || saved(&rig.out().join("A [1]")).is_empty());
+
+        // It is there already, which nobody remembered.
+        put(&rig.out().join("A [1]/a.png"), b"both");
+        queue(&rig.core, "j", vec![own(file("a.png", Some(&hash)))]);
+        assert!(!has("patreon:7:1"));
+        assert_eq!(run(&rig.core, "j", "a.png").await, "skipped Exists");
+        assert!(has("patreon:7:1") && has("patreon:7:9"));
+        assert_eq!(store.path_of(&hash), Some(first.clone()));
+        assert_eq!(run(&rig.core, "j", "a.png").await, "skipped Duplicate");
+
+        // Changed since, it is no copy to make: the site is asked.
+        put(Path::new(&first), b"edited");
+        std::fs::remove_file(rig.out().join("A [1]/a.png")).unwrap();
+        assert_eq!(run(&rig.core, "j", "a.png").await, "failed Status(404)");
+    }
+
+    #[test]
+    fn creators_scanned_before_there_were_complete_folders_stay_known() {
+        let options = JobOptions::from_settings(&Default::default(), &Default::default());
+        let text = serde_json::to_string(&options).unwrap();
+        assert!(!text.contains("completeFolders"));
+        let settings = crate::settings::Settings {
+            complete_folders: true,
+            ..Default::default()
+        };
+        let with = JobOptions::from_settings(&settings, &Default::default());
+        assert_ne!(how_of(&options), how_of(&with));
+        // Everything is fetched anew: each post gets its own anyway.
+        let anew = JobOverrides {
+            skip_downloaded: Some(false),
+            ..Default::default()
+        };
+        assert!(!JobOptions::from_settings(&settings, &anew).complete_folders);
     }
 
     /// The names in a folder, and what each file holds.
@@ -6357,6 +6456,7 @@ mod tests {
         assert_eq!(failed(HostError::NotFound), FetchError::Status(404));
         // A wrong key is not tried again.
         assert!(!failed(HostError::WrongKey).retryable());
+        assert!(!failed(HostError::Locked).retryable());
         for error in [
             HostError::Refused("quota".into()),
             HostError::Network("quota".into()),
@@ -6602,6 +6702,7 @@ mod tests {
                     progress: Progress::new(),
                     label: "a.png".into(),
                     job_id: id.into(),
+                    hash: None,
                 },
             );
         };
@@ -6943,6 +7044,7 @@ mod tests {
                     progress,
                     label: "a.png".into(),
                     job_id: "j".into(),
+                    hash: None,
                 },
             );
             let samples = state.speed.entry("j".into()).or_default();

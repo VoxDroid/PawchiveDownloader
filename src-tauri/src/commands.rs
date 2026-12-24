@@ -808,6 +808,41 @@ pub fn health_repair(core: State<'_, Core_>) -> R<crate::health::Repair> {
     Ok(done)
 }
 
+/// Starts making PDFs of saved pictures; the status follows it. Says the
+/// folder they are saved in.
+#[tauri::command]
+pub async fn pdf_make(core: State<'_, Core_>, request: crate::pdf::Request) -> R<String> {
+    let chosen = request.folder.as_ref().map(PathBuf::from);
+    let folder = chosen
+        .filter(|f| f.is_absolute())
+        .unwrap_or_else(|| Path::new(&core.settings().download_dir).join("PDF"));
+    let name = folder.to_string_lossy().into_owned();
+    check_folder(&name)?;
+    if !core.pdf.begin(&request, &folder) {
+        return Err("busy".into());
+    }
+    let core = Arc::clone(&core);
+    tauri::async_runtime::spawn_blocking(move || {
+        core.pdf.run(&request, |id| core.media_path(id));
+        let status = core.pdf.status();
+        core.log.info(format!(
+            "Made {} PDF files, left {} pictures out",
+            status.made_count, status.left_out
+        ));
+    });
+    Ok(name)
+}
+
+#[tauri::command(async)]
+pub fn pdf_status(core: State<'_, Core_>) -> crate::pdf::Status {
+    core.pdf.status()
+}
+
+#[tauri::command(async)]
+pub fn pdf_stop(core: State<'_, Core_>) {
+    core.pdf.stop();
+}
+
 #[tauri::command(async)]
 pub fn set_watch_options(
     core: State<'_, Core_>,
@@ -3423,6 +3458,45 @@ mod tests {
         rig.ok("health_check", json!({}));
         assert_eq!(status()["phase"], "reading");
         rig.ok("health_stop", json!({}));
+    }
+
+    #[test]
+    fn saved_pictures_become_a_pdf() {
+        let rig = rig();
+        std::fs::create_dir_all(rig.out()).unwrap();
+        let file = rig.out().join("01.png");
+        image::RgbImage::new(30, 20).save(&file).unwrap();
+        let hash = "a".repeat(64);
+        rig.core
+            .store
+            .record_file(&hash, "patreon:7:1", &text(&file), 1)
+            .unwrap();
+        let ask = |folder: Value| {
+            let chapters = json!([{ "title": "Forest", "files": [hash] }]);
+            let document = json!({ "name": "Aster - Forest", "title": "Forest", "author": "Aster",
+                "chapters": chapters });
+            json!({ "request": { "documents": [document], "folder": folder, "paper": "a4",
+                "smaller": false, "split": null } })
+        };
+        assert_eq!(rig.ok("pdf_status", json!({}))["phase"], "idle");
+        let status = || rig.ok("pdf_status", json!({}));
+        let usual = Path::new(&rig.core.settings().download_dir).join("PDF");
+        // A folder that is none is not taken from the window.
+        for folder in [Value::Null, json!("somewhere")] {
+            assert_eq!(rig.ok("pdf_make", ask(folder)), text(&usual));
+            wait_until("the PDF", || status()["phase"] == "done");
+        }
+        assert!(usual.join("Aster - Forest.pdf").is_file());
+        assert!(usual.join("Aster - Forest (1).pdf").is_file());
+        let other = rig.out().join("other");
+        rig.ok("pdf_make", ask(json!(text(&other))));
+        wait_until("the PDF", || status()["phase"] == "done");
+        assert!(other.join("Aster - Forest.pdf").is_file());
+
+        rig.fail("pdf_make", ask(json!(text(&file))));
+        assert!(rig.core.pdf.begin(&Default::default(), &other));
+        assert_eq!(rig.fail("pdf_make", ask(Value::Null)), "busy");
+        rig.ok("pdf_stop", json!({}));
     }
 
     #[test]

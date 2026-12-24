@@ -74,6 +74,10 @@ pub struct JobOptions {
     /// End the scan of a creator where everything is downloaded already.
     #[serde(default)]
     pub stop_at_known: bool,
+    /// (Only said when it is on: what a creator was scanned with before the
+    /// setting was there still counts.)
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub complete_folders: bool,
     /// Give files the date of their post.
     #[serde(default)]
     pub post_dates: bool,
@@ -164,6 +168,7 @@ impl JobOptions {
             save_announcements: extras && o.save_announcements.unwrap_or(s.save_announcements),
             save_older: files && o.save_older.unwrap_or(s.save_older),
             stop_at_known: s.stop_at_known,
+            complete_folders: s.complete_folders && o.skip_downloaded.unwrap_or(s.skip_downloaded),
             post_dates: s.post_dates,
             download_links: extras && o.download_links.unwrap_or(s.download_outside_links),
             extract_archives: s.extract_archives.clone(),

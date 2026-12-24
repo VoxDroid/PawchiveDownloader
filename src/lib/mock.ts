@@ -4,6 +4,8 @@ import { watchKey } from './urls';
 import { PRESETS, PRESET_NAMES, type Preset } from './layout';
 import {
   type HealthStatus,
+  type PdfRequest,
+  type PdfStatus,
   type OlderPost,
   type PostView,
   DEFAULT_SETTINGS,
@@ -636,6 +638,20 @@ export function createMockBackend(): Backend {
     unreadFiles: [],
   };
   let health = notRead;
+  const noPdf: PdfStatus = {
+    phase: 'idle',
+    total: 0,
+    done: 0,
+    folder: '',
+    made: [],
+    madeCount: 0,
+    bytes: 0,
+    leftOut: 0,
+    leftOutFiles: [],
+    error: null,
+  };
+  let pdf = noPdf;
+  let pdfAsked: PdfRequest | null = null;
 
   // The Tools page's organizer: each step takes a moment, as with a real
   // folder, and the plan moves an older downloader's files into place.
@@ -1181,6 +1197,31 @@ export function createMockBackend(): Backend {
     },
     health_stop: () => {
       health = { ...health, phase: 'stopped' };
+      return null;
+    },
+    pdf_make: (args) => {
+      const request = args.request as PdfRequest;
+      const files = request.documents.flatMap((d) => d.chapters.flatMap((c) => c.files));
+      const folder = request.folder ?? 'C:/Users/you/Downloads/Pawchive/PDF';
+      pdfAsked = request;
+      pdf = { ...noPdf, phase: 'making', total: files.length, folder };
+      return folder;
+    },
+    pdf_status: () => {
+      if (pdf.phase !== 'making') return pdf;
+      const done = Math.min(pdf.total, pdf.done + Math.ceil(pdf.total / 5));
+      pdf = { ...pdf, done };
+      if (done < pdf.total) return pdf;
+      const made = pdfAsked!.documents.map((d) => {
+        const pages = d.chapters.reduce((n, c) => n + c.files.length + (c.cover ? 1 : 0), 0);
+        return { path: `${pdf.folder}/${d.name}.pdf`, pages, bytes: pages * 1_400_000 };
+      });
+      const bytes = made.reduce((n, m) => n + m.bytes, 0);
+      pdf = { ...pdf, phase: 'done', made, madeCount: made.length, bytes };
+      return pdf;
+    },
+    pdf_stop: () => {
+      pdf = { ...pdf, phase: 'stopped' };
       return null;
     },
     health_repair: () => {

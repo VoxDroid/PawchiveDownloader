@@ -44,6 +44,7 @@ CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY, position INTEGER NOT NULL, data TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS files (hash TEXT PRIMARY KEY, post TEXT NOT NULL, path TEXT NOT NULL, at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS names (path TEXT PRIMARY KEY, post TEXT NOT NULL) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS copies (hash TEXT NOT NULL, post TEXT NOT NULL, path TEXT NOT NULL, PRIMARY KEY (hash, post)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS posts (key TEXT PRIMARY KEY, title TEXT NOT NULL, at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS history (id TEXT PRIMARY KEY, finished_at INTEGER NOT NULL, data TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS history_finished ON history (finished_at);
@@ -247,6 +248,35 @@ impl Store {
             }
         }
         found
+    }
+
+    /// The files among these that a post has itself, not only another one.
+    pub fn known_in(&self, post: &str, hashes: &[String]) -> HashSet<String> {
+        let conn = self.conn.lock();
+        let Ok(mut saved) = conn.prepare_cached(
+            "SELECT path FROM files WHERE hash = ?1 AND post = ?2
+             UNION ALL SELECT path FROM copies WHERE hash = ?1 AND post = ?2",
+        ) else {
+            return HashSet::new();
+        };
+        let mut there = |hash: &&String| {
+            let paths = saved.query_map([hash.as_str(), post], |r| r.get::<_, String>(0));
+            paths.is_ok_and(|mut paths| paths.any(|p| p.is_ok_and(|p| Path::new(&p).exists())))
+        };
+        hashes.iter().filter(|h| there(h)).cloned().collect()
+    }
+
+    /// Remembers that a post has a copy of a file. The library goes on
+    /// showing it where it was saved first.
+    pub fn record_copy(&self, hash: &str, post: &str, path: &str) -> Result<()> {
+        self.conn
+            .lock()
+            .execute(
+                "INSERT OR REPLACE INTO copies (hash, post, path) VALUES (?1, ?2, ?3)",
+                [hash, post, path],
+            )
+            .map_err(err)?;
+        self.own(Path::new(path), post)
     }
 
     /// Remembers that the site does not have a file any more. What was said
@@ -518,7 +548,7 @@ impl Store {
         self.conn
             .lock()
             .execute_batch(
-                "DELETE FROM files; DELETE FROM posts; DELETE FROM names; DELETE FROM gone; DELETE FROM kv WHERE key LIKE 'whole:%';",
+                "DELETE FROM files; DELETE FROM copies; DELETE FROM posts; DELETE FROM names; DELETE FROM gone; DELETE FROM kv WHERE key LIKE 'whole:%';",
             )
             .map_err(err)
     }
@@ -1304,6 +1334,37 @@ mod failure_tests {
             store.sql(&format!("UPDATE files SET {column} = x'00'"));
             assert!(store.known_hashes(&["h".into()]).is_empty(), "{column}");
         }
+    }
+
+    #[test]
+    fn a_post_has_its_own_files_and_its_copies() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::in_memory();
+        let put = |name: &str| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, "x").unwrap();
+            path.to_string_lossy().into_owned()
+        };
+        let (first, copy) = (put("a.png"), put("b.png"));
+        store.record_file("h", "patreon:7:1", &first, 1).unwrap();
+        store.record_copy("h", "patreon:7:2", &copy).unwrap();
+        let has = |post: &str| store.known_in(post, &["h".into(), "other".into()]).len();
+        let all = || ["1", "2", "3"].map(|id| has(&format!("patreon:7:{id}")));
+        assert_eq!(all(), [1, 1, 0]);
+        assert_eq!(store.path_of("h"), Some(first));
+        assert_eq!(
+            store.owner_of(Path::new(&copy)).as_deref(),
+            Some("patreon:7:2")
+        );
+        std::fs::remove_file(&copy).unwrap();
+        assert_eq!(all(), [1, 0, 0]);
+        put("b.png");
+        store.forget_known().unwrap();
+        assert_eq!(all(), [0, 0, 0]);
+        // A damaged library knows nothing and says so.
+        store.sql("DROP TABLE copies");
+        assert_eq!(all(), [0, 0, 0]);
+        assert!(store.record_copy("h", "patreon:7:2", &copy).is_err());
     }
 
     #[test]

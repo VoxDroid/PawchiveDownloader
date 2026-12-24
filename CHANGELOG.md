@@ -8,6 +8,13 @@ All notable changes to Pawchive Downloader. The format follows
 
 ### Added
 
+- **Make a PDF** (Tools, or from a post or creator in the Library): turns saved
+  pictures into a PDF to read, print or send. Pick a whole creator, some posts
+  or single pictures, change their order, and choose one PDF per post or one
+  for all, pages as large as the pictures or A4 and Letter, the original
+  quality or a smaller file, and title pages. JPEG pictures go in unchanged,
+  long comic strips go over several pages on paper, and your files are only
+  read.
 - **Where is this from?** (Tools): drop a picture, video or any other file on
   the window, or choose one, and the app finds the posts it was in on
   Pawchive, Kemono or Coomer, even when it was renamed. Only the file's SHA-256
@@ -30,8 +37,13 @@ All notable changes to Pawchive Downloader. The format follows
 - **Link list**, beside Separate files, ZIP archive and Thumbnails: saves a
   text file with the address of each file for another download program, and
   downloads nothing.
+- **Google Docs, Sheets and Slides** that a post links to are saved as Word,
+  Excel and PowerPoint files.
 - **All of the words**: a filter can ask for posts with all of its words, not
   only with any of them.
+- **Copy files that another post has** (Settings > Downloads, off at first): a
+  file two posts share is in the folders of both. The second one is a copy on
+  your disk, not another download.
 - **Stop at posts already downloaded** (Settings > Downloads, off at first):
   downloading a creator again looks only through the new posts, once
   everything of the creator was downloaded without errors.
@@ -71,6 +83,9 @@ All notable changes to Pawchive Downloader. The format follows
 
 ### Fixed
 
+- **GoFile links** work again: GoFile asks every visitor for something new.
+  Folders with a password open with the password the post gives, and folders
+  with more than a thousand files come whole.
 - The filters of a download were squeezed into each other.
 - A search in a creator's posts said "50 of 50 loaded" while there were more.
 - The filters "Only posts with" and "Skip posts with" find words in the tags of

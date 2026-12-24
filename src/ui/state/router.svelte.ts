@@ -38,7 +38,9 @@ function fromHash(): Route {
   return ROUTES.some((r) => r.id === id) ? id : 'browse';
 }
 
-export const router = $state({ route: fromHash() as Route, section: '' });
+const sectionOf = () => location.hash.split('/')[1] ?? '';
+
+export const router = $state({ route: fromHash() as Route, section: sectionOf() });
 
 /** `replace` takes the place of the current history entry (an open sheet). */
 export function go(route: Route, section = '', replace = false): void {
@@ -52,7 +54,7 @@ export function go(route: Route, section = '', replace = false): void {
 
 window.addEventListener('popstate', () => {
   router.route = fromHash();
-  router.section = location.hash.split('/')[1] ?? '';
+  router.section = sectionOf();
 });
 
 declare global {

@@ -140,6 +140,8 @@ pub struct Settings {
     pub save_older: bool,
     /// End the scan of a creator where everything is downloaded already.
     pub stop_at_known: bool,
+    /// A post whose file another post has already gets a copy of it.
+    pub complete_folders: bool,
     /// Give downloaded files the date of their post.
     pub post_dates: bool,
     pub categories: BTreeMap<FileCategory, bool>,
@@ -288,6 +290,7 @@ impl Default for Settings {
             save_announcements: false,
             save_older: false,
             stop_at_known: false,
+            complete_folders: false,
             post_dates: false,
             categories: FileCategory::ALL.iter().map(|c| (*c, true)).collect(),
             speed_limit_kbps: 0,
@@ -468,6 +471,7 @@ fn coerce_or(input: &Value, d: Settings) -> Settings {
         save_announcements: boolean(g("saveAnnouncements"), d.save_announcements),
         save_older: boolean(g("saveOlder"), d.save_older),
         stop_at_known: boolean(g("stopAtKnown"), d.stop_at_known),
+        complete_folders: boolean(g("completeFolders"), d.complete_folders),
         post_dates: boolean(g("postDates"), d.post_dates),
         categories,
         speed_limit_kbps: int_in(g("speedLimitKbps"), 0, 1_000_000, d.speed_limit_kbps),

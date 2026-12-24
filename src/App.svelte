@@ -27,6 +27,7 @@
   import { fitText } from './ui/actions/fitText';
   import MediaDownDialog from './ui/components/MediaDownDialog.svelte';
   import StatsPage from './features/stats/StatsPage.svelte';
+  import PdfPage from './features/pdf/PdfPage.svelte';
   import ToolsPage from './features/tools/ToolsPage.svelte';
   import { findSource } from './features/tools/source.svelte';
   import BrowsePage from './features/browse/BrowsePage.svelte';
@@ -118,6 +119,9 @@
   let browsePage = $state<HTMLElement>();
   let browseScroll = 0;
   const onBrowse = $derived(router.route === 'browse');
+  /** A page of its own, though it is one of the tools. */
+  const onPdf = $derived(router.route === 'tools' && router.section === 'pdf');
+  const open = $derived(onPdf ? 'pdf' : router.route);
 
   function onscroll() {
     if (onBrowse && scroller) browseScroll = scroller.scrollTop;
@@ -125,7 +129,7 @@
 
   // Other pages start at the top, before they are drawn.
   $effect.pre(() => {
-    if (router.route !== 'browse' && scroller) scroller.scrollTop = 0;
+    if (open !== 'browse' && scroller) scroller.scrollTop = 0;
   });
   // Browse returns to where it was, once it is shown again.
   $effect(() => {
@@ -588,7 +592,7 @@
       bind:clientHeight={mainHeight}
       style:--main-h="{mainHeight}px"
       {onscroll}
-      class:flush={onBrowse}
+      class:flush={onBrowse || onPdf}
       style:--page-width={onBrowse ? '1600px' : '1040px'}
     >
       <QueueBanner />
@@ -596,7 +600,7 @@
       <div class="page wide" bind:this={browsePage} hidden={!onBrowse}>
         <BrowsePage active={onBrowse} />
       </div>
-      {#key router.route}
+      {#key open}
         {#if !onBrowse}
           <div
             class="page"
@@ -619,6 +623,8 @@
               <FavoritesPage />
             {:else if router.route === 'stats'}
               <StatsPage />
+            {:else if onPdf}
+              <PdfPage />
             {:else if router.route === 'tools'}
               <ToolsPage />
             {:else if router.route === 'logs'}

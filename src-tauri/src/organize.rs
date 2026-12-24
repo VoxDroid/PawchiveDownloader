@@ -1167,7 +1167,7 @@ fn wide(p: &Path) -> Vec<u16> {
 /// Renames `from` to `to` only if `to` is free, at once: a file that turns
 /// up there meanwhile is never replaced. Windows renames that way itself.
 #[cfg(windows)]
-fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
+pub(crate) fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
     #[link(name = "kernel32")]
     extern "system" {
         fn MoveFileExW(existing: *const u16, new: *const u16, flags: u32) -> i32;
@@ -1186,7 +1186,7 @@ fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
 /// up there meanwhile is never replaced. A hard link fails when the name is
 /// taken; drives without links (FAT, exFAT) fall back to checking first.
 #[cfg(not(windows))]
-fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
+pub(crate) fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
     match std::fs::hard_link(from, to) {
         Ok(()) => drop_original(from, to),
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(e),

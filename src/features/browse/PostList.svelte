@@ -126,7 +126,7 @@
 
   /** The keys that work without a post in focus, for the list on show. */
   function onkeydown(event: KeyboardEvent) {
-    const busy = (event.target as HTMLElement).closest(
+    const busy = (event.target instanceof Element ? event.target : document.body).closest(
       'input, textarea, select, [contenteditable], dialog, [role="dialog"], [role="listbox"]',
     );
     if (!list?.offsetParent || (busy && busy !== list)) return;

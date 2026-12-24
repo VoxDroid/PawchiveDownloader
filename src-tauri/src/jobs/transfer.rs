@@ -190,11 +190,16 @@ pub async fn sha256_file(path: PathBuf) -> std::io::Result<String> {
 }
 
 fn disk(e: std::io::Error) -> FetchError {
-    FetchError::Disk(match e.kind() {
+    FetchError::Disk(disk_words(&e))
+}
+
+/// What went wrong with a file, in the words the window knows.
+pub fn disk_words(e: &std::io::Error) -> String {
+    match e.kind() {
         std::io::ErrorKind::PermissionDenied => "permission denied".into(),
         std::io::ErrorKind::StorageFull => "the disk is full".into(),
         _ => e.to_string(),
-    })
+    }
 }
 
 fn content_range_start(value: &str) -> Option<u64> {

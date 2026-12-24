@@ -3,6 +3,7 @@
   import { go } from '../../ui/state/router.svelte';
   import Button from '../../ui/components/Button.svelte';
   import PageHeader from '../../ui/layout/PageHeader.svelte';
+  import { openPdf } from '../pdf/start';
   import ConnectionHelp from '../settings/ConnectionHelp.svelte';
   import HealthTool from './HealthTool.svelte';
   import OrganizeTool from './OrganizeTool.svelte';
@@ -10,6 +11,14 @@
 </script>
 
 <PageHeader title={t('nav.tools')} />
+
+<section class="card box">
+  <div class="text">
+    <h3>{t('pdf.title')}</h3>
+    <p>{t('pdf.toolBody')}</p>
+  </div>
+  <Button icon="document" onclick={() => openPdf()}>{t('pdf.start')}</Button>
+</section>
 
 <div class="box"><SourceTool /></div>
 <div class="box"><ConnectionHelp /></div>

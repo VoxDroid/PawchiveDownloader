@@ -86,6 +86,7 @@ test.describe('on a computer', () => {
     const switches: Array<[string, string, boolean]> = [
       ['Fast mode', 'fastMode', true],
       ['Keep the computer awake', 'keepAwake', false],
+      ['Copy files that another post has', 'completeFolders', true],
       ['Stop at posts already downloaded', 'stopAtKnown', true],
       ['Skip files already downloaded', 'skipDownloaded', false],
       ['Verify downloaded files', 'verifyHashes', false],

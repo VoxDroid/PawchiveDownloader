@@ -565,3 +565,24 @@ test('the start is not opened twice: Back leaves the app there', async ({ page }
   expect(await page.evaluate(() => [window.pdlBack!(), window.pdlBack!()])).toEqual([true, false]);
   expect(await page.evaluate(() => history.length)).toBe(before);
 });
+
+test('a paste and a key with nothing in focus count too', async ({ page }) => {
+  await page.goto('/');
+  await open(page, CREATOR);
+  await expect(now(page)).toHaveText('Aster Vale');
+  const wrong: string[] = [];
+  page.on('pageerror', (e) => wrong.push(e.message));
+  // Some web views send them to the document itself.
+  await page.evaluate(() => {
+    const init = { key: 'a', ctrlKey: true, bubbles: true, cancelable: true };
+    document.dispatchEvent(new KeyboardEvent('keydown', init));
+  });
+  await expect(page.getByText(/^\d+ posts? picked/).first()).toBeVisible();
+  await page.evaluate((text) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData('text', text);
+    document.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true }));
+  }, POST);
+  await expect(now(page)).toHaveText('Spring Sketchbook: Forest Studies');
+  expect(wrong).toEqual([]);
+});

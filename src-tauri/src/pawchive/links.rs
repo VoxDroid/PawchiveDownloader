@@ -85,8 +85,10 @@ fn is_file_host(url: &Url) -> bool {
         .iter()
         .any(|h| host == *h || host.ends_with(&format!(".{h}")))
     {
-        // Google Docs pages are documents, not downloads, unless shared files.
-        return host != "docs.google.com" || url.path().contains("/file/");
+        // (A form or a drawing is no download.)
+        return host != "docs.google.com"
+            || url.path().contains("/file/")
+            || crate::hosts::google_doc(url.as_str()).is_some();
     }
     host.split('.')
         .rev()
@@ -225,8 +227,9 @@ mod tests {
         let html = r#"<p>Full set: <a href="https://mega.nz/folder/abc#key">mega</a></p>
             <p>Mirror https://drive.google.com/file/d/xyz/view?usp=sharing.</p>
             <p>https://mega.nz/folder/abc#key and https://www.dropbox.com/s/q/a.zip?dl=0</p>
-            <p>https://bunkr.si/a/zz https://twitter.com/me https://docs.google.com/document/d/1</p>
-            <p>https://docs.google.com/file/d/2</p>"#;
+            <p>https://bunkr.si/a/zz https://twitter.com/me https://docs.google.com/forms/d/1AbCdEfGhIjK</p>
+            <p>https://docs.google.com/file/d/2</p>
+            <p>https://docs.google.com/document/d/1AbCdEfGhIjK/edit</p>"#;
         assert_eq!(
             file_host_links(html),
             [
@@ -235,6 +238,7 @@ mod tests {
                 "https://www.dropbox.com/s/q/a.zip?dl=0",
                 "https://bunkr.si/a/zz",
                 "https://docs.google.com/file/d/2",
+                "https://docs.google.com/document/d/1AbCdEfGhIjK/edit",
             ]
         );
     }

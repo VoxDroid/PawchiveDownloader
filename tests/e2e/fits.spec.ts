@@ -10,6 +10,7 @@ const PAGES = [
   'favorites',
   'stats',
   'tools',
+  'tools/pdf',
   'logs',
   'help',
   'about',

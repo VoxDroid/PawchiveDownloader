@@ -294,6 +294,7 @@ export interface Settings {
   /** Also what older versions of edited posts had. */
   saveOlder: boolean;
   stopAtKnown: boolean;
+  completeFolders: boolean;
   /** Give files the date of their post. */
   postDates: boolean;
   categories: Record<FileCategory, boolean>;
@@ -368,6 +369,7 @@ export const DEFAULT_SETTINGS: Readonly<Settings> = Object.freeze({
   saveAnnouncements: false,
   saveOlder: false,
   stopAtKnown: false,
+  completeFolders: false,
   postDates: false,
   categories: Object.fromEntries(FILE_CATEGORIES.map((c) => [c, true])) as Record<
     FileCategory,
@@ -876,4 +878,48 @@ export interface CheckReport {
   checked: number;
   found: number;
   failed: number;
+}
+
+// ------------------------------------------------------------ make a PDF
+
+/** Each page as large as its picture, or paper to print on. */
+export type PdfPaper = 'picture' | 'a4' | 'letter';
+
+export interface PdfChapter {
+  title: string;
+  /** A title page: a picture, base64. */
+  cover?: string;
+  /** Library ids of the pictures, in the order of the pages. */
+  files: string[];
+}
+
+export interface PdfDocument {
+  /** The file's, without its ending. */
+  name: string;
+  title: string;
+  author: string;
+  chapters: PdfChapter[];
+}
+
+export interface PdfRequest {
+  documents: PdfDocument[];
+  folder: string | null;
+  paper: PdfPaper;
+  smaller: boolean;
+  /** A new file after so many pages. */
+  split: number | null;
+}
+
+export interface PdfStatus {
+  phase: 'idle' | 'making' | 'stopped' | 'failed' | 'done';
+  /** Pictures. */
+  total: number;
+  done: number;
+  folder: string;
+  made: Array<{ path: string; pages: number; bytes: number }>;
+  madeCount: number;
+  bytes: number;
+  leftOut: number;
+  leftOutFiles: string[];
+  error: string | null;
 }

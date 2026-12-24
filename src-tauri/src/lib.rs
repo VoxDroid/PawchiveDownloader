@@ -20,6 +20,7 @@ pub mod naming;
 pub mod net;
 pub mod organize;
 pub mod pawchive;
+pub mod pdf;
 pub mod power;
 pub mod settings;
 pub mod store;
@@ -236,6 +237,9 @@ fn handler<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync
         commands::health_status,
         commands::health_stop,
         commands::health_repair,
+        commands::pdf_make,
+        commands::pdf_status,
+        commands::pdf_stop,
         commands::organize_find,
         commands::organize_scan,
         commands::organize_status,

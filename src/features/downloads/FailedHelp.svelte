@@ -16,7 +16,8 @@
   const groups = $derived(failureGroups(items));
 
   function words({ kind, error }: FailureGroup): { why: string; fix: string } {
-    if (kind === 'megaQuota' || kind === 'megaKey') return { why: describeError(error), fix: '' };
+    if (kind === 'megaQuota' || kind === 'megaKey' || kind === 'locked')
+      return { why: describeError(error), fix: '' };
     if (kind === 'other')
       return { why: describeError(error) || t('why.unknown'), fix: t('fix.other') };
     return { why: t(`why.${kind}`), fix: t(`fix.${kind}`) };
