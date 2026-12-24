@@ -115,6 +115,18 @@ test('a picture is dragged to its place', async ({ page }) => {
   expect(await name(2)).toBe('01_page.png');
   // Letting go does not leave it out, and passing over others does nothing.
   await expect(pictures(page).nth(2)).toHaveAttribute('aria-pressed', 'true');
+  // (Nor in a browser that sends a click after the move, which this one does
+  // not.)
+  await page.evaluate(() => {
+    const sheets = [...document.querySelectorAll('.sheet')];
+    const held = sheets[2]!.querySelector('.picture')!;
+    const mouse = { pointerType: 'mouse', bubbles: true };
+    held.dispatchEvent(new PointerEvent('pointerdown', mouse));
+    sheets[1]!.dispatchEvent(new PointerEvent('pointerenter', mouse));
+    sheets[2]!.dispatchEvent(new PointerEvent('pointerenter', mouse));
+    held.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+  });
+  await expect(pictures(page).nth(2)).toHaveAttribute('aria-pressed', 'true');
   await page.mouse.move(...(await at(0)), { steps: 4 });
   expect(await name(2)).toBe('01_page.png');
   // The other button of the mouse does not hold it, nor does another post.

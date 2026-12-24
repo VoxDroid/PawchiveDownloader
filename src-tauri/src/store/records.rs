@@ -156,6 +156,9 @@ pub struct WatchEntry {
     /// When older pages were last looked through for such posts.
     #[serde(default)]
     pub late_checked_at: Option<i64>,
+    /// Came from another site, and was not checked on this one yet.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub moved: bool,
 }
 
 /// Per-creator choices for the watchlist; empty fields use the settings.
@@ -196,6 +199,7 @@ impl WatchEntry {
             options: WatchOptions::default(),
             updated_seen: None,
             late_checked_at: None,
+            moved: false,
         }
     }
 
@@ -208,19 +212,17 @@ impl WatchEntry {
     }
 
     /// Follows the same creator on another site. Posts are numbered alike
-    /// there, so what was seen stays seen; what is new is looked for again,
-    /// as the other site may not have it.
+    /// there, so what was seen stays seen, and what is new stays new.
     pub fn move_to(&mut self, service: &str) {
         self.key = watch_key(service, &self.creator_id, self.tag.as_deref());
         self.service = service.into();
-        let new: HashSet<String> = self.new_posts.drain(..).map(|p| p.id).collect();
-        self.seen_ids.retain(|id| !new.contains(id));
         // (A failed check was the other site's.)
         if self.error.take().is_some() {
             self.last_checked_at = None;
         }
         self.updated_seen = None;
         self.late_checked_at = None;
+        self.moved = true;
     }
 
     /// Applies a fresh first page of posts (newest first). The first check
@@ -232,7 +234,18 @@ impl WatchEntry {
         // turn the next good one into "the whole first page is new".
         let baseline =
             self.seen_ids.is_empty() && (self.last_checked_at.is_none() || self.error.is_some());
-        let found = if baseline { vec![] } else { self.unseen(page) };
+        // The other site had not all of the older posts, maybe: only what comes
+        // before the first one known is new.
+        let first_known = |p: &Post| self.seen_ids.contains(&p.id);
+        let newest = match std::mem::take(&mut self.moved) {
+            true => page.iter().position(first_known).unwrap_or(0),
+            false => page.len(),
+        };
+        let found = if baseline {
+            vec![]
+        } else {
+            self.unseen(&page[..newest])
+        };
         self.remember(page, &found);
         self.last_checked_at = Some(now);
         self.error = None;
@@ -385,7 +398,27 @@ mod tests {
         entry.last_checked_at = Some(1);
         entry.error = Some("down".into());
         entry.move_to("patreon");
-        assert_eq!(entry, WatchEntry::new("patreon", "7", None, "Cat", 0));
+        let mut fresh = WatchEntry::new("patreon", "7", None, "Cat", 0);
+        fresh.moved = true;
+        assert_eq!(entry, fresh);
+        assert!(entry.apply_check(&posts(&["2", "1"]), 5).is_empty());
+    }
+
+    #[test]
+    fn old_posts_the_other_site_did_not_have_are_not_new() {
+        let mut entry = WatchEntry::new("patreon@kemono", "7", None, "Cat", 0);
+        entry.apply_check(&posts(&["8", "6"]), 1);
+        assert_eq!(entry.apply_check(&posts(&["9", "8", "6"]), 2).len(), 1);
+        entry.move_to("patreon");
+        assert_eq!(entry.new_posts.len(), 1, "what was new still is");
+        let ids = |found: Vec<NewPost>| found.into_iter().map(|p| p.id).collect::<Vec<_>>();
+        let page = posts(&["10", "8", "7", "6", "5"]);
+        assert_eq!(ids(entry.apply_check(&page, 3)), ["10"]);
+        // From then on it goes as usual.
+        assert_eq!(ids(entry.apply_check(&posts(&["10", "7", "4"]), 4)), ["4"]);
+        // With nothing in common, it cannot be told what is new.
+        entry.move_to("patreon@kemono");
+        assert!(entry.apply_check(&posts(&["99", "98"]), 5).is_empty());
     }
     use crate::pawchive::normalize::normalize_post;
 

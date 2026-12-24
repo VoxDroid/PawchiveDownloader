@@ -455,6 +455,23 @@ impl Store {
             .map_err(err)
     }
 
+    /// What is known of a creator's posts, downloaded or opened, counts for
+    /// the same creator on another site as well.
+    pub fn copy_marks(&self, creator: &str, to: &str) -> Result<()> {
+        let mut conn = self.conn.lock();
+        let tx = conn.transaction().map_err(err)?;
+        // (The keys that start with `creator:` are those before `creator;`.)
+        for (table, more) in [("posts", "title, at"), ("seen", "at")] {
+            let copy = format!(
+                "INSERT OR IGNORE INTO {table} (key, {more})
+                 SELECT ?2 || substr(key, length(?1) + 1), {more} FROM {table}
+                 WHERE key > ?1 || ':' AND key < ?1 || ';'"
+            );
+            tx.execute(&copy, params![creator, to]).map_err(err)?;
+        }
+        tx.commit().map_err(err)
+    }
+
     /// Every remembered file.
     pub fn list_known_files(&self) -> Vec<KnownFile> {
         let conn = self.conn.lock();
@@ -1094,6 +1111,7 @@ mod failure_tests {
             store.sync_jobs(&one, &[("x".into(), "{}".into())]),
             store.record_file("h", "p", "f", 1),
             store.mark_seen("p", 1),
+            store.copy_marks("a:1", "b:1"),
             store.record_post("p", "t", 1),
             store.forget_files(&one, &one),
             store.forget_known(),

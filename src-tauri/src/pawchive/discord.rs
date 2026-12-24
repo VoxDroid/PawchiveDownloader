@@ -9,11 +9,13 @@
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
-use regex::{Captures, Regex};
+use regex::Regex;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
+
+use crate::jobs::plan::escape_html;
 
 use super::client::{read_posts, ApiError, PawchiveClient, PostsPage};
 use super::normalize::normalize_creator_on;
@@ -46,22 +48,47 @@ struct Channel {
 impl Channel {
     /// Whether a tag means this channel: links have its id, people its name.
     fn is(&self, tag: &str) -> bool {
-        self.id == tag || self.name.eq_ignore_ascii_case(tag)
+        self.id == tag || self.name.to_lowercase() == tag.to_lowercase()
     }
 
     /// Where its last page of messages starts.
     fn last(&self) -> u64 {
         self.post_count / MESSAGES * MESSAGES
     }
+
+    /// How many pages of posts it makes: the first has its two newest pages
+    /// of messages, as the very last one may have only a few or none. (The
+    /// watchlist looks at nothing else.)
+    fn pages(&self) -> u64 {
+        (self.post_count / MESSAGES).max(1)
+    }
+
+    /// Where the messages of one of these pages start, newest first.
+    fn starts(&self, page: u64) -> Vec<u64> {
+        let first = self.last().saturating_sub((page + 1) * MESSAGES);
+        if page == 0 && self.last() > 0 {
+            vec![self.last(), first]
+        } else {
+            vec![first]
+        }
+    }
 }
 
-/// The channels of a server that have something in them.
+/// The channels of a server that have something in them. Each has a name of
+/// its own: those that share one get their id added.
 fn channels_of(server: &Value) -> Vec<Channel> {
     let channels = server["channels"].as_array().into_iter().flatten();
-    channels
+    let mut channels: Vec<Channel> = channels
         .filter_map(|c| Channel::deserialize(c).ok())
         .filter(|c| usable_id(&c.id) && c.post_count > 0)
-        .collect()
+        .collect();
+    let names: Vec<String> = channels.iter().map(|c| c.name.to_lowercase()).collect();
+    for (channel, name) in channels.iter_mut().zip(&names) {
+        if names.iter().filter(|n| *n == name).count() > 1 {
+            channel.name = format!("{} ({})", channel.name, channel.id);
+        }
+    }
+    channels
 }
 
 /// Discord's ids grow with the time. (Not a number: older than all.)
@@ -72,11 +99,19 @@ fn age(id: &str) -> u64 {
 /// What someone wrote, as the text of a post.
 fn html_of(text: &str) -> String {
     static URL_RE: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r#"https?://[^\s<>"')\]]+"#).unwrap());
-    let safe = crate::jobs::plan::escape_html(text.trim());
-    let linked = URL_RE.replace_all(&safe, |c: &Captures| {
-        format!(r#"<a href="{0}">{0}</a>"#, &c[0])
-    });
+        LazyLock::new(|| Regex::new(r#"https?://[^\s<>"')\]|*]+"#).unwrap());
+    // (Addresses are found before anything is escaped: people write them in
+    // <these> to have no preview.)
+    let text = text.trim();
+    let mut linked = String::new();
+    let mut at = 0;
+    for url in URL_RE.find_iter(text) {
+        let address = escape_html(url.as_str());
+        linked += &escape_html(&text[at..url.start()]);
+        linked += &format!(r#"<a href="{address}">{address}</a>"#);
+        at = url.end();
+    }
+    linked += &escape_html(&text[at..]);
     match linked.replace('\n', "<br>") {
         html if html.is_empty() => html,
         html => format!("<p>{html}</p>"),
@@ -207,36 +242,36 @@ impl PawchiveClient {
     ) -> Result<PostsPage, ApiError> {
         let mut channels = self.channels(service, server, cancel).await?;
         channels.retain(|c| tag.is_none_or(|tag| c.is(tag)));
+        if tag.is_some() && channels.is_empty() {
+            return Err(ApiError::Status {
+                status: 404,
+                url: api::discord_server(service, server),
+            });
+        }
         let mut skip = u64::from(offset / PAGE_SIZE);
-        let mut left = channels
-            .iter()
-            .map(|c| c.last() / MESSAGES + 1)
-            .sum::<u64>();
+        let mut left = channels.iter().map(Channel::pages).sum::<u64>();
         let mut page = read_posts(split_service(service).0, Vec::new());
         for channel in &channels {
-            let pages = channel.last() / MESSAGES + 1;
+            let pages = channel.pages();
             if skip >= pages {
                 skip -= pages;
                 left -= pages;
                 continue;
             }
-            let from = channel.last() - skip * MESSAGES;
-            let answer = self.messages(service, channel, from, cancel).await?;
-            let messages = answer.as_array().into_iter().flatten().rev();
-            let posts = messages.filter_map(|m| post_of(m, server, channel));
-            page = read_posts(split_service(service).0, posts.collect());
+            let mut posts = Vec::new();
+            for from in channel.starts(skip) {
+                let answer = self.messages(service, channel, from, cancel).await?;
+                let messages = answer.as_array().into_iter().flatten().rev();
+                posts.extend(messages.filter_map(|m| post_of(m, server, channel)));
+            }
+            page = read_posts(split_service(service).0, posts);
             // The site has no search in chats.
             if let Some(query) = query.map(str::to_lowercase) {
                 let has = |text: &str| text.to_lowercase().contains(&query);
                 page.posts
                     .retain(|p| has(&p.content_html) || p.files.iter().any(|f| has(&f.name)));
             }
-            // (Said to be full while there are more.)
-            page.sent = if left > skip + 1 {
-                PAGE_SIZE as usize
-            } else {
-                0
-            };
+            page.more = Some(left > skip + 1);
             break;
         }
         Ok(page)
@@ -392,22 +427,21 @@ mod tests {
             }
         };
         let all = |ids: &str, full| Ok((ids.to_string(), full));
-        assert_eq!(page(0, None, None).await, all("", true));
-        assert_eq!(page(50, None, None).await, all("11-1210", true));
-        assert_eq!(page(100, None, None).await, all("11-1100 11-1000", true));
-        assert_eq!(page(150, None, None).await, all("12-2002 12-2001", true));
-        assert!(page(200, None, None).await.unwrap_err().not_found());
-        assert_eq!(page(250, None, None).await, all("", false));
+        assert_eq!(page(0, None, None).await, all("11-1210", true));
+        assert_eq!(page(50, None, None).await, all("11-1100 11-1000", true));
+        assert_eq!(page(100, None, None).await, all("12-2002 12-2001", true));
+        assert!(page(150, None, None).await.unwrap_err().not_found());
+        assert_eq!(page(200, None, None).await, all("", false));
         // One channel, by its name or its id.
         assert_eq!(
             page(0, None, Some("sketches")).await,
             all("12-2002 12-2001", false)
         );
         assert_eq!(
-            page(100, None, Some("11")).await,
+            page(50, None, Some("11")).await,
             all("11-1100 11-1000", false)
         );
-        assert_eq!(page(0, None, Some("gone")).await, all("", false));
+        assert!(page(0, None, Some("gone")).await.unwrap_err().not_found());
         // A search looks at texts and file names.
         assert_eq!(
             page(0, Some("cat"), Some("12")).await,
@@ -461,6 +495,31 @@ mod tests {
     }
 
     #[test]
+    fn the_newest_messages_are_on_the_first_page() {
+        let starts = |post_count: u64| -> Vec<Vec<u64>> {
+            let channel = Channel {
+                id: "1".into(),
+                name: "a".into(),
+                post_count,
+            };
+            (0..channel.pages()).map(|n| channel.starts(n)).collect()
+        };
+        assert_eq!(starts(140), [[0]]);
+        assert_eq!(starts(160), [[150, 0]]);
+        assert_eq!(starts(460), [vec![450, 300], vec![150], vec![0]]);
+    }
+
+    #[test]
+    fn channels_that_share_a_name_are_told_apart() {
+        let channel = |id: &str, name: &str| json!({ "id": id, "name": name, "post_count": 1 });
+        let server = json!({ "channels": [
+            channel("1", "General"), channel("2", "art"), channel("3", "general"),
+        ]});
+        let names: Vec<_> = channels_of(&server).into_iter().map(|c| c.name).collect();
+        assert_eq!(names, ["General (1)", "art", "general (3)"]);
+    }
+
+    #[test]
     fn says_what_a_message_is_about() {
         let title = |text: &str| title_of(text, "art");
         assert_eq!(title("\n**New set!**\nmore"), "New set!");
@@ -471,6 +530,18 @@ mod tests {
             html_of("a <b>\nsee https://x.y/?a=1&b=2"),
             r#"<p>a &lt;b&gt;<br>see <a href="https://x.y/?a=1&amp;b=2">https://x.y/?a=1&amp;b=2</a></p>"#
         );
+        // Written so that Discord shows no preview, hides it or shows it bold.
+        for text in [
+            "<https://x.y/#k>",
+            "||https://x.y/#k||",
+            "**https://x.y/#k**",
+        ] {
+            let html = html_of(text);
+            assert!(
+                html.contains(r##"<a href="https://x.y/#k">https://x.y/#k</a>"##),
+                "{html}"
+            );
+        }
         // An embed counts when the text does not have its link already.
         let channel = Channel {
             id: "11".into(),

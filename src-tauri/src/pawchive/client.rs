@@ -25,11 +25,13 @@ pub struct PostsPage {
     /// when the site sent fewer than a full page, not when some of its posts
     /// could not be read.
     pub sent: usize,
+    /// Whether there are more, where that is known.
+    pub more: Option<bool>,
 }
 
 impl PostsPage {
     pub fn full(&self) -> bool {
-        self.sent as u32 >= PAGE_SIZE
+        self.more.unwrap_or(self.sent as u32 >= PAGE_SIZE)
     }
 }
 
@@ -52,7 +54,11 @@ pub(super) fn read_posts(site: Site, items: Vec<serde_json::Value>) -> PostsPage
         .map(|p| normalize_post_on(site, p))
         .filter(|p| seen.insert(format!("{}:{}:{}", p.service, p.creator_id, p.id)))
         .collect();
-    PostsPage { posts, sent }
+    PostsPage {
+        posts,
+        sent,
+        more: None,
+    }
 }
 
 #[derive(Debug, Clone, thiserror::Error, PartialEq)]

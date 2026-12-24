@@ -83,6 +83,10 @@ pub fn creators(
     let goes = |service: &str, id: &str| {
         target(service).filter(|service| ready.contains(&(service.clone(), id.to_string())))
     };
+    for (service, id) in &ready {
+        let old = format!("{}:{id}", qualify(from, service));
+        store.copy_marks(&old, &format!("{service}:{id}"))?;
+    }
     watcher.update(|entries| {
         let mut keys: HashSet<String> = entries.iter().map(|e| e.key.clone()).collect();
         for entry in entries.iter_mut() {

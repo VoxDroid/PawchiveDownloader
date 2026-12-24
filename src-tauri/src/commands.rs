@@ -2599,6 +2599,15 @@ mod tests {
             json!({ "key": "c:fanbox@kemono:5", "title": "Elm", "note": "nice" }),
         );
 
+        let store = &rig.core.store;
+        for id in [
+            "patreon@kemono:1:51",
+            "patreon@kemono:1:50",
+            "patreon@kemono:11:5",
+        ] {
+            store.record_post(id, "T", 1).unwrap();
+            store.mark_seen(id, 1).unwrap();
+        }
         let go = |apply: bool| {
             rig.ok(
                 "move_creators",
@@ -2634,10 +2643,9 @@ mod tests {
             (&moved["service"], &moved["autoDownload"]),
             (&json!("patreon"), &json!(true))
         );
-        // What was new is looked for on the other site.
         assert_eq!(
-            (&moved["seenIds"], &moved["newPosts"]),
-            (&json!(["50"]), &json!([]))
+            (&moved["seenIds"], &moved["newPosts"][0]["id"]),
+            (&json!(["51", "50"]), &json!("51"))
         );
         assert_eq!(moved["lastCheckedAt"], 5);
         let favorites = rig.ok("list_favorites", json!({}));
@@ -2656,6 +2664,16 @@ mod tests {
             .iter()
             .find(|f| f["key"] == "c:fanbox:5");
         assert_eq!(elm.unwrap()["note"], "nice");
+        // Posts downloaded and opened there are known here.
+        let posts = [
+            "patreon:1:51",
+            "patreon:1:50",
+            "patreon:11:5",
+            "patreon@kemono:1:51",
+        ];
+        let posts = posts.map(String::from);
+        assert_eq!(store.known_posts(&posts).len(), 3);
+        assert_eq!(store.seen_posts(&posts).len(), 3);
         // What is on both lists stays, and is only named.
         assert_eq!(go(true)["ready"], json!([]));
 

@@ -137,6 +137,19 @@ test('a link to a tag follows that tag, next to the creator', async ({ page }) =
   await expect(card(page, 'Lumen Studio')).toHaveCount(1);
 });
 
+test('a link to a Discord channel follows it by its name', async ({ page }) => {
+  const channels = [{ id: '11', name: 'art' }];
+  const creator = { id: '9', service: 'discord@kemono', name: 'Den', channels };
+  await answer(page, { get_creator: { value: { creator, watched: false, favorite: false } } });
+  await open(page, '/#watchlist', 'Watchlist');
+  const server = 'https://kemono.cr/discord/server/9';
+  await linkField(page).fill(`${server}/11 ${server}/12`);
+  await button(page, 'Watch').click();
+  await expect(toast(page, 'Added 2 creators')).toBeVisible();
+  const tags = (await calls(page, 'add_watch')).map((c) => c.tag);
+  expect(tags).toEqual(['art', '12']);
+});
+
 test('a creator that cannot be looked up is watched under its number', async ({ page }) => {
   await open(page, '/#watchlist', 'Watchlist');
   await linkField(page).fill('https://pawchive.pw/patreon/user/31337/post/5');

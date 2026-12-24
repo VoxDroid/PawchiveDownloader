@@ -96,11 +96,11 @@
     }
     let added = 0;
     for (const { service, creatorId, tag } of creators.values()) {
-      const name = await api
-        .getCreator(service, creatorId)
-        .then((v) => v.creator.name)
-        .catch(() => creatorId);
-      if (await api.addWatch(service, creatorId, name, tag).catch(() => false)) added += 1;
+      const found = await api.getCreator(service, creatorId).catch(() => null);
+      const name = found?.creator.name ?? creatorId;
+      // (A link has the id of a Discord channel, the list its name.)
+      const followed = found?.creator.channels?.find((c) => c.id === tag)?.name ?? tag;
+      if (await api.addWatch(service, creatorId, name, followed).catch(() => false)) added += 1;
     }
     return added;
   }

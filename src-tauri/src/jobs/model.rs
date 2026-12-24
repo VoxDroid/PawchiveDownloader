@@ -163,7 +163,8 @@ impl JobOptions {
                 ContentFormat::None
             },
             save_metadata: extras && o.save_metadata.unwrap_or(s.save_metadata),
-            save_links: extras && s.save_links,
+            // (That list has a second one, of the outside links.)
+            save_links: (extras || !files) && s.save_links,
             save_comments: extras && o.save_comments.unwrap_or(s.save_comments),
             save_announcements: extras && o.save_announcements.unwrap_or(s.save_announcements),
             save_older: files && o.save_older.unwrap_or(s.save_older),

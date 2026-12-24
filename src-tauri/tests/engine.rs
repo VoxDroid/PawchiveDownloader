@@ -4043,7 +4043,11 @@ impl Shelf {
         if at.ends_with("/posts") {
             let from = r.url.query_pairs().find(|(k, _)| k == "o");
             let from: usize = from.unwrap().1.parse().unwrap();
-            let page: Vec<_> = posts.iter().skip(from).take(50).collect();
+            let mut page: Vec<_> = posts.iter().skip(from).take(50).cloned().collect();
+            // Of a post with an excerpt the list has no more than that.
+            for post in page.iter_mut().filter(|p| p["substring"].is_string()) {
+                post.as_object_mut().unwrap().remove("content");
+            }
             return ok.set_body_json(page);
         }
         let id = at.rsplit('/').next().unwrap();
@@ -4470,12 +4474,19 @@ async fn a_link_list_names_what_is_on_other_hosts_once() {
     for (id, content) in texts {
         let mut p = post(id, &format!("Post {id}"), &[]);
         p["content"] = json!(content);
+        p["substring"] = json!("Hello");
         shelf.posts.lock().unwrap().push(p);
     }
     let links = JobOverrides {
         mode: Some(DownloadMode::Links),
         ..Default::default()
     };
+    // Not for those who want no links saved.
+    env.core.settings.write().save_links = false;
+    let id = env.core.engine.create(creator_request(links.clone()));
+    env.wait(&id).await;
+    assert!(saved_names(&env).is_empty());
+    env.core.settings.write().save_links = true;
     let id = env.core.engine.create(creator_request(links));
     let job = env.wait(&id).await;
     assert_eq!((job.status, job.stats.done), (JobStatus::Done, 1));

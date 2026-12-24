@@ -601,7 +601,7 @@ fn plan_items(
     if options.save_metadata {
         texts.push(("post.json", metadata_json(post, creator)));
     }
-    if options.save_links && !already_saved {
+    if options.save_links && options.mode != DownloadMode::Links && !already_saved {
         if let Some(text) = links_text(&post.title, &post.url, &post.links, &post.passwords) {
             texts.push(("links.txt", text));
         }
@@ -872,6 +872,9 @@ pub fn list_links(job: &mut Job, post: &Post, mut items: Vec<Item>, now_ms: i64)
     });
     add_to_list(job, post, ("job:links", "file links.txt"), found, now_ms);
 
+    if !job.options.save_links {
+        return items;
+    }
     const OUTSIDE: &str = "job:outside";
     let listed = job.items.iter().find_map(|i| match &i.kind {
         ItemKind::Links { urls } if i.id == OUTSIDE => Some(urls),
