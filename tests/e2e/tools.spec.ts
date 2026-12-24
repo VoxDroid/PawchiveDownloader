@@ -538,3 +538,55 @@ test.describe('reading the saved files', () => {
     await expect(page).toHaveTitle(/^Downloads/);
   });
 });
+
+test.describe('moving to another site', () => {
+  const tool = (page: Page) => page.getByRole('region', { name: 'Move to another site' });
+  const look = (page: Page) => tool(page).getByRole('button', { name: 'See who can move' });
+  const toast = (page: Page, text: string) => page.locator('.toast').filter({ hasText: text });
+
+  test('says who can move, and moves them when told to', async ({ page }) => {
+    const found = { ready: ['Aster Vale', 'Cedar'], already: ['Birch'], missing: ['Dune', 'Elm'] };
+    await answer(page, { move_creators: { value: found } });
+    await page.goto('/#tools');
+    await look(page).click();
+    await expect(tool(page).getByText('2 creators can move')).toBeVisible();
+    await expect(tool(page).getByText('Aster Vale, Cedar')).toBeVisible();
+    await expect(tool(page).getByText('1 creator is on your lists for both sites')).toBeVisible();
+    await expect(tool(page).getByText('2 creators are not on Pawchive and stay')).toBeVisible();
+    await tool(page).getByRole('button', { name: 'Move to Pawchive' }).click();
+    await expect(toast(page, '2 creators moved to Pawchive')).toBeVisible();
+    await expect(tool(page).getByText('Aster Vale, Cedar')).toHaveCount(0);
+    const way = { from: 'kemono', to: 'pawchive' };
+    expect(await calls(page, 'move_creators')).toEqual([
+      { ...way, apply: false },
+      { ...way, apply: true },
+    ]);
+  });
+
+  test('works the other way round, and says when there is nobody', async ({ page }) => {
+    await page.goto('/#tools');
+    await look(page).click();
+    await expect(
+      tool(page).getByText('You follow and starred no creators on Kemono.'),
+    ).toBeVisible();
+    await tool(page).getByText('Pawchive to Kemono').click();
+    await expect(tool(page).getByText('no creators on Kemono')).toHaveCount(0);
+    await look(page).click();
+    await tool(page).getByRole('button', { name: 'Move to Kemono' }).click();
+    await expect(toast(page, 'moved to Kemono')).toBeVisible();
+    await answer(page, { move_creators: { fail: 'broken' } });
+    await look(page).click();
+    await expect(toast(page, 'broken')).toBeVisible();
+  });
+
+  test('an answer for the other direction is not shown', async ({ page }) => {
+    await page.goto('/#tools');
+    const value = { ready: ['Late'], already: [], missing: [] };
+    const come = await late(page, 'move_creators', { value });
+    await look(page).click();
+    await tool(page).getByText('Pawchive to Kemono').click();
+    await come();
+    await expect(look(page)).toBeEnabled();
+    await expect(tool(page).getByText('Late')).toHaveCount(0);
+  });
+});

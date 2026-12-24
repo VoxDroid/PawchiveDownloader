@@ -24,6 +24,7 @@
     { id: 'preview', group: 'features' },
     { id: 'watch', group: 'features' },
     { id: 'favorites', group: 'features' },
+    { id: 'move', group: 'features' },
     { id: 'filters', group: 'features' },
     { id: 'naming', group: 'features' },
     { id: 'organize', group: 'features' },

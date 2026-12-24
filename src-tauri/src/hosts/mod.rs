@@ -643,11 +643,12 @@ async fn gofile_page(
         Some(other) => return Err(HostError::Refused(other.to_string())),
         None => return Err(HostError::Refused("unexpected answer".into())),
     }
-    let shut = v["data"]["canAccess"] == false;
+    if v["data"]["canAccess"] != false {
+        return Ok(v);
+    }
     match v["data"]["passwordStatus"].as_str() {
-        Some("passwordRequired" | "passwordWrong") if shut => Err(HostError::Locked),
-        _ if shut => Err(HostError::NotFound),
-        _ => Ok(v),
+        Some("passwordRequired" | "passwordWrong") => Err(HostError::Locked),
+        _ => Err(HostError::NotFound),
     }
 }
 

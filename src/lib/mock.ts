@@ -1171,6 +1171,26 @@ export function createMockBackend(): Backend {
       );
       return null;
     },
+    move_creators: ({ from, to, apply }) => {
+      const at = (service: string) => service.split('@')[1] ?? 'pawchive';
+      const names = [...watch, ...favorites.filter((f) => f.kind === 'creator')]
+        .filter((c) => at(c.service) === from)
+        .map((c) => ('name' in c ? c.name : c.title));
+      if (apply) {
+        const moved = (service: string) => {
+          const bare = service.split('@')[0]!;
+          return to === 'pawchive' ? bare : `${bare}@${to}`;
+        };
+        const go = <T extends { key: string; service: string }>(c: T): T => {
+          if (at(c.service) !== from || c.key.startsWith('p:')) return c;
+          const service = moved(c.service);
+          return { ...c, service, key: c.key.replace(c.service, service) };
+        };
+        watch = watch.map(go);
+        favorites = favorites.map(go);
+      }
+      return { ready: [...new Set(names)], already: [], missing: [] };
+    },
     health_check: () => {
       health = { ...notRead, phase: 'reading', total: 2214 };
       return null;

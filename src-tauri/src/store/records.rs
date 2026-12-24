@@ -207,6 +207,22 @@ impl WatchEntry {
         }
     }
 
+    /// Follows the same creator on another site. Posts are numbered alike
+    /// there, so what was seen stays seen; what is new is looked for again,
+    /// as the other site may not have it.
+    pub fn move_to(&mut self, service: &str) {
+        self.key = watch_key(service, &self.creator_id, self.tag.as_deref());
+        self.service = service.into();
+        let new: HashSet<String> = self.new_posts.drain(..).map(|p| p.id).collect();
+        self.seen_ids.retain(|id| !new.contains(id));
+        // (A failed check was the other site's.)
+        if self.error.take().is_some() {
+            self.last_checked_at = None;
+        }
+        self.updated_seen = None;
+        self.late_checked_at = None;
+    }
+
     /// Applies a fresh first page of posts (newest first). The first check
     /// only records a baseline, so following a creator does not flag their
     /// whole back catalogue as new. Returns the posts found new this time.
@@ -320,6 +336,15 @@ impl Favorite {
         }
     }
 
+    /// The same creator on another site, with the note and dates.
+    pub fn on(&self, service: &str) -> Self {
+        Self {
+            key: format!("c:{service}:{}", self.creator_id),
+            service: service.into(),
+            ..self.clone()
+        }
+    }
+
     pub fn post(
         service: &str,
         creator_id: &str,
@@ -353,6 +378,15 @@ impl Favorite {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_creator_moved_after_a_failed_check_starts_anew() {
+        let mut entry = WatchEntry::new("patreon@kemono", "7", None, "Cat", 0);
+        entry.last_checked_at = Some(1);
+        entry.error = Some("down".into());
+        entry.move_to("patreon");
+        assert_eq!(entry, WatchEntry::new("patreon", "7", None, "Cat", 0));
+    }
     use crate::pawchive::normalize::normalize_post;
 
     fn posts(ids: &[&str]) -> Vec<Post> {

@@ -2179,7 +2179,9 @@ impl Engine {
         if !archive && category_of(&ext) == FileCategory::Archive {
             return None;
         }
-        tokio::fs::create_dir_all(to.parent()?).await.ok()?;
+        // (Without its folder the copy fails.)
+        let folder = to.parent().unwrap_or(to);
+        let _ = tokio::fs::create_dir_all(folder).await;
         let size = tokio::fs::copy(&from, to).await.ok()?;
         let found = super::transfer::sha256_file(to.to_path_buf()).await.ok()?;
         if found.eq_ignore_ascii_case(hash) {
@@ -4886,9 +4888,20 @@ mod tests {
         assert_eq!(store.path_of(&hash), Some(first.clone()));
         assert_eq!(run(&rig.core, "j", "a.png").await, "skipped Duplicate");
 
+        // Its name is taken while it is copied: that is said.
+        std::fs::remove_file(rig.out().join("A [1]/a.png")).unwrap();
+        let target = rig.out().join("A [1]/late.png");
+        let taken = target.clone();
+        let part = part_path(&target);
+        let _step = crate::seam::testing::at("hash", part.display(), move |_| {
+            put(&taken.join("in the way"), b"x");
+        });
+        queue(&rig.core, "late", vec![own(file("late.png", Some(&hash)))]);
+        let end = run(&rig.core, "late", "late.png").await;
+        assert!(end.starts_with("failed Disk"), "{end}");
+
         // Changed since, it is no copy to make: the site is asked.
         put(Path::new(&first), b"edited");
-        std::fs::remove_file(rig.out().join("A [1]/a.png")).unwrap();
         assert_eq!(run(&rig.core, "j", "a.png").await, "failed Status(404)");
     }
 

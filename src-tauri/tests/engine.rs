@@ -4456,6 +4456,43 @@ async fn a_list_of_the_files_addresses_is_saved_instead_of_the_files() {
     assert_eq!(read("file links.txt"), [url(&a), url(&b), url(&c)].concat());
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_link_list_names_what_is_on_other_hosts_once() {
+    let env = env().await;
+    let shelf = Shelf::on(&env).await;
+    let mega = "https://mega.nz/folder/abc#key";
+    let texts = [
+        ("1", format!("<p>{mega}</p><p>Password: hunter2</p>")),
+        ("2", format!("<p>{mega} https://pixeldrain.com/u/xyz</p>")),
+        ("3", format!("<p>Again {mega}</p>")),
+        ("4", "<p>Nothing here</p>".to_string()),
+    ];
+    for (id, content) in texts {
+        let mut p = post(id, &format!("Post {id}"), &[]);
+        p["content"] = json!(content);
+        shelf.posts.lock().unwrap().push(p);
+    }
+    let links = JobOverrides {
+        mode: Some(DownloadMode::Links),
+        ..Default::default()
+    };
+    let id = env.core.engine.create(creator_request(links));
+    let job = env.wait(&id).await;
+    assert_eq!((job.status, job.stats.done), (JobStatus::Done, 1));
+    let name = "Pawchive/Aster Vale (patreon)/outside links.txt";
+    assert_eq!(saved_names(&env), [name]);
+    let text = std::fs::read_to_string(env.out().join(name)).unwrap();
+    assert_eq!(text.matches(mega).count(), 1, "{text}");
+    for part in [
+        "https://pixeldrain.com/u/xyz",
+        "Passwords\nhunter2",
+        "patreon/user/7/post/",
+    ] {
+        assert!(text.contains(part), "{text}");
+    }
+    assert!(!text.contains("Post 4"));
+}
+
 /// What is in an archive, by name.
 fn entries_of(archive: &Path) -> Vec<(String, Vec<u8>)> {
     use std::io::Read;

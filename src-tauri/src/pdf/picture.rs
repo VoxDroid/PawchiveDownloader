@@ -77,7 +77,8 @@ fn jpeg_head(file: &[u8]) -> Option<(u32, u32, u8)> {
                 let named = |n: usize, name| file.get(at + 10 + 3 * n) == Some(&name);
                 let plain = named(0, b'R') && named(1, b'G') && named(2, b'B');
                 let fits = file[at + 4] == 8 && matches!(colors, 1 | 3) && !plain;
-                let (height, width) = (two(at + 5)? as u32, two(at + 7)? as u32);
+                let side = |at: usize| u32::from(file[at]) << 8 | u32::from(file[at + 1]);
+                let (height, width) = (side(at + 5), side(at + 7));
                 // Programs are strict with one that is cut off: it is unpacked, as
                 // far as it goes, and packed again.
                 // (A small copy before this place has an end of its own.)
@@ -438,5 +439,9 @@ mod tests {
         bmp[18..22].copy_from_slice(&60_000u32.to_le_bytes());
         bmp[22..26].copy_from_slice(&60_000u32.to_le_bytes());
         assert!(prepare(bmp, false).is_err());
+        // None wide and high.
+        let mut gif = saved(&slope(2, 2), ImageFormat::Gif);
+        gif[6..10].fill(0);
+        assert_eq!(prepare(gif, false).err().unwrap(), "empty");
     }
 }

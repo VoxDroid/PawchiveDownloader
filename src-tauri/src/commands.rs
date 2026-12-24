@@ -799,6 +799,32 @@ pub fn health_stop(core: State<'_, Core_>) {
     core.health.stop();
 }
 
+/// Which followed creators and favorites another site has too; with `apply`
+/// they are moved there.
+#[tauri::command]
+pub async fn move_creators(
+    core: State<'_, Core_>,
+    from: Site,
+    to: Site,
+    apply: bool,
+) -> R<crate::moving::Moved> {
+    let cancel = CancellationToken::new();
+    let directory = core.directory(to);
+    interactive(directory.ensure(&core.client, now_ms(), false, &cancel))
+        .await
+        .map_err(api)?;
+    let moved = crate::moving::creators(&core.store, &core.watcher, directory, (from, to), apply)?;
+    if apply {
+        core.log.info(format!(
+            "Moved {} creators from {} to {}",
+            moved.ready.len(),
+            from.name(),
+            to.name()
+        ));
+    }
+    Ok(moved)
+}
+
 /// Sets the damaged files aside and downloads their posts again.
 #[tauri::command(async)]
 pub fn health_repair(core: State<'_, Core_>) -> R<crate::health::Repair> {
@@ -2522,6 +2548,123 @@ mod tests {
     }
 
     #[test]
+    fn followed_creators_move_to_a_site_that_has_them() {
+        let rig = rig();
+        let creators = [
+            ("1", "patreon"),
+            ("2", "fanbox"),
+            ("3", "patreon"),
+            ("5", "fanbox"),
+        ];
+        let creators =
+            creators.map(|(id, service)| json!({ "id": id, "name": "x", "service": service }));
+        rig.serve("/api/v1/creators", json!(creators));
+        let watch = |service: &str, id: &str, tag: Option<&str>, name: &str| {
+            let args = json!({ "service": service, "creatorId": id, "tag": tag, "name": name });
+            assert_eq!(rig.ok("add_watch", args), true);
+        };
+        let star = |service: &str, id: &str, post: Option<&str>, title: &str| {
+            let input =
+                json!({ "service": service, "creatorId": id, "postId": post, "title": title });
+            rig.ok("add_favorite", json!({ "input": input }));
+        };
+        watch("patreon@kemono", "1", None, "Aster");
+        watch("patreon@kemono", "1", Some("Art"), "Aster");
+        watch("patreon", "1", None, "Aster");
+        // (The other site has this number for somebody else.)
+        watch("fanbox@kemono", "3", None, "Birch");
+        watch("patreon@coomer", "3", None, "Cedar");
+        watch("fanbox@kemono", "2", None, "Dune");
+        watch("fanbox", "2", None, "Dune");
+        star("fanbox@kemono", "5", None, "Elm");
+        star("patreon@kemono", "1", None, "Aster");
+        star("patreon", "1", None, "Aster");
+        star("patreon@kemono", "1", Some("9"), "A post");
+        rig.core
+            .watcher
+            .update(|entries| {
+                let entry = &mut entries[1];
+                entry.auto_download = true;
+                entry.seen_ids = vec!["51".into(), "50".into()];
+                entry.new_posts = serde_json::from_value(
+                    json!([{ "id": "51", "title": "New", "published": null, "files": 1 }]),
+                )
+                .unwrap();
+                entry.last_checked_at = Some(5);
+                entries[3].error = Some("down".into());
+            })
+            .unwrap();
+        rig.ok(
+            "update_favorite",
+            json!({ "key": "c:fanbox@kemono:5", "title": "Elm", "note": "nice" }),
+        );
+
+        let go = |apply: bool| {
+            rig.ok(
+                "move_creators",
+                json!({ "from": "kemono", "to": "pawchive", "apply": apply }),
+            )
+        };
+        let expected =
+            json!({ "ready": ["Elm", "Aster"], "already": ["Dune"], "missing": ["Birch"] });
+        let keys = |list: Value| -> Vec<String> {
+            let of = |v: &Value| v["key"].as_str().unwrap().to_string();
+            let mut keys: Vec<String> = list.as_array().unwrap().iter().map(of).collect();
+            keys.sort();
+            keys
+        };
+        let before = keys(rig.ok("list_watch", json!({})));
+        assert_eq!(go(false), expected);
+        assert_eq!(keys(rig.ok("list_watch", json!({}))), before, "only looked");
+        assert_eq!(go(true), expected);
+        assert_eq!(
+            keys(rig.ok("list_watch", json!({}))),
+            [
+                "fanbox:2",
+                "fanbox@kemono:2",
+                "fanbox@kemono:3",
+                "patreon:1",
+                "patreon:1?art",
+                "patreon@coomer:3",
+                "patreon@kemono:1",
+            ]
+        );
+        let moved = &rig.ok("list_watch", json!({}))[1];
+        assert_eq!(
+            (&moved["service"], &moved["autoDownload"]),
+            (&json!("patreon"), &json!(true))
+        );
+        // What was new is looked for on the other site.
+        assert_eq!(
+            (&moved["seenIds"], &moved["newPosts"]),
+            (&json!(["50"]), &json!([]))
+        );
+        assert_eq!(moved["lastCheckedAt"], 5);
+        let favorites = rig.ok("list_favorites", json!({}));
+        assert_eq!(
+            keys(favorites.clone()),
+            [
+                "c:fanbox:5",
+                "c:patreon:1",
+                "c:patreon@kemono:1",
+                "p:patreon@kemono:1:9"
+            ]
+        );
+        let elm = favorites
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|f| f["key"] == "c:fanbox:5");
+        assert_eq!(elm.unwrap()["note"], "nice");
+        // What is on both lists stays, and is only named.
+        assert_eq!(go(true)["ready"], json!([]));
+
+        block(rig.server.reset());
+        let back = json!({ "from": "pawchive", "to": "kemono", "apply": false });
+        assert_eq!(rig.fail("move_creators", back), "not-found");
+    }
+
+    #[test]
     fn creators_are_found_in_the_site_list() {
         let rig = rig();
         rig.serve(
@@ -3290,6 +3433,11 @@ mod tests {
             ),
             ("get_creator", "creatorId", creator("creatorId")),
             ("get_linked_accounts", "creatorId", creator("creatorId")),
+            (
+                "move_creators",
+                "apply",
+                json!({ "from": "kemono", "to": "pawchive", "apply": 5 }),
+            ),
             (
                 "search_creators",
                 "site",

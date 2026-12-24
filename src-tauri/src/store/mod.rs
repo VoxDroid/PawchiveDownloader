@@ -1064,7 +1064,7 @@ mod failure_tests {
             .execute_batch(
                 "DROP TABLE kv; DROP TABLE jobs; DROP TABLE files; DROP TABLE posts;
                  DROP TABLE history; DROP TABLE watch; DROP TABLE favorites;
-                 DROP TABLE seen;",
+                 DROP TABLE seen; DROP TABLE copies;",
             )
             .unwrap();
         let one = ["x".to_string()];
@@ -1076,6 +1076,7 @@ mod failure_tests {
         assert!(store.load_jobs().is_empty());
         assert!(store.known_hashes(&one).is_empty());
         assert!(store.known_posts(&one).is_empty());
+        assert!(store.known_in("p", &one).is_empty());
         assert!(store.seen_posts(&one).is_empty());
         assert!(store.list_known_files().is_empty());
         assert!(store.list_known_files_with_time().is_empty());

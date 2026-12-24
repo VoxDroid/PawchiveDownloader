@@ -104,6 +104,15 @@ test('a picture is dragged to its place', async ({ page }) => {
     '03_page.png',
     '01_page.png',
   ]);
+  // The other way, and there and back again.
+  await page.mouse.move(...(await at(2)));
+  await page.mouse.down();
+  await page.mouse.move(...(await at(1)), { steps: 4 });
+  await page.mouse.move(...(await at(0)), { steps: 4 });
+  await page.mouse.move(...(await at(1)), { steps: 4 });
+  await page.mouse.move(...(await at(2)), { steps: 4 });
+  await page.mouse.up();
+  expect(await name(2)).toBe('01_page.png');
   // Letting go does not leave it out, and passing over others does nothing.
   await expect(pictures(page).nth(2)).toHaveAttribute('aria-pressed', 'true');
   await page.mouse.move(...(await at(0)), { steps: 4 });
@@ -240,8 +249,11 @@ test('without pictures, or without an answer, it says so', async ({ page }) => {
 
 test('the work can be followed, stopped and left', async ({ page }) => {
   await pdf(page);
-  await says(page, 'making', { done: 3 });
+  // Just begun, it is not known how many there are.
+  await says(page, 'making', { done: 0, total: 0 });
   await make(page).click();
+  await expect(bar(page).getByRole('progressbar')).toHaveAttribute('aria-valuenow', '0');
+  await says(page, 'making', { done: 3 });
   await expect(bar(page).getByText('3 of 9 pictures')).toBeVisible();
   // It is still there after a look elsewhere; a look that fails is repeated.
   await page.getByRole('button', { name: 'All tools' }).click();
@@ -309,4 +321,33 @@ test('on a phone it says where the PDF is, and the button stays in view', async 
   await expect(bar(page).getByText('Saved in')).toBeVisible();
   await expect(bar(page).getByRole('button', { name: 'Show in folder' })).toHaveCount(0);
   await expect(make(page)).toBeInViewport({ ratio: 1 });
+});
+
+test('title pages take any title', async ({ page }) => {
+  // (What was chosen last time cannot be read, or not all of it.)
+  const keep = (text: string) =>
+    page.addInitScript((text) => localStorage.setItem('pdl.pdf', text), text);
+  await keep('{');
+  await pdf(page);
+  await expect(choice(page, 'Picture')).toHaveAttribute('aria-checked', 'true');
+  await keep(JSON.stringify({ paper: 'A9', titles: true, together: true, split: '5' }));
+  const some = library(3);
+  some.posts[0]!.title = `${'長い題名'.repeat(80)} and some words after it`;
+  some.posts[1]!.title = ' ';
+  await answer(page, { library_media: { value: some } });
+  await page.reload();
+  await expect(choice(page, 'Picture')).toHaveAttribute('aria-checked', 'true');
+  await expect(page.getByRole('switch', { name: 'Title pages' })).toBeChecked();
+  await make(page).click();
+  await expect.poll(async () => (await times(page, 'pdf_make')) > 0).toBe(true);
+  const covers = (await asked(page)).documents.map((d) => d.chapters.map((c) => c.cover));
+  expect(covers[0]).toHaveLength(3);
+  expect(new Set(covers[0]).size).toBe(3);
+  // All in one, of a single post: it has the name of the post.
+  await box(page, 'All posts').click();
+  await box(page, 'Post 2').click();
+  await make(page).click();
+  await expect
+    .poll(async () => (await asked(page)).documents.map((d) => d.name))
+    .toEqual(['Aster - Post 2']);
 });

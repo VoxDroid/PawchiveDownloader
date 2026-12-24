@@ -858,10 +858,10 @@ pub fn creator_folder(options: &JobOptions, creator: &CreatorInfo, now_ms: i64) 
     build_folder_path(&shared.join("/"), &ctx)
 }
 
-/// Takes the addresses of a post's files into the job's list of them. What
-/// is left are the files that are not in it, to say why.
+/// Takes the addresses of a post's files into the job's list of them, and its
+/// links to other hosts into a second one, with the passwords it mentions.
+/// What is left are the files that are not in a list, to say why.
 pub fn list_links(job: &mut Job, post: &Post, mut items: Vec<Item>, now_ms: i64) -> Vec<Item> {
-    const ID: &str = "job:links";
     let mut found = Vec::new();
     items.retain(|i| match &i.kind {
         ItemKind::File { source, .. } if i.status == ItemStatus::Pending => {
@@ -870,28 +870,55 @@ pub fn list_links(job: &mut Job, post: &Post, mut items: Vec<Item>, now_ms: i64)
         }
         _ => true,
     });
-    if found.is_empty() {
-        return items;
+    add_to_list(job, post, ("job:links", "file links.txt"), found, now_ms);
+
+    const OUTSIDE: &str = "job:outside";
+    let listed = job.items.iter().find_map(|i| match &i.kind {
+        ItemKind::Links { urls } if i.id == OUTSIDE => Some(urls),
+        _ => None,
+    });
+    // Creators often repeat a link under every post: the first one counts.
+    let is_new = |link: &&String| {
+        let mut lines = listed.into_iter().flatten().flat_map(|text| text.lines());
+        !lines.any(|line| line == link.as_str())
+    };
+    let links: Vec<String> = post.links.iter().filter(is_new).cloned().collect();
+    let text = links_text(&post.title, &post.url, &links, &post.passwords);
+    let texts = text.into_iter().collect();
+    add_to_list(job, post, (OUTSIDE, "outside links.txt"), texts, now_ms);
+    items
+}
+
+/// Adds lines to one of the job's lists, which is made with the first ones.
+fn add_to_list(
+    job: &mut Job,
+    post: &Post,
+    (id, file): (&str, &str),
+    mut lines: Vec<String>,
+    now_ms: i64,
+) {
+    if lines.is_empty() {
+        return;
     }
     let name = if job.post_count == 0 && !post.title.is_empty() {
         let title = sanitize_segment(&post.title, "post");
-        format!("{title} - file links.txt")
+        format!("{title} - {file}")
     } else {
-        "file links.txt".to_string()
+        file.to_string()
     };
-    let at = job.items.iter().position(|i| i.id == ID);
+    let at = job.items.iter().position(|i| i.id == id);
     let mut list = match at {
         Some(at) => job.items.remove(at),
         None => {
             let kind = ItemKind::Links { urls: Vec::new() };
-            let mut list = base_item(post, ID.into(), String::new(), String::new(), kind);
+            let mut list = base_item(post, id.into(), String::new(), String::new(), kind);
             // It is no part of a single post.
             list.post.post_id = String::new();
             list
         }
     };
     if let ItemKind::Links { urls } = &mut list.kind {
-        urls.append(&mut found);
+        urls.append(&mut lines);
     }
     // With files of several creators it is in none of their folders.
     let one = (&list.post.service, &list.post.creator_id) == (&post.service, &post.creator_id);
@@ -904,7 +931,6 @@ pub fn list_links(job: &mut Job, post: &Post, mut items: Vec<Item>, now_ms: i64)
     list.path = sanitize_path(path.trim_start_matches('/'));
     list.label = name;
     job.items.push(list);
-    items
 }
 
 /// The item that saves a creator's announcements.

@@ -197,7 +197,7 @@
   "help.batch.title": "File par lot et import de liens",
   "help.batch.body": "Lot (Ctrl+Maj+B) accepte autant de liens que vous voulez : collez-les, importez un fichier texte ou glissez-les sur la fenêtre. Chaque lien de créateur devient un téléchargement de ce créateur ; les publications d'un même créateur sont regroupées en un téléchargement.",
   "help.formats.title": "Formats de téléchargement",
-  "help.formats.body": "Fichiers séparés enregistre chaque publication dans son propre dossier, nommé selon les modèles des paramètres. ZIP écrit une archive par publication, sans limite de taille ; les paramètres peuvent découper les très grosses publications en parties.\nMiniatures n'enregistre que les aperçus et le texte. C'est la solution de repli quand les serveurs de médias de Pawchive sont hors service.\nBD réunit les images de chaque publication dans un fichier CBZ, pour les lecteurs de BD. Liste de liens n'enregistre qu'un fichier texte avec l'adresse de chaque fichier, pour un autre logiciel de téléchargement.",
+  "help.formats.body": "Fichiers séparés enregistre chaque publication dans son propre dossier, nommé selon les modèles des paramètres. ZIP écrit une archive par publication, sans limite de taille ; les paramètres peuvent découper les très grosses publications en parties.\nMiniatures n'enregistre que les aperçus et le texte. C'est la solution de repli quand les serveurs de médias de Pawchive sont hors service.\nBD réunit les images de chaque publication dans un fichier CBZ, pour les lecteurs de BD. Liste de liens n'enregistre qu'un fichier texte avec l'adresse de chaque fichier, pour un autre logiciel de téléchargement. Les liens vers Mega, Google Drive et d'autres hébergeurs vont dans un second fichier.",
   "help.queue.title": "La file de téléchargement",
   "help.queue.body": "Les téléchargements s'exécutent dans l'ordre de la file, jusqu'au nombre de téléchargements simultanés des paramètres. Montez un téléchargement en attente, ou placez-le en tête, pour qu'il démarre plus tôt.\nLa pause conserve les fichiers à moitié téléchargés ; Reprendre les continue. Les fichiers en échec sont réessayés automatiquement avec des pauses croissantes, et vous pouvez aussi les relancer depuis la liste des éléments. La liste des éléments d'un téléchargement avec des échecs dit pourquoi et que faire.",
   "help.resume.title": "Reprise et sommes de contrôle",
@@ -638,7 +638,7 @@
   "help.source.body": "Dans Outils, « D'où vient ce fichier ? » retrouve les publications où se trouvait un fichier, même s'il a été renommé. Sur un ordinateur, vous pouvez aussi déposer le fichier n'importe où sur la fenêtre.\nSeules les copies exactes peuvent être retrouvées. Une image redimensionnée, retouchée ou envoyée par une messagerie est un autre fichier, même si elle paraît identique.\nLe fichier lui-même n'est envoyé nulle part. Les sites reçoivent seulement son empreinte (SHA-256), un long nombre calculé à partir de son contenu.",
   "creator.watchTag": "Suivre ce tag",
   "options.linkList": "Liste de liens",
-  "options.linkListHint": "Enregistre un fichier texte avec l'adresse de chaque fichier, pour un autre logiciel de téléchargement. Les fichiers eux-mêmes ne sont pas téléchargés.",
+  "options.linkListHint": "Enregistre un fichier texte avec l'adresse de chaque fichier, pour un autre logiciel de téléchargement. Les fichiers eux-mêmes ne sont pas téléchargés. Les liens vers Mega, Google Drive et d'autres hébergeurs vont dans un second fichier.",
   "skip.gone": "N'est plus sur le site ; redemandé après une semaine",
   "filter.keywordsAllHint": "Tous ces mots ; Entrée en ajoute un",
   "filter.match": "Combien de ces mots",
@@ -760,5 +760,24 @@
   "settings.completeFoldersHint": "Un même fichier est souvent publié deux fois. Normalement, il est enregistré une seule fois. Avec cette option, le dossier de chaque post est complet : le fichier est copié sur votre disque, sans être téléchargé à nouveau. Prend plus de place.",
   "creator.channel": "Salon",
   "creator.allChannels": "Tous les salons",
-  "creator.watchChannel": "Suivre ce salon"
+  "creator.watchChannel": "Suivre ce salon",
+  "move.title": "Passer à un autre site",
+  "move.body": "Les créateurs que vous suivez ou avez en favoris sur un site peuvent passer sur l'autre en une fois, avec leurs réglages, vos notes et ce que vous avez déjà vu. Vous voyez d'abord qui est sur les deux. Les publications favorites et les fichiers enregistrés restent tels quels.",
+  "move.direction": "D'où vers où",
+  "move.way": "De {from} à {to}",
+  "move.look": "Voir qui peut passer",
+  "move.ready": ["{count} créateur peut passer", "{count} créateurs peuvent passer"],
+  "move.apply": "Passer à {site}",
+  "move.already": [
+    "{count} créateur est déjà dans vos listes pour les deux sites",
+    "{count} créateurs sont déjà dans vos listes pour les deux sites"
+  ],
+  "move.missing": [
+    "{count} créateur n'est pas sur {site} et reste",
+    "{count} créateurs ne sont pas sur {site} et restent"
+  ],
+  "move.nothing": "Vous ne suivez aucun créateur sur {site} et n'en avez aucun en favori.",
+  "move.done": ["{count} créateur est passé à {site}", "{count} créateurs sont passés à {site}"],
+  "help.move.title": "Passer de Kemono à Pawchive",
+  "help.move.body": "Beaucoup de créateurs sont sur les deux sites. Dans Outils, « Passer à un autre site » montre lesquels des créateurs que vous suivez ou avez en favoris sur Kemono sont aussi sur Pawchive, et les y fait passer si vous le voulez. Cela marche aussi dans l'autre sens.\nLeur dossier, leur format et leurs filtres, vos notes et les publications déjà vues suivent. Les créateurs que l'autre site n'a pas restent où ils sont, tout comme les publications favorites et vos fichiers enregistrés."
 }

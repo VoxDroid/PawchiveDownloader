@@ -197,7 +197,7 @@
   "help.batch.title": "Cola por lotes e importación de enlaces",
   "help.batch.body": "Lote (Ctrl+Shift+B) acepta cualquier cantidad de enlaces: pégalos, importa un archivo de texto o arrástralos a la ventana. Cada enlace de creador se convierte en una descarga de ese creador; las publicaciones del mismo creador se agrupan en una sola descarga.",
   "help.formats.title": "Formatos de descarga",
-  "help.formats.body": "Archivos sueltos guarda cada publicación en su propia carpeta, nombrada con las plantillas de Ajustes. ZIP escribe un archivo por publicación, sin límite de tamaño; Ajustes puede dividir las publicaciones muy grandes en partes.\nMiniaturas guarda solo las vistas previas y el texto. Es la alternativa cuando los servidores de medios de Pawchive están caídos.\nCómic reúne las imágenes de cada publicación en un archivo CBZ, para lectores de cómics. Lista de enlaces guarda solo un archivo de texto con la dirección de cada archivo, para otro programa de descargas.",
+  "help.formats.body": "Archivos sueltos guarda cada publicación en su propia carpeta, nombrada con las plantillas de Ajustes. ZIP escribe un archivo por publicación, sin límite de tamaño; Ajustes puede dividir las publicaciones muy grandes en partes.\nMiniaturas guarda solo las vistas previas y el texto. Es la alternativa cuando los servidores de medios de Pawchive están caídos.\nCómic reúne las imágenes de cada publicación en un archivo CBZ, para lectores de cómics. Lista de enlaces guarda solo un archivo de texto con la dirección de cada archivo, para otro programa de descargas. Los enlaces a Mega, Google Drive y otros sitios van en un segundo archivo.",
   "help.queue.title": "La cola de descargas",
   "help.queue.body": "Las descargas se ejecutan en el orden de la cola, hasta el número de descargas simultáneas de Ajustes. Sube una descarga en espera, o llévala al principio, para que empiece antes.\nPausar conserva los archivos a medias; Reanudar los continúa. Los archivos fallidos se reintentan solos con pausas cada vez mayores, y también puedes reintentarlos a mano desde la lista. La lista de elementos de una descarga con archivos fallidos dice por qué fallaron y qué hacer.",
   "help.resume.title": "Reanudación y sumas de verificación",
@@ -635,7 +635,7 @@
   "help.source.body": "En Herramientas, «¿De dónde es esto?» encuentra las publicaciones en las que estaba un archivo, aunque le hayan cambiado el nombre. En un ordenador también puedes soltar el archivo en cualquier parte de la ventana.\nSolo se encuentran copias exactas. Una imagen redimensionada, editada o enviada por una aplicación de chat es otro archivo, aunque se vea igual.\nEl archivo nunca se envía a ninguna parte. Los sitios solo reciben su huella (SHA-256), un número largo calculado a partir de su contenido.",
   "creator.watchTag": "Seguir esta etiqueta",
   "options.linkList": "Lista de enlaces",
-  "options.linkListHint": "Guarda un archivo de texto con la dirección de cada archivo, para otro programa de descargas. Los archivos no se descargan.",
+  "options.linkListHint": "Guarda un archivo de texto con la dirección de cada archivo, para otro programa de descargas. Los archivos no se descargan. Los enlaces a Mega, Google Drive y otros sitios van en un segundo archivo.",
   "skip.gone": "Ya no está en el sitio; se volverá a pedir en una semana",
   "filter.keywordsAllHint": "Todas estas palabras; Intro añade una",
   "filter.match": "Cuántas de las palabras",
@@ -757,5 +757,24 @@
   "settings.completeFoldersHint": "Los creadores suelen publicar el mismo archivo dos veces. Normalmente se guarda una sola vez. Con esto, la carpeta de cada publicación está completa: el archivo se copia en tu disco, sin descargarlo otra vez. Ocupa más espacio.",
   "creator.channel": "Canal",
   "creator.allChannels": "Todos los canales",
-  "creator.watchChannel": "Seguir este canal"
+  "creator.watchChannel": "Seguir este canal",
+  "move.title": "Pasar a otro sitio",
+  "move.body": "Los creadores que sigues o tienes en favoritos en un sitio pueden pasar al otro de una vez, con sus ajustes, notas y lo que ya viste. Primero ves quién está en ambos. Las publicaciones favoritas y los archivos guardados quedan como están.",
+  "move.direction": "De dónde a dónde",
+  "move.way": "De {from} a {to}",
+  "move.look": "Ver quién puede pasar",
+  "move.ready": ["{count} creador puede pasar", "{count} creadores pueden pasar"],
+  "move.apply": "Pasar a {site}",
+  "move.already": [
+    "{count} creador ya está en tus listas de ambos sitios",
+    "{count} creadores ya están en tus listas de ambos sitios"
+  ],
+  "move.missing": [
+    "{count} creador no está en {site} y se queda",
+    "{count} creadores no están en {site} y se quedan"
+  ],
+  "move.nothing": "No sigues ni tienes en favoritos a ningún creador en {site}.",
+  "move.done": ["{count} creador pasó a {site}", "{count} creadores pasaron a {site}"],
+  "help.move.title": "Pasar de Kemono a Pawchive",
+  "help.move.body": "Muchos creadores están en ambos sitios. En Herramientas, «Pasar a otro sitio» muestra cuáles de los creadores que sigues o tienes en favoritos en Kemono están también en Pawchive, y los pasa cuando lo confirmas. También funciona al revés.\nSu carpeta, formato y filtros, tus notas y las publicaciones que ya viste van con ellos. Los creadores que el otro sitio no tiene se quedan donde están, igual que las publicaciones favoritas y tus archivos guardados."
 }

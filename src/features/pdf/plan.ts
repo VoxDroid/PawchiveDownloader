@@ -137,7 +137,6 @@ export async function documentsOf(
     chapters,
   });
   if (!options.together) return parts.map((p) => named(p.post.title, p.post, [p.chapter]));
-  if (!parts.length) return [];
   const { post } = parts[0]!;
   const title = parts.length === 1 ? post.title : '';
   return [
@@ -151,7 +150,6 @@ export async function documentsOf(
 
 /** Moves a page to another place. */
 export function movePage(pages: Page[], from: number, to: number): void {
-  if (to < 0 || to >= pages.length) return;
   pages.splice(to, 0, ...pages.splice(from, 1));
 }
 

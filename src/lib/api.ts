@@ -23,6 +23,7 @@ import type {
   LibraryStats,
   LogEntry,
   MissingPost,
+  MovedCreators,
   OrganizeCreator,
   OrganizeFound,
   OrganizePreview,
@@ -190,6 +191,9 @@ export const api = {
   pdfStop: () => call<void>('pdf_stop'),
   /** Sets the damaged files aside and downloads them again. */
   healthRepair: () => call<{ again: number; left: number }>('health_repair'),
+  /** Which creators another site has too; with `apply` they are moved there. */
+  moveCreators: (from: SiteId, to: SiteId, apply: boolean) =>
+    call<MovedCreators>('move_creators', { from, to, apply }),
   organizeFind: (source: string | null) => call<OrganizeFound>('organize_find', { source }),
   organizeScan: (source: string | null, creators: OrganizeCreator[]) =>
     call<void>('organize_scan', { source, creators }),

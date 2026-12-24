@@ -16,6 +16,7 @@ pub mod hosts;
 pub mod jobs;
 pub mod library;
 pub mod logs;
+pub mod moving;
 pub mod naming;
 pub mod net;
 pub mod organize;
@@ -237,6 +238,7 @@ fn handler<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync
         commands::health_status,
         commands::health_stop,
         commands::health_repair,
+        commands::move_creators,
         commands::pdf_make,
         commands::pdf_status,
         commands::pdf_stop,

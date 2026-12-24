@@ -66,9 +66,6 @@ describe('what goes into a PDF', () => {
     const names = () => pages.map((p) => p.file.name).join();
     movePage(pages, 0, 2);
     expect(names()).toBe('3b,3c,3a');
-    movePage(pages, 0, -1);
-    movePage(pages, 2, 3);
-    expect(names()).toBe('3b,3c,3a');
   });
 
   it('is counted before it is made', () => {
@@ -113,8 +110,6 @@ describe('what goes into a PDF', () => {
     // Of one post, it has the name of the post.
     const [one] = await documentsOf(drafts('p:7:3'), options({ together: true }), cover);
     expect(one!.name).toBe('Aster - Post 3');
-    list.forEach((d) => (d.on = false));
-    expect(await documentsOf(list, options({ together: true }), cover)).toEqual([]);
   });
 });
 

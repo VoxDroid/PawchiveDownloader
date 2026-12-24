@@ -925,3 +925,10 @@ export interface PdfStatus {
   leftOutFiles: string[];
   error: string | null;
 }
+
+/** Names of followed or starred creators, by what moving them to another site does. */
+export interface MovedCreators {
+  ready: string[];
+  already: string[];
+  missing: string[];
+}

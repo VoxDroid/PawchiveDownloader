@@ -6,6 +6,7 @@
   import { openPdf } from '../pdf/start';
   import ConnectionHelp from '../settings/ConnectionHelp.svelte';
   import HealthTool from './HealthTool.svelte';
+  import MoveTool from './MoveTool.svelte';
   import OrganizeTool from './OrganizeTool.svelte';
   import SourceTool from './SourceTool.svelte';
 </script>
@@ -24,6 +25,7 @@
 <div class="box"><ConnectionHelp /></div>
 
 <div class="box"><HealthTool /></div>
+<div class="box"><MoveTool /></div>
 
 <!-- Moving files in Android's shared storage is not supported. -->
 {#if !isAndroid()}<OrganizeTool />{/if}

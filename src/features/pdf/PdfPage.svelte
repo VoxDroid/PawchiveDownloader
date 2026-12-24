@@ -60,7 +60,8 @@
   let left = false;
 
   const making = $derived(status?.phase === 'making');
-  const creators = $derived(gallery?.creators.filter((c) => c.images > 0) ?? []);
+  // (Only read once there is a gallery.)
+  const creators = $derived(gallery!.creators.filter((c) => c.images > 0));
   const inOrder = $derived(options.newestFirst ? drafts.toReversed() : drafts);
   const words = $derived(query.toLowerCase().split(/\s+/).filter(Boolean));
   const found = $derived(
