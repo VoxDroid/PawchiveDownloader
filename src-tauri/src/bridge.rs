@@ -563,6 +563,7 @@ mod tests {
             url: url.map(str::to_string),
             thumbnail_url: thumb.map(str::to_string),
             preview_only: false,
+            temp_url: None,
             category: FileCategory::Image,
         }
     }

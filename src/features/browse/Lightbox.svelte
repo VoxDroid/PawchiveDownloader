@@ -20,9 +20,10 @@
     files: PostFile[];
     /** Index into `files` of the one shown, or null when closed. */
     index: number | null;
-    selected: Set<number>;
+    /** The files picked; without it nothing can be picked. */
+    selected?: Set<number>;
     onindex: (index: number | null) => void;
-    ontoggle: (fileIndex: number) => void;
+    ontoggle?: (fileIndex: number) => void;
   }
 
   let { files, index, selected, onindex, ontoggle }: Props = $props();
@@ -104,7 +105,7 @@
     else if (e.key === 'ArrowLeft') step(-1);
     else if (e.key === ' ') {
       e.preventDefault();
-      ontoggle(file.index);
+      ontoggle?.(file.index);
     } else return;
     e.stopPropagation();
   }
@@ -130,15 +131,13 @@
     <header>
       <span class="name truncate selectable">{file.name}</span>
       <span class="count mono-num">{index! + 1} / {files.length}</span>
-      <button
-        class="pick"
-        class:on={selected.has(file.index)}
-        aria-pressed={selected.has(file.index)}
-        onclick={() => ontoggle(file.index)}
-      >
-        <Icon name={selected.has(file.index) ? 'checkCircle' : 'plus'} />
-        {selected.has(file.index) ? t('lightbox.selected') : t('lightbox.select')}
-      </button>
+      {#if selected}
+        {@const on = selected.has(file.index)}
+        <button class="pick" class:on aria-pressed={on} onclick={() => ontoggle?.(file.index)}>
+          <Icon name={on ? 'checkCircle' : 'plus'} />
+          {on ? t('lightbox.selected') : t('lightbox.select')}
+        </button>
+      {/if}
       {#if file.url ?? file.thumbnailUrl}
         <IconButton
           icon="external"

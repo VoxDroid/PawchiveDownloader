@@ -1585,6 +1585,7 @@ async fn a_down_media_server_falls_back_to_the_thumbnail_at_once() {
         url: Some(format!("{dead}/data/x/{i}.png")),
         thumbnail_url: Some(format!("{}/thumb.png", env.server.uri())),
         preview_only: false,
+        temp_url: None,
         category: FileCategory::Image,
     };
     let post = Post {
@@ -1648,7 +1649,7 @@ async fn failed_files_are_tried_again_later() {
     // The file fails until the server is fixed.
     Mock::given(method("GET"))
         .and(path(a.data_path()))
-        .respond_with(ResponseTemplate::new(404))
+        .respond_with(ResponseTemplate::new(403))
         .up_to_n_times(2)
         .with_priority(1)
         .mount(&env.server)
@@ -3852,4 +3853,628 @@ async fn ext_contract() {
             "pairings": pairings,
         }),
     );
+}
+
+/// A creator whose list and files are answered from what is in here, and how
+/// often each was asked for.
+#[derive(Default, Clone)]
+struct Shelf {
+    posts: Arc<std::sync::Mutex<Vec<Value>>>,
+    files: Arc<std::sync::Mutex<std::collections::HashMap<String, Vec<u8>>>>,
+    asked: Arc<std::sync::Mutex<Vec<String>>>,
+}
+
+impl Shelf {
+    async fn on(env: &Env) -> Self {
+        let shelf = Self::default();
+        env.mount_creator(vec![]).await;
+        env.server.reset().await;
+        let of = shelf.clone();
+        Mock::given(method("GET"))
+            .respond_with(move |r: &Request| of.answer(r))
+            .mount(&env.server)
+            .await;
+        shelf
+    }
+
+    fn answer(&self, r: &Request) -> ResponseTemplate {
+        let at = r.url.path().to_string();
+        self.asked.lock().unwrap().push(at.clone());
+        let posts = self.posts.lock().unwrap();
+        let ok = ResponseTemplate::new(200);
+        if at.ends_with("/profile") {
+            return ok
+                .set_body_json(json!({"id": "7", "name": "Aster Vale", "service": "patreon"}));
+        }
+        if at.ends_with("/posts") {
+            let from = r.url.query_pairs().find(|(k, _)| k == "o");
+            let from: usize = from.unwrap().1.parse().unwrap();
+            let page: Vec<_> = posts.iter().skip(from).take(50).collect();
+            return ok.set_body_json(page);
+        }
+        let id = at.rsplit('/').next().unwrap();
+        if let Some(post) = posts.iter().find(|p| p["id"] == id) {
+            return ok.set_body_json(post);
+        }
+        match self.files.lock().unwrap().get(&at) {
+            Some(bytes) => ok.set_body_bytes(bytes.clone()),
+            None => ResponseTemplate::new(404),
+        }
+    }
+
+    /// Puts a post with one file at a place in the list; `day` dates it.
+    fn put(&self, at: usize, id: u32, day: u32, served: bool) -> Fixture {
+        let file = Fixture::new(&format!("{id}.bin"), 20 + id as usize, id as u8);
+        let mut post = post(&id.to_string(), &format!("Post {id}"), &[&file]);
+        post["published"] = json!(format!(
+            "20{:02}-{:02}-{:02}T10:00:00",
+            10 + day / 336,
+            1 + day / 28 % 12,
+            1 + day % 28
+        ));
+        self.posts.lock().unwrap().insert(at, post);
+        if served {
+            let mut files = self.files.lock().unwrap();
+            files.insert(file.data_path(), file.bytes.clone());
+        }
+        file
+    }
+
+    /// How many requests went to addresses with this in them, since the last
+    /// time.
+    fn asked_for(&self, what: &str) -> usize {
+        let asked = std::mem::take(&mut *self.asked.lock().unwrap());
+        asked.iter().filter(|a| a.contains(what)).count()
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_scan_ends_where_all_is_downloaded_when_asked() {
+    let env = env().await;
+    let shelf = Shelf::on(&env).await;
+    for n in 0..110 {
+        shelf.put(0, 1000 + n, 100 + n, true);
+    }
+    env.core.settings.write().stop_at_known = true;
+    let scan = async |options: JobOverrides| {
+        let id = env.core.engine.create(creator_request(options));
+        let job = env.wait(&id).await;
+        (job.status, job.stats.done, shelf.asked_for("/posts"))
+    };
+    // The first time there is nothing to rely on.
+    assert_eq!(scan(no_text()).await, (JobStatus::Done, 110, 3));
+    // Then only the new posts are looked at, and a few more: one the site got
+    // late is found, and one whose file was deleted.
+    shelf.put(0, 1200, 300, true);
+    shelf.put(6, 1201, 101, true);
+    let there = saved_names(&env);
+    let deleted = there.iter().find(|n| n.contains("[1100]")).unwrap();
+    std::fs::remove_file(env.out().join(deleted)).unwrap();
+    assert_eq!(scan(no_text()).await, (JobStatus::Done, 3, 1));
+    assert_eq!(scan(no_text()).await, (JobStatus::Done, 0, 1));
+
+    // Nothing is taken as complete that was not all downloaded: this one
+    // cannot be had, so the next time it is looked for again.
+    let lost = shelf.put(0, 1300, 400, false);
+    assert_eq!(scan(no_text()).await, (JobStatus::Failed, 0, 1));
+    let mark: Vec<Value> = ["whole:[\"patreon\",\"7\",null,null]"]
+        .iter()
+        .filter_map(|k| env.core.store.get_raw(k))
+        .collect();
+    assert_eq!(mark[0]["newest"], json!("2010-11-21T10:00:00"));
+    let bytes = lost.bytes.clone();
+    shelf.files.lock().unwrap().insert(lost.data_path(), bytes);
+    // Left out as it is gone, all is looked through again in a week.
+    let again = || {
+        let mark = env
+            .core
+            .store
+            .get_raw("whole:[\"patreon\",\"7\",null,null]");
+        mark.unwrap()["again"].as_i64()
+    };
+    assert_eq!(again(), None);
+    assert_eq!(scan(no_text()).await, (JobStatus::Done, 0, 1));
+    let at = again().unwrap();
+    // (Not later, however often it is left out.)
+    assert_eq!(scan(no_text()).await, (JobStatus::Done, 0, 1));
+    assert_eq!(again(), Some(at));
+    env.core.store.forget_gone(&lost.hash).unwrap();
+    assert_eq!(scan(no_text()).await, (JobStatus::Done, 1, 1));
+    assert_eq!(again(), Some(at));
+    let key = "whole:[\"patreon\",\"7\",null,null]";
+    let mut mark = env.core.store.get_raw(key).unwrap();
+    mark["again"] = json!(1);
+    env.core.store.set(key, &mark).unwrap();
+    assert_eq!(scan(no_text()).await, (JobStatus::Done, 0, 3));
+    assert_eq!(again(), None);
+    // So it is when a file was forgotten.
+    let posts = ["patreon:7:1001".to_string(), "odd".into()];
+    env.core.store.forget_files(&[], &posts).unwrap();
+    assert!(env.core.store.get_raw(key).is_none());
+    assert_eq!(scan(no_text()).await, (JobStatus::Done, 0, 3));
+
+    // Other options may want other files: all is looked through once.
+    let with_text = JobOverrides {
+        save_metadata: Some(true),
+        ..no_text()
+    };
+    assert_eq!(scan(with_text.clone()).await.2, 3);
+    assert_eq!(scan(with_text).await.2, 1);
+    // A part of the posts says nothing about the rest.
+    let few = JobOverrides {
+        filter: Some(pawchive_downloader_lib::jobs::filter::PostFilter {
+            max_posts: 60,
+            ..Default::default()
+        }),
+        ..no_text()
+    };
+    assert_eq!(scan(few).await.2, 2);
+    // Without the setting everything is looked at, as ever.
+    env.core.settings.write().stop_at_known = false;
+    assert_eq!(scan(no_text()).await.2, 3);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_that_is_gone_is_not_asked_for_again_for_a_while() {
+    let env = env().await;
+    let shelf = Shelf::on(&env).await;
+    let gone = shelf.put(0, 1, 1, false);
+    let here = shelf.put(0, 2, 2, true);
+    // Both in one post, for an archive.
+    let both = post("3", "Both", &[&here, &gone]);
+    shelf.posts.lock().unwrap().push(both);
+    let at = gone.data_path();
+    let run = async |id: &str, mode: DownloadMode| {
+        let options = JobOverrides {
+            mode: Some(mode),
+            ..no_text()
+        };
+        let id = env.core.engine.create(refs_request(id, options));
+        let job = env.wait(&id).await;
+        (id, job.status)
+    };
+    let why = |id: &str| {
+        let items = env.core.engine.items(id);
+        items.last().unwrap().skip_reason
+    };
+    let (failed, status) = run("1", DownloadMode::Individual).await;
+    assert_eq!((status, shelf.asked_for(&at)), (JobStatus::Failed, 1));
+    // It does not try by itself either.
+    assert_eq!(env.core.engine.auto_retry(0, 3), 0);
+    let (id, status) = run("1", DownloadMode::Individual).await;
+    assert_eq!((status, shelf.asked_for(&at)), (JobStatus::Done, 0));
+    assert_eq!(why(&id), Some(SkipReason::Gone));
+    // An archive is made with what there is, and stays as it is.
+    let (id, status) = run("3", DownloadMode::Zip).await;
+    assert_eq!((status, shelf.asked_for(&at)), (JobStatus::Done, 0));
+    assert_eq!(why(&id), None);
+    let (id, _) = run("3", DownloadMode::Zip).await;
+    assert_eq!(shelf.asked_for(&at), 0);
+    let items = env.core.engine.items(&id);
+    assert!(items
+        .iter()
+        .any(|i| i.skip_reason == Some(SkipReason::Gone)));
+
+    // Asked for by hand, the site is asked anew.
+    env.core.engine.act(&failed, JobAction::Retry);
+    assert_eq!(env.wait(&failed).await.status, JobStatus::Failed);
+    assert_eq!(shelf.asked_for(&at), 1);
+    env.core.engine.act(&id, JobAction::Redownload);
+    env.wait(&id).await;
+    assert_eq!(shelf.asked_for(&at), 1);
+    // An archive notices it, too.
+    env.core.store.forget_gone(&gone.hash).unwrap();
+    let (id, status) = run("3", DownloadMode::Zip).await;
+    assert_eq!((status, shelf.asked_for(&at)), (JobStatus::Failed, 1));
+    env.core.engine.act(&id, JobAction::Retry);
+    env.wait(&id).await;
+    assert_eq!(shelf.asked_for(&at), 1);
+    assert_eq!(env.core.engine.auto_retry(0, 3), 0);
+    // Where another file is missing it tries by itself, and what is gone does
+    // not count as complete then.
+    let late = Fixture::new("late.bin", 40, 40);
+    let three = post("4", "Three", &[&here, &gone, &late]);
+    shelf.posts.lock().unwrap().push(three);
+    env.core.store.forget_gone(&gone.hash).unwrap();
+    let (mixed, status) = run("4", DownloadMode::Zip).await;
+    assert_eq!((status, shelf.asked_for(&at)), (JobStatus::Failed, 1));
+    env.core.store.forget_gone(&late.hash).unwrap();
+    let served = (late.data_path(), late.bytes.clone());
+    shelf.files.lock().unwrap().extend([served]);
+    assert_eq!(env.core.engine.auto_retry(0, 3), 1);
+    let job = env.wait(&mixed).await;
+    assert_eq!(job.status, JobStatus::Failed);
+    assert_eq!(shelf.asked_for(&at), 0);
+    assert!(env.core.store.path_of(&late.hash).is_some());
+    assert_eq!(run("3", DownloadMode::Zip).await.1, JobStatus::Done);
+    assert_eq!(shelf.asked_for(&at), 0);
+
+    // Its thumbnail does, where one is wanted, without asking for the file.
+    let picture = Fixture::new("p.png", 30, 30);
+    let small = format!("/thumbnail{}", picture.data_path());
+    shelf
+        .files
+        .lock()
+        .unwrap()
+        .extend([(small, b"small".to_vec())]);
+    shelf
+        .posts
+        .lock()
+        .unwrap()
+        .push(post("5", "Picture", &[&picture]));
+    assert_eq!(
+        run("5", DownloadMode::Individual).await.1,
+        JobStatus::Failed
+    );
+    let at = picture.data_path();
+    shelf.asked_for(&at);
+    env.core.settings.write().thumbnail_fallback = true;
+    assert_eq!(run("5", DownloadMode::Individual).await.1, JobStatus::Done);
+    let asked = shelf.asked.lock().unwrap().clone();
+    assert!(!asked.contains(&at), "{asked:?}");
+    let saved = saved_names(&env);
+    assert!(
+        saved.iter().any(|n| n.ends_with("_preview.png")),
+        "{saved:?}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_link_a_preview_comes_with_is_used_before_its_page_is_read() {
+    let env = env().await;
+    let shelf = Shelf::on(&env).await;
+    let page = "/patreon/user/7/post/";
+    let older = "/revisions";
+    let link = |path: &str| format!("https://t4.pawchive.pw{path}?e=9999999999&s=x");
+    let preview = |f: &Fixture, link: &str| json!({ "name": f.name, "path": f.path(), "preview_only": true, "temp_url": link });
+    let files: Vec<_> = (0..6)
+        .map(|n| Fixture::new(&format!("{n}.bin"), 50, n))
+        .collect();
+    let post = |id: &str, files: Vec<Value>| {
+        let mut p = post(id, "Preview", &[]);
+        p["attachments"] = json!(files);
+        p
+    };
+    shelf.posts.lock().unwrap().extend([
+        post("11", vec![preview(&files[0], &link("/f/1/0.bin"))]),
+        // A link that is over, one that does not work, one from elsewhere.
+        post(
+            "12",
+            vec![
+                preview(&files[1], "https://t4.pawchive.pw/f/1/0.bin?e=1&s=x"),
+                preview(&files[2], &link("/f/dead/2.bin")),
+                preview(&files[3], "https://example.com/f/1/0.bin"),
+            ],
+        ),
+    ]);
+    let put = |at: &str, bytes: &[u8]| {
+        let mut files = shelf.files.lock().unwrap();
+        files.insert(at.to_string(), bytes.to_vec());
+    };
+    put("/f/1/0.bin", &files[0].bytes);
+    let html = [1, 2].map(|n| {
+        put(&format!("/f/{n}/new.bin"), &files[n].bytes);
+        let href = link(&format!("/f/{n}/new.bin"));
+        format!("<a href=\"{href}\" download=\"{n}.bin\">x</a>")
+    });
+    let run = async |id: &str, mode: DownloadMode| {
+        let options = JobOverrides {
+            mode: Some(mode),
+            skip_downloaded: Some(false),
+            ..no_text()
+        };
+        let id = env.core.engine.create(refs_request(id, options));
+        let job = env.wait(&id).await;
+        (job.stats.done, job.stats.skipped, job.stats.failed)
+    };
+    env.core.settings.write().verify_hashes = true;
+    assert_eq!(run("11", DownloadMode::Individual).await, (1, 0, 0));
+    assert_eq!(shelf.asked_for(page), 1, "the post itself only");
+
+    // The page has two of them. The third is in an older version for good.
+    let responder = {
+        let (of, html) = (shelf.clone(), html.concat());
+        let mut old = post("12", vec![files[3].api(), files[4].api()]);
+        old["revision_id"] = json!(5);
+        move |r: &Request| {
+            of.asked.lock().unwrap().push(r.url.path().to_string());
+            let ok = ResponseTemplate::new(200);
+            if r.url.path().ends_with("/revisions") {
+                ok.set_body_json(json!([old]))
+            } else {
+                ok.set_body_raw(html.clone(), "text/html")
+            }
+        }
+    };
+    put(&files[3].data_path(), &files[3].bytes);
+    for at in [
+        "/patreon/user/7/post/12",
+        "/api/v1/patreon/user/7/post/12/revisions",
+    ] {
+        Mock::given(path(at))
+            .respond_with(responder.clone())
+            .with_priority(1)
+            .mount(&env.server)
+            .await;
+    }
+    assert_eq!(run("12", DownloadMode::Individual).await, (3, 0, 0));
+    assert_eq!(shelf.asked_for(older), 1);
+    let saved: Vec<_> = files_under(&env.out())
+        .iter()
+        .map(|p| std::fs::read(p).unwrap())
+        .collect();
+    for file in &files[..4] {
+        assert!(saved.contains(&file.bytes), "{}", file.name);
+    }
+    assert_eq!(run("12", DownloadMode::Zip).await, (1, 0, 0));
+    assert_eq!(shelf.asked_for(older), 0, "what it had is known");
+
+    // Nowhere to be had: older versions are looked at once for all files.
+    let lost = [4, 5].map(|n: usize| preview(&files[n], ""));
+    let lost = post("13", lost.to_vec());
+    shelf.posts.lock().unwrap().push(lost);
+    env.core.settings.write().concurrency = 1;
+    assert_eq!(run("13", DownloadMode::Individual).await, (0, 2, 0));
+    assert_eq!(shelf.asked_for(older), 1);
+    // Where the site does not say which versions there are, it is no answer.
+    shelf
+        .posts
+        .lock()
+        .unwrap()
+        .push(post("14", vec![preview(&files[4], "")]));
+    Mock::given(path("/api/v1/patreon/user/7/post/14/revisions"))
+        .respond_with(ResponseTemplate::new(403))
+        .with_priority(1)
+        .mount(&env.server)
+        .await;
+    assert_eq!(run("14", DownloadMode::Individual).await, (0, 0, 1));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_list_of_the_files_addresses_is_saved_instead_of_the_files() {
+    let env = env().await;
+    let shelf = Shelf::on(&env).await;
+    let [a, b, c] = [1, 2, 3].map(|n| shelf.put(0, n, n, true));
+    let mut preview = post("4", "Preview", &[]);
+    preview["attachments"] =
+        json!([{ "name": "p.png", "path": Fixture::new("p", 9, 9).path(), "preview_only": true }]);
+    shelf.posts.lock().unwrap().push(preview);
+    {
+        let mut s = env.core.settings.write();
+        s.save_metadata = true;
+        s.save_comments = true;
+        s.save_announcements = true;
+        s.conflict_action = pawchive_downloader_lib::settings::ConflictAction::Overwrite;
+    }
+    let links = JobOverrides {
+        mode: Some(DownloadMode::Links),
+        save_content: Some(ContentFormat::Both),
+        ..Default::default()
+    };
+    let url = |f: &Fixture| format!("https://n1.pawchive.pw{}?f={}\n", f.data_path(), f.name);
+    let read = |name: &str| std::fs::read_to_string(env.out().join(name)).unwrap();
+    let run = async |request: JobRequest| {
+        let id = env.core.engine.create(request);
+        let job = env.wait(&id).await;
+        assert_eq!(job.status, JobStatus::Done);
+        (job.stats.done, job.stats.skipped)
+    };
+    // The preview has no address that lasts, which the download says.
+    assert_eq!(run(creator_request(links.clone())).await, (1, 1));
+    let folder = "Pawchive/Aster Vale (patreon)";
+    let all = format!("{folder}/file links.txt");
+    assert_eq!(read(&all), [url(&c), url(&b), url(&a)].concat());
+    assert_eq!(saved_names(&env), [all.as_str()]);
+    assert_eq!(shelf.asked_for("/data/"), 0);
+    // Nothing counts as downloaded, and an earlier list stays.
+    let keys = ["patreon:7:1".to_string(), "patreon:7:4".into()];
+    assert!(env.core.store.known_posts(&keys).is_empty());
+    assert_eq!(run(creator_request(links.clone())).await, (1, 1));
+    read(&format!("{folder}/file links (1).txt"));
+    // Of one post it has the title, and what is downloaded is left out.
+    // (With its details, and no comments.)
+    assert_eq!(run(refs_request("2", no_text())).await, (2, 1));
+    assert_eq!(run(refs_request("2", links.clone())).await, (0, 1));
+    assert_eq!(run(refs_request("1", links.clone())).await, (1, 0));
+    let one = read(&format!("{folder}/Post 1 - file links.txt"));
+    assert_eq!(one, url(&a));
+    assert_eq!(run(refs_request("4", links.clone())).await, (0, 1));
+
+    // Of several creators it is in the folder of none.
+    let mut other = post("5", "Elsewhere", &[&b]);
+    other["user"] = json!("8");
+    shelf.posts.lock().unwrap().push(other);
+    let of = |creator: &str, post: &str| PostRef {
+        service: "patreon".into(),
+        creator_id: creator.into(),
+        post_id: post.into(),
+    };
+    let request = JobRequest::Refs {
+        title: None,
+        creator: None,
+        refs: vec![of("7", "1"), of("8", "5"), of("7", "3")],
+        options: JobOverrides {
+            skip_downloaded: Some(false),
+            ..links
+        },
+    };
+    assert_eq!(run(request).await, (1, 0));
+    assert_eq!(read("file links.txt"), [url(&a), url(&b), url(&c)].concat());
+}
+
+/// What is in an archive, by name.
+fn entries_of(archive: &Path) -> Vec<(String, Vec<u8>)> {
+    use std::io::Read;
+    let mut zip = zip::ZipArchive::new(std::fs::File::open(archive).unwrap()).unwrap();
+    let mut entries: Vec<_> = (0..zip.len())
+        .map(|i| {
+            let mut entry = zip.by_index(i).unwrap();
+            let mut bytes = Vec::new();
+            entry.read_to_end(&mut bytes).unwrap();
+            (entry.name().unwrap().to_string(), bytes)
+        })
+        .collect();
+    entries.sort();
+    entries
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_post_becomes_a_comic_with_all_its_pages() {
+    let env = env().await;
+    let shelf = Shelf::on(&env).await;
+    let names = ["z.png", "a.jfif", "clip.mp4", "layers.psd", "last.webp"];
+    let files: Vec<_> = (0..5)
+        .map(|n| Fixture::new(names[n], 60 + n, n as u8))
+        .collect();
+    for f in &files {
+        let mut served = shelf.files.lock().unwrap();
+        served.insert(f.data_path(), f.bytes.clone());
+    }
+    let mut comic = post("21", "Fog & <Sea>\u{1}", &files.iter().collect::<Vec<_>>());
+    comic["tags"] = json!(["ink, black", "sea"]);
+    comic["published"] = json!("2026-05-09T10:00:00");
+    // Its first page was posted before, and there is a post without pages.
+    let teaser = post("20", "Teaser", &[&files[0]]);
+    let mut film = post("22", "Film", &[&files[2]]);
+    film["published"] = Value::Null;
+    shelf
+        .posts
+        .lock()
+        .unwrap()
+        .extend([comic, teaser, film.clone()]);
+    env.core.settings.write().zip_max_size_mb = 1;
+    let run = async |id: &str, mode: DownloadMode| {
+        let options = JobOverrides {
+            mode: Some(mode),
+            save_comments: Some(true),
+            ..Default::default()
+        };
+        let id = env.core.engine.create(refs_request(id, options));
+        let job = env.wait(&id).await;
+        assert_eq!(job.status, JobStatus::Done);
+        shelf.asked_for("/data/")
+    };
+    assert_eq!(run("20", DownloadMode::Individual).await, 1);
+    // The page that is here already is not downloaded again, but in it.
+    assert_eq!(run("21", DownloadMode::Cbz).await, 4);
+    let all = files_under(&env.out());
+    let comic = all
+        .iter()
+        .find(|p| p.extension().is_some_and(|e| e == "cbz"));
+    let comic = comic.unwrap();
+    let name = comic.file_name().unwrap().to_string_lossy().into_owned();
+    assert_eq!(name, "Aster Vale - 2026-05-09 Fog & _Sea_ [21].cbz");
+    let inside = entries_of(comic);
+    let pages: Vec<_> = inside.iter().map(|(n, _)| n.as_str()).collect();
+    assert_eq!(
+        pages,
+        [
+            "0001.png",
+            "0002.jpg",
+            "0005.webp",
+            "ComicInfo.xml",
+            "content.txt"
+        ]
+    );
+    assert_eq!(inside[0].1, files[0].bytes);
+    let xml = String::from_utf8(inside[3].1.clone()).unwrap();
+    let want = "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<ComicInfo>\n  \
+        <Title>Fog &amp; &lt;Sea&gt;</Title>\n  <Series>Aster Vale</Series>\n  \
+        <Summary>Body of Fog &amp; </Summary>\n  <Year>2026</Year>\n  <Month>5</Month>\n  \
+        <Day>9</Day>\n  <Writer>Aster Vale</Writer>\n  <Penciller>Aster Vale</Penciller>\n  \
+        <Tags>ink  black, sea</Tags>\n  <Web>https://pawchive.pw/patreon/user/7/post/21</Web>\n  \
+        <PageCount>3</PageCount>\n</ComicInfo>\n";
+    assert_eq!(xml, want);
+    // What is no page is saved as ever.
+    let names = saved_names(&env);
+    for name in ["clip.mp4", "layers.psd"] {
+        assert!(names.iter().any(|n| n.ends_with(name)), "{names:?}");
+    }
+    // Made once, it stays as it is.
+    assert_eq!(run("21", DownloadMode::Cbz).await, 0);
+    assert_eq!(entries_of(comic), inside);
+
+    // A page changed on the disk is fetched, and no archive is taken for one.
+    std::fs::remove_file(comic).unwrap();
+    let first = all
+        .iter()
+        .find(|p| p.ends_with("1_z.png") || p.ends_with("01_z.png"));
+    std::fs::write(first.unwrap(), b"painted over").unwrap();
+    env.core
+        .store
+        .record_file(
+            &files[0].hash,
+            "patreon:7:20",
+            &first.unwrap().to_string_lossy(),
+            1,
+        )
+        .unwrap();
+    assert_eq!(run("21", DownloadMode::Cbz).await, 3);
+    assert_eq!(entries_of(comic), inside);
+    // So is one that is known at a place where no picture is any more.
+    for (n, at) in [(1, "gone/a.png"), (4, "no ending")] {
+        let at = env.out().join(at);
+        let post = "patreon:7:20";
+        env.core
+            .store
+            .record_file(&files[n].hash, post, &at.to_string_lossy(), 1)
+            .unwrap();
+    }
+    std::fs::remove_file(comic).unwrap();
+    assert_eq!(run("21", DownloadMode::Cbz).await, 3);
+    assert_eq!(entries_of(comic), inside);
+    assert_eq!(run("22", DownloadMode::Cbz).await, 0);
+    let kind = |p: &PathBuf| p.extension().is_some_and(|e| e == "cbz");
+    let all = files_under(&env.out());
+    assert_eq!(all.iter().filter(|p| kind(p)).count(), 1);
+    // The picture that was saved by itself is still known as that.
+    let known = env.core.store.path_of(&files[0].hash).unwrap();
+    assert!(known.ends_with("z.png"), "{known}");
+
+    // A page put first moves the others.
+    let new = Fixture::new("cover.png", 70, 9);
+    let served = (new.data_path(), new.bytes.clone());
+    shelf.files.lock().unwrap().extend([served]);
+    let mut edited = post("21", "Fog & <Sea>\u{1}", &[&new, &files[0], &files[4]]);
+    edited["published"] = json!("2026-05-09T10:00:00");
+    for p in shelf.posts.lock().unwrap().iter_mut() {
+        if p["id"] == "21" {
+            *p = edited.clone();
+        }
+    }
+    assert_eq!(run("21", DownloadMode::Cbz).await, 1);
+    let bytes = |name: &str| {
+        let inside = entries_of(comic);
+        inside.into_iter().find(|(n, _)| n == name).unwrap().1
+    };
+    assert_eq!(bytes("0001.png"), new.bytes);
+    assert_eq!(bytes("0002.png"), files[0].bytes);
+    assert_eq!(bytes("0003.webp"), files[4].bytes);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_a_new_file_replaces_is_not_known_any_more() {
+    let env = env().await;
+    let shelf = Shelf::on(&env).await;
+    let old = shelf.put(0, 1, 1, true);
+    {
+        let mut s = env.core.settings.write();
+        s.file_template = "same".into();
+        s.conflict_action = pawchive_downloader_lib::settings::ConflictAction::Overwrite;
+    }
+    let run = async || {
+        let id = env.core.engine.create(refs_request("1", no_text()));
+        assert_eq!(env.wait(&id).await.status, JobStatus::Done);
+    };
+    run().await;
+    let path = env.core.store.path_of(&old.hash).unwrap();
+    let new = Fixture::new("1.bin", 90, 90);
+    let served = (new.data_path(), new.bytes.clone());
+    shelf.files.lock().unwrap().extend([served]);
+    let mut edited = post("1", "Post 1", &[&new]);
+    edited["published"] = shelf.posts.lock().unwrap()[0]["published"].clone();
+    shelf.posts.lock().unwrap()[0] = edited;
+    run().await;
+    assert_eq!(env.core.store.path_of(&new.hash), Some(path));
+    assert_eq!(env.core.store.path_of(&old.hash), None);
 }

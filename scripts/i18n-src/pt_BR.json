@@ -88,7 +88,7 @@
   "favorites.emptyBody": "Use a estrela de uma publicação ou criador, ou cole links acima.",
   "settings.languageHint": "O idioma de todo o aplicativo, do menu da bandeja e das notificações.",
   "settings.languageAuto": "Igual ao sistema",
-  "settings.modeHint": "Arquivos separados guarda os arquivos de cada publicação em uma pasta. ZIP junta cada publicação em um arquivo. Miniaturas salva só prévias e texto, para quando os servidores de mídia estão fora do ar.",
+  "settings.modeHint": "Arquivos separados guarda os arquivos de cada publicação em uma pasta. ZIP junta cada publicação em um arquivo. Quadrinho cria um arquivo CBZ com as imagens de cada publicação, para apps de leitura. Miniaturas salva só prévias e texto, para quando os servidores de mídia estão fora do ar.",
   "settings.downloadDir": "Pasta de downloads",
   "settings.downloadDirHint": "Onde tudo é salvo. Os modelos abaixo decidem as pastas dentro dela.",
   "settings.change": "Alterar",
@@ -630,5 +630,64 @@
   "source.silent": "Sem resposta de {sites}, então o arquivo ainda pode estar lá.",
   "help.source.title": "Achar a publicação de um arquivo",
   "help.source.body": "Em Ferramentas, \"De onde é isto?\" acha as publicações em que um arquivo estava, mesmo que o nome tenha mudado. No computador, você também pode soltar o arquivo em qualquer lugar da janela.\nSó cópias exatas são encontradas. Uma imagem redimensionada, editada ou enviada por um aplicativo de conversa é outro arquivo, mesmo que pareça igual.\nO arquivo em si nunca é enviado a lugar nenhum. Os sites só recebem a impressão digital dele (SHA-256), um número longo calculado a partir do conteúdo.",
-  "creator.watchTag": "Acompanhar esta tag"
+  "creator.watchTag": "Acompanhar esta tag",
+  "options.linkList": "Lista de links",
+  "options.linkListHint": "Salva um arquivo de texto com o endereço de cada arquivo, para outro programa de download. Os arquivos em si não são baixados.",
+  "skip.gone": "Não está mais no site; será pedido de novo em uma semana",
+  "filter.keywordsAllHint": "Todas estas palavras; Enter adiciona uma",
+  "filter.match": "Quantas das palavras",
+  "filter.matchAny": "Qualquer uma",
+  "filter.matchAll": "Todas",
+  "settings.stopAtKnown": "Parar nas publicações já baixadas",
+  "settings.stopAtKnownHint": "Ao baixar um criador de novo, verifica só as publicações novas. Funciona depois que tudo do criador foi baixado sem erros e recomeça quando você muda o que é baixado.",
+  "options.comic": "Quadrinho",
+  "options.comicHint": "Um arquivo de quadrinhos (CBZ) por publicação, com título, artista e data, para leitores como Komga, Kavita ou Mihon. Arquivos que não são imagens são salvos ao lado.",
+  "older.tab": "Versões antigas",
+  "older.loading": "Procurando versões antigas...",
+  "older.loadFailed": "Não foi possível carregar as versões antigas",
+  "older.none": "Não há versões antigas",
+  "older.noneHint": "O site guardou só a publicação como está agora.",
+  "older.compare": "Comparar a publicação atual com",
+  "older.since": "O que mudou desde {date}",
+  "older.save": "Salvar o que sumiu",
+  "older.same": "Nada mudou",
+  "older.sameHint": "Esta versão tem os mesmos arquivos, título e texto da publicação atual.",
+  "older.title": "Título",
+  "older.gone": "Só na versão antiga",
+  "older.added": "Novo desde então",
+  "older.view": "Ver {name}",
+  "health.title": "Meus arquivos continuam íntegros?",
+  "health.body": "Discos, pen drives e pastas na nuvem podem danificar arquivos sem avisar. Isto lê cada arquivo baixado e o compara com a soma de verificação de quando foi salvo. Numa coleção grande demora um pouco; você pode continuar usando o app.",
+  "health.check": "Verificar meus arquivos",
+  "health.stop": "Parar",
+  "health.read": "{done} de {total} arquivos lidos, {size}",
+  "health.stopped": "Parado após {done} de {total} arquivos, {size}",
+  "health.nothing": "Ainda não há arquivos para ler.",
+  "health.allGood": [
+    "{count} arquivo está como foi salvo.",
+    "Todos os {count} arquivos estão como foram salvos."
+  ],
+  "health.damaged": ["{count} arquivo danificado", "{count} arquivos danificados"],
+  "health.damagedHint": "O conteúdo não é o que foi salvo, embora pela data ninguém os tenha editado. Ao baixar de novo, o arquivo danificado fica ao lado do novo, com \"(damaged)\" no nome. Um arquivo que o site não tem mais não pode ser recuperado.",
+  "health.changed": [
+    "{count} arquivo foi alterado depois",
+    "{count} arquivos foram alterados depois"
+  ],
+  "health.changedHint": "Provavelmente você os editou ou outro programa os etiquetou, então ficam como estão.",
+  "health.unread": ["{count} arquivo não pôde ser lido", "{count} arquivos não puderam ser lidos"],
+  "health.unreadHint": "Outro programa os está usando ou o disco tem um problema. Feche outros programas e verifique de novo.",
+  "health.more": ["e mais {count}", "e mais {count}"],
+  "health.repair": "Baixar de novo",
+  "health.again": [
+    "{count} arquivo será baixado de novo",
+    "{count} arquivos serão baixados de novo"
+  ],
+  "health.left": [
+    "{count} arquivo ficou como está: mudou desde então ou está em uso",
+    "{count} arquivos ficaram como estão: mudaram desde então ou estão em uso"
+  ],
+  "health.missing": [
+    "{count} arquivo não está onde foi salvo.",
+    "{count} arquivos não estão onde foram salvos."
+  ]
 }

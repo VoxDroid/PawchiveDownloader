@@ -37,10 +37,24 @@
       <span class="label">{t('filter.keywords')}</span>
       <TermsInput
         label={t('filter.keywords')}
-        placeholder={t('filter.keywordsHint')}
+        placeholder={t(value.allKeywords ? 'filter.keywordsAllHint' : 'filter.keywordsHint')}
         value={value.keywords}
         onchange={(keywords) => patch({ keywords })}
       />
+      {#if value.keywords.length > 1}
+        <div class="match">
+          <Segmented
+            size="sm"
+            label={t('filter.match')}
+            value={value.allKeywords ? 'all' : 'any'}
+            onchange={(match) => patch({ allKeywords: match === 'all' })}
+            options={[
+              { value: 'any', label: t('filter.matchAny') },
+              { value: 'all', label: t('filter.matchAll') },
+            ]}
+          />
+        </div>
+      {/if}
     </div>
     <div class="rule">
       <span class="label">{t('filter.skipWords')}</span>
@@ -140,6 +154,9 @@
     display: flex;
     flex-wrap: wrap;
     gap: 14px 24px;
+  }
+  .match {
+    justify-self: start;
   }
   .rule {
     display: grid;

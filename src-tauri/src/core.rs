@@ -66,6 +66,8 @@ pub struct Core {
     pub media_index: parking_lot::RwLock<std::collections::HashMap<String, PathBuf>>,
     /// The Tools page's file organizer and its current run.
     pub organizer: crate::organize::Organizer,
+    /// The check of the saved files, and what it found.
+    pub health: crate::health::Health,
     pub cancel: CancellationToken,
     fast_timing: bool,
     pub awake: KeepAwake,
@@ -274,6 +276,7 @@ impl Core {
             damaged_library,
             media_index: Default::default(),
             organizer: Default::default(),
+            health: Default::default(),
             cancel: CancellationToken::new(),
             fast_timing: options.fast_timing,
             awake: KeepAwake::default(),

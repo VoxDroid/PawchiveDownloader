@@ -152,12 +152,7 @@ pub fn stats(history: &[HistoryEntry], known: &[KnownFile], now_ms: i64) -> Stat
     for f in known {
         let ext = extension_of(&f.path);
         // Files inside a ZIP are recorded with the archive's path.
-        let category = if ext == "zip" && f.path.ends_with(".zip") {
-            FileCategory::Archive
-        } else {
-            category_of(&ext)
-        };
-        *s.categories.entry(category).or_default() += 1;
+        *s.categories.entry(category_of(&ext)).or_default() += 1;
     }
     s
 }

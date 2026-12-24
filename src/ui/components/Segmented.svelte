@@ -14,10 +14,12 @@
     value: T;
     label: string;
     size?: 'sm' | 'md';
+    /** Two in a row where there is little room: always, or in a narrow window. */
+    pairs?: 'always' | 'narrow';
     onchange?: (value: T) => void;
   }
 
-  let { options, value = $bindable(), label, size = 'md', onchange }: Props = $props();
+  let { options, value = $bindable(), label, size = 'md', pairs, onchange }: Props = $props();
 
   const index = $derived(
     Math.max(
@@ -42,9 +44,12 @@
 
 <div
   class="segmented {size}"
+  class:pairs={pairs === 'always'}
+  class:pairs-narrow={pairs === 'narrow'}
   role="radiogroup"
   aria-label={label}
-  style="--count:{options.length};--index:{index}"
+  style="--count:{options.length};--index:{index};--col:{index % 2};--row:{index >>
+    1};--rows:{Math.ceil(options.length / 2)}"
   use:fitText={options.map((o) => o.label).join()}
   tabindex="0"
   {onkeydown}
@@ -68,8 +73,12 @@
 <style>
   .segmented {
     position: relative;
+    --across: var(--count);
+    --down: 1;
+    --x: var(--index);
+    --y: 0;
     display: grid;
-    grid-template-columns: repeat(var(--count), minmax(0, 1fr));
+    grid-template-columns: repeat(var(--across), minmax(0, 1fr));
     padding: 3px;
     border-radius: var(--radius-md);
     background: var(--bg-elev-2);
@@ -80,14 +89,14 @@
     position: absolute;
     z-index: -1;
     top: 3px;
-    bottom: 3px;
     left: 3px;
-    width: calc((100% - 6px) / var(--count));
+    width: calc((100% - 6px) / var(--across));
+    height: calc((100% - 6px) / var(--down));
     border-radius: calc(var(--radius-md) - 3px);
     background: var(--bg-elev-3);
     border: 1px solid var(--border-strong);
     box-shadow: var(--shadow-sm);
-    transform: translateX(calc(100% * var(--index)));
+    transform: translate(calc(100% * var(--x)), calc(100% * var(--y)));
     transition: transform var(--dur-slow) var(--ease-out);
   }
   button {
@@ -129,8 +138,20 @@
   .segmented:global([data-narrow]) button :global(.icon) {
     display: none;
   }
+  .pairs {
+    --across: 2;
+    --down: var(--rows);
+    --x: var(--col);
+    --y: var(--row);
+  }
   /* Phones: a little more room for the words. */
   @media (max-width: 760px) {
+    .pairs-narrow {
+      --across: 2;
+      --down: var(--rows);
+      --x: var(--col);
+      --y: var(--row);
+    }
     button {
       gap: 4px;
       padding: 0 6px;

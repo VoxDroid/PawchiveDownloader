@@ -25,6 +25,8 @@ pub enum FilterScope {
 pub struct PostFilter {
     /// A post needs at least one of these (none: every post).
     pub keywords: Vec<String>,
+    /// It needs all of them.
+    pub all_keywords: bool,
     /// A post with any of these is skipped.
     pub skip_words: Vec<String>,
     pub scope: FilterScope,
@@ -107,6 +109,7 @@ impl PostFilter {
             min_size_kb: min,
             max_size_kb: max,
             keywords: clean_terms(&self.keywords),
+            all_keywords: self.all_keywords,
             skip_words: clean_terms(&self.skip_words),
             scope: self.scope,
             file_skip_words: clean_terms(&self.file_skip_words),
@@ -141,6 +144,7 @@ impl PostFilter {
     pub fn matcher(&self) -> Matcher {
         Matcher {
             keywords: compile(&self.keywords),
+            all_keywords: self.all_keywords,
             skip_words: compile(&self.skip_words),
             scope: self.scope,
             file_skip_words: compile(&self.file_skip_words),
@@ -190,6 +194,7 @@ fn compile(terms: &[String]) -> Vec<Term> {
 /// A compiled filter.
 pub struct Matcher {
     keywords: Vec<Term>,
+    all_keywords: bool,
     skip_words: Vec<Term>,
     scope: FilterScope,
     file_skip_words: Vec<Term>,
@@ -212,7 +217,13 @@ impl Matcher {
         if self.skip_words.iter().any(|t| t.found_in(&lower, &text)) {
             return false;
         }
-        self.keywords.is_empty() || self.keywords.iter().any(|t| t.found_in(&lower, &text))
+        let mut keywords = self.keywords.iter();
+        self.keywords.is_empty()
+            || if self.all_keywords {
+                keywords.all(|t| t.found_in(&lower, &text))
+            } else {
+                keywords.any(|t| t.found_in(&lower, &text))
+            }
     }
 
     /// Whether a file passes the extension and file-name rules.
@@ -300,6 +311,7 @@ mod tests {
             url: None,
             thumbnail_url: None,
             preview_only: false,
+            temp_url: None,
             category: FileCategory::Other,
         }
     }
@@ -331,6 +343,16 @@ mod tests {
         assert!(PostFilter::default()
             .matcher()
             .accepts_post(&post("", &[], "")));
+
+        let every = PostFilter {
+            keywords: terms(&["comic", "colour"]),
+            all_keywords: true,
+            ..Default::default()
+        }
+        .cleaned()
+        .matcher();
+        assert!(every.accepts_post(&post("Comic", &["Colour"], "")));
+        assert!(!every.accepts_post(&post("Comic", &[], "")));
     }
 
     #[test]

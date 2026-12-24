@@ -23,7 +23,7 @@ use crate::net::connection::{self, FoundProxy, Report};
 use crate::net::http::{user_agent, validate_proxy_url, ProxyMode, ProxySettings};
 use crate::net::system_proxy;
 use crate::pawchive::client::{interactive, ApiError, PostsPage};
-use crate::pawchive::types::{Creator, Post};
+use crate::pawchive::types::{Creator, Older, Post};
 use crate::pawchive::urls::{extract_links, parse_page_url, PageRef, Site};
 use crate::settings::{self, Settings};
 use crate::store::records::{
@@ -346,6 +346,8 @@ pub struct PostView {
     /// Hashes of this post's files already downloaded.
     known: Vec<String>,
     favorite: bool,
+    /// Whether the site can have older versions of it.
+    may_have_older: bool,
 }
 
 #[tauri::command]
@@ -382,11 +384,43 @@ pub async fn get_post(
         now_ms(),
     );
     Ok(PostView {
+        may_have_older: post.may_have_older(),
         post,
         creator,
         known,
         favorite,
     })
+}
+
+/// An older version of a post.
+#[derive(Serialize)]
+pub struct OlderPost {
+    id: String,
+    post: Post,
+    /// Hashes of its files that were downloaded before.
+    known: Vec<String>,
+}
+
+#[tauri::command]
+pub async fn get_older_posts(
+    core: State<'_, Core_>,
+    service: String,
+    creator_id: String,
+    post_id: String,
+) -> R<Vec<OlderPost>> {
+    let cancel = CancellationToken::new();
+    let older = interactive(
+        core.client
+            .get_older(&service, &creator_id, &post_id, &cancel),
+    )
+    .await
+    .map_err(api)?;
+    let with_known = older.into_iter().map(|Older { id, post }| {
+        let hashes: Vec<String> = post.files.iter().filter_map(|f| f.hash.clone()).collect();
+        let known = core.store.known_hashes(&hashes).into_iter().collect();
+        OlderPost { id, post, known }
+    });
+    Ok(with_known.collect())
 }
 
 /// Where a file on this computer comes from.
@@ -733,6 +767,45 @@ pub fn repair_library(
         },
     });
     Ok(Some(id))
+}
+
+/// Starts reading every saved file; the status follows it. Nothing happens
+/// while it runs already.
+#[tauri::command]
+pub async fn health_check(core: State<'_, Core_>) -> R<()> {
+    if core.health.begin() {
+        let core = Arc::clone(&core);
+        tauri::async_runtime::spawn_blocking(move || {
+            let known = core.store.list_known_files_with_time();
+            core.health.run(known);
+        });
+    }
+    Ok(())
+}
+
+#[tauri::command(async)]
+pub fn health_status(core: State<'_, Core_>) -> crate::health::Status {
+    core.health.status()
+}
+
+#[tauri::command(async)]
+pub fn health_stop(core: State<'_, Core_>) {
+    core.health.stop();
+}
+
+/// Sets the damaged files aside and downloads their posts again.
+#[tauri::command(async)]
+pub fn health_repair(core: State<'_, Core_>) -> R<crate::health::Repair> {
+    check_folder(&core.settings().download_dir)?;
+    let done = core.health.repair(&core.store);
+    core.log.info(format!(
+        "Set {} damaged files aside to download them again, left {}",
+        done.again, done.left
+    ));
+    for job in done.jobs.clone() {
+        core.engine.create(job);
+    }
+    Ok(done)
 }
 
 #[tauri::command(async)]
@@ -2179,6 +2252,8 @@ mod tests {
             let mock = Mock::given(path(at.as_str())).respond_with(answer);
             block(mock.up_to_n_times(times).mount(&rig.server));
         }
+        // (A file saved for nobody knows which post.)
+        rig.core.store.record_file(&hash, "odd", "x", 1).unwrap();
         let found = rig.ok("find_file_source", json!({ "hash": hash }));
         assert_eq!(found["silent"], json!(["pawchive"]));
         assert_eq!(found["site"], "coomer");
@@ -2246,6 +2321,35 @@ mod tests {
         if let Some(port) = port {
             assert!(found.as_array().unwrap().iter().any(|p| p["port"] == port));
         }
+    }
+
+    #[test]
+    fn the_older_versions_of_a_post_come_with_what_the_library_knows() {
+        let rig = rig();
+        let (mut post, hash) = rig.post("1");
+        let args = json!({ "service": "patreon", "creatorId": "7", "postId": "1" });
+        // The site has none, then one with a file that was saved.
+        assert_eq!(rig.ok("get_older_posts", args.clone()), json!([]));
+        assert_eq!(rig.ok("get_post", args.clone())["mayHaveOlder"], true);
+        post["revision_id"] = json!(77);
+        post["title"] = json!("Before");
+        rig.serve("/api/v1/patreon/user/7/post/1/revisions", json!([post]));
+        let saved = rig.dir.path().join("saved.bin");
+        std::fs::write(&saved, "x").unwrap();
+        rig.core
+            .store
+            .record_file(&hash, "patreon:7:1", &text(&saved), 1)
+            .unwrap();
+        let older = rig.ok("get_older_posts", args);
+        assert_eq!(older[0]["id"], "77");
+        assert_eq!(older[0]["post"]["title"], "Before");
+        assert_eq!(older[0]["known"], json!([hash]));
+        rig.serve(
+            "/api/v1/patreon/user/7/post/2/revisions",
+            json!({ "no": "list" }),
+        );
+        let other = json!({ "service": "patreon", "creatorId": "7", "postId": "2" });
+        assert!(rig.invoke("get_older_posts", other).is_err());
     }
 
     #[test]
@@ -3267,6 +3371,58 @@ mod tests {
         let odd = json!([{ "post": "not-a-post", "hashes": [] }]);
         assert_eq!(repair(&odd, true), Value::Null);
         assert_eq!(len(&rig.ok("list_jobs", json!({}))), 1);
+    }
+
+    #[test]
+    fn a_damaged_file_is_found_set_aside_and_downloaded_again() {
+        let rig = rig();
+        rig.creator();
+        let (_, hash) = rig.post("1");
+        rig.start();
+        assert_eq!(rig.ok("health_status", json!({}))["phase"], "idle");
+        let id = rig.ok("create_job", refs(&["1"]))["jobId"].clone();
+        rig.wait_for_job(id.as_str().unwrap());
+        let saved = PathBuf::from(rig.core.store.path_of(&hash).unwrap());
+        // One byte turns, and the file keeps its date.
+        let date = saved.metadata().unwrap().modified().unwrap();
+        let sound = std::fs::read(&saved).unwrap();
+        let mut bytes = sound.clone();
+        bytes[0] ^= 1;
+        std::fs::write(&saved, &bytes).unwrap();
+        let file = std::fs::File::options().write(true).open(&saved).unwrap();
+        file.set_modified(date).unwrap();
+        drop(file);
+
+        rig.ok("health_check", json!({}));
+        let status = || rig.ok("health_status", json!({}));
+        wait_until("the check", || status()["phase"] == "done");
+        assert_eq!(status()["damagedFiles"], json!([text(&saved)]));
+        let folder = rig.core.settings().download_dir;
+        rig.core.settings.write().download_dir = text(&saved);
+        rig.fail("health_repair", json!({}));
+        rig.core.settings.write().download_dir = folder;
+        // It comes back also when such files are not wanted any more.
+        rig.core.settings.write().verify_hashes = false;
+        for wanted in rig.core.settings.write().categories.values_mut() {
+            *wanted = false;
+        }
+        let repair = rig.ok("health_repair", json!({}));
+        assert_eq!(repair, json!({ "again": 1, "left": 0 }));
+        wait_until("the new download", || {
+            std::fs::read(&saved).is_ok_and(|now| now == sound)
+        });
+        let ext = saved.extension().unwrap().to_string_lossy();
+        let stem = saved.file_stem().unwrap().to_string_lossy();
+        let aside = saved.with_file_name(format!("{stem} (damaged).{ext}"));
+        assert_eq!(std::fs::read(aside).unwrap(), bytes);
+        let jobs = rig.ok("list_jobs", json!({}));
+        let titles = jobs.as_array().unwrap().iter().map(|j| &j["title"]);
+        assert!(titles.into_iter().any(|t| t == "Damaged files (posts: 1)"));
+        // Started twice, it runs once; stopping what is over does nothing.
+        assert!(rig.core.health.begin());
+        rig.ok("health_check", json!({}));
+        assert_eq!(status()["phase"], "reading");
+        rig.ok("health_stop", json!({}));
     }
 
     #[test]

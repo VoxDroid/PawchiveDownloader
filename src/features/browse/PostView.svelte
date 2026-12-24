@@ -27,6 +27,7 @@
   import DownloadBar from './DownloadBar.svelte';
   import { queueJob } from './queue';
   import FileTile from './FileTile.svelte';
+  import OlderVersions from './OlderVersions.svelte';
   import Lightbox from './Lightbox.svelte';
   import { rememberRecent } from './batch.svelte';
 
@@ -48,7 +49,7 @@
   let selected = $state(new Set<number>());
   let filter = $state<Set<FileCategory>>(new Set());
   let hideDownloaded = $state(false);
-  let tab = $state<'files' | 'text' | 'links'>('files');
+  let tab = $state<'files' | 'text' | 'links' | 'older'>('files');
   let busy = $state(false);
   let favorite = $state(false);
   let lastIndex: number | null = null;
@@ -377,6 +378,9 @@
                 },
               ]
             : []),
+          ...(view.mayHaveOlder
+            ? [{ value: 'older' as const, label: t('older.tab'), icon: 'history' as const }]
+            : []),
         ]}
       />
       {#if tab === 'files' && post.files.length}
@@ -489,6 +493,8 @@
           </li>
         {/each}
       </ul>
+    {:else if tab === 'older'}
+      <OlderVersions {post} {creatorName} />
     {:else if text}
       <div class="text-actions">
         <Button size="sm" variant="ghost" icon="copy" onclick={copy}>{t('common.copy')}</Button>
@@ -506,17 +512,20 @@
       ontoggle={toggleOne}
     />
 
-    <DownloadBar
-      label={selected.size
-        ? t('post.download', { count: selected.size })
-        : t('post.downloadNothing')}
-      disabled={selected.size === 0 && !text}
-      summary={post.files.length
-        ? t('post.selected', { count: selected.size, total: post.files.length })
-        : undefined}
-      {busy}
-      ondownload={(options) => download(post, options)}
-    />
+    <!-- Of an older version, what is gone is saved with a button there. -->
+    {#if tab !== 'older'}
+      <DownloadBar
+        label={selected.size
+          ? t('post.download', { count: selected.size })
+          : t('post.downloadNothing')}
+        disabled={selected.size === 0 && !text}
+        summary={post.files.length
+          ? t('post.selected', { count: selected.size, total: post.files.length })
+          : undefined}
+        {busy}
+        ondownload={(options) => download(post, options)}
+      />
+    {/if}
   </article>
 {/if}
 

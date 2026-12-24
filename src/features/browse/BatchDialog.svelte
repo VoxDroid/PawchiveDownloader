@@ -127,16 +127,29 @@
   <Segmented
     label={t('options.mode')}
     size="sm"
+    pairs="narrow"
     bind:value={mode}
     options={[
       { value: 'individual', label: t('options.individual'), icon: 'layers' },
       { value: 'zip', label: t('options.zip'), icon: 'folderZip' },
+      { value: 'cbz', label: t('options.comic'), icon: 'image' },
       { value: 'thumbnails', label: t('options.thumbnails'), icon: 'thumbnails' },
+      { value: 'links', label: t('options.linkList'), icon: 'link' },
     ]}
   />
+  {#if mode === 'links' || mode === 'cbz'}
+    <p class="mode-hint">
+      {t(mode === 'cbz' ? 'options.comicHint' : 'options.linkListHint')}
+    </p>
+  {/if}
 </Dialog>
 
 <style>
+  .mode-hint {
+    margin: 10px 0 0;
+    font-size: var(--fs-sm);
+    color: var(--text-dim);
+  }
   .links {
     width: 100%;
     resize: vertical;

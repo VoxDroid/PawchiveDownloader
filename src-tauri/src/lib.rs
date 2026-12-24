@@ -11,6 +11,7 @@ pub mod bridge;
 pub mod commands;
 pub mod core;
 pub mod gallery;
+pub mod health;
 pub mod hosts;
 pub mod jobs;
 pub mod library;
@@ -223,6 +224,7 @@ fn handler<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync
         commands::find_proxies,
         commands::parse_links,
         commands::get_post,
+        commands::get_older_posts,
         commands::find_file_source,
         commands::get_creator,
         commands::get_linked_accounts,
@@ -230,6 +232,10 @@ fn handler<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync
         commands::queue_status,
         commands::library_stats,
         commands::check_library,
+        commands::health_check,
+        commands::health_status,
+        commands::health_stop,
+        commands::health_repair,
         commands::organize_find,
         commands::organize_scan,
         commands::organize_status,

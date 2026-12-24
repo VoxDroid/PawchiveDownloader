@@ -117,6 +117,16 @@ export interface PostView {
   creator: Creator | null;
   known: string[];
   favorite: boolean;
+  /** Whether the site can have older versions of it. */
+  mayHaveOlder: boolean;
+}
+
+/** An earlier state of a post that was edited or taken in again. */
+export interface OlderPost {
+  /** The site's number for it. */
+  id: string;
+  post: Post;
+  known: string[];
 }
 
 export interface CreatorView {
@@ -178,7 +188,8 @@ export const FILE_CATEGORIES: readonly FileCategory[] = [
 export const WATCH_INTERVALS = [0, 60, 180, 360, 720, 1440] as const;
 export const MAX_CONCURRENCY = 5;
 
-export type DownloadMode = 'individual' | 'zip' | 'thumbnails';
+/** `links` downloads nothing: it writes a list of the files' addresses. */
+export type DownloadMode = 'individual' | 'zip' | 'cbz' | 'thumbnails' | 'links';
 export type ConflictAction = 'uniquify' | 'overwrite' | 'skip';
 export type PreviewOnlyAction = 'relay' | 'thumbnail' | 'skip';
 export type ContentFormat = 'none' | 'txt' | 'html' | 'both';
@@ -209,6 +220,8 @@ export type FilterScope = 'title' | 'all';
 /** Which posts and files a download takes; see src-tauri/src/jobs/filter.rs. */
 export interface PostFilter {
   keywords: string[];
+  /** A post needs all of the keywords, not just one. */
+  allKeywords: boolean;
   skipWords: string[];
   scope: FilterScope;
   fileSkipWords: string[];
@@ -223,6 +236,7 @@ export interface PostFilter {
 
 export const EMPTY_FILTER: Readonly<PostFilter> = Object.freeze({
   keywords: [],
+  allKeywords: false,
   skipWords: [],
   scope: 'title',
   fileSkipWords: [],
@@ -279,6 +293,7 @@ export interface Settings {
   saveAnnouncements: boolean;
   /** Also what older versions of edited posts had. */
   saveOlder: boolean;
+  stopAtKnown: boolean;
   /** Give files the date of their post. */
   postDates: boolean;
   categories: Record<FileCategory, boolean>;
@@ -352,6 +367,7 @@ export const DEFAULT_SETTINGS: Readonly<Settings> = Object.freeze({
   saveComments: false,
   saveAnnouncements: false,
   saveOlder: false,
+  stopAtKnown: false,
   postDates: false,
   categories: Object.fromEntries(FILE_CATEGORIES.map((c) => [c, true])) as Record<
     FileCategory,
@@ -406,7 +422,8 @@ export function resolveLocale(preference: Settings['language'], uiLanguage: stri
 export type JobStatus =
   'resolving' | 'queued' | 'running' | 'paused' | 'done' | 'failed' | 'cancelled';
 export type ItemStatus = 'pending' | 'active' | 'done' | 'failed' | 'skipped' | 'cancelled';
-export type SkipReason = 'duplicate' | 'preview-only' | 'no-relay' | 'exists' | 'empty' | 'size';
+export type SkipReason =
+  'duplicate' | 'preview-only' | 'no-relay' | 'exists' | 'empty' | 'size' | 'gone';
 export type JobAction =
   'pause' | 'resume' | 'cancel' | 'retry' | 'redownload' | 'remove' | 'top' | 'up' | 'down';
 
@@ -770,6 +787,23 @@ export interface LibraryCheck {
   checked: number;
   missingFiles: number;
   posts: MissingPost[];
+}
+
+/** What reading every saved file found so far. */
+export interface HealthStatus {
+  phase: 'idle' | 'reading' | 'stopped' | 'done';
+  total: number;
+  done: number;
+  bytes: number;
+  healthy: number;
+  damaged: number;
+  /** The first of them; so with the others. */
+  damagedFiles: string[];
+  changed: number;
+  changedFiles: string[];
+  missing: number;
+  unread: number;
+  unreadFiles: string[];
 }
 
 export interface Favorite {

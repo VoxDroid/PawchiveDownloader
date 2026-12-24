@@ -626,6 +626,7 @@ mod tests {
             path: Some("/26/bb/x.png".into()),
             server: Some("https://n1.pawchive.pw".into()),
             preview_only: None,
+            temp_url: None,
         };
         let p = Site::Pawchive;
         assert_eq!(

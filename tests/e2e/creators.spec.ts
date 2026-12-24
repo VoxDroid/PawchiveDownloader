@@ -514,8 +514,14 @@ test.describe('the download bar', () => {
       await dialog.getByRole('textbox', { name }).press('Enter');
     };
     await add('Only posts with', 'fog');
+    // One word or all of them is a question for several words only.
+    const match = dialog.getByRole('radiogroup', { name: 'How many of the words' });
+    await expect(match).toHaveCount(0);
+    await add('Only posts with', 'sea');
+    await match.getByRole('radio', { name: 'All of them' }).click();
+    await expect(dialog.getByPlaceholder('All of these words')).toBeVisible();
     await dialog.getByRole('button', { name: 'Close' }).last().click();
-    await expect(bar.locator('.word .count')).toHaveText('1');
+    await expect(bar.locator('.word .count')).toHaveText('2');
     // Folded away, what differs from usual is still said.
     await bar.getByRole('button', { name: 'More options' }).click();
     await expect(bar.locator('.set')).toContainText('ZIP archive, ');
@@ -528,13 +534,27 @@ test.describe('the download bar', () => {
     expect(options).toMatchObject({
       mode: 'zip',
       downloadDir: 'D:/a very long folder name/that does not fit/into the bar',
-      filter: { keywords: ['fog'] },
+      filter: { keywords: ['fog', 'sea'], allKeywords: true },
     });
     // Back to the rules of Settings.
     await bar.getByRole('button', { name: 'File filters' }).click();
     await dialog.getByRole('button', { name: 'Use the settings again' }).click();
     await page.keyboard.press('Escape');
     await expect(bar.locator('.word .count')).toHaveCount(0);
+  });
+
+  test('a list of the file links is saved instead of the files', async ({ page }) => {
+    await show(page);
+    await more(page);
+    const bar = page.locator('footer.bar');
+    await expect(bar.getByText('Saves a text file with the address')).toHaveCount(0);
+    await bar.getByRole('radio', { name: 'Link list' }).click();
+    await expect(bar.getByText('Saves a text file with the address')).toBeVisible();
+    await bar.getByRole('radio', { name: 'Comic book' }).click();
+    await expect(bar.getByText('One comic book file (CBZ) for each post')).toBeVisible();
+    await bar.getByRole('radio', { name: 'Link list' }).click();
+    await go(page).click();
+    await expect.poll(() => queued(page)).toMatchObject([{ options: { mode: 'links' } }]);
   });
 
   test('follows a default changed in Settings, and keeps the choices made', async ({ page }) => {

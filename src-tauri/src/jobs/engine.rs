@@ -18,9 +18,11 @@ use crate::logs::Logger;
 use crate::net::limiter::Cancelled;
 use crate::net::throttle::Throttle;
 use crate::pawchive::client::{ApiError, PawchiveClient};
-use crate::pawchive::relay::{find_relay, RelayIndex};
-use crate::pawchive::types::Post;
-use crate::settings::{ConflictAction, ContentFormat, Settings};
+use crate::pawchive::normalize::category_of;
+use crate::pawchive::relay::{find_relay, is_live_relay, RelayIndex};
+use crate::pawchive::types::{FileCategory, Post, RelayLink};
+use crate::pawchive::urls::canonical_path;
+use crate::settings::{ConflictAction, ContentFormat, DownloadMode, Settings};
 use crate::store::records::{FileCounts, HistoryEntry};
 use crate::store::Store;
 
@@ -207,6 +209,25 @@ pub enum JobAction {
 type RelaySlot = Arc<tokio::sync::Mutex<Option<(Instant, RelayIndex)>>>;
 
 const RELAY_TTL: Duration = Duration::from_secs(10 * 60);
+
+/// How long a file the site does not have any more is not asked for again.
+const GONE_FOR_MS: i64 = 7 * 24 * 60 * 60 * 1000;
+
+/// So many downloaded posts in a row end the scan of a creator that is known
+/// to be complete up to there. A few more than the first are looked at for
+/// posts the site got late.
+const KNOWN_IN_A_ROW: usize = 20;
+
+/// What a creator was scanned with, as far as it decides which files come.
+fn how_of(options: &JobOptions) -> String {
+    let options = JobOptions {
+        stop_at_known: false,
+        skip_downloaded: true,
+        ..options.clone()
+    };
+    let text = serde_json::to_string(&options).unwrap_or_default();
+    hex::encode(Sha256::digest(text.as_bytes()))
+}
 const STAGING: &str = ".pawchive-staging";
 
 fn key(job_id: &str, item_id: &str) -> String {
@@ -443,6 +464,8 @@ impl Engine {
                 for item in job.items.iter_mut().filter(|i| {
                     i.status == ItemStatus::Failed
                         && i.auto_retries < max
+                        // (Asking again for what is gone is left to the user.)
+                        && !self.only_gone(i)
                         && i.failed_at.is_some_and(|t| now - t >= after_ms)
                 }) {
                     try_again(item);
@@ -850,6 +873,7 @@ impl Engine {
             error: None,
             refs: vec![],
             signature: Some(sig),
+            whole: None,
         };
         let mut resolve = false;
         match &request {
@@ -1005,6 +1029,9 @@ impl Engine {
                         known.insert(h.to_string());
                     }
                 }
+            }
+            if job.options.mode == DownloadMode::Links {
+                items = super::plan::list_links(job, post, items, now);
             }
             job.items.extend(items);
             job.refs.push(PostRef {
@@ -1325,6 +1352,26 @@ impl Engine {
                 } else {
                     0
                 };
+                // Up to when all of this was downloaded before, without a gap.
+                let whole = filtering && limit == 0 && since.is_none() && until.is_none();
+                let mut whole = whole.then(|| Whole {
+                    of: serde_json::json!([service, creator_id, query, tag]).to_string(),
+                    how: how_of(&options),
+                    newest: String::new(),
+                    again: None,
+                });
+                let complete = whole
+                    .as_ref()
+                    .filter(|_| options.stop_at_known && options.skip_downloaded)
+                    .and_then(|w| {
+                        let before: Whole = self.store.get(&format!("whole:{}", w.of))?;
+                        let holds = before.again.is_none_or(|at| now_ms() < at);
+                        (before.how == w.how && holds).then_some(before)
+                    });
+                if let (Some(whole), Some(before)) = (whole.as_mut(), &complete) {
+                    whole.again = before.again;
+                }
+                let mut in_a_row = 0;
                 let mut taken = planned.len() as u32;
                 let mut offset = 0u32;
                 let mut pages = 0u32;
@@ -1339,6 +1386,10 @@ impl Engine {
                     seen += page.sent as u32;
                     let mut stop = !page.full();
                     let page = page.posts;
+                    if let Some(whole) = whole.as_mut() {
+                        let dates = page.iter().filter_map(|p| p.published.clone());
+                        whole.newest = dates.fold(std::mem::take(&mut whole.newest), String::max);
+                    }
                     // Posts come newest first.
                     // (A page can be empty here, and not the last, when none of
                     // it has the tag.)
@@ -1404,17 +1455,43 @@ impl Engine {
                         taken += 1;
                         let fresh = self.known_for_options(&options, [&post]);
                         known.extend(fresh);
+                        let there = complete.as_ref().is_some_and(|to| {
+                            let key = post_key(&post.service, &post.creator_id, &post.id);
+                            post.published.as_ref().is_some_and(|p| *p <= to.newest)
+                                && !self.store.known_posts(&[key]).is_empty()
+                        });
                         self.found(job_id, cancel, |job| {
                             job.scan.get_or_insert_with(Scan::default).matched += 1;
+                            let before = job.items.len();
                             self.plan_into(job, &[(post, None)], &mut known);
+                            let new = &job.items[before..];
+                            let needs = |i: &Item| {
+                                let file =
+                                    matches!(i.kind, ItemKind::File { .. } | ItemKind::Zip { .. });
+                                file && i.is_open()
+                            };
+                            // (A post with nothing to download says nothing.)
+                            if !new.is_empty() {
+                                let there = there && !new.iter().any(needs);
+                                in_a_row = if there { in_a_row + 1 } else { 0 };
+                            }
                         });
                         self.changed();
+                        if in_a_row >= KNOWN_IN_A_ROW {
+                            self.log
+                                .info(format!("The older posts of {name} are downloaded already"));
+                            stop = true;
+                            break;
+                        }
                     }
                     if stop {
                         break;
                     }
                     offset += crate::pawchive::urls::PAGE_SIZE;
                 }
+                self.found(job_id, cancel, |job| {
+                    job.whole = whole.filter(|w| !w.newest.is_empty());
+                });
             }
         }
         Ok(())
@@ -1451,6 +1528,7 @@ impl Engine {
         // download they are in: they may be gone by the time it is their turn.
         'jobs: for temporary in [true, false] {
             for job in state.jobs.iter_mut().filter(|j| runnable(j)) {
+                let looking = job.request.is_some();
                 for item in job.items.iter_mut() {
                     if running >= concurrency {
                         break 'jobs;
@@ -1458,6 +1536,8 @@ impl Engine {
                     if item.status != ItemStatus::Pending
                         || item.not_before.is_some_and(|t| t > now)
                         || (temporary && !item.is_temporary())
+                        // (The list is written when it is complete.)
+                        || (looking && matches!(item.kind, ItemKind::Links { .. }))
                     {
                         continue;
                     }
@@ -1565,6 +1645,10 @@ impl Engine {
                 }
             }
             ItemKind::Older { .. } => self.run_older(job_id, item, options, cancel).await,
+            ItemKind::Links { urls } => {
+                let text: String = urls.iter().map(|u| format!("{u}\n")).collect();
+                self.run_text(job_id, item, &text, options).await
+            }
             ItemKind::External { url, .. } => {
                 self.run_external(job_id, item, url, options, cancel, progress)
                     .await
@@ -1761,6 +1845,10 @@ impl Engine {
         } else {
             options.conflict_action
         };
+        // Each list of addresses is one of its own.
+        if matches!(item.kind, ItemKind::Links { .. }) {
+            conflict = ConflictAction::Uniquify;
+        }
         // An archive that is there gets what it lacks, and loses nothing.
         if matches!(item.kind, ItemKind::Zip { .. }) && conflict == ConflictAction::Skip {
             conflict = ConflictAction::Overwrite;
@@ -1829,8 +1917,12 @@ impl Engine {
         source: &FileSource,
         cancel: &CancellationToken,
     ) -> Result<Option<String>, FetchError> {
+        let sent = |u: &&String| !source.relay || is_live_relay(u, now_ms());
+        if let Some(url) = source.url.as_ref().filter(sent) {
+            return Ok(Some(url.clone()));
+        }
         if !source.relay {
-            return Ok(source.url.clone());
+            return Ok(None);
         }
         for fresh in [false, true] {
             let index = self
@@ -1841,7 +1933,48 @@ impl Engine {
                 return Ok(Some(link.url));
             }
         }
-        Ok(None)
+        let index = self.with_older(post, cancel).await.map_err(api_to_fetch)?;
+        let kept = canonical_path(&source.path).and_then(|p| index.by_path.get(&p).cloned());
+        Ok(kept.filter(|l| l.expires_at.is_none()).map(|link| {
+            self.log.info(format!(
+                "{} is taken from an older version of the post",
+                source.name
+            ));
+            link.url
+        }))
+    }
+
+    /// The links of a post page, and the files older versions of the post
+    /// have for good: a file there only for a while may be among them.
+    async fn with_older(
+        &self,
+        post: &PostRef,
+        cancel: &CancellationToken,
+    ) -> Result<RelayIndex, ApiError> {
+        let slot = Arc::clone(self.relays.lock().entry(post.key()).or_default());
+        let mut cached = slot.lock().await;
+        let (at, mut index) = cached
+            .take()
+            .unwrap_or((Instant::now(), RelayIndex::default()));
+        if !index.older {
+            let older = self
+                .client
+                .get_older(&post.service, &post.creator_id, &post.post_id, cancel)
+                .await?;
+            for file in older.into_iter().flat_map(|o| o.post.files) {
+                if let (Some(path), Some(url)) = (canonical_path(&file.path), file.url) {
+                    let link = RelayLink {
+                        url,
+                        expires_at: None,
+                        name: None,
+                    };
+                    index.by_path.insert(path, link);
+                }
+            }
+            index.older = true;
+        }
+        *cached = Some((at, index.clone()));
+        Ok(index)
     }
 
     /// Relay links of a post page, shared by every file of the post.
@@ -1854,7 +1987,8 @@ impl Engine {
         let slot = Arc::clone(self.relays.lock().entry(post.key()).or_default());
         let mut cached = slot.lock().await;
         if let Some((at, index)) = cached.as_ref() {
-            if !fresh && at.elapsed() < RELAY_TTL {
+            // (Older versions are looked at after the page was read anew.)
+            if (!fresh || index.older) && at.elapsed() < RELAY_TTL {
                 return Ok(index.clone());
             }
         }
@@ -1887,6 +2021,14 @@ impl Engine {
                     return Ok(Outcome::Skipped(SkipReason::Duplicate));
                 }
             }
+        }
+        if hash.is_some_and(|h| !item.force && self.gone(h)) {
+            // Its thumbnail will do, where one is wanted.
+            return if options.thumbnail_fallback && source.thumbnail.is_some() {
+                Err(FetchError::Status(404))
+            } else {
+                Ok(Outcome::Skipped(SkipReason::Gone))
+            };
         }
         let Some(target) = self.ensure_target(job_id, item, options).await else {
             // A file of that name is there already. When it is this very
@@ -1936,21 +2078,26 @@ impl Engine {
             target = next;
         }
         let part = part_path(&target);
-        let Some(url) = self.source_url(&item.post, source, cancel).await? else {
-            return Ok(Outcome::Skipped(SkipReason::NoRelay));
+        let mut source = source.clone();
+        let (bytes, _permit) = loop {
+            let Some(url) = self.source_url(&item.post, &source, cancel).await? else {
+                return Ok(Outcome::Skipped(SkipReason::NoRelay));
+            };
+            let permit = self.client.limiter.acquire(&url, cancel).await?;
+            let sizes = item.sizes.filter(|_| !item.fallback && !item.force);
+            let fetched = self
+                .fetcher
+                .fetch_sized(&url, &part, &source.name, sizes, progress, cancel)
+                .await;
+            match fetched {
+                Ok(bytes) => break (bytes, permit),
+                Err(e) if self.other_link(&mut source, &e) => {}
+                Err(e) => {
+                    self.note_gone(&source, hash, &e);
+                    return Err(e);
+                }
+            }
         };
-        let _permit = self.client.limiter.acquire(&url, cancel).await?;
-        let bytes = self
-            .fetcher
-            .fetch_sized(
-                &url,
-                &part,
-                &source.name,
-                item.sizes.filter(|_| !item.fallback && !item.force),
-                progress,
-                cancel,
-            )
-            .await?;
         if options.verify_hashes && !item.fallback {
             verify(&part, hash).await?;
         }
@@ -1970,6 +2117,68 @@ impl Engine {
         finish(&part, &target).await?;
         self.maybe_extract(&target, item, options).await;
         Ok(Outcome::Done { target, bytes })
+    }
+
+    /// Copies a file the library knows, when it is still what it was. Gives
+    /// its size.
+    async fn copy_saved(&self, hash: &str, to: &Path) -> Option<u64> {
+        let from = PathBuf::from(self.store.path_of(hash)?);
+        // (Of what is in an archive the library knows only the archive.)
+        let ext = from.extension()?.to_string_lossy();
+        if category_of(&ext) == FileCategory::Archive {
+            return None;
+        }
+        let size = tokio::fs::copy(&from, to).await.ok()?;
+        let found = super::transfer::sha256_file(to.to_path_buf()).await.ok()?;
+        if found.eq_ignore_ascii_case(hash) {
+            return Some(size);
+        }
+        let _ = tokio::fs::remove_file(to).await;
+        None
+    }
+
+    /// Whether an item failed for nothing but files that are gone.
+    fn only_gone(&self, item: &Item) -> bool {
+        let gone = |hash: Option<&str>| hash.is_some_and(|h| self.gone(h));
+        let ItemKind::Zip { entries, .. } = &item.kind else {
+            return gone(item.hash());
+        };
+        let mut failed = entries.iter().filter(|e| e.failed).peekable();
+        failed.peek().is_some() && failed.all(|e| gone(e.hash.as_deref()))
+    }
+
+    /// Whether something of it could not be had, but may be there later.
+    fn lacks(&self, item: &Item) -> bool {
+        let reason = item.skip_reason;
+        match &item.kind {
+            _ if matches!(reason, Some(SkipReason::Gone | SkipReason::NoRelay)) => true,
+            ItemKind::Zip { entries, .. } => {
+                let mut hashes = entries.iter().filter_map(|e| e.hash.as_ref());
+                hashes.any(|h| self.gone(h))
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether the site said lately that it does not have this file.
+    fn gone(&self, hash: &str) -> bool {
+        self.store.is_gone(hash, now_ms() - GONE_FOR_MS)
+    }
+
+    /// Remembers a file the site does not have any more. (A temporary link
+    /// that does not work says nothing about the file.)
+    fn note_gone(&self, source: &FileSource, hash: Option<&str>, error: &FetchError) {
+        let gone = !source.relay && matches!(error, FetchError::Status(404 | 410));
+        if let Some(hash) = hash.filter(|_| gone) {
+            let now = now_ms();
+            let _ = self.store.mark_gone(hash, now, now - GONE_FOR_MS);
+        }
+    }
+
+    /// Whether to look for another link: the one the site sent with the post
+    /// did not work, and its page may have a newer one.
+    fn other_link(&self, source: &mut FileSource, error: &FetchError) -> bool {
+        source.relay && error.missing() && source.url.take().is_some()
     }
 
     /// Unpacks a downloaded ZIP when the settings say so.
@@ -2273,7 +2482,10 @@ impl Engine {
     ) -> Result<Outcome, FetchError> {
         // (Comments and announcements are texts, too, once they are here.)
         let mut item = item.clone();
-        if !matches!(item.kind, ItemKind::Announcements { .. }) {
+        if !matches!(
+            item.kind,
+            ItemKind::Announcements { .. } | ItemKind::Links { .. }
+        ) {
             item.kind = ItemKind::Text { text: text.into() };
         }
         let Some(target) = self.ensure_target(job_id, &item, options).await else {
@@ -2364,8 +2576,11 @@ impl Engine {
             })
             .sum();
         let mut status: Vec<(bool, bool)> = entries.iter().map(|e| (e.fetched, e.failed)).collect();
-        // Files of a size that is not wanted stay out.
+        // Files of a size that is not wanted stay out, and those the site
+        // does not have any more.
         let mut unwanted = HashSet::new();
+        let mut why = SkipReason::Size;
+        let comic = options.mode == DownloadMode::Cbz;
         // Why files are missing: a reason that may pass goes first.
         let mut reason: Option<FetchError> = None;
         let mut because = |e: FetchError| {
@@ -2388,11 +2603,39 @@ impl Engine {
             if status[i].1 {
                 continue;
             }
+            if let Some(hash) = entry.hash.as_ref().filter(|_| comic) {
+                if let Some(size) = self.copy_saved(hash, &done_file).await {
+                    fetched_bytes += size;
+                    status[i] = (true, false);
+                    continue;
+                }
+            }
+            if entry
+                .hash
+                .as_ref()
+                .is_some_and(|h| !item.force && self.gone(h))
+            {
+                // Found out by this very download, it is one that failed.
+                if item.auto_retries > 0 {
+                    because(FetchError::Status(404));
+                    status[i] = (false, true);
+                    continue;
+                }
+                self.log.info(format!(
+                    "{} is not on the site any more: {} is saved without it",
+                    entry.name, item.label
+                ));
+                unwanted.insert(i);
+                why = SkipReason::Gone;
+                status[i] = (true, false);
+                continue;
+            }
+            let mut source = source.clone();
             progress.base.store(fetched_bytes, Ordering::Relaxed);
             let mut attempt = 0;
             let mut offline_waits = 0u32;
             let ok = loop {
-                let url = match self.source_url(&item.post, source, cancel).await {
+                let url = match self.source_url(&item.post, &source, cancel).await {
                     Ok(Some(u)) => u,
                     Ok(None) => {
                         because(FetchError::Status(404));
@@ -2445,11 +2688,13 @@ impl Engine {
                             .await?;
                     }
                     Err(e @ FetchError::Disk(_)) => return Err(e),
+                    Err(e) if self.other_link(&mut source, &e) => {}
                     Err(e) if e.retryable() && attempt < max_retries => {
                         attempt += 1;
                         sleep_cancel(self.client.limiter.backoff(attempt), cancel).await?;
                     }
                     Err(e) => {
+                        self.note_gone(&source, entry.hash.as_deref(), &e);
                         self.log.warn(
                             format!("Left {} out of {}", entry.name, item.label),
                             Some(e.to_string()),
@@ -2511,12 +2756,12 @@ impl Engine {
             new.push((i, entry));
         }
         let files = |(_, e): &(usize, ArchiveEntry)| matches!(e.data, EntryData::File(_));
-        // Files left out for their size are no failure: the texts are saved.
+        // Files left out on purpose are no failure: the texts are saved.
         let left_out = failed.is_empty() && !unwanted.is_empty();
         if kept.is_empty() && !new.iter().any(files) && !(left_out && !new.is_empty()) {
             let _ = tokio::fs::remove_dir_all(&staging).await;
             if left_out {
-                return Err(FetchError::Size);
+                return Ok(Outcome::Skipped(why));
             }
             return Err(FetchError::Network(
                 "no file of this post could be fetched".into(),
@@ -2540,12 +2785,16 @@ impl Engine {
                     Some(format!("kept as {}", aside.display())),
                 );
             }
-            let max_part = u64::from(options.zip_max_size_mb) * 1024 * 1024;
+            // (A comic is one file.)
+            let max_part = match options.zip_max_size_mb {
+                _ if comic => 0,
+                mb => u64::from(mb) * 1024 * 1024,
+            };
             let (at, new): (Vec<usize>, Vec<ArchiveEntry>) = new.into_iter().unzip();
             // A single archive is written anew with what it has; a split one
             // gets more parts.
             let whole = max_part == 0 && parts.first() == Some(&target) && parts.len() == 1;
-            let stay: Vec<archive::Kept> = kept
+            let mut stay: Vec<archive::Kept> = kept
                 .iter()
                 // Only an older text of the app makes room for the new one.
                 .filter(|k| {
@@ -2556,6 +2805,12 @@ impl Engine {
                 })
                 .cloned()
                 .collect();
+            if comic {
+                let pages = entries.iter().zip(&there);
+                let pages = pages.filter(|(e, _)| e.source.is_some());
+                let pages: Vec<_> = pages.map(|(e, has)| (e.name.as_str(), *has)).collect();
+                archive::renumber(&mut stay, &pages);
+            }
             let to = target.clone();
             let built = tokio::task::spawn_blocking(move || {
                 seam!("zip-build", to.display());
@@ -2578,6 +2833,11 @@ impl Engine {
         // The library knows each file by the part it is in.
         for (i, place) in places {
             if let Some(h) = &entries[i].hash {
+                // A picture that is saved by itself, too, is known by that.
+                let known = self.store.path_of(h).map(PathBuf::from);
+                if comic && known.is_some_and(|p| p != place && p.exists()) {
+                    continue;
+                }
                 let place = place.to_string_lossy();
                 let _ = self
                     .store
@@ -2598,7 +2858,7 @@ impl Engine {
         Ok(match bytes {
             Some(bytes) => Outcome::Done { target, bytes },
             // (Not "is there": what is missing was not wanted.)
-            None if left_out => Outcome::Skipped(SkipReason::Size),
+            None if left_out => Outcome::Skipped(why),
             None => Outcome::Skipped(SkipReason::Exists),
         })
     }
@@ -2795,6 +3055,8 @@ impl Engine {
                 .insert(fold(Path::new(&t)), key(job_id, item_id));
         }
         if let Some((hash, post, path)) = record {
+            // What had the name before is not there any more.
+            let _ = self.store.forget_files_at(Path::new(&path));
             let _ = self.store.record_file(&hash, &post, &path, now_ms());
         }
         if state.jobs[job_index].items[item_index].status == ItemStatus::Cancelled {
@@ -2857,10 +3119,20 @@ impl Engine {
                 .and_modify(|v| *v &= ok)
                 .or_insert(ok);
         }
+        let listed = job.options.mode == DownloadMode::Links;
         for (k, ok) in posts_done {
-            if ok {
+            if ok && !listed {
                 let _ = self.store.record_post(&k, &job.title, now_ms());
             }
+        }
+        let whole = job.whole.as_ref().filter(|_| !listed);
+        if let Some(whole) = whole.filter(|_| job.status == JobStatus::Done) {
+            let mut whole = whole.clone();
+            if job.items.iter().any(|i| self.lacks(i)) {
+                let later = now_ms() + GONE_FOR_MS;
+                whole.again = Some(whole.again.map_or(later, |at| at.min(later)));
+            }
+            let _ = self.store.set(&format!("whole:{}", whole.of), &whole);
         }
         let errors: Vec<String> = job
             .items
@@ -3020,7 +3292,7 @@ impl Engine {
                     .iter_mut()
                     .filter(|i| matches!(i.status, ItemStatus::Failed | ItemStatus::Cancelled))
                 {
-                    try_again(item);
+                    self.ask_again(item);
                     any = true;
                 }
                 let rescan = job.request.is_some();
@@ -3048,7 +3320,7 @@ impl Engine {
                     i.status == ItemStatus::Skipped
                         && matches!(
                             i.skip_reason,
-                            Some(SkipReason::Duplicate | SkipReason::Exists)
+                            Some(SkipReason::Duplicate | SkipReason::Exists | SkipReason::Gone)
                         )
                 }) {
                     item.status = ItemStatus::Pending;
@@ -3155,7 +3427,7 @@ impl Engine {
         ) {
             return;
         }
-        try_again(item);
+        self.ask_again(item);
         item.skip_reason = None;
         let lookup = job.status.finished() && reopen(job);
         drop(state);
@@ -3163,6 +3435,15 @@ impl Engine {
             self.spawn_resolve(job_id.to_string());
         }
         self.changed();
+    }
+
+    /// Tries an item again by hand: the site is asked for it even when it
+    /// said that it does not have the file any more.
+    fn ask_again(&self, item: &mut Item) {
+        for hash in item.hashes() {
+            let _ = self.store.forget_gone(hash);
+        }
+        try_again(item);
     }
 }
 
@@ -3427,6 +3708,7 @@ mod tests {
             error: None,
             refs: vec![],
             signature: None,
+            whole: None,
         };
         core.engine.state.lock().jobs.push(job);
     }
@@ -5461,6 +5743,7 @@ mod tests {
             let told = archived(&rig, &format!("{at}1"), all("gone", "words", known), as_is).await;
             assert!(told.starts_with("failed Incomplete"), "{told}");
             rig.serve(&format!("/{at}"), b"words").await;
+            rig.core.store.forget_gone(&sha(b"words")).unwrap();
             archived(&rig, &format!("{at}2"), all(at, "words", known), as_is).await;
             archived(&rig, &format!("{at}3"), all(at, "new", known), forced).await;
             let has = inside(&archive);
@@ -5521,6 +5804,7 @@ mod tests {
         let named: Vec<_> = has.iter().map(|k| (k.name.as_str(), k.broken)).collect();
         assert_eq!(named, [("1.png", true), ("1 (1).png", false)]);
         // Once it can be had again, it is added.
+        rig.core.store.forget_gone(&sha(b"1.png")).unwrap();
         let told = archived(&rig, "c", vec![pic("1.png")], as_is).await;
         assert!(told.starts_with("done"), "{told}");
         assert_eq!(

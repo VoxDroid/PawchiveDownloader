@@ -15,6 +15,26 @@ All notable changes to Pawchive Downloader. The format follows
 - **Follow one tag**: the watchlist takes a creator's tag, so only posts with
   it count as new. Press a tag, then "Watch this tag", or paste a link with
   `?tag=`. The browser extension can add one, too.
+- **What changed in a post**: a post that was edited has an "Older versions"
+  tab, which shows what an older version had beside today's: files that are
+  gone or new, and the title and text line by line. One button saves what is
+  gone.
+- **Are my files still healthy?** on the Tools page reads every saved file and
+  compares it with the checksum from when it was saved, also inside ZIP
+  archives and comics. Damaged files can be downloaded again: the damaged one
+  stays beside the new one under another name. Files you edited are only named.
+- **Comic book** (CBZ) as a format: the pictures of each post as one comic
+  file with its title, artist, date, tags and text in it, for reader apps such
+  as Komga, Kavita and Mihon. Pages you have already are taken from the disk,
+  and files that are not pictures are saved beside it.
+- **Link list**, beside Separate files, ZIP archive and Thumbnails: saves a
+  text file with the address of each file for another download program, and
+  downloads nothing.
+- **All of the words**: a filter can ask for posts with all of its words, not
+  only with any of them.
+- **Stop at posts already downloaded** (Settings > Downloads, off at first):
+  downloading a creator again looks only through the new posts, once
+  everything of the creator was downloaded without errors.
 - **Posts by tag**: a creator link with `?tag=` shows and downloads only the
   posts with that tag. The tags on a post can be pressed, and open that
   creator's posts with the tag.
@@ -35,8 +55,12 @@ All notable changes to Pawchive Downloader. The format follows
 ### Changed
 
 - Files behind a temporary link go first in the queue, before the link
-  expires.
-
+  expires. The link the site sends with the post is used, which saves reading
+  the post's page.
+- When a file is only a preview now and its temporary link is gone, an older
+  version of the post is asked for it by itself.
+- A file the site does not have any more is not asked for again for a week,
+  except when you try it again yourself.
 - docs/COMPARISON.md checked again on 23 December 2026, this time against each
   project's source code as well as its pages. whyamihere773's app now sorts
   files you already have; Yuvi9587 has a second app made only for Pawchive;

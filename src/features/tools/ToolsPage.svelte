@@ -4,6 +4,7 @@
   import Button from '../../ui/components/Button.svelte';
   import PageHeader from '../../ui/layout/PageHeader.svelte';
   import ConnectionHelp from '../settings/ConnectionHelp.svelte';
+  import HealthTool from './HealthTool.svelte';
   import OrganizeTool from './OrganizeTool.svelte';
   import SourceTool from './SourceTool.svelte';
 </script>
@@ -12,6 +13,8 @@
 
 <div class="box"><SourceTool /></div>
 <div class="box"><ConnectionHelp /></div>
+
+<div class="box"><HealthTool /></div>
 
 <!-- Moving files in Android's shared storage is not supported. -->
 {#if !isAndroid()}<OrganizeTool />{/if}

@@ -12,7 +12,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::{de::DeserializeOwned, Serialize};
 
 use crate::gallery::fold_path;
-use crate::jobs::model::{Item, ItemStatus, Job};
+use crate::jobs::model::{Item, ItemStatus, Job, PostRef};
 use records::{Favorite, HistoryEntry, WatchEntry};
 
 pub struct Store {
@@ -50,6 +50,7 @@ CREATE INDEX IF NOT EXISTS history_finished ON history (finished_at);
 CREATE TABLE IF NOT EXISTS watch (key TEXT PRIMARY KEY, position INTEGER NOT NULL, data TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS favorites (key TEXT PRIMARY KEY, added_at INTEGER NOT NULL, data TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS seen (key TEXT PRIMARY KEY, at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS gone (hash TEXT PRIMARY KEY, at INTEGER NOT NULL);
 ";
 
 const OWN: &str = "INSERT INTO names (path, post) VALUES (?1, ?2) ON CONFLICT(path) DO UPDATE SET post = excluded.post";
@@ -246,6 +247,39 @@ impl Store {
             }
         }
         found
+    }
+
+    /// Remembers that the site does not have a file any more. What was said
+    /// before `until` counts no longer and is forgotten.
+    pub fn mark_gone(&self, hash: &str, at: i64, until: i64) -> Result<()> {
+        let conn = self.conn.lock();
+        conn.execute("DELETE FROM gone WHERE at < ?1", [until])
+            .and_then(|_| {
+                conn.execute(
+                    "INSERT OR REPLACE INTO gone (hash, at) VALUES (?1, ?2)",
+                    params![hash, at],
+                )
+            })
+            .map(|_| ())
+            .map_err(err)
+    }
+
+    /// Whether the site said so since then.
+    pub fn is_gone(&self, hash: &str, since: i64) -> bool {
+        self.conn
+            .lock()
+            .prepare_cached("SELECT 1 FROM gone WHERE hash = ?1 AND at >= ?2")
+            .and_then(|mut s| s.exists(params![hash, since]))
+            .unwrap_or(false)
+    }
+
+    /// It is asked for again.
+    pub fn forget_gone(&self, hash: &str) -> Result<()> {
+        self.conn
+            .lock()
+            .execute("DELETE FROM gone WHERE hash = ?1", [hash])
+            .map(|_| ())
+            .map_err(err)
     }
 
     pub fn known_posts(&self, keys: &[String]) -> HashSet<String> {
@@ -450,7 +484,8 @@ impl Store {
             .ok()
     }
 
-    /// Forgets some files and the "downloaded" mark of their posts.
+    /// Forgets some files and the "downloaded" mark of their posts. Nothing of
+    /// their creators counts as complete then.
     pub fn forget_files(&self, hashes: &[String], posts: &[String]) -> Result<()> {
         let mut conn = self.conn.lock();
         let tx = conn.transaction().map_err(err)?;
@@ -464,8 +499,16 @@ impl Store {
             let mut marks = tx
                 .prepare("DELETE FROM posts WHERE key = ?1")
                 .map_err(err)?;
+            let mut whole = tx
+                .prepare("DELETE FROM kv WHERE substr(key, 1, length(?1)) = ?1")
+                .map_err(err)?;
             for k in posts {
                 marks.execute([k]).map_err(err)?;
+                if let Some(p) = PostRef::from_key(k) {
+                    let of = serde_json::json!([p.service, p.creator_id]).to_string();
+                    let of = format!("whole:{},", of.trim_end_matches(']'));
+                    whole.execute([of]).map_err(err)?;
+                }
             }
         }
         tx.commit().map_err(err)
@@ -474,7 +517,9 @@ impl Store {
     pub fn forget_known(&self) -> Result<()> {
         self.conn
             .lock()
-            .execute_batch("DELETE FROM files; DELETE FROM posts; DELETE FROM names;")
+            .execute_batch(
+                "DELETE FROM files; DELETE FROM posts; DELETE FROM names; DELETE FROM gone; DELETE FROM kv WHERE key LIKE 'whole:%';",
+            )
             .map_err(err)
     }
 
@@ -1096,6 +1141,9 @@ mod failure_tests {
         assert_eq!(store.list_favorites(), std::slice::from_ref(&favorite));
 
         let files = ["a".to_string()];
+        store.set("whole:[\"s\",\"1\",null]", &1).unwrap();
+        store.refuse("kv");
+        refused(store.forget_files(&[], &["s:1:2".into()]));
         store.refuse("posts");
         refused(store.forget_files(&[], &files));
         store.refuse("files");
@@ -1106,6 +1154,9 @@ mod failure_tests {
         store.sql("DROP TABLE posts");
         let error = store.forget_files(&[], &files).unwrap_err();
         assert!(error.contains("no such table"), "{error}");
+        let empty = Store::in_memory();
+        empty.sql("DROP TABLE kv");
+        assert!(empty.forget_files(&[], &files).is_err());
         // With nothing to delete first, it is the writing that is refused.
         let empty = Store::in_memory();
         empty.refuse("jobs");

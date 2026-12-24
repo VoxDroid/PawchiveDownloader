@@ -70,6 +70,8 @@
         <span class="status">{statusLabel}</span>
         {#if job.subtitle}<span class="dot">/</span> {job.subtitle}{/if}
         {#if job.mode === 'zip'}<span class="dot">/</span> ZIP{/if}
+        {#if job.mode === 'cbz'}<span class="dot">/</span> CBZ{/if}
+        {#if job.mode === 'links'}<span class="dot">/</span> {t('options.linkList')}{/if}
       </span>
     </div>
     {#if !finished && s.total > 0}

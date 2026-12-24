@@ -5,7 +5,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::filter::{PostFilter, Sizes};
-use crate::pawchive::types::{FileCategory, Post};
+use crate::pawchive::types::{FileCategory, Post, PostFile};
 use crate::settings::{ConflictAction, ContentFormat, DownloadMode, PreviewOnlyAction, Settings};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -51,6 +51,8 @@ pub enum SkipReason {
     Empty,
     /// Smaller or larger than the filter allows.
     Size,
+    /// The site said lately that it does not have the file any more.
+    Gone,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -69,6 +71,9 @@ pub struct JobOptions {
     /// Also what earlier versions of an edited post had.
     #[serde(default)]
     pub save_older: bool,
+    /// End the scan of a creator where everything is downloaded already.
+    #[serde(default)]
+    pub stop_at_known: bool,
     /// Give files the date of their post.
     #[serde(default)]
     pub post_dates: bool,
@@ -96,6 +101,9 @@ pub struct JobOptions {
     /// Words taken out of post titles and file names.
     #[serde(default)]
     pub name_remove: Vec<String>,
+    /// Only the files with these checksums.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub only: Option<Vec<String>>,
 }
 
 /// Per-job changes to the settings, sent by the UI.
@@ -118,6 +126,8 @@ pub struct JobOverrides {
     /// Apply the post rules of the filter to the posts of a list of links
     /// too (they otherwise apply to creator scans only).
     pub apply_post_filter: Option<bool>,
+    /// Only the files with these checksums, which they are held against.
+    pub only: Option<Vec<String>>,
 }
 
 impl JobOptions {
@@ -134,21 +144,32 @@ impl JobOptions {
             .clone()
             .filter(|d| crate::settings::usable_download_dir(d))
             .unwrap_or_else(|| s.download_dir.clone());
+        let mode = o.mode.unwrap_or(s.download_mode);
+        // A list of addresses comes alone.
+        let files = mode != DownloadMode::Links;
+        // Single files wanted again come without the texts of their posts.
+        let extras = files && (o.only.is_none() || mode.archive().is_some());
+        let save_content = o.save_content.unwrap_or(s.save_content);
         Self {
-            mode: o.mode.unwrap_or(s.download_mode),
+            mode,
             categories,
-            save_content: o.save_content.unwrap_or(s.save_content),
-            save_metadata: o.save_metadata.unwrap_or(s.save_metadata),
-            save_links: s.save_links,
-            save_comments: o.save_comments.unwrap_or(s.save_comments),
-            save_announcements: o.save_announcements.unwrap_or(s.save_announcements),
-            save_older: o.save_older.unwrap_or(s.save_older),
+            save_content: if extras {
+                save_content
+            } else {
+                ContentFormat::None
+            },
+            save_metadata: extras && o.save_metadata.unwrap_or(s.save_metadata),
+            save_links: extras && s.save_links,
+            save_comments: extras && o.save_comments.unwrap_or(s.save_comments),
+            save_announcements: extras && o.save_announcements.unwrap_or(s.save_announcements),
+            save_older: files && o.save_older.unwrap_or(s.save_older),
+            stop_at_known: s.stop_at_known,
             post_dates: s.post_dates,
-            download_links: o.download_links.unwrap_or(s.download_outside_links),
+            download_links: extras && o.download_links.unwrap_or(s.download_outside_links),
             extract_archives: s.extract_archives.clone(),
             preview_only: o.preview_only.unwrap_or(s.preview_only),
             skip_downloaded: o.skip_downloaded.unwrap_or(s.skip_downloaded),
-            verify_hashes: s.verify_hashes,
+            verify_hashes: s.verify_hashes || o.only.is_some(),
             thumbnail_fallback: s.thumbnail_fallback,
             folder_template: s.folder_template.clone(),
             file_template: s.file_template.clone(),
@@ -160,7 +181,19 @@ impl JobOptions {
             filter: o.filter.as_ref().unwrap_or(&s.filter).cleaned(),
             apply_post_filter: o.apply_post_filter.unwrap_or(false),
             name_remove: s.name_remove.clone(),
+            only: o.only.clone(),
         }
+    }
+
+    /// Whether a file is one of those the job is for.
+    pub fn wants(&self, file: &PostFile) -> bool {
+        let Some(only) = &self.only else {
+            return true;
+        };
+        // (An archive has previews in it that nobody knows the content of.)
+        let listed = |h: &String| only.iter().any(|o| o.eq_ignore_ascii_case(h));
+        file.hash.as_ref().is_some_and(listed)
+            || (file.preview_only && self.mode.archive().is_some())
     }
 }
 
@@ -199,7 +232,8 @@ pub struct CreatorInfo {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FileSource {
-    /// Direct URL, when known up front.
+    /// Direct URL, when known up front. Of a relayed file: the temporary
+    /// link the site sent with the post, good for a while.
     pub url: Option<String>,
     /// The full file has to come from the post page's temporary relay.
     pub relay: bool,
@@ -263,6 +297,9 @@ pub enum ItemKind {
         /// What the post has now: the marks of its files and of its text.
         now: Vec<String>,
     },
+    /// The addresses of the files of all posts of the job.
+    #[serde(rename_all = "camelCase")]
+    Links { urls: Vec<String> },
     /// The creator's announcements, fetched when the item runs.
     #[serde(rename_all = "camelCase")]
     Announcements { name: String },
@@ -354,12 +391,22 @@ impl Item {
             _ => None,
         }
     }
+    /// The marks of all files in it, also of an archive.
+    pub fn hashes(&self) -> Vec<&str> {
+        match &self.kind {
+            ItemKind::Zip { entries, .. } => {
+                entries.iter().filter_map(|e| e.hash.as_deref()).collect()
+            }
+            _ => self.hash().into_iter().collect(),
+        }
+    }
     pub fn kind_name(&self) -> &'static str {
         match self.kind {
             ItemKind::File { .. } => "file",
             ItemKind::Text { .. }
             | ItemKind::Comments { .. }
             | ItemKind::Older { .. }
+            | ItemKind::Links { .. }
             | ItemKind::Announcements { .. } => "text",
             ItemKind::Zip { .. } => "zip",
             ItemKind::External { .. } => "link",
@@ -486,6 +533,24 @@ pub struct Job {
     /// What was asked for, to notice the same download queued twice.
     #[serde(default)]
     pub signature: Option<String>,
+    /// What is complete of the creator once all of this job is done.
+    #[serde(default)]
+    pub whole: Option<Whole>,
+}
+
+/// Up to when a creator is downloaded without a gap.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Whole {
+    /// What was asked for of the creator.
+    pub of: String,
+    /// The options it was downloaded with: others may want other files.
+    pub how: String,
+    /// The date of the newest post.
+    pub newest: String,
+    /// When all is to be looked through again: the sites did not have some of
+    /// the files, and may have them by then.
+    #[serde(default)]
+    pub again: Option<i64>,
 }
 
 /// The light version of a job sent to the UI several times a second.
@@ -597,6 +662,43 @@ mod tests {
             creator_id: creator_id.into(),
             post_id: post_id.into(),
         }
+    }
+
+    #[test]
+    fn only_the_files_asked_for_are_wanted() {
+        let file = |hash: Option<&str>, preview_only: bool| {
+            serde_json::from_value::<PostFile>(serde_json::json!({
+                "index": 1, "role": "attachment", "name": "a.png", "ext": "png",
+                "hash": hash, "path": "/a.png", "url": null, "thumbnailUrl": null,
+                "previewOnly": preview_only, "category": "image",
+            }))
+            .unwrap()
+        };
+        let options = |mode, only: Option<&str>| {
+            let only = only.map(|h| vec![h.to_string()]);
+            let overrides = JobOverrides {
+                mode: Some(mode),
+                only,
+                ..Default::default()
+            };
+            JobOptions::from_settings(&Settings::default(), &overrides)
+        };
+        let files = [
+            file(Some("AB"), false),
+            file(Some("cd"), false),
+            file(None, false),
+            file(None, true),
+        ];
+        let wanted = |o: &JobOptions| files.iter().map(|f| o.wants(f)).collect::<Vec<_>>();
+        let single = options(DownloadMode::Individual, Some("ab"));
+        assert_eq!(wanted(&single), [true, false, false, false]);
+        assert_eq!(single.save_content, ContentFormat::None);
+        // An archive is made anew as it was, with previews and texts.
+        let archive = options(DownloadMode::Zip, Some("ab"));
+        assert_eq!(wanted(&archive), [true, false, false, true]);
+        assert_ne!(archive.save_content, ContentFormat::None);
+        let all = options(DownloadMode::Individual, None);
+        assert_eq!(wanted(&all), [true; 4]);
     }
 
     #[test]

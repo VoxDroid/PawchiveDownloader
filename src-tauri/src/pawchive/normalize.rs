@@ -27,7 +27,7 @@ pub fn category_of(ext: &str) -> FileCategory {
         "mp3" | "wav" | "flac" | "ogg" | "oga" | "m4a" | "aac" | "opus" | "wma" => {
             FileCategory::Audio
         }
-        "zip" | "rar" | "7z" | "tar" | "gz" | "tgz" | "bz2" | "xz" | "zst" | "lzh" => {
+        "zip" | "rar" | "7z" | "tar" | "gz" | "tgz" | "bz2" | "xz" | "zst" | "lzh" | "cbz" => {
             FileCategory::Archive
         }
         "pdf" | "doc" | "docx" | "xls" | "xlsx" | "ppt" | "pptx" | "odt" | "epub" | "rtf" => {
@@ -78,6 +78,7 @@ fn build_file(site: Site, raw: &RawFile, role: FileRole, index: u32) -> Option<P
             None
         },
         preview_only: url.is_none(),
+        temp_url: raw.temp_url.clone().filter(|_| url.is_none()),
         category: category_of(&ext),
         hash: info.map(|i| i.0),
         name,
@@ -211,6 +212,7 @@ pub fn inline_images(content_html: &str, site: Site) -> Vec<RawFile> {
                 name,
                 server: None,
                 preview_only: (site == Site::Pawchive).then_some(true),
+                temp_url: None,
             });
             continue;
         }
@@ -231,6 +233,7 @@ pub fn inline_images(content_html: &str, site: Site) -> Vec<RawFile> {
             name,
             server: Some(url.origin().ascii_serialization()),
             preview_only: None,
+            temp_url: None,
         });
     }
     found

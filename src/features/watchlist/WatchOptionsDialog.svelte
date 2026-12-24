@@ -108,12 +108,14 @@
     <span class="label">{t('options.mode')}</span>
     <Segmented
       size="sm"
+      pairs="narrow"
       label={t('options.mode')}
       bind:value={mode}
       options={[
         { value: 'default', label: t('watch.modeDefault') },
         { value: 'individual', label: t('options.individual') },
         { value: 'zip', label: t('options.zip') },
+        { value: 'cbz', label: t('options.comic') },
       ]}
     />
   </div>

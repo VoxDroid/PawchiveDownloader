@@ -125,8 +125,15 @@
   const MODES = [
     { value: 'individual', label: 'options.individual' },
     { value: 'zip', label: 'options.zip' },
+    { value: 'cbz', label: 'options.comic' },
     { value: 'thumbnails', label: 'options.thumbnails' },
+    { value: 'links', label: 'options.linkList' },
   ] as const;
+  const HINTS: Partial<Record<DownloadMode, string>> = {
+    cbz: 'options.comicHint',
+    links: 'options.linkListHint',
+  };
+  const modeHint = $derived(HINTS[mode]);
   /** What is set behind the word, said while it is folded. */
   const hiddenChoices = $derived(
     [
@@ -163,9 +170,11 @@
       <Segmented
         label={t('options.mode')}
         size="sm"
+        pairs={panel ? 'always' : 'narrow'}
         bind:value={mode}
         options={MODES.map((m) => ({ value: m.value, label: t(m.label) }))}
       />
+      {#if modeHint}<p class="mode-hint">{t(modeHint)}</p>{/if}
       <Checkbox bind:checked={outside}>{t('options.outsideLinks')}</Checkbox>
       {#if filters}
         <button
@@ -244,9 +253,12 @@
   /* Beside the posts: one option a line, the button at the bottom. */
   .bar.panel {
     position: static;
-    flex: none;
+    flex: 0 1 auto;
+    min-height: 0;
     display: grid;
     grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) auto;
+    align-items: stretch;
     gap: 16px;
     margin: 0;
     padding: 0;
@@ -255,8 +267,13 @@
   .panel .options {
     flex-direction: column;
     align-items: flex-start;
+    flex-wrap: nowrap;
     gap: 13px;
     padding: 0 22px;
+    overflow-y: auto;
+  }
+  .panel .options > :global(*) {
+    flex: none;
   }
   .panel .options :global(.segmented) {
     width: 100%;
@@ -284,6 +301,19 @@
     display: grid;
     justify-items: start;
     gap: 13px;
+  }
+  /* Low windows: less room between them. (What still does not fit scrolls.) */
+  @media (max-height: 720px) {
+    .bar.panel {
+      gap: 12px;
+    }
+    .panel .options,
+    .panel .extra {
+      gap: 8px;
+    }
+    .panel .go :global(.btn) {
+      --h: 58px;
+    }
   }
   /* Where the bar folds as a whole, everything is in it. */
   @media (max-width: 760px), (max-height: 600px) {
@@ -324,6 +354,11 @@
   }
   .extra {
     display: contents;
+  }
+  .mode-hint {
+    margin: 0;
+    font-size: var(--fs-sm);
+    color: var(--text-dim);
   }
   .word {
     display: inline-flex;

@@ -86,6 +86,7 @@ test.describe('on a computer', () => {
     const switches: Array<[string, string, boolean]> = [
       ['Fast mode', 'fastMode', true],
       ['Keep the computer awake', 'keepAwake', false],
+      ['Stop at posts already downloaded', 'stopAtKnown', true],
       ['Skip files already downloaded', 'skipDownloaded', false],
       ['Verify downloaded files', 'verifyHashes', false],
       ['Download outside links', 'downloadOutsideLinks', true],
@@ -101,6 +102,8 @@ test.describe('on a computer', () => {
       await toggle(page, name).click();
       await sends(page, { [key]: value });
     }
+    // Without knowing what is there, a scan cannot end at it.
+    await expect(toggle(page, 'Stop at posts already downloaded')).toBeDisabled();
     const selects: Array<[string, string, string, unknown]> = [
       ['Time between requests', '3000', 'requestIntervalMs', 3000],
       ['Speed limit', '1024', 'speedLimitKbps', 1024],

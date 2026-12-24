@@ -366,8 +366,9 @@
   background: var(--bg-elev-2);
 }
 #app[data-look] .segmented .indicator {
-  inset: 0 auto 0 0;
-  width: calc(100% / var(--count));
+  inset: 0 auto auto 0;
+  width: calc(100% / var(--across));
+  height: calc(100% / var(--down));
   border: 0;
   background: var(--text);
 }

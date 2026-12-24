@@ -444,3 +444,88 @@ test('leaving the page while it looks at the run ends that, too', async ({ page 
   await page.waitForTimeout(1200);
   expect(await times(page, 'organize_status')).toBe(before);
 });
+
+test.describe('reading the saved files', () => {
+  const status = (patch: object) => ({
+    phase: 'done',
+    total: 9,
+    done: 9,
+    bytes: 1_000_000,
+    healthy: 9,
+    damaged: 0,
+    damagedFiles: [],
+    changed: 0,
+    changedFiles: [],
+    missing: 0,
+    unread: 0,
+    unreadFiles: [],
+    ...patch,
+  });
+  const tool = (page: Page) => page.getByRole('region', { name: 'Are my files still healthy?' });
+  const check = (page: Page) => tool(page).getByRole('button', { name: 'Check my files' });
+
+  test('finds damaged and changed files, and downloads the damaged ones again', async ({
+    page,
+  }) => {
+    await page.goto('/#tools');
+    await check(page).click();
+    await expect(tool(page).getByRole('progressbar')).toBeVisible();
+    await expect(tool(page).getByText('2 damaged files')).toBeVisible({ timeout: 15_000 });
+    await expect(tool(page).getByText('1 file was changed later')).toBeVisible();
+    await expect(tool(page).getByText('2,214 of 2,214 files read')).toBeVisible();
+    await tool(page).getByRole('button', { name: 'Show in folder' }).first().click();
+    await expect.poll(async () => (await calls(page, 'reveal_path')).length).toBe(1);
+
+    await tool(page).getByRole('button', { name: 'Download again' }).click();
+    await expect(tool(page).getByText('2 damaged files')).toHaveCount(0);
+    await tool(page).getByRole('button', { name: 'Open Statistics' }).click();
+    await expect(page).toHaveURL(/#stats/);
+    // What was found is still there on coming back.
+    await page.goto('/#tools');
+    await expect(tool(page).getByText('1 file was changed later')).toBeVisible();
+  });
+
+  test('can be stopped, and what failed is said', async ({ page }) => {
+    await page.goto('/#tools');
+    await check(page).click();
+    await tool(page).getByRole('button', { name: 'Stop' }).click();
+    await expect(tool(page).getByText(/Stopped after .* of 2,214 files/)).toBeVisible();
+    await answer(page, { health_check: { fail: 'broken' } });
+    await check(page).click();
+    await expect(page.locator('.toast').filter({ hasText: 'broken' })).toBeVisible();
+    await answer(page, { health_status: { fail: 'no answer' } });
+    await check(page).click();
+    await expect(page.locator('.toast').filter({ hasText: 'no answer' })).toBeVisible();
+  });
+
+  test('says that all is well, or that there is nothing yet', async ({ page }) => {
+    await answer(page, { health_status: { value: status({}) } });
+    await page.goto('/#tools');
+    await expect(tool(page).getByText('All 9 files are as they were saved.')).toBeVisible();
+    await answer(page, { health_status: { value: status({ total: 0, done: 0, healthy: 0 }) } });
+    await check(page).click();
+    await expect(tool(page).getByText('There are no files to read yet.')).toBeVisible();
+  });
+
+  test('files that are in use are named, and stay as they are', async ({ page }) => {
+    const found = status({
+      healthy: 0,
+      damaged: 5,
+      damagedFiles: ['C:/a.png', 'C:/b.png'],
+      unread: 1,
+      unreadFiles: ['C:/c.png'],
+    });
+    await answer(page, {
+      health_status: { value: found },
+      health_repair: { value: { again: 0, left: 5 } },
+      reveal_path: { fail: 'not there' },
+    });
+    await page.goto('/#tools');
+    await expect(tool(page).getByText('and 3 more')).toBeVisible();
+    await expect(tool(page).getByText('1 file could not be read')).toBeVisible();
+    await tool(page).getByRole('button', { name: 'Show in folder' }).first().click();
+    await expect(page.locator('.toast').filter({ hasText: 'not there' })).toBeVisible();
+    await tool(page).getByRole('button', { name: 'Download again' }).click();
+    await expect(page.locator('.toast').filter({ hasText: '5 files were left' })).toBeVisible();
+  });
+});

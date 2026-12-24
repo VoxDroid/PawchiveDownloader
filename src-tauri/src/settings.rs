@@ -54,6 +54,21 @@ pub enum DownloadMode {
     Zip,
     /// Only the thumbnails and post text, for when the media servers are down.
     Thumbnails,
+    /// Nothing but a list of the files' addresses, for another program.
+    Links,
+    /// The pictures of a post as a comic book file, for reader apps.
+    Cbz,
+}
+
+impl DownloadMode {
+    /// The ending of the archive each post is saved in, if it is.
+    pub fn archive(self) -> Option<&'static str> {
+        match self {
+            DownloadMode::Zip => Some(".zip"),
+            DownloadMode::Cbz => Some(".cbz"),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -123,6 +138,8 @@ pub struct Settings {
     pub save_announcements: bool,
     /// Also save what older versions of edited posts had.
     pub save_older: bool,
+    /// End the scan of a creator where everything is downloaded already.
+    pub stop_at_known: bool,
     /// Give downloaded files the date of their post.
     pub post_dates: bool,
     pub categories: BTreeMap<FileCategory, bool>,
@@ -270,6 +287,7 @@ impl Default for Settings {
             save_comments: false,
             save_announcements: false,
             save_older: false,
+            stop_at_known: false,
             post_dates: false,
             categories: FileCategory::ALL.iter().map(|c| (*c, true)).collect(),
             speed_limit_kbps: 0,
@@ -449,6 +467,7 @@ fn coerce_or(input: &Value, d: Settings) -> Settings {
         save_comments: boolean(g("saveComments"), d.save_comments),
         save_announcements: boolean(g("saveAnnouncements"), d.save_announcements),
         save_older: boolean(g("saveOlder"), d.save_older),
+        stop_at_known: boolean(g("stopAtKnown"), d.stop_at_known),
         post_dates: boolean(g("postDates"), d.post_dates),
         categories,
         speed_limit_kbps: int_in(g("speedLimitKbps"), 0, 1_000_000, d.speed_limit_kbps),

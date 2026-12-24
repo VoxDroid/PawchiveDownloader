@@ -91,7 +91,7 @@
   "favorites.emptyBody": "Nutze den Stern bei einem Beitrag oder Creator, oder füge oben Links ein.",
   "settings.languageHint": "Die Sprache der ganzen App, des Infobereichsmenüs und der Benachrichtigungen.",
   "settings.languageAuto": "Wie das System",
-  "settings.modeHint": "Einzelne Dateien legen die Dateien jedes Beitrags in einen Ordner. ZIP packt jeden Beitrag in ein Archiv. Vorschaubilder speichert nur Vorschauen und Text, für den Fall, dass die Medienserver ausfallen.",
+  "settings.modeHint": "Einzelne Dateien legen die Dateien jedes Beitrags in einen Ordner. ZIP packt jeden Beitrag in ein Archiv. Comic macht aus den Bildern jedes Beitrags eine CBZ-Datei für Lese-Apps. Vorschaubilder speichert nur Vorschauen und Text, für den Fall, dass die Medienserver ausfallen.",
   "settings.downloadDir": "Download-Ordner",
   "settings.downloadDirHint": "Wo alles gespeichert wird. Die Vorlagen unten bestimmen die Ordner darin.",
   "settings.change": "Ändern",
@@ -636,5 +636,67 @@
   "source.silent": "Keine Antwort von {sites}, die Datei könnte also trotzdem dort sein.",
   "help.source.title": "Den Beitrag einer Datei finden",
   "help.source.body": "Unter Werkzeuge findet „Woher ist das?“ die Beiträge, in denen eine Datei war, auch wenn sie umbenannt wurde. Am Computer kannst du die Datei auch irgendwo auf dem Fenster ablegen.\nNur exakte Kopien lassen sich finden. Ein verkleinertes, bearbeitetes oder über eine Chat-App verschicktes Bild ist eine andere Datei, auch wenn es gleich aussieht.\nDie Datei selbst wird nirgendwohin geschickt. Die Seiten bekommen nur ihren Fingerabdruck (SHA-256), eine lange Zahl, die aus dem Inhalt berechnet wird.",
-  "creator.watchTag": "Diesen Tag beobachten"
+  "creator.watchTag": "Diesen Tag beobachten",
+  "options.linkList": "Linkliste",
+  "options.linkListHint": "Speichert eine Textdatei mit der Adresse jeder Datei, für ein anderes Download-Programm. Die Dateien selbst werden nicht heruntergeladen.",
+  "skip.gone": "Nicht mehr auf der Seite; wird nach einer Woche erneut angefragt",
+  "filter.keywordsAllHint": "Alle diese Wörter; Eingabe fügt eins hinzu",
+  "filter.match": "Wie viele der Wörter",
+  "filter.matchAny": "Eines davon",
+  "filter.matchAll": "Alle",
+  "settings.stopAtKnown": "Bei bereits geladenen Beiträgen aufhören",
+  "settings.stopAtKnownHint": "Beim erneuten Herunterladen eines Creators werden nur die neuen Beiträge durchgesehen. Das wirkt, sobald alles vom Creator ohne Fehler geladen wurde, und beginnt von vorn, wenn du änderst, was geladen wird.",
+  "options.comic": "Comic",
+  "options.comicHint": "Eine Comicdatei (CBZ) pro Beitrag, mit Titel, Künstler und Datum, für Lese-Apps wie Komga, Kavita oder Mihon. Dateien, die keine Bilder sind, liegen daneben.",
+  "older.tab": "Ältere Fassungen",
+  "older.loading": "Suche nach älteren Fassungen...",
+  "older.loadFailed": "Ältere Fassungen konnten nicht geladen werden",
+  "older.none": "Keine älteren Fassungen",
+  "older.noneHint": "Die Seite hat nur den heutigen Stand des Beitrags behalten.",
+  "older.compare": "Heutigen Beitrag vergleichen mit",
+  "older.since": "Was sich seit {date} geändert hat",
+  "older.save": "Verschwundenes speichern",
+  "older.same": "Nichts hat sich geändert",
+  "older.sameHint": "Diese Fassung hat dieselben Dateien, denselben Titel und Text wie der heutige Beitrag.",
+  "older.title": "Titel",
+  "older.gone": "Nur in der älteren Fassung",
+  "older.added": "Seitdem neu",
+  "older.view": "{name} ansehen",
+  "health.title": "Sind meine Dateien noch heil?",
+  "health.body": "Festplatten, USB-Sticks und Cloud-Ordner können Dateien unbemerkt beschädigen. Hier wird jede heruntergeladene Datei gelesen und mit der Prüfsumme von damals verglichen. Bei einer großen Sammlung dauert das; die App lässt sich weiter benutzen.",
+  "health.check": "Dateien prüfen",
+  "health.stop": "Anhalten",
+  "health.read": "{done} von {total} Dateien gelesen, {size}",
+  "health.stopped": "Angehalten nach {done} von {total} Dateien, {size}",
+  "health.nothing": "Es gibt noch keine Dateien zum Lesen.",
+  "health.allGood": [
+    "{count} Datei ist so, wie sie gespeichert wurde.",
+    "Alle {count} Dateien sind so, wie sie gespeichert wurden."
+  ],
+  "health.damaged": ["{count} beschädigte Datei", "{count} beschädigte Dateien"],
+  "health.damagedHint": "Ihr Inhalt ist nicht mehr der gespeicherte, obwohl sie laut Datum niemand bearbeitet hat. Beim erneuten Herunterladen bleibt die beschädigte Datei mit \"(damaged)\" im Namen neben der neuen. Eine Datei, die es auf der Seite nicht mehr gibt, lässt sich nicht zurückholen.",
+  "health.changed": [
+    "{count} Datei wurde später geändert",
+    "{count} Dateien wurden später geändert"
+  ],
+  "health.changedHint": "Wahrscheinlich von dir bearbeitet oder von einem anderen Programm mit Tags versehen, deshalb bleiben sie, wie sie sind.",
+  "health.unread": [
+    "{count} Datei konnte nicht gelesen werden",
+    "{count} Dateien konnten nicht gelesen werden"
+  ],
+  "health.unreadHint": "Ein anderes Programm benutzt sie, oder die Festplatte hat ein Problem. Schließe andere Programme und prüfe noch einmal.",
+  "health.more": ["und {count} weitere", "und {count} weitere"],
+  "health.repair": "Erneut herunterladen",
+  "health.again": [
+    "{count} Datei wird erneut heruntergeladen",
+    "{count} Dateien werden erneut heruntergeladen"
+  ],
+  "health.left": [
+    "{count} Datei blieb, wie sie ist: seitdem geändert oder in Benutzung",
+    "{count} Dateien blieben, wie sie sind: seitdem geändert oder in Benutzung"
+  ],
+  "health.missing": [
+    "{count} Datei ist nicht mehr dort, wo sie gespeichert wurde.",
+    "{count} Dateien sind nicht mehr dort, wo sie gespeichert wurden."
+  ]
 }

@@ -78,6 +78,9 @@ pub struct RawFile {
     /// The site only keeps the thumbnail; the full file is not on its servers.
     #[serde(default, deserialize_with = "lenient_bool")]
     pub preview_only: Option<bool>,
+    /// The full file for a while, when only its preview stays.
+    #[serde(default, deserialize_with = "lenient_text")]
+    pub temp_url: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -191,6 +194,9 @@ pub struct PostFile {
     pub url: Option<String>,
     pub thumbnail_url: Option<String>,
     pub preview_only: bool,
+    /// Where the full file of a preview-only one is for a while.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub temp_url: Option<String>,
     pub category: FileCategory,
 }
 

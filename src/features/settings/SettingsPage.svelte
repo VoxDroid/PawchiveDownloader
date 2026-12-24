@@ -539,11 +539,13 @@
       <Segmented
         label={t('settings.mode')}
         size="sm"
+        pairs="narrow"
         value={s.downloadMode}
         onchange={(v) => set('downloadMode', v)}
         options={[
           { value: 'individual', label: t('options.individual'), icon: 'layers' },
           { value: 'zip', label: t('options.zip'), icon: 'folderZip' },
+          { value: 'cbz', label: t('options.comic'), icon: 'image' },
           { value: 'thumbnails', label: t('options.thumbnails'), icon: 'thumbnails' },
         ]}
       />
@@ -664,6 +666,14 @@
         label={t('settings.skipDownloaded')}
         checked={s.skipDownloaded}
         onchange={(v) => set('skipDownloaded', v)}
+      />
+    </SettingRow>
+    <SettingRow label={t('settings.stopAtKnown')} description={t('settings.stopAtKnownHint')}>
+      <Switch
+        label={t('settings.stopAtKnown')}
+        checked={s.stopAtKnown}
+        disabled={!s.skipDownloaded}
+        onchange={(v) => set('stopAtKnown', v)}
       />
     </SettingRow>
     <SettingRow label={t('settings.verifyHashes')} description={t('settings.verifyHashesHint')}>

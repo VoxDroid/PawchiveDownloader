@@ -81,6 +81,7 @@ Sizes are the Windows download of each project's latest release, checked on
 | Announcements                                            | Yes                                                                  | -                                       | Python API only | Yes               | -               | Kemono only |
 | Creators' direct messages                                | -                                                                    | Yes                                     | -               | -                 | -               | Kemono only |
 | Older versions of edited posts                           | Yes                                                                  | Partly                                  | Yes             | Yes               | Yes             | Yes         |
+| Shows what changed between versions of a post            | **Yes**                                                              | -                                       | -               | -                 | -               | -           |
 | Discord servers                                          | -                                                                    | -                                       | -               | Yes               | Yes             | Kemono only |
 | Outside links (Mega, Drive...) and passwords             | Saved, listed, downloaded                                            | Downloads them                          | Links saved     | Downloads them    | Downloads them  | Metadata    |
 | Downloads from outside hosts                             | Yes: Mega (decrypted), Drive, Dropbox, Pixeldrain, GoFile, MediaFire | Yes: also OneDrive, Proton Drive, Bunkr | -               | Yes               | Yes             | Some        |
@@ -89,42 +90,43 @@ Sizes are the Windows download of each project's latest release, checked on
 
 ## Choosing what to download
 
-| Feature                                         | This app               | whyamihere773          | KToolBox          | Yuvi9587 Pawchive | Yuvi9587 Kemono | gallery-dl        |
-| ----------------------------------------------- | ---------------------- | ---------------------- | ----------------- | ----------------- | --------------- | ----------------- |
-| File types by category                          | Yes                    | Yes                    | Yes               | Yes               | Yes             | Yes               |
-| Exact extensions to keep or skip                | Yes                    | Partly                 | Yes               | -                 | Partly          | Yes               |
-| Skip files by size                              | Yes                    | Yes                    | Yes               | Smallest only     | Smallest only   | Yes               |
-| Keywords a post must have                       | Yes                    | Yes                    | Yes (title)       | Yes               | Yes             | Yes (expressions) |
-| Words that skip a post or a file                | Yes                    | Yes                    | Yes               | Yes               | Yes             | Yes               |
-| Regular expressions in filters                  | Yes                    | -                      | Yes               | -                 | -               | Yes               |
-| Date range                                      | Yes                    | Yes                    | Yes               | Yes               | -               | Yes               |
-| Newest N posts                                  | Yes                    | Ranges                 | Offset and length | Ranges            | Ranges          | Ranges            |
-| Skip files already downloaded (by content hash) | Yes                    | Yes                    | Partly            | Yes               | Yes             | Archive file      |
-| Remove words from names                         | Yes                    | Yes                    | -                 | Yes               | Yes             | Partly            |
-| Name templates                                  | Yes, with live preview | Yes, with live preview | Yes               | In manga mode     | In manga mode   | Yes               |
+| Feature                                         | This app                | whyamihere773          | KToolBox          | Yuvi9587 Pawchive | Yuvi9587 Kemono | gallery-dl        |
+| ----------------------------------------------- | ----------------------- | ---------------------- | ----------------- | ----------------- | --------------- | ----------------- |
+| File types by category                          | Yes                     | Yes                    | Yes               | Yes               | Yes             | Yes               |
+| Exact extensions to keep or skip                | Yes                     | Partly                 | Yes               | -                 | Partly          | Yes               |
+| Skip files by size                              | Yes                     | Yes                    | Yes               | Smallest only     | Smallest only   | Yes               |
+| Keywords a post must have                       | Yes, any or all of them | Yes                    | Yes (title)       | Yes               | Yes             | Yes (expressions) |
+| Words that skip a post or a file                | Yes                     | Yes                    | Yes               | Yes               | Yes             | Yes               |
+| Regular expressions in filters                  | Yes                     | -                      | Yes               | -                 | -               | Yes               |
+| Date range                                      | Yes                     | Yes                    | Yes               | Yes               | -               | Yes               |
+| Newest N posts                                  | Yes                     | Ranges                 | Offset and length | Ranges            | Ranges          | Ranges            |
+| Skip files already downloaded (by content hash) | Yes                     | Yes                    | Partly            | Yes               | Yes             | Archive file      |
+| Remove words from names                         | Yes                     | Yes                    | -                 | Yes               | Yes             | Partly            |
+| Name templates                                  | Yes, with live preview  | Yes, with live preview | Yes               | In manga mode     | In manga mode   | Yes               |
 
 ## Downloading
 
-| Feature                                              | This app             | whyamihere773      | KToolBox      | Yuvi9587 Pawchive   | Yuvi9587 Kemono     | gallery-dl     |
-| ---------------------------------------------------- | -------------------- | ------------------ | ------------- | ------------------- | ------------------- | -------------- |
-| Resume after pause, network loss or restart          | Yes                  | Yes                | Yes           | Yes                 | Yes                 | Yes            |
-| SHA-256 check of files from the sites                | Yes                  | Partly             | -             | Partly              | Partly              | -              |
-| One ZIP per post (ZIP64, split parts)                | Yes                  | -                  | -             | -                   | -                   | Post-processor |
-| Polite limits and 429 cooldowns                      | Yes                  | Yes                | Yes           | Yes                 | Partly              | Yes            |
-| Proxy and Tor                                        | Yes, with setup help | Yes                | Yes           | Yes                 | Yes                 | Yes            |
-| Speed limit                                          | Yes                  | Yes                | -             | -                   | -                   | Yes            |
-| Waits for the network instead of failing             | Yes                  | -                  | -             | Partly              | -                   | -              |
-| Waits instead of failing when the disk is full       | Yes                  | Yes                | -             | -                   | -                   | -              |
-| Download window (for example at night)               | Yes                  | Yes                | Cron plans    | -                   | -                   | -              |
-| Keeps the computer awake                             | Yes                  | Yes                | -             | -                   | -                   | -              |
-| Quit, sleep or shut down when done                   | Yes                  | Yes                | -             | -                   | Yes                 | -              |
-| Queue with pause, reorder and retry per file         | Yes                  | Partly             | Yes           | Yes                 | -                   | -              |
-| Retry all failed, export failed list                 | Yes                  | Yes                | Rerun         | Yes                 | Yes                 | Partly         |
-| Notices dead media servers, falls back to thumbnails | Yes                  | Partly             | -             | -                   | -                   | -              |
-| Unpacks ZIP archives with the post's passwords       | Yes                  | Yes (zip, rar, 7z) | -             | -                   | -                   | -              |
-| Retries failed files later by itself                 | Yes                  | Yes                | -             | At the end of a run | At the end of a run | -              |
-| Temporary files first, before they expire            | Yes                  | Yes                | -             | -                   | -                   | -              |
-| File dates set to the post's date                    | Yes                  | Yes                | Server's date | -                   | -                   | Yes            |
+| Feature                                              | This app             | whyamihere773      | KToolBox      | Yuvi9587 Pawchive   | Yuvi9587 Kemono     | gallery-dl      |
+| ---------------------------------------------------- | -------------------- | ------------------ | ------------- | ------------------- | ------------------- | --------------- |
+| Resume after pause, network loss or restart          | Yes                  | Yes                | Yes           | Yes                 | Yes                 | Yes             |
+| SHA-256 check of files from the sites                | Yes                  | Partly             | -             | Partly              | Partly              | -               |
+| One ZIP per post (ZIP64, split parts)                | Yes                  | -                  | -             | -                   | -                   | Post-processor  |
+| Comic book files (CBZ) with title, artist and date   | **Yes**              | -                  | -             | -                   | -                   | CBZ, no details |
+| Polite limits and 429 cooldowns                      | Yes                  | Yes                | Yes           | Yes                 | Partly              | Yes             |
+| Proxy and Tor                                        | Yes, with setup help | Yes                | Yes           | Yes                 | Yes                 | Yes             |
+| Speed limit                                          | Yes                  | Yes                | -             | -                   | -                   | Yes             |
+| Waits for the network instead of failing             | Yes                  | -                  | -             | Partly              | -                   | -               |
+| Waits instead of failing when the disk is full       | Yes                  | Yes                | -             | -                   | -                   | -               |
+| Download window (for example at night)               | Yes                  | Yes                | Cron plans    | -                   | -                   | -               |
+| Keeps the computer awake                             | Yes                  | Yes                | -             | -                   | -                   | -               |
+| Quit, sleep or shut down when done                   | Yes                  | Yes                | -             | -                   | Yes                 | -               |
+| Queue with pause, reorder and retry per file         | Yes                  | Partly             | Yes           | Yes                 | -                   | -               |
+| Retry all failed, export failed list                 | Yes                  | Yes                | Rerun         | Yes                 | Yes                 | Partly          |
+| Notices dead media servers, falls back to thumbnails | Yes                  | Partly             | -             | -                   | -                   | -               |
+| Unpacks ZIP archives with the post's passwords       | Yes                  | Yes (zip, rar, 7z) | -             | -                   | -                   | -               |
+| Retries failed files later by itself                 | Yes                  | Yes                | -             | At the end of a run | At the end of a run | -               |
+| Temporary files first, before they expire            | Yes                  | Yes                | -             | -                   | -                   | -               |
+| File dates set to the post's date                    | Yes                  | Yes                | Server's date | -                   | -                   | Yes             |
 
 ## Keeping up and looking back
 
@@ -138,6 +140,7 @@ Sizes are the Windows download of each project's latest release, checked on
 | Statistics                                               | Yes      | Yes               | Overview   | -                 | -                 | -                 |
 | Offline gallery of everything downloaded                 | Yes      | Yes               | -          | -                 | -                 | -                 |
 | Find deleted or moved files and get them back            | Yes      | Yes               | -          | Moved files       | Moved files       | -                 |
+| Finds files the disk damaged, and gets them back         | **Yes**  | Empty files       | -          | -                 | -                 | -                 |
 | Sort files you already have, also from other downloaders | Yes      | Yes               | Partly     | -                 | -                 | -                 |
 | Crash-safe queue                                         | Yes      | Yes               | Yes        | Yes               | Yes               | -                 |
 | Read markers on posts                                    | **Yes**  | -                 | -          | -                 | -                 | -                 |

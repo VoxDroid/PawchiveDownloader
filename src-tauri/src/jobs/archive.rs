@@ -41,11 +41,18 @@ pub fn part_name(target: &Path, part: u32) -> PathBuf {
     if part <= 1 {
         return target.to_path_buf();
     }
-    let stem = target
-        .file_stem()
-        .map(|s| s.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    target.with_file_name(format!("{stem} (part {part}).zip"))
+    let (stem, ending) = split_name(target);
+    target.with_file_name(format!("{stem} (part {part}){ending}"))
+}
+
+/// `Name` and `.zip` (or `.cbz`).
+fn split_name(target: &Path) -> (String, String) {
+    let text = |s: &std::ffi::OsStr| s.to_string_lossy().into_owned();
+    let ending = target.extension().map(|e| format!(".{}", text(e)));
+    (
+        target.file_stem().map(text).unwrap_or_default(),
+        ending.unwrap_or_default(),
+    )
 }
 
 /// Unique names inside one archive (`a.png`, `a (1).png`).
@@ -70,13 +77,11 @@ fn unique_name(name: &str, used: &mut HashSet<String>) -> String {
 /// The parts of the archive `target` that are there, in order. Any of them
 /// can be gone, also the first.
 pub fn parts(target: &Path) -> Vec<PathBuf> {
-    let stem = target
-        .file_stem()
-        .map(|s| s.to_string_lossy().into_owned())
-        .unwrap_or_default();
+    let (stem, ending) = split_name(target);
     let number = |name: &str| -> Option<u32> {
         let n = name.strip_prefix(&stem)?.strip_prefix(" (part ")?;
-        n.strip_suffix(").zip")?.parse().ok().filter(|n| *n > 1)
+        let n = n.strip_suffix(&ending)?.strip_suffix(')')?;
+        n.parse().ok().filter(|n| *n > 1)
     };
     let mut found: Vec<(u32, PathBuf)> =
         std::fs::read_dir(target.parent().unwrap_or(Path::new("")))
@@ -103,6 +108,35 @@ pub struct Kept {
     pub broken: bool,
     /// The name this text of the app was to have (it can be numbered).
     pub text: Option<String>,
+    /// What it is called when the archive is written anew.
+    pub rename: Option<String>,
+}
+
+/// Puts the pages a comic keeps in the order the post has now. `pages` are
+/// the names of its files, with what the comic has of each. One the post does
+/// not have any more stays, beside the page that has its number now.
+pub fn renumber(kept: &mut [Kept], pages: &[(&str, Option<&Kept>)]) {
+    let mut taken: HashSet<String> = pages.iter().map(|(name, _)| name.to_lowercase()).collect();
+    taken.extend(kept.iter().map(|k| k.name.to_lowercase()));
+    for k in kept.iter_mut().filter(|k| k.text.is_none()) {
+        if let Some((name, _)) = pages.iter().find(|(_, has)| *has == Some(&*k)) {
+            k.rename = Some(name.to_string());
+        } else if pages
+            .iter()
+            .any(|(name, _)| name.eq_ignore_ascii_case(&k.name))
+        {
+            let (stem, ending) = split_name(Path::new(&k.name));
+            let name = (1..)
+                .map(|n| format!("{stem} (older {n}){ending}"))
+                .find(|name| taken.insert(name.to_lowercase()));
+            k.rename = name;
+        }
+    }
+}
+
+/// Whether the disk is why a file could not be read, not what is in it.
+fn of_the_disk(error: &std::io::Error) -> bool {
+    error.raw_os_error().is_some()
 }
 
 /// Marks a text the app wrote itself, in the comment of its entry: it may be
@@ -128,6 +162,7 @@ pub fn contents(archive: &Path) -> std::io::Result<Option<Vec<Kept>>> {
             hash: None,
             broken: false,
             text: None,
+            rename: None,
         };
         if let Ok(entry) = zip.by_index_raw(index) {
             kept.name = String::from_utf8_lossy(entry.name_raw()).into_owned();
@@ -138,6 +173,7 @@ pub fn contents(archive: &Path) -> std::io::Result<Option<Vec<Kept>>> {
             let mut hasher = Sha256::new();
             match std::io::copy(&mut entry, &mut hasher) {
                 Ok(_) => kept.hash = Some(hex::encode(hasher.finalize())),
+                Err(e) if of_the_disk(&e) => return Err(e),
                 Err(_) => kept.broken = true,
             }
         }
@@ -146,10 +182,10 @@ pub fn contents(archive: &Path) -> std::io::Result<Option<Vec<Kept>>> {
     Ok(Some(found))
 }
 
-/// Gives a file that is in the way of an archive another name.
+/// Gives a damaged file, or one in the way of an archive, another name.
 pub fn set_aside(file: &Path) -> std::io::Result<PathBuf> {
-    let stem = file.file_stem().unwrap_or_default().to_string_lossy();
-    let aside = file.with_file_name(format!("{stem} (damaged).zip"));
+    let (stem, ending) = split_name(file);
+    let aside = file.with_file_name(format!("{stem} (damaged){ending}"));
     let mut free = aside.clone();
     let mut n = 0;
     while free.exists() {
@@ -241,8 +277,12 @@ fn write(
             .by_index_raw(old.index)
             .map_err(std::io::Error::other)?;
         current_size += entry.size();
-        used.insert(old.name.to_lowercase());
-        zip.raw_copy_file(entry).map_err(std::io::Error::other)?;
+        used.insert(old.rename.as_ref().unwrap_or(&old.name).to_lowercase());
+        let copied = match &old.rename {
+            Some(name) => zip.raw_copy_file_rename(entry, name),
+            None => zip.raw_copy_file(entry),
+        };
+        copied.map_err(std::io::Error::other)?;
     }
     for entry in entries {
         let size = entry.size();
@@ -501,7 +541,9 @@ mod tests {
         for name in ["part 10", "part 2", "part 1", "part x", "damaged"] {
             std::fs::write(dir.path().join(format!("x ({name}).zip")), b"").unwrap();
         }
-        std::fs::write(dir.path().join("y (part 3).zip"), b"").unwrap();
+        for other in ["y (part 3).zip", "x (part 5).txt", "x (part 6.zip"] {
+            std::fs::write(dir.path().join(other), b"").unwrap();
+        }
         std::fs::create_dir(dir.path().join("x (part 4).zip")).unwrap();
         let of = |n: u32| part_name(&target, n);
         assert_eq!(parts(&target), [of(2), of(10)]);
@@ -548,6 +590,69 @@ mod tests {
         assert!(contents(&target).is_err());
         drop(lock);
         assert_eq!(contents(&target).unwrap().unwrap().len(), 1);
+        // Nor is a file in it.
+        std::fs::write(dir.path().join("a"), vec![7u8; 200_000]).unwrap();
+        build(&target, None, &one, 0, |_| {}).unwrap();
+        let target = dir.path().join("x (part 2).zip");
+        let _lock = locked(&target, 90_000, 10);
+        assert!(contents(&target).is_err());
+    }
+
+    #[test]
+    fn the_pages_of_a_comic_get_the_order_of_the_post() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("x.cbz");
+        let file = |bytes: &str| {
+            let path = dir.path().join(bytes);
+            std::fs::write(&path, bytes).unwrap();
+            path
+        };
+        let mut old: Vec<_> = [
+            ("0001.png", "one"),
+            ("0002.png", "two"),
+            ("0003.png", "gone"),
+        ]
+        .iter()
+        .map(|(name, bytes)| file_entry(name, &file(bytes)))
+        .collect();
+        old.push(ArchiveEntry {
+            name: "ComicInfo.xml".into(),
+            data: EntryData::Text("info".into()),
+            category: FileCategory::Text,
+        });
+        build(&target, None, &old, 0, |_| {}).unwrap();
+        // A page was put first, and the last one taken out.
+        let has = contents(&target).unwrap().unwrap();
+        let mut stay = has.clone();
+        let pages = [
+            ("0001.png", None),
+            ("0002.png", Some(&has[0])),
+            ("0003.png", Some(&has[1])),
+        ];
+        renumber(&mut stay, &pages);
+        let new = [file_entry("0001.png", &file("new"))];
+        build(&target, Some(&stay), &new, 0, |_| {}).unwrap();
+        let mut zip = zip::ZipArchive::new(File::open(&target).unwrap()).unwrap();
+        let mut found: Vec<_> = (0..zip.len())
+            .map(|i| {
+                let mut text = String::new();
+                let mut entry = zip.by_index(i).unwrap();
+                entry.read_to_string(&mut text).unwrap();
+                (entry.name().unwrap().to_string(), text)
+            })
+            .collect();
+        found.sort();
+        let want = [
+            ("0001.png", "new"),
+            ("0002.png", "one"),
+            ("0003 (older 1).png", "gone"),
+            ("0003.png", "two"),
+            ("ComicInfo.xml", "info"),
+        ];
+        assert_eq!(found, want.map(|(a, b)| (a.to_string(), b.to_string())));
+        // The text is still known as the app's own.
+        let texts = contents(&target).unwrap().unwrap();
+        assert_eq!(texts.iter().filter(|k| k.text.is_some()).count(), 1);
     }
 
     #[test]
@@ -578,6 +683,11 @@ mod tests {
     /// on, until dropped.
     #[cfg(windows)]
     fn locked_from(path: &Path, from: u32) -> std::fs::File {
+        locked(path, from, u32::MAX)
+    }
+
+    #[cfg(windows)]
+    fn locked(path: &Path, from: u32, length: u32) -> std::fs::File {
         use std::os::windows::io::AsRawHandle;
         #[link(name = "kernel32")]
         extern "system" {
@@ -595,7 +705,7 @@ mod tests {
             .open(path)
             .unwrap();
         // SAFETY: the handle is open for as long as the call.
-        let done = unsafe { LockFile(file.as_raw_handle().cast(), from, 0, u32::MAX, 0) };
+        let done = unsafe { LockFile(file.as_raw_handle().cast(), from, 0, length, 0) };
         assert_ne!(done, 0, "{}", std::io::Error::last_os_error());
         file
     }

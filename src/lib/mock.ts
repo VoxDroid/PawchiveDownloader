@@ -3,6 +3,9 @@ import pkg from '../../package.json';
 import { watchKey } from './urls';
 import { PRESETS, PRESET_NAMES, type Preset } from './layout';
 import {
+  type HealthStatus,
+  type OlderPost,
+  type PostView,
   DEFAULT_SETTINGS,
   LOCALES,
   LOOKS,
@@ -617,6 +620,23 @@ export function createMockBackend(): Backend {
   const posts = (id: string) => POSTS.get(id) ?? [];
   const findPost = (postId: string) => [...POSTS.values()].flat().find((p) => p.id === postId);
 
+  const FOLDER = 'C:/Users/you/Downloads/Pawchive/Aster Vale (patreon)';
+  const notRead: HealthStatus = {
+    phase: 'idle',
+    total: 0,
+    done: 0,
+    bytes: 0,
+    healthy: 0,
+    damaged: 0,
+    damagedFiles: [],
+    changed: 0,
+    changedFiles: [],
+    missing: 0,
+    unread: 0,
+    unreadFiles: [],
+  };
+  let health = notRead;
+
   // The Tools page's organizer: each step takes a moment, as with a real
   // folder, and the plan moves an older downloader's files into place.
   let organize: OrganizeStatus = {
@@ -782,9 +802,37 @@ export function createMockBackend(): Backend {
       return {
         post,
         creator: CREATORS.find((c) => c.id === post.creatorId) ?? null,
-        known: post.files.slice(0, 2).map((f) => f.hash),
+        known: post.files.slice(0, 2).map((f) => f.hash as string),
         favorite: false,
-      };
+        mayHaveOlder: true,
+      } satisfies PostView;
+    },
+    get_older_posts: ({ postId }) => {
+      const post = findPost(String(postId)) ?? makePost(aster, 0);
+      const seed = Number(post.id) % 97;
+      const older = (id: string, edited: string, title: string, lost: number): OlderPost => ({
+        id,
+        known: [],
+        post: {
+          ...post,
+          title,
+          edited,
+          contentHtml: post.contentHtml.replace(
+            'Next week: a longer process video',
+            'Next month: a new brush pack',
+          ),
+          files: [
+            ...post.files.slice(0, -1),
+            ...Array.from({ length: lost }, (_, i) =>
+              file(seed + 40, 90 + i, `first-draft-${i + 1}.png`, 'image'),
+            ),
+          ],
+        },
+      });
+      return [
+        older('546086', '2026-11-02T10:00:00', post.title, 2),
+        older('512733', '2026-10-20T10:00:00', `${post.title} (draft)`, 4),
+      ];
     },
     find_file_source: () => {
       const posts = [...POSTS.values()].flat().slice(1, 3);
@@ -1106,6 +1154,39 @@ export function createMockBackend(): Backend {
         },
       );
       return null;
+    },
+    health_check: () => {
+      health = { ...notRead, phase: 'reading', total: 2214 };
+      return null;
+    },
+    health_status: () => {
+      if (health.phase !== 'reading') return health;
+      const done = Math.min(health.total, health.done + 369);
+      health = { ...health, done, healthy: done, bytes: done * 2_400_000 };
+      if (done === health.total)
+        health = {
+          ...health,
+          phase: 'done',
+          healthy: done - 5,
+          damaged: 2,
+          damagedFiles: [
+            `${FOLDER}/2026-05-02 Forest/03_harbor-03.png`,
+            `${FOLDER}/2026-06-11 Fog/01_process.mp4`,
+          ],
+          changed: 1,
+          changedFiles: [`${FOLDER}/2026-07-20 Ink/02_sketch-02.png`],
+          missing: 2,
+        };
+      return health;
+    },
+    health_stop: () => {
+      health = { ...health, phase: 'stopped' };
+      return null;
+    },
+    health_repair: () => {
+      const again = health.damaged;
+      health = { ...health, damaged: 0, damagedFiles: [] };
+      return { again, left: 0 };
     },
     check_library: () => ({
       checked: 2214,

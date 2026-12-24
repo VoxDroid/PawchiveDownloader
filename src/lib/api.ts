@@ -29,6 +29,8 @@ import type {
   OrganizeStatus,
   ParsedLink,
   PostPage,
+  HealthStatus,
+  OlderPost,
   PostView,
   QueueStatus,
   Settings,
@@ -116,6 +118,9 @@ export const api = {
   parseLinks: (text: string) => call<ParsedLink[]>('parse_links', { text }),
   getPost: (service: string, creatorId: string, postId: string) =>
     call<PostView>('get_post', { service, creatorId, postId }),
+  /** The older versions the site has of a post, newest first. */
+  getOlderPosts: (service: string, creatorId: string, postId: string) =>
+    call<OlderPost[]>('get_older_posts', { service, creatorId, postId }),
   /** The posts that have a file, by its SHA-256. */
   findFileSource: (hash: string) => call<FileSource>('find_file_source', { hash }),
   /** `watched` is about the tag, when one is given. */
@@ -173,6 +178,12 @@ export const api = {
   checkLibrary: () => call<LibraryCheck>('check_library'),
   repairLibrary: (posts: MissingPost[], redownload: boolean) =>
     call<string | null>('repair_library', { posts, redownload }),
+  /** Starts reading every saved file; `healthStatus` follows it. */
+  healthCheck: () => call<void>('health_check'),
+  healthStatus: () => call<HealthStatus>('health_status'),
+  healthStop: () => call<void>('health_stop'),
+  /** Sets the damaged files aside and downloads them again. */
+  healthRepair: () => call<{ again: number; left: number }>('health_repair'),
   organizeFind: (source: string | null) => call<OrganizeFound>('organize_find', { source }),
   organizeScan: (source: string | null, creators: OrganizeCreator[]) =>
     call<void>('organize_scan', { source, creators }),
