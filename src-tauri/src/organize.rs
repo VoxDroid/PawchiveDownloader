@@ -1485,9 +1485,10 @@ fn apply_with(
         let was = record.and_then(|(hash, _)| core.store.file_record(hash));
         // Another post's copy of the file: the library goes on showing the one
         // it has, and `mover` tells where this one went.
-        let copy = was.as_ref().is_some_and(|(_, at, _)| {
+        let copy = was.as_ref().is_some_and(|(post, at, _)| {
             let at = Path::new(at);
-            fold_path(at) != fold_path(&m.from) && at.exists()
+            let theirs = m.post.as_ref() != Some(post);
+            theirs && fold_path(at) != fold_path(&m.from) && at.exists()
         });
         let was = was.filter(|_| !copy);
         let done = if m.from.to_str().is_none() || m.to.to_str().is_none() {
@@ -6225,6 +6226,36 @@ mod tests {
             (after_apply.len(), after_undo.len()),
             (2, 2),
             "a file on disk is not known any more"
+        );
+    }
+
+    /// The library was copied to another folder (the old one still there),
+    /// and Organize puts the copy in order. The app must follow the moved
+    /// file, or deleting the old folder loses it.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_library_that_was_copied_is_followed() {
+        let server = MockServer::start().await;
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_at(dir.path(), &server.uri());
+        creator_with(&server, vec![raw_post("1", "One", b"mine", "")]).await;
+        let (before, out) = (dir.path().join("before"), dir.path().join("out"));
+        let (old, copied) = (before.join("x/1.png"), out.join("x/1.png"));
+        write(&old, b"mine");
+        write(&copied, b"mine");
+        let h = sha(b"mine");
+        core.store
+            .record_file(&h, "patreon:7:1", &text_of(&old), 1)
+            .unwrap();
+        let status = scan(&core, &out, vec![wanted("7")]).await;
+        assert_eq!(status.phase, Phase::Ready, "{status:?}");
+        Organizer::start_apply(&core).unwrap().await;
+        assert!(!copied.exists(), "it moved");
+        std::fs::remove_dir_all(&before).unwrap();
+        assert_eq!(
+            core.store.known_hashes(std::slice::from_ref(&h)).len(),
+            1,
+            "the app does not know the file it just organized; it is at {:?}",
+            core.store.path_of(&h)
         );
     }
 }

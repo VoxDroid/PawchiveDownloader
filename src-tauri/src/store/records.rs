@@ -178,6 +178,9 @@ pub struct WatchEntry {
     pub name: String,
     pub added_at: i64,
     pub last_checked_at: Option<i64>,
+    /// The last check that worked.
+    #[serde(default)]
+    pub good_at: Option<i64>,
     /// Ids of the newest posts already seen (bounded).
     pub seen_ids: Vec<String>,
     pub new_posts: Vec<NewPost>,
@@ -231,6 +234,7 @@ impl WatchEntry {
             name: name.into(),
             added_at: now,
             last_checked_at: None,
+            good_at: None,
             seen_ids: vec![],
             new_posts: vec![],
             error: None,
@@ -274,6 +278,7 @@ impl WatchEntry {
         if self.error.take().is_some() {
             self.last_checked_at = None;
         }
+        self.good_at = None;
         self.updated_seen = None;
         self.late_checked_at = None;
         self.moved = true;
@@ -309,12 +314,12 @@ impl WatchEntry {
             });
             // (A failed check says nothing of what came before it.)
             let checked = match self.error {
-                None => self.last_checked_at.unwrap_or(0),
-                Some(_) => 0,
+                None => self.last_checked_at,
+                Some(_) => self.good_at,
             };
             // By the site's own clock, up to where all was looked through.
-            let looked = parse_date(self.updated_seen.as_deref());
-            let since = looked.map_or(checked, |at| checked.min(at.timestamp_millis()));
+            let looked = parse_date(self.updated_seen.as_deref()).map(|at| at.timestamp_millis());
+            let since = checked.into_iter().chain(looked).min().unwrap_or(0);
             let old = |p: &Post| {
                 let added = parse_date(p.added.as_deref());
                 added.is_none_or(|at| at.timestamp_millis() <= since)
@@ -326,6 +331,7 @@ impl WatchEntry {
         }
         self.remember(page, &found);
         self.last_checked_at = Some(now);
+        self.good_at = Some(now);
         self.error = None;
         found
     }
@@ -618,5 +624,32 @@ mod tests {
         let row = csv.split("\r\n").nth(1).unwrap();
         let title = row.split_once(',').unwrap().1;
         assert!(!title.trim_start_matches('"').starts_with('='), "{row}");
+    }
+
+    #[test]
+    fn a_failed_check_does_not_make_old_posts_new() {
+        let ids: Vec<String> = (0..52).rev().map(|n| n.to_string()).collect();
+        // Every post was added long before the first check (1 s after 1970).
+        let page = |from: usize| -> Vec<Post> {
+            ids[from..from + 50]
+                .iter()
+                .map(|id| {
+                    normalize_post(
+                        serde_json::from_value(serde_json::json!({"id": id, "user": "1",
+                            "service": "s", "title": id, "added": "1970-01-01T00:00:01"}))
+                        .unwrap(),
+                    )
+                })
+                .collect()
+        };
+        let mut w = WatchEntry::new("s", "1", None, "C", 0);
+        w.apply_check(&page(1), 1_000_000);
+        // What watch.rs does when the site cannot be reached.
+        w.error = Some("offline".into());
+        w.last_checked_at = Some(2_000_000);
+        // The newest post was taken down meanwhile: an old one moves up.
+        let found = w.apply_check(&page(2), 3_000_000);
+        let found: Vec<_> = found.iter().map(|p| p.id.clone()).collect();
+        assert!(found.is_empty(), "an old post counts as new: {found:?}");
     }
 }

@@ -71,7 +71,8 @@ impl Hooks for NoHooks {
     fn job_finished(&self, _: &Job, _: &HistoryEntry, _: usize) {}
 }
 
-/// Waits for the network when there is none: 15 s apart, for up to an hour.
+/// Waits for the network when there is none: 15 s apart, for up to an hour
+/// (an archive a minute apart, for up to four).
 const OFFLINE_RETRY_MS: i64 = 15_000;
 const OFFLINE_WAITS: u32 = 240;
 
@@ -2860,9 +2861,11 @@ impl Engine {
         let more_pages = entries
             .iter()
             .any(|e| e.hash.as_ref().is_some_and(|h| !has(h)));
+        let staging = Self::staging_dir(options, job_id, &item.id);
         let there: Vec<Option<&archive::Kept>> = entries
             .iter()
-            .map(|e| {
+            .enumerate()
+            .map(|(i, e)| {
                 // (The details of a comic say how many pages it has.)
                 let replace = replace || e.name == COMIC_INFO && more_pages;
                 let is = |k: &&archive::Kept, hash: &str| {
@@ -2895,12 +2898,13 @@ impl Engine {
                 // Without a known content only the name tells, when it is the
                 // only one of that name.
                 let alone = entries.iter().filter(|o| o.name == e.name).count() == 1;
+                // (One fetched to replace it is not in there yet.)
+                let waits = || staging.join(format!("{i}.bin")).exists();
                 kept.iter()
                     .find(|k| k.text.is_none() && named(k))
-                    .filter(|_| alone && (!replace || e.fetched))
+                    .filter(|_| alone && (!replace || e.fetched && !waits()))
             })
             .collect();
-        let staging = Self::staging_dir(options, job_id, &item.id);
         tokio::fs::create_dir_all(&staging)
             .await
             .map_err(|e| FetchError::Disk(e.to_string()))?;
@@ -3345,7 +3349,10 @@ impl Engine {
                     item.waits += 1;
                     item.status = ItemStatus::Pending;
                     item.error = Some(FetchError::Offline.to_string());
-                    item.not_before = Some(now_ms() + OFFLINE_RETRY_MS);
+                    // (An archive is read anew each time: less often.)
+                    let slow = matches!(item.kind, ItemKind::Zip { .. });
+                    let wait = OFFLINE_RETRY_MS * if slow { 4 } else { 1 };
+                    item.not_before = Some(now_ms() + wait);
                 }
                 Outcome::Failed(error) => {
                     let can_fallback = options.thumbnail_fallback
@@ -3853,6 +3860,7 @@ fn on_site(post: &PostRef, hash: &str) -> String {
 fn try_again(item: &mut Item) {
     item.status = ItemStatus::Pending;
     item.attempts = 0;
+    item.waits = 0;
     item.error = None;
     item.not_before = None;
     if let ItemKind::Zip { entries, .. } = &mut item.kind {
@@ -8926,5 +8934,53 @@ mod tests {
             let target = rig.core.engine.ensure_target(job, &item, &options).await;
             assert_eq!(target, Some(rig.out().join(name)), "{job}");
         }
+    }
+
+    #[test]
+    fn an_archive_tried_again_waits_for_the_network_again() {
+        let mut waiting = zip("z.zip", vec![entry("1.png", Some("http://127.0.0.1:1/f"))]);
+        waiting.waits = OFFLINE_WAITS;
+        waiting.status = ItemStatus::Failed;
+        try_again(&mut waiting);
+        assert_eq!(
+            waiting.waits, 0,
+            "after Retry it never waits for the network again"
+        );
+    }
+
+    /// Download again: one file arrives, then the network goes. What arrived
+    /// must still be what ends up in the archive.
+    #[tokio::test]
+    async fn what_came_before_the_network_left_is_kept() {
+        let rig = rig().await;
+        rig.serve("/1.png", b"old").await;
+        let one = || entry("1.png", Some("https://n1.pawchive.pw/1.png"));
+        queue(&rig.core, "a", vec![zip("z.zip", vec![one()])]);
+        let told = run(&rig.core, "a", "z.zip").await;
+        assert!(told.starts_with("done"), "{told}");
+        let archive = rig.out().join("A/z.zip");
+        assert_eq!(inside(&archive), ["1.png old"]);
+        rig.core.engine.state.lock().reserved.clear();
+
+        rig.server.reset().await;
+        rig.serve("/1.png", b"new").await;
+        rig.serve("/2.png", b"two").await;
+        let gone = entry("2.png", Some("http://127.0.0.1:1/2.png"));
+        let mut again = zip("z.zip", vec![one(), gone]);
+        again.force = true;
+        queue(&rig.core, "b", vec![again]);
+        assert_eq!(run(&rig.core, "b", "z.zip").await, "failed Offline");
+        rig.core.engine.state.lock().reserved.clear();
+        // The network is back.
+        rig.core.engine.with_item("b", "z.zip", |i| {
+            if let ItemKind::Zip { entries, .. } = &mut i.kind {
+                entries[1].source = Some(source("https://n1.pawchive.pw/2.png", "2.png"));
+            }
+        });
+        let told = run(&rig.core, "b", "z.zip").await;
+        assert!(told.starts_with("done"), "{told}");
+        // (What an archive has is never thrown away.)
+        let all = ["1 (1).png new", "1.png old", "2.png two"];
+        assert_eq!(inside(&archive), all);
     }
 }

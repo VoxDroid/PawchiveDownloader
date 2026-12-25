@@ -161,6 +161,9 @@ All notable changes to Pawchive Downloader. The format follows
   the focus in the picture viewers.
 - Numbers are written as the chosen language does, "1 Posts" and the like are
   gone, and long words on the download button go on in a second line.
+- After a failed check of a followed creator, an old post that moved up the page
+  is not taken for a new one.
+- Putting files in order follows a library that was copied to another folder.
 - Cancelling a download never touches the unfinished file of another one that
   has the same link or took over its name.
 - A file of an outside link that was replaced there while its download was

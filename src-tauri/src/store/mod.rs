@@ -362,9 +362,10 @@ impl Store {
     /// Forgets what was saved at `path`: it is not there any more.
     pub fn forget_files_at(&self, path: &Path) -> Result<()> {
         let conn = self.conn.lock();
+        let path = path.to_string_lossy();
         for table in ["files", "file_copies"] {
-            let forget = format!("DELETE FROM {table} WHERE path = ?1");
-            conn.execute(&forget, [path.to_string_lossy()])
+            let forget = format!("DELETE FROM {table} WHERE path IN (?1, ?2)");
+            conn.execute(&forget, [&*path, &native(&path)])
                 .map_err(err)?;
         }
         Ok(())
@@ -1548,5 +1549,25 @@ mod failure_tests {
             );
             assert_eq!(store.owner_of(Path::new("/d/a.png")), None, "{damage}");
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn forgetting_a_path_forgets_its_copies_too() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("A")).unwrap();
+        // The engine spells a target like this on Windows: root.join("A/z.zip").
+        let target = dir.path().join("A/z.zip");
+        std::fs::write(&target, b"z").unwrap();
+        let spelled = target.to_string_lossy().into_owned();
+        let store = Store::in_memory();
+        store.record_copy("h", "patreon:7:2", &spelled, 1).unwrap();
+        assert_eq!(store.known_in("patreon:7:2", &["h".into()]).len(), 1);
+        // (engine.rs: a damaged archive set aside, or a name taken anew.)
+        store.forget_files_at(&target).unwrap();
+        assert!(
+            store.known_in("patreon:7:2", &["h".into()]).is_empty(),
+            "the copy is still recorded at a path that was forgotten"
+        );
     }
 }
