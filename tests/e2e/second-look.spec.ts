@@ -234,17 +234,21 @@ test('the marks in Browse stay as they were when nothing can be read', async ({ 
   await menu(page, 'browse');
   await expect.poll(async () => (await calls(page, 'list_favorites')).length).toBe(1);
   await expect(watching).toBeVisible();
-  await usual(page, 'list_favorites');
   // A creator or post that did not load has none.
   for (const [url, command] of [
     [CREATOR, 'get_creator'],
     [POST, 'get_post'],
   ] as const) {
-    await start(page, { answers: { [command]: { fail: 'timed out' } } });
+    await start(page, {
+      answers: { [command]: { fail: 'timed out' }, list_favorites: { value: [] } },
+    });
     await openLink(page, url);
     await expect(page.getByText('took too long').first()).toBeVisible();
     await menu(page, 'history');
     await menu(page, 'browse');
+    await expect.poll(async () => (await calls(page, 'list_favorites')).length).toBe(1);
+    // (What the lists say arrives a moment later.)
+    await page.waitForTimeout(300);
     await expect(page.getByText('took too long').first()).toBeVisible();
   }
 });
