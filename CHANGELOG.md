@@ -126,6 +126,10 @@ All notable changes to Pawchive Downloader. The format follows
   the check of the watchlist waited without a word.
 - The history says in plain words why files failed, and why a download cannot be
   started again.
+- The watchlist no longer takes an old post for a new one when a newer post was
+  taken down.
+- Of two files with one name that a post has only for a while, one was saved
+  twice and the other never.
 - Search results and recent posts name the creators where the app knows them,
   instead of their numbers. Statistics and "Organize" know the creators of
   downloads with posts by several.

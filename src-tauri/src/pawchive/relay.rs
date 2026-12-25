@@ -3,7 +3,7 @@
 //! that serves the full file for a limited time. Only the HTML page carries
 //! these links, so they are scraped from it.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 
 use percent_encoding::percent_decode_str;
@@ -74,6 +74,8 @@ pub struct RelayIndex {
 
 pub fn parse_relay_links(html: &str) -> RelayIndex {
     let mut index = RelayIndex::default();
+    // Two files can have one name: then it tells neither.
+    let mut shared = HashSet::new();
     for caps in ANCHOR_RE.captures_iter(html) {
         let attrs = attributes(&caps[1]);
         let relay = attrs
@@ -114,9 +116,13 @@ pub fn parse_relay_links(html: &str) -> RelayIndex {
             }
         }
         if let Some(name) = name {
-            index.by_name.entry(name).or_insert(link);
+            let url = link.url.clone();
+            if index.by_name.entry(name.clone()).or_insert(link).url != url {
+                shared.insert(name);
+            }
         }
     }
+    index.by_name.retain(|name, _| !shared.contains(name));
     index
 }
 
@@ -163,6 +169,18 @@ mod tests {
         // Expired links are ignored.
         assert!(find_relay(&index, "/x", "other.zip", 10_000_000).is_none());
         assert!(index.by_name.contains_key("other.zip"));
+    }
+
+    /// One of the two would be saved twice, and the other never.
+    #[test]
+    fn a_name_two_files_have_tells_neither() {
+        let html = r#"<a href="https://t1.pawchive.pw/f/1/video.mp4">a</a>
+            <a href="https://t1.pawchive.pw/f/2/video.mp4">b</a>
+            <a href="https://t1.pawchive.pw/f/3/one.mp4">c</a>
+            <a href="https://t1.pawchive.pw/f/3/one.mp4">the same again</a>"#;
+        let index = parse_relay_links(html);
+        assert_eq!(find_relay(&index, "/x", "video.mp4", 0), None);
+        assert!(find_relay(&index, "/x", "one.mp4", 0).is_some());
     }
 
     #[test]

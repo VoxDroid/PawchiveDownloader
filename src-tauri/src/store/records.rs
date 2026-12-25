@@ -5,8 +5,10 @@ use std::collections::HashSet;
 use serde::{Deserialize, Serialize};
 
 use crate::jobs::model::{CreatorInfo, JobOverrides, JobStatus, Picks, PostRef};
+use crate::naming::template::parse_date;
 use crate::pawchive::discord::is_discord;
 use crate::pawchive::types::Post;
+use crate::pawchive::urls::PAGE_SIZE;
 use crate::settings::DownloadMode;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
@@ -289,11 +291,28 @@ impl WatchEntry {
             true => page.iter().position(first_known).unwrap_or(0),
             false => page.len(),
         };
-        let found = if baseline {
+        let mut found = if baseline {
             vec![]
         } else {
             self.unseen(&page[..newest])
         };
+        // Where a newer post was taken down, an old one moves up to the end of
+        // the page: after all that is known, only what the site added since is
+        // new.
+        if page.len() >= PAGE_SIZE as usize {
+            let last = page.iter().rposition(|p| {
+                self.seen_ids.contains(&p.id) || self.new_posts.iter().any(|n| n.id == p.id)
+            });
+            let since = self.last_checked_at.unwrap_or(0);
+            let old = |p: &Post| {
+                let added = parse_date(p.added.as_deref());
+                added.is_none_or(|at| at.timestamp_millis() < since)
+            };
+            let after = last.map_or(page.len(), |at| at + 1);
+            let slid = page[after..].iter().filter(|p| old(p));
+            let slid: HashSet<&String> = slid.map(|p| &p.id).collect();
+            found.retain(|p| !slid.contains(&p.id));
+        }
         self.remember(page, &found);
         self.last_checked_at = Some(now);
         self.error = None;
@@ -474,6 +493,27 @@ mod tests {
         ids.iter()
             .map(|id| normalize_post(serde_json::from_value(serde_json::json!({"id": id, "user": "1", "service": "s", "title": format!("P{id}")})).unwrap()))
             .collect()
+    }
+
+    /// A newer post is taken down, and the first of the second page moves up.
+    #[test]
+    fn an_old_post_that_moves_up_is_not_new() {
+        let ids: Vec<String> = (0..52).rev().map(|n| n.to_string()).collect();
+        let page = |from: usize| {
+            let ids: Vec<&str> = ids[from..from + 50].iter().map(String::as_str).collect();
+            posts(&ids)
+        };
+        let mut w = WatchEntry::new("s", "1", None, "C", 0);
+        w.apply_check(&page(0), 1_000_000);
+        assert!(w.apply_check(&page(1), 2_000_000).is_empty());
+        // One the site added since is, wherever it stands.
+        let mut next = page(2);
+        next[49].added = Some("1970-01-01T01:00:00".into());
+        assert_eq!(w.apply_check(&next, 9_000_000).len(), 1);
+        // With no post in common, all of them are.
+        let mut far = WatchEntry::new("s", "1", None, "C", 0);
+        far.apply_check(&posts(&["x"]), 1);
+        assert_eq!(far.apply_check(&page(0), 2).len(), 50);
     }
 
     #[test]
