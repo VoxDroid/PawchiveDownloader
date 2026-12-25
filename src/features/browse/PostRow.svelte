@@ -1,8 +1,7 @@
 <script lang="ts">
   import { siteSrc } from '../../lib/media';
   import type { Post } from '../../lib/types';
-  import { fitText } from '../../ui/actions/fitText';
-  import { app, fmt, t } from '../../ui/state/app.svelte';
+  import { fmt, t } from '../../ui/state/app.svelte';
   import Checkbox from '../../ui/components/Checkbox.svelte';
   import Icon from '../../ui/components/Icon.svelte';
   import IconButton from '../../ui/components/IconButton.svelte';
@@ -59,9 +58,7 @@
     {:else}
       <Icon name={post.files.length ? 'image' : 'text'} />
     {/if}
-    {#if previews}<span class="small-only" use:fitText={app.locale}>
-        <span data-fit>{t('file.preview')}</span>
-      </span>{/if}
+    {#if previews}<span class="small-only">{t('file.preview')}</span>{/if}
   </div>
   <div class="main">
     <span class="title truncate" class:seen>
@@ -231,15 +228,14 @@
       max-width: 100%;
       padding: 1px;
       line-height: 1.2;
+      /* (Broken only where not even the whole word fits.) */
+      word-break: keep-all;
+      overflow-wrap: anywhere;
       text-align: center;
       background: #17120b;
       color: #ffc46b;
       font-size: 11px;
       font-weight: 700;
-    }
-    .small-only > span {
-      display: block;
-      word-break: keep-all;
     }
     .sub {
       gap: 10px;

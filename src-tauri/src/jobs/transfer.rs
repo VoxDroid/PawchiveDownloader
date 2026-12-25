@@ -347,7 +347,8 @@ impl Fetcher {
         let here = tokio::fs::metadata(part).await.ok();
         let mut existing = here.as_ref().map_or(0, |m| m.len());
         let idle = here
-            .and_then(|m| m.modified().ok()?.elapsed().ok())
+            .and_then(|m| m.modified().ok())
+            .and_then(|at| at.elapsed().ok())
             .unwrap_or_default();
         let mut request = self
             .client

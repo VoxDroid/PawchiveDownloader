@@ -521,7 +521,9 @@ describe('small pieces', () => {
       Object.defineProperty(l, 'clientWidth', { value: 60 });
       l.getBoundingClientRect = () => ({ width: 60 }) as DOMRect;
     }
-    const size = () => parseFloat(labels[0]!.style.fontSize || '1');
+    let wide = 0.8; // the system's font, beside the app's own
+    const size = () =>
+      parseFloat(labels[0]!.style.fontSize || '1') * (bar.dataset.narrow === undefined ? 1 : wide);
     vi.spyOn(document, 'createRange').mockReturnValue({
       selectNodeContents: () => undefined,
       getBoundingClientRect: () => ({ width: need * size() }),
@@ -534,8 +536,13 @@ describe('small pieces', () => {
     need = 90; // too small to read well: the narrow font first
     action.update();
     run();
-    expect(labels.map((l) => l.style.fontSize)).toEqual(['0.65em', '0.65em']);
+    expect(labels.map((l) => l.style.fontSize)).toEqual(['0.8em', '0.8em']);
     expect(bar.dataset.narrow).toBe('');
+    wide = 1.2; // of no help on this system
+    action.update();
+    run();
+    expect(labels.map((l) => l.style.fontSize)).toEqual(['0.65em', '0.65em']);
+    expect(bar.dataset.narrow).toBeUndefined();
     need = 50;
     action.update();
     run();

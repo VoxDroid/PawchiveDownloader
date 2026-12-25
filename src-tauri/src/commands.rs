@@ -943,7 +943,8 @@ pub fn export_backup<Rt: Runtime>(
         favorites: core.store.list_favorites(),
         history: core.store.list_history(),
     };
-    let text = serde_json::to_string(&backup).map_err(|e| e.to_string())?;
+    // (Nothing in it could fail to be written down.)
+    let text = serde_json::to_string(&backup).unwrap();
     write_text_file(app, path, text)
 }
 

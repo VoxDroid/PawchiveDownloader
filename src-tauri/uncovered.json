@@ -190,8 +190,9 @@
   },
   {
     "file": "src/jobs/transfer.rs",
-    "code": "connection dropped",
-    "why": "The HTTP library reports an answer that ends early itself; this is the second look."
+    "code": "synced(file.sync_all().await).map_err(disk)?",
+    "why": "Needs a drive that fails as the finished file is made safe; what counts as failing is tested by itself.",
+    "only": "?"
   },
   {
     "file": "src/window.rs",

@@ -25,14 +25,15 @@ export function fitText(node: HTMLElement, _key?: unknown) {
       return range.getBoundingClientRect().width > l.getBoundingClientRect().width + 0.05;
     });
 
-  const shrink = (labels: HTMLElement[], floor: number) => {
+  /** The size they fit at, or 0 when not even the smallest does. */
+  const shrink = (labels: HTMLElement[]) => {
     // em steps rather than px: a px size would be scaled by the text zoom
     // again, an em one only follows the box it sits in.
-    for (let scale = 1; scale >= floor; scale -= 0.05) {
+    for (let scale = 1; scale >= FLOOR; scale -= 0.05) {
       for (const l of labels) l.style.fontSize = scale === 1 ? '' : `${scale.toFixed(2)}em`;
-      if (!overflows(labels)) return true;
+      if (!overflows(labels)) return scale;
     }
-    return false;
+    return 0;
   };
 
   const fit = () => {
@@ -45,9 +46,14 @@ export function fitText(node: HTMLElement, _key?: unknown) {
       l.style.setProperty('transition', 'none', 'important');
       l.style.fontSize = '';
     }
-    if (!overflows(labels) || shrink(labels, READABLE)) return;
+    if (!overflows(labels)) return;
+    const own = shrink(labels);
+    if (own >= READABLE) return;
     node.dataset.narrow = '';
-    shrink(labels, FLOOR);
+    // (Some systems have a wide font: then their own stays.)
+    if (shrink(labels) > own || !own) return;
+    delete node.dataset.narrow;
+    shrink(labels);
   };
 
   const schedule = () => {

@@ -551,7 +551,7 @@ test.describe('on a computer', () => {
     await expect(
       toast(page, 'Restored. Watched creators: 2, favorites: 3, downloads: 4.'),
     ).toBeVisible();
-    await answer(page, { import_backup: { fail: 'damaged' } });
+    await answer(page, { import_backup: { fail: 'not-a-backup' } });
     await restore.click();
     await expect(toast(page, 'That file is not a Pawchive Downloader backup')).toBeVisible();
   });

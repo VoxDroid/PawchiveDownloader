@@ -863,11 +863,7 @@ impl Store {
 
 /// A path with the slashes of this system, as it is looked for later.
 fn native(path: &str) -> String {
-    if cfg!(windows) {
-        path.replace('/', "\\")
-    } else {
-        path.to_string()
-    }
+    path.replace('/', std::path::MAIN_SEPARATOR_STR)
 }
 
 #[cfg(test)]

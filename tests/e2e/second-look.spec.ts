@@ -415,7 +415,8 @@ for (const lang of ['de', 'es', 'fr', 'ja', 'pt_BR', 'ru']) {
     await expect(page.locator('nav.tabs > *')).toHaveCount(5);
     for (const tab of await page.locator('nav.tabs > *').all())
       await expect(tab).toBeInViewport({ ratio: 1 });
-    expect(Math.min(...sizes.map((s) => parseFloat(s.split('=')[1]!)))).toBeGreaterThanOrEqual(10);
+    // (Phones have a narrow font; that of a bare Linux is wide.)
+    expect(Math.min(...sizes.map((s) => parseFloat(s.split('=')[1]!)))).toBeGreaterThanOrEqual(8.5);
   });
 }
 

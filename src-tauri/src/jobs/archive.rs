@@ -603,7 +603,18 @@ mod tests {
         std::fs::write(dir.path().join("a"), vec![7u8; 200_000]).unwrap();
         build(&target, None, &one, 0, |_| {}).unwrap();
         let target = dir.path().join("x (part 2).zip");
-        let _lock = locked(&target, 90_000, 10);
+        let has = contents(&target).unwrap().unwrap();
+        let lock = locked(&target, 90_000, 10);
+        assert!(contents(&target).is_err());
+        // It cannot be written anew either, and stays as it is.
+        assert!(build(&target, Some(&has), &[], 0, |_| {}).is_err());
+        drop(lock);
+        assert_eq!(contents(&target).unwrap().unwrap(), has);
+        // Nor is one whose beginning cannot be read.
+        let two = [1, 2].map(|n| file_entry(&format!("{n}.png"), &dir.path().join("a")));
+        let target = dir.path().join("two.zip");
+        build(&target, None, &two, 0, |_| {}).unwrap();
+        let _lock = locked(&target, 5, 10);
         assert!(contents(&target).is_err());
     }
 
@@ -753,6 +764,15 @@ mod tests {
         assert!(build(&target, None, &entries, 150, |_| {}).is_err());
         assert!(target.join("inside").is_dir());
         assert!(!dir.path().join("x (part 2).zip").exists());
+    }
+
+    #[test]
+    fn a_name_taken_gets_its_number_in_the_same_folder() {
+        let mut used = HashSet::new();
+        let names = ["sub/a.png", "sub/A.png", "a.png", "sub/a.png"];
+        let got = names.map(|name| unique_name(name, &mut used));
+        let want = ["sub/a.png", "sub/A (1).png", "a.png", "sub/a (2).png"];
+        assert_eq!(got, want);
     }
 
     #[test]
