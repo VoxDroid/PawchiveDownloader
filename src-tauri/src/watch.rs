@@ -508,6 +508,13 @@ mod tests {
         serve(Some(50), 2000..2010, 1);
         serve(None, 2010..2060, 1);
         assert_eq!(check().found, 60);
+        // The site fails on the way: all of them are left for the next time.
+        serve(None, 3010..3060, 1);
+        let report = check();
+        assert_eq!((report.found, report.failed), (0, 1));
+        serve(Some(50), 2050..2060, 1);
+        serve(None, 3010..3060, 1);
+        assert_eq!(check().found, 50);
     }
 
     #[test]

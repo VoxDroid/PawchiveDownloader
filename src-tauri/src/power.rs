@@ -94,7 +94,7 @@ type SystemCommand = (&'static str, Vec<&'static str>);
 /// in the app's own folder would be started (a portable app beside downloads).
 #[cfg(windows)]
 pub fn system_program(name: &str) -> std::path::PathBuf {
-    let windows = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
+    let windows = std::env::var_os("SystemRoot").unwrap_or(r"C:\Windows".into());
     std::path::Path::new(&windows).join("System32").join(name)
 }
 

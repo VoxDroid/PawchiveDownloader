@@ -1077,6 +1077,13 @@ mod hardening_tests {
             store.break_reads(table, true);
         }
         assert!(store.load_jobs().is_empty() && store.read_watch().is_err());
+        // It fails between two rows.
+        let fault = "abs(-9223372036854775807 - 1)";
+        store.sql(&format!(
+            "CREATE VIEW watch AS SELECT 'a' AS key, {fault} AS data, 0 AS position"
+        ));
+        assert!(store.read_watch().is_err());
+        store.sql("DROP VIEW watch");
         for table in ["jobs", "watch"] {
             store.break_reads(table, false);
         }
