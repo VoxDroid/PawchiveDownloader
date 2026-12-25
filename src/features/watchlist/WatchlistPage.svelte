@@ -122,6 +122,7 @@
   });
 
   async function check(key?: string) {
+    // (All can be asked for while one is looked at.)
     if (checking !== null) return;
     checking = key ?? 'all';
     try {
@@ -156,7 +157,6 @@
   }
 
   async function downloadNew(entry: WatchEntry) {
-    if (queueing.has(entry.key)) return;
     queueing = new Set([...queueing, entry.key]);
     try {
       const result = await api.queueWatchNew(entry.key);
@@ -170,7 +170,6 @@
   }
 
   async function importList() {
-    if (importing) return;
     importing = true;
     try {
       let text: string | null = null;
@@ -181,7 +180,9 @@
       }
       if (!text) return;
       const added = await addLinks(text);
-      toast(t('watch.addedCount', { count: added ?? 0 }), added ? 'success' : 'info');
+      // (None at all: what is wrong with the links was said.)
+      if (added !== null)
+        toast(t('watch.addedCount', { count: added }), added ? 'success' : 'info');
       await load();
     } finally {
       importing = false;

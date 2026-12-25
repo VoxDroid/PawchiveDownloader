@@ -1,5 +1,5 @@
 import { expect, test, type Page } from './test';
-import { answer, calls, emit, pick, usual } from './demo';
+import { answer, calls, emit, late, pick, usual } from './demo';
 import { clickTwice, last, open, saved, times, toast } from './pages';
 
 const card = (page: Page, name: string) => page.getByRole('article').filter({ hasText: name });
@@ -335,6 +335,26 @@ test('a list of links is imported', async ({ page }) => {
 
   await button_.click();
   await expect(toast(page, 'Added 0 creators')).toBeVisible();
+
+  // Links that cannot be looked up are named, and no "0 added" beside that.
+  await toast(page, 'Added 0 creators').getByRole('button').click();
+  await answer(page, {
+    read_text_file: { value: 'https://pawchive.pw/patreon/user/5' },
+    get_creator: { fail: 'timed out' },
+  });
+  await button_.click();
+  await expect(toast(page, 'The server took too long to answer')).toBeVisible();
+  await expect(toast(page, 'Added 0 creators')).toHaveCount(0);
+});
+
+test('all are not checked while one is', async ({ page }) => {
+  await open(page, '/#watchlist', 'Watchlist');
+  const done = await late(page, 'check_watch', { value: { checked: 1, found: 0, failed: 0 } });
+  await card(page, 'Moss and Marrow').getByRole('button', { name: 'Check now' }).click();
+  await button(page, 'Check all now').click();
+  expect(await times(page, 'check_watch')).toBe(1);
+  await done();
+  await expect(toast(page, 'No new posts')).toBeVisible();
 });
 
 test('a list that cannot be read at first offers to try again', async ({ page }) => {

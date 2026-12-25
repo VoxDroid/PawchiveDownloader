@@ -1,5 +1,5 @@
 import { expect, test, type Page } from './test';
-import { answer, calls } from './demo';
+import { answer, calls, emit } from './demo';
 
 const POST = 'https://pawchive.pw/patreon/user/48151623/post/175580008';
 const PNG = 'https://n1.pawchive.pw/data/a.svg';
@@ -638,6 +638,30 @@ test('a single older version is named, also without a date', async ({ page }) =>
   await expect(page.getByText('What changed since 77')).toBeVisible();
   await page.getByRole('button', { name: 'Save what is gone' }).click();
   await expect(toast(page, 'Added the post to the queue')).toBeVisible();
+});
+
+test('an older version is only offered for what it had', async ({ page }) => {
+  await show(page, {
+    ...post({ contentHtml: 'One<br>Two' }, { mayHaveOlder: true }),
+    get_older_posts: { value: [older('5', { contentHtml: 'One<br>Zero', files: [] })] },
+  });
+  await openOlder(page);
+  await expect(page.getByRole('button', { name: 'Save what is gone' })).toBeVisible();
+});
+
+test('keys go to the dialog over a picture', async ({ page }) => {
+  await show(page);
+  await tile(page, 'image-1').dblclick();
+  const viewer = page.getByRole('dialog', { name: 'image-1.x' });
+  await expect(viewer).toBeVisible();
+  await emit(
+    page,
+    'open-links',
+    'https://pawchive.pw/patreon/user/1 https://kemono.cr/patreon/user/2',
+  );
+  const batch = page.getByRole('dialog', { name: 'Queue many links' });
+  await batch.getByRole('textbox').press('ArrowRight');
+  await expect(viewer).toBeVisible();
 });
 
 test('a post that was never edited has no older versions to look at', async ({ page }) => {

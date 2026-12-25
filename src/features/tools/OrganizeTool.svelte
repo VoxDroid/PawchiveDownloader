@@ -111,7 +111,6 @@
   }
 
   async function find() {
-    if (finding) return;
     finding = true;
     try {
       found = await api.organizeFind(source);
@@ -161,7 +160,6 @@
   }
 
   async function start(run: () => Promise<void>) {
-    if (starting || busy) return;
     starting = true;
     try {
       await run();

@@ -114,7 +114,6 @@
   }
 
   async function clearFinished() {
-    if (clearing) return;
     clearing = true;
     try {
       await api.clearFinished();
@@ -127,7 +126,6 @@
 
   /** Writes every failed item (post link, file, error) to a text file. */
   async function exportFailed() {
-    if (exporting) return;
     exporting = true;
     try {
       const lines: string[] = [];

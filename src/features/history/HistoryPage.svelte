@@ -138,7 +138,6 @@
   }
 
   async function clearAll() {
-    if (clearing) return;
     clearing = true;
     let ok = false;
     try {

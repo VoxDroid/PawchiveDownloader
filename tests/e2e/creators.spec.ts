@@ -629,6 +629,14 @@ test.describe('the recent posts', () => {
     await expect(list(page).getByRole('heading')).toHaveText('Recent posts');
   });
 
+  test('of a creator the app does not know have the number', async ({ page }) => {
+    const unknown = { ...POSTS[0], creatorId: '999000' };
+    await recent(page, {
+      get_recent_posts: { value: { posts: [unknown], downloaded: [], names: {} } },
+    });
+    await expect(list(page)).toContainText('999000');
+  });
+
   test('that a search finds are downloaded without picking them', async ({ page }) => {
     await recent(page, { get_settings: { patch: { postView: 'list' } } });
     const search = list(page).getByRole('textbox', { name: 'Search all posts' });
