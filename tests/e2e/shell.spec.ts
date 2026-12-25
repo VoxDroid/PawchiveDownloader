@@ -97,8 +97,9 @@ test.describe('links from outside', () => {
         el.dispatchEvent(new DragEvent('drop', init));
         return taken;
       }, what);
-    expect(await drop({ nothing: true })).toBe(false);
-    expect(await drop({})).toBe(false);
+    // (Taken either way: the web view would open what it is left with.)
+    expect(await drop({ nothing: true })).toBe(true);
+    expect(await drop({})).toBe(true);
     expect(await drop({ text: 'no links here' })).toBe(true);
     await expect(home(page)).toBeVisible();
     // What has no links in it is a file to find the post of, and what a

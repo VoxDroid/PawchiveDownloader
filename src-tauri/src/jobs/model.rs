@@ -669,6 +669,8 @@ pub struct ItemView {
     pub error: Option<String>,
     pub skip_reason: Option<SkipReason>,
     pub fallback: bool,
+    pub service: String,
+    pub creator_id: String,
     pub post_id: String,
     /// The fetched files are being written into the archive.
     pub building: bool,

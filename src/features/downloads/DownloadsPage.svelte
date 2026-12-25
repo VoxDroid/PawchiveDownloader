@@ -132,9 +132,7 @@
       for (const job of app.jobs.filter((j) => j.stats.failed > 0)) {
         const items = await api.jobItems(job.id);
         for (const item of items.filter((i) => i.status === 'failed')) {
-          const post = job.creator
-            ? pageUrls.post(job.creator.service, job.creator.id, item.postId)
-            : item.postId;
+          const post = pageUrls.post(item.service, item.creatorId, item.postId);
           lines.push([post, item.label, item.error ?? ''].join('\t'));
         }
       }
@@ -512,7 +510,7 @@
     gap: 12px;
   }
   .item-tools :global(.segmented) {
-    width: 220px;
+    min-width: 220px;
   }
   .items {
     overflow: hidden;

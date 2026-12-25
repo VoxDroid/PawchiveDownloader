@@ -1474,5 +1474,6 @@
   "history.filesOf_other": "Arquivos lembrados",
   "history.jobsOf_many": "Downloads",
   "history.postsOf_many": "Publicações salvas",
-  "history.filesOf_many": "Arquivos lembrados"
+  "history.filesOf_many": "Arquivos lembrados",
+  "settings.backupTooLarge": "Este backup é grande demais para restaurar (no máximo 128 MB)"
 }

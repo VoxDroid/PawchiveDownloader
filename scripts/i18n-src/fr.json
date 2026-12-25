@@ -813,5 +813,6 @@
   "stats.downloadsOf": ["Téléchargement", "Téléchargements"],
   "history.jobsOf": ["Téléchargement", "Téléchargements"],
   "history.postsOf": ["Publication enregistrée", "Publications enregistrées"],
-  "history.filesOf": ["Fichier mémorisé", "Fichiers mémorisés"]
+  "history.filesOf": ["Fichier mémorisé", "Fichiers mémorisés"],
+  "settings.backupTooLarge": "Cette sauvegarde est trop volumineuse pour être restaurée (128 Mo maximum)"
 }

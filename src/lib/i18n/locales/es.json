@@ -1474,5 +1474,6 @@
   "history.filesOf_other": "Archivos recordados",
   "history.jobsOf_many": "Descargas",
   "history.postsOf_many": "Publicaciones guardadas",
-  "history.filesOf_many": "Archivos recordados"
+  "history.filesOf_many": "Archivos recordados",
+  "settings.backupTooLarge": "Esta copia de seguridad es demasiado grande para restaurarla (128 MB como máximo)"
 }

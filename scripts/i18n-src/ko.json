@@ -759,5 +759,6 @@
   "stats.downloadsOf": "다운로드",
   "history.jobsOf": "다운로드",
   "history.postsOf": "저장한 게시물",
-  "history.filesOf": "기억한 파일"
+  "history.filesOf": "기억한 파일",
+  "settings.backupTooLarge": "이 백업은 너무 커서 복원할 수 없습니다 (최대 128MB)"
 }

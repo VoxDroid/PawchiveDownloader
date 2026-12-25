@@ -1578,5 +1578,6 @@
   "history.postsOf_few": "Публикации сохранено",
   "history.postsOf_many": "Публикаций сохранено",
   "history.filesOf_few": "Файла запомнено",
-  "history.filesOf_many": "Файлов запомнено"
+  "history.filesOf_many": "Файлов запомнено",
+  "settings.backupTooLarge": "Эта резервная копия слишком большая для восстановления (не более 128 МБ)"
 }

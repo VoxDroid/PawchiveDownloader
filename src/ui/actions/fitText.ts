@@ -2,15 +2,17 @@
  * Shrinks the one-line labels inside a bar (tabs, a segmented control) until
  * they all fit, so a long translation or a large system text size (which
  * Android's WebView applies to every font size) still shows whole words. All
- * labels of the bar share one size, so they stay even. When even the smallest
- * size does not fit, the labels switch to the narrower system font. Pass
+ * labels of the bar share one size, so they stay even. When they would
+ * have to be much smaller, they switch to the narrower system font first. Pass
  * something that changes with the labels' text (the language) so they fit
  * again.
  */
 export function fitText(node: HTMLElement, _key?: unknown) {
   const SELECTOR = '[data-fit]';
-  // Never below about half the size the labels would have had.
+  // Never below about half the size the labels would have had, and before the
+  // words get hard to read the narrower font comes first.
   const FLOOR = 0.55;
+  const READABLE = 0.8;
   let frame = 0;
 
   // Measured to the fraction of a pixel: scrollWidth is rounded, and a word
@@ -23,10 +25,10 @@ export function fitText(node: HTMLElement, _key?: unknown) {
       return range.getBoundingClientRect().width > l.getBoundingClientRect().width + 0.05;
     });
 
-  const shrink = (labels: HTMLElement[]) => {
+  const shrink = (labels: HTMLElement[], floor: number) => {
     // em steps rather than px: a px size would be scaled by the text zoom
     // again, an em one only follows the box it sits in.
-    for (let scale = 1; scale >= FLOOR; scale -= 0.05) {
+    for (let scale = 1; scale >= floor; scale -= 0.05) {
       for (const l of labels) l.style.fontSize = scale === 1 ? '' : `${scale.toFixed(2)}em`;
       if (!overflows(labels)) return true;
     }
@@ -43,9 +45,9 @@ export function fitText(node: HTMLElement, _key?: unknown) {
       l.style.setProperty('transition', 'none', 'important');
       l.style.fontSize = '';
     }
-    if (!overflows(labels) || shrink(labels)) return;
+    if (!overflows(labels) || shrink(labels, READABLE)) return;
     node.dataset.narrow = '';
-    shrink(labels);
+    shrink(labels, FLOOR);
   };
 
   const schedule = () => {

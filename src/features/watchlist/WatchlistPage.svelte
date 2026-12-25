@@ -4,11 +4,12 @@
   import { slide } from 'svelte/transition';
   import { cubicOut } from 'svelte/easing';
   import { api } from '../../lib/api';
-  import { openTextFile, saveTextFile, stamp } from '../../lib/files';
+  import { openTextFile, stamp } from '../../lib/files';
   import type { WatchEntry } from '../../lib/types';
   import { pageUrls, serviceLabel, watchKey, withTag } from '../../lib/urls';
   import { openLink } from '../../ui/state/router.svelte';
   import { app, fmt, t } from '../../ui/state/app.svelte';
+  import { exportText } from '../../ui/state/save';
   import { toast } from '../../ui/state/toasts.svelte';
   import Avatar from '../../ui/components/Avatar.svelte';
   import Chip from '../../ui/components/Chip.svelte';
@@ -200,10 +201,9 @@
   const showError = (e: unknown) => toast(describeError(e), 'error');
 
   function exportList() {
-    void saveTextFile(
+    void exportText(
       `pawchive-watchlist-${stamp()}.txt`,
       `${entries!.map((e) => pageOf(e)).join('\n')}\n`,
-      t('common.export'),
     );
   }
 </script>

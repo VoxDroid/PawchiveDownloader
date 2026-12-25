@@ -121,12 +121,21 @@
     // Pairing is offered only while the bridge is known to run.
     known = new Set(status!.pairings.map((p) => p.id));
     waiting = true;
-    status = await api.bridgePair();
+    try {
+      status = await api.bridgePair();
+    } catch (e) {
+      waiting = false;
+      showError(e);
+    }
   }
 
   async function cancel() {
     waiting = false;
-    status = await api.bridgeCancelPairing();
+    try {
+      status = await api.bridgeCancelPairing();
+    } catch (e) {
+      showError(e);
+    }
   }
 
   const showError = (e: unknown) => toast(describeError(e), 'error');

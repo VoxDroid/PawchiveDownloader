@@ -144,7 +144,11 @@
       size="sm"
       label={t('search.site')}
       bind:value={site}
-      onchange={() => reset(applied)}
+      onchange={() => {
+        const typed = query;
+        reset(applied);
+        query = typed;
+      }}
       options={SITES.map((s) => ({ value: s.id, label: s.name }))}
     />
     <form

@@ -31,7 +31,7 @@
 </script>
 
 {#if app.queue.actionAt}
-  <div class="banner warn" role="alert" transition:slide={{ duration: 180 }}>
+  <div class="banner warn stays" role="alert" transition:slide={{ duration: 180 }}>
     <Icon name="power" />
     <span class="text">
       {t(`whenDone.countdown.${app.queue.whenDone}`, { seconds })}
@@ -97,6 +97,12 @@
   .warn {
     border-color: color-mix(in srgb, var(--warning) 50%, transparent);
     background: color-mix(in srgb, var(--warning) 14%, var(--bg-elev));
+  }
+  /* The computer is about to be shut down: in sight wherever the page is. */
+  .stays {
+    position: sticky;
+    top: 8px;
+    z-index: 30;
   }
   .text {
     flex: 1;

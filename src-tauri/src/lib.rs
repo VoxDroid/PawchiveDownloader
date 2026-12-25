@@ -280,7 +280,6 @@ fn handler<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync
         commands::list_history,
         commands::remove_history,
         commands::clear_history,
-        commands::export_history_csv,
         commands::redownload,
         commands::library_counts,
         commands::forget_known,

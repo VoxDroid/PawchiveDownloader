@@ -884,6 +884,8 @@ impl Engine {
                     error: item.error.clone(),
                     skip_reason: item.skip_reason,
                     fallback: item.fallback,
+                    service: item.post.service.clone(),
+                    creator_id: item.post.creator_id.clone(),
                     post_id: item.post.post_id.clone(),
                     building: state
                         .active

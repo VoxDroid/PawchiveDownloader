@@ -640,6 +640,8 @@ export interface ItemView {
   error: string | null;
   skipReason: SkipReason | null;
   fallback: boolean;
+  service: string;
+  creatorId: string;
   postId: string;
   building: boolean;
 }

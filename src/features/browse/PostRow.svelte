@@ -1,7 +1,8 @@
 <script lang="ts">
   import { siteSrc } from '../../lib/media';
   import type { Post } from '../../lib/types';
-  import { fmt, t } from '../../ui/state/app.svelte';
+  import { fitText } from '../../ui/actions/fitText';
+  import { app, fmt, t } from '../../ui/state/app.svelte';
   import Checkbox from '../../ui/components/Checkbox.svelte';
   import Icon from '../../ui/components/Icon.svelte';
   import IconButton from '../../ui/components/IconButton.svelte';
@@ -58,7 +59,9 @@
     {:else}
       <Icon name={post.files.length ? 'image' : 'text'} />
     {/if}
-    {#if previews}<span class="small-only truncate">{t('file.preview')}</span>{/if}
+    {#if previews}<span class="small-only" use:fitText={app.locale}>
+        <span data-fit>{t('file.preview')}</span>
+      </span>{/if}
   </div>
   <div class="main">
     <span class="title truncate" class:seen>
@@ -226,11 +229,17 @@
       left: 0;
       bottom: 0;
       max-width: 100%;
-      padding: 1px 6px;
+      padding: 1px;
+      line-height: 1.2;
+      text-align: center;
       background: #17120b;
       color: #ffc46b;
-      font-size: 12px;
+      font-size: 11px;
       font-weight: 700;
+    }
+    .small-only > span {
+      display: block;
+      word-break: keep-all;
     }
     .sub {
       gap: 10px;
@@ -250,8 +259,9 @@
       width: 60px;
     }
     .sub {
-      gap: 8px;
+      gap: 7px;
       font-size: 12px;
+      letter-spacing: -0.045em;
     }
   }
 </style>

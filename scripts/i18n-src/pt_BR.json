@@ -810,5 +810,6 @@
   "stats.downloadsOf": ["Download", "Downloads"],
   "history.jobsOf": ["Download", "Downloads"],
   "history.postsOf": ["Publicação salva", "Publicações salvas"],
-  "history.filesOf": ["Arquivo lembrado", "Arquivos lembrados"]
+  "history.filesOf": ["Arquivo lembrado", "Arquivos lembrados"],
+  "settings.backupTooLarge": "Este backup é grande demais para restaurar (no máximo 128 MB)"
 }

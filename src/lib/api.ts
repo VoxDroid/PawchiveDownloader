@@ -212,7 +212,6 @@ export const api = {
   listHistory: () => call<HistoryEntry[]>('list_history'),
   removeHistory: (ids: string[]) => call<void>('remove_history', { ids }),
   clearHistory: (alsoKnownFiles: boolean) => call<void>('clear_history', { alsoKnownFiles }),
-  exportHistoryCsv: (path: string) => call<void>('export_history_csv', { path }),
   redownload: (id: string) => call<string>('redownload', { id }),
   counts: () => call<Counts>('library_counts'),
   forgetKnown: () => call<void>('forget_known'),

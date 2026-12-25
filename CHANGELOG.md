@@ -157,6 +157,17 @@ All notable changes to Pawchive Downloader. The format follows
   shortcut leaves the page.
 - A link or file dropped on an open dialog, or a link pasted behind one, changes
   nothing. Dropped anywhere else, it never takes the place of the app.
+- The countdown before the computer is shut down stays in sight, with its Cancel,
+  wherever the page is.
+- An export that cannot be written says so, and the table of the history opens
+  in a spreadsheet with every letter right and no title taken for a formula.
+- Browse shows at once when a creator or post was taken off the watchlist or the
+  favorites on another page.
+- The download list of the Power layout pauses and resumes a download that has
+  failed files, too, and the list of failed files has the link of every post.
+- A zoomed picture stays in view when the window changes its size, and a video
+  that cannot be played only says so.
+- Words in the bar at the bottom of a phone and in narrow choices are larger.
 - "Load all" stops when you leave the creator. Space presses the button that has
   the focus in the picture viewers.
 - Numbers are written as the chosen language does, "1 Posts" and the like are

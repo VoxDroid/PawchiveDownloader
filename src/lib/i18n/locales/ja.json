@@ -1266,5 +1266,6 @@
   "stats.downloadsOf_other": "ダウンロード",
   "history.jobsOf_other": "ダウンロード",
   "history.postsOf_other": "保存した投稿",
-  "history.filesOf_other": "記録済みファイル"
+  "history.filesOf_other": "記録済みファイル",
+  "settings.backupTooLarge": "このバックアップは大きすぎて復元できません (最大 128 MB)"
 }

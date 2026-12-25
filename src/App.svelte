@@ -1179,13 +1179,15 @@
   }
   .tabs a,
   .tabs button {
-    flex: 1 1 0;
+    /* (A long word gets some of the room a short one leaves.) */
+    flex: 1 1 auto;
+    width: auto;
     min-width: 0;
     height: auto;
     display: grid;
     justify-items: center;
     gap: 4px;
-    padding: 0 1px;
+    padding: 0 4px;
     border: 0;
     border-radius: 0;
     background: none;

@@ -1474,5 +1474,6 @@
   "history.filesOf_other": "Fichiers mémorisés",
   "history.jobsOf_many": "Téléchargements",
   "history.postsOf_many": "Publications enregistrées",
-  "history.filesOf_many": "Fichiers mémorisés"
+  "history.filesOf_many": "Fichiers mémorisés",
+  "settings.backupTooLarge": "Cette sauvegarde est trop volumineuse pour être restaurée (128 Mo maximum)"
 }

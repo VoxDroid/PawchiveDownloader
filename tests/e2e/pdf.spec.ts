@@ -78,8 +78,9 @@ test('a post of the library becomes a PDF, with the pictures and order chosen', 
   await expect(bar(page).getByText('1 PDF made')).toHaveCount(0);
 
   await page.getByRole('button', { name: 'All tools' }).click();
+  // What was picked is still picked.
   await page.getByRole('button', { name: 'Choose pictures' }).click();
-  await expect(page.getByText('2 of 2 posts')).toBeVisible();
+  await expect(page.getByText('1 of 2 posts')).toBeVisible();
 });
 
 test('a picture is dragged to its place', async ({ page }) => {

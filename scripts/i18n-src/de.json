@@ -822,5 +822,6 @@
   "stats.downloadsOf": ["Download", "Downloads"],
   "history.jobsOf": ["Download", "Downloads"],
   "history.postsOf": ["Gespeicherter Beitrag", "Gespeicherte Beiträge"],
-  "history.filesOf": ["Gemerkte Datei", "Gemerkte Dateien"]
+  "history.filesOf": ["Gemerkte Datei", "Gemerkte Dateien"],
+  "settings.backupTooLarge": "Diese Sicherung ist zu groß zum Wiederherstellen (höchstens 128 MB)"
 }

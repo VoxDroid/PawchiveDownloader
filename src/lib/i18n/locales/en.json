@@ -1370,5 +1370,6 @@
   "history.postsOf_one": "Post saved",
   "history.postsOf_other": "Posts saved",
   "history.filesOf_one": "File remembered",
-  "history.filesOf_other": "Files remembered"
+  "history.filesOf_other": "Files remembered",
+  "settings.backupTooLarge": "This backup is too big to restore (128 MB at most)"
 }

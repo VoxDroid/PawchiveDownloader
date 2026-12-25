@@ -14,6 +14,7 @@
   } from '../../lib/types';
   import { app, fmt, t } from '../../ui/state/app.svelte';
   import { openLink } from '../../ui/state/router.svelte';
+  import { onReturn } from './marks.svelte';
   import { toast } from '../../ui/state/toasts.svelte';
   import LoadError from '../../ui/components/LoadError.svelte';
   import Avatar from '../../ui/components/Avatar.svelte';
@@ -166,6 +167,11 @@
   }
 
   onMount(load);
+
+  onReturn(({ favorites }) => {
+    if (view)
+      favorite = favorites.has(`p:${view.post.service}:${view.post.creatorId}:${view.post.id}`);
+  });
 
   function toggleFilter(category: FileCategory) {
     const next = new Set(filter);

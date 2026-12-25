@@ -1,10 +1,11 @@
 <script lang="ts">
   import { onDestroy, onMount, tick } from 'svelte';
   import { api } from '../../lib/api';
-  import { saveTextFile, stamp } from '../../lib/files';
+  import { stamp } from '../../lib/files';
   import { describeError } from '../../ui/state/errors';
   import type { LogEntry, LogLevel } from '../../lib/types';
   import { app, onLog, t, updateSettings } from '../../ui/state/app.svelte';
+  import { exportText } from '../../ui/state/save';
   import { toast } from '../../ui/state/toasts.svelte';
   import Button from '../../ui/components/Button.svelte';
   import Empty from '../../ui/components/Empty.svelte';
@@ -109,12 +110,7 @@
     <Button
       icon="export"
       disabled={!shown.length}
-      onclick={() =>
-        void saveTextFile(
-          `pawchive-downloader-${stamp()}.log`,
-          `${formatLog(shown)}\n`,
-          t('common.export'),
-        )}
+      onclick={() => void exportText(`pawchive-downloader-${stamp()}.log`, `${formatLog(shown)}\n`)}
     >
       {t('common.save')}
     </Button>

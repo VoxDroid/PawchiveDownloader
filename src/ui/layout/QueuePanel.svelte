@@ -105,7 +105,8 @@
               tipSide="left"
               onclick={() => act(api.jobAction(job.id, 'retry'))}
             />
-          {:else if job.status === 'paused'}
+          {/if}
+          {#if job.status === 'paused'}
             <IconButton
               size="sm"
               icon="play"
@@ -197,14 +198,14 @@
   }
   .row {
     display: grid;
-    grid-template-columns: minmax(0, 1.1fr) minmax(90px, 1fr) 200px 88px 150px 76px;
+    grid-template-columns: minmax(0, 1.1fr) minmax(90px, 1fr) 200px 88px 150px 114px;
     align-items: center;
     gap: 18px;
     height: 34px;
   }
   @media (max-width: 980px) {
     .row {
-      grid-template-columns: minmax(0, 1fr) minmax(60px, 0.6fr) 170px 76px;
+      grid-template-columns: minmax(0, 1fr) minmax(60px, 0.6fr) 170px 114px;
     }
     .row > :is(:nth-child(4), :nth-child(5)) {
       display: none;

@@ -996,6 +996,8 @@ export function createMockBackend(): Backend {
         skipReason: null,
         fallback: false,
         building: false,
+        service: 'patreon',
+        creatorId: aster.id,
         postId: '1',
       }));
     },

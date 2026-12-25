@@ -226,10 +226,11 @@
             bind:this={video}
             use:swipes={touch}
             {src}
-            controls
+            controls={!failed}
             autoplay
             playsinline
             class:hidden={loading}
+            class:broken={failed}
             onloadeddata={whileShown(() => (loading = false))}
             onended={whileShown(() => playing && step(1))}
             onerror={whileShown(() => {
@@ -372,6 +373,10 @@
   }
   .hidden {
     visibility: hidden;
+  }
+  /* Only what is said about it shows; it still takes a swipe. */
+  .broken {
+    opacity: 0;
   }
   .instant {
     position: absolute;

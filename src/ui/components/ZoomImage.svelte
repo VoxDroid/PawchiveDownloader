@@ -112,6 +112,16 @@
     cancelAnimationFrame(frame);
     frame = requestAnimationFrame(clamp);
   }
+  // The box gets another size with the window, by turning a phone or leaving
+  // the full screen: a moved image comes back into it.
+  $effect(() => {
+    const seen = new ResizeObserver(() => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(clamp);
+    });
+    seen.observe(box);
+    return () => seen.disconnect();
+  });
   let frame = 0;
   onDestroy(() => {
     cancelAnimationFrame(frame);

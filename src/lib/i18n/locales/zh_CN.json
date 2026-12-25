@@ -1266,5 +1266,6 @@
   "stats.downloadsOf_other": "下载任务",
   "history.jobsOf_other": "下载次数",
   "history.postsOf_other": "已保存帖子",
-  "history.filesOf_other": "已记录文件"
+  "history.filesOf_other": "已记录文件",
+  "settings.backupTooLarge": "此备份过大，无法恢复（最大 128 MB）"
 }

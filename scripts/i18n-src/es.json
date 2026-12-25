@@ -810,5 +810,6 @@
   "stats.downloadsOf": ["Descarga", "Descargas"],
   "history.jobsOf": ["Descarga", "Descargas"],
   "history.postsOf": ["Publicación guardada", "Publicaciones guardadas"],
-  "history.filesOf": ["Archivo recordado", "Archivos recordados"]
+  "history.filesOf": ["Archivo recordado", "Archivos recordados"],
+  "settings.backupTooLarge": "Esta copia de seguridad es demasiado grande para restaurarla (128 MB como máximo)"
 }

@@ -1370,5 +1370,6 @@
   "history.postsOf_one": "Gespeicherter Beitrag",
   "history.postsOf_other": "Gespeicherte Beiträge",
   "history.filesOf_one": "Gemerkte Datei",
-  "history.filesOf_other": "Gemerkte Dateien"
+  "history.filesOf_other": "Gemerkte Dateien",
+  "settings.backupTooLarge": "Diese Sicherung ist zu groß zum Wiederherstellen (höchstens 128 MB)"
 }

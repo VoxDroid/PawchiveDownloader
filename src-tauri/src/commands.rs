@@ -26,9 +26,7 @@ use crate::pawchive::client::{interactive, ApiError, PostsPage};
 use crate::pawchive::types::{Creator, Older, Post};
 use crate::pawchive::urls::{all_links, extract_links, parse_page_url, PageRef, Site};
 use crate::settings::{self, Settings};
-use crate::store::records::{
-    history_to_csv, watch_key, Favorite, FavoriteKind, HistoryEntry, WatchEntry,
-};
+use crate::store::records::{watch_key, Favorite, FavoriteKind, HistoryEntry, WatchEntry};
 use crate::store::Counts;
 use crate::updates::{self, UpdateInfo};
 use crate::watch::CheckReport;
@@ -1439,15 +1437,6 @@ pub fn remove_history(core: State<'_, Core_>, ids: Vec<String>) -> R<()> {
 #[tauri::command(async)]
 pub fn clear_history(core: State<'_, Core_>, also_known_files: bool) -> R<()> {
     core.store.clear_history(also_known_files)
-}
-
-#[tauri::command(async)]
-pub fn export_history_csv<Rt: Runtime>(
-    app: AppHandle<Rt>,
-    core: State<'_, Core_>,
-    path: String,
-) -> R<()> {
-    write_text(&app, &path, &history_to_csv(&core.store.list_history()))
 }
 
 #[tauri::command(async)]
@@ -2921,11 +2910,6 @@ mod tests {
         assert_eq!(stats["downloads"], 1);
         assert_eq!(stats["posts"], 1);
 
-        let csv = rig.dir.path().join("history.csv");
-        rig.ok("export_history_csv", json!({ "path": text(&csv) }));
-        assert!(read(&csv).starts_with("finished,title,"));
-        assert_eq!(read(&csv).lines().count(), 2);
-
         // Again, also what was downloaded before.
         let again = rig.ok("redownload", json!({ "id": entry }));
         rig.wait_for_job(again.as_str().unwrap());
@@ -3646,7 +3630,6 @@ mod tests {
                 "alsoKnownFiles",
                 json!({ "alsoKnownFiles": 5 }),
             ),
-            ("export_history_csv", "path", json!({ "path": 5 })),
             ("redownload", "id", json!({ "id": 5 })),
             ("add_watch", "name", creator("name")),
             ("remove_watch", "keys", json!({ "keys": 5 })),

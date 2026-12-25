@@ -124,7 +124,11 @@
             onmouseleave={() => (hovered = null)}
           >
             {#if hovered === i}
-              <span class="tip mono-num">
+              <span
+                class="tip mono-num"
+                class:first={i < 2}
+                class:last={i > 1 && i >= stats.months.length - 2}
+              >
                 <strong>{monthLabel(m.month)} {m.month.slice(0, 4)}</strong>
                 {fmt.bytes(m.bytes)}, {t('stats.filesCount', { count: m.files })}
               </span>
@@ -316,6 +320,13 @@
     font-size: var(--fs-sm);
     white-space: nowrap;
     pointer-events: none;
+  }
+  /* (Those of the outer months stay in the window.) */
+  .tip.first {
+    left: 0;
+  }
+  .tip.last {
+    right: 0;
   }
   .table {
     margin-top: 12px;

@@ -4,11 +4,12 @@
   import { onMount } from 'svelte';
   import { fade } from 'svelte/transition';
   import { api } from '../../lib/api';
-  import { saveTextFile, stamp } from '../../lib/files';
+  import { stamp } from '../../lib/files';
   import type { HistoryEntry } from '../../lib/types';
   import { pageUrls } from '../../lib/urls';
   import { go, openLink } from '../../ui/state/router.svelte';
   import { app, fmt, t, updateSettings } from '../../ui/state/app.svelte';
+  import { exportText } from '../../ui/state/save';
   import { toast } from '../../ui/state/toasts.svelte';
   import Button from '../../ui/components/Button.svelte';
   import Checkbox from '../../ui/components/Checkbox.svelte';
@@ -26,7 +27,8 @@
     const header =
       'finished,title,creator,service,status,mode,posts,files_done,files_failed,files_skipped,bytes,folder';
     const esc = (v: unknown) => {
-      const text = String(v);
+      // (A spreadsheet would work out a title that begins like a formula.)
+      const text = String(v).replace(/^[=+\-@\t\r]/, "'$&");
       return /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
     };
     const rows = list.map((e) =>
@@ -47,7 +49,8 @@
         .map(esc)
         .join(','),
     );
-    return `${[header, ...rows].join('\r\n')}\r\n`;
+    // (The mark in front tells Excel that it is UTF-8.)
+    return `\uFEFF${[header, ...rows].join('\r\n')}\r\n`;
   }
   let stats = $state({ files: 0, posts: 0, history: 0, watch: 0, favorites: 0 });
   let query = $state('');
@@ -132,6 +135,7 @@
     try {
       await api.removeHistory([entry.id]);
       entries = entries!.filter((e) => e.id !== entry.id);
+      stats = await api.counts();
     } catch (e) {
       toast(describeError(e), 'error');
     }
@@ -156,19 +160,11 @@
   const showError = (e: unknown) => toast(describeError(e), 'error');
 
   function exportCsv() {
-    void saveTextFile(
-      `pawchive-history-${stamp()}.csv`,
-      historyToCsv(filtered),
-      t('common.export'),
-    );
+    void exportText(`pawchive-history-${stamp()}.csv`, historyToCsv(filtered));
   }
 
   function exportJson() {
-    void saveTextFile(
-      `pawchive-history-${stamp()}.json`,
-      `${JSON.stringify(filtered, null, 2)}\n`,
-      t('common.export'),
-    );
+    void exportText(`pawchive-history-${stamp()}.json`, `${JSON.stringify(filtered, null, 2)}\n`);
   }
 
   const facts = $derived(
@@ -259,7 +255,9 @@
               <!-- That it went well goes without saying. -->
               {#if entry.status !== 'done' || entry.files.failed}
                 <span class="status">
-                  {entry.status === 'done' ? t('status.partial') : t(`status.${entry.status}`)}
+                  {entry.files.failed && entry.files.done && entry.status !== 'cancelled'
+                    ? t('status.partial')
+                    : t(`status.${entry.status}`)}
                 </span>
               {/if}
               {#if entry.creator}
@@ -350,7 +348,7 @@
   danger
   busy={clearing}
   onconfirm={clearAll}
-  oncancel={() => (clearOpen = false)}
+  oncancel={() => (clearOpen = forgetFiles = false)}
 >
   <p>{t('history.clearBody')}</p>
   <Checkbox bind:checked={forgetFiles}>{t('history.forgetFiles')}</Checkbox>

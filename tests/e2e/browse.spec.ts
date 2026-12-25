@@ -386,8 +386,10 @@ test.describe('the batch', () => {
       },
     });
     await queue(page).click();
-    await expect(dialog(page)).toHaveCount(0);
+    // The one that failed stays, to be fixed or tried again.
     await expect(toast('This download is already in the queue.')).toBeVisible();
+    await expect(text(page)).toHaveValue(CREATOR);
+    await dialog(page).getByRole('button', { name: 'Cancel' }).click();
     await toast('Added 1 download to the queue').getByRole('button', { name: 'Downloads' }).click();
     await expect(page).toHaveTitle(/^Downloads/);
   });

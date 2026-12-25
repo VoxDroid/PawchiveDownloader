@@ -1,8 +1,8 @@
 <script lang="ts">
   import { describeError } from '../../ui/state/errors';
   import { onMount } from 'svelte';
-  import { api, inTauri, pickFolder, pickFile, pickSavePath } from '../../lib/api';
-  import { openTextFile, saveTextFile, stamp } from '../../lib/files';
+  import { api, errorText, inTauri, pickFolder, pickFile, pickSavePath } from '../../lib/api';
+  import { openTextFile, stamp } from '../../lib/files';
   import { LANGUAGE_NAMES } from '../../lib/i18n';
   import {
     buildArchivePath,
@@ -41,6 +41,7 @@
   } from '../../ui/state/device.svelte';
   import { router } from '../../ui/state/router.svelte';
   import { isHandLook, LOOK_INFO } from '../../ui/looks/looks';
+  import { exportText } from '../../ui/state/save';
   import { toast } from '../../ui/state/toasts.svelte';
   import Button from '../../ui/components/Button.svelte';
   import ColorField from '../../ui/components/ColorField.svelte';
@@ -218,16 +219,22 @@
     try {
       const r = await api.importBackup(path);
       toast(t('settings.backupRestored', r), 'success');
-    } catch {
-      toast(t('settings.backupInvalid'), 'error');
+    } catch (e) {
+      const why = errorText(e);
+      const said =
+        why === 'not-a-backup'
+          ? t('settings.backupInvalid')
+          : why === 'too-large'
+            ? t('settings.backupTooLarge')
+            : describeError(e);
+      toast(said, 'error');
     }
   }
 
   async function exportFile() {
-    const path = await saveTextFile(
+    const path = await exportText(
       `pawchive-downloader-settings-${stamp()}.json`,
       `${JSON.stringify(s, null, 2)}\n`,
-      t('common.export'),
     );
     if (path) toast(t('settings.exported'), 'success');
   }
@@ -931,7 +938,7 @@
       <p class="note"><Icon name="shieldLock" />{` ${t('proxy.torHint')}`}</p>
     {/if}
     <SettingRow label={t('settings.userAgent')} description={t('settings.userAgentHint')}>
-      <code class="ua selectable">{app.info?.userAgent}</code>
+      <code class="ua selectable" data-tip={app.info?.userAgent}>{app.info?.userAgent}</code>
     </SettingRow>
   </SettingSection>
 
@@ -1059,6 +1066,7 @@
       <Segmented
         label={t('settings.logLevel')}
         size="sm"
+        pairs="narrow"
         value={s.logLevel}
         onchange={(v) => set('logLevel', v)}
         options={[
