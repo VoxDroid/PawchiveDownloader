@@ -9,9 +9,9 @@
  */
 export function fitText(node: HTMLElement, _key?: unknown) {
   const SELECTOR = '[data-fit]';
-  // Never below about half the size the labels would have had, and before the
-  // words get hard to read the narrower font comes first.
-  const FLOOR = 0.55;
+  // Never below less than half the size the labels would have had, and before
+  // the words get hard to read the narrower font comes first.
+  const FLOOR = 0.44;
   const READABLE = 0.8;
   let frame = 0;
 
