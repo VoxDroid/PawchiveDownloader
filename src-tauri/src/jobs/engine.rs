@@ -1202,12 +1202,11 @@ impl Engine {
         seam!("resolve", options.download_dir);
         let mut known: HashSet<String> = HashSet::new();
         match request {
-            JobRequest::Posts { posts, .. } => {
-                for selected in posts {
-                    let SelectedPost { post, file_indexes } = selected;
-                    if !planned.insert(post_key(&post.service, &post.creator_id, &post.id)) {
-                        continue;
-                    }
+            JobRequest::Posts { mut posts, .. } => {
+                posts.retain(|SelectedPost { post, .. }| {
+                    planned.insert(post_key(&post.service, &post.creator_id, &post.id))
+                });
+                for SelectedPost { post, file_indexes } in posts {
                     let post = self.with_comment_links(post, &options, cancel).await?;
                     known.extend(self.known_for(&options, [&post]));
                     self.found(job_id, cancel, |job| {
@@ -6915,20 +6914,24 @@ mod tests {
             ])),
         )
         .await;
-        let raw = creator_posts(&["1"])[0].clone();
-        let post = crate::pawchive::normalize::normalize_post(serde_json::from_value(raw).unwrap());
-        let picked = SelectedPost {
-            post,
-            file_indexes: Some(vec![1]),
+        let picked = |id: &str| {
+            let raw = creator_posts(&[id])[0].clone();
+            SelectedPost {
+                post: crate::pawchive::normalize::normalize_post(
+                    serde_json::from_value(raw).unwrap(),
+                ),
+                file_indexes: Some(vec![1]),
+            }
         };
         let id = rig.core.engine.create(JobRequest::Posts {
             title: None,
             creator: None,
-            posts: vec![picked.clone(), picked],
+            // (One of them twice, and the other without comments.)
+            posts: vec![picked("1"), picked("2"), picked("1")],
             options: JobOverrides::default(),
         });
         let job = resolved(&rig.core, &id).await;
-        assert_eq!((job.post_count, job.title.as_str()), (1, "Post 1"));
+        assert_eq!((job.post_count, job.title.as_str()), (2, "Post 1"));
         let is_link =
             |i: &&Item| matches!(&i.kind, ItemKind::External { url, .. } if url.ends_with("/xyz"));
         assert_eq!(job.items.iter().filter(is_link).count(), 1);
