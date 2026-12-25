@@ -111,6 +111,16 @@ const broken = (page: Page) =>
     return found;
   });
 
+/** Until the page has come in: on a busy computer that takes its time. */
+const still = async (page: Page) => {
+  await page.waitForTimeout(400);
+  await page.waitForFunction(() =>
+    document
+      .getAnimations()
+      .every((a) => a.playState !== 'running' || a.effect?.getTiming().iterations === Infinity),
+  );
+};
+
 /** The demo's pictures, but as tall as the ones of the site can be. */
 const tall = (page: Page) =>
   page.evaluate(() => {
@@ -127,7 +137,7 @@ for (const language of ['en', 'de', 'es', 'fr', 'ja', 'ko', 'pt_BR', 'ru', 'zh_C
     const wrong: string[] = [];
     for (const { layout, width, height } of WINDOWS) {
       const note = async (id: string) => {
-        await page.waitForTimeout(400);
+        await still(page);
         for (const words of await cut(page)) wrong.push(`${layout} ${width} ${id}: ${words}`);
       };
       await page.setViewportSize({ width, height });
@@ -180,7 +190,7 @@ for (const language of ['en', 'de', 'es', 'fr', 'ja', 'ko', 'pt_BR', 'ru', 'zh_C
     const wrong: string[] = [];
     for (const { width, height, larger } of PHONES) {
       const note = async (id: string) => {
-        await page.waitForTimeout(400);
+        await still(page);
         if (larger > 1) await enlarge(page, larger);
         for (const words of [...(await cut(page)), ...(await broken(page))])
           wrong.push(`${width} x${larger} ${id}: ${words}`);

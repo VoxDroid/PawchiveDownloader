@@ -52,6 +52,11 @@
   },
   {
     "file": "src/app.rs",
+    "code": "let _ = message.show();",
+    "why": "Would show a real notification."
+  },
+  {
+    "file": "src/app.rs",
     "code": "let _ = if on {",
     "why": "Would change what starts with this computer."
   },

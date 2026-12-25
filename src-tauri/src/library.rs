@@ -255,6 +255,14 @@ mod tests {
     }
 
     #[test]
+    fn a_download_of_nobody_counts_for_nobody() {
+        let mut nobody = entry("a", 1, None, 2, 10);
+        nobody.refs.clear();
+        let s = stats(&[nobody], &[], 1);
+        assert_eq!((s.files, s.creators, s.posts), (2, 0, 0));
+    }
+
+    #[test]
     fn sums_history_by_creator_and_month() {
         let now = chrono::Local
             .with_ymd_and_hms(2026, 11, 18, 12, 0, 0)

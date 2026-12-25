@@ -1426,6 +1426,22 @@ mod failure_tests {
         store.sql("DROP TABLE file_copies");
         assert_eq!(all(), [0, 0, 0]);
         assert!(store.record_copy("h", "patreon:7:2", &copy, 2).is_err());
+        assert!(store.forget_files_at(Path::new(&copy)).is_err());
+        assert!(store.forget_saved(Path::new(&copy), &[]).is_err());
+    }
+
+    #[test]
+    fn a_damaged_line_about_a_copy_is_left_out() {
+        for broken in [
+            "x'00', 'p', 'c', 1",
+            "'h', x'00', 'c', 1",
+            "'h', 'p', x'00', 1",
+            "'h', 'p', 'c', 'x'",
+        ] {
+            let store = Store::in_memory();
+            store.sql(&format!("INSERT INTO file_copies VALUES ({broken})"));
+            assert!(store.list_saved_files().is_empty(), "{broken}");
+        }
     }
 
     #[test]

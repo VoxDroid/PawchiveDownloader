@@ -430,6 +430,16 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn older_messages_that_cannot_be_read_are_an_error() {
+        let (server, client, cancel) = site().await;
+        let page =
+            |offset| client.get_creator_page(SERVICE, "9", offset, None, Some("11"), &cancel);
+        assert!(page(0).await.is_ok());
+        server.reset().await;
+        assert!(page(50).await.is_err());
+    }
+
+    #[tokio::test]
     async fn the_channels_come_one_after_the_other_newest_first() {
         let (server, client, cancel) = site().await;
         let page = |offset: u32, query: Option<&'static str>, tag: Option<&'static str>| {

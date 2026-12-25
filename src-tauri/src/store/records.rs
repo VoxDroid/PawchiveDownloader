@@ -460,6 +460,24 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_download_names_all_of_its_creators() {
+        let creator = |name: &str| CreatorInfo {
+            service: "patreon".into(),
+            id: name.into(),
+            name: name.into(),
+        };
+        let mut entry = HistoryEntry::sample("a", 1);
+        entry.creator = Some(creator("Aster"));
+        entry.creators = vec![CreatorShare {
+            creator: creator("Histy"),
+            files: 1,
+            bytes: 1,
+        }];
+        let names: Vec<_> = entry.named().map(|c| c.name.as_str()).collect();
+        assert_eq!(names, ["Aster", "Histy"]);
+    }
+
+    #[test]
     fn a_creator_moved_after_a_failed_check_starts_anew() {
         let mut entry = WatchEntry::new("patreon@kemono", "7", None, "Cat", 0);
         entry.last_checked_at = Some(1);
