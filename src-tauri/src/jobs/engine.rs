@@ -187,6 +187,48 @@ impl State {
         self.reserved.get(&fold(path)).is_some_and(|o| o != me)
     }
 
+    /// Deletes what an unfinished item left on disk, unless another download
+    /// goes on with it.
+    fn drop_partial(&self, options: &JobOptions, job_id: &str, item: &Item) {
+        let me = key(job_id, &item.id);
+        let mut item = item.clone();
+        let theirs = |t: &String| self.held_by_another(Path::new(t), &me);
+        item.target = item.target.filter(|t| !theirs(t));
+        // The same link in the same folder: its parts have the same mark.
+        let shared = match &item.kind {
+            ItemKind::External { url, .. } => self.jobs.iter().any(|j| {
+                j.options.download_dir == options.download_dir
+                    && j.items.iter().any(|i| {
+                        i.is_open()
+                            && i.path == item.path
+                            && key(&j.id, &i.id) != me
+                            && matches!(&i.kind, ItemKind::External { url: u, .. } if u == url)
+                    })
+            }),
+            _ => false,
+        };
+        if !shared {
+            remove_partial(options, job_id, &item);
+        }
+    }
+
+    /// Deletes the folder a job that is over put its archives together in,
+    /// once nothing writes there any more.
+    fn clear_staging(&self, job_id: &str) {
+        let mine = format!("{job_id}/");
+        let over = |j: &&Job| j.id == job_id && j.status.finished();
+        let Some(job) = self.jobs.iter().find(over) else {
+            return;
+        };
+        if self.active.keys().any(|k| k.starts_with(&mine)) {
+            return;
+        }
+        let all = Path::new(&job.options.download_dir).join(STAGING);
+        let _ = std::fs::remove_dir_all(all.join(job_id));
+        // (Only when no other download has something in it.)
+        let _ = std::fs::remove_dir(all);
+    }
+
     /// Deletes what the failed files of a job that leaves the list had so
     /// far, unless another download goes on with it.
     fn clean_up(&self, job: &Job) {
@@ -3235,8 +3277,12 @@ impl Engine {
             return;
         };
         let options = state.jobs[job_index].options.clone();
+        // (A name it had once can be another download's by now.)
         if let Some(t) = state.jobs[job_index].items[item_index].target.clone() {
-            state.reserved.remove(&fold(Path::new(&t)));
+            let at = fold(Path::new(&t));
+            if state.reserved.get(&at) == Some(&me) {
+                state.reserved.remove(&at);
+            }
         }
         // Stopped: what broke off on the way is no failure of the file.
         let outcome = match outcome {
@@ -3355,9 +3401,8 @@ impl Engine {
             .filter(|i| i.status == ItemStatus::Pending)
             .and_then(|i| i.target.clone())
         {
-            state
-                .reserved
-                .insert(fold(Path::new(&t)), key(job_id, item_id));
+            let at = fold(Path::new(&t));
+            state.reserved.entry(at).or_insert_with(|| me.clone());
         }
         if let Some(path) = saved {
             self.hooks.read().saved(&path);
@@ -3371,9 +3416,10 @@ impl Engine {
             state.release(|owner| owner == me);
         }
         if let Some(item) = cleanup {
-            remove_partial(&options, job_id, &item);
+            state.drop_partial(&options, job_id, &item);
         }
         self.check_finished(&mut state, job_id);
+        state.clear_staging(job_id);
         drop(state);
         self.changed();
     }
@@ -3491,16 +3537,9 @@ impl Engine {
                 self.log.error("Could not write the history", Some(e));
             }
         }
-        let staging = Path::new(&job.options.download_dir)
-            .join(STAGING)
-            .join(&job.id);
-        if staging.exists() {
-            let _ = std::fs::remove_dir_all(&staging);
-        }
-        // (Only when no other download has something in it.)
-        let _ = std::fs::remove_dir(Path::new(&job.options.download_dir).join(STAGING));
         let hooks = self.hooks.read().clone();
         let job = job.clone();
+        state.clear_staging(job_id);
         let still_running = state
             .jobs
             .iter()
@@ -3593,10 +3632,10 @@ impl Engine {
                     leftovers.push(item.clone());
                 }
                 job.status = JobStatus::Cancelled;
-                for item in &leftovers {
-                    remove_partial(&options, job_id, item);
-                }
                 self.log.info(format!("Cancelled \"{}\"", job.title));
+                for item in &leftovers {
+                    state.drop_partial(&options, job_id, item);
+                }
                 self.finalize(&mut state, job_id);
             }
             JobAction::Retry => {
@@ -3679,7 +3718,7 @@ impl Engine {
                 let finished = job.status.finished();
                 for item in &job.items {
                     if item.status == ItemStatus::Active || (item.is_open() && !finished) {
-                        remove_partial(&job.options, job_id, item);
+                        state.drop_partial(&job.options, job_id, item);
                     }
                 }
                 state.clean_up(&job);
@@ -7336,6 +7375,106 @@ mod tests {
         assert_eq!(write("nobody", "Lost"), "Found");
         lookup.cancel();
         assert_eq!(write("j", "Late"), "Found");
+    }
+
+    /// Marks an item as being downloaded.
+    fn started(core: &Core, job: &str, item: &str) {
+        let mut state = core.engine.state.lock();
+        let running = Active {
+            cancel: CancellationToken::new(),
+            stop: None,
+            progress: Progress::new(),
+            label: item.into(),
+            job_id: job.into(),
+            hash: None,
+        };
+        state.active.insert(key(job, item), running);
+        let jobs = state.jobs.iter_mut().filter(|j| j.id == job);
+        for i in jobs.flat_map(|j| &mut j.items).filter(|i| i.id == item) {
+            i.status = ItemStatus::Active;
+        }
+    }
+
+    /// A download tried again still knows the name it had, which another one
+    /// can have by now.
+    #[test]
+    fn a_name_another_download_took_stays_its_own() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_at(dir.path(), "http://127.0.0.1:9");
+        let engine = &core.engine;
+        let target = dir.path().join("out/a.png");
+        put(&part_path(&target), b"half");
+        let mut old = file("a.png", None);
+        old.target = Some(target.to_string_lossy().into_owned());
+        queue(&core, "old", vec![old, file("b.png", None)]);
+        let owner = || engine.state.lock().reserved.get(&fold(&target)).cloned();
+        let theirs = key("new", "a.png");
+        let held = engine.state.lock().reserved.insert(fold(&target), theirs);
+        assert_eq!(held, None);
+        for error in [FetchError::Offline, FetchError::Cancelled] {
+            started(&core, "old", "a.png");
+            if error == FetchError::Cancelled {
+                engine.act("old", JobAction::Cancel);
+            }
+            engine.settle("old", "a.png", Outcome::Failed(error));
+            assert_eq!(owner(), Some(key("new", "a.png")));
+            assert!(part_path(&target).exists());
+        }
+    }
+
+    /// Two downloads can have the same link: what one has so far stays when
+    /// the other is cancelled.
+    #[test]
+    fn the_parts_of_a_link_stay_while_another_download_needs_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_at(dir.path(), "http://127.0.0.1:9");
+        let link = "https://gofile.io/d/abc";
+        let external = |folder: &str, url: &str| {
+            let mut i = item(
+                "l",
+                ItemKind::External {
+                    url: url.into(),
+                    host: crate::hosts::Host::Gofile,
+                },
+            );
+            i.path = folder.into();
+            i
+        };
+        let part = hosted_part_path(&dir.path().join("out/A/Links/f.zip"), link);
+        put(&part, b"half");
+        queue(&core, "elsewhere", vec![external("B", link)]);
+        queue(
+            &core,
+            "other",
+            vec![external("A", "https://gofile.io/d/xyz")],
+        );
+        queue(&core, "one", vec![external("A", link)]);
+        queue(&core, "two", vec![external("A", link)]);
+        core.engine.act("one", JobAction::Cancel);
+        assert!(part.exists());
+        core.engine.act("two", JobAction::Cancel);
+        assert!(!part.exists());
+    }
+
+    /// An archive still being put together when its job fails keeps its folder
+    /// until it is done.
+    #[test]
+    fn the_work_folder_stays_while_something_writes_there() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_at(dir.path(), "http://127.0.0.1:9");
+        queue(&core, "j", vec![zip("z.zip", vec![])]);
+        let work = dir.path().join("out").join(STAGING).join("j");
+        put(&work.join("z_zip/0.bin"), b"file");
+        started(&core, "j", "z.zip");
+        {
+            let mut state = core.engine.state.lock();
+            state.jobs[0].status = JobStatus::Failed;
+            core.engine.finalize(&mut state, "j");
+        }
+        assert!(work.exists());
+        let error = FetchError::Disk("full".into());
+        core.engine.settle("j", "z.zip", Outcome::Failed(error));
+        assert!(!work.parent().unwrap().exists());
     }
 
     /// The name of a file still being written stays taken after cancelling, so

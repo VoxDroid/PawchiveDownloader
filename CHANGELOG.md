@@ -161,6 +161,15 @@ All notable changes to Pawchive Downloader. The format follows
   the focus in the picture viewers.
 - Numbers are written as the chosen language does, "1 Posts" and the like are
   gone, and long words on the download button go on in a second line.
+- Cancelling a download never touches the unfinished file of another one that
+  has the same link or took over its name.
+- A file of an outside link that was replaced there while its download was
+  paused is fetched anew, not put together from both, and a server that sends
+  only a piece of a file is asked for the rest.
+- Unpacking: a file whose Japanese name ends in 表 or ソ is no longer taken for a
+  folder, the right password is found when the first file is empty, and names
+  cannot hide the ending of a shortcut.
+- An archive with a file that cannot be read any more can be repaired.
 - **Large backups** can be restored. One of a long history (over 8 MB) was
   written, but not taken back. An export that fails leaves the older file alone.
 - A ZIP or comic whose server cannot be reached waits in the queue and lets

@@ -25,6 +25,8 @@ pub fn folder_for(archive: &Path) -> PathBuf {
     let stem = archive
         .file_stem()
         .map(|s| s.to_string_lossy().into_owned())
+        // (`...zip` would be the folder above.)
+        .filter(|s| !s.trim_matches('.').is_empty())
         .unwrap_or_else(|| "archive".into());
     archive.with_file_name(stem)
 }
@@ -91,7 +93,8 @@ fn part_name() -> String {
 /// name is the same on this system) is never replaced. The same file is not
 /// kept twice.
 fn place(part: &Path, out: &Path) -> io::Result<()> {
-    place_among(part, out, 10_000)
+    // (Each look reads both files. No real archive has so many of one name.)
+    place_among(part, out, 500)
 }
 
 /// `place`, trying `names` names.
@@ -110,8 +113,8 @@ fn place_among(part: &Path, out: &Path, names: u32) -> io::Result<()> {
 
 fn same_content(a: &Path, b: &Path) -> io::Result<bool> {
     let (mut a, mut b) = (fs::File::open(a)?, fs::File::open(b)?);
-    let left = a.metadata()?.len();
-    if b.metadata()?.len() != left {
+    let (left, there) = (a.metadata()?.len(), b.metadata()?);
+    if !there.is_file() || there.len() != left {
         return Ok(false);
     }
     same_bytes(&mut a, &mut b, left)
@@ -150,15 +153,22 @@ fn extract_within(
     if zip.len() > max_entries {
         return Err(io::Error::other("too many entries"));
     }
-    // Find a password that opens the first encrypted entry.
+    // Find a password that opens the smallest encrypted entry. (An empty one
+    // seems to open with any.)
     let mut password: Option<String> = None;
-    let encrypted =
-        (0..zip.len()).find(|&i| zip.by_index_raw(i).map(|f| f.encrypted()).unwrap_or(false));
+    let encrypted = (0..zip.len())
+        .filter_map(|i| {
+            let entry = zip.by_index_raw(i).ok().filter(|f| f.encrypted())?;
+            Some((entry.size() == 0, entry.size(), i))
+        })
+        .min()
+        .map(|(_, _, i)| i);
     if let Some(i) = encrypted {
         let found = passwords.iter().find(|p| {
             open_entry(&mut zip, i, Some(p.as_str()))
-                .and_then(|mut f| {
-                    io::copy(&mut f, &mut io::sink()).map_err(zip::result::ZipError::Io)
+                .and_then(|f| {
+                    io::copy(&mut f.take(max_total), &mut io::sink())
+                        .map_err(zip::result::ZipError::Io)
                 })
                 .is_ok()
         });
@@ -177,7 +187,8 @@ fn extract_within(
         let Some(out) = entry_path(&name).and_then(|relative| inside(&target, &relative)) else {
             continue;
         };
-        if entry.is_dir() || name.ends_with('/') || name.ends_with('\\') {
+        // (By the name as it is meant: the last byte of 表 in Shift-JIS is a \.)
+        if name.ends_with(['/', '\\']) {
             fs::create_dir_all(&out)?;
             continue;
         }
@@ -385,6 +396,45 @@ mod tests {
         assert_eq!(entry_name(&raw, Some("a?")), "a?");
         assert_eq!(entry_name(&raw, None), "a\u{FFFD}");
         assert_eq!(folder_for(Path::new("..")), Path::new("..").join("archive"));
+        assert_eq!(folder_for(Path::new("a/...zip")), Path::new("a/archive"));
+    }
+
+    /// A Shift-JIS name can end in a byte that is a backslash elsewhere (表).
+    #[test]
+    fn a_file_whose_name_ends_like_a_folder_is_a_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let archive = dir.path().join("a.zip");
+        let mut w = zip::ZipWriter::new(fs::File::create(&archive).unwrap());
+        w.start_file("xy", SimpleFileOptions::default()).unwrap();
+        w.write_all(b"text").unwrap();
+        w.finish().unwrap();
+        let mut bytes = fs::read(&archive).unwrap();
+        while let Some(at) = bytes.windows(2).position(|b| b == b"xy") {
+            bytes[at..at + 2].copy_from_slice(&[0x95, 0x5C]);
+        }
+        fs::write(&archive, bytes).unwrap();
+        extract_zip(&archive, &[]).unwrap();
+        assert_eq!(fs::read(dir.path().join("a/表")).unwrap(), b"text");
+    }
+
+    /// An empty file opens with any password, so it does not tell which fits.
+    #[test]
+    fn an_empty_file_does_not_choose_the_password() {
+        let dir = tempfile::tempdir().unwrap();
+        let archive = dir.path().join("a.zip");
+        let mut w = zip::ZipWriter::new(fs::File::create(&archive).unwrap());
+        for (name, body) in [("empty", ""), ("long", "a longer text"), ("short", "text")] {
+            let options =
+                SimpleFileOptions::default().with_aes_encryption(zip::AesMode::Aes256, "right");
+            w.start_file(name, options).unwrap();
+            w.write_all(body.as_bytes()).unwrap();
+        }
+        w.finish().unwrap();
+        let passwords = ["wrong".to_string(), "right".to_string()];
+        let done = extract_zip(&archive, &passwords).unwrap();
+        assert_eq!(done, Extracted::Done(dir.path().join("a")));
+        let long = fs::read(dir.path().join("a/long")).unwrap();
+        assert_eq!(long, b"a longer text");
     }
 
     #[test]

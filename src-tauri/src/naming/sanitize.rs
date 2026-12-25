@@ -18,9 +18,11 @@ pub const MAX_SEGMENT_BYTES: usize = 200;
 static RESERVED: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)^(con|prn|aux|nul|com[\d¹²³]|lpt[\d¹²³]|conin\$|conout\$|clock\$)$").unwrap()
 });
-// Extensions the shell treats as shortcuts or system hooks.
-static SHELL_EXT: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?i)\.(lnk|local|scf|url|desktop|sys|cpl|cfg|ini)$").unwrap());
+// Extensions the shell treats as shortcuts or system hooks, and the one of
+// files that are still being written: `a.zip.part` is where `a.zip` grows.
+static SHELL_EXT: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)\.(lnk|local|scf|url|desktop|sys|cpl|cfg|ini|part)$").unwrap()
+});
 static SPACES: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\s+").unwrap());
 
 fn is_invisible(c: char) -> bool {
@@ -102,11 +104,15 @@ pub fn sanitize_segment(input: &str, fallback: &str) -> String {
     if RESERVED.is_match(stem) {
         value = format!("_{value}");
     }
-    if SHELL_EXT.is_match(&value) {
-        value.push('_');
-    }
-    value = truncate_keeping_extension(&value, MAX_SEGMENT_LENGTH);
-    let value = value.trim_end_matches(['.', ' ']).to_string();
+    let marked = |mut value: String| {
+        if SHELL_EXT.is_match(&value) {
+            value.push('_');
+        }
+        value
+    };
+    value = truncate_keeping_extension(&marked(value), MAX_SEGMENT_LENGTH);
+    // (Again: what was cut off can have hidden one.)
+    let value = marked(value.trim_end_matches(['.', ' ']).to_string());
     if value.is_empty() {
         fallback.to_string()
     } else {
@@ -176,6 +182,10 @@ mod tests {
         assert_eq!(sanitize_segment("CON.txt", "_"), "_CON.txt");
         assert_eq!(sanitize_segment("evil\u{202e}gpj.exe", "_"), "evilgpj.exe");
         assert_eq!(sanitize_segment("link.lnk", "_"), "link.lnk_");
+        assert_eq!(sanitize_segment("a.zip.part", "_"), "a.zip.part_");
+        // Nor when it only shows once a long name is cut.
+        let hidden = format!("{}.scf.1234567890123", "a".repeat(116));
+        assert!(sanitize_segment(&hidden, "_").ends_with(".scf_"));
         assert_eq!(sanitize_segment("tab\tand\nnew", "_"), "tab and new");
         assert_eq!(sanitize_segment("...", "x"), "x");
         // Long CJK names stay within the byte limit of Linux and macOS.

@@ -55,20 +55,19 @@ fn split_name(target: &Path) -> (String, String) {
     )
 }
 
+/// The name of an entry with `mark` added to it, in the same folder.
+fn marked(name: &str, mark: &str) -> String {
+    let (folder, file) = name.split_at(name.rfind('/').map_or(0, |at| at + 1));
+    let (stem, ending) = split_name(Path::new(file));
+    format!("{folder}{stem} ({mark}){ending}")
+}
+
 /// Unique names inside one archive (`a.png`, `a (1).png`).
 fn unique_name(name: &str, used: &mut HashSet<String>) -> String {
     let mut candidate = name.to_string();
     let mut n = 1;
     while !used.insert(candidate.to_lowercase()) {
-        let path = Path::new(name);
-        let stem = path
-            .file_stem()
-            .map(|s| s.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        candidate = match path.extension() {
-            Some(ext) => format!("{stem} ({n}).{}", ext.to_string_lossy()),
-            None => format!("{stem} ({n})"),
-        };
+        candidate = marked(name, &n.to_string());
         n += 1;
     }
     candidate
@@ -120,16 +119,18 @@ pub struct Kept {
 pub fn renumber(kept: &mut [Kept], pages: &[(&str, Option<&Kept>)]) {
     let mut taken: HashSet<String> = pages.iter().map(|(name, _)| name.to_lowercase()).collect();
     taken.extend(kept.iter().map(|k| k.name.to_lowercase()));
+    let mut left: Vec<_> = pages.iter().collect();
     for k in kept.iter_mut().filter(|k| k.text.is_none()) {
-        if let Some((name, _)) = pages.iter().find(|(_, has)| *has == Some(&*k)) {
-            k.rename = Some(name.to_string());
+        // Two pages can be the same picture: each takes one of them.
+        let same = |has: &Kept| has == k || (k.hash.is_some() && has.hash == k.hash);
+        if let Some(at) = left.iter().position(|(_, has)| has.is_some_and(same)) {
+            k.rename = Some(left.remove(at).0.to_string());
         } else if pages
             .iter()
             .any(|(name, _)| name.eq_ignore_ascii_case(&k.name))
         {
-            let (stem, ending) = split_name(Path::new(&k.name));
             let name = (1..)
-                .map(|n| format!("{stem} (older {n}){ending}"))
+                .map(|n| marked(&k.name, &format!("older {n}")))
                 .find(|name| taken.insert(name.to_lowercase()));
             k.rename = name;
         }
@@ -279,21 +280,32 @@ fn write(
     let (mut path, mut zip) = open(files)?;
     let mut in_part = 0;
     let mut current_size = 0u64;
-    for old in kept.unwrap_or_default() {
-        let file = BufReader::new(File::open(&old.archive)?);
+    let kept = kept.unwrap_or_default();
+    // (All of them are in the archive that is written anew.)
+    if let Some(first) = kept.first() {
+        let file = BufReader::new(File::open(&first.archive)?);
         let mut from = zip::ZipArchive::new(file).map_err(std::io::Error::other)?;
         zip.set_raw_comment(from.comment().into())
             .map_err(std::io::Error::other)?;
-        let entry = from
-            .by_index_raw(old.index)
-            .map_err(std::io::Error::other)?;
-        current_size += entry.size();
-        used.insert(old.rename.as_ref().unwrap_or(&old.name).to_lowercase());
-        let copied = match &old.rename {
-            Some(name) => zip.raw_copy_file_rename(entry, name),
-            None => zip.raw_copy_file(entry),
-        };
-        copied.map_err(std::io::Error::other)?;
+        for old in kept {
+            let entry = match from.by_index_raw(old.index) {
+                Ok(entry) => entry,
+                // Not even its place in the archive can be read: there is
+                // nothing left of it to keep.
+                Err(ZipError::InvalidArchive(_)) if old.broken => continue,
+                Err(e) => return Err(std::io::Error::other(e)),
+            };
+            current_size += entry.size();
+            // (Two can be meant to have one name now.)
+            let name = old.rename.as_ref().unwrap_or(&old.name);
+            let free = unique_name(name, &mut used);
+            let copied = if free == old.name {
+                zip.raw_copy_file(entry)
+            } else {
+                zip.raw_copy_file_rename(entry, free)
+            };
+            copied.map_err(std::io::Error::other)?;
+        }
     }
     for entry in entries {
         let size = entry.size();
@@ -338,26 +350,10 @@ fn write(
     Ok((total + current_size, places))
 }
 
-/// Some drives only say here that they could not keep the bytes: then nothing
-/// is replaced by them. Others cannot do this at all, which is no fault.
-fn synced(result: std::io::Result<()>) -> std::io::Result<()> {
-    use std::io::ErrorKind::{InvalidInput, PermissionDenied, Unsupported};
-    // (Windows: ERROR_INVALID_FUNCTION and ERROR_NOT_SUPPORTED, which have no
-    // kind of their own.)
-    let cannot = |e: &std::io::Error| {
-        matches!(e.kind(), InvalidInput | PermissionDenied | Unsupported)
-            || cfg!(windows) && matches!(e.raw_os_error(), Some(1 | 50))
-    };
-    match result {
-        Err(e) if !cannot(&e) => Err(e),
-        _ => Ok(()),
-    }
-}
-
 fn close(zip: ZipWriter<BufWriter<File>>, path: &Path) -> std::io::Result<()> {
     let mut inner = zip.finish().map_err(std::io::Error::other)?;
     inner.flush()?;
-    synced(inner.get_ref().sync_all())?;
+    crate::jobs::transfer::synced(inner.get_ref().sync_all())?;
     drop(inner);
     std::fs::rename(part_path(path), path)
 }
@@ -365,6 +361,7 @@ fn close(zip: ZipWriter<BufWriter<File>>, path: &Path) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::jobs::transfer::synced;
     use std::io::Read;
 
     fn names(path: &Path) -> Vec<String> {
@@ -816,6 +813,55 @@ mod tests {
         }
     }
 
+    /// What cannot be found in an archive any more does not keep the rest
+    /// from being saved.
+    #[test]
+    fn an_archive_with_faults_can_be_written_anew() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("z.zip");
+        let text = |name: &str, words: &str| ArchiveEntry {
+            name: name.into(),
+            data: EntryData::Text(words.into()),
+            category: FileCategory::Image,
+        };
+        let old = [text("sub/a.png", "one"), text("sub/b.png", "two")];
+        build(&target, None, &old, 0, |_| {}).unwrap();
+        let names = || {
+            let has = contents(&target).unwrap().unwrap();
+            build(&target, Some(&has), &[], 0, |_| {}).unwrap();
+            let now = contents(&target).unwrap().unwrap();
+            now.into_iter().map(|k| k.name).collect::<Vec<_>>()
+        };
+        assert_eq!(names(), ["sub/a.png", "sub/b.png"]);
+        // The start of the second file is spoiled.
+        let mut bytes = std::fs::read(&target).unwrap();
+        let second = bytes.windows(4).rposition(|b| b == b"PK\x03\x04").unwrap();
+        bytes[second] = 0;
+        std::fs::write(&target, &bytes).unwrap();
+        assert_eq!(names(), ["sub/a.png"]);
+    }
+
+    /// Two pages of a comic can be the same picture.
+    #[test]
+    fn both_of_two_same_pages_keep_their_place() {
+        let page = |index: usize, name: &str| Kept {
+            archive: PathBuf::from("c.cbz"),
+            index,
+            name: name.into(),
+            hash: Some("same".into()),
+            broken: false,
+            text: None,
+            rename: None,
+            ours: true,
+        };
+        let has = [page(0, "0001.png"), page(1, "0002.png")];
+        let mut stay = has.to_vec();
+        let pages = [("0001.png", Some(&has[0])), ("0002.png", Some(&has[0]))];
+        renumber(&mut stay, &pages);
+        let names: Vec<_> = stay.iter().map(|k| k.rename.as_deref().unwrap()).collect();
+        assert_eq!(names, ["0001.png", "0002.png"]);
+    }
+
     #[test]
     fn a_name_that_only_looks_like_a_part_is_not_one() {
         let dir = tempfile::tempdir().unwrap();
@@ -845,7 +891,7 @@ mod tests {
         let has = contents(&target).unwrap().unwrap().remove(0);
         let junk = dir.path().join("junk.zip");
         std::fs::write(&junk, "no archive").unwrap();
-        // Gone, no archive any more, without that file, or with a name twice.
+        // Gone, no archive any more, or without that file.
         let gone = Kept {
             archive: dir.path().join("gone.zip"),
             ..has.clone()
@@ -854,18 +900,9 @@ mod tests {
             archive: junk,
             ..has.clone()
         };
-        let missing = Kept {
-            index: 9,
-            ..has.clone()
-        };
-        let cases = [
-            vec![gone],
-            vec![spoiled],
-            vec![missing],
-            vec![has.clone(), has],
-        ];
-        for kept in cases {
-            assert!(build(&target, Some(&kept), &[], 0, |_| {}).is_err());
+        let missing = Kept { index: 9, ..has };
+        for kept in [gone, spoiled, missing] {
+            assert!(build(&target, Some(&[kept]), &[], 0, |_| {}).is_err());
             assert_eq!(std::fs::read(&target).unwrap(), before);
             // Nothing half written is left either.
             assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
