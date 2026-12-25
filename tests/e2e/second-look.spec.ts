@@ -3,7 +3,7 @@
  * words that are cut or too small.
  */
 import { test, expect, type Page } from './test';
-import { answer, calls, emit, inApp, late, menu, pick } from './demo';
+import { answer, calls, emit, inApp, late, menu, pick, usual } from './demo';
 import { saved } from './pages';
 
 test.use({ viewport: { width: 1240, height: 800 } });
@@ -106,8 +106,13 @@ test('a failed browser pairing is said', async ({ page }) => {
   await answer(page, { bridge_pair: { fail: 'the bridge is not running' } });
   await page.getByRole('button', { name: /Pair/ }).click();
   await page.waitForTimeout(1500);
-  await page.evaluate(() => document.getElementById('s-bridge')!.scrollIntoView());
-  await expect(toasts(page)).not.toHaveCount(0);
+  await expect(toasts(page).filter({ hasText: 'not running' })).toBeVisible();
+  // So is one that cannot be ended.
+  await usual(page, 'bridge_pair');
+  await page.getByRole('button', { name: /Pair/ }).click();
+  await answer(page, { bridge_cancel_pairing: { fail: 'database is locked' } });
+  await page.locator('#s-bridge').getByRole('button', { name: 'Cancel' }).click();
+  await expect(toasts(page).filter({ hasText: 'database is locked' })).toBeVisible();
 });
 
 test('the shut-down countdown and its Cancel are on screen when scrolled down', async ({
@@ -219,6 +224,56 @@ test('a favorite removed on Favorites is not still starred in Browse', async ({ 
   ).toHaveCount(0);
 });
 
+test('the marks in Browse stay as they were when nothing can be read', async ({ page }) => {
+  await start(page, {});
+  await openLink(page, CREATOR);
+  const watching = page.getByRole('button', { name: 'Watching' });
+  await expect(watching).toBeVisible();
+  await menu(page, 'history');
+  await answer(page, { list_favorites: { fail: 'database is locked' } });
+  await menu(page, 'browse');
+  await expect.poll(async () => (await calls(page, 'list_favorites')).length).toBe(1);
+  await expect(watching).toBeVisible();
+  await usual(page, 'list_favorites');
+  // A creator or post that did not load has none.
+  for (const [url, command] of [
+    [CREATOR, 'get_creator'],
+    [POST, 'get_post'],
+  ] as const) {
+    await start(page, { answers: { [command]: { fail: 'timed out' } } });
+    await openLink(page, url);
+    await expect(page.getByText('took too long').first()).toBeVisible();
+    await menu(page, 'history');
+    await menu(page, 'browse');
+    await expect(page.getByText('took too long').first()).toBeVisible();
+  }
+});
+
+test('the picks for a PDF fit a Library that changed meanwhile', async ({ page }) => {
+  // A Library that cannot be read has no picks to keep.
+  await start(page, { hash: 'tools/pdf', answers: { library_media: { fail: 'timed out' } } });
+  await expect(page.getByText('took too long').first()).toBeVisible();
+  await menu(page, 'history');
+  await usual(page, 'library_media');
+
+  await page.evaluate(() => (location.hash = 'tools/pdf'));
+  await expect(page.getByText('2 of 2 posts')).toBeVisible();
+  await page.locator('.posts .post').first().getByRole('checkbox').click();
+  await expect(page.getByText('1 of 2 posts')).toBeVisible();
+  await menu(page, 'history');
+  const gallery = await page.evaluate(async () => {
+    const m = await import('/src/lib/mock.ts' as string);
+    const g = await m.createMockBackend().invoke('library_media');
+    const [post] = g.posts;
+    post.files.push({ ...post.files[0], hash: 'f'.repeat(64), path: '/new.png', name: 'new.png' });
+    g.posts.push({ ...post, key: 'patreon:48151623:9', postId: '9', title: 'Just saved' });
+    return g;
+  });
+  await answer(page, { library_media: { value: gallery } });
+  await page.evaluate(() => (location.hash = 'tools/pdf'));
+  await expect(page.getByText('2 of 3 posts')).toBeVisible();
+});
+
 test('the History header follows a removed entry', async ({ page }) => {
   await start(page, { hash: 'history' });
   await expect(page.getByText('8 Downloads')).toBeVisible();
@@ -260,6 +315,9 @@ test('a backup that is too large is not called "not a backup"', async ({ page })
   await page.getByRole('button', { name: 'Restore', exact: true }).click();
   await page.waitForTimeout(700);
   await expect(page.locator('.toast')).toContainText('too big to restore');
+  await answer(page, { import_backup: { fail: 'the disk is full' } });
+  await page.getByRole('button', { name: 'Restore', exact: true }).click();
+  await expect(toasts(page).filter({ hasText: 'The disk is full' })).toBeVisible();
 });
 
 test('a CSV cell from the site is not run as a formula', async ({ page }) => {
