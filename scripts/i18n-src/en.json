@@ -796,5 +796,9 @@
     "Nothing new: the file is already in your download folder.",
     "Nothing new: all {count} files are already in your download folder."
   ],
-  "source.empty": "This file is empty, so nothing can tell where it is from."
+  "source.empty": "This file is empty, so nothing can tell where it is from.",
+  "batch.useless": [
+    "{count} link leads to no post or creator",
+    "{count} links lead to no post or creator"
+  ]
 }

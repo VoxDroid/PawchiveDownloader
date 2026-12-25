@@ -126,6 +126,10 @@ All notable changes to Pawchive Downloader. The format follows
   the check of the watchlist waited without a word.
 - The history says in plain words why files failed, and why a download cannot be
   started again.
+- Search results and recent posts name the creators where the app knows them,
+  instead of their numbers. Statistics and "Organize" know the creators of
+  downloads with posts by several.
+- "Queue many links" says which links it cannot use.
 - "Nothing new" is only said when all files are there, not when some are gone
   from the site. Times like "40 seconds ago" go on, and the bar of a paused
   download stays where it was.

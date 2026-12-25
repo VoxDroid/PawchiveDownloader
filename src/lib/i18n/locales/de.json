@@ -1357,5 +1357,7 @@
   "links.notAdded_other": "{count} Links konnten nicht hinzugefügt werden. Erstes Problem: {error}",
   "jobs.nothingNew_one": "Nichts Neues: Die Datei ist schon im Download-Ordner.",
   "jobs.nothingNew_other": "Nichts Neues: Alle {count} Dateien sind schon im Download-Ordner.",
-  "source.empty": "Diese Datei ist leer, also verrät nichts, woher sie kommt."
+  "source.empty": "Diese Datei ist leer, also verrät nichts, woher sie kommt.",
+  "batch.useless_one": "{count} Link führt zu keinem Beitrag oder Creator",
+  "batch.useless_other": "{count} Links führen zu keinem Beitrag oder Creator"
 }

@@ -146,6 +146,8 @@ export interface PostPage {
   full?: boolean;
   /** How many posts a search finds in all, where the site says it. */
   total?: number | null;
+  /** The names of the creators (`service:id`), as far as they are known. */
+  names?: Record<string, string>;
 }
 
 // ------------------------------------------------------------------ settings

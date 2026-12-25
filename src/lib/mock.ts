@@ -806,11 +806,12 @@ export function createMockBackend(): Backend {
           return { url, ref: { kind: 'other' } };
         })
         .filter((link) => {
-          const key = JSON.stringify(link.ref);
-          if (link.ref.kind === 'other' || seen.has(key)) return false;
+          const key = link.ref.kind === 'other' ? link.url : JSON.stringify(link.ref);
+          if (seen.has(key)) return false;
           seen.add(key);
           return true;
-        });
+        })
+        .sort((a, b) => Number(a.ref.kind === 'other') - Number(b.ref.kind === 'other'));
     },
     get_post: ({ creatorId, postId }) => {
       const post =
@@ -914,7 +915,8 @@ export function createMockBackend(): Backend {
       const all = CREATORS.flatMap((c) => posts(c.id).slice(0, 20));
       const page = all.slice(Number(offset), Number(offset) + 50);
       const total = query ? all.length : null;
-      return { posts: page, downloaded: [], full: page.length === 50, total };
+      const names = Object.fromEntries(CREATORS.map((c) => [`${c.service}:${c.id}`, c.name]));
+      return { posts: page, downloaded: [], full: page.length === 50, total, names };
     },
     create_job: ({ request }) => {
       const signature = JSON.stringify(request);

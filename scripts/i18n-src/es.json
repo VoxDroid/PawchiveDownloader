@@ -802,5 +802,9 @@
     "Nada nuevo: el archivo ya está en tu carpeta de descargas.",
     "Nada nuevo: los {count} archivos ya están en tu carpeta de descargas."
   ],
-  "source.empty": "Este archivo está vacío, así que nada indica de dónde es."
+  "source.empty": "Este archivo está vacío, así que nada indica de dónde es.",
+  "batch.useless": [
+    "{count} enlace no lleva a ninguna publicación ni creador",
+    "{count} enlaces no llevan a ninguna publicación ni creador"
+  ]
 }

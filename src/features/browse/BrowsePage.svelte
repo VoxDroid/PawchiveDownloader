@@ -171,14 +171,16 @@
   async function open(text = input) {
     const run = ++openRun;
     const value = text.trim();
-    const links = await api.parseLinks(value).catch(() => []);
+    const parsed = await api.parseLinks(value).catch(() => []);
+    // (What leads nowhere is after the others.)
+    const links = parsed.filter((l) => l.ref.kind !== 'other');
     if (run !== openRun) return;
     if (links.length > 1) {
       batch.show(value);
       return;
     }
     const link = links[0];
-    if (!link || link.ref.kind === 'other') {
+    if (!link) {
       // Plain words search creators by name; other web addresses are wrong.
       if (/^([a-z][a-z\d+.-]*:\/\/|www\.)|\.[a-z]{2,}\//i.test(value) || value.length > 120) {
         invalid = true;
@@ -191,7 +193,7 @@
     }
     invalid = false;
     input = link.url;
-    show(link.ref, input);
+    show(link.ref as Current, input);
   }
 
   // Links opened from elsewhere (history, favorites, watchlist, drops).

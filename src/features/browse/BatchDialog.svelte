@@ -20,6 +20,8 @@
   /** Searches of a whole site are among them: these go another way. */
   let searches = $state(false);
   let other = $state(0);
+  /** Addresses of the sites that lead to nothing to download. */
+  let useless = $state(0);
   let mode = $state<DownloadMode>(app.settings.downloadMode);
   let busy = $state(false);
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -31,6 +33,7 @@
       if (!text.trim()) {
         parsed = [];
         searches = false;
+        useless = 0;
         other = 0;
         return;
       }
@@ -44,6 +47,7 @@
         .then((links) => {
           parsed = links.filter((l) => l.ref.kind === 'post' || l.ref.kind === 'creator');
           searches = links.some((l) => l.ref.kind === 'listing');
+          useless = links.filter((l) => l.ref.kind === 'other').length;
         });
     }, 180);
   });
@@ -126,6 +130,7 @@
         {t('batch.none')}
       {/if}
       {#if other}<span class="other">{t('batch.other', { count: other })}</span>{/if}
+      {#if useless}<span class="other">{t('batch.useless', { count: useless })}</span>{/if}
     </span>
     <Button size="sm" variant="ghost" icon="fileImport" onclick={importFile}>
       {t('batch.importFile')}

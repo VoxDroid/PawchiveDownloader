@@ -99,8 +99,11 @@ test('the batch dialog counts links', async ({ page }) => {
   await dialog.getByRole('textbox').fill('https://pawchive.pw/posts?q=fog');
   await expect(searches).toBeVisible();
   await expect(dialog.getByRole('button', { name: /^Queue/ })).toHaveCount(0);
-  await dialog.getByRole('textbox').fill('');
+  await dialog.getByRole('textbox').fill('https://pawchive.pw/patreon/user/ https://kemono.cr/x');
+  await expect(dialog.getByText('2 links lead to no post or creator')).toBeVisible();
   await expect(searches).toHaveCount(0);
+  await dialog.getByRole('textbox').fill('');
+  await expect(dialog.getByText('lead to no post')).toHaveCount(0);
   await dialog.getByRole('textbox').fill(before);
   // Closed without queueing, the links are still there the next time.
   await page.keyboard.press('Escape');

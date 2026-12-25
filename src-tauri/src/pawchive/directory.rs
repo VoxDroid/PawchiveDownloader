@@ -4,6 +4,7 @@
 //! compressed). It is fetched at most once a day, kept on disk, and searched
 //! in memory.
 
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -256,6 +257,23 @@ impl Directory {
         }
     }
 
+    /// The names of these creators (`service:id`), as far as a list is here
+    /// already: no site is asked. Blocking.
+    pub fn names_of(&self, wanted: &HashSet<String>) -> HashMap<String, String> {
+        if self.fetched_at().is_none() {
+            if let Some(cache) = self.read_disk() {
+                self.set(cache.fetched_at, cache.entries);
+            }
+        }
+        let guard = self.loaded.read();
+        let entries = guard.iter().flat_map(|l| l.entries.iter());
+        entries
+            .map(|e| (format!("{}:{}", e.service, e.id), e))
+            .filter(|(key, _)| wanted.contains(key))
+            .map(|(key, e)| (key, e.name.clone()))
+            .collect()
+    }
+
     /// Creators with this id, on any service (some folder names carry only
     /// the id). Needs a loaded list.
     pub fn with_id(&self, id: &str) -> Vec<Hit> {
@@ -364,6 +382,28 @@ mod tests {
             public_id: Some(format!("p{id}")),
             favorited,
             updated: favorited,
+        }
+    }
+
+    /// Names come from the list that is here, or on the disk, or not at all.
+    #[test]
+    fn names_are_found_without_asking_a_site() {
+        let folder = tempfile::tempdir().unwrap();
+        let wanted: HashSet<String> = ["patreon:1", "patreon:9"].map(String::from).into();
+        let dir = Directory::new(folder.path().into());
+        assert!(dir.names_of(&wanted).is_empty());
+        let cache = Cache {
+            fetched_at: 1,
+            entries: vec![
+                entry("1", "Cat", "patreon", 1),
+                entry("2", "Dog", "patreon", 1),
+            ],
+        };
+        std::fs::write(&dir.path, serde_json::to_vec(&cache).unwrap()).unwrap();
+        for _ in 0..2 {
+            let names = dir.names_of(&wanted);
+            assert_eq!(names.len(), 1);
+            assert_eq!(names["patreon:1"], "Cat");
         }
     }
 

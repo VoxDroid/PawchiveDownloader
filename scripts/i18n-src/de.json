@@ -814,5 +814,9 @@
     "Nichts Neues: Die Datei ist schon im Download-Ordner.",
     "Nichts Neues: Alle {count} Dateien sind schon im Download-Ordner."
   ],
-  "source.empty": "Diese Datei ist leer, also verrät nichts, woher sie kommt."
+  "source.empty": "Diese Datei ist leer, also verrät nichts, woher sie kommt.",
+  "batch.useless": [
+    "{count} Link führt zu keinem Beitrag oder Creator",
+    "{count} Links führen zu keinem Beitrag oder Creator"
+  ]
 }

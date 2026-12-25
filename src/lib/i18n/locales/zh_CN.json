@@ -1261,5 +1261,6 @@
   "error.unsupported": "搜索链接无法在这里加入队列。请在“浏览”中打开链接，然后点击“下载搜索结果”。",
   "links.notAdded_other": "{count} 个链接无法添加。第一个问题：{error}",
   "jobs.nothingNew_other": "没有新内容：{count} 个文件都已在下载文件夹中。",
-  "source.empty": "这个文件是空的，无法判断它来自哪里。"
+  "source.empty": "这个文件是空的，无法判断它来自哪里。",
+  "batch.useless_other": "{count} 个链接不指向帖子或创作者"
 }

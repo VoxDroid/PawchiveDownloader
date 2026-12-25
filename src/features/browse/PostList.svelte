@@ -26,7 +26,8 @@
     downloaded: Set<string>;
     /** Posts opened before. */
     seen: Set<string>;
-    showCreator?: boolean;
+    /** Whose a post is, where there are posts of several. */
+    nameOf?: (post: Post) => string;
     /** The first posts are on their way, so none does not mean none match. */
     loading?: boolean;
     /** What an empty list says. */
@@ -45,7 +46,7 @@
     selected,
     downloaded,
     seen,
-    showCreator = false,
+    nameOf,
     loading = false,
     none = 'creator.noMatches',
     keyOf = (p: Post) => p.id,
@@ -208,7 +209,7 @@
                 {#each posts as post, i (`${id(post)}#${i}`)}
                   <PostTile
                     {post}
-                    {showCreator}
+                    by={nameOf?.(post)}
                     selected={selected.has(keyOf(post))}
                     seen={seen.has(post.id)}
                     downloaded={downloaded.has(post.id)}
@@ -224,7 +225,7 @@
             {#snippet row(post)}
               <PostLine
                 {post}
-                {showCreator}
+                by={nameOf?.(post)}
                 selected={selected.has(keyOf(post))}
                 seen={seen.has(post.id)}
                 downloaded={downloaded.has(post.id)}
@@ -238,7 +239,7 @@
             {#snippet row(post)}
               <PostRow
                 {post}
-                {showCreator}
+                by={nameOf?.(post)}
                 selected={selected.has(keyOf(post))}
                 seen={seen.has(post.id)}
                 downloaded={downloaded.has(post.id)}

@@ -592,7 +592,7 @@ test.describe('the recent posts', () => {
 
   test('say whose they are in the table, too', async ({ page }) => {
     await recent(page, { get_settings: { patch: { postView: 'table' } } });
-    await expect(page.getByRole('option').first().locator('.by')).toHaveText('48151623');
+    await expect(page.getByRole('option').first().locator('.by')).toHaveText('Aster Vale');
   });
 
   test('are searched, picked and downloaded together', async ({ page }) => {

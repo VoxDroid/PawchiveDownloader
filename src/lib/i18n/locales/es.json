@@ -1453,5 +1453,8 @@
   "move.done_many": "{count} creadores pasaron a {site}",
   "listing.allTotal_many": "La búsqueda encuentra {count} publicaciones en total.",
   "links.notAdded_many": "No se pudieron añadir {count} enlaces. Primer problema: {error}",
-  "jobs.nothingNew_many": "Nada nuevo: los {count} archivos ya están en tu carpeta de descargas."
+  "jobs.nothingNew_many": "Nada nuevo: los {count} archivos ya están en tu carpeta de descargas.",
+  "batch.useless_one": "{count} enlace no lleva a ninguna publicación ni creador",
+  "batch.useless_other": "{count} enlaces no llevan a ninguna publicación ni creador",
+  "batch.useless_many": "{count} enlaces no llevan a ninguna publicación ni creador"
 }

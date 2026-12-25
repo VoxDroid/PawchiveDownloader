@@ -1357,5 +1357,7 @@
   "error.unsupported": "Searches cannot be queued here. Open the link in Browse, then press Download the results.",
   "links.notAdded_one": "{count} link could not be added: {error}",
   "links.notAdded_other": "{count} links could not be added. First problem: {error}",
-  "source.empty": "This file is empty, so nothing can tell where it is from."
+  "source.empty": "This file is empty, so nothing can tell where it is from.",
+  "batch.useless_one": "{count} link leads to no post or creator",
+  "batch.useless_other": "{count} links lead to no post or creator"
 }

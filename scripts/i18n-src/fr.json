@@ -805,5 +805,9 @@
     "Rien de nouveau : le fichier est déjà dans le dossier de téléchargement.",
     "Rien de nouveau : les {count} fichiers sont déjà dans le dossier de téléchargement."
   ],
-  "source.empty": "Ce fichier est vide : rien n'indique d'où il vient."
+  "source.empty": "Ce fichier est vide : rien n'indique d'où il vient.",
+  "batch.useless": [
+    "{count} lien ne mène à aucune publication ni créateur",
+    "{count} liens ne mènent à aucune publication ni créateur"
+  ]
 }

@@ -24,7 +24,7 @@ use crate::net::http::{user_agent, validate_proxy_url, ProxyMode, ProxySettings}
 use crate::net::system_proxy;
 use crate::pawchive::client::{interactive, ApiError, PostsPage};
 use crate::pawchive::types::{Creator, Older, Post};
-use crate::pawchive::urls::{extract_links, parse_page_url, PageRef, Site};
+use crate::pawchive::urls::{all_links, extract_links, parse_page_url, PageRef, Site};
 use crate::settings::{self, Settings};
 use crate::store::records::{
     history_to_csv, watch_key, Favorite, FavoriteKind, HistoryEntry, WatchEntry,
@@ -322,11 +322,13 @@ pub struct ParsedLink {
 
 #[tauri::command(async)]
 pub fn parse_links(text: String) -> Vec<ParsedLink> {
-    let mut links: Vec<ParsedLink> = extract_links(&text)
+    let mut links: Vec<ParsedLink> = all_links(&text)
         .into_iter()
         .map(|(url, page)| ParsedLink { url, page })
         .collect();
-    if links.is_empty() {
+    // (What leads nowhere comes last: it is only told.)
+    links.sort_by_key(|l| l.page == PageRef::Other);
+    if links.iter().all(|l| l.page == PageRef::Other) {
         let page = parse_page_url(&text);
         if page != PageRef::Other {
             links.push(ParsedLink {
@@ -1122,6 +1124,10 @@ pub struct PostPage {
     full: bool,
     /// How many posts there are in all, where the site says it.
     total: Option<u64>,
+    /// The names of the creators (`service:id`) of posts by several, as far
+    /// as they are known.
+    #[serde(skip_serializing_if = "HashMap::is_empty")]
+    names: HashMap<String, String>,
 }
 
 fn post_page(core: &Core, page: PostsPage) -> PostPage {
@@ -1150,6 +1156,7 @@ fn post_page(core: &Core, page: PostsPage) -> PostPage {
         seen,
         full,
         total,
+        names: HashMap::new(),
     }
 }
 
@@ -1184,15 +1191,24 @@ pub async fn get_recent_posts(
     site: Option<Site>,
 ) -> R<PostPage> {
     let cancel = CancellationToken::new();
+    let site = site.unwrap_or_default();
     let posts = interactive(core.client.get_recent_posts(
-        site.unwrap_or_default(),
+        site,
         offset,
         query.as_deref().filter(|q| !q.is_empty()),
         &cancel,
     ))
     .await
     .map_err(api)?;
-    Ok(post_page(&core, posts))
+    let mut page = post_page(&core, posts);
+    let by = |p: &Post| format!("{}:{}", p.service, p.creator_id);
+    let wanted = page.posts.iter().map(by).collect();
+    let store = core.inner().clone();
+    page.names =
+        tauri::async_runtime::spawn_blocking(move || store.directory(site).names_of(&wanted))
+            .await
+            .unwrap_or_default();
+    Ok(page)
 }
 
 // --------------------------------------------------------------------- jobs
@@ -2249,6 +2265,11 @@ mod tests {
         assert_eq!(odd[0]["url"], port);
         assert_eq!(odd[0]["ref"]["kind"], "creator");
         assert_eq!(len(&rig.ok("parse_links", json!({ "text": "hello" }))), 0);
+        // What leads nowhere is told, after the others.
+        let some = "https://pawchive.pw/x https://pawchive.pw/patreon/user/1 https://pawchive.pw/x";
+        let some = rig.ok("parse_links", json!({ "text": some }));
+        assert_eq!(len(&some), 2);
+        assert_eq!(some[1]["ref"]["kind"], "other");
     }
 
     #[test]

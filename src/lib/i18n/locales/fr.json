@@ -1453,5 +1453,8 @@
   "move.done_many": "{count} créateurs sont passés à {site}",
   "listing.allTotal_many": "La recherche trouve {count} publications en tout.",
   "links.notAdded_many": "{count} liens n'ont pas pu être ajoutés. Premier problème : {error}",
-  "jobs.nothingNew_many": "Rien de nouveau : les {count} fichiers sont déjà dans le dossier de téléchargement."
+  "jobs.nothingNew_many": "Rien de nouveau : les {count} fichiers sont déjà dans le dossier de téléchargement.",
+  "batch.useless_one": "{count} lien ne mène à aucune publication ni créateur",
+  "batch.useless_other": "{count} liens ne mènent à aucune publication ni créateur",
+  "batch.useless_many": "{count} liens ne mènent à aucune publication ni créateur"
 }

@@ -292,6 +292,13 @@ pub fn parse_page_url(input: &str) -> PageRef {
 /// Every Pawchive link found in free text (one per line, or mixed with other
 /// text), de-duplicated in order. Used by URL import and batch queueing.
 pub fn extract_links(text: &str) -> Vec<(String, PageRef)> {
+    let mut links = all_links(text);
+    links.retain(|(_, page)| *page != PageRef::Other);
+    links
+}
+
+/// The same with the addresses that lead to nothing the app knows.
+pub fn all_links(text: &str) -> Vec<(String, PageRef)> {
     static LINK_RE: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(
             r#"(?i)(?:https?://)?(?:www\.)?(?:pawchive\.pw|kemono\.(?:cr|su|party)|coomer\.(?:st|su|party))/[^\s<>"'`]+"#,
@@ -335,7 +342,7 @@ pub fn extract_links(text: &str) -> Vec<(String, PageRef)> {
                     query.clone().unwrap_or_default()
                 )
             }
-            PageRef::Other => continue,
+            PageRef::Other => format!("o:{link}"),
         };
         if seen.insert(key) {
             out.push((link.to_string(), parsed));

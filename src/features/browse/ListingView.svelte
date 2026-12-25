@@ -37,6 +37,9 @@
   let selected = $state(new Set<string>());
   // Recent posts mix services, and two of them can share a post id.
   const keyOf = (p: Post) => `${p.service}:${p.creatorId}:${p.id}`;
+  /** The creators' names, as far as they are known. */
+  let names = $state<Record<string, string>>({});
+  const nameOf = (p: Post) => names[`${p.service}:${p.creatorId}`] ?? p.creatorId;
   let offset = $state(0);
   let end = $state(false);
   let loading = $state(false);
@@ -71,6 +74,7 @@
       opened = new Set([...opened, ...(page.seen ?? [])]);
       offset += PAGE;
       total = page.total ?? null;
+      names = { ...names, ...page.names };
       // `full` says the site sent a whole page even when broken entries
       // were dropped; older backends leave it out.
       if (!(page.full ?? page.posts.length >= PAGE)) end = true;
@@ -190,7 +194,7 @@
       {selected}
       {downloaded}
       seen={opened}
-      showCreator
+      {nameOf}
       {keyOf}
       none={applied ? 'posts.notFound' : 'posts.none'}
       onchange={(next) => (selected = next)}

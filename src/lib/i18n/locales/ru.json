@@ -1549,5 +1549,9 @@
   "links.notAdded_few": "Не удалось добавить {count} ссылки. Первая ошибка: {error}",
   "links.notAdded_many": "Не удалось добавить {count} ссылок. Первая ошибка: {error}",
   "jobs.nothingNew_few": "Ничего нового: все {count} файла уже в папке загрузок.",
-  "jobs.nothingNew_many": "Ничего нового: все {count} файлов уже в папке загрузок."
+  "jobs.nothingNew_many": "Ничего нового: все {count} файлов уже в папке загрузок.",
+  "batch.useless_one": "{count} ссылка не ведёт к публикации или автору",
+  "batch.useless_other": "{count} ссылки не ведут к публикации или автору",
+  "batch.useless_few": "{count} ссылки не ведут к публикации или автору",
+  "batch.useless_many": "{count} ссылок не ведут к публикации или автору"
 }

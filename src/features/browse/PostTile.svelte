@@ -11,20 +11,13 @@
     selected: boolean;
     downloaded: boolean;
     seen?: boolean;
-    showCreator?: boolean;
+    /** Whose post it is, where there are posts of several. */
+    by?: string;
     onselect: (event: MouseEvent | KeyboardEvent) => void;
     onopen: () => void;
   }
 
-  let {
-    post,
-    selected,
-    downloaded,
-    seen = false,
-    showCreator = false,
-    onselect,
-    onopen,
-  }: Props = $props();
+  let { post, selected, downloaded, seen = false, by, onselect, onopen }: Props = $props();
   const thumb = $derived(post.files.find((f) => f.thumbnailUrl)?.thumbnailUrl ?? null);
   const title = $derived(post.title || t('common.untitled'));
   const previews = $derived(post.files.filter((f) => f.previewOnly).length);
@@ -66,9 +59,7 @@
   <span class="title" class:seen>
     <span class="truncate" {title}>{title}</span>
     <span class="under truncate">
-      {[showCreator ? post.creatorId : '', post.published ? fmt.date(post.published) : '']
-        .filter(Boolean)
-        .join(', ')}
+      {[by, post.published ? fmt.date(post.published) : ''].filter(Boolean).join(', ')}
     </span>
   </span>
   {#if selected}
