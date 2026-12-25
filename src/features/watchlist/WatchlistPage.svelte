@@ -81,24 +81,29 @@
   /**
    * Watches every creator linked in the text (post links count for their
    * creator), and of a link to a tag only that. Gives how many are new; null
-   * when none could be looked up, which it says itself.
+   * when none could be looked up, which it says itself. And the links that
+   * could not be.
    */
-  async function addLinks(text: string): Promise<number | null> {
+  async function addLinks(text: string): Promise<{ added: number | null; left: string[] }> {
     const links = await api.parseLinks(text);
-    const creators = new Map<string, { service: string; creatorId: string; tag: string | null }>();
+    const creators = new Map<
+      string,
+      { service: string; creatorId: string; tag: string | null; url: string }
+    >();
     // Creators already followed are not looked up again: an import of a
     // long list would otherwise ask the site for every one of them.
     const watched = new Set((entries ?? []).map((e) => e.key));
-    for (const { ref } of links) {
+    for (const { ref, url } of links) {
       if (ref.kind !== 'creator' && ref.kind !== 'post') continue;
       const { service, creatorId } = ref;
       const tag = (ref.kind === 'creator' && ref.tag) || null;
       const key = watchKey(service, creatorId, tag);
-      if (!watched.has(key)) creators.set(key, { service, creatorId, tag });
+      if (!watched.has(key)) creators.set(key, { service, creatorId, tag, url });
     }
     const failed: unknown[] = [];
+    const left: string[] = [];
     let added = 0;
-    for (const { service, creatorId, tag } of creators.values()) {
+    for (const { service, creatorId, tag, url } of creators.values()) {
       try {
         const { creator } = await api.getCreator(service, creatorId);
         // (A link has the id of a Discord channel, the list its name.)
@@ -106,13 +111,14 @@
         if (await api.addWatch(service, creatorId, creator.name, followed)) added += 1;
       } catch (e) {
         failed.push(e);
+        left.push(url);
       }
     }
     if (failed.length) {
       const error = describeError(failed[0]);
       toast(t('links.notAdded', { count: failed.length, error }), 'warning');
     }
-    return added || !failed.length ? added : null;
+    return { added: added || !failed.length ? added : null, left };
   }
 
   // Runs once on open, then whenever new posts are found.
@@ -142,11 +148,13 @@
   async function add() {
     if (adding || !link.trim()) return;
     adding = true;
+    const asked = link;
     try {
-      const added = await addLinks(link);
+      const { added, left } = await addLinks(asked);
       if (added) {
         toast(t('watch.addedCount', { count: added }), 'success');
-        link = '';
+        // (What was typed since, and what did not go in, stays.)
+        if (link === asked) link = left.join(' ');
         await load();
       } else if (added === 0) toast(t('watch.addInvalid'), 'warning');
     } catch (e) {
@@ -179,7 +187,7 @@
         toast(describeError(e), 'error');
       }
       if (!text) return;
-      const added = await addLinks(text);
+      const { added } = await addLinks(text);
       // (None at all: what is wrong with the links was said.)
       if (added !== null)
         toast(t('watch.addedCount', { count: added }), added ? 'success' : 'info');
@@ -554,6 +562,11 @@
       grid-column: 2 / -1;
       flex-wrap: wrap-reverse;
       padding: 0;
+    }
+    /* The switch comes first, under the name: the buttons beside it only show
+       under the mouse. */
+    .auto {
+      order: -1;
     }
     .bottom:has(.quiet) .actions {
       margin-left: -10px;

@@ -151,6 +151,16 @@ All notable changes to Pawchive Downloader. The format follows
 - The small pictures under the viewer go along with the picture on show.
 - Channels in the watchlist are named whole on phones.
 - A button pressed with the keyboard keeps the keyboard's place while it works.
+- Nothing typed is lost any more: links that could not be added stay in the
+  field, and so do those typed while others are looked up. "Make a PDF" keeps
+  the picks when you look at another page, and a folder template is saved when a
+  shortcut leaves the page.
+- A link or file dropped on an open dialog, or a link pasted behind one, changes
+  nothing. Dropped anywhere else, it never takes the place of the app.
+- "Load all" stops when you leave the creator. Space presses the button that has
+  the focus in the picture viewers.
+- Numbers are written as the chosen language does, "1 Posts" and the like are
+  gone, and long words on the download button go on in a second line.
 - **Large backups** can be restored. One of a long history (over 8 MB) was
   written, but not taken back. An export that fails leaves the older file alone.
 - A ZIP or comic whose server cannot be reached waits in the queue and lets

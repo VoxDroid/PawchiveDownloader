@@ -31,6 +31,7 @@
     draftsOf,
     keepOptions,
     movePage,
+    putBack,
     readOptions,
     sums,
     usualFolder,
@@ -38,7 +39,7 @@
     type Page,
   } from './plan';
   import PdfResult from './PdfResult.svelte';
-  import { start } from './start';
+  import { kept, start } from './start';
 
   const MORE = 40;
   /** From here on one PDF is a trouble for many programs. */
@@ -93,7 +94,11 @@
     }
     const known = creators.some((c) => c.key === start.creator);
     if (known) choose(start.creator!, start.post);
-    else if (creators.length) choose(creators[0]!.key);
+    else if (creators.some((c) => c.key === kept.creator)) {
+      choose(kept.creator);
+      drafts = putBack(drafts, kept.drafts);
+      query = kept.query;
+    } else if (creators.length) choose(creators[0]!.key);
     Object.assign(start, { creator: null, post: null });
   }
 
@@ -115,6 +120,7 @@
   onDestroy(() => {
     left = true;
     clearTimeout(timer);
+    if (gallery) Object.assign(kept, { creator, query, drafts: $state.snapshot(drafts) });
   });
 
   const cover = ({ post, pages }: Draft) =>

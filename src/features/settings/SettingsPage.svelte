@@ -94,8 +94,7 @@
     `${s.downloadDir}${sep}${buildArchivePath(s.folderTemplate, s.archiveTemplate, withoutWords(SAMPLE, s.nameRemove)).replaceAll('/', sep)}`,
   );
 
-  const GB = (n: number) =>
-    n === 0 ? t('settings.unlimited') : `${(n / 1024).toLocaleString()} GB`;
+  const GB = (n: number) => (n === 0 ? t('settings.unlimited') : `${fmt.number(n / 1024)} GB`);
   const SPEEDS = [0, 512, 1024, 2048, 5120, 10240, 25600];
   const speedLabel = (kb: number) =>
     kb === 0 ? t('settings.unlimited') : `${fmt.bytes(kb * 1024)}/s`;

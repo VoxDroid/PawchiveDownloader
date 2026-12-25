@@ -2,7 +2,7 @@
   import { siteSrc } from '../../lib/media';
   import { isDiscord, pageUrls, serviceLabel, watchKey, withTag } from '../../lib/urls';
   import { describeError } from '../../ui/state/errors';
-  import { onMount } from 'svelte';
+  import { onDestroy, onMount } from 'svelte';
   import { fade, slide } from 'svelte/transition';
   import { api, openUrl } from '../../lib/api';
   import type { Creator, CreatorView, JobOverrides, Post } from '../../lib/types';
@@ -159,6 +159,9 @@
       if (current === generation) loading = false;
     }
   }
+
+  // (The page was left.)
+  onDestroy(() => (stopAll = true));
 
   async function loadAll() {
     loadingAll = true;

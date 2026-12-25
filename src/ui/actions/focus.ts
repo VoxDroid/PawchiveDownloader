@@ -17,6 +17,10 @@ export function inOtherDialog(box: HTMLElement, event: KeyboardEvent): boolean {
   return event.composedPath().some((el) => el !== box && dialog(el));
 }
 
+/** Whether a key is for the button that has the focus: Space presses it. */
+export const onButton = (event: KeyboardEvent): boolean =>
+  event.target instanceof Element && event.target.closest('button, a') !== null;
+
 /** Keeps Tab going round inside `box`, which always has a button to close it. */
 export function keepTab(box: HTMLElement, event: KeyboardEvent): void {
   const items = [...box.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(

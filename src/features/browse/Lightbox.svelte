@@ -4,7 +4,7 @@
   import { fade } from 'svelte/transition';
   import { openUrl } from '../../lib/api';
   import type { PostFile } from '../../lib/types';
-  import { inOtherDialog, keepTab, takeFocus } from '../../ui/actions/focus';
+  import { inOtherDialog, keepTab, onButton, takeFocus } from '../../ui/actions/focus';
   import { t } from '../../ui/state/app.svelte';
   import { Viewing } from '../../ui/state/viewing.svelte';
   import { swipes } from '../../ui/actions/swipe';
@@ -104,7 +104,7 @@
     if (e.key === 'Escape') onindex(null);
     else if (e.key === 'ArrowRight') step(1);
     else if (e.key === 'ArrowLeft') step(-1);
-    else if (e.key === ' ') {
+    else if (e.key === ' ' && !onButton(e)) {
       e.preventDefault();
       ontoggle?.(file.index);
     } else return;
@@ -162,7 +162,7 @@
       {/if}
       {#key file.index}
         {#if clip}
-          <!-- svelte-ignore a11y_media_has_caption -->
+          <!-- svelte-ignore a11y_media_has_caption, a11y_autoplay -->
           <video
             src={siteSrc(clip)}
             use:swipes={touch}

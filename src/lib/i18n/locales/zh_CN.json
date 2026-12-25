@@ -1263,5 +1263,8 @@
   "stats.filesOf_other": "文件",
   "stats.postsOf_other": "帖子",
   "stats.creatorsOf_other": "创作者",
-  "stats.downloadsOf_other": "下载任务"
+  "stats.downloadsOf_other": "下载任务",
+  "history.jobsOf_other": "下载次数",
+  "history.postsOf_other": "已保存帖子",
+  "history.filesOf_other": "已记录文件"
 }

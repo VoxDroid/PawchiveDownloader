@@ -78,6 +78,21 @@ export function draftsOf(gallery: Gallery, creator: string, post: string | null)
     .reverse();
 }
 
+/** Picks and order as they were before, for the posts and pictures still there. */
+export function putBack(drafts: Draft[], before: Draft[]): Draft[] {
+  const old = new Map(before.map((d) => [d.post.key, d]));
+  return drafts.map((draft) => {
+    const was = old.get(draft.post.key);
+    if (!was) return draft;
+    const place = new Map(was.pages.map((p, i) => [p.file.path, { i, on: p.on }]));
+    const at = (p: Page) => place.get(p.file.path)?.i ?? was.pages.length;
+    const pages = draft.pages
+      .map((p) => ({ ...p, on: place.get(p.file.path)?.on ?? true }))
+      .sort((a, b) => at(a) - at(b));
+    return { ...draft, on: was.on, open: was.open, pages };
+  });
+}
+
 /** The drafts something is taken from. */
 export const chosen = (drafts: Draft[]) => drafts.filter((d) => d.on && d.pages.some((p) => p.on));
 

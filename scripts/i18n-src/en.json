@@ -801,5 +801,8 @@
   "stats.filesOf": ["File", "Files"],
   "stats.postsOf": ["Post", "Posts"],
   "stats.creatorsOf": ["Creator", "Creators"],
-  "stats.downloadsOf": ["Download", "Downloads"]
+  "stats.downloadsOf": ["Download", "Downloads"],
+  "history.jobsOf": ["Download", "Downloads"],
+  "history.postsOf": ["Post saved", "Posts saved"],
+  "history.filesOf": ["File remembered", "Files remembered"]
 }

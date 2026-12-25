@@ -2,7 +2,8 @@
  * Keeps what a web page does, and a program does not, out of the window:
  * reloading, printing, the browser's own search bar, saving the page, opening
  * a link of the app in a window of its own, dragging pictures and links about,
- * scrolling with the wheel button held.
+ * opening what is dropped in place of the app, scrolling with the wheel button
+ * held.
  */
 
 const KEYS = new Set(['F3', 'F5', 'F7']);
@@ -28,6 +29,13 @@ export function feelNative(on: Window): void {
     if (!inText(event.target)) event.preventDefault();
   });
   on.addEventListener('dragstart', (event) => event.preventDefault());
+  // What takes links and files has seen the event by now. Text can still be
+  // dropped in a field.
+  for (const type of ['dragover', 'drop'] as const)
+    on.addEventListener(type, (event) => {
+      const field = event.target instanceof Element && event.target.closest('input, textarea');
+      if (!field || event.dataTransfer?.types.includes('Files')) event.preventDefault();
+    });
   on.addEventListener('mousedown', (event) => {
     if (event.button === 1) event.preventDefault();
   });

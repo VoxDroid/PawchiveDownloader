@@ -756,5 +756,8 @@
   "stats.filesOf": "파일",
   "stats.postsOf": "게시물",
   "stats.creatorsOf": "크리에이터",
-  "stats.downloadsOf": "다운로드"
+  "stats.downloadsOf": "다운로드",
+  "history.jobsOf": "다운로드",
+  "history.postsOf": "저장한 게시물",
+  "history.filesOf": "기억한 파일"
 }

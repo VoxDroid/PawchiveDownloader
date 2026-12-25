@@ -181,10 +181,15 @@
     }
   }
 
+  /** Let go over an open dialog, it would take that away with all in it. */
+  const inDialog = (event: DragEvent) =>
+    (event.target as Element).closest('[aria-modal="true"], .scrim') !== null;
+
   // Links dragged from a browser onto the window, or a file someone wants to
   // know the post of.
   function ondragover(event: DragEvent) {
     if (
+      inDialog(event) ||
       !event.dataTransfer?.types.some(
         (t) => t === 'text/uri-list' || t === 'text/plain' || t === 'Files',
       )
@@ -195,6 +200,7 @@
   }
 
   async function ondrop(event: DragEvent) {
+    if (inDialog(event)) return;
     event.preventDefault();
     dragging = false;
     const data = event.dataTransfer;

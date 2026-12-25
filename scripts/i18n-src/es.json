@@ -807,5 +807,8 @@
   "stats.filesOf": ["Archivo", "Archivos"],
   "stats.postsOf": ["Publicación", "Publicaciones"],
   "stats.creatorsOf": ["Creador", "Creadores"],
-  "stats.downloadsOf": ["Descarga", "Descargas"]
+  "stats.downloadsOf": ["Descarga", "Descargas"],
+  "history.jobsOf": ["Descarga", "Descargas"],
+  "history.postsOf": ["Publicación guardada", "Publicaciones guardadas"],
+  "history.filesOf": ["Archivo recordado", "Archivos recordados"]
 }

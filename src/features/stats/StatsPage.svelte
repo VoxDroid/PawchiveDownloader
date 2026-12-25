@@ -93,15 +93,15 @@
 {:else}
   <Numbers
     items={[
-      { value: stats.files.toLocaleString(), label: t('stats.filesOf', { count: stats.files }) },
+      { value: fmt.number(stats.files), label: t('stats.filesOf', { count: stats.files }) },
       { value: fmt.bytes(stats.bytes), label: t('stats.size') },
-      { value: stats.posts.toLocaleString(), label: t('stats.postsOf', { count: stats.posts }) },
+      { value: fmt.number(stats.posts), label: t('stats.postsOf', { count: stats.posts }) },
       {
-        value: stats.creators.toLocaleString(),
+        value: fmt.number(stats.creators),
         label: t('stats.creatorsOf', { count: stats.creators }),
       },
       {
-        value: stats.downloads.toLocaleString(),
+        value: fmt.number(stats.downloads),
         label: t('stats.downloadsOf', { count: stats.downloads }),
       },
     ]}
@@ -153,7 +153,7 @@
             {#each stats.months as m (m.month)}
               <tr>
                 <td>{m.month}</td>
-                <td class="mono-num">{m.files.toLocaleString()}</td>
+                <td class="mono-num">{fmt.number(m.files)}</td>
                 <td class="mono-num">{fmt.bytes(m.bytes)}</td>
               </tr>
             {/each}
@@ -185,7 +185,7 @@
             <li>
               <span class="kind">{t(`category.${kind}` as never)}</span>
               <span class="track"><span style:width="{(n / kindPeak) * 100}%"></span></span>
-              <span class="mono-num">{n.toLocaleString()}</span>
+              <span class="mono-num">{fmt.number(n)}</span>
             </li>
           {/each}
         </ul>

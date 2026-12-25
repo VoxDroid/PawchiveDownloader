@@ -94,7 +94,12 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_opener::init())
-        .plugin(tauri_plugin_notification::init());
+        .plugin(tauri_plugin_notification::init())
+        .plugin(
+            tauri::plugin::Builder::<_, ()>::new("stay-home")
+                .on_navigation(|_, url| is_home(url))
+                .build(),
+        );
     #[cfg(desktop)]
     let builder = builder
         .plugin(tauri_plugin_autostart::init(
@@ -433,6 +438,18 @@ fn wire<R: Runtime>(handle: &tauri::AppHandle<R>, core: &Arc<Core>) {
     let tauri::async_runtime::RuntimeHandle::Tokio(runtime) = tauri::async_runtime::handle();
     core.engine.attach_runtime(runtime);
     handle.manage(Arc::clone(core));
+}
+
+/// Whether an address is a page of the app. Its window shows nothing else,
+/// whatever is dropped on it or a page asks for.
+fn is_home(url: &tauri::Url) -> bool {
+    let local =
+        |host: &str| host == "tauri.localhost" || cfg!(debug_assertions) && host == "localhost";
+    match url.scheme() {
+        "tauri" | "about" => true,
+        "http" | "https" => url.host_str().is_some_and(local),
+        _ => false,
+    }
 }
 
 /// Writes a report for any panic to `crash-<time>.txt` in the log folder.
@@ -971,6 +988,27 @@ mod tests {
             options: Default::default(),
         });
         wait_until("the app to quit", || core.cancel.is_cancelled());
+    }
+
+    #[test]
+    fn the_window_shows_the_app_and_nothing_else() {
+        let home = |url: &str| is_home(&url.parse().unwrap());
+        for page in [
+            "tauri://localhost/index.html",
+            "http://tauri.localhost/#library",
+            "https://tauri.localhost/",
+            "about:blank",
+        ] {
+            assert!(home(page), "{page}");
+        }
+        for other in [
+            "https://pawchive.pw/patreon/user/1",
+            "http://tauri.localhost.example/",
+            "file:///C:/a.html",
+            "data:text/html,x",
+        ] {
+            assert!(!home(other), "{other}");
+        }
     }
 
     #[test]

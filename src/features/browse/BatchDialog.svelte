@@ -74,8 +74,9 @@
 
   async function queue() {
     busy = true;
+    const asked = batch.text;
     try {
-      const results = await api.queueLinks(batch.text, { mode });
+      const results = await api.queueLinks(asked, { mode });
       const added = new Set(results.filter((r) => r.jobId && !r.duplicate).map((r) => r.jobId));
       const already = results.some((r) => r.duplicate);
       const showQueue = { label: t('nav.downloads'), run: () => go('downloads') };
@@ -90,11 +91,12 @@
           t('batch.failed', { count: failed.length, error: describeError(failed[0]?.error) }),
           'warning',
         );
-        // Nothing went in: the links stay so they can be fixed or tried again.
-        if (!added.size && !already) return;
       }
-      batch.close();
-      batch.text = '';
+      // Links typed since are for the next time.
+      if (batch.text !== asked) return;
+      // What did not go in stays, to be fixed or tried again.
+      batch.text = failed.map((r) => r.url).join('\n');
+      if (!failed.length) batch.close();
     } catch (e) {
       toast(describeError(e), 'error');
     } finally {
@@ -124,8 +126,8 @@
   <div class="row">
     <span class="summary mono-num">
       {#if parsed.length}
-        <Icon name="account" />{t('batch.creators', { count: creators })}
-        <Icon name="document" />{t('batch.posts', { count: posts })}
+        <span class="count"><Icon name="account" />{t('batch.creators', { count: creators })}</span>
+        <span class="count"><Icon name="document" />{t('batch.posts', { count: posts })}</span>
       {:else}
         {t('batch.none')}
       {/if}
@@ -198,11 +200,20 @@
     display: inline-flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 6px;
+    gap: 6px 16px;
     font-size: var(--fs-sm);
     color: var(--text-dim);
   }
-  .summary :global(.icon:not(:first-child)) {
-    margin-left: 10px;
+  .count {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  /* In a low window the choices below need the room more. */
+  @media (max-height: 740px) {
+    .links {
+      height: 84px;
+      min-height: 84px;
+    }
   }
 </style>

@@ -1263,5 +1263,8 @@
   "stats.filesOf_other": "ファイル",
   "stats.postsOf_other": "投稿",
   "stats.creatorsOf_other": "クリエイター",
-  "stats.downloadsOf_other": "ダウンロード"
+  "stats.downloadsOf_other": "ダウンロード",
+  "history.jobsOf_other": "ダウンロード",
+  "history.postsOf_other": "保存した投稿",
+  "history.filesOf_other": "記録済みファイル"
 }

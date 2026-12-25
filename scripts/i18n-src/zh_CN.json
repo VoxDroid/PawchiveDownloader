@@ -756,5 +756,8 @@
   "stats.filesOf": "文件",
   "stats.postsOf": "帖子",
   "stats.creatorsOf": "创作者",
-  "stats.downloadsOf": "下载任务"
+  "stats.downloadsOf": "下载任务",
+  "history.jobsOf": "下载次数",
+  "history.postsOf": "已保存帖子",
+  "history.filesOf": "已记录文件"
 }

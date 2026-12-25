@@ -88,15 +88,21 @@
   async function add() {
     if (!link.trim()) return;
     adding = true;
+    const asked = link;
+    const left: string[] = [];
+    // (What was typed since, and what did not go in, stays.)
+    const empty = () => {
+      if (link === asked) link = left.join(' ');
+    };
     try {
-      const links = await api.parseLinks(link);
+      const links = await api.parseLinks(asked);
       // Each favorite once, and none that is there already: those would be
       // looked up on the site for nothing and counted as added.
       const have = new Set((items ?? []).map((f) => f.key));
       let added = 0;
       let already = 0;
       const failed: unknown[] = [];
-      for (const { ref } of links) {
+      for (const { ref, url } of links) {
         if (ref.kind !== 'post' && ref.kind !== 'creator') continue;
         const key =
           ref.kind === 'post'
@@ -112,15 +118,16 @@
           added += 1;
         } catch (e) {
           failed.push(e);
+          left.push(url);
         }
       }
       if (added) {
         toast(t('favorites.addedCount', { count: added }), 'success');
-        link = '';
+        empty();
         await load();
       } else if (already) {
         toast(t('favorites.already'), 'info');
-        link = '';
+        empty();
       } else if (!failed.length) toast(t('favorites.invalid'), 'warning');
       if (failed.length) {
         const error = describeError(failed[0]);

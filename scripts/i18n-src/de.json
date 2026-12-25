@@ -819,5 +819,8 @@
   "stats.filesOf": ["Datei", "Dateien"],
   "stats.postsOf": ["Beitrag", "Beiträge"],
   "stats.creatorsOf": ["Creator", "Creator"],
-  "stats.downloadsOf": ["Download", "Downloads"]
+  "stats.downloadsOf": ["Download", "Downloads"],
+  "history.jobsOf": ["Download", "Downloads"],
+  "history.postsOf": ["Gespeicherter Beitrag", "Gespeicherte Beiträge"],
+  "history.filesOf": ["Gemerkte Datei", "Gemerkte Dateien"]
 }

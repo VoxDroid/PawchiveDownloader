@@ -19,7 +19,7 @@
   import { describeError } from '../../ui/state/errors';
   import { openLink } from '../../ui/state/router.svelte';
   import { toast } from '../../ui/state/toasts.svelte';
-  import { inOtherDialog, keepTab, takeFocus } from '../../ui/actions/focus';
+  import { inOtherDialog, keepTab, onButton, takeFocus } from '../../ui/actions/focus';
   import Icon from '../../ui/components/Icon.svelte';
   import IconButton from '../../ui/components/IconButton.svelte';
   import Spinner from '../../ui/components/Spinner.svelte';
@@ -115,7 +115,7 @@
     if (e.key === 'Escape') close();
     else if (e.key === 'ArrowRight') step(1);
     else if (e.key === 'ArrowLeft') step(-1);
-    else if (e.key === ' ') {
+    else if (e.key === ' ' && !onButton(e)) {
       if (file?.kind === 'video' && video) {
         if (video.paused) void video.play();
         else video.pause();
@@ -221,7 +221,7 @@
             {...touch}
           />
         {:else}
-          <!-- svelte-ignore a11y_media_has_caption -->
+          <!-- svelte-ignore a11y_media_has_caption, a11y_autoplay -->
           <video
             bind:this={video}
             use:swipes={touch}

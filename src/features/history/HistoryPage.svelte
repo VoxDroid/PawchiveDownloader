@@ -176,10 +176,10 @@
       ? [
           {
             value: fmt.number(stats.history),
-            label: t('history.statJobs'),
+            label: t('history.jobsOf', { count: stats.history }),
           },
-          { value: fmt.number(stats.posts), label: t('history.statPosts') },
-          { value: fmt.number(stats.files), label: t('history.statFiles') },
+          { value: fmt.number(stats.posts), label: t('history.postsOf', { count: stats.posts }) },
+          { value: fmt.number(stats.files), label: t('history.filesOf', { count: stats.files }) },
           { value: fmt.bytes(entries!.reduce((sum, e) => sum + e.bytes, 0)), label: '' },
         ]
       : undefined,

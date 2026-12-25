@@ -1364,5 +1364,11 @@
   "stats.creatorsOf_one": "Creator",
   "stats.creatorsOf_other": "Creators",
   "stats.downloadsOf_one": "Download",
-  "stats.downloadsOf_other": "Downloads"
+  "stats.downloadsOf_other": "Downloads",
+  "history.jobsOf_one": "Download",
+  "history.jobsOf_other": "Downloads",
+  "history.postsOf_one": "Post saved",
+  "history.postsOf_other": "Posts saved",
+  "history.filesOf_one": "File remembered",
+  "history.filesOf_other": "Files remembered"
 }

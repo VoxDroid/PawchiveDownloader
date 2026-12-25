@@ -121,7 +121,7 @@
             <span class="sep">/</span>
             {t('search.listAge', {
               when: fmt.relative(result.fetchedAt),
-              size: result.size.toLocaleString(),
+              size: fmt.number(result.size),
             })}
           {/if}
         </p>
@@ -207,7 +207,7 @@
               </span>
             </span>
             <span class="stat mono-num" data-tip={t('search.favorited')}>
-              <Icon name="heart" />{c.favorited.toLocaleString()}
+              <Icon name="heart" />{fmt.number(c.favorited)}
             </span>
             <span class="stat updated faint">
               {c.updated ? fmt.relative(c.updated) : ''}

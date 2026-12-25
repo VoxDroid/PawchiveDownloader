@@ -97,16 +97,14 @@
     align-items: center;
     gap: 6px;
     min-height: 36px;
-    padding: 4px 8px;
-    border-radius: var(--radius-md);
-    border: 1px solid var(--border);
-    background: var(--bg-elev-2);
+    padding: 4px 2px;
+    border: 0;
+    border-bottom: 2px solid var(--border-strong);
     cursor: text;
     transition: border-color var(--dur-fast) var(--ease);
   }
   .terms:focus-within {
-    border-color: var(--accent);
-    box-shadow: var(--focus-ring);
+    border-color: var(--second);
   }
   .term {
     display: inline-flex;

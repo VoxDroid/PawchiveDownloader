@@ -547,7 +547,13 @@
     align-items: stretch;
   }
   :global(.compact) .bar .go :global(.btn.primary) {
-    height: 54px;
+    height: auto;
+    min-height: 54px;
+    padding-block: 6px;
     font-size: var(--fs-lg);
+  }
+  :global(.compact) .bar .go :global(.btn.primary .label) {
+    white-space: normal;
+    line-height: 1.15;
   }
 </style>

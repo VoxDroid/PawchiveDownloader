@@ -756,5 +756,8 @@
   "stats.filesOf": "ファイル",
   "stats.postsOf": "投稿",
   "stats.creatorsOf": "クリエイター",
-  "stats.downloadsOf": "ダウンロード"
+  "stats.downloadsOf": "ダウンロード",
+  "history.jobsOf": "ダウンロード",
+  "history.postsOf": "保存した投稿",
+  "history.filesOf": "記録済みファイル"
 }

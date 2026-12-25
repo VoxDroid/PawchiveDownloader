@@ -1465,5 +1465,14 @@
   "stats.filesOf_many": "Arquivos",
   "stats.postsOf_many": "Publicações",
   "stats.creatorsOf_many": "Criadores",
-  "stats.downloadsOf_many": "Downloads"
+  "stats.downloadsOf_many": "Downloads",
+  "history.jobsOf_one": "Download",
+  "history.jobsOf_other": "Downloads",
+  "history.postsOf_one": "Publicação salva",
+  "history.postsOf_other": "Publicações salvas",
+  "history.filesOf_one": "Arquivo lembrado",
+  "history.filesOf_other": "Arquivos lembrados",
+  "history.jobsOf_many": "Downloads",
+  "history.postsOf_many": "Publicações salvas",
+  "history.filesOf_many": "Arquivos lembrados"
 }
