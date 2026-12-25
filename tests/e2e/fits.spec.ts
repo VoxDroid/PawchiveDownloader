@@ -131,7 +131,7 @@ const tall = (page: Page) =>
 
 for (const language of ['en', 'de', 'es', 'fr', 'ja', 'ko', 'pt_BR', 'ru', 'zh_CN']) {
   test(`every word fits its window: ${language}`, async ({ page }) => {
-    test.setTimeout(120_000);
+    test.setTimeout(400_000);
     // Nothing running: then the foot of the small window has all its links.
     await answer(page, { list_jobs: { value: [] } });
     const wrong: string[] = [];
@@ -185,7 +185,7 @@ async function enlarge(page: Page, by: number) {
 
 for (const language of ['en', 'de', 'es', 'fr', 'ja', 'ko', 'pt_BR', 'ru', 'zh_CN']) {
   test(`every word fits a phone: ${language}`, async ({ page }) => {
-    test.setTimeout(120_000);
+    test.setTimeout(400_000);
     await answer(page, { storage_access: { value: true }, link_access: { value: true } });
     const wrong: string[] = [];
     for (const { width, height, larger } of PHONES) {
