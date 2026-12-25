@@ -1041,6 +1041,8 @@ pub fn comments_text(
         let pad = "    ".repeat(depth);
         let who = c.commenter_name.as_deref().unwrap_or("Anonymous");
         let when = c.published.as_deref().unwrap_or("").replace('T', " ");
+        // (To the second: some sites say it to the millionth.)
+        let when = when.split('.').next().unwrap_or_default();
         out.push_str(&format!("\n{pad}{who}  {when}\n"));
         for line in html_to_text(c.content.as_deref().unwrap_or("")).lines() {
             out.push_str(&format!("{pad}{line}\n"));

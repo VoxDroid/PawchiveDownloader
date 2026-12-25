@@ -216,6 +216,8 @@ All notable changes to Pawchive Downloader. The format follows
   message with a button took most of the screen, "Allow" was under the button
   below at the first start, and with the keyboard up on a phone held sideways
   the field was hidden.
+- Linux: on a desktop without a place for tray icons, closing the window ends the
+  app instead of hiding it where nobody finds it.
 - **Large backups** can be restored. One of a long history (over 8 MB) was
   written, but not taken back. On a computer, an export that fails leaves the
   older file alone.

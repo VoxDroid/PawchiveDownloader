@@ -447,6 +447,25 @@ fn opens_window(event: &TrayIconEvent) -> bool {
     )
 }
 
+/// Whether tray icons are shown. Some Linux desktops (GNOME by itself) have no
+/// place for them, and a window closed into it could not be brought back.
+#[cfg(all(target_os = "linux", not(test)))]
+fn has_tray() -> bool {
+    let bus = "org.freedesktop.DBus";
+    let asked = std::process::Command::new("gdbus")
+        .args(["call", "--session", "--dest", bus, "--object-path"])
+        .args(["/org/freedesktop/DBus", "--method"])
+        .arg(format!("{bus}.NameHasOwner"))
+        .arg("org.kde.StatusNotifierWatcher")
+        .output();
+    !asked.is_ok_and(|a| String::from_utf8_lossy(&a.stdout).contains("false"))
+}
+
+#[cfg(all(desktop, any(not(target_os = "linux"), test)))]
+fn has_tray() -> bool {
+    true
+}
+
 /// Keeps the window open in the tray when the user closes it, if asked to.
 #[cfg(desktop)]
 pub fn on_window_event<R: Runtime>(window: &tauri::Window<R>, event: &WindowEvent) {
@@ -458,7 +477,7 @@ pub fn on_window_event<R: Runtime>(window: &tauri::Window<R>, event: &WindowEven
         let Some(core) = app.try_state::<Arc<Core>>() else {
             return;
         };
-        if core.settings().close_to_tray {
+        if core.settings().close_to_tray && has_tray() {
             api.prevent_close();
             let _ = window.hide();
             if !TRAY_HINT_SHOWN.swap(true, Ordering::Relaxed) && core.engine.busy_count() > 0 {
