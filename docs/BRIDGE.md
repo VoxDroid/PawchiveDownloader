@@ -70,6 +70,11 @@ way without its token and sends the token only to the one that has its proof.
 The port keeps a program on one port from passing the app's proof on from
 another. Without a fitting nonce `proofs` is empty; older versions leave it out.
 
+Whoever gets the pairing code can have the pairing. The app that shows a code
+is running, so the extension asks all three ports first, and when more than one
+answers as the app it sends the code to none. It remembers the port and version
+only of an app it is paired with.
+
 `JobRequest` already exists on both sides with the same shape, so the
 extension can send exactly what its own engine would have run. Its
 `options.downloadDir` is ignored: files from the browser always go to the

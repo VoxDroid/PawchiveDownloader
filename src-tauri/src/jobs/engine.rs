@@ -195,6 +195,11 @@ impl State {
         let mut item = item.clone();
         let theirs = |t: &String| self.held_by_another(Path::new(t), &me);
         item.target = item.target.filter(|t| !theirs(t));
+        // An archive's go with those of its job (`clear_staging`).
+        let zip = matches!(item.kind, ItemKind::Zip { .. });
+        if zip && self.jobs.iter().any(|j| j.id == job_id) {
+            return;
+        }
         // The same link in the same folder: its parts have the same mark.
         let shared = match &item.kind {
             ItemKind::External { url, .. } => self.jobs.iter().any(|j| {
@@ -215,14 +220,24 @@ impl State {
 
     /// Deletes the folder a job that is over put its archives together in,
     /// once nothing writes there any more.
-    fn clear_staging(&self, job_id: &str) {
+    fn clear_staging(&mut self, job_id: &str) {
         let mine = format!("{job_id}/");
-        let over = |j: &&Job| j.id == job_id && j.status.finished();
-        let Some(job) = self.jobs.iter().find(over) else {
-            return;
-        };
         if self.active.keys().any(|k| k.starts_with(&mine)) {
             return;
+        }
+        let over = |j: &&mut Job| j.id == job_id && j.status.finished();
+        let Some(job) = self.jobs.iter_mut().find(over) else {
+            return;
+        };
+        // What is still there did not get into its archive: tried again, it is
+        // fetched again.
+        for item in &mut job.items {
+            let folder = Engine::staging_dir(&job.options, job_id, &item.id);
+            if let ItemKind::Zip { entries, .. } = &mut item.kind {
+                for (i, e) in entries.iter_mut().enumerate() {
+                    e.fetched &= !folder.join(format!("{i}.bin")).exists();
+                }
+            }
         }
         let all = Path::new(&job.options.download_dir).join(STAGING);
         let _ = std::fs::remove_dir_all(all.join(job_id));
@@ -8982,6 +8997,40 @@ mod tests {
         let told = run(&rig.core, "b", "z.zip").await;
         assert!(told.starts_with("done"), "{told}");
         // (What an archive has is never thrown away.)
+        let all = ["1 (1).png new", "1.png old", "2.png two"];
+        assert_eq!(inside(&archive), all);
+    }
+
+    /// Download again, the network goes, the job is cancelled and tried again.
+    #[tokio::test]
+    async fn a_cancelled_download_again_still_fetches_anew() {
+        let rig = rig().await;
+        rig.serve("/1.png", b"old").await;
+        let one = || entry("1.png", Some("https://n1.pawchive.pw/1.png"));
+        queue(&rig.core, "a", vec![zip("z.zip", vec![one()])]);
+        assert!(run(&rig.core, "a", "z.zip").await.starts_with("done"));
+        let archive = rig.out().join("A/z.zip");
+        rig.core.engine.state.lock().reserved.clear();
+
+        rig.server.reset().await;
+        rig.serve("/1.png", b"new").await;
+        rig.serve("/2.png", b"two").await;
+        let gone = entry("2.png", Some("http://127.0.0.1:1/2.png"));
+        let mut again = zip("z.zip", vec![one(), gone]);
+        again.force = true;
+        queue(&rig.core, "b", vec![again]);
+        assert_eq!(run(&rig.core, "b", "z.zip").await, "failed Offline");
+        // Cancel, then Retry: the fetched files were thrown away with the job.
+        rig.core.engine.act("b", JobAction::Cancel);
+        rig.core.engine.act("b", JobAction::Retry);
+        rig.core.engine.state.lock().reserved.clear();
+        rig.core.engine.with_item("b", "z.zip", |i| {
+            if let ItemKind::Zip { entries, .. } = &mut i.kind {
+                entries[1].source = Some(source("https://n1.pawchive.pw/2.png", "2.png"));
+            }
+        });
+        let told = run(&rig.core, "b", "z.zip").await;
+        assert!(told.starts_with("done"), "{told}");
         let all = ["1 (1).png new", "1.png old", "2.png two"];
         assert_eq!(inside(&archive), all);
     }
