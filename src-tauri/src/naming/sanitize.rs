@@ -129,29 +129,30 @@ pub fn sanitize_path(input: &str) -> String {
     fit_path_length(segments)
 }
 
-/// Shortens the longest folder names first until the whole path fits.
+/// So much of the path is for the file name. The folders share the rest,
+/// whatever the file is called: all files of a post are in one.
+const FILE_ROOM: usize = 60;
+
+/// Shortens the longest folder names until they fit, then the file name.
 fn fit_path_length(mut segments: Vec<String>) -> String {
-    let total = |s: &Vec<String>| s.iter().map(|x| char_len(x)).sum::<usize>() + s.len() - 1;
-    while total(&segments) > MAX_PATH_LENGTH {
-        let last = segments.len() - 1;
+    let file = segments.pop().unwrap_or_default();
+    let room = MAX_PATH_LENGTH - FILE_ROOM;
+    // (With the slash after each.)
+    let total = |s: &[String]| s.iter().map(|x| char_len(x) + 1).sum::<usize>();
+    while total(&segments) > room {
         let mut longest = 0;
-        for i in 1..last {
+        for i in 1..segments.len() {
             if char_len(&segments[i]) > char_len(&segments[longest]) {
                 longest = i;
             }
         }
         let current = segments[longest].clone();
-        let excess = total(&segments) - MAX_PATH_LENGTH;
+        let excess = total(&segments) - room;
         let target = char_len(&current).saturating_sub(excess).max(8);
         if target >= char_len(&current) {
-            // Folders are already minimal: shorten the file name itself.
-            let len = char_len(&segments[last]);
-            segments[last] =
-                truncate_keeping_extension(&segments[last], len.saturating_sub(excess).max(16));
-            while total(&segments) > MAX_PATH_LENGTH && segments.len() > 2 {
-                segments.remove(1);
-            }
-            break;
+            // All of them are that short: those in the middle go.
+            segments.remove(1);
+            continue;
         }
         // A folder: one name alone is short enough already. A cleaned name
         // starts with neither a space nor a dot, so something is left.
@@ -159,6 +160,8 @@ fn fit_path_length(mut segments: Vec<String>) -> String {
             .trim_end_matches(|c: char| c.is_whitespace() || c == '.')
             .to_string();
     }
+    let left = MAX_PATH_LENGTH - total(&segments);
+    segments.push(truncate_keeping_extension(&file, left));
     segments.join("/")
 }
 
@@ -212,19 +215,35 @@ mod tests {
         // trailing one, so the folder written would not be the one asked for).
         let dotted = format!(
             "{}.{}/{}/file.png",
-            "a".repeat(109),
-            "b".repeat(10),
+            "a".repeat(57),
+            "b".repeat(62),
             "c".repeat(120)
         );
         let dotted_out = sanitize_path(&dotted);
         assert!(dotted_out.chars().count() <= MAX_PATH_LENGTH);
-        assert_eq!(dotted_out.split('/').next().unwrap(), "a".repeat(109));
+        assert_eq!(dotted_out.split('/').next().unwrap(), "a".repeat(57));
         // Deep nesting of short folders still fits: middle folders go first.
         let deep = format!("{}/file.png", vec!["abcdefgh"; 35].join("/"));
         let deep_out = sanitize_path(&deep);
         assert!(deep_out.chars().count() <= MAX_PATH_LENGTH, "{deep_out}");
         assert!(deep_out.starts_with("abcdefgh/"));
         assert!(deep_out.ends_with("/abcdefgh/file.png"));
+    }
+
+    /// Files with short and long names of one post are in one folder.
+    #[test]
+    fn the_folder_does_not_depend_on_the_file() {
+        for post in [100, 120] {
+            let folder = format!("Pawchive/{}/{}", "c".repeat(60), "p".repeat(post));
+            let folder_of = |file: &str| {
+                let path = sanitize_path(&format!("{folder}/{file}"));
+                assert!(path.chars().count() <= MAX_PATH_LENGTH);
+                path.rsplit_once('/').unwrap().0.to_string()
+            };
+            let long = format!("02_{}.png", "n".repeat(110));
+            assert_eq!(folder_of("01.png"), folder_of(&long));
+            assert_eq!(folder_of("01.png") == folder, post == 100);
+        }
     }
 
     #[test]

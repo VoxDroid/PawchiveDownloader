@@ -168,16 +168,32 @@ struct State {
 /// The part file of a file behind an outside link: named after the link too,
 /// so what one link left is never continued with the file of another.
 fn hosted_part_path(target: &Path, link: &str) -> PathBuf {
-    let of = hex::encode(&Sha256::digest(link.as_bytes())[..4]);
     let mut name = target.file_name().unwrap_or_default().to_os_string();
-    name.push(format!(".{of}"));
+    name.push(mark_of(link));
     part_path(&target.with_file_name(name))
+}
+
+/// What the part files of a link have in their names.
+fn mark_of(link: &str) -> String {
+    format!(".{}", hex::encode(&Sha256::digest(link.as_bytes())[..4]))
 }
 
 impl State {
     /// Whether another item than `me` writes to this file now, or will.
     fn held_by_another(&self, path: &Path, me: &str) -> bool {
         self.reserved.get(&fold(path)).is_some_and(|o| o != me)
+    }
+
+    /// Deletes what the failed files of a job that leaves the list had so
+    /// far, unless another download goes on with it.
+    fn clean_up(&self, job: &Job) {
+        for item in job.items.iter().filter(|i| i.status == ItemStatus::Failed) {
+            let at = Path::new(&job.options.download_dir).join(&item.path);
+            let at = fold(item.target.as_deref().map_or(&at, |t| Path::new(t)));
+            if !self.reserved.keys().any(|held| held.starts_with(&at)) {
+                remove_partial(&job.options, &job.id, item);
+            }
+        }
     }
 
     /// Lets go of the names these items took.
@@ -726,6 +742,12 @@ impl Engine {
                 stats.total_bytes += total.max(bytes);
                 if total > 0 {
                     stats.partial += (bytes as f64 / total as f64).min(1.0);
+                }
+            }
+            // Those that go on later keep what they have, on the bar as well.
+            for item in job.items.iter().filter(|i| i.status == ItemStatus::Pending) {
+                if item.total_bytes > 0 {
+                    stats.partial += (item.bytes as f64 / item.total_bytes as f64).min(1.0);
                 }
             }
             let samples = state.speed.entry(job.id.clone()).or_default();
@@ -2497,7 +2519,16 @@ impl Engine {
         ));
         let root = Path::new(&options.download_dir);
         let folder = root.join(&item.path);
-        let total: u64 = files.iter().filter_map(|f| f.size).sum();
+        let dropbox = crate::hosts::detect(link) == Some(crate::hosts::Host::Dropbox);
+        // Files of a size that is not wanted stay out.
+        let sizes = item.sizes.filter(|_| !item.force);
+        let wanted = |f: &crate::hosts::HostFile| match (sizes, f.size) {
+            (Some(sizes), Some(size)) => sizes.allow(size),
+            _ => true,
+        };
+        let known = files.iter().filter(|f| wanted(f)).filter_map(|f| f.size);
+        let total: u64 = known.sum();
+        let mut unwanted = 0;
         let mut done = 0u64;
         // Two files of a shared folder can have the same name: the second is
         // numbered instead of replacing the first. The same order every
@@ -2509,6 +2540,10 @@ impl Engine {
         for (i, f) in files.iter().enumerate() {
             if cancel.is_cancelled() {
                 return Err(FetchError::Cancelled);
+            }
+            if !wanted(f) {
+                unwanted += 1;
+                continue;
             }
             let name = if f.name.is_empty() {
                 format!("file-{}", i + 1)
@@ -2577,20 +2612,26 @@ impl Engine {
                     .total
                     .store(total.saturating_sub(done), Ordering::Relaxed);
             }
-            let (bytes, offered) = self
+            let fetched = self
                 .fetcher
-                .fetch_with(&f.url, &part, &name, &f.headers, progress, cancel)
-                .await
-                .map_err(|e| match e {
-                    // Mega's free transfer quota is used up (per connection,
-                    // reset within hours); the part is kept and resumed.
-                    FetchError::Status(509) if f.mega.is_some() => FetchError::Network(
-                        "Mega's free transfer quota is used up for now; the download goes on \
+                .fetch_with(&f.url, &part, &name, &f.headers, sizes, progress, cancel)
+                .await;
+            if matches!(fetched, Err(FetchError::Size)) {
+                unwanted += 1;
+                continue;
+            }
+            let (bytes, offered) = fetched.map_err(|e| match e {
+                // Dropbox has a page for what is not there any more.
+                FetchError::NotAFile if dropbox => FetchError::Status(404),
+                // Mega's free transfer quota is used up (per connection,
+                // reset within hours); the part is kept and resumed.
+                FetchError::Status(509) if f.mega.is_some() => FetchError::Network(
+                    "Mega's free transfer quota is used up for now; the download goes on \
                          when it resets, within a few hours"
-                            .into(),
-                    ),
-                    other => other,
-                })?;
+                        .into(),
+                ),
+                other => other,
+            })?;
             // Google Drive only says the name when the download starts, and
             // some hosts' links only let the name be guessed.
             if f.name.is_empty() || f.guessed_name {
@@ -2627,7 +2668,7 @@ impl Engine {
                 // is complete and checked, so a decryption cut short (the app
                 // closed) is simply done again instead of scrambling the file.
                 use crate::hosts::mega::{decrypt_file, DecryptError};
-                let plain = mega_plain_path(&target);
+                let plain = mega_plain_path(&target, link);
                 let (src, dest) = (part.clone(), plain.clone());
                 let decrypted = tokio::task::spawn_blocking(move || {
                     seam!("decrypt", src.display());
@@ -2666,8 +2707,11 @@ impl Engine {
         progress.base.store(0, Ordering::Relaxed);
         progress.bytes.store(done, Ordering::Relaxed);
         progress.total.store(done, Ordering::Relaxed);
-        if skipped == files.len() {
-            return Ok(Outcome::Skipped(SkipReason::Exists));
+        if skipped + unwanted == files.len() {
+            return Ok(Outcome::Skipped(match unwanted {
+                0 => SkipReason::Exists,
+                _ => SkipReason::Size,
+            }));
         }
         Ok(Outcome::Done {
             target: folder,
@@ -3402,6 +3446,8 @@ impl Engine {
         if staging.exists() {
             let _ = std::fs::remove_dir_all(&staging);
         }
+        // (Only when no other download has something in it.)
+        let _ = std::fs::remove_dir(Path::new(&job.options.download_dir).join(STAGING));
         let hooks = self.hooks.read().clone();
         let job = job.clone();
         let still_running = state
@@ -3585,6 +3631,7 @@ impl Engine {
                         remove_partial(&job.options, job_id, item);
                     }
                 }
+                state.clean_up(&job);
                 if !finished {
                     let staging = Path::new(&job.options.download_dir)
                         .join(STAGING)
@@ -3624,7 +3671,15 @@ impl Engine {
     }
 
     pub fn clear_finished(&self) {
-        self.state.lock().jobs.retain(|j| !j.status.finished());
+        {
+            let mut state = self.state.lock();
+            let jobs = std::mem::take(&mut state.jobs);
+            let (over, left): (Vec<_>, _) = jobs.into_iter().partition(|j| j.status.finished());
+            state.jobs = left;
+            for job in &over {
+                state.clean_up(job);
+            }
+        }
         self.changed();
         self.save();
     }
@@ -3744,13 +3799,8 @@ fn unresolved(error: crate::hosts::HostError) -> Result<Outcome, FetchError> {
 }
 
 /// Where a Mega file is decrypted to before it takes its real name.
-fn mega_plain_path(target: &Path) -> PathBuf {
-    let mut name = target
-        .file_name()
-        .map(|n| n.to_os_string())
-        .unwrap_or_default();
-    name.push(".decrypting.part");
-    target.with_file_name(name)
+fn mega_plain_path(target: &Path, link: &str) -> PathBuf {
+    hosted_part_path(target, link).with_extension("decrypting.part")
 }
 
 /// Deletes what an unfinished item left on disk.
@@ -3758,8 +3808,35 @@ fn remove_partial(options: &JobOptions, job_id: &str, item: &Item) {
     if let Some(t) = &item.target {
         let _ = std::fs::remove_file(part_path(Path::new(t)));
     }
-    if matches!(item.kind, ItemKind::Zip { .. }) {
-        let _ = std::fs::remove_dir_all(Engine::staging_dir(options, job_id, &item.id));
+    match &item.kind {
+        ItemKind::Zip { .. } => {
+            let _ = std::fs::remove_dir_all(Engine::staging_dir(options, job_id, &item.id));
+        }
+        ItemKind::External { url, .. } => {
+            let folder = Path::new(&options.download_dir).join(&item.path);
+            remove_hosted_parts(&folder, &mark_of(url));
+            // What it made for them goes, too, when nothing else is in it:
+            // "Links", the host and the number of the link.
+            for made in folder.ancestors().take(3) {
+                if std::fs::remove_dir(made).is_err() {
+                    break;
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Deletes the part files that have this mark, also in folders of the link.
+fn remove_hosted_parts(folder: &Path, mark: &str) {
+    for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if entry.file_type().is_ok_and(|t| t.is_dir()) {
+            remove_hosted_parts(&entry.path(), mark);
+            let _ = std::fs::remove_dir(entry.path());
+        } else if name.contains(mark) && name.ends_with(".part") {
+            let _ = std::fs::remove_file(entry.path());
+        }
     }
 }
 
@@ -4171,8 +4248,8 @@ mod tests {
         );
         assert_eq!(FetchError::from(Cancelled), FetchError::Cancelled);
         assert_eq!(
-            mega_plain_path(Path::new("/a/b.zip")),
-            PathBuf::from("/a/b.zip.decrypting.part")
+            mega_plain_path(Path::new("/a/b.zip"), "x"),
+            PathBuf::from(format!("/a/b.zip{}.decrypting.part", mark_of("x")))
         );
     }
 
@@ -6280,13 +6357,23 @@ mod tests {
         files: Vec<crate::hosts::HostFile>,
         cancel: &CancellationToken,
     ) -> String {
-        let folder = item(
+        save_from(rig, "https://mega.nz/folder/x#k", None, files, cancel).await
+    }
+
+    async fn save_from(
+        rig: &Rig,
+        link: &str,
+        sizes: Option<crate::jobs::filter::Sizes>,
+        files: Vec<crate::hosts::HostFile>,
+        cancel: &CancellationToken,
+    ) -> String {
+        let mut folder = item(
             "Links",
             ItemKind::Text {
                 text: String::new(),
             },
         );
-        let link = "https://mega.nz/folder/x#k";
+        folder.sizes = sizes;
         let options = options_of(&rig.core);
         match rig
             .core
@@ -6530,6 +6617,120 @@ mod tests {
         }
     }
 
+    /// The size filter is for files behind links as well: by the size the
+    /// host says before, or the server with the file.
+    #[tokio::test]
+    async fn outside_files_of_a_size_not_wanted_stay_out() {
+        let rig = rig().await;
+        rig.serve("/7", b"fetched").await;
+        rig.serve("/3", b"big").await;
+        let file = |name: &str, size: Option<u64>, at: &str| {
+            let mut file = hosted(name, &format!("{}/{at}", rig.server.uri()));
+            file.size = size;
+            file
+        };
+        let sizes = Some(crate::jobs::filter::Sizes { min: 0, max: 5 });
+        let get = |files: Vec<crate::hosts::HostFile>| {
+            let cancel = CancellationToken::new();
+            let rig = &rig;
+            async move { save_from(rig, "https://pixeldrain.com/l/x", sizes, files, &cancel).await }
+        };
+        let large = || vec![file("a.txt", Some(7), "gone"), file("b.txt", None, "7")];
+        assert_eq!(get(large()).await, "skipped Size");
+        let mut some = large();
+        some.push(file("c.txt", Some(3), "3"));
+        assert_eq!(get(some.clone()).await, "done 3");
+        let saved = std::fs::read_dir(rig.out().join("A/Links")).unwrap();
+        let names: Vec<_> = saved.flatten().map(|e| e.file_name()).collect();
+        assert_eq!(names, ["c.txt"]);
+    }
+
+    /// Dropbox has a page for a link that does not work any more.
+    #[tokio::test]
+    async fn a_dead_dropbox_link_is_gone_not_busy() {
+        let rig = rig().await;
+        let page = ResponseTemplate::new(200).set_body_raw("<html>", "text/html");
+        rig.on("/dead", page).await;
+        for (link, told) in [
+            ("https://www.dropbox.com/s/x/a.psd", "failed Status(404)"),
+            ("https://pixeldrain.com/u/x", "failed NotAFile"),
+        ] {
+            let files = vec![hosted("a.psd", &format!("{}/dead", rig.server.uri()))];
+            let cancel = CancellationToken::new();
+            assert_eq!(save_from(&rig, link, None, files, &cancel).await, told);
+        }
+    }
+
+    /// What a link had so far goes with its download, and only that.
+    #[tokio::test]
+    async fn no_part_files_are_left_of_what_leaves_the_list() {
+        let rig = rig().await;
+        let url = "https://mega.nz/folder/x#k";
+        let at = |name: &str| rig.out().join(name);
+        let external = |id: &str| {
+            let kind = ItemKind::External {
+                url: url.into(),
+                host: crate::hosts::Host::Mega,
+            };
+            let mut item = item(id, kind);
+            item.path = "A/Links/Mega/1".into();
+            item
+        };
+        let part = |name: &str| hosted_part_path(&at(name), url);
+        let fill = || {
+            put(&part("A/Links/Mega/1/a.zip"), b"some");
+            put(&part("A/Links/Mega/1/deep/b.zip"), b"some");
+            put(&mega_plain_path(&at("A/Links/Mega/1/a.zip"), url), b"some");
+        };
+        // Cancelled: with its folders, but not the post's.
+        fill();
+        put(&at("A/a.png"), b"kept");
+        queue(&rig.core, "j", vec![external("x")]);
+        rig.core.engine.act("j", JobAction::Cancel);
+        assert!(!at("A/Links").exists() && at("A/a.png").exists());
+        rig.core.engine.act("j", JobAction::Remove);
+        // Failed ones stay for another try, until they leave the list.
+        for (n, remove) in [true, false].into_iter().enumerate() {
+            fill();
+            put(&at("A/Links/Mega/1/done.zip"), b"kept");
+            let mut link = external("x");
+            link.status = ItemStatus::Failed;
+            let mut one = file("f", None);
+            one.status = ItemStatus::Failed;
+            let target = at("A/f.png");
+            put(&part_path(&target), b"some");
+            one.target = Some(target.to_string_lossy().into_owned());
+            let id = format!("k{n}");
+            queue(&rig.core, &id, vec![link, one]);
+            rig.core.engine.state.lock().jobs[0].status = JobStatus::Failed;
+            // Another download goes on with the file.
+            let taken = (fold(&target), "other/1".to_string());
+            rig.core.engine.state.lock().reserved.extend([taken]);
+            if remove {
+                rig.core.engine.act(&id, JobAction::Remove);
+            } else {
+                rig.core.engine.clear_finished();
+            }
+            assert!(!part("A/Links/Mega/1/a.zip").exists());
+            assert!(!at("A/Links/Mega/1/deep").exists());
+            assert!(at("A/Links/Mega/1/done.zip").exists());
+            assert!(part_path(&target).exists());
+            assert!(rig.core.engine.summaries().is_empty());
+        }
+    }
+
+    /// The bar stays where it was when a download is paused.
+    #[tokio::test]
+    async fn a_paused_file_keeps_its_part_of_the_bar() {
+        let rig = rig().await;
+        let mut waiting = file("f", None);
+        (waiting.bytes, waiting.total_bytes) = (3, 4);
+        queue(&rig.core, "j", vec![waiting]);
+        rig.core.engine.act("j", JobAction::Pause);
+        let summary = rig.core.engine.summaries().remove(0);
+        assert_eq!(summary.stats.partial, 0.75);
+    }
+
     /// Nobody knows whose the file is, and its folder does not say.
     #[tokio::test]
     async fn an_outside_file_nobody_remembers_is_kept() {
@@ -6595,7 +6796,9 @@ mod tests {
         assert_eq!(save(&rig, vec![good]).await, "done 14");
         assert_eq!(std::fs::read(at("good.txt")).unwrap(), b"the plain file");
         assert!(!at("good.txt.part").exists());
-        assert!(!at("good.txt.decrypting.part").exists());
+        let parts = std::fs::read_dir(at("")).unwrap().flatten();
+        let mut parts = parts.map(|e| e.file_name().to_string_lossy().into_owned());
+        assert!(!parts.any(|name| name.ends_with(".decrypting.part")));
 
         // Damaged: nothing is kept.
         let damaged = mega("bad.txt", "enc", hex::encode(key), Some("0000000000000000"));

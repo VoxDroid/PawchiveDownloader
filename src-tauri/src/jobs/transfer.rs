@@ -231,9 +231,8 @@ impl Fetcher {
         progress: &Progress,
         cancel: &CancellationToken,
     ) -> Result<u64, FetchError> {
-        self.fetch_with(url, part, name, &[], progress, cancel)
+        self.fetch_sized(url, part, name, None, progress, cancel)
             .await
-            .map(|(bytes, _)| bytes)
     }
 
     /// Like `fetch`, for a file that is only wanted in certain sizes. What
@@ -247,36 +246,38 @@ impl Fetcher {
         progress: &Progress,
         cancel: &CancellationToken,
     ) -> Result<u64, FetchError> {
-        let result = self
-            .fetch_if(url, part, name, &[], sizes, progress, cancel)
+        self.fetch_with(url, part, name, &[], sizes, progress, cancel)
             .await
             .map(|(bytes, _)| bytes)
-            // Not every server says it.
-            .and_then(|bytes| match sizes {
-                Some(s) if bytes > 0 && !s.allow(bytes) => Err(FetchError::Size),
-                _ => Ok(bytes),
-            });
-        if result == Err(FetchError::Size) {
-            let _ = tokio::fs::remove_file(part).await;
-            progress.total.store(0, Ordering::Relaxed);
-            progress.bytes.store(0, Ordering::Relaxed);
-        }
-        result
     }
 
-    /// Like `fetch`, with extra request headers; also returns the file name
-    /// the server offered (Content-Disposition), if any.
+    /// Like `fetch_sized`, with extra request headers; also returns the file
+    /// name the server offered (Content-Disposition), if any.
+    #[allow(clippy::too_many_arguments)]
     pub async fn fetch_with(
         &self,
         url: &str,
         part: &Path,
         name: &str,
         headers: &[(String, String)],
+        sizes: Option<Sizes>,
         progress: &Progress,
         cancel: &CancellationToken,
     ) -> Result<(u64, Option<String>), FetchError> {
-        self.fetch_if(url, part, name, headers, None, progress, cancel)
+        let result = self
+            .fetch_if(url, part, name, headers, sizes, progress, cancel)
             .await
+            // Not every server says it.
+            .and_then(|(bytes, offered)| match sizes {
+                Some(s) if bytes > 0 && !s.allow(bytes) => Err(FetchError::Size),
+                _ => Ok((bytes, offered)),
+            });
+        if matches!(result, Err(FetchError::Size)) {
+            let _ = tokio::fs::remove_file(part).await;
+            progress.total.store(0, Ordering::Relaxed);
+            progress.bytes.store(0, Ordering::Relaxed);
+        }
+        result
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -764,6 +765,7 @@ mod tests {
                 &part,
                 "file.bin",
                 &[],
+                None,
                 &progress,
                 &CancellationToken::new(),
             )
@@ -840,6 +842,7 @@ mod tests {
                 &part,
                 "f.bin",
                 &headers,
+                None,
                 &progress,
                 &CancellationToken::new(),
             )
