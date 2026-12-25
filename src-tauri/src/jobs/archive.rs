@@ -174,14 +174,19 @@ pub fn contents(archive: &Path) -> std::io::Result<Option<Vec<Kept>>> {
             kept.text = entry.comment().strip_prefix(TEXT_MARK).map(str::to_string);
             kept.ours = kept.text.is_some() || entry.comment() == FILE_MARK;
         }
-        // (One with a password stays unread, and is none of ours.)
-        if let Ok(mut entry) = zip.by_index(index) {
-            let mut hasher = Sha256::new();
-            match std::io::copy(&mut entry, &mut hasher) {
-                Ok(_) => kept.hash = Some(hex::encode(hasher.finalize())),
-                Err(e) if of_the_disk(&e) => return Err(e),
-                Err(_) => kept.broken = true,
+        match zip.by_index(index) {
+            Ok(mut entry) => {
+                let mut hasher = Sha256::new();
+                match std::io::copy(&mut entry, &mut hasher) {
+                    Ok(_) => kept.hash = Some(hex::encode(hasher.finalize())),
+                    Err(e) if of_the_disk(&e) => return Err(e),
+                    Err(_) => kept.broken = true,
+                }
             }
+            Err(ZipError::Io(e)) if of_the_disk(&e) => return Err(e),
+            // (One with a password stays unread, and is none of ours.)
+            Err(ZipError::UnsupportedArchive(_)) => {}
+            Err(_) => kept.broken = true,
         }
         found.push(kept);
     }
@@ -603,6 +608,29 @@ mod tests {
         let target = dir.path().join("x (part 2).zip");
         let _lock = locked(&target, 90_000, 10);
         assert!(contents(&target).is_err());
+    }
+
+    #[test]
+    fn a_file_whose_place_in_the_archive_is_damaged_is_broken() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("x.zip");
+        std::fs::write(dir.path().join("a"), b"first").unwrap();
+        std::fs::write(dir.path().join("b"), b"second").unwrap();
+        let two = [
+            file_entry("1.png", &dir.path().join("a")),
+            file_entry("2.png", &dir.path().join("b")),
+        ];
+        build(&target, None, &two, 0, |_| {}).unwrap();
+        // The list at the end is sound, what it points to is not.
+        let mut bytes = std::fs::read(&target).unwrap();
+        let starts: Vec<usize> = (0..bytes.len() - 4)
+            .filter(|&i| bytes[i..i + 4] == *b"PK\x03\x04")
+            .collect();
+        bytes[starts[1]] = b'X';
+        std::fs::write(&target, bytes).unwrap();
+        let has = contents(&target).unwrap().unwrap();
+        assert!(has[0].hash.is_some() && !has[0].broken);
+        assert!(has[1].hash.is_none() && has[1].broken);
     }
 
     #[test]

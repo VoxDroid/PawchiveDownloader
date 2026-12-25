@@ -312,18 +312,26 @@ fn router(bridge: Arc<Bridge>, core: Arc<Core>) -> Router {
 
 /// Any program could answer on these ports. So the extension asks with a
 /// random text first, and only gives its token to whom knows (the hash of) it.
-fn proofs_of(pairings: &[Pairing], nonce: &str) -> Vec<String> {
+/// A proof is for one port: a program on another one that passes the question
+/// on gets nothing it could show for itself.
+fn proofs_of(pairings: &[Pairing], nonce: &str, port: Option<u16>) -> Vec<String> {
     if !(32..=128).contains(&nonce.len()) || !nonce.bytes().all(|b| b.is_ascii_hexdigit()) {
         return vec![];
     }
-    let proof = |p: &Pairing| hash(&format!("{nonce}:{}", p.token_hash));
+    let port = port.unwrap_or_default();
+    let proof = |p: &Pairing| hash(&format!("{nonce}:{port}:{}", p.token_hash));
     pairings.iter().map(proof).collect()
 }
 
 async fn hello(State(ctx): State<Ctx>, uri: Uri, headers: HeaderMap) -> Response {
     let paired = Bridge::check_token(&ctx.core, &headers);
     let nonce = uri.query().and_then(|q| q.strip_prefix("nonce="));
-    let proofs = proofs_of(&Bridge::pairings(&ctx.core), nonce.unwrap_or_default());
+    let port = ctx.bridge.inner.lock().port;
+    let proofs = proofs_of(
+        &Bridge::pairings(&ctx.core),
+        nonce.unwrap_or_default(),
+        port,
+    );
     Json(serde_json::json!({
         "app": "Pawchive Downloader",
         "version": env!("CARGO_PKG_VERSION"),
@@ -789,6 +797,7 @@ mod tests {
 
         // It shows that it knows them without being given one.
         let nonce = "ab".repeat(32);
+        let port = bridge.status(&core).port.unwrap_or_default();
         let (_, _, told) = send(get(&format!("hello?nonce={nonce}"))).await;
         assert_eq!(
             (&told["paired"], told["proofs"].as_array().unwrap().len()),
@@ -796,7 +805,7 @@ mod tests {
         );
         assert_eq!(
             told["proofs"][0],
-            hash(&format!("{nonce}:{}", hash(&token[7..])))
+            hash(&format!("{nonce}:{port}:{}", hash(&token[7..])))
         );
         for odd in ["", "?nonce=ab", "?nonce=zz"] {
             assert_eq!(

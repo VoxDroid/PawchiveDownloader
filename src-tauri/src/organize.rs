@@ -1310,6 +1310,14 @@ impl Logged {
         }
     }
 
+    /// The same, when the app's record of the file is left as it is.
+    fn unless(self, copy: bool) -> Self {
+        Self {
+            recorded: self.recorded && !copy,
+            ..self
+        }
+    }
+
     /// The line of a move that was only announced, if the disk shows that it
     /// was made.
     fn happened(self) -> Option<Self> {
@@ -1475,11 +1483,18 @@ fn apply_with(
         let made = missing_folders(&m.to);
         let record = m.hash.as_ref().zip(m.post.as_ref());
         let was = record.and_then(|(hash, _)| core.store.file_record(hash));
+        // Another post's copy of the file: the library goes on showing the one
+        // it has, and `mover` tells where this one went.
+        let copy = was.as_ref().is_some_and(|(_, at, _)| {
+            let at = Path::new(at);
+            fold_path(at) != fold_path(&m.from) && at.exists()
+        });
+        let was = was.filter(|_| !copy);
         let done = if m.from.to_str().is_none() || m.to.to_str().is_none() {
             // The undo log is text. Only this file stays; the others go on.
             Err("its name has characters that cannot be written down".to_string())
         } else if unchanged(&m.from, m.size, m.modified) {
-            let next = Logged::of(m, &m.to, was.clone(), made.clone());
+            let next = Logged::of(m, &m.to, was.clone(), made.clone()).unless(copy);
             let _ = write_line(&mut log, &Next { next: Some(next) });
             mover(&m.from, &m.to).map_err(|e| {
                 let _ = write_line(&mut log, &Next { next: None });
@@ -1501,7 +1516,7 @@ fn apply_with(
             report.failed.push((name, reason));
             continue;
         }
-        let line = Logged::of(m, &m.to, was, made);
+        let line = Logged::of(m, &m.to, was, made).unless(copy);
         // A move the log cannot hold could not be undone: it is put back and
         // the run stops.
         if let Err(e) = write_line(&mut log, &line) {
@@ -1511,7 +1526,7 @@ fn apply_with(
                 let _ = move_near(&m.to, &m.from, 0, mover);
             } else if mover(&m.to, &m.from).is_err() {
                 // It stays in its new place, which the app should know.
-                if let Some((hash, post)) = record {
+                if let Some((hash, post)) = record.filter(|_| !copy) {
                     let _ = core
                         .store
                         .record_file(hash, post, &m.to.to_string_lossy(), m.saved);
@@ -1533,9 +1548,11 @@ fn apply_with(
             m.modified,
         ));
         if let Some((hash, post)) = record {
-            let _ = core
-                .store
-                .record_file(hash, post, &m.to.to_string_lossy(), m.saved);
+            let to = m.to.to_string_lossy();
+            let _ = match copy {
+                true => core.store.record_copy(hash, post, &to, m.saved),
+                false => core.store.record_file(hash, post, &to, m.saved),
+            };
             moved_posts.insert(post);
         }
         emptied.extend(m.from.parent().map(Path::to_path_buf));
@@ -1933,6 +1950,7 @@ pub fn undo(core: &Core, progress: impl Fn(u32)) -> Result<Report, String> {
             let _ = write_line(&mut marks, &Back::Undo(i));
             move_file(&line.to, &line.from)
                 .map(|()| {
+                    let _ = core.store.move_copy(&line.to, &line.from);
                     let _ = write_line(&mut marks, &Back::Undone(i));
                 })
                 .map_err(|e| e.to_string())
@@ -6155,5 +6173,58 @@ mod tests {
             let made = plan(root, root, &scanned, &HashMap::new(), &|_, _| false);
             assert_eq!(made.in_place, 0, "{path}");
         }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn organize_and_undo_know_both_files_two_posts_share() {
+        let server = MockServer::start().await;
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_at(dir.path(), &server.uri());
+        creator_with(
+            &server,
+            vec![
+                raw_post("1", "One", b"same", ""),
+                raw_post("2", "Two", b"same", ""),
+            ],
+        )
+        .await;
+        let out = dir.path().join("out");
+        let (first, second) = (out.join("old/a/1.png"), out.join("old/b/1.png"));
+        write(&first, b"same");
+        write(&second, b"same");
+        let h = sha(b"same");
+        core.store
+            .record_file(&h, "patreon:7:1", &text_of(&first), 1)
+            .unwrap();
+        core.store
+            .record_copy(&h, "patreon:7:2", &text_of(&second), 1)
+            .unwrap();
+        let known = |core: &Core| {
+            let mut all: Vec<String> = core
+                .store
+                .list_saved_files()
+                .into_iter()
+                .map(|(f, _)| f.path)
+                .filter(|p| Path::new(p).is_file())
+                .collect();
+            all.sort();
+            all.dedup();
+            all
+        };
+        assert_eq!(known(&core).len(), 2);
+        let status = scan(&core, &out, vec![wanted("7")]).await;
+        assert_eq!(status.phase, Phase::Ready, "{status:?}");
+        let preview = core.organizer.preview().unwrap();
+        assert_eq!(preview.moves.len(), 2, "{preview:#?}");
+        Organizer::start_apply(&core).unwrap().await;
+        let after_apply = known(&core);
+        Organizer::start_undo(&core).unwrap().await;
+        let after_undo = known(&core);
+        assert!(first.is_file() && second.is_file(), "both are back");
+        assert_eq!(
+            (after_apply.len(), after_undo.len()),
+            (2, 2),
+            "a file on disk is not known any more"
+        );
     }
 }

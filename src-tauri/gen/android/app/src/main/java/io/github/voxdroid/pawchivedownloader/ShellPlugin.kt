@@ -56,6 +56,7 @@ class PictureArgs {
 class UriArgs {
   lateinit var uri: String
   var text: String? = null
+  var most: Int = 0
 }
 
 @InvokeArg
@@ -294,7 +295,7 @@ class ShellPlugin(private val first: Activity) : Plugin(first) {
             val n = input.read(buffer)
             if (n < 0) break
             total += n
-            if (total > MAX_TEXT_FILE) throw IllegalStateException("too-large")
+            if (total > args.most) throw IllegalStateException("too-large")
             out.write(buffer, 0, n)
           }
           out.toByteArray()
@@ -496,7 +497,6 @@ class ShellPlugin(private val first: Activity) : Plugin(first) {
   }
 
   companion object {
-    const val MAX_TEXT_FILE = 8 * 1024 * 1024
     const val STORAGE_PROVIDER = "com.android.externalstorage.documents"
   }
 }

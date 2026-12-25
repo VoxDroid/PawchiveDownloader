@@ -215,7 +215,7 @@ pub fn import_settings<Rt: Runtime>(
     core: State<'_, Core_>,
     path: String,
 ) -> R<Settings> {
-    let text = read_text(&app, &path)?;
+    let text = read_text(&app, &path, MAX_TEXT_FILE)?;
     let value: Value = serde_json::from_str(&text).map_err(|_| "invalid-file".to_string())?;
     let _edit = core.settings_edit.lock();
     let current = core.settings();
@@ -945,7 +945,7 @@ pub fn export_backup<Rt: Runtime>(
         favorites: core.store.list_favorites(),
         history: core.store.list_history(),
     };
-    let text = serde_json::to_string_pretty(&backup).map_err(|e| e.to_string())?;
+    let text = serde_json::to_string(&backup).map_err(|e| e.to_string())?;
     write_text_file(app, path, text)
 }
 
@@ -957,7 +957,7 @@ pub fn import_backup<Rt: Runtime>(
     core: State<'_, Core_>,
     path: String,
 ) -> R<RestoreReport> {
-    let text = read_text_file(app.clone(), path)?;
+    let text = read_file(&app, &path, MAX_BACKUP)?;
     let backup: Backup = serde_json::from_str(&text).map_err(|_| "not-a-backup".to_string())?;
     let next = {
         let _edit = core.settings_edit.lock();
@@ -1005,7 +1005,12 @@ pub fn import_backup<Rt: Runtime>(
         .into_iter()
         .map(|h| h.id)
         .collect();
-    for h in backup.history {
+    for mut h in backup.history {
+        // (A folder of another computer, maybe.)
+        let folder = h.asked.download_dir.as_deref();
+        if folder.is_some_and(|d| !settings::usable_download_dir(d)) {
+            h.asked.download_dir = None;
+        }
         if have.insert(h.id.clone()) {
             core.store.add_history(&h)?;
             report.history += 1;
@@ -1448,7 +1453,7 @@ pub fn export_history_csv<Rt: Runtime>(
 #[tauri::command(async)]
 pub fn redownload(core: State<'_, Core_>, id: String) -> R<String> {
     let entry = core.store.get_history(&id).ok_or("not-found")?;
-    check_folder(&core.settings().download_dir)?;
+    check_folder(&folder_of(&core, &entry.asked))?;
     if entry.refs.is_empty() {
         return Err("nothing-to-download".into());
     }
@@ -1671,7 +1676,7 @@ pub fn import_favorites<Rt: Runtime>(
     core: State<'_, Core_>,
     path: String,
 ) -> R<u32> {
-    let text = read_text(&app, &path)?;
+    let text = read_text(&app, &path, MAX_TEXT_FILE)?;
     // Also the ones added from this file: a link listed twice counts once.
     let mut existing: std::collections::HashSet<String> = core
         .store
@@ -1857,22 +1862,26 @@ fn has_extension(path: &str, allowed: &[&str]) -> R<()> {
 
 #[tauri::command(async)]
 pub fn read_text_file<Rt: Runtime>(app: AppHandle<Rt>, path: String) -> R<String> {
-    if !is_content_uri(&path) {
-        has_extension(&path, &["txt", "csv", "md", "html", "htm", "json", "log"])?;
-    }
-    read_text(&app, &path)
+    read_file(&app, &path, MAX_TEXT_FILE)
 }
 
-/// A text file on disk, refused when bigger than MAX_TEXT_FILE (as Android's
+fn read_file<Rt: Runtime>(app: &AppHandle<Rt>, path: &str, most: u64) -> R<String> {
+    if !is_content_uri(path) {
+        has_extension(path, &["txt", "csv", "md", "html", "htm", "json", "log"])?;
+    }
+    read_text(app, path, most)
+}
+
+/// A text file on disk, refused when bigger than `most` bytes (as Android's
 /// reading of picked files is), so a wrong file picked cannot fill memory.
-fn read_local_text(path: &str) -> R<String> {
+fn read_local_text(path: &str, most: u64) -> R<String> {
     // Codes the window puts in words; anything else as the system says it.
     let reason = |e: std::io::Error| match e.kind() {
         std::io::ErrorKind::InvalidData => "not-text".to_string(),
         _ => e.to_string(),
     };
     let meta = std::fs::metadata(path).map_err(reason)?;
-    if meta.len() > MAX_TEXT_FILE {
+    if meta.len() > most {
         return Err("too-large".into());
     }
     std::fs::read_to_string(path).map_err(reason)
@@ -1880,6 +1889,8 @@ fn read_local_text(path: &str) -> R<String> {
 
 /// Text files read for imports are at most this big.
 const MAX_TEXT_FILE: u64 = 8 * 1024 * 1024;
+/// The app's own backups may be larger: a long history has every post in it.
+const MAX_BACKUP: u64 = 128 * 1024 * 1024;
 
 /// A `content://` address from Android's file picker instead of a path.
 fn is_content_uri(path: &str) -> bool {
@@ -1898,23 +1909,30 @@ fn write_text<Rt: Runtime>(app: &AppHandle<Rt>, path: &str, text: &str) -> R<()>
         return crate::android::write_uri(shell_app(app)?, path, text);
     }
     let _ = app;
-    std::fs::write(path, text).map_err(|e| e.to_string())
+    // Beside it first: a full disk leaves an older file of that name alone.
+    let part = format!("{path}.part");
+    std::fs::write(&part, text)
+        .and_then(|()| std::fs::rename(&part, path))
+        .map_err(|e| {
+            let _ = std::fs::remove_file(&part);
+            e.to_string()
+        })
 }
 
 /// A text file without the byte order mark Windows editors put in front
 /// (Notepad saves one): JSON would not parse and the first line of a list
 /// would not match.
-fn read_text<Rt: Runtime>(app: &AppHandle<Rt>, path: &str) -> R<String> {
+fn read_text<Rt: Runtime>(app: &AppHandle<Rt>, path: &str, most: u64) -> R<String> {
     #[cfg(target_os = "android")]
     let text = if is_content_uri(path) {
-        crate::android::read_uri(shell_app(app)?, path)?
+        crate::android::read_uri(shell_app(app)?, path, most)?
     } else {
-        read_local_text(path)?
+        read_local_text(path, most)?
     };
     #[cfg(not(target_os = "android"))]
     let text = {
         let _ = app;
-        read_local_text(path)?
+        read_local_text(path, most)?
     };
     Ok(match text.strip_prefix('\u{feff}') {
         Some(rest) => rest.to_string(),
@@ -3211,6 +3229,11 @@ mod tests {
         let entry: crate::store::records::HistoryEntry =
             crate::store::records::HistoryEntry::sample("h1", 5);
         old.core.store.add_history(&entry).unwrap();
+        // A long history makes a backup larger than other text files may be.
+        let mut long = crate::store::records::HistoryEntry::sample("h2", 4);
+        long.errors = vec!["x".repeat(MAX_TEXT_FILE as usize)];
+        long.asked.download_dir = Some("no/folder/of/this/computer".into());
+        old.core.store.add_history(&long).unwrap();
         let file = old.dir.path().join("backup.json");
         old.ok("export_backup", json!({ "path": text(&file) }));
 
@@ -3229,12 +3252,14 @@ mod tests {
 
         let announced = events(&new.app, "settings");
         let report = new.ok("import_backup", json!({ "path": text(&file) }));
-        assert_eq!(report, json!({ "watch": 1, "favorites": 1, "history": 1 }));
+        assert_eq!(report, json!({ "watch": 1, "favorites": 1, "history": 2 }));
         assert_eq!(announced.try_recv().unwrap()["theme"], "plum");
         assert_eq!(new.core.settings().download_dir, text(&new.out()));
         assert_eq!(new.core.watcher.list()[0].options.download_dir, None);
         assert_eq!(new.core.store.list_favorites()[0].title, "Aster");
-        assert_eq!(new.core.store.list_history()[0].id, "h1");
+        let history = new.core.store.list_history();
+        assert_eq!(history[0].id, "h1");
+        assert_eq!(history[1].asked.download_dir, None);
         assert!(new.core.log.entries().iter().any(|e| e
             .message
             .starts_with("Restored a backup: 1 watched creators")));
@@ -4106,5 +4131,94 @@ mod tests {
         assert_eq!(unseen_crash(&kept), None);
         std::fs::remove_dir_all(&logs).unwrap();
         assert_eq!(unseen_crash(&kept), None);
+    }
+
+    #[test]
+    fn one_dead_server_is_not_no_network() {
+        let rig = rig();
+        rig.start();
+        let body = b"here".to_vec();
+        block(
+            Mock::given(path("/data/a.png"))
+                .respond_with(ResponseTemplate::new(200).set_body_bytes(body))
+                .mount(&rig.server),
+        );
+        let file = |n: u32, url: &str| {
+            json!({ "index": n, "role": "file", "name": format!("{n}.png"), "ext": "png",
+                "hash": null, "path": format!("/{n}.png"), "url": url, "thumbnailUrl": null,
+                "previewOnly": false, "category": "image" })
+        };
+        let request: crate::jobs::model::JobRequest = serde_json::from_value(json!({
+            "kind": "posts",
+            "posts": [{ "post": {
+                "id": "1", "service": "patreon", "creatorId": "7", "title": "T",
+                "contentHtml": "", "published": null, "added": null, "edited": null, "tags": [],
+                "files": [
+                    file(1, "https://n1.pawchive.pw/data/a.png"),
+                    file(2, "http://127.0.0.1:1/dead.png"),
+                ],
+                "url": "https://pawchive.pw/patreon/user/7/post/1",
+                "nextId": null, "prevId": null, "incomplete": false,
+                "links": [], "passwords": [],
+            } }],
+        }))
+        .unwrap();
+        // (The site answered when the post was looked up.)
+        rig.core
+            .client
+            .note_site_ok("https://pawchive.pw/api/v1/posts");
+        let id = rig.core.engine.create(request);
+        let done = |rig: &Rig| {
+            let jobs = rig.core.engine.summaries();
+            let job = jobs.iter().find(|j| j.id == id).unwrap();
+            job.stats.done >= 1
+        };
+        wait_until("the good file", || done(&rig));
+        std::thread::sleep(Duration::from_secs(8));
+        assert!(
+            !rig.core.queue_status().offline,
+            "the app says it waits for the network; the network is fine"
+        );
+    }
+
+    #[test]
+    fn an_archive_waiting_for_a_server_lets_others_download() {
+        let rig = rig();
+        rig.core.settings.write().concurrency = 1;
+        block(
+            Mock::given(path("/data/a.png"))
+                .respond_with(ResponseTemplate::new(200).set_body_bytes(b"here".to_vec()))
+                .mount(&rig.server),
+        );
+        let job = |post: &str, mode: &str, url: &str| -> crate::jobs::model::JobRequest {
+            serde_json::from_value(json!({
+                "kind": "posts",
+                "options": { "mode": mode },
+                "posts": [{ "post": {
+                    "id": post, "service": "patreon", "creatorId": "7", "title": post,
+                    "contentHtml": "", "published": null, "added": null, "edited": null, "tags": [],
+                    "files": [{ "index": 1, "role": "file", "name": "a.png", "ext": "png",
+                        "hash": null, "path": "/a.png", "url": url, "thumbnailUrl": null,
+                        "previewOnly": false, "category": "image" }],
+                    "url": "https://pawchive.pw/patreon/user/7/post/1",
+                    "nextId": null, "prevId": null, "incomplete": false,
+                    "links": [], "passwords": [],
+                } }],
+            }))
+            .unwrap()
+        };
+        rig.start();
+        rig.core
+            .engine
+            .create(job("1", "zip", "http://127.0.0.1:1/dead.png"));
+        std::thread::sleep(Duration::from_millis(300));
+        let good =
+            rig.core
+                .engine
+                .create(job("2", "individual", "https://n1.pawchive.pw/data/a.png"));
+        std::thread::sleep(Duration::from_secs(25));
+        let jobs = rig.core.engine.summaries();
+        let other = jobs.iter().find(|j| j.id == good).unwrap();
+        assert_eq!(other.stats.done, 1, "it waits behind a server that is down");
     }
 }

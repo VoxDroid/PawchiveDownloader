@@ -62,6 +62,14 @@ All bodies are JSON. Errors use HTTP status codes with `{ "error": "<code>" }`.
 | `POST /v1/jobs/{id}/{action}` |                                                                                    | `204` (`pause`, `resume`, `cancel`, `retry`, `redownload`)                    |
 | `POST /v1/watch`              | `{ service, creatorId, name, tag? }`                                               | `{ added }`                                                                   |
 
+Since 2.5.0 the app proves itself. `GET /v1/hello?nonce=<32 to 128 hex
+characters>` adds `proofs` to its answer, one for each paired browser:
+`sha256("<nonce>:<port>:<sha256 of the token>")` as hex, with the port the app
+listens on. Any program can listen on these ports, so the extension asks this
+way without its token and sends the token only to the one that has its proof.
+The port keeps a program on one port from passing the app's proof on from
+another. Without a fitting nonce `proofs` is empty; older versions leave it out.
+
 `JobRequest` already exists on both sides with the same shape, so the
 extension can send exactly what its own engine would have run. Its
 `options.downloadDir` is ignored: files from the browser always go to the

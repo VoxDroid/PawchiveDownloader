@@ -325,6 +325,11 @@ impl Core {
         }
     }
 
+    /// Whether files are being moved, checked or put in a PDF.
+    fn at_work(&self) -> bool {
+        self.organizer.moving() || self.pdf.at_work() || self.health.reading()
+    }
+
     fn queue_changed(&self) {
         if let Some(f) = self.on_queue.read().clone() {
             f(self.queue_status());
@@ -404,7 +409,7 @@ impl Core {
             }
             // Downloads queued since the last look at the queue, and files
             // being moved, come first; the countdown starts again after them.
-            if core.engine.has_unfinished() || core.organizer.moving() || core.pdf.at_work() {
+            if core.engine.has_unfinished() || core.at_work() {
                 core.postpone_countdown();
                 return;
             }
@@ -529,14 +534,14 @@ impl Core {
             let busy = !folders.is_empty();
             let transferring = self.engine.active_count() > 0 || (busy && hold.is_none());
             self.awake
-                .set(s.keep_awake && (transferring || self.pdf.at_work()));
+                .set(s.keep_awake && (transferring || self.pdf.at_work() || self.health.reading()));
             // A job finished since the last check (even one too quick to be
             // seen running) and nothing is left: the queue is done.
             let finished = self.engine.finished_total();
             let finished_any = finished != finished_seen;
             finished_seen = finished;
             // Paused jobs are not done: pausing everything never shuts down.
-            let working = self.organizer.moving() || self.pdf.at_work();
+            let working = self.at_work();
             let through = was_busy || finished_any || self.after.lock().postponed;
             if busy || working {
                 // New downloads during the countdown (queued by hand, by the
@@ -1141,5 +1146,16 @@ mod tests {
         assert!(at >= before + WHEN_DONE_DELAY_MS, "{}", at - before);
         core.cancel_when_done();
         core.shutdown();
+    }
+
+    #[test]
+    fn the_action_waits_for_files_being_checked() {
+        let (core, _dir, _server) = when_done(WhenDone::Shutdown, |core| {
+            assert!(core.health.begin());
+        });
+        std::thread::sleep(Duration::from_millis(1500));
+        let acted = logged(&core, "Could not sleep or shut down");
+        core.shutdown();
+        assert!(!acted, "it shut down while the files were being checked");
     }
 }

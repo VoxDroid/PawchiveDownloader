@@ -219,6 +219,8 @@ struct UriArgs<'a> {
     uri: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
     text: Option<&'a str>,
+    /// How many bytes are read at most.
+    most: u64,
 }
 
 #[derive(Deserialize)]
@@ -232,8 +234,13 @@ pub fn is_content_uri(path: &str) -> bool {
 
 /// Reads a text file the file picker handed out. Called from command
 /// threads (never the main thread).
-pub fn read_uri(app: &AppHandle, uri: &str) -> Result<String, String> {
-    call_blocking::<Text>(app, "readUri", UriArgs { uri, text: None }).map(|t| t.text)
+pub fn read_uri(app: &AppHandle, uri: &str, most: u64) -> Result<String, String> {
+    let args = UriArgs {
+        uri,
+        text: None,
+        most,
+    };
+    call_blocking::<Text>(app, "readUri", args).map(|t| t.text)
 }
 
 /// Writes a text file to where the save dialog pointed.
@@ -244,6 +251,7 @@ pub fn write_uri(app: &AppHandle, uri: &str, text: &str) -> Result<(), String> {
         UriArgs {
             uri,
             text: Some(text),
+            most: 0,
         },
     )
     .map(|_| ())

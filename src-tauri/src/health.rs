@@ -60,6 +60,8 @@ pub struct Status {
 #[derive(Debug, Clone, Default, PartialEq)]
 struct Saved {
     path: PathBuf,
+    /// The path as the library has it: with either slash on Windows.
+    spelled: Vec<String>,
     hashes: Vec<String>,
     posts: Vec<String>,
     /// When it was last saved.
@@ -109,7 +111,10 @@ fn by_path(known: Vec<(KnownFile, i64)>) -> Vec<Saved> {
         let copy = *first != at_path;
         let saved = files.entry(at_path).or_default();
         saved.copy |= copy;
-        saved.path = file.path.into();
+        saved.path = PathBuf::from(&file.path);
+        if !saved.spelled.contains(&file.path) {
+            saved.spelled.push(file.path);
+        }
         if !saved.hashes.contains(&file.hash) {
             saved.hashes.push(file.hash);
         }
@@ -229,6 +234,10 @@ impl Health {
     }
 
     /// Claims the check for a run; false when one is going on.
+    pub fn reading(&self) -> bool {
+        self.status.lock().phase == Phase::Reading
+    }
+
     pub fn begin(&self) -> bool {
         let mut status = self.status.lock();
         if status.phase == Phase::Reading {
@@ -298,16 +307,16 @@ impl Health {
         let damaged = std::mem::take(&mut *self.damaged.lock());
         let mut done = Repair::default();
         // (A download can have saved another file there meanwhile.)
-        let known: HashMap<PathBuf, i64> = by_path(store.list_saved_files())
+        let known: HashMap<String, i64> = by_path(store.list_saved_files())
             .into_iter()
-            .map(|s| (s.path, s.at))
+            .map(|s| (fold_path(&s.path), s.at))
             .collect();
         // (What a post had a copy of, it gets a copy of again.)
         type Again = ((DownloadMode, bool), Vec<PostRef>, Vec<String>);
         let mut posts: Vec<Again> = Vec::new();
         for (saved, before) in damaged {
             let same = stamp(&saved.path).is_ok_and(|now| now == before)
-                && known.get(&saved.path) == Some(&saved.at);
+                && known.get(&fold_path(&saved.path)) == Some(&saved.at);
             let how = (mode_of(&saved), saved.copy);
             let aside = same.then(|| archive::set_aside(&saved.path).ok()).flatten();
             let Some(aside) = aside else {
@@ -315,7 +324,7 @@ impl Health {
                 continue;
             };
             // Still known, it would not be downloaded again: it stays.
-            if store.forget_saved(&saved.path, &saved.posts).is_err() {
+            if store.forget_saved(&saved.spelled, &saved.posts).is_err() {
                 let _ = std::fs::rename(&aside, &saved.path);
                 done.left += 1;
                 continue;

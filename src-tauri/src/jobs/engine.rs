@@ -2938,7 +2938,6 @@ impl Engine {
             let mut source = source.clone();
             progress.base.store(fetched_bytes, Ordering::Relaxed);
             let mut attempt = 0;
-            let mut offline_waits = 0u32;
             let ok = loop {
                 let url = match self.source_url(&item.post, &source, cancel).await {
                     Ok(Some(u)) => u,
@@ -2987,11 +2986,10 @@ impl Engine {
                         break true;
                     }
                     Err(FetchError::RateLimited(d)) => sleep_cancel(d, cancel).await?,
-                    Err(FetchError::Offline) if offline_waits < OFFLINE_WAITS => {
-                        offline_waits += 1;
-                        let _said = self.client.waits_for_network();
-                        sleep_cancel(Duration::from_millis(OFFLINE_RETRY_MS as u64), cancel)
-                            .await?;
+                    // It waits in the queue like any other, where it is in
+                    // nobody's way. What is here already stays.
+                    Err(FetchError::Offline) if item.waits < OFFLINE_WAITS => {
+                        return Err(FetchError::Offline)
                     }
                     Err(e @ FetchError::Disk(_)) => return Err(e),
                     Err(e) if self.other_link(&mut source, &e) => {}
@@ -8271,21 +8269,23 @@ mod tests {
     /// No connection at all: the archive waits for the network, and stopping
     /// it does not wait that out.
     #[tokio::test]
-    async fn an_archive_waiting_for_the_network_can_be_stopped() {
+    async fn an_archive_without_a_network_goes_back_in_the_queue() {
         let rig = rig().await;
         // Nothing listens there.
         let gone = entry("1.png", Some("http://127.0.0.1:1/file"));
-        queue(&rig.core, "j", vec![zip("z.zip", vec![gone])]);
+        let mut waiting = zip("z.zip", vec![gone]);
+        queue(&rig.core, "j", vec![waiting.clone()]);
         let cancel = CancellationToken::new();
-        let stop = async {
-            // A refused connection takes a couple of seconds to be told.
-            tokio::time::sleep(Duration::from_secs(5)).await;
-            cancel.cancel();
-        };
-        let started = Instant::now();
-        let told = tokio::join!(run_with(&rig.core, "j", "z.zip", &cancel), stop).0;
-        assert_eq!(told, "failed Cancelled");
-        assert!(started.elapsed() < Duration::from_secs(14));
+        let told = run_with(&rig.core, "j", "z.zip", &cancel).await;
+        assert_eq!(told, "failed Offline");
+        // It waited long enough: the file counts as one that cannot be had.
+        waiting.waits = OFFLINE_WAITS;
+        queue(&rig.core, "late", vec![waiting]);
+        let told = run_with(&rig.core, "late", "z.zip", &cancel).await;
+        assert!(
+            told.starts_with("failed") && !told.contains("Offline"),
+            "{told}"
+        );
     }
 
     #[tokio::test]

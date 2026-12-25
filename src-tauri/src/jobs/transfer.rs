@@ -326,6 +326,11 @@ impl Fetcher {
                         url,
                     )))
                 }
+                // Nor will it when one outside host is out of reach while the
+                // sites are not.
+                Err(e) if self.client.others_answer(url).await => {
+                    Err(FetchError::Network(describe(&e)))
+                }
                 Err(_) => Err(FetchError::Offline),
             }
         };

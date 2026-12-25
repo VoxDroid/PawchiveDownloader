@@ -104,7 +104,7 @@ impl Store {
         let name = path.file_name().unwrap_or_default().to_string_lossy();
         let aside = path.with_file_name(format!("{name}.damaged-{stamp}"));
         std::fs::rename(path, &aside).map_err(err)?;
-        for journal in ["-wal", "-shm"] {
+        for journal in ["-wal", "-shm", "-journal"] {
             let from = path.with_file_name(format!("{name}{journal}"));
             if from.exists() {
                 let _ = std::fs::rename(
@@ -253,15 +253,24 @@ impl Store {
     /// The files among these that a post has itself, not only another one.
     pub fn known_in(&self, post: &str, hashes: &[String]) -> HashSet<String> {
         let conn = self.conn.lock();
-        let Ok(mut saved) = conn.prepare_cached(
-            "SELECT path FROM files WHERE hash = ?1 AND post = ?2
-             UNION ALL SELECT path FROM file_copies WHERE hash = ?1 AND post = ?2",
+        let (Ok(mut saved), Ok(mut names)) = (
+            conn.prepare_cached(
+                "SELECT path FROM files WHERE hash = ?1 AND post = ?2
+                 UNION ALL SELECT path FROM file_copies WHERE hash = ?1 AND post = ?2",
+            ),
+            conn.prepare_cached("SELECT post FROM names WHERE path = ?1"),
         ) else {
             return HashSet::new();
         };
+        // (A file of another post may have the name by now.)
+        let mut here = |path: String| {
+            let path = Path::new(&path);
+            let owner = names.query_row([fold_path(path)], |r| r.get::<_, String>(0));
+            path.exists() && owner.map_or(true, |o| o == post)
+        };
         let mut there = |hash: &&String| {
             let paths = saved.query_map([hash.as_str(), post], |r| r.get::<_, String>(0));
-            paths.is_ok_and(|mut paths| paths.any(|p| p.is_ok_and(|p| Path::new(&p).exists())))
+            paths.is_ok_and(|mut paths| paths.any(|p| p.is_ok_and(&mut here)))
         };
         hashes.iter().filter(|h| there(h)).cloned().collect()
     }
@@ -269,6 +278,7 @@ impl Store {
     /// Remembers that a post has a copy of a file, by itself or in an
     /// archive. The library goes on showing it where it was saved first.
     pub fn record_copy(&self, hash: &str, post: &str, path: &str, at: i64) -> Result<()> {
+        let path = &native(path);
         self.conn
             .lock()
             .execute(
@@ -285,7 +295,7 @@ impl Store {
             .lock()
             .execute(
                 "UPDATE OR REPLACE file_copies SET path = ?2 WHERE path = ?1",
-                [from.to_string_lossy(), to.to_string_lossy()],
+                [from, to].map(|p| native(&p.to_string_lossy())),
             )
             .map(|_| ())
             .map_err(err)
@@ -523,15 +533,19 @@ impl Store {
     /// Every file that was saved and when, with the copies that are there.
     pub fn list_saved_files(&self) -> Vec<(KnownFile, i64)> {
         let mut all = self.list_known_files_with_time();
-        let conn = self.conn.lock();
-        if let Ok(mut stmt) = conn.prepare("SELECT hash, post, path, at FROM file_copies") {
-            let copies = stmt.query_map([], |r| {
+        let mut copies: Vec<(KnownFile, i64)> = Vec::new();
+        if let Ok(mut stmt) =
+            (self.conn.lock()).prepare("SELECT hash, post, path, at FROM file_copies")
+        {
+            let rows = stmt.query_map([], |r| {
                 let (hash, post, path) = (r.get(0)?, r.get(1)?, r.get(2)?);
                 Ok((KnownFile { hash, post, path }, r.get(3)?))
             });
-            let copies = copies.into_iter().flatten().flatten();
-            all.extend(copies.filter(|(f, _)| Path::new(&f.path).exists()));
+            copies.extend(rows.into_iter().flatten().flatten());
         }
+        // (A disk that sleeps takes its time: nobody waits for the library.)
+        copies.retain(|(f, _)| Path::new(&f.path).exists());
+        all.append(&mut copies);
         all
     }
 
@@ -561,28 +575,33 @@ impl Store {
     /// their creators counts as complete then.
     pub fn forget_files(&self, hashes: &[String], posts: &[String]) -> Result<()> {
         let hashes = hashes.iter().map(String::as_str);
-        self.forget("DELETE FROM files WHERE hash = ?1", hashes, posts)
+        self.forget(&["DELETE FROM files WHERE hash = ?1"], hashes, posts)
     }
 
-    /// The same for all that is saved at a path, and only there.
-    pub fn forget_saved(&self, path: &Path, posts: &[String]) -> Result<()> {
-        let path = path.to_string_lossy();
-        self.forget("DELETE FROM file_copies WHERE path = ?1", [&*path], &[])?;
-        self.forget("DELETE FROM files WHERE path = ?1", [&*path], posts)
+    /// The same for all that is saved at a path (as it was written down, maybe
+    /// in more than one way), and only there.
+    pub fn forget_saved(&self, paths: &[String], posts: &[String]) -> Result<()> {
+        let all = [
+            "DELETE FROM file_copies WHERE path = ?1",
+            "DELETE FROM files WHERE path = ?1",
+        ];
+        self.forget(&all, paths.iter().map(String::as_str), posts)
     }
 
+    /// All of it or nothing.
     fn forget<'a>(
         &self,
-        what: &str,
+        what: &[&str],
         of: impl IntoIterator<Item = &'a str>,
         posts: &[String],
     ) -> Result<()> {
         let mut conn = self.conn.lock();
         let tx = conn.transaction().map_err(err)?;
         {
-            let mut files = tx.prepare(what).map_err(err)?;
             for one in of {
-                files.execute([one]).map_err(err)?;
+                for what in what {
+                    tx.execute(what, [one]).map_err(err)?;
+                }
             }
             let mut marks = tx
                 .prepare("DELETE FROM posts WHERE key = ?1")
@@ -838,6 +857,15 @@ impl Store {
                     .collect()
             })
             .unwrap_or_default()
+    }
+}
+
+/// A path with the slashes of this system, as it is looked for later.
+fn native(path: &str) -> String {
+    if cfg!(windows) {
+        path.replace('/', "\\")
+    } else {
+        path.to_string()
     }
 }
 
@@ -1419,7 +1447,21 @@ mod failure_tests {
         );
         std::fs::remove_file(&copy).unwrap();
         assert_eq!(all(), [1, 0, 0]);
-        put("b.png");
+        let copy = put("b.png");
+        assert_eq!(all(), [1, 1, 0]);
+        // Another post's file took the name.
+        store.own(Path::new(&copy), "patreon:7:9").unwrap();
+        assert_eq!(all(), [1, 0, 0]);
+        store.own(Path::new(&copy), "patreon:7:2").unwrap();
+        // What cannot be forgotten whole is not forgotten in part.
+        store.sql("CREATE TRIGGER t BEFORE DELETE ON files BEGIN SELECT RAISE(ABORT, 'no'); END");
+        store.record_file("k", "patreon:7:3", &copy, 3).unwrap();
+        store.own(Path::new(&copy), "patreon:7:2").unwrap();
+        assert!(store
+            .forget_saved(std::slice::from_ref(&copy), &[])
+            .is_err());
+        assert_eq!(all(), [1, 1, 0]);
+        store.sql("DROP TRIGGER t");
         store.forget_known().unwrap();
         assert_eq!(all(), [0, 0, 0]);
         // A damaged library knows nothing and says so.
@@ -1427,7 +1469,9 @@ mod failure_tests {
         assert_eq!(all(), [0, 0, 0]);
         assert!(store.record_copy("h", "patreon:7:2", &copy, 2).is_err());
         assert!(store.forget_files_at(Path::new(&copy)).is_err());
-        assert!(store.forget_saved(Path::new(&copy), &[]).is_err());
+        assert!(store
+            .forget_saved(std::slice::from_ref(&copy), &[])
+            .is_err());
     }
 
     #[test]

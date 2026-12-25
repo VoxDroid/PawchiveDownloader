@@ -239,6 +239,25 @@ impl PawchiveClient {
         request.send().await.is_ok()
     }
 
+    /// Whether any of the sites answers right now, asked about the address of
+    /// an outside host.
+    pub async fn others_answer(&self, url: &str) -> bool {
+        let sites: Vec<String> = {
+            let known = self.site_ok.lock();
+            if known.contains_key(&site_key(url)) {
+                return false;
+            }
+            known.values().cloned().collect()
+        };
+        for site in sites {
+            let request = self.http().get(site).timeout(SITE_ANSWER_TIME);
+            if request.send().await.is_ok() {
+                return true;
+            }
+        }
+        false
+    }
+
     /// Lets every media server be asked again.
     pub fn forget_media_down(&self) {
         self.media_down.lock().clear();

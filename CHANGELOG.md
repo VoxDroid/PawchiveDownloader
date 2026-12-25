@@ -151,6 +151,19 @@ All notable changes to Pawchive Downloader. The format follows
 - The small pictures under the viewer go along with the picture on show.
 - Channels in the watchlist are named whole on phones.
 - A button pressed with the keyboard keeps the keyboard's place while it works.
+- **Large backups** can be restored. One of a long history (over 8 MB) was
+  written, but not taken back. An export that fails leaves the older file alone.
+- A ZIP or comic whose server cannot be reached waits in the queue and lets
+  others go on. It held its place for up to an hour, for each of its files.
+- An outside host that does not answer is not taken for a missing network.
+- "Organize" and its undo keep track of both files when two posts share one, so
+  the health check does not leave one out. A page missing in a damaged archive
+  counts as damaged.
+- The watchlist no longer misses a post that came while the site could not be
+  reached.
+- "Shut down when done" waits for a check of the saved files, too.
+- A post saved as a web page (`content.html`) cannot run anything when opened.
+- Titles that begin like a formula stay text in the table of the history.
 - Keys do nothing on the page behind a dialog or the viewer, and Enter that ends
   a word of a Japanese, Korean or Chinese keyboard adds nothing yet.
 - "Clear history" could not be read in the light themes. In German, French,

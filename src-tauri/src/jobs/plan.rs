@@ -1,8 +1,10 @@
 //! Turns posts into download items.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::LazyLock;
 
 use chrono::Datelike;
+use regex::Regex;
 use sha2::{Digest, Sha256};
 
 use crate::naming::sanitize::{sanitize_path, sanitize_segment};
@@ -128,7 +130,13 @@ pub(crate) fn escape_html(text: &str) -> String {
         .replace('\'', "&#39;")
 }
 
+/// A post is a stranger's page: opened from the disk it shows its text and
+/// pictures, and runs nothing.
+const NO_SCRIPTS: &str = "default-src 'none'; img-src * data: file:; media-src * data: file:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'";
+
 fn content_html_document(post: &Post) -> String {
+    // (Nor does it lead on to another page by itself.)
+    static META: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)<(meta\b)").unwrap());
     let title = escape_html(&post.title);
     let embed = post.embed.as_ref().map_or_else(String::new, |e| {
         let url = escape_html(&e.url);
@@ -136,9 +144,9 @@ fn content_html_document(post: &Post) -> String {
         format!("<p>Embedded: <a href=\"{url}\">{name}</a></p>\n")
     });
     format!(
-        "<!doctype html>\n<html><head><meta charset=\"utf-8\"><title>{title}</title></head>\n<body>\n<h1>{title}</h1>\n<p><a href=\"{url}\">{url}</a></p>\n{embed}{body}\n</body></html>\n",
+        "<!doctype html>\n<html><head><meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\" content=\"{NO_SCRIPTS}\"><title>{title}</title></head>\n<body>\n<h1>{title}</h1>\n<p><a href=\"{url}\">{url}</a></p>\n{embed}{body}\n</body></html>\n",
         url = escape_html(&post.url),
-        body = post.content_html
+        body = META.replace_all(&post.content_html, "&lt;$1")
     )
 }
 
@@ -1414,6 +1422,16 @@ mod tests {
             "{html}"
         );
         assert!(html.contains("<p>Body</p>"));
+        // Whatever the post has in it, opened it runs nothing and leads nowhere.
+        let policy = html.find("default-src 'none'").unwrap();
+        assert!(policy < html.find("<body>").unwrap());
+        let hostile = Post {
+            content_html: "<META http-equiv=refresh content='0;url=https://x.y'><script>1</script>"
+                .into(),
+            ..p.clone()
+        };
+        let html = content_html_document(&hostile);
+        assert!(html.contains("&lt;META http-equiv"), "{html}");
         assert_eq!(
             text("content.txt"),
             format!("{}\n{}\n\nBody\n", p.title, p.url)
