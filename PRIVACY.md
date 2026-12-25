@@ -45,6 +45,10 @@ Your downloads go to the folder you choose.
   the pictures and videos shown in the app: the window itself is not allowed
   to reach any site. Connection help, only when you press it, asks each site
   for one small answer and looks for Tor and proxy programs on this computer.
+- **"Where is this from?"**, only when you give it a file: the file is read on
+  your device, and its SHA-256 (a fingerprint worked out from what is in it) is
+  sent to Pawchive, Kemono and Coomer to ask which posts have it. The file and
+  its name are never sent.
 - **File hosts** (Mega, Google Drive, Dropbox, Pixeldrain, GoFile,
   MediaFire), only when you download a post's outside links. GoFile is used
   through a guest account it creates for every visitor. Mega keys stay on

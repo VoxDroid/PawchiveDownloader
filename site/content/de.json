@@ -84,7 +84,7 @@
         "small": "Sprachen, im laufenden Betrieb umschaltbar"
       },
       {
-        "big": "1200+",
+        "big": "1500+",
         "small": "Tests, bei jeder Änderung ausgeführt"
       }
     ]
@@ -250,8 +250,8 @@
           },
           {
             "icon": "folder",
-            "title": "Drei Formate",
-            "body": "Einzelne Dateien in einem Ordner pro Beitrag, ein ZIP pro Beitrag (ZIP64, ohne Größengrenze, auf Wunsch in Teilen) oder nur Vorschaubilder."
+            "title": "Fünf Formate",
+            "body": "Einzelne Dateien in einem Ordner pro Beitrag, ein ZIP pro Beitrag (ZIP64, ohne Größengrenze, auf Wunsch in Teilen), eine Comic-Datei (CBZ) pro Beitrag für Lese-Apps, nur Vorschaubilder oder eine Textdatei mit den Adressen für ein anderes Download-Programm."
           },
           {
             "icon": "retry",
@@ -261,7 +261,7 @@
           {
             "icon": "fileCheck",
             "title": "Prüfsummen",
-            "body": "Jede fertige Datei wird mit dem SHA-256 in ihrer Adresse verglichen und neu geladen, wenn er nicht passt."
+            "body": "Jede fertige Datei von den Seiten wird mit dem SHA-256 in ihrer Adresse verglichen und neu geladen, wenn er nicht passt. Dateien von externen Hostern haben keine solche Adresse; die von Mega werden mit Megas eigenem MAC geprüft."
           },
           {
             "icon": "eyeOff",
@@ -342,7 +342,7 @@
           {
             "icon": "bell",
             "title": "Beobachtungsliste",
-            "body": "Folge Creatorn auf jeder Seite. Sie werden nach Plan geprüft; neue Beiträge bekommen eine Markierung und eine Benachrichtigung und können von selbst heruntergeladen werden. Auch Beiträge, die eine Seite erst spät hinzufügt, werden gefunden."
+            "body": "Folge Creatorn auf jeder Seite, oder nur einem Tag oder Discord-Kanal. Sie werden nach Plan geprüft; neue Beiträge bekommen eine Markierung und eine Benachrichtigung und können von selbst heruntergeladen werden. Auch Beiträge, die eine Seite erst spät hinzufügt, werden gefunden."
           },
           {
             "icon": "starOutline",
@@ -353,6 +353,26 @@
             "icon": "speed",
             "title": "Statistik",
             "body": "Gesamtzahlen, die letzten zwölf Monate, die meistgeladenen Creator, Dateien nach Art und eine Prüfung, die gelöschte oder verschobene Dateien findet."
+          },
+          {
+            "icon": "fileCheck",
+            "title": "Sind meine Dateien noch heil?",
+            "body": "Liest die von den Seiten gespeicherten Dateien und vergleicht sie mit der Prüfsumme vom Speichern, auch in ZIP-Archiven und Comics. Beschädigte lassen sich neu herunterladen."
+          },
+          {
+            "icon": "book",
+            "title": "PDF erstellen",
+            "body": "Macht aus gespeicherten Bildern ein PDF: ganze Creator, Beiträge oder einzelne Bilder, ein PDF pro Beitrag oder eins für alle, mit Seiten so groß wie die Bilder, A4 oder Letter."
+          },
+          {
+            "icon": "search",
+            "title": "Woher ist das?",
+            "body": "Gib der App ein Bild, ein Video oder eine andere Datei, und sie findet die Beiträge dazu, auch wenn die Datei umbenannt wurde. Nur der Fingerabdruck (SHA-256) geht an die Seiten, nie die Datei."
+          },
+          {
+            "icon": "web",
+            "title": "Auf eine andere Seite umziehen",
+            "body": "Creator, denen du auf Kemono folgst oder die du dort als Favorit hast, ziehen zu Pawchive um, oder umgekehrt, mit ihren Einstellungen und Notizen."
           },
           {
             "icon": "tools",
@@ -617,7 +637,7 @@
     "title": "Privat und rücksichtsvoll gegenüber den Seiten",
     "body": [
       "Keine Konten, keine Analysen, kein Tracking. Einstellungen, Verlauf, Beobachtungsliste, Favoriten und Protokolle bleiben im Ordner der App auf deinem Gerät.",
-      "Die App verbindet sich nur mit den Seiten, die du nutzt, mit den Dateihostern der Links, die du herunterladen willst, und, wenn du die Update-Prüfung eingeschaltet lässt, mit GitHub. Mega-Schlüssel werden auf deinem Gerät verwendet und nie irgendwohin gesendet."
+      "Die App verbindet sich nur mit den Seiten, die du nutzt, mit den Dateihostern der Links, die du herunterladen willst, und, wenn du die Update-Prüfung eingeschaltet lässt, mit GitHub. Mega-Schlüssel werden auf deinem Gerät verwendet und nie irgendwohin gesendet. „Woher ist das?“ sendet den Seiten nur den Fingerabdruck der Datei, die du auswählst."
     ],
     "politeTitle": "Von Haus aus rücksichtsvoll",
     "polite": "Jede Seite bittet Programme, höchstens fünf Downloads gleichzeitig zu starten und eine neue Anfrage pro Sekunde zu senden. Die App hält sich pro Seite an beides, sagt in ihrem User-Agent, wer sie ist, und wenn eine Seite mit 429 antwortet, wartet jede Anfrage dorthin so lange, wie die Seite es verlangt.",
@@ -1098,7 +1118,7 @@
         "id": "tests",
         "title": "Tests und Prüfungen",
         "body": [
-          "Es gibt etwa 300 automatische Tests. Die Rust-Unit-Tests liegen direkt beim Code. Engine-Tests lassen die echte Download-Engine gegen ein nachgebautes Pawchive laufen: ganze Creator, Fortsetzen, Rate-Limits, fehlgeschlagene Prüfsummen, Links mit nur Vorschau, ZIP-Ausgabe, Pause, Fortsetzen und Abbrechen und die Beobachtungsliste. Vitest deckt die Logik und die Komponenten der Oberfläche ab, und Playwright klickt sich mit dem Demo-Backend durch die Oberfläche."
+          "Es gibt über 1.500 automatische Tests. Die Rust-Unit-Tests liegen direkt beim Code. Engine-Tests lassen die echte Download-Engine gegen ein nachgebautes Pawchive laufen: ganze Creator, Fortsetzen, Rate-Limits, fehlgeschlagene Prüfsummen, Links mit nur Vorschau, ZIP-Ausgabe, Pause, Fortsetzen und Abbrechen und die Beobachtungsliste. Vitest deckt die Logik und die Komponenten der Oberfläche ab, und Playwright klickt sich mit dem Demo-Backend durch die Oberfläche."
         ],
         "code": [
           ["pnpm check", "Lint, Formatierung, Typen, Übersetzungen, Vitest"],

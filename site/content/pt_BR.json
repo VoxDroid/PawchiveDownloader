@@ -84,7 +84,7 @@
         "small": "idiomas, trocados na hora"
       },
       {
-        "big": "1200+",
+        "big": "1500+",
         "small": "testes, executados a cada mudança"
       }
     ]
@@ -250,8 +250,8 @@
           },
           {
             "icon": "folder",
-            "title": "Três formatos",
-            "body": "Arquivos separados numa pasta por publicação, um ZIP por publicação (ZIP64, sem limite de tamanho, em partes se quiser) ou só miniaturas."
+            "title": "Cinco formatos",
+            "body": "Arquivos separados numa pasta por publicação, um ZIP por publicação (ZIP64, sem limite de tamanho, em partes se quiser), um arquivo de quadrinhos (CBZ) por publicação para apps de leitura, só miniaturas, ou um arquivo de texto com os endereços para outro programa de download."
           },
           {
             "icon": "retry",
@@ -261,7 +261,7 @@
           {
             "icon": "fileCheck",
             "title": "Checksums",
-            "body": "Cada arquivo concluído é conferido com o SHA-256 do seu endereço e baixado de novo se não bater."
+            "body": "Cada arquivo concluído dos sites é conferido com o SHA-256 do seu endereço e baixado de novo se não bater. Arquivos de serviços externos não têm esse endereço; os do Mega são conferidos com o MAC do próprio Mega."
           },
           {
             "icon": "eyeOff",
@@ -342,7 +342,7 @@
           {
             "icon": "bell",
             "title": "Acompanhamento",
-            "body": "Acompanhe criadores de qualquer site. Eles são verificados periodicamente; publicações novas ganham um selo e uma notificação e podem ser baixadas sozinhas. Também encontra as publicações que um site adiciona com atraso."
+            "body": "Acompanhe criadores de qualquer site, ou só uma tag ou um canal do Discord. Eles são verificados periodicamente; publicações novas ganham um selo e uma notificação e podem ser baixadas sozinhas. Também encontra as publicações que um site adiciona com atraso."
           },
           {
             "icon": "starOutline",
@@ -353,6 +353,26 @@
             "icon": "speed",
             "title": "Estatísticas",
             "body": "Totais de sempre, os últimos doze meses, os criadores mais baixados, os arquivos por tipo e uma verificação que encontra arquivos apagados ou movidos."
+          },
+          {
+            "icon": "fileCheck",
+            "title": "Meus arquivos continuam íntegros?",
+            "body": "Lê os arquivos salvos dos sites e os compara com o checksum de quando foram salvos, também dentro de arquivos ZIP e quadrinhos. Os danificados podem ser baixados de novo."
+          },
+          {
+            "icon": "book",
+            "title": "Criar um PDF",
+            "body": "Transforma imagens salvas em PDF: criadores inteiros, publicações ou imagens avulsas, um PDF por publicação ou um só para tudo, com páginas como as imagens, A4 ou Carta."
+          },
+          {
+            "icon": "search",
+            "title": "De onde é isto?",
+            "body": "Dê ao app uma imagem, um vídeo ou outro arquivo e ele encontra as publicações em que estava, mesmo com outro nome. Só a impressão digital do arquivo (SHA-256) é enviada aos sites, nunca o arquivo."
+          },
+          {
+            "icon": "web",
+            "title": "Mudar para outro site",
+            "body": "Criadores que você acompanha ou tem nos favoritos no Kemono passam para o Pawchive, ou o contrário, com suas configurações e notas."
           },
           {
             "icon": "tools",
@@ -617,7 +637,7 @@
     "title": "Privado e educado com os sites",
     "body": [
       "Sem contas, sem análises, sem rastreamento. Configurações, histórico, lista de acompanhamento, favoritos e registros ficam na pasta do app no seu aparelho.",
-      "O app só se conecta aos sites que você usa, aos serviços de arquivos dos links que você escolhe baixar e, se você deixar a verificação de atualizações ligada, ao GitHub. As chaves do Mega são usadas no seu aparelho e nunca são enviadas a lugar nenhum."
+      "O app só se conecta aos sites que você usa, aos serviços de arquivos dos links que você escolhe baixar e, se você deixar a verificação de atualizações ligada, ao GitHub. As chaves do Mega são usadas no seu aparelho e nunca são enviadas a lugar nenhum. \"De onde é isto?\" envia aos sites só a impressão digital do arquivo que você escolher."
     ],
     "politeTitle": "Educado por design",
     "polite": "Cada site pede aos clientes no máximo cinco downloads ao mesmo tempo e uma nova requisição por segundo. O app respeita os dois limites em cada site, diz quem é no user agent e, quando um site responde 429, todas as requisições para ele esperam o tempo que o site pedir.",
@@ -1098,7 +1118,7 @@
         "id": "tests",
         "title": "Testes e verificações",
         "body": [
-          "São cerca de 300 testes automatizados. Os testes unitários de Rust ficam ao lado do código. Os testes do motor rodam o motor de download de verdade contra um Pawchive simulado: criadores inteiros, retomada, limites de requisição, falhas de checksum, links só com prévia, saída em ZIP, pausar, retomar e cancelar, e a lista de acompanhamento. O Vitest cobre a lógica e os componentes da interface, e o Playwright vai clicando pela interface no backend de demonstração."
+          "São mais de 1.500 testes automatizados. Os testes unitários de Rust ficam ao lado do código. Os testes do motor rodam o motor de download de verdade contra um Pawchive simulado: criadores inteiros, retomada, limites de requisição, falhas de checksum, links só com prévia, saída em ZIP, pausar, retomar e cancelar, e a lista de acompanhamento. O Vitest cobre a lógica e os componentes da interface, e o Playwright vai clicando pela interface no backend de demonstração."
         ],
         "code": [
           ["pnpm check", "lint, formatação, tipos, traduções, Vitest"],

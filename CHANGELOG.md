@@ -14,9 +14,9 @@ All notable changes to Pawchive Downloader. The format follows
   pictures into a PDF to read, print or send. Pick a whole creator, some posts
   or single pictures, change their order, and choose one PDF per post or one
   for all, pages as large as the pictures or A4 and Letter, the original
-  quality or a smaller file, and title pages. JPEG pictures go in unchanged,
-  long comic strips go over several pages on paper, and your files are only
-  read.
+  quality or a smaller file, and title pages. In original quality, ordinary
+  JPEG pictures go in unchanged, long comic strips go over several pages on
+  paper, and your files are only read.
 - **Where is this from?** (Tools): drop a picture, video or any other file on
   the window, or choose one, and the app finds the posts it was in on
   Pawchive, Kemono or Coomer, even when it was renamed. Only the file's SHA-256
@@ -28,9 +28,10 @@ All notable changes to Pawchive Downloader. The format follows
   tab, which shows what an older version had beside today's: files that are
   gone or new, and the title and text line by line. One button saves what is
   gone.
-- **Are my files still healthy?** on the Tools page reads every saved file and
-  compares it with the checksum from when it was saved, also inside ZIP
-  archives and comics. Damaged files can be downloaded again: the damaged one
+- **Are my files still healthy?** on the Tools page reads every file saved from
+  the sites and compares it with its checksum, also inside ZIP archives and
+  comics. Files from Mega, Google Drive and other hosts have none, so they are
+  not checked. Damaged files can be downloaded again: the damaged one
   stays beside the new one under another name. Files you edited are only named.
 - **Comic book** (CBZ) as a format: the pictures of each post as one comic
   file with its title, artist, date, tags and text in it, for reader apps such
@@ -38,8 +39,10 @@ All notable changes to Pawchive Downloader. The format follows
   and files that are not pictures are saved beside it.
 - **Link list**, beside Separate files, ZIP archive and Thumbnails: saves a
   text file with the address of each file for another download program, and
-  downloads nothing. What the posts share on Mega, Google Drive and other
-  hosts is in a second list, each link once, with the passwords they mention.
+  downloads nothing. Files you have already and files with only a temporary
+  link are left out. With "Save outside links" on, what the posts share on
+  Mega, Google Drive and other hosts is in a second list, each link once, with
+  the passwords they mention.
 - **Discord servers** that Kemono keeps open like a creator: pick a channel,
   see its messages with files or links, download them, and follow a channel in
   the watchlist. The creator search listed them before, but could not open them.
@@ -54,7 +57,7 @@ All notable changes to Pawchive Downloader. The format follows
   Mega, Google Drive and other hosts, and archive passwords, count when they
   are in the comments of a post, too.
 - **Google Docs, Sheets and Slides** that a post links to are saved as Word,
-  Excel and PowerPoint files.
+  Excel and PowerPoint files, with "Download outside links" on.
 - **All of the words**: a filter can ask for posts with all of its words, not
   only with any of them.
 - **Copy files that another post has** (Settings > Downloads, off at first): a
@@ -72,8 +75,8 @@ All notable changes to Pawchive Downloader. The format follows
   is only a preview now is taken in full where an older version has it.
 - **Files get the post's date** (Settings > Downloads, off at first), so they
   sort in the order they were posted.
-- **Smallest and largest file** in the filters. The size is asked first, so a
-  file that is not wanted is not downloaded.
+- **Smallest and largest file** in the filters. Where the server says the size,
+  a file that is not wanted is not downloaded; else it is not kept.
 - The link of a video embedded in a post (YouTube, Vimeo and others) is listed
   with the post's links and saved with its text.
 - The watchlist finds posts a site adds late, which stand further down the
@@ -95,13 +98,15 @@ All notable changes to Pawchive Downloader. The format follows
   kumono is archived and left the tables. New rows show where other tools are
   ahead.
 - The README and the website say more exactly what is checked: files from the
-  sites have a SHA-256 to compare with, files from outside hosts do not.
+  sites have a SHA-256 to compare with, files from outside hosts do not. The
+  privacy page says what "Where is this from?" sends.
 
 ### Fixed
 
-- **GoFile links** work again: GoFile asks every visitor for something new.
-  Folders with a password open with the password the post gives, and folders
-  with more than a thousand files come whole.
+- **GoFile links** stopped working because GoFile asks every visitor for
+  something new. The app sends it now. Folders with a password open with the
+  password the post gives, and folders with more than a thousand files come
+  whole, up to 2,000 files.
 - **Outside links** further down in a long post were missed when a creator was
   downloaded with neither the post text nor the links saved.
 - The filters of a download were squeezed into each other.
@@ -142,9 +147,9 @@ All notable changes to Pawchive Downloader. The format follows
 - **Android: saved files show in the gallery** and in other apps' file pickers
   at once. Before, only a file manager listed them.
 - **Android: "Paste the link I copied"** pastes it. It only opened the keyboard.
-- Android: with a system web view too old for the app, it says so and closes,
-  instead of leaving a black screen. The bars of the system keep the colors of
-  the theme when Android makes the screen anew.
+- Android: with a system web view too old to run the app at all (before version
+  92), it says so and closes, instead of leaving a black screen. The bars of
+  the system keep the colors of the theme when Android makes the screen anew.
 - Android opens links to Discord servers of Kemono with the app. "Download
   finished" has the app's icon, and its kind has a name in your language in
   Android's settings.
@@ -186,13 +191,14 @@ All notable changes to Pawchive Downloader. The format follows
   cannot hide the ending of a shortcut.
 - An archive with a file that cannot be read any more can be repaired.
 - **Large backups** can be restored. One of a long history (over 8 MB) was
-  written, but not taken back. An export that fails leaves the older file alone.
+  written, but not taken back. On a computer, an export that fails leaves the
+  older file alone.
 - A ZIP or comic whose server cannot be reached waits in the queue and lets
   others go on. It held its place for up to an hour, for each of its files.
 - An outside host that does not answer is not taken for a missing network.
 - "Organize" and its undo keep track of both files when two posts share one, so
-  the health check does not leave one out. A page missing in a damaged archive
-  counts as damaged.
+  the health check does not leave one out. An archive with a page that cannot
+  be read counts as damaged.
 - The watchlist no longer misses a post that came while the site could not be
   reached.
 - "Shut down when done" waits for a check of the saved files, too.

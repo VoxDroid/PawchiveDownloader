@@ -84,7 +84,7 @@
         "small": "langues, à changer à la volée"
       },
       {
-        "big": "1200+",
+        "big": "1500+",
         "small": "tests, lancés à chaque changement"
       }
     ]
@@ -250,8 +250,8 @@
           },
           {
             "icon": "folder",
-            "title": "Trois formats",
-            "body": "Fichiers séparés dans un dossier par publication, un ZIP par publication (ZIP64, sans limite de taille, découpé en parties si vous voulez), ou miniatures seules."
+            "title": "Cinq formats",
+            "body": "Fichiers séparés dans un dossier par publication, un ZIP par publication (ZIP64, sans limite de taille, découpé en parties si vous voulez), un fichier de bande dessinée (CBZ) par publication pour les applications de lecture, miniatures seules, ou un fichier texte avec les adresses pour un autre programme de téléchargement."
           },
           {
             "icon": "retry",
@@ -261,7 +261,7 @@
           {
             "icon": "fileCheck",
             "title": "Sommes de contrôle",
-            "body": "Chaque fichier terminé est comparé au SHA-256 contenu dans son adresse, et retéléchargé s’il ne correspond pas."
+            "body": "Chaque fichier terminé venant des sites est comparé au SHA-256 contenu dans son adresse, et retéléchargé s’il ne correspond pas. Les fichiers des hébergeurs externes n’ont pas une telle adresse ; ceux de Mega sont vérifiés avec le MAC de Mega."
           },
           {
             "icon": "eyeOff",
@@ -342,7 +342,7 @@
           {
             "icon": "bell",
             "title": "Liste de suivi",
-            "body": "Suivez des créateurs sur n’importe quel site. Ils sont vérifiés à intervalles réguliers ; les nouvelles publications affichent un badge et une notification, et peuvent se télécharger toutes seules. Les publications qu’un site ajoute tardivement sont trouvées aussi."
+            "body": "Suivez des créateurs sur n’importe quel site, ou seulement un tag ou un salon Discord. Ils sont vérifiés à intervalles réguliers ; les nouvelles publications affichent un badge et une notification, et peuvent se télécharger toutes seules. Les publications qu’un site ajoute tardivement sont trouvées aussi."
           },
           {
             "icon": "starOutline",
@@ -353,6 +353,26 @@
             "icon": "speed",
             "title": "Statistiques",
             "body": "Les totaux depuis le début, les douze derniers mois, les créateurs les plus téléchargés, les fichiers par type, et une vérification qui trouve les fichiers supprimés ou déplacés."
+          },
+          {
+            "icon": "fileCheck",
+            "title": "Mes fichiers sont-ils toujours intacts ?",
+            "body": "Lit les fichiers enregistrés depuis les sites et les compare à la somme de contrôle du moment de l’enregistrement, y compris dans les archives ZIP et les bandes dessinées. Les fichiers abîmés peuvent être retéléchargés."
+          },
+          {
+            "icon": "book",
+            "title": "Créer un PDF",
+            "body": "Transforme les images enregistrées en PDF : créateurs entiers, publications ou images seules, un PDF par publication ou un seul pour tout, avec des pages à la taille des images, A4 ou Letter."
+          },
+          {
+            "icon": "search",
+            "title": "D’où vient ce fichier ?",
+            "body": "Donnez une image, une vidéo ou un autre fichier à l’application : elle trouve les publications où il était, même s’il a été renommé. Seule l’empreinte du fichier (SHA-256) est envoyée aux sites, jamais le fichier."
+          },
+          {
+            "icon": "web",
+            "title": "Passer à un autre site",
+            "body": "Les créateurs que vous suivez ou avez en favoris sur Kemono passent à Pawchive, ou l’inverse, avec leurs réglages et leurs notes."
           },
           {
             "icon": "tools",
@@ -622,7 +642,7 @@
     "title": "Privée et respectueuse des sites",
     "body": [
       "Ni compte, ni statistiques, ni pistage. Paramètres, historique, liste de suivi, favoris et journaux restent dans le dossier de l’application sur votre appareil.",
-      "L’application se connecte uniquement aux sites que vous utilisez, aux hébergeurs des liens que vous choisissez de télécharger et, si vous laissez la recherche de mises à jour activée, à GitHub. Les clés Mega sont utilisées sur votre appareil et ne sont jamais envoyées nulle part."
+      "L’application se connecte uniquement aux sites que vous utilisez, aux hébergeurs des liens que vous choisissez de télécharger et, si vous laissez la recherche de mises à jour activée, à GitHub. Les clés Mega sont utilisées sur votre appareil et ne sont jamais envoyées nulle part. « D’où vient ce fichier ? » n’envoie aux sites que l’empreinte du fichier que vous choisissez."
     ],
     "politeTitle": "Respectueuse par conception",
     "polite": "Chaque site demande aux programmes de se limiter à cinq téléchargements simultanés et à une nouvelle requête par seconde. L’application respecte les deux pour chaque site, dit qui elle est dans son user agent, et quand un site répond 429, toutes les requêtes vers lui attendent aussi longtemps que le site l’indique.",
@@ -1105,7 +1125,7 @@
         "id": "tests",
         "title": "Tests et vérifications",
         "body": [
-          "Il y a environ 300 tests automatisés. Les tests unitaires Rust sont à côté du code. Les tests du moteur font tourner le vrai moteur de téléchargement contre un faux Pawchive : créateurs entiers, reprise, limites de requêtes, sommes de contrôle en échec, liens en aperçu seul, sortie ZIP, pause, reprise et annulation, et la liste de suivi. Vitest couvre la logique et les composants de l’interface, et Playwright clique dans l’interface sur le backend de démo."
+          "Il y a plus de 1 500 tests automatisés. Les tests unitaires Rust sont à côté du code. Les tests du moteur font tourner le vrai moteur de téléchargement contre un faux Pawchive : créateurs entiers, reprise, limites de requêtes, sommes de contrôle en échec, liens en aperçu seul, sortie ZIP, pause, reprise et annulation, et la liste de suivi. Vitest couvre la logique et les composants de l’interface, et Playwright clique dans l’interface sur le backend de démo."
         ],
         "code": [
           ["pnpm check", "lint, format, types, traductions, Vitest"],

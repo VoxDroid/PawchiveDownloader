@@ -24,6 +24,9 @@ Linux, Android System WebView on Android) and talks to the core through typed co
                                              |-- gallery.rs       the Library and the pdl-media protocol
                                              |-- library.rs       statistics, missing-file check
                                              |-- organize.rs      Tools: organize downloaded files, undo
+                                             |-- health.rs        Tools: check saved files, repair damaged ones
+                                             |-- moving.rs        Tools: move creators to another site
+                                             |-- pdf/             Tools: PDFs of saved pictures
                                              |-- bridge.rs        the browser extension's local server
                                              |-- window.rs        the desktop window: size, layout changes
                                              |-- power.rs         keep awake, free space, sleep, shut down
@@ -131,6 +134,14 @@ macOS.
 **`watch.rs`** checks followed creators on the interval from Settings; the
 first good check of a creator only records a baseline (also after checks that
 failed, so an outage does not turn the whole first page into new posts).
+
+**`health.rs`** reads the files saved from the sites again and compares them
+with their checksums, also inside archives. A file that differs is _changed_
+when it was written to after it was saved, else _damaged_; only damaged ones
+are set aside under another name and queued again. **`moving.rs`** matches
+followed and starred creators with those of another site. **`pdf/`** writes
+PDFs of saved pictures (`plan.ts` in the interface picks them, `picture.rs`
+reads them, `writer.rs` lays out the pages); it only reads the sources.
 
 **`bridge.rs`** is the browser extension's server on `127.0.0.1`, off until
 turned on in Settings: extension origins and a loopback Host only, a pairing

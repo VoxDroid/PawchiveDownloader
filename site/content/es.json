@@ -84,7 +84,7 @@
         "small": "idiomas, que se cambian al instante"
       },
       {
-        "big": "1200+",
+        "big": "1500+",
         "small": "pruebas, ejecutadas en cada cambio"
       }
     ]
@@ -250,8 +250,8 @@
           },
           {
             "icon": "folder",
-            "title": "Tres formatos",
-            "body": "Archivos separados en una carpeta por publicación, un ZIP por publicación (ZIP64, sin límite de tamaño, en partes si quieres) o solo miniaturas."
+            "title": "Cinco formatos",
+            "body": "Archivos separados en una carpeta por publicación, un ZIP por publicación (ZIP64, sin límite de tamaño, en partes si quieres), un archivo de cómic (CBZ) por publicación para aplicaciones de lectura, solo miniaturas, o un archivo de texto con las direcciones para otro programa de descargas."
           },
           {
             "icon": "retry",
@@ -261,7 +261,7 @@
           {
             "icon": "fileCheck",
             "title": "Sumas de verificación",
-            "body": "Cada archivo terminado se compara con el SHA-256 de su dirección y se vuelve a descargar si no coincide."
+            "body": "Cada archivo terminado de los sitios se compara con el SHA-256 de su dirección y se vuelve a descargar si no coincide. Los archivos de servicios externos no tienen esa dirección; los de Mega se comprueban con el MAC de Mega."
           },
           {
             "icon": "eyeOff",
@@ -342,7 +342,7 @@
           {
             "icon": "bell",
             "title": "Seguimiento",
-            "body": "Sigue a creadores de cualquier sitio. Se comprueban periódicamente; las publicaciones nuevas muestran una insignia y una notificación, y pueden descargarse solas. También encuentra las publicaciones que un sitio añade tarde."
+            "body": "Sigue a creadores de cualquier sitio, o solo una etiqueta o un canal de Discord. Se comprueban periódicamente; las publicaciones nuevas muestran una insignia y una notificación, y pueden descargarse solas. También encuentra las publicaciones que un sitio añade tarde."
           },
           {
             "icon": "starOutline",
@@ -353,6 +353,26 @@
             "icon": "speed",
             "title": "Estadísticas",
             "body": "Totales de siempre, los últimos doce meses, los creadores más descargados, los archivos por tipo y una comprobación que encuentra archivos borrados o movidos."
+          },
+          {
+            "icon": "fileCheck",
+            "title": "¿Mis archivos siguen sanos?",
+            "body": "Lee los archivos guardados de los sitios y los compara con la suma de verificación de cuando se guardaron, también dentro de archivos ZIP y cómics. Los dañados se pueden volver a descargar."
+          },
+          {
+            "icon": "book",
+            "title": "Crear un PDF",
+            "body": "Convierte las imágenes guardadas en un PDF: creadores enteros, publicaciones o imágenes sueltas, un PDF por publicación o uno para todo, con páginas como las imágenes, A4 o Carta."
+          },
+          {
+            "icon": "search",
+            "title": "¿De dónde es esto?",
+            "body": "Dale a la aplicación una imagen, un vídeo u otro archivo y encuentra las publicaciones en las que estaba, aunque tenga otro nombre. A los sitios solo se envía la huella del archivo (SHA-256), nunca el archivo."
+          },
+          {
+            "icon": "web",
+            "title": "Pasar a otro sitio",
+            "body": "Los creadores que sigues o tienes en favoritos en Kemono pasan a Pawchive, o al revés, con sus ajustes y notas."
           },
           {
             "icon": "tools",
@@ -622,7 +642,7 @@
     "title": "Privada y respetuosa con los sitios",
     "body": [
       "Sin cuentas, sin analíticas, sin rastreo. Los ajustes, el historial, la lista de seguimiento, los favoritos y los registros se quedan en la carpeta de la aplicación en tu dispositivo.",
-      "La aplicación solo se conecta a los sitios que usas, a los servicios de archivos de los enlaces que decides descargar y, si dejas activada la búsqueda de actualizaciones, a GitHub. Las claves de Mega se usan en tu dispositivo y nunca se envían a ningún sitio."
+      "La aplicación solo se conecta a los sitios que usas, a los servicios de archivos de los enlaces que decides descargar y, si dejas activada la búsqueda de actualizaciones, a GitHub. Las claves de Mega se usan en tu dispositivo y nunca se envían a ningún sitio. «¿De dónde es esto?» solo envía a los sitios la huella del archivo que elijas."
     ],
     "politeTitle": "Respetuoso por diseño",
     "polite": "Cada sitio pide a los clientes como máximo cinco descargas a la vez y una solicitud nueva por segundo. La aplicación cumple las dos cosas en cada sitio, dice quién es en su user agent y, cuando un sitio responde 429, todas las solicitudes a ese sitio esperan el tiempo que indique.",
@@ -1103,7 +1123,7 @@
         "id": "tests",
         "title": "Pruebas y comprobaciones",
         "body": [
-          "Hay unas 300 pruebas automáticas. Las pruebas unitarias de Rust están junto al código. Las pruebas del motor ponen el motor de descargas real contra un Pawchive simulado: creadores completos, reanudaciones, límites de solicitudes, sumas de verificación que fallan, enlaces solo con vista previa, salida en ZIP, pausar, reanudar y cancelar, y la lista de seguimiento. Vitest cubre la lógica y los componentes de la interfaz, y Playwright va haciendo clic por la interfaz sobre el backend de demostración."
+          "Hay más de 1500 pruebas automáticas. Las pruebas unitarias de Rust están junto al código. Las pruebas del motor ponen el motor de descargas real contra un Pawchive simulado: creadores completos, reanudaciones, límites de solicitudes, sumas de verificación que fallan, enlaces solo con vista previa, salida en ZIP, pausar, reanudar y cancelar, y la lista de seguimiento. Vitest cubre la lógica y los componentes de la interfaz, y Playwright va haciendo clic por la interfaz sobre el backend de demostración."
         ],
         "code": [
           ["pnpm check", "lint, formato, tipos, traducciones, Vitest"],

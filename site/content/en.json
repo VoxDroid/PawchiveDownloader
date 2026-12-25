@@ -84,7 +84,7 @@
         "small": "languages, switchable live"
       },
       {
-        "big": "1200+",
+        "big": "1500+",
         "small": "tests, run for every change"
       }
     ]
@@ -250,8 +250,8 @@
           },
           {
             "icon": "folder",
-            "title": "Three formats",
-            "body": "Separate files in a folder per post, one ZIP per post (ZIP64, no size limit, optional parts), or thumbnails only."
+            "title": "Five formats",
+            "body": "Separate files in a folder per post, one ZIP per post (ZIP64, no size limit, optional parts), a comic book file (CBZ) per post for reader apps, thumbnails only, or a text file with the addresses for another download program."
           },
           {
             "icon": "retry",
@@ -261,7 +261,7 @@
           {
             "icon": "fileCheck",
             "title": "Checksums",
-            "body": "Every finished file is checked against the SHA-256 in its address and downloaded again if it doesn't match."
+            "body": "Every finished file from the sites is checked against the SHA-256 in its address and downloaded again if it doesn't match. Files from outside hosts have no such address; those from Mega are checked against Mega's own MAC."
           },
           {
             "icon": "eyeOff",
@@ -342,7 +342,7 @@
           {
             "icon": "bell",
             "title": "Watchlist",
-            "body": "Follow creators on any site. They're checked on a schedule; new posts raise a badge and a notification and can be downloaded by themselves. Posts a site adds late are found too."
+            "body": "Follow creators on any site, or only one tag or Discord channel. They're checked on a schedule; new posts raise a badge and a notification and can be downloaded by themselves. Posts a site adds late are found too."
           },
           {
             "icon": "starOutline",
@@ -353,6 +353,26 @@
             "icon": "speed",
             "title": "Statistics",
             "body": "Lifetime totals, the last twelve months, most downloaded creators, files by kind, and a check that finds deleted or moved files."
+          },
+          {
+            "icon": "fileCheck",
+            "title": "Are my files still healthy?",
+            "body": "Reads the files saved from the sites and compares them with the checksum from when they were saved, also inside ZIP archives and comics. Damaged ones can be downloaded again."
+          },
+          {
+            "icon": "book",
+            "title": "Make a PDF",
+            "body": "Turns saved pictures into a PDF: whole creators, posts or single pictures, one PDF per post or one for all, with pages like the pictures, A4 or Letter."
+          },
+          {
+            "icon": "search",
+            "title": "Where is this from?",
+            "body": "Give the app a picture, video or other file and it finds the posts it was in, even when it was renamed. Only the file's fingerprint (SHA-256) is sent to the sites, never the file."
+          },
+          {
+            "icon": "web",
+            "title": "Move to another site",
+            "body": "Creators you follow or starred on Kemono move to Pawchive, or the other way round, with their settings and notes."
           },
           {
             "icon": "tools",
@@ -617,7 +637,7 @@
     "title": "Private, and polite to the sites",
     "body": [
       "No accounts, no analytics, no tracking. Settings, history, the watchlist, favorites and logs stay in the app's folder on your device.",
-      "The app connects only to the sites you use, to the file hosts of links you choose to download, and, if you leave the update check on, to GitHub. Mega keys are used on your device and never sent anywhere."
+      "The app connects only to the sites you use, to the file hosts of links you choose to download, and, if you leave the update check on, to GitHub. Mega keys are used on your device and never sent anywhere. \"Where is this from?\" sends the sites only the fingerprint of the file you choose."
     ],
     "politeTitle": "Polite by design",
     "polite": "Each site asks clients for at most five downloads at once and one new request per second. The app keeps to both per site, says who it is in its user agent, and when a site answers 429 every request to it waits as long as the site says.",
@@ -900,7 +920,7 @@
         "id": "tests",
         "title": "Tests and checks",
         "body": [
-          "There are about 300 automated tests. Rust unit tests sit next to the code. Engine tests run the real download engine against a mock Pawchive: whole creators, resuming, rate limits, checksum failures, preview-only links, ZIP output, pause, resume and cancel, and the watchlist. Vitest covers the interface’s logic and components, and Playwright clicks through the interface on the demo backend."
+          "There are over 1,500 automated tests. Rust unit tests sit next to the code. Engine tests run the real download engine against a mock Pawchive: whole creators, resuming, rate limits, checksum failures, preview-only links, ZIP output, pause, resume and cancel, and the watchlist. Vitest covers the interface’s logic and components, and Playwright clicks through the interface on the demo backend."
         ],
         "code": [
           ["pnpm check", "lint, format, types, translations, Vitest"],
