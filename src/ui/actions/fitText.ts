@@ -38,7 +38,11 @@ export function fitText(node: HTMLElement, _key?: unknown) {
       (l) => l.clientWidth > 0,
     );
     delete node.dataset.narrow;
-    for (const l of labels) l.style.fontSize = '';
+    for (const l of labels) {
+      // (Without a transition: a size on its way is measured as the old one.)
+      l.style.setProperty('transition', 'none', 'important');
+      l.style.fontSize = '';
+    }
     if (!overflows(labels) || shrink(labels)) return;
     node.dataset.narrow = '';
     shrink(labels);

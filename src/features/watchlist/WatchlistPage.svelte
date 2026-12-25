@@ -566,5 +566,10 @@
     .actions {
       flex-wrap: wrap;
     }
+    /* Two channels of one server can begin alike. */
+    .name {
+      white-space: normal;
+      overflow-wrap: anywhere;
+    }
   }
 </style>

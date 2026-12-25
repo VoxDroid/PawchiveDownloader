@@ -95,6 +95,7 @@
                 <data android:host="www.coomer.party" />
                 <data android:pathPattern="/.*/user/.*" />
                 <data android:pathPrefix="/posts" />
+                <data android:pathPrefix="/discord/" />
             </intent-filter>
         </activity>
 

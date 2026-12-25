@@ -272,6 +272,14 @@ test.describe('a download', () => {
     await expect(card(page, 'Empty')).toContainText('No posts matched');
   });
 
+  test('shows that something goes on while nobody knows how much', async ({ page }) => {
+    await queue(page, [job('Waits', 'resolving', { total: 0 })]);
+    const fill = card(page, 'Waits').locator('.progress .fill');
+    const at = async () => (await fill.boundingBox())!.x;
+    const first = await at();
+    await expect.poll(at).not.toBe(first);
+  });
+
   test('says how long ago it ended while it is looked at', async ({ page }) => {
     await page.clock.install();
     await queue(page, [job('Over', 'done', { done: 1 }, { finishedAt: Date.now() })]);

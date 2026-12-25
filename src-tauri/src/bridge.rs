@@ -10,7 +10,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use axum::extract::{Path as UrlPath, State};
-use axum::http::{HeaderMap, HeaderValue, Method, StatusCode};
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -310,12 +310,25 @@ fn router(bridge: Arc<Bridge>, core: Arc<Core>) -> Router {
         .with_state(Ctx { bridge, core })
 }
 
-async fn hello(State(ctx): State<Ctx>, headers: HeaderMap) -> Response {
+/// Any program could answer on these ports. So the extension asks with a
+/// random text first, and only gives its token to whom knows (the hash of) it.
+fn proofs_of(pairings: &[Pairing], nonce: &str) -> Vec<String> {
+    if !(32..=128).contains(&nonce.len()) || !nonce.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return vec![];
+    }
+    let proof = |p: &Pairing| hash(&format!("{nonce}:{}", p.token_hash));
+    pairings.iter().map(proof).collect()
+}
+
+async fn hello(State(ctx): State<Ctx>, uri: Uri, headers: HeaderMap) -> Response {
     let paired = Bridge::check_token(&ctx.core, &headers);
+    let nonce = uri.query().and_then(|q| q.strip_prefix("nonce="));
+    let proofs = proofs_of(&Bridge::pairings(&ctx.core), nonce.unwrap_or_default());
     Json(serde_json::json!({
         "app": "Pawchive Downloader",
         "version": env!("CARGO_PKG_VERSION"),
         "paired": paired,
+        "proofs": proofs,
     }))
     .into_response()
 }
@@ -773,6 +786,26 @@ mod tests {
         assert_eq!(paired[0].name, "Browser extension");
         assert_eq!(paired[1].name.len(), 60);
         assert!(!format!("{paired:?}").contains(&token[7..]), "only hashes");
+
+        // It shows that it knows them without being given one.
+        let nonce = "ab".repeat(32);
+        let (_, _, told) = send(get(&format!("hello?nonce={nonce}"))).await;
+        assert_eq!(
+            (&told["paired"], told["proofs"].as_array().unwrap().len()),
+            (&json!(false), 2)
+        );
+        assert_eq!(
+            told["proofs"][0],
+            hash(&format!("{nonce}:{}", hash(&token[7..])))
+        );
+        for odd in ["", "?nonce=ab", "?nonce=zz"] {
+            assert_eq!(
+                send(get(&format!("hello{odd}"))).await.2["proofs"],
+                json!([])
+            );
+        }
+        let odd = "hello?nonce=".to_string() + &"g".repeat(64);
+        assert_eq!(send(get(&odd)).await.2["proofs"], json!([]));
 
         // When it was last seen is noted, but not on every call.
         let seen = |at: Option<i64>| {
