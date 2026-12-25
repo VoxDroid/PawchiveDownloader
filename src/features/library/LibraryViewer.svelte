@@ -125,6 +125,13 @@
     e.stopPropagation();
   }
 
+  // The strip goes along with the picture on show.
+  $effect(() => {
+    void file?.path;
+    const thumb = box?.querySelector('.strip .on');
+    thumb?.scrollIntoView({ block: 'nearest', inline: 'center' });
+  });
+
   async function run(action: () => Promise<unknown>) {
     try {
       await action();

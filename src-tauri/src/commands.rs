@@ -866,6 +866,10 @@ pub async fn pdf_make(core: State<'_, Core_>, request: crate::pdf::Request) -> R
     tauri::async_runtime::spawn_blocking(move || {
         core.pdf.run(&request, |id| core.media_path(id));
         let status = core.pdf.status();
+        #[cfg(target_os = "android")]
+        for file in &status.made {
+            crate::android::tell_of(file.path.clone().into());
+        }
         core.log.info(format!(
             "Made {} PDF files, left {} pictures out",
             status.made_count, status.left_out

@@ -8,6 +8,7 @@ import android.content.pm.PackageManager
 import android.content.pm.verify.domain.DomainVerificationManager
 import android.content.pm.verify.domain.DomainVerificationUserState
 import android.graphics.Color
+import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -34,6 +35,11 @@ import java.util.concurrent.Executors
 @InvokeArg
 class PathArgs {
   lateinit var path: String
+}
+
+@InvokeArg
+class PathsArgs {
+  lateinit var paths: Array<String>
 }
 
 @InvokeArg
@@ -333,6 +339,23 @@ class ShellPlugin(private val activity: Activity) : Plugin(activity) {
     val args = invoke.parseArgs(PictureArgs::class.java)
     work(invoke) {
       Pictures.thumbnail(File(args.path), File(args.dest), args.side, args.video)
+      invoke.resolve()
+    }
+  }
+
+  /**
+   * Tells Android of new files, also those in folders: before that no gallery
+   * and no file picker shows them.
+   */
+  @Command
+  fun scan(invoke: Invoke) {
+    val args = invoke.parseArgs(PathsArgs::class.java)
+    work(invoke) {
+      val files = args.paths.flatMap { path -> File(path).walk().filter { it.isFile }.map { it.path } }
+      // (In parts: a very long list is more than one message can hold.)
+      files.filterNot { it.endsWith(".part") }.chunked(200).forEach {
+        MediaScannerConnection.scanFile(activity.applicationContext, it.toTypedArray(), null, null)
+      }
       invoke.resolve()
     }
   }

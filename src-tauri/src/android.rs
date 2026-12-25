@@ -76,6 +76,28 @@ pub async fn view_copy(src: &std::path::Path, hash: &str) -> Option<std::path::P
     call::<Copy>(APP.get()?, "viewCopy", args).await.ok()?.path
 }
 
+/// Tells Android of saved files, so that galleries and file pickers show
+/// them. A few seconds' worth at a time.
+pub fn tell_of(path: std::path::PathBuf) {
+    static NEW: parking_lot::Mutex<Vec<std::path::PathBuf>> = parking_lot::const_mutex(Vec::new());
+    let Some(app) = APP.get() else { return };
+    let mut new = NEW.lock();
+    new.push(path);
+    if new.len() > 1 {
+        return;
+    }
+    drop(new);
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        let paths = std::mem::take(&mut *NEW.lock());
+        let told: Result<serde_json::Value, String> =
+            call(app, "scan", serde_json::json!({ "paths": paths })).await;
+        if let (Err(e), Some(core)) = (told, app.try_state::<Arc<Core>>()) {
+            core.log.warn("Android was not told of new files", Some(e));
+        }
+    });
+}
+
 fn shell(app: &AppHandle) -> Result<tauri::State<'_, Shell>, String> {
     app.try_state::<Shell>()
         .ok_or_else(|| "The Android shell is not ready".to_string())

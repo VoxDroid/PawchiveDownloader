@@ -61,6 +61,9 @@ pub trait Hooks: Send + Sync {
     /// `still_running` counts the jobs that have not finished yet, so the
     /// app can wait for the whole batch before it notifies.
     fn job_finished(&self, job: &Job, entry: &HistoryEntry, still_running: usize);
+
+    /// A file, or a folder with files, is complete.
+    fn saved(&self, _path: &Path) {}
 }
 
 pub struct NoHooks;
@@ -3217,6 +3220,7 @@ impl Engine {
         };
         let limiter = Arc::clone(&self.client.limiter);
         let mut record: Option<(String, String, String)> = None;
+        let mut saved: Option<PathBuf> = None;
         let mut cleanup: Option<Item> = None;
         {
             let job = &mut state.jobs[job_index];
@@ -3225,6 +3229,7 @@ impl Engine {
             item.total_bytes = live_total.max(item.total_bytes);
             match outcome {
                 Outcome::Done { target, bytes } => {
+                    saved = Some(target.clone());
                     item.status = ItemStatus::Done;
                     item.waits = 0;
                     item.bytes = bytes;
@@ -3328,6 +3333,9 @@ impl Engine {
             state
                 .reserved
                 .insert(fold(Path::new(&t)), key(job_id, item_id));
+        }
+        if let Some(path) = saved {
+            self.hooks.read().saved(&path);
         }
         if let Some((hash, post, path)) = record {
             // What had the name before is not there any more.

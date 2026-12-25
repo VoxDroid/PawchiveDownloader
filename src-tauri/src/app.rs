@@ -475,6 +475,11 @@ impl<R: Runtime> AppHooks<R> {
 }
 
 impl<R: Runtime> Hooks for AppHooks<R> {
+    #[cfg(target_os = "android")]
+    fn saved(&self, path: &std::path::Path) {
+        crate::android::tell_of(path.into());
+    }
+
     /// One notification per batch: while other downloads are still running,
     /// finished jobs are counted, and the summary comes when the queue is idle.
     /// Called with the engine locked, so the notification is shown from a
