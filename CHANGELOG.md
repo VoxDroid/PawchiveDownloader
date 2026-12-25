@@ -6,6 +6,8 @@ All notable changes to Pawchive Downloader. The format follows
 
 ## [Unreleased]
 
+## [2.5.0] - 2026-12-31
+
 ### Added
 
 - **Make a PDF** (Tools, or from a post or creator in the Library): turns saved
@@ -152,9 +154,8 @@ All notable changes to Pawchive Downloader. The format follows
 - Channels in the watchlist are named whole on phones.
 - A button pressed with the keyboard keeps the keyboard's place while it works.
 - Nothing typed is lost any more: links that could not be added stay in the
-  field, and so do those typed while others are looked up. "Make a PDF" keeps
-  the picks when you look at another page, and a folder template is saved when a
-  shortcut leaves the page.
+  field, and so do those typed while others are looked up. A folder template is
+  saved when a shortcut leaves the page.
 - A link or file dropped on an open dialog, or a link pasted behind one, changes
   nothing. Dropped anywhere else, it never takes the place of the app.
 - The countdown before the computer is shut down stays in sight, with its Cancel,
@@ -196,7 +197,6 @@ All notable changes to Pawchive Downloader. The format follows
   reached.
 - "Shut down when done" waits for a check of the saved files, too.
 - A post saved as a web page (`content.html`) cannot run anything when opened.
-- Titles that begin like a formula stay text in the table of the history.
 - Keys do nothing on the page behind a dialog or the viewer, and Enter that ends
   a word of a Japanese, Korean or Chinese keyboard adds nothing yet.
 - "Clear history" could not be read in the light themes. In German, French,
@@ -1189,7 +1189,8 @@ The first version of the desktop app, a private test build.
   and component tests, Playwright interface tests; CI on Windows, macOS and
   Linux.
 
-[Unreleased]: https://github.com/VoxDroid/PawchiveDownloader/compare/v2.4.0...HEAD
+[Unreleased]: https://github.com/VoxDroid/PawchiveDownloader/compare/v2.5.0...HEAD
+[2.5.0]: https://github.com/VoxDroid/PawchiveDownloader/compare/v2.4.0...v2.5.0
 [2.4.0]: https://github.com/VoxDroid/PawchiveDownloader/compare/v2.3.0...v2.4.0
 [2.3.0]: https://github.com/VoxDroid/PawchiveDownloader/compare/v2.2.0...v2.3.0
 [2.2.0]: https://github.com/VoxDroid/PawchiveDownloader/compare/v2.1.2...v2.2.0

@@ -18,7 +18,7 @@ export const TOOLS = [
 export const ROWS = [
   ['kind', ['app', 'desktop', 'cli', 'desktop', 'desktop', 'cli']],
   ['download', ['6.2 MB', '392 MB', '44 MB', '18 + 131 MB', '15 + 120 MB', '23 MB']],
-  ['release', ['2.4.0', '1.5.5', '1.1.0', '2.2.0', '10.01', '1.32.23']],
+  ['release', ['2.5.0', '1.5.5', '1.1.0', '2.2.0', '10.01', '1.32.23']],
   ['kemonoCoomer', ['y', 'off', 'n', 'n', 'y', 'y']],
   ['resume', ['y', 'y', 'y', 'y', 'y', 'y']],
   ['sha', ['y', 'p', 'n', 'p', 'p', 'n']],

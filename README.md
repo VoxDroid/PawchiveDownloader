@@ -54,7 +54,7 @@ It is the successor of [KemonoDownloader](#coming-from-kemonodownloader), and it
 | **6 hand-drawn looks** | Night ink, Sketchbook, Riso print, Blueprint, Neon and Sticker pack, each [redrawing the whole app](#hand-drawn-looks) |
 | **4 layouts**          | from one small window to a sortable table with the download list always in view; [pick one in Settings](#layouts)      |
 | **9 languages**        | English, Japanese, Korean, Chinese, Spanish, Portuguese, Russian, German, French                                       |
-| **Over 1,000 tests**   | Rust engine and interface on Windows, macOS and Linux, end-to-end on Linux, for every change                           |
+| **Over 1,500 tests**   | Rust engine and interface on Windows, macOS and Linux, end-to-end on Linux, for every change                           |
 
 How it compares with the other Pawchive, Kemono and Coomer downloaders (checked again on 23 December 2026): [docs/COMPARISON.md](docs/COMPARISON.md).
 

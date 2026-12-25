@@ -516,7 +516,7 @@ describe('small pieces', () => {
     const bar = document.createElement('div');
     bar.innerHTML = '<span data-fit>One</span><span data-fit>Longer</span>';
     const labels = [...bar.querySelectorAll<HTMLElement>('[data-fit]')];
-    let need = 90; // wide at full size, in a box of 60
+    let need = 70; // wide at full size, in a box of 60
     for (const l of labels) {
       Object.defineProperty(l, 'clientWidth', { value: 60 });
       l.getBoundingClientRect = () => ({ width: 60 }) as DOMRect;
@@ -529,13 +529,18 @@ describe('small pieces', () => {
     const run = () => frames.splice(0).forEach((f) => f());
     const action = fitText(bar);
     run();
-    expect(labels.map((l) => l.style.fontSize)).toEqual(['0.65em', '0.65em']);
+    expect(labels.map((l) => l.style.fontSize)).toEqual(['0.85em', '0.85em']);
     expect(bar.dataset.narrow).toBeUndefined();
+    need = 90; // too small to read well: the narrow font first
+    action.update();
+    run();
+    expect(labels.map((l) => l.style.fontSize)).toEqual(['0.65em', '0.65em']);
+    expect(bar.dataset.narrow).toBe('');
     need = 50;
     action.update();
     run();
     expect(labels[0]!.style.fontSize).toBe('');
-    need = 200; // hopeless: the narrow font as well
+    need = 200; // hopeless
     action.update();
     run();
     expect(bar.dataset.narrow).toBe('');
