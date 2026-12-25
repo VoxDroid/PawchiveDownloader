@@ -66,8 +66,6 @@ struct Saved {
     posts: Vec<String>,
     /// When it was last saved.
     at: i64,
-    /// It has a file that was saved elsewhere, too.
-    copy: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -98,19 +96,13 @@ fn stamp(path: &Path) -> std::io::Result<Stamp> {
 /// The known files by where they are: an archive has many.
 fn by_path(known: Vec<(KnownFile, i64)>) -> Vec<Saved> {
     let mut files: BTreeMap<String, Saved> = BTreeMap::new();
-    let mut elsewhere: HashMap<String, String> = HashMap::new();
     for (file, at) in known {
         // (Files from before checksums were kept have a name of the site's.)
         if !crate::gallery::is_hash(&file.hash) {
             continue;
         }
         let at_path = fold_path(Path::new(&file.path));
-        let first = elsewhere
-            .entry(file.hash.clone())
-            .or_insert_with(|| at_path.clone());
-        let copy = *first != at_path;
         let saved = files.entry(at_path).or_default();
-        saved.copy |= copy;
         saved.path = PathBuf::from(&file.path);
         if !saved.spelled.contains(&file.path) {
             saved.spelled.push(file.path);
@@ -311,13 +303,12 @@ impl Health {
             .into_iter()
             .map(|s| (fold_path(&s.path), s.at))
             .collect();
-        // (What a post had a copy of, it gets a copy of again.)
-        type Again = ((DownloadMode, bool), Vec<PostRef>, Vec<String>);
+        type Again = (DownloadMode, Vec<PostRef>, Vec<String>);
         let mut posts: Vec<Again> = Vec::new();
         for (saved, before) in damaged {
             let same = stamp(&saved.path).is_ok_and(|now| now == before)
                 && known.get(&fold_path(&saved.path)) == Some(&saved.at);
-            let how = (mode_of(&saved), saved.copy);
+            let how = mode_of(&saved);
             let aside = same.then(|| archive::set_aside(&saved.path).ok()).flatten();
             let Some(aside) = aside else {
                 done.left += 1;
@@ -345,7 +336,7 @@ impl Health {
         }
         let jobs = posts.into_iter().filter(|(_, refs, _)| !refs.is_empty());
         done.jobs = jobs
-            .map(|((mode, copy), refs, only)| JobRequest::Refs {
+            .map(|(mode, refs, only)| JobRequest::Refs {
                 picks: Default::default(),
                 title: Some(format!("Damaged files (posts: {})", refs.len())),
                 creator: None,
@@ -359,7 +350,9 @@ impl Health {
                     preview_only: Some(PreviewOnlyAction::Relay),
                     save_older: Some(mode == DownloadMode::Individual),
                     only: Some(only),
-                    complete_folders: copy.then_some(true),
+                    // A file two of the posts have comes back to both: just
+                    // one would get it, and maybe not the one that had it.
+                    complete_folders: Some(true),
                     ..Default::default()
                 },
             })
@@ -582,6 +575,18 @@ mod tests {
         assert_eq!(found(&shelf.check()), [1, 0, 0, 0, 0]);
         // The other page is as sound as before.
         shelf.damage("comic.cbz", b"picture two");
+        assert_eq!(found(&shelf.check()), [0, 1, 0, 0, 0]);
+    }
+
+    /// One bit says that a page has a password: no page of the app's has any.
+    #[test]
+    fn a_page_that_seems_locked_is_damaged() {
+        let shelf = shelf();
+        shelf.archive("comic.cbz", &[b"picture 1", b"picture 2"], false, "1");
+        let mut bytes = std::fs::read(shelf.path("comic.cbz")).unwrap();
+        let entry = bytes.windows(4).position(|w| w == b"PK\x01\x02").unwrap();
+        bytes[entry + 8] |= 1;
+        shelf.put("comic.cbz", &bytes, 0);
         assert_eq!(found(&shelf.check()), [0, 1, 0, 0, 0]);
     }
 

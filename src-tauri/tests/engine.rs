@@ -5082,6 +5082,41 @@ async fn a_damaged_copy_is_found_and_copied_again() {
     assert!(copy.exists() && second.exists());
 }
 
+/// Two posts have a file, and only the second its folder has it. Both are
+/// damaged at once: each file comes back where it was.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_damaged_file_comes_back_to_the_post_that_had_it() {
+    let env = env().await;
+    let own = Fixture::new("own.png", 4000, 21);
+    let both = Fixture::new("both.png", 4000, 22);
+    let posts = vec![post("101", "A", &[&own, &both]), post("102", "B", &[&both])];
+    env.mount_creator(posts).await;
+    env.serve(&own).await;
+    env.serve(&both).await;
+    env.get("102", no_text()).await;
+    env.get("101", no_text()).await;
+    let saved = files_under(&env.out());
+    assert_eq!(saved.len(), 2, "{saved:?}");
+    for path in &saved {
+        let whose = if path.ends_with("01_own.png") {
+            &own
+        } else {
+            &both
+        };
+        damage(path, whose);
+    }
+    assert_eq!(env.health(), (0, 2));
+    env.repair().await;
+    for path in &saved {
+        let whose = if path.ends_with("01_own.png") {
+            &own
+        } else {
+            &both
+        };
+        assert_eq!(std::fs::read(path).unwrap(), whose.bytes, "{path:?}");
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_damaged_zip_of_one_file_comes_back_as_a_zip() {
     let env = env().await;

@@ -185,8 +185,9 @@ pub fn contents(archive: &Path) -> std::io::Result<Option<Vec<Kept>>> {
                 }
             }
             Err(ZipError::Io(e)) if of_the_disk(&e) => return Err(e),
-            // (One with a password stays unread, and is none of ours.)
-            Err(ZipError::UnsupportedArchive(_)) => {}
+            // One with a password stays unread. None of ours has any: what
+            // says so there is damaged.
+            Err(ZipError::UnsupportedArchive(_)) => kept.broken = kept.ours,
             Err(_) => kept.broken = true,
         }
         found.push(kept);

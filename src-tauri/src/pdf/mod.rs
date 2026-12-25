@@ -303,7 +303,11 @@ impl Maker {
                 let writer = match &mut open {
                     Some(writer) => writer,
                     None => {
-                        let wanted = folder.join(format!("{name}.pdf.part"));
+                        let wanted = folder.join(match parts.0.len() {
+                            0 => format!("{name}.pdf.part"),
+                            // (Not all names tried again for each of thousands.)
+                            n => format!("{name} {n}.pdf.part"),
+                        });
                         let (part, file) = with_free(&wanted, |p| std::fs::File::create_new(p))?;
                         parts.0.push((part, 0, 0));
                         open.insert(Writer::new(BufWriter::new(file)))

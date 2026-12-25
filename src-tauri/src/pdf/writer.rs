@@ -5,6 +5,8 @@ use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::io::{self, Write};
 
+use sha2::{Digest, Sha256};
+
 use super::picture::{Packing, Picture};
 
 /// No side of a page may be longer or shorter, in points (1/72 inch).
@@ -158,7 +160,8 @@ pub struct Writer<W: Write> {
     pages: Vec<u32>,
     /// Names in the table of contents, with the page each leads to.
     marks: Vec<(String, u32)>,
-    profiles: HashMap<Vec<u8>, u32>,
+    /// By their checksum: a profile can be large, and every picture have one.
+    profiles: HashMap<[u8; 32], u32>,
 }
 
 impl<W: Write> Writer<W> {
@@ -224,11 +227,12 @@ impl<W: Write> Writer<W> {
         let space = match &picture.profile {
             None => plain.to_string(),
             Some(profile) => {
-                let known = self.profiles.get(profile).copied();
+                let key: [u8; 32] = Sha256::digest(profile).into();
+                let known = self.profiles.get(&key).copied();
                 let number = known.unwrap_or_else(|| {
                     let entries = format!("/N {}/Alternate {plain}", picture.colors);
                     let number = self.stream(&entries, profile);
-                    self.profiles.insert(profile.clone(), number);
+                    self.profiles.insert(key, number);
                     number
                 });
                 format!("[/ICCBased {number} 0 R]")

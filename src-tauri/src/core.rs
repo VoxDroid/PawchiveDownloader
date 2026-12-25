@@ -453,6 +453,7 @@ impl Core {
         let mut was_busy = false;
         let mut finished_seen = self.engine.finished_total();
         let mut disk_checked: Option<(std::time::Instant, Option<Hold>)> = None;
+        let mut disk_folders = Vec::new();
         loop {
             tokio::select! {
                 _ = tick.tick() => {}
@@ -481,7 +482,9 @@ impl Core {
                 let stale = disk_checked
                     .as_ref()
                     .is_none_or(|(at, _)| at.elapsed() >= period * 5);
-                if stale {
+                // (A download into another folder: that one is looked at now.)
+                if stale || disk_folders != folders {
+                    disk_folders.clone_from(&folders);
                     let need = u64::from(s.min_free_space_mb) * 1024 * 1024;
                     let mut check = vec![s.download_dir.clone()];
                     check.extend(folders.iter().filter(|f| **f != s.download_dir).cloned());
