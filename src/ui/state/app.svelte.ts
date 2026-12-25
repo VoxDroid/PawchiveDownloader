@@ -136,8 +136,10 @@ export async function updateSettings(patch: Partial<Settings>): Promise<void> {
   try {
     applySettings(await api.updateSettings(patch));
   } catch (error) {
-    // Not saved: show what is in effect, not the change that failed.
-    applySettings(before);
+    // Not saved: show what is in effect, not the change that failed. (Others
+    // made meanwhile stay.)
+    const old = Object.keys(patch).map((k) => [k, before[k as keyof Settings]]);
+    applySettings({ ...app.settings, ...Object.fromEntries(old) });
     throw error;
   }
 }
@@ -158,11 +160,18 @@ export function t(key: MessageKey | (string & {}), params?: Params): string {
   return translate(app.locale, key, params);
 }
 
+/** "5 minutes ago" goes on while it is looked at. */
+let beat = $state(0);
+setInterval(() => (beat += 1), 15_000);
+
 export const fmt = {
   bytes: (n: number) => fmtBytes(n, app.locale),
   number: (n: number) => fmtNumber(n, app.locale),
   duration: (ms: number) => fmtDuration(ms, app.locale),
-  relative: (at: number) => fmtRelative(at, app.locale),
+  relative: (at: number) => {
+    void beat;
+    return fmtRelative(at, app.locale);
+  },
   date: (value: string | number | null, withTime = false) => fmtDate(value, app.locale, withTime),
 };
 

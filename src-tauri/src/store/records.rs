@@ -40,9 +40,28 @@ pub struct HistoryEntry {
     pub refs: Vec<PostRef>,
     #[serde(default)]
     pub errors: Vec<String>,
+    /// Whose posts they were, when not all by `creator`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub creators: Vec<CreatorShare>,
+}
+
+/// What one creator had in a download with posts of several.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreatorShare {
+    #[serde(flatten)]
+    pub creator: CreatorInfo,
+    pub files: u32,
+    pub bytes: u64,
 }
 
 impl HistoryEntry {
+    /// Every creator it names.
+    pub fn named(&self) -> impl Iterator<Item = &CreatorInfo> {
+        let others = self.creators.iter().map(|s| &s.creator);
+        self.creator.iter().chain(others)
+    }
+
     #[cfg(test)]
     pub fn sample(id: &str, finished_at: i64) -> Self {
         Self {
@@ -62,6 +81,7 @@ impl HistoryEntry {
             first_file: None,
             refs: vec![],
             errors: vec![],
+            creators: vec![],
         }
     }
 }

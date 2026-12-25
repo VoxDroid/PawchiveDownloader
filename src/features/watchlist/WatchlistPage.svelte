@@ -80,10 +80,11 @@
 
   /**
    * Watches every creator linked in the text (post links count for their
-   * creator), and of a link to a tag only that.
+   * creator), and of a link to a tag only that. Gives how many are new; null
+   * when none could be looked up, which it says itself.
    */
-  async function addLinks(text: string): Promise<number> {
-    const links = await api.parseLinks(text).catch(() => []);
+  async function addLinks(text: string): Promise<number | null> {
+    const links = await api.parseLinks(text);
     const creators = new Map<string, { service: string; creatorId: string; tag: string | null }>();
     // Creators already followed are not looked up again: an import of a
     // long list would otherwise ask the site for every one of them.
@@ -95,15 +96,23 @@
       const key = watchKey(service, creatorId, tag);
       if (!watched.has(key)) creators.set(key, { service, creatorId, tag });
     }
+    const failed: unknown[] = [];
     let added = 0;
     for (const { service, creatorId, tag } of creators.values()) {
-      const found = await api.getCreator(service, creatorId).catch(() => null);
-      const name = found?.creator.name ?? creatorId;
-      // (A link has the id of a Discord channel, the list its name.)
-      const followed = found?.creator.channels?.find((c) => c.id === tag)?.name ?? tag;
-      if (await api.addWatch(service, creatorId, name, followed).catch(() => false)) added += 1;
+      try {
+        const { creator } = await api.getCreator(service, creatorId);
+        // (A link has the id of a Discord channel, the list its name.)
+        const followed = creator.channels?.find((c) => c.id === tag)?.name ?? tag;
+        if (await api.addWatch(service, creatorId, creator.name, followed)) added += 1;
+      } catch (e) {
+        failed.push(e);
+      }
     }
-    return added;
+    if (failed.length) {
+      const error = describeError(failed[0]);
+      toast(t('links.notAdded', { count: failed.length, error }), 'warning');
+    }
+    return added || !failed.length ? added : null;
   }
 
   // Runs once on open, then whenever new posts are found.
@@ -138,7 +147,9 @@
         toast(t('watch.addedCount', { count: added }), 'success');
         link = '';
         await load();
-      } else toast(t('watch.addInvalid'), 'warning');
+      } else if (added === 0) toast(t('watch.addInvalid'), 'warning');
+    } catch (e) {
+      showError(e);
     } finally {
       adding = false;
     }
@@ -170,7 +181,7 @@
       }
       if (!text) return;
       const added = await addLinks(text);
-      toast(t('watch.addedCount', { count: added }), added ? 'success' : 'info');
+      toast(t('watch.addedCount', { count: added ?? 0 }), added ? 'success' : 'info');
       await load();
     } finally {
       importing = false;
@@ -213,7 +224,7 @@
     icon="link"
     type="url"
     bind:value={link}
-    onkeydown={(e) => e.key === 'Enter' && add()}
+    onkeydown={(e) => e.key === 'Enter' && !e.isComposing && add()}
   />
   <Button icon="plus" loading={adding} disabled={!link.trim()} onclick={add}>
     {t('watch.add')}
@@ -519,6 +530,19 @@
     display: flex;
     gap: 2px;
   }
+  /* Something to download takes more of the line than is left. */
+  @media (max-width: 1500px) {
+    .fresh {
+      grid-template-columns: auto minmax(0, 1fr);
+      padding-bottom: 14px;
+    }
+    .fresh > .bottom {
+      grid-column: 2 / -1;
+      flex-direction: row-reverse;
+      justify-content: flex-end;
+      padding: 0;
+    }
+  }
   /* No room beside: what can be done goes under who it is. */
   @media (max-width: 1179px) {
     .card {
@@ -532,6 +556,15 @@
     }
     .bottom:has(.quiet) .actions {
       margin-left: -10px;
+    }
+  }
+  @media (max-width: 480px) {
+    .card > .bottom,
+    .posts {
+      grid-column: 1 / -1;
+    }
+    .actions {
+      flex-wrap: wrap;
     }
   }
 </style>

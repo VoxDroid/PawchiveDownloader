@@ -1,6 +1,6 @@
 <script lang="ts">
   import { browseUrlOf } from '../../lib/urls';
-  import { describeError } from '../../ui/state/errors';
+  import { describeError, describeFailure } from '../../ui/state/errors';
   import { onMount } from 'svelte';
   import { fade } from 'svelte/transition';
   import { api } from '../../lib/api';
@@ -101,7 +101,13 @@
   });
 
   async function requeue(entry: HistoryEntry) {
-    const result = await api.redownload(entry.id).catch(() => null);
+    let result;
+    try {
+      result = await api.redownload(entry.id);
+    } catch (e) {
+      toast(describeError(e), 'error');
+      return;
+    }
     if (result)
       toast(t('history.requeued', { title: entry.title }), 'success', {
         action: { label: t('nav.downloads'), run: () => go('downloads') },
@@ -289,9 +295,9 @@
               <details>
                 <summary>{t('history.showErrors', { count: entry.errors.length })}</summary>
                 <ul>
-                  {#each entry.errors as error, i (i)}<li class="truncate" data-tip={error}>
-                      {error}
-                    </li>{/each}
+                  {#each entry.errors.map(describeFailure) as error, i (i)}
+                    <li>{error}</li>
+                  {/each}
                 </ul>
               </details>
             {/if}
@@ -385,6 +391,7 @@
   }
   .rows {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     margin: 0 calc(-1 * var(--pad, 0px));
   }
   .row {
@@ -409,6 +416,8 @@
     flex: 1;
     min-width: 0;
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    overflow-wrap: anywhere;
     gap: 2px;
   }
   .title {

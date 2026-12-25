@@ -15,7 +15,7 @@
   };
 </script>
 
-<div class="toaster" role="region" aria-live="polite" aria-label="Notifications">
+<div class="toaster" role="region" aria-live="polite" aria-label={t('settings.notifications')}>
   {#each toasts as item (item.id)}
     <div
       class="toast {item.kind}"
@@ -91,6 +91,7 @@
   .message {
     flex: 1;
     min-width: 0;
+    overflow-wrap: anywhere;
   }
   .action {
     border: 0;
@@ -100,6 +101,12 @@
     font-size: var(--fs-sm);
     padding: 4px 10px;
     border-radius: var(--radius-sm);
+  }
+  :global(.phone) :is(.action, .close) {
+    min-width: 40px;
+    min-height: 40px;
+    justify-content: center;
+    align-items: center;
   }
   .close {
     border: 0;

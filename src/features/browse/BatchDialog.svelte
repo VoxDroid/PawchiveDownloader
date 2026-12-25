@@ -17,6 +17,8 @@
     'https://pawchive.pw/fanbox/user/.../post/...',
   ].join(String.fromCharCode(10));
   let parsed = $state<ParsedLink[]>([]);
+  /** Searches of a whole site are among them: these go another way. */
+  let searches = $state(false);
   let other = $state(0);
   let mode = $state<DownloadMode>(app.settings.downloadMode);
   let busy = $state(false);
@@ -28,6 +30,7 @@
     timer = setTimeout(() => {
       if (!text.trim()) {
         parsed = [];
+        searches = false;
         other = 0;
         return;
       }
@@ -37,8 +40,11 @@
       ).length;
       void api
         .parseLinks(text)
-        .then((links) => (parsed = links.filter((l) => l.ref.kind !== 'other')))
-        .catch(() => (parsed = []));
+        .catch(() => [])
+        .then((links) => {
+          parsed = links.filter((l) => l.ref.kind === 'post' || l.ref.kind === 'creator');
+          searches = links.some((l) => l.ref.kind === 'listing');
+        });
     }, 180);
   });
 
@@ -106,6 +112,7 @@
   <textarea
     class="links selectable"
     data-focus
+    aria-label={t('batch.title')}
     rows="8"
     spellcheck="false"
     placeholder={PLACEHOLDER}
@@ -124,6 +131,7 @@
       {t('batch.importFile')}
     </Button>
   </div>
+  {#if searches}<p class="other">{t('error.unsupported')}</p>{/if}
   <Segmented
     label={t('options.mode')}
     size="sm"
@@ -176,8 +184,10 @@
     gap: 12px;
   }
   .other {
-    margin-left: 10px;
     color: var(--warning);
+  }
+  .links::placeholder {
+    color: var(--text-dim);
   }
   .summary {
     display: inline-flex;

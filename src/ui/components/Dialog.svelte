@@ -123,6 +123,7 @@
     letter-spacing: -0.02em;
     line-height: 1.2;
     margin-bottom: 12px;
+    overflow-wrap: anywhere;
   }
   .body {
     color: var(--text-dim);

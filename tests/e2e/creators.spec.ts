@@ -363,9 +363,9 @@ test.describe('its posts', () => {
     await box.press('Enter');
     const posts = page.locator('.posts');
     await expect(posts).toContainText('Loading');
-    await expect(posts).not.toContainText('No posts match');
+    await expect(posts).not.toContainText('No posts here');
     await come();
-    await expect(posts).toContainText('No posts match');
+    await expect(posts).toContainText('No posts here');
     await expect(posts).not.toContainText('Loading');
   });
 
@@ -520,7 +520,7 @@ test.describe('the download bar', () => {
     await add('Only posts with', 'sea');
     await match.getByRole('radio', { name: 'All of them' }).click();
     await expect(dialog.getByPlaceholder('All of these words')).toBeVisible();
-    await dialog.getByRole('button', { name: 'Close' }).last().click();
+    await dialog.getByRole('button', { name: 'Apply' }).click();
     await expect(bar.locator('.word .count')).toHaveText('2');
     // Folded away, what differs from usual is still said.
     await bar.getByRole('button', { name: 'More options' }).click();
@@ -539,7 +539,7 @@ test.describe('the download bar', () => {
     // Back to the rules of Settings.
     await bar.getByRole('button', { name: 'File filters' }).click();
     await dialog.getByRole('button', { name: 'Use the settings again' }).click();
-    await page.keyboard.press('Escape');
+    await dialog.getByRole('button', { name: 'Apply' }).click();
     await expect(bar.locator('.word .count')).toHaveCount(0);
   });
 
@@ -602,9 +602,11 @@ test.describe('the recent posts', () => {
     await more(page);
     await page.locator('footer.bar').getByRole('button', { name: 'File filters' }).click();
     await expect(page.getByRole('dialog')).toContainText('For this download only');
-    await page.getByRole('dialog').getByRole('button', { name: 'Close' }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Apply' }).click();
+    const loaded = list(page).locator('.bar .mono-num');
+    const first = await loaded.textContent();
     await list(page).getByRole('button', { name: 'Load 50 more' }).click();
-    await expect(list(page).locator('.bar .mono-num')).not.toHaveText('50 of 50 loaded');
+    await expect(loaded).not.toHaveText(first!);
     await list(page).getByRole('button', { name: 'Select all' }).click();
     await list(page).getByRole('button', { name: 'Select none' }).click();
     await expect(go(page)).toBeDisabled();
@@ -641,9 +643,24 @@ test.describe('the recent posts', () => {
     await expect(ask).toHaveCount(0);
     expect(await queued(page)).toEqual([]);
 
+    // Few results: no more are offered than it takes.
+    const answerWith = (more: object) =>
+      answer(page, { get_recent_posts: { value: { posts: POSTS, downloaded: [], ...more } } });
+    await answerWith({ total: 60, full: true });
+    await list(page).getByRole('radio', { name: 'Coomer' }).click();
+    const loaded = list(page).locator('.bar .mono-num');
+    await expect(loaded).toHaveText(`${POSTS.length} of 60 loaded`);
+    await all.click();
+    await expect(ask.getByRole('radio')).toHaveText(['50', '100']);
+    await ask.getByRole('button', { name: 'Cancel' }).click();
+    await answerWith({ total: 60 });
+    await list(page).getByRole('radio', { name: 'Pawchive' }).click();
+    await expect(loaded).toHaveText(`${POSTS.length} of ${POSTS.length} loaded`);
+
     // Not every site says how many there are.
-    await answer(page, { get_recent_posts: { value: { posts: POSTS, downloaded: [] } } });
+    await answerWith({ full: true });
     await list(page).getByRole('radio', { name: 'Kemono' }).click();
+    await expect(loaded).toHaveText(`${POSTS.length} posts loaded so far`);
     await all.click();
     await expect(ask).toContainText('on Kemono, by any creator');
     await expect(ask).not.toContainText('in all');

@@ -118,7 +118,9 @@
         <p class="word">{t('older.since', { date: named(version) })}</p>
       {/if}
     </div>
-    <Button icon="download" loading={busy} onclick={save}>{t('older.save')}</Button>
+    {#if changes.gone.length || changes.title || lines.some((l) => l.kind === 'gone')}
+      <Button icon="download" loading={busy} onclick={save}>{t('older.save')}</Button>
+    {/if}
   </div>
 
   {#if !groups.length && !changes.title && !lines.length}

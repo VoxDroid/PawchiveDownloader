@@ -403,7 +403,7 @@ pub fn build(
     let mut creator_names: HashMap<String, String> = HashMap::new();
     let mut post_titles: HashMap<String, String> = HashMap::new();
     for h in history {
-        if let Some(c) = &h.creator {
+        for c in h.named() {
             creator_names
                 .entry(format!("{}:{}", c.service, c.id))
                 .or_insert_with(|| c.name.clone());

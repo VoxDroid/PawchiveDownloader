@@ -106,6 +106,31 @@ All notable changes to Pawchive Downloader. The format follows
 - A search in a creator's posts said "50 of 50 loaded" while there were more.
 - The filters "Only posts with" and "Skip posts with" find words in the tags of
   Pawchive posts, too: its lists write them in a form the app did not read.
+- **Phones**: the buttons to paste a link and to queue many showed nothing at
+  all on the pages of a creator, a post and a search. On narrow phones the
+  watchlist had buttons off the screen. With large system text nothing leaves
+  the screen any more.
+- **Cancelled downloads from Mega, Pixeldrain and other hosts** left what they
+  had so far on the disk, and so did failed files of a download taken off the
+  list. ZIP downloads left an empty folder ".pawchive-staging".
+- "Cancel" in the filters of a download kept the changes.
+- All files of a post go into one folder. A post with a long title and a file
+  with a long name got a second, shortened folder.
+- A creator or favorite that could not be looked up was added with its number
+  for a name, for good. Now nothing is added, and it says why.
+- A Dropbox link that does not work any more fails at once as gone, instead of
+  being tried again as if the host were busy.
+- The history says in plain words why files failed, and why a download cannot be
+  started again.
+- "Nothing new" is only said when all files are there, not when some are gone
+  from the site. Times like "40 seconds ago" go on, and the bar of a paused
+  download stays where it was.
+- Keys do nothing on the page behind a dialog or the viewer, and Enter that ends
+  a word of a Japanese, Korean or Chinese keyboard adds nothing yet.
+- "Clear history" could not be read in the light themes. In German, French,
+  Spanish and Japanese the main download button did not fit beside the posts.
+- The translations use one word for one thing, and name pages and buttons as
+  they are called. In Russian "About" was called "About the extension".
 
 ## [2.4.0] - 2026-12-24
 

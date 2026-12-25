@@ -50,7 +50,10 @@
    * how, while it is asked how many. */
   let asked = $state<{ query: string; options: JobOverrides } | null>(null);
   const LIMITS = [50, 100, 250, 500, 1000];
-  let limit = $state(100);
+  /** No more than it takes to have them all. */
+  const limits = $derived(LIMITS.filter((_, i) => !total || total > (LIMITS[i - 1] ?? 0)));
+  let wanted = $state(100);
+  const limit = $derived(Math.min(wanted, limits.at(-1)!));
   // Bumped when the list starts over: an answer for an earlier site or
   // query that arrives late is dropped.
   let generation = 0;
@@ -164,7 +167,12 @@
   {:else}
     <div class="bar">
       <span class="faint mono-num">
-        {t('creator.loaded', { shown: posts.length, total: posts.length })}
+        {end || total
+          ? t('creator.loaded', {
+              shown: posts.length,
+              total: end ? posts.length : total!,
+            })
+          : t('creator.loadedSoFar', { count: posts.length })}
       </span>
       <span>
         <Button size="sm" variant="ghost" onclick={() => (selected = new Set(posts.map(keyOf)))}>
@@ -184,6 +192,7 @@
       seen={opened}
       showCreator
       {keyOf}
+      none={applied ? 'posts.notFound' : 'posts.none'}
       onchange={(next) => (selected = next)}
     />
     {#if !end}
@@ -213,8 +222,9 @@
       {#if total}<p>{t('listing.allTotal', { count: total })}</p>{/if}
       <Segmented
         label={t('listing.allCount')}
-        bind:value={limit}
-        options={LIMITS.map((n) => ({ value: n, label: fmt.number(n) }))}
+        value={limit}
+        onchange={(n) => (wanted = n)}
+        options={limits.map((n) => ({ value: n, label: fmt.number(n) }))}
       />
       <p>{t('listing.allSlow')}</p>
     </Dialog>

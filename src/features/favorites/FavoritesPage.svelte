@@ -5,9 +5,9 @@
   import { flip } from 'svelte/animate';
   import { fade } from 'svelte/transition';
   import { cubicOut } from 'svelte/easing';
-  import { api, pickFile, pickSavePath } from '../../lib/api';
+  import { api, errorText, pickFile, pickSavePath } from '../../lib/api';
   import { stamp } from '../../lib/files';
-  import type { Favorite } from '../../lib/types';
+  import type { Favorite, PageRef } from '../../lib/types';
   import { pageUrls } from '../../lib/urls';
   import { fmt, t } from '../../ui/state/app.svelte';
   import { go, openLink } from '../../ui/state/router.svelte';
@@ -58,6 +58,33 @@
   }
   onMount(load);
 
+  /**
+   * What the site does not have goes by its number. Without an answer that
+   * would be its name for good, so nothing is added then.
+   */
+  const orGone = (e: unknown) => {
+    if (errorText(e) !== 'not-found') throw e;
+    return null;
+  };
+
+  async function bookmark(ref: PageRef & { kind: 'post' | 'creator' }) {
+    const { service, creatorId } = ref;
+    if (ref.kind === 'post') {
+      const { postId } = ref;
+      const view = await api.getPost(service, creatorId, postId).catch(orGone);
+      await api.addFavorite({
+        service,
+        creatorId,
+        postId,
+        title: view?.post.title || postId,
+        creatorName: view?.creator?.name ?? null,
+      });
+    } else {
+      const view = await api.getCreator(service, creatorId).catch(orGone);
+      await api.addFavorite({ service, creatorId, title: view?.creator.name ?? creatorId });
+    }
+  }
+
   async function add() {
     if (!link.trim()) return;
     adding = true;
@@ -68,6 +95,7 @@
       const have = new Set((items ?? []).map((f) => f.key));
       let added = 0;
       let already = 0;
+      const failed: unknown[] = [];
       for (const { ref } of links) {
         if (ref.kind !== 'post' && ref.kind !== 'creator') continue;
         const key =
@@ -79,24 +107,11 @@
           continue;
         }
         have.add(key);
-        if (ref.kind === 'post') {
-          const view = await api.getPost(ref.service, ref.creatorId, ref.postId).catch(() => null);
-          await api.addFavorite({
-            service: ref.service,
-            creatorId: ref.creatorId,
-            postId: ref.postId,
-            title: view?.post.title || ref.postId,
-            creatorName: view?.creator?.name ?? null,
-          });
+        try {
+          await bookmark(ref);
           added += 1;
-        } else {
-          const view = await api.getCreator(ref.service, ref.creatorId).catch(() => null);
-          await api.addFavorite({
-            service: ref.service,
-            creatorId: ref.creatorId,
-            title: view?.creator.name ?? ref.creatorId,
-          });
-          added += 1;
+        } catch (e) {
+          failed.push(e);
         }
       }
       if (added) {
@@ -106,7 +121,11 @@
       } else if (already) {
         toast(t('favorites.already'), 'info');
         link = '';
-      } else toast(t('favorites.invalid'), 'warning');
+      } else if (!failed.length) toast(t('favorites.invalid'), 'warning');
+      if (failed.length) {
+        const error = describeError(failed[0]);
+        toast(t('links.notAdded', { count: failed.length, error }), 'warning');
+      }
     } catch (e) {
       toast(describeError(e), 'error');
     } finally {
@@ -361,6 +380,7 @@
   <TextInput label={t('favorites.titleLabel')} bind:value={editTitle} />
   <textarea
     class="note-input selectable"
+    aria-label={t('favorites.notePlaceholder')}
     rows="4"
     placeholder={t('favorites.notePlaceholder')}
     bind:value={editNote}></textarea>

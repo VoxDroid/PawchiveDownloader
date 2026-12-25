@@ -268,7 +268,12 @@
 
   <div class="layout">
     <aside class="creators" aria-label={t('library.creators')}>
-      <button class="creator" class:on={creator === 'all'} onclick={() => (creator = 'all')}>
+      <button
+        class="creator"
+        class:on={creator === 'all'}
+        aria-pressed={creator === 'all'}
+        onclick={() => (creator = 'all')}
+      >
         <span class="who">
           <strong>{t('library.allCreators')}</strong>
           <span class="faint">{t('library.posts', { count: gallery.posts.length })}</span>
@@ -378,7 +383,12 @@
 {/if}
 
 {#snippet creatorRow(c: MediaCreator)}
-  <button class="creator" class:on={creator === c.key} onclick={() => (creator = c.key)}>
+  <button
+    class="creator"
+    class:on={creator === c.key}
+    aria-pressed={creator === c.key}
+    onclick={() => (creator = c.key)}
+  >
     <Avatar
       src={c.creatorId ? pageUrls.icon(c.service, c.creatorId) : null}
       name={c.name}

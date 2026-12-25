@@ -555,3 +555,26 @@ test.describe('a picture', () => {
     await expect(percent(page)).toHaveText(before as string);
   });
 });
+
+test('keys go to the dialog over a viewer, not to the picture under it', async ({ page }) => {
+  await answer(page, gallery([post(1, [media('a.png'), media('b.png')])]));
+  await page.goto('/#library');
+  await page.locator('main button.tile').first().click();
+  const viewer = page.locator('.viewer');
+  await expect(viewer).toContainText('1 / 2');
+  await emit(
+    page,
+    'open-links',
+    'https://pawchive.pw/patreon/user/1 https://kemono.cr/patreon/user/2',
+  );
+  const batch = page.getByRole('dialog', { name: 'Queue many links' });
+  await batch.getByRole('textbox').pressSequentially(' x y');
+  await page.keyboard.press('ArrowRight');
+  await expect(batch.getByRole('textbox')).toHaveValue(/ x y$/);
+  await expect(viewer).toContainText('1 / 2');
+  await page.keyboard.press('Escape');
+  await expect(batch).toHaveCount(0);
+  await expect(viewer).toBeVisible();
+  await page.keyboard.press('ArrowRight');
+  await expect(viewer).toContainText('2 / 2');
+});

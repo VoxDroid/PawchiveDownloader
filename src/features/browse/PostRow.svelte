@@ -251,4 +251,14 @@
       white-space: normal;
     }
   }
+  /* The date to its last digit. */
+  @media (max-width: 380px) {
+    .thumb {
+      width: 60px;
+    }
+    .sub {
+      gap: 8px;
+      font-size: 12px;
+    }
+  }
 </style>

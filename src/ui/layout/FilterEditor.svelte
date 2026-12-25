@@ -147,6 +147,7 @@
 <style>
   .editor {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 14px;
     min-width: 0;
   }
@@ -160,6 +161,7 @@
   }
   .rule {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 6px;
     min-width: 0;
   }

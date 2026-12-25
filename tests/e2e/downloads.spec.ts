@@ -272,11 +272,24 @@ test.describe('a download', () => {
     await expect(card(page, 'Empty')).toContainText('No posts matched');
   });
 
+  test('says how long ago it ended while it is looked at', async ({ page }) => {
+    await page.clock.install();
+    await queue(page, [job('Over', 'done', { done: 1 }, { finishedAt: Date.now() })]);
+    const before = await card(page, 'Over').textContent();
+    await page.clock.fastForward(5 * 60_000);
+    await expect(card(page, 'Over')).toContainText('5 minutes ago');
+    expect(before).not.toContain('5 minutes ago');
+  });
+
   test('with files that were there says so, and fetches them again if asked', async ({ page }) => {
     await queue(page, [
       job('All there', 'done', { done: 0, skipped: 4, already: 4 }),
       job('Some there', 'done', { done: 1, skipped: 3, already: 2 }),
+      job('Some gone', 'done', { done: 0, skipped: 5, already: 2 }),
     ]);
+    // What the site has no more is not in the folder.
+    await expect(card(page, 'Some gone')).not.toContainText('Nothing new');
+    await expect(card(page, 'Some gone')).toContainText('3 skipped');
     await expect(card(page, 'All there')).toContainText('Nothing new: all 4 files');
     await expect(card(page, 'Some there')).toContainText('2 already downloaded');
     await expect(card(page, 'Some there')).toContainText('1 skipped');

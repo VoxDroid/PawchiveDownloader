@@ -1,5 +1,5 @@
 import { expect, test, type Page } from './test';
-import { answer, calls, dialogs, emit, inApp, pick, usual } from './demo';
+import { answer, calls, dialogs, emit, inApp, late, pick, usual } from './demo';
 import { last, open, saved, times, toast } from './pages';
 
 const DOWNLOADS = 'C:\\Users\\you\\Downloads\\Pawchive';
@@ -201,6 +201,16 @@ test.describe('on a computer', () => {
     await expect(toast(page, 'The disk is full.')).toBeVisible();
     await expect(toggle(page, 'Fast mode')).not.toBeChecked();
     await expect(toast(page, 'Saved')).toHaveCount(0);
+    // One that was changed meanwhile, and saved, stays.
+    await usual(page, 'update_settings');
+    const come = await late(page, 'update_settings', { fail: 'the disk is full' });
+    await toggle(page, 'Fast mode').click();
+    await usual(page, 'update_settings');
+    await toggle(page, 'Save comments').click();
+    await expect(toggle(page, 'Save comments')).toBeChecked();
+    await come();
+    await expect(toggle(page, 'Fast mode')).not.toBeChecked();
+    await expect(toggle(page, 'Save comments')).toBeChecked();
   });
 
   test('another download folder is checked before it is saved', async ({ page }) => {
@@ -308,6 +318,11 @@ test.describe('on a computer', () => {
     await input.pressSequentially('/a{1,2}/');
     await input.press('Enter');
     await has('comic', '/a{1,2}/');
+    // (Enter also ends a word that an input method puts together.)
+    await input.fill('にほ');
+    await input.dispatchEvent('keydown', { key: 'Enter', bubbles: true, isComposing: true });
+    await expect(input).toHaveValue('にほ');
+    await input.fill('');
     await expect(words.locator('.regex')).toHaveText('/a{1,2}/');
     // The same again, or nothing, changes nothing.
     await input.fill('COMIC, ,');

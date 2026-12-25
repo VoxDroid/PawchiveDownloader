@@ -150,11 +150,28 @@ test('a link to a Discord channel follows it by its name', async ({ page }) => {
   expect(tags).toEqual(['art', '12']);
 });
 
-test('a creator that cannot be looked up is watched under its number', async ({ page }) => {
+test('a creator that cannot be looked up is not watched under a number', async ({ page }) => {
   await open(page, '/#watchlist', 'Watchlist');
-  await linkField(page).fill('https://pawchive.pw/patreon/user/31337/post/5');
+  await answer(page, { get_creator: { fail: 'HTTP 503' } });
+  await linkField(page).fill(`${LUMEN} https://pawchive.pw/patreon/user/31337/post/5`);
   await button(page, 'Watch').click();
-  await expect(card(page, '31337')).toBeVisible();
+  await expect(toast(page, '2 links could not be added. First problem:')).toBeVisible();
+  await expect(toast(page, 'Added')).toHaveCount(0);
+  await expect(page.getByRole('article')).toHaveCount(2);
+  // The link stays, to be tried again.
+  await usual(page, 'get_creator');
+  await linkField(page).fill(LUMEN);
+  await button(page, 'Watch').click();
+  await expect(page.getByRole('article')).toHaveCount(3);
+});
+
+test('Enter that ends a word of an input method adds nothing', async ({ page }) => {
+  await open(page, '/#watchlist', 'Watchlist');
+  await linkField(page).fill(LUMEN);
+  const enter = { key: 'Enter', bubbles: true, isComposing: true };
+  await linkField(page).dispatchEvent('keydown', enter);
+  await page.waitForTimeout(200);
+  expect(await times(page, 'parse_links')).toBe(0);
 });
 
 test('a link that cannot be read or saved adds nothing', async ({ page }) => {
@@ -162,14 +179,15 @@ test('a link that cannot be read or saved adds nothing', async ({ page }) => {
   await answer(page, { add_watch: { fail: 'the disk is full' } });
   await linkField(page).fill(LUMEN);
   await button(page, 'Watch').click();
-  const invalid = toast(page, 'That is not a Pawchive creator or post link');
-  await expect(invalid).toBeVisible();
-  await invalid.getByRole('button', { name: 'Close' }).click();
-  await expect(invalid).toHaveCount(0);
+  await expect(toast(page, '1 link could not be added: The disk is full.')).toBeVisible();
   await usual(page, 'add_watch');
   await answer(page, { parse_links: { fail: 'broken' } });
   await button(page, 'Watch').click();
-  await expect(invalid).toBeVisible();
+  await expect(toast(page, 'broken')).toBeVisible();
+  await usual(page, 'parse_links');
+  await linkField(page).fill('https://example.com/');
+  await button(page, 'Watch').click();
+  await expect(toast(page, 'That is not a Pawchive creator or post link')).toBeVisible();
   await expect(page.getByRole('article')).toHaveCount(2);
 });
 

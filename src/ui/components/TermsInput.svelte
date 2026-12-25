@@ -44,6 +44,8 @@
   }
 
   function onkeydown(event: KeyboardEvent) {
+    // (Enter also ends a word that an input method is putting together.)
+    if (event.isComposing) return;
     if (event.key === 'Enter' || (event.key === ',' && !draft.trimStart().startsWith('/'))) {
       event.preventDefault();
       commit();
@@ -137,8 +139,9 @@
     background: color-mix(in srgb, var(--text) 12%, transparent);
   }
   input {
-    flex: 1;
-    min-width: 120px;
+    flex: 1 1 120px;
+    width: 0;
+    min-width: min(120px, 100%);
     height: 26px;
     border: 0;
     outline: 0;

@@ -1,6 +1,7 @@
 import { api } from '../../lib/api';
 import { sha256 } from '../../lib/sha256';
 import type { FileSource } from '../../lib/types';
+import { t } from '../../ui/state/app.svelte';
 import { describeError } from '../../ui/state/errors';
 
 /** The file someone asked about and what is known of it, kept while the app runs. */
@@ -26,6 +27,11 @@ export async function findSource(file: File): Promise<void> {
     found: null,
     error: null,
   });
+  // (Many posts have an empty file.)
+  if (!file.size) {
+    Object.assign(source, { phase: 'done', error: t('source.empty') });
+    return;
+  }
   try {
     const sum = await sha256(file, (part) => {
       if (mine !== turn) return false;

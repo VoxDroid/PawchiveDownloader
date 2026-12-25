@@ -576,6 +576,9 @@ pub struct Job {
     /// What is complete of the creator once all of this job is done.
     #[serde(default)]
     pub whole: Option<Whole>,
+    /// Whose posts it has, when they are not all by `creator`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub others: Vec<CreatorInfo>,
 }
 
 /// Up to when a creator is downloaded without a gap.

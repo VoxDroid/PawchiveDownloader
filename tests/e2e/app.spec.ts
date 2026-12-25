@@ -93,6 +93,15 @@ test('the batch dialog counts links', async ({ page }) => {
   await expect(dialog.getByText('1 creator')).toBeVisible();
   await expect(dialog.getByText('1 post')).toBeVisible();
   await expect(dialog.getByText('1 link from another site left out')).toBeVisible();
+  const searches = dialog.getByText('Searches cannot be queued here');
+  await expect(searches).toHaveCount(0);
+  const before = await dialog.getByRole('textbox').inputValue();
+  await dialog.getByRole('textbox').fill('https://pawchive.pw/posts?q=fog');
+  await expect(searches).toBeVisible();
+  await expect(dialog.getByRole('button', { name: /^Queue/ })).toHaveCount(0);
+  await dialog.getByRole('textbox').fill('');
+  await expect(searches).toHaveCount(0);
+  await dialog.getByRole('textbox').fill(before);
   // Closed without queueing, the links are still there the next time.
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
@@ -202,8 +211,18 @@ test('a creator download can carry its own filters', async ({ page }) => {
   await skip.fill('wip');
   await skip.press('Enter');
   await expect(dialog.getByRole('button', { name: 'Remove wip' })).toBeVisible();
-  await dialog.getByRole('button', { name: 'Close' }).last().click();
-  await expect(page.getByRole('button', { name: /File filters\s*1/ })).toBeVisible();
+  await dialog.getByRole('button', { name: 'Apply' }).click();
+  const filters = page.getByRole('button', { name: /File filters\s*1/ });
+  await expect(filters).toBeVisible();
+  // Cancelled, it stays as it was.
+  await filters.click();
+  await skip.fill('sketch');
+  await skip.press('Enter');
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await expect(filters).toBeVisible();
+  await filters.click();
+  await expect(dialog.getByRole('button', { name: 'Remove wip' })).toBeVisible();
+  await expect(dialog.getByRole('button', { name: 'Remove sketch' })).toHaveCount(0);
 });
 
 test('statistics list missing files and offer to fetch them again', async ({ page }) => {
@@ -403,7 +422,7 @@ test('a download can leave out files that are too small or too large', async ({ 
   await expect(smallest).toHaveValue('33');
   await smallest.selectOption({ label: '100 KB' });
   await dialog.getByRole('combobox', { name: 'Largest file' }).selectOption({ label: '500 MB' });
-  await dialog.getByRole('button', { name: 'Close' }).last().click();
+  await dialog.getByRole('button', { name: 'Apply' }).click();
   // Both are one rule.
   await expect(button).toContainText('1');
   await page.locator('footer.bar .go button').click();

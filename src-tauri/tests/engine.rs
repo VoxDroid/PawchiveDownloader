@@ -11,7 +11,9 @@ use pawchive_downloader_lib::jobs::model::{
     ItemStatus, JobOverrides, JobRequest, JobStatus, JobSummary, PostRef, SkipReason,
 };
 use pawchive_downloader_lib::pawchive::urls::Site;
-use pawchive_downloader_lib::settings::{ContentFormat, DownloadMode, PreviewOnlyAction};
+use pawchive_downloader_lib::settings::{
+    ConflictAction, ContentFormat, DownloadMode, PreviewOnlyAction,
+};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use wiremock::matchers::{header, method, path, query_param, query_param_is_missing};
@@ -4578,6 +4580,15 @@ async fn a_search_of_a_whole_site_is_downloaded_up_to_its_limit() {
         (30, 30)
     );
 
+    // Each creator counts with what is theirs, by their name.
+    let stats = pawchive_downloader_lib::library::stats(&env.core.store.list_history(), &[], 0);
+    let top = stats.top_creators.iter();
+    let mut top: Vec<_> = top
+        .map(|c| (c.name.as_str(), c.files, c.bytes > 0))
+        .collect();
+    top.sort();
+    assert_eq!(top, [("Aster Vale", 30, true), ("Bram Oak", 30, true)]);
+
     // What is there already is not loaded again, and the end is the end.
     assert_eq!(
         run(search(1000, no_text())).await,
@@ -5121,4 +5132,26 @@ async fn two_older_versions_with_one_number_are_both_saved() {
         .map(|p| std::fs::read(p).unwrap())
         .collect();
     assert!(files.iter().all(|f| saved.contains(&f.bytes)));
+}
+
+/// A file saved twice in one post is checked in both places.
+#[tokio::test(flavor = "multi_thread")]
+async fn both_files_are_checked_when_both_are_kept() {
+    let env = env().await;
+    {
+        let mut settings = env.core.settings.write();
+        settings.conflict_action = ConflictAction::Uniquify;
+        settings.skip_downloaded = false;
+    }
+    let one = Fixture::new("one.png", 4000, 31);
+    env.mount_creator(vec![post("101", "A", &[&one])]).await;
+    env.serve(&one).await;
+    env.get("101", no_text()).await;
+    env.get("101", no_text()).await;
+    let files = files_under(&env.out());
+    assert_eq!((files.len(), env.health()), (2, (2, 0)));
+    for (n, file) in files.iter().enumerate() {
+        damage(file, &one);
+        assert_eq!(env.health(), (1 - n, 1 + n));
+    }
 }

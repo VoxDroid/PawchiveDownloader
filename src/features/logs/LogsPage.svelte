@@ -50,7 +50,10 @@
     }),
   );
   onMount(async () => {
-    const before = await api.getLogs();
+    const before = await api.getLogs().catch((e: unknown) => {
+      toast(describeError(e), 'error');
+      return [];
+    });
     // A line written while these were read is in both.
     const known = new Set(before.map((e) => e.id));
     entries = [...before, ...entries.filter((e) => !known.has(e.id))];
@@ -79,8 +82,12 @@
   }
 
   async function clear() {
-    await api.clearLogs();
-    entries = [];
+    try {
+      await api.clearLogs();
+      entries = [];
+    } catch (e) {
+      toast(describeError(e), 'error');
+    }
   }
 
   // One formatter for every row: making one per row is slow.

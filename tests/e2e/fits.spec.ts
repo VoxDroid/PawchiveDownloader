@@ -21,7 +21,15 @@ const WINDOWS = [
   { layout: 'simple', width: 380, height: 560 },
   { layout: 'simple', width: 420, height: 720 },
   { layout: 'standard', width: 900, height: 640 },
+  { layout: 'standard', width: 1240, height: 800 },
   { layout: 'power', width: 1240, height: 800 },
+];
+/** Phones, and how much larger their system makes every text. */
+const PHONES = [
+  { width: 360, height: 780, larger: 1 },
+  { width: 320, height: 640, larger: 1 },
+  { width: 360, height: 780, larger: 1.3 },
+  { width: 360, height: 780, larger: 2 },
 ];
 
 /** Words that end outside what shows them, without dots to tell so. */
@@ -29,6 +37,18 @@ const cut = (page: Page) =>
   page.evaluate(() => {
     const found: string[] = [];
     const root = document.getElementById('app')!;
+    // What can be pressed is in the window as a whole.
+    for (const el of root.querySelectorAll('button, a, input, textarea, [role="switch"]')) {
+      const box = el.getBoundingClientRect();
+      const by = Math.max(box.right - innerWidth, -box.left);
+      const main = document.querySelector('main');
+      let up = el.parentElement;
+      while (up && (up === main || !/auto|scroll/.test(getComputedStyle(up).overflowX)))
+        up = up.parentElement;
+      const seen = el.checkVisibility({ opacityProperty: true, visibilityProperty: true });
+      if (by > 1 && box.width > 2 && seen && !up && !el.closest('.sr-only'))
+        found.push(`outside: ${el.textContent!.trim().slice(0, 40) || el.ariaLabel} (${by | 0}px)`);
+    }
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
     const range = document.createRange();
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
@@ -99,6 +119,53 @@ for (const language of ['en', 'de', 'es', 'fr', 'ja', 'ko', 'pt_BR', 'ru', 'zh_C
         await note(id);
       }
       await tall(page);
+      await page.evaluate(() => (location.hash = 'browse'));
+      for (const link of OPENED) {
+        await openIn(page, link);
+        await note(link);
+      }
+    }
+    expect(wrong).toEqual([]);
+  });
+}
+
+/** As Android's text size does it: every text grows, and nothing else. */
+const enlarge = (page: Page, by: number) =>
+  page.evaluate((by) => {
+    const all = [...document.querySelectorAll<HTMLElement>('#app, #app *')];
+    const texts = all.filter((el) => el instanceof HTMLElement);
+    for (const el of texts) {
+      el.style.removeProperty('font-size');
+      el.style.removeProperty('line-height');
+    }
+    const now = texts.map((el) => {
+      const { fontSize, lineHeight } = getComputedStyle(el);
+      return [parseFloat(fontSize), parseFloat(lineHeight)] as const;
+    });
+    texts.forEach((el, i) => {
+      const [size, line] = now[i]!;
+      el.style.setProperty('font-size', `${size * by}px`, 'important');
+      if (line) el.style.setProperty('line-height', `${line * by}px`, 'important');
+    });
+  }, by);
+
+for (const language of ['en', 'de', 'es', 'fr', 'ja', 'ko', 'pt_BR', 'ru', 'zh_CN']) {
+  test(`every word fits a phone: ${language}`, async ({ page }) => {
+    test.setTimeout(120_000);
+    await answer(page, { storage_access: { value: true }, link_access: { value: true } });
+    const wrong: string[] = [];
+    for (const { width, height, larger } of PHONES) {
+      const note = async (id: string) => {
+        await page.waitForTimeout(400);
+        if (larger > 1) await enlarge(page, larger);
+        for (const words of await cut(page)) wrong.push(`${width} x${larger} ${id}: ${words}`);
+      };
+      await page.setViewportSize({ width, height });
+      await page.goto(`/?platform=android&lang=${language}`);
+      for (const id of PAGES) {
+        await page.evaluate((hash) => (location.hash = hash), id);
+        await note(id);
+      }
       await page.evaluate(() => (location.hash = 'browse'));
       for (const link of OPENED) {
         await openIn(page, link);

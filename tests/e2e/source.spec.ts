@@ -186,3 +186,12 @@ test('only the last file asked about counts', async ({ page }) => {
   await expect(tool(page).getByText('could not be read')).toBeVisible();
   expect(await times(page, 'find_file_source')).toBe(before);
 });
+
+test('an empty file is not looked for: many posts have one', async ({ page }) => {
+  await tools(page);
+  await choose(page, 'nothing.txt', '');
+  await expect(tool(page).getByText('This file is empty')).toBeVisible();
+  expect(await times(page, 'find_file_source')).toBe(0);
+  await choose(page);
+  await expect(posts(page)).toHaveCount(2);
+});

@@ -10,6 +10,13 @@ export function takeFocus(target: HTMLElement | null | undefined): () => void {
   };
 }
 
+/** Whether a key was pressed in a dialog that is open over this one. */
+export function inOtherDialog(box: HTMLElement, event: KeyboardEvent): boolean {
+  // (By where it was pressed: Escape has closed that dialog by now.)
+  const dialog = (el: EventTarget) => el instanceof Element && el.matches('[role="dialog"]');
+  return event.composedPath().some((el) => el !== box && dialog(el));
+}
+
 /** Keeps Tab going round inside `box`, which always has a button to close it. */
 export function keepTab(box: HTMLElement, event: KeyboardEvent): void {
   const items = [...box.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(

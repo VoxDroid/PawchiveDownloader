@@ -29,6 +29,8 @@
     showCreator?: boolean;
     /** The first posts are on their way, so none does not mean none match. */
     loading?: boolean;
+    /** What an empty list says. */
+    none?: string;
     /** What selection is keyed by: the post id, or more where ids repeat. */
     keyOf?: (post: Post) => string;
     onchange: (next: Set<string>) => void;
@@ -45,6 +47,7 @@
     seen,
     showCreator = false,
     loading = false,
+    none = 'creator.noMatches',
     keyOf = (p: Post) => p.id,
     onchange,
     onfocus,
@@ -154,7 +157,7 @@
   {#if loading}
     <div class="loading"><Spinner size={22} /><span>{t('common.loading')}</span></div>
   {:else}
-    <Empty compact icon="filter" title={t('creator.noMatches')} />
+    <Empty compact icon="filter" title={t(none)} />
   {/if}
 {/snippet}
 

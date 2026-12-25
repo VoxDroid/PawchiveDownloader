@@ -430,6 +430,7 @@
       {downloaded}
       seen={opened}
       loading={loading && posts.length === 0}
+      none={filtered || appliedQuery ? 'creator.noMatches' : 'posts.none'}
       onfocus={(post) => (focused = post)}
       onchange={(next) => (selected = next)}
       fixed={beside}
@@ -505,6 +506,7 @@
           : isPhone()
             ? undefined
             : t('details.hint')}
+        disabled={end && !posts.length}
         {busy}
         ondownload={(options) => download(loaded, options)}
       />

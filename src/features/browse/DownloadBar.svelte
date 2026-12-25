@@ -42,7 +42,8 @@
   }: Props = $props();
 
   let filter = $state<PostFilter>(structuredClone($state.snapshot(app.settings.filter)));
-  let filterOpen = $state(false);
+  /** The filter as it was when its dialog opened; null while it is closed. */
+  let filterBefore = $state<PostFilter | null>(null);
   let optionsOpen = $state(false);
   /** The bar's height, kept free under the page on phones (see .space). */
   let barHeight = $state(0);
@@ -181,7 +182,7 @@
           type="button"
           class="word"
           class:on={!isFilterEmpty(filter)}
-          onclick={() => (filterOpen = true)}
+          onclick={() => (filterBefore = $state.snapshot(filter))}
         >
           <span>{t('filter.panel')}</span>
           {#if activeRules}<span class="count mono-num">{activeRules}</span>{/if}
@@ -214,12 +215,15 @@
 
 {#if filters}
   <Dialog
-    open={filterOpen}
+    open={filterBefore !== null}
     title={t('filter.title')}
     width={560}
-    confirmLabel={t('common.close')}
-    onconfirm={() => (filterOpen = false)}
-    oncancel={() => (filterOpen = false)}
+    confirmLabel={t('common.apply')}
+    onconfirm={() => (filterBefore = null)}
+    oncancel={() => {
+      filter = filterBefore!;
+      filterBefore = null;
+    }}
   >
     <p class="note">{t(filters === 'posts' ? 'filter.dialogHint' : 'filter.dialogHintFiles')}</p>
     <FilterEditor posts={filters === 'posts'} value={filter} onchange={(v) => (filter = v)} />
@@ -286,7 +290,12 @@
   }
   .panel .go {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     margin: 0;
+  }
+  .panel .go :global(.label) {
+    white-space: normal;
+    line-height: 1.15;
   }
   .panel .summary {
     display: none;

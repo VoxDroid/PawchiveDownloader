@@ -614,6 +614,7 @@ test('an older version shows what is gone, new and written differently', async (
   // Another version, in which all is the same.
   await page.getByRole('combobox', { name: "Compare today's post with" }).selectOption('1');
   await expect(view.getByText('Nothing changed')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Save what is gone' })).toHaveCount(0);
 });
 
 test('older versions can be missing or fail to load', async ({ page }) => {

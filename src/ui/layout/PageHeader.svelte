@@ -42,7 +42,7 @@
     flex-wrap: wrap;
     align-items: baseline;
     gap: 6px 32px;
-    min-width: 0;
+    min-width: min(min-content, 100%);
     flex: 1 1 320px;
   }
   h1 {
@@ -56,6 +56,10 @@
     align-items: center;
     gap: 8px;
     flex-wrap: wrap;
+  }
+  /* The bar is dark in the light themes, too. */
+  :global(#app[data-look]) .actions :global(.btn.danger:not(:hover)) {
+    color: var(--hello-text);
   }
   :global([data-dense='on']) header {
     min-height: 60px;

@@ -654,7 +654,7 @@
   "older.added": "New since then",
   "older.view": "View {name}",
   "health.title": "Are my files still healthy?",
-  "health.body": "Disks, USB sticks and cloud folders can damage files without a word. This reads every downloaded file and compares it with the checksum from when it was saved. With a large collection it takes a while; you can go on using the app.",
+  "health.body": "Disks, USB sticks and cloud folders can damage files without a word. This reads every downloaded file and compares it with the checksum from when it was saved. With a large collection it takes a while; you can go on using the app. Files from Mega, Google Drive and other hosts come without a checksum, so they are not checked.",
   "health.check": "Check my files",
   "health.stop": "Stop",
   "health.read": "{done} of {total} files read, {size}",
@@ -687,7 +687,7 @@
   "help.older.title": "Older versions of a post",
   "help.older.body": "When a post was edited, the site may keep how it was before. Such a post has an \"Older versions\" tab: it shows which files are gone or new, and what changed in the title and text.\n\"Save what is gone\" downloads the files and text the post no longer has. To always save them, turn on older versions in Settings > Downloads.",
   "help.health.title": "Checking your saved files",
-  "help.health.body": "Files can break on a disk without any warning. Under Tools, \"Are my files still healthy?\" reads every file the app saved and tells you which ones are no longer as they were saved. With many files this takes a while; you can stop it at any time.\n\"Download again\" gets damaged files from the site once more. The damaged one is kept beside the new one, with \"(damaged)\" in its name. Files you edited yourself are only listed, never replaced.",
+  "help.health.body": "Files can break on a disk without any warning. Under Tools, \"Are my files still healthy?\" reads every file the app saved and tells you which ones are no longer as they were saved. With many files this takes a while; you can stop it at any time. Files from Mega, Google Drive and other hosts come without a checksum, so they are not checked.\n\"Download again\" gets damaged files from the site once more. The damaged one is kept beside the new one, with \"(damaged)\" in its name. Files you edited yourself are only listed, never replaced.",
   "pdf.title": "Make a PDF",
   "pdf.toolBody": "Turns pictures you have downloaded into a PDF to read, print or send: a whole creator, some posts or single pictures. Your files stay as they are.",
   "pdf.lead": "Your downloaded pictures become the pages of a PDF. The pictures themselves stay as they are.",
@@ -783,5 +783,18 @@
   "listing.allGo": "Download the first {count}",
   "toast.queuedSearch": "Queued the results for \"{query}\"",
   "settings.commentLinks": "Look for links in comments",
-  "settings.commentLinksHint": "Finds links to file hosts and archive passwords in the comments, too, for the outside links you download or save. Takes one more request per post. Anyone can write comments, so check such files before you open them."
+  "settings.commentLinksHint": "Finds links to file hosts and archive passwords in the comments, too, for the outside links you download or save. Takes one more request per post. Anyone can write comments, so check such files before you open them.",
+  "common.apply": "Apply",
+  "posts.none": "No posts here",
+  "posts.notFound": "The search found no posts",
+  "error.unsupported": "Searches cannot be queued here. Open the link in Browse, then press Download the results.",
+  "links.notAdded": [
+    "{count} link could not be added: {error}",
+    "{count} links could not be added. First problem: {error}"
+  ],
+  "jobs.nothingNew": [
+    "Nothing new: the file is already in your download folder.",
+    "Nothing new: all {count} files are already in your download folder."
+  ],
+  "source.empty": "This file is empty, so nothing can tell where it is from."
 }

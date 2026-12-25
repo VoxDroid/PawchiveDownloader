@@ -453,6 +453,12 @@ pub struct PostWithFile {
     creator_name: Option<String>,
 }
 
+/// A path with the separators of this system.
+fn shown(path: &str) -> String {
+    let path: PathBuf = Path::new(path).components().collect();
+    path.to_string_lossy().into_owned()
+}
+
 /// Creators asked for by name at most, for a file that is in many posts.
 const NAMES_ASKED: usize = 5;
 
@@ -470,7 +476,8 @@ pub async fn find_file_source(core: State<'_, Core_>, hash: String) -> R<FileSou
             Some(SavedFile {
                 post: PostRef::from_key(&post)?,
                 there: Path::new(&path).is_file(),
-                path,
+                // (With the separators of this system.)
+                path: shown(&path),
             })
         }),
         ..Default::default()

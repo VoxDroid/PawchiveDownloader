@@ -49,7 +49,9 @@
   const already = $derived(s.already ?? 0);
   const otherSkipped = $derived(Math.max(0, s.skipped - already));
   // Nothing new came of it: say why, and offer to fetch them anyway.
-  const nothingNew = $derived(finished && already > 0 && s.done === 0 && s.failed === 0);
+  const nothingNew = $derived(
+    finished && already > 0 && otherSkipped === 0 && s.done === 0 && s.failed === 0,
+  );
 
   async function act(action: JobAction) {
     try {

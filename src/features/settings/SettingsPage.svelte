@@ -448,6 +448,7 @@
             class="theme-swatch"
             data-preview={theme}
             class:active={s.theme === theme}
+            aria-pressed={s.theme === theme}
             onclick={() => set('theme', theme as Settings['theme'])}
           >
             <span class="preview">
@@ -475,6 +476,7 @@
             type="button"
             class="accent"
             class:active={s.accent === color}
+            aria-pressed={s.accent === color}
             style="--c:{color}"
             aria-label={color}
             onclick={() => set('accent', color)}
@@ -1439,6 +1441,7 @@
   }
   .accents {
     display: flex;
+    flex-wrap: wrap;
     gap: 3px;
     align-items: center;
   }

@@ -163,6 +163,11 @@ test('the keys open pages, the link field, the batch and the menu', async ({ pag
   await expect(page.locator('.linkbar input')).toBeFocused();
   await page.keyboard.press('Control+Shift+b');
   await expect(batch(page)).toHaveValue('');
+  // What is open over a page has the keys.
+  await page.keyboard.press('Control+l');
+  await expect(batch(page)).toBeFocused();
+  await page.keyboard.press('Control+2');
+  await title('Browse');
   await page.keyboard.press('Escape');
   await page.keyboard.press('Control+b');
   await expect(page.locator('.layout.collapsed')).toBeVisible();

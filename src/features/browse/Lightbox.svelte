@@ -4,7 +4,7 @@
   import { fade } from 'svelte/transition';
   import { openUrl } from '../../lib/api';
   import type { PostFile } from '../../lib/types';
-  import { keepTab, takeFocus } from '../../ui/actions/focus';
+  import { inOtherDialog, keepTab, takeFocus } from '../../ui/actions/focus';
   import { t } from '../../ui/state/app.svelte';
   import { Viewing } from '../../ui/state/viewing.svelte';
   import { swipes } from '../../ui/actions/swipe';
@@ -94,6 +94,7 @@
   function onkeydown(e: KeyboardEvent) {
     // Browse keeps pages loaded out of sight; a viewer there has no say.
     if (!file || !box?.checkVisibility() || e.altKey || e.ctrlKey || e.metaKey) return;
+    if (inOtherDialog(box, e)) return;
     if (e.key === 'Tab') {
       view.wake();
       keepTab(box, e);

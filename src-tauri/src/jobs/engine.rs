@@ -24,7 +24,7 @@ use crate::pawchive::relay::{find_relay, is_live_relay, RelayIndex};
 use crate::pawchive::types::{FileCategory, Post, RelayLink};
 use crate::pawchive::urls::{canonical_path, split_service};
 use crate::settings::{ConflictAction, ContentFormat, DownloadMode, Settings};
-use crate::store::records::{FileCounts, HistoryEntry};
+use crate::store::records::{CreatorShare, FileCounts, HistoryEntry};
 use crate::store::Store;
 
 use super::archive::{self, ArchiveEntry, EntryData};
@@ -896,6 +896,7 @@ impl Engine {
             refs: vec![],
             signature: Some(sig),
             whole: None,
+            others: vec![],
         };
         // (The comments of posts that came with it are looked up first.)
         let resolve = !matches!(request, JobRequest::Posts { .. }) || job.options.comment_links;
@@ -1577,6 +1578,9 @@ impl Engine {
         post: Post,
         known: &mut HashSet<String>,
     ) {
+        if job.creator.is_none() && !job.others.contains(&creator) {
+            job.others.push(creator.clone());
+        }
         let own = job.creator.replace(creator);
         self.plan_into(job, &[(post, None)], known);
         job.creator = own;
@@ -2323,13 +2327,17 @@ impl Engine {
     /// Remembers a saved file. With complete folders, one another post has too
     /// stays that post's in the library.
     fn remember(&self, options: &JobOptions, hash: &str, post: &str, path: &str) {
-        let first = |(owner, at, _): (String, String, i64)| {
-            owner != post && at != path && Path::new(&at).exists()
-        };
-        let _ = if options.complete_folders && self.store.file_record(hash).is_some_and(first) {
-            self.store.record_copy(hash, post, path, now_ms())
-        } else {
-            self.store.record_file(hash, post, path, now_ms())
+        let first = self.store.file_record(hash).filter(|(_, at, _)| {
+            fold(Path::new(at)) != fold(Path::new(path)) && Path::new(at).exists()
+        });
+        let _ = match first {
+            Some((owner, ..)) if options.complete_folders && owner != post => {
+                self.store.record_copy(hash, post, path, now_ms())
+            }
+            // The library goes by the newest; the one before is checked too.
+            Some((owner, at, when)) => (self.store.record_copy(hash, &owner, &at, when))
+                .and_then(|_| self.store.record_file(hash, post, path, now_ms())),
+            None => self.store.record_file(hash, post, path, now_ms()),
         };
     }
 
@@ -3425,6 +3433,7 @@ impl Engine {
             first_file: targets.first().map(|p| p.to_string_lossy().into_owned()),
             refs: job.refs.clone(),
             errors,
+            creators: shares_of(job),
         };
         let msg = format!(
             "Finished \"{}\": {} done, {} skipped, {} failed",
@@ -3720,6 +3729,25 @@ impl Engine {
     }
 }
 
+/// What each creator has in a job with posts of several.
+fn shares_of(job: &Job) -> Vec<CreatorShare> {
+    let share = |creator: &CreatorInfo| {
+        let mut share = CreatorShare {
+            creator: creator.clone(),
+            files: 0,
+            bytes: 0,
+        };
+        for item in job.items.iter().filter(|i| i.status == ItemStatus::Done) {
+            if item.post.service == creator.service && item.post.creator_id == creator.id {
+                share.files += 1;
+                share.bytes += item.bytes;
+            }
+        }
+        share
+    };
+    job.others.iter().map(share).collect()
+}
+
 /// A file as one site has it: another may have what this one lost.
 fn on_site(post: &PostRef, hash: &str) -> String {
     format!("{}:{hash}", split_service(&post.service).0.id())
@@ -4009,6 +4037,7 @@ mod tests {
             refs: vec![],
             signature: None,
             whole: None,
+            others: vec![],
         };
         core.engine.state.lock().jobs.push(job);
     }

@@ -225,6 +225,7 @@
 <style>
   .search {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 14px;
     padding-top: 8px;
   }
@@ -239,6 +240,10 @@
     align-items: flex-end;
     justify-content: space-between;
     gap: 12px 20px;
+  }
+  .title,
+  .controls {
+    min-width: 0;
   }
   .title h2 {
     margin: 0;
@@ -268,9 +273,9 @@
   }
   .list {
     list-style: none;
-    margin: 0;
     padding: 0;
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 2px;
     margin: 0 calc(-1 * var(--pad, 0px));
     transition: opacity var(--dur) var(--ease);

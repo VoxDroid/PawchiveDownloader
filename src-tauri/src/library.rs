@@ -8,9 +8,10 @@ use std::path::Path;
 use chrono::{Datelike, TimeZone};
 use serde::{Deserialize, Serialize};
 
+use crate::jobs::model::{CreatorInfo, PostRef};
 use crate::pawchive::normalize::{category_of, extension_of};
 use crate::pawchive::types::FileCategory;
-use crate::store::records::HistoryEntry;
+use crate::store::records::{CreatorShare, HistoryEntry};
 use crate::store::{KnownFile, Store};
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -105,32 +106,41 @@ pub fn stats(history: &[HistoryEntry], known: &[KnownFile], now_ms: i64) -> Stat
         let month = by_month.entry(month_key(h.finished_at)).or_default();
         month.0 += u64::from(h.files.done);
         month.1 += h.bytes;
-        let (service, id, name) = match &h.creator {
-            Some(c) => (c.service.clone(), c.id.clone(), c.name.clone()),
-            None => match h.refs.first() {
-                Some(r) if h.refs.iter().all(|x| x.creator_id == r.creator_id) => (
-                    r.service.clone(),
-                    r.creator_id.clone(),
-                    r.creator_id.clone(),
-                ),
-                _ => continue,
-            },
-        };
-        let c = creators
-            .entry(format!("{service}:{id}"))
-            .or_insert_with(|| CreatorStat {
-                service,
-                id,
-                name: name.clone(),
-                ..Default::default()
+        let mut shares = h.creators.clone();
+        if shares.is_empty() {
+            let by = h.creator.clone().or_else(|| {
+                let first = h.refs.first()?;
+                let same = |x: &PostRef| x.creator_id == first.creator_id;
+                h.refs.iter().all(same).then(|| CreatorInfo {
+                    service: first.service.clone(),
+                    id: first.creator_id.clone(),
+                    name: first.creator_id.clone(),
+                })
             });
-        // Prefer a real name over the id a link-only download had.
-        if c.name == c.id && name != c.id {
-            c.name = name;
+            shares.extend(by.map(|creator| CreatorShare {
+                creator,
+                files: h.files.done,
+                bytes: h.bytes,
+            }));
         }
-        c.files += u64::from(h.files.done);
-        c.bytes += h.bytes;
-        c.downloads += 1;
+        for share in shares {
+            let CreatorInfo { service, id, name } = share.creator;
+            let c = creators
+                .entry(format!("{service}:{id}"))
+                .or_insert_with(|| CreatorStat {
+                    service,
+                    id,
+                    name: name.clone(),
+                    ..Default::default()
+                });
+            // Prefer a real name over the id a link-only download had.
+            if c.name == c.id && name != c.id {
+                c.name = name;
+            }
+            c.files += u64::from(share.files);
+            c.bytes += share.bytes;
+            c.downloads += 1;
+        }
     }
     s.posts = posts.len() as u64;
     s.creators = creators.len() as u64;

@@ -149,6 +149,10 @@
   function onkeydown(event: KeyboardEvent) {
     const mod = event.ctrlKey || event.metaKey;
     if (!mod || event.altKey) return;
+    // What is open over the page has the keys. (Browse keeps pages out of
+    // sight, with what was open on them, and one on its way out is inert.)
+    const dialogs = [...document.querySelectorAll('[role="dialog"]:not([inert])')];
+    if (dialogs.some((d) => d.checkVisibility())) return;
     const n = Number(event.key);
     if (n >= 1 && n <= ROUTES.length) {
       event.preventDefault();
@@ -157,8 +161,7 @@
       event.preventDefault();
       go('settings');
     } else if (event.key.toLowerCase() === 'f') {
-      // The search field of the page on show, unless something is over it.
-      if (document.querySelector('[role="dialog"]')) return;
+      // The search field of the page on show.
       const fields = document.querySelectorAll<HTMLInputElement>('main .field[data-find] input');
       const field = [...fields].find((f) => f.offsetParent);
       if (!field) return;

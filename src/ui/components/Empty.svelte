@@ -55,7 +55,8 @@
   }
   p {
     color: var(--text-dim);
-    max-width: 460px;
+    max-width: min(460px, 100%);
+    overflow-wrap: anywhere;
   }
   .actions {
     display: flex;

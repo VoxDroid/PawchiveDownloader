@@ -98,15 +98,19 @@
     display: grid;
     gap: 12px;
     min-width: 0;
+    /* The page and the button under it stay in reach. */
+    max-height: min(380px, 38vh);
+    overflow-y: auto;
   }
   p {
     margin: 0;
     padding-right: 48px;
   }
   .away {
-    position: absolute;
-    top: -6px;
-    right: 0;
+    position: sticky;
+    top: 0;
+    justify-self: end;
+    height: 0;
   }
   .good,
   .bad,
@@ -123,10 +127,8 @@
     color: var(--danger);
   }
   ul {
-    max-height: min(220px, 26vh);
     margin: 0;
     padding: 0;
-    overflow: auto;
     list-style: none;
   }
   li {

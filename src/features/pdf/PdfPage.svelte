@@ -476,6 +476,7 @@
   }
   .search {
     flex: 1 1 220px;
+    min-width: 0;
   }
   .all {
     display: flex;
@@ -579,11 +580,13 @@
   }
   .how-it-looks {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 26px;
     min-width: 0;
   }
   .choice {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 10px;
     min-width: 0;
   }
@@ -612,6 +615,10 @@
     overflow-wrap: anywhere;
   }
   /* Always in view, however long the list is. */
+  /* What has the focus comes out from under the bar. */
+  .layout :global(:focus-visible) {
+    scroll-margin-bottom: 140px;
+  }
   .make {
     position: sticky;
     bottom: 0;

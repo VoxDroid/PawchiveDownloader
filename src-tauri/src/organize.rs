@@ -2395,7 +2395,7 @@ impl Organizer {
         // favorites: no site needed for those.
         let mut names: HashMap<(String, String), String> = HashMap::new();
         for h in core.store.list_history() {
-            if let Some(c) = h.creator {
+            for c in h.named().cloned() {
                 names.entry((c.service, c.id)).or_insert(c.name);
             }
         }

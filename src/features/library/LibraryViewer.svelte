@@ -19,7 +19,7 @@
   import { describeError } from '../../ui/state/errors';
   import { openLink } from '../../ui/state/router.svelte';
   import { toast } from '../../ui/state/toasts.svelte';
-  import { keepTab, takeFocus } from '../../ui/actions/focus';
+  import { inOtherDialog, keepTab, takeFocus } from '../../ui/actions/focus';
   import Icon from '../../ui/components/Icon.svelte';
   import IconButton from '../../ui/components/IconButton.svelte';
   import Spinner from '../../ui/components/Spinner.svelte';
@@ -105,6 +105,7 @@
 
   function onkeydown(e: KeyboardEvent) {
     if (!box?.checkVisibility() || e.altKey || e.ctrlKey || e.metaKey) return;
+    if (inOtherDialog(box, e)) return;
     if (e.key === 'Tab') {
       view.wake();
       keepTab(box, e);
@@ -254,6 +255,7 @@
             <button
               class="thumb"
               class:on={s.file.path === file.path}
+              aria-current={s.file.path === file.path}
               aria-label={s.file.name}
               onclick={() => onindex(items.indexOf(s))}
             >

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { describeError } from '../../src/ui/state/errors';
+import { describeError, describeFailure } from '../../src/ui/state/errors';
 
 describe('describeError', () => {
   it('turns backend codes into readable text', () => {
@@ -53,5 +53,14 @@ describe('describeError', () => {
   it('keeps unknown messages and accepts errors of any kind', () => {
     expect(describeError('something new')).toBe('something new');
     expect(describeError(new Error('HTTP 404'))).toBe('Not on the server (HTTP 404)');
+  });
+});
+
+describe('describeFailure', () => {
+  it('says the error of a file in plain words, whatever the file is called', () => {
+    expect(describeFailure('a.png: timed out')).toMatch(/^a\.png: .*too long/);
+    expect(describeFailure('Day 1: b.png: HTTP 404')).toMatch(/^Day 1: b\.png: .*HTTP 404/);
+    expect(describeFailure('Day 1: b.png: something odd')).toBe('Day 1: b.png: something odd');
+    expect(describeFailure('nothing to split')).toBe('nothing to split');
   });
 });

@@ -755,7 +755,7 @@
     gap: 6px;
   }
   /* Less room: the kinds go on a line of their own. */
-  @media (max-width: 1200px) {
+  @media (max-width: 1365px) {
     .filters {
       order: 1;
       flex-basis: 100%;
