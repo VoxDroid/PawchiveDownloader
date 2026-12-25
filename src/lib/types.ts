@@ -681,6 +681,8 @@ export interface WatchEntry {
   creatorId: string;
   /** Only the posts with this tag. */
   tag?: string | null;
+  /** The id of a Discord channel, once known: names change. */
+  channel?: string | null;
   /** The creator's name. */
   name: string;
   addedAt: number;

@@ -782,8 +782,7 @@ pub async fn health_check(core: State<'_, Core_>) -> R<()> {
     if core.health.begin() {
         let core = Arc::clone(&core);
         tauri::async_runtime::spawn_blocking(move || {
-            let known = core.store.list_known_files_with_time();
-            core.health.run(known);
+            core.health.run(core.store.list_saved_files());
         });
     }
     Ok(())

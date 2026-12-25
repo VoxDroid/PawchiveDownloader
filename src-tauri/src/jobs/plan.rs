@@ -170,6 +170,8 @@ fn is_page(file: &PostFile) -> bool {
     PAGES.contains(&file.ext.as_str())
 }
 
+pub const COMIC_INFO: &str = "ComicInfo.xml";
+
 /// The details of a comic, as reader apps take them (ComicInfo 2.1). Its
 /// parts have a fixed order. No number is given: the posts of a creator have
 /// none, and by name they are in the order of their dates.
@@ -786,7 +788,7 @@ fn plan_items(
     }
     if entries.iter().any(|e| e.source.is_some()) {
         if comic {
-            texts.push(("ComicInfo.xml", comic_info(post, creator, entries.len())));
+            texts.push((COMIC_INFO, comic_info(post, creator, entries.len())));
         }
         for (name, text) in &texts {
             entries.push(ZipEntry {

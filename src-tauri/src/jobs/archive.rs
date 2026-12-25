@@ -110,6 +110,8 @@ pub struct Kept {
     pub text: Option<String>,
     /// What it is called when the archive is written anew.
     pub rename: Option<String>,
+    /// The app put it there.
+    pub ours: bool,
 }
 
 /// Puts the pages a comic keeps in the order the post has now. `pages` are
@@ -142,6 +144,8 @@ fn of_the_disk(error: &std::io::Error) -> bool {
 /// Marks a text the app wrote itself, in the comment of its entry: it may be
 /// replaced by a newer one. Nothing else in an archive ever is.
 const TEXT_MARK: &str = "text of the app: ";
+/// Marks a file of a post: an archive that has one was made by the app.
+const FILE_MARK: &str = "file of the post";
 
 /// What an archive holds, read to the last byte. None when it is no archive
 /// that can be read; an error when it cannot be opened right now.
@@ -163,10 +167,12 @@ pub fn contents(archive: &Path) -> std::io::Result<Option<Vec<Kept>>> {
             broken: false,
             text: None,
             rename: None,
+            ours: false,
         };
         if let Ok(entry) = zip.by_index_raw(index) {
             kept.name = String::from_utf8_lossy(entry.name_raw()).into_owned();
             kept.text = entry.comment().strip_prefix(TEXT_MARK).map(str::to_string);
+            kept.ours = kept.text.is_some() || entry.comment() == FILE_MARK;
         }
         // (One with a password stays unread, and is none of ours.)
         if let Ok(mut entry) = zip.by_index(index) {
@@ -305,9 +311,10 @@ fn write(
             .large_file(size >= 0xFFFF_0000)
             .unix_permissions(0o644)
             .into_full_options();
-        if matches!(entry.data, EntryData::Text(_)) {
-            options = options.with_file_comment(format!("{TEXT_MARK}{}", entry.name));
-        }
+        options = options.with_file_comment(match entry.data {
+            EntryData::Text(_) => format!("{TEXT_MARK}{}", entry.name),
+            EntryData::File(_) => FILE_MARK.to_string(),
+        });
         zip.start_file(unique_name(&entry.name, &mut used), options)
             .map_err(std::io::Error::other)?;
         match &entry.data {

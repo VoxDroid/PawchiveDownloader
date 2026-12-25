@@ -22,14 +22,14 @@ use crate::pawchive::discord::is_discord;
 use crate::pawchive::normalize::category_of;
 use crate::pawchive::relay::{find_relay, is_live_relay, RelayIndex};
 use crate::pawchive::types::{FileCategory, Post, RelayLink};
-use crate::pawchive::urls::canonical_path;
+use crate::pawchive::urls::{canonical_path, split_service};
 use crate::settings::{ConflictAction, ContentFormat, DownloadMode, Settings};
 use crate::store::records::{FileCounts, HistoryEntry};
 use crate::store::Store;
 
 use super::archive::{self, ArchiveEntry, EntryData};
 use super::model::*;
-use super::plan::{hashes_of, plan_post};
+use super::plan::{hashes_of, plan_post, COMIC_INFO};
 use super::transfer::{
     choose_target, finish, part_path, verify, write_text, FetchError, Fetcher, Progress,
 };
@@ -1888,10 +1888,15 @@ impl Engine {
             };
             // (Tried again, they are there already.)
             let there: HashSet<String> = job.items.iter().map(|i| i.id.clone()).collect();
-            let new: Vec<Item> = items
-                .into_iter()
-                .filter(|i| !there.contains(&i.id))
-                .collect();
+            // (Two versions can have one number.)
+            let mut ids = HashSet::new();
+            let mut new = items;
+            for item in &mut new {
+                while !ids.insert(item.id.clone()) {
+                    item.id.push('+');
+                }
+            }
+            new.retain(|i| !there.contains(&i.id));
             // The list is written anew when there is something new in it.
             item.force |= new.iter().any(|i| i.status == ItemStatus::Pending);
             job.items.splice(at + 1..at + 1, new);
@@ -2182,7 +2187,7 @@ impl Engine {
             }
             elsewhere = hash.filter(|_| saved);
         }
-        if hash.is_some_and(|h| !item.force && elsewhere.is_none() && self.gone(h)) {
+        if hash.is_some_and(|h| !item.force && elsewhere.is_none() && self.gone(&item.post, h)) {
             // Its thumbnail will do, where one is wanted.
             return if options.thumbnail_fallback && source.thumbnail.is_some() {
                 Err(FetchError::Status(404))
@@ -2267,7 +2272,7 @@ impl Engine {
                 Ok(bytes) => break (bytes, permit),
                 Err(e) if self.other_link(&mut source, &e) => {}
                 Err(e) => {
-                    self.note_gone(&source, hash, &e);
+                    self.note_gone(&item.post, &source, hash, &e);
                     return Err(e);
                 }
             }
@@ -2300,7 +2305,7 @@ impl Engine {
             owner != post && at != path && Path::new(&at).exists()
         };
         let _ = if options.complete_folders && self.store.file_record(hash).is_some_and(first) {
-            self.store.record_copy(hash, post, path)
+            self.store.record_copy(hash, post, path, now_ms())
         } else {
             self.store.record_file(hash, post, path, now_ms())
         };
@@ -2329,7 +2334,7 @@ impl Engine {
 
     /// Whether an item failed for nothing but files that are gone.
     fn only_gone(&self, item: &Item) -> bool {
-        let gone = |hash: Option<&str>| hash.is_some_and(|h| self.gone(h));
+        let gone = |hash: Option<&str>| hash.is_some_and(|h| self.gone(&item.post, h));
         let ItemKind::Zip { entries, .. } = &item.kind else {
             return gone(item.hash());
         };
@@ -2344,24 +2349,31 @@ impl Engine {
             _ if matches!(reason, Some(SkipReason::Gone | SkipReason::NoRelay)) => true,
             ItemKind::Zip { entries, .. } => {
                 let mut hashes = entries.iter().filter_map(|e| e.hash.as_ref());
-                hashes.any(|h| self.gone(h))
+                hashes.any(|h| self.gone(&item.post, h))
             }
             _ => false,
         }
     }
 
     /// Whether the site said lately that it does not have this file.
-    fn gone(&self, hash: &str) -> bool {
-        self.store.is_gone(hash, now_ms() - GONE_FOR_MS)
+    fn gone(&self, post: &PostRef, hash: &str) -> bool {
+        let since = now_ms() - GONE_FOR_MS;
+        self.store.is_gone(&on_site(post, hash), since)
     }
 
     /// Remembers a file the site does not have any more. (A temporary link
     /// that does not work says nothing about the file.)
-    fn note_gone(&self, source: &FileSource, hash: Option<&str>, error: &FetchError) {
+    fn note_gone(
+        &self,
+        post: &PostRef,
+        source: &FileSource,
+        hash: Option<&str>,
+        error: &FetchError,
+    ) {
         let gone = !source.relay && matches!(error, FetchError::Status(404 | 410));
         if let Some(hash) = hash.filter(|_| gone) {
             let now = now_ms();
-            let _ = self.store.mark_gone(hash, now, now - GONE_FOR_MS);
+            let _ = (self.store).mark_gone(&on_site(post, hash), now, now - GONE_FOR_MS);
         }
     }
 
@@ -2711,9 +2723,18 @@ impl Engine {
         let (parts, kept, damaged) = self.archived(&target, item).await?;
         // What of this is in the archive already, and where.
         let replace = item.force || options.conflict_action == ConflictAction::Overwrite;
+        let has = |hash: &String| {
+            let same = |k: &archive::Kept| k.hash.as_ref().is_some_and(|h| h == hash);
+            kept.iter().any(same)
+        };
+        let more_pages = entries
+            .iter()
+            .any(|e| e.hash.as_ref().is_some_and(|h| !has(h)));
         let there: Vec<Option<&archive::Kept>> = entries
             .iter()
             .map(|e| {
+                // (The details of a comic say how many pages it has.)
+                let replace = replace || e.name == COMIC_INFO && more_pages;
                 let is = |k: &&archive::Kept, hash: &str| {
                     k.hash
                         .as_deref()
@@ -2797,6 +2818,10 @@ impl Engine {
             if let Some(hash) = entry.hash.as_ref().filter(|_| saved) {
                 let archive = entry.category == FileCategory::Archive;
                 if let Some(size) = self.copy_saved(hash, &done_file, archive).await {
+                    let sizes = item.sizes.filter(|_| !entry.preview && !item.force);
+                    if sizes.is_some_and(|sizes| !sizes.allow(size)) {
+                        unwanted.insert(i);
+                    }
                     fetched_bytes += size;
                     status[i] = (true, false);
                     continue;
@@ -2805,7 +2830,7 @@ impl Engine {
             if entry
                 .hash
                 .as_ref()
-                .is_some_and(|h| !item.force && self.gone(h))
+                .is_some_and(|h| !item.force && self.gone(&item.post, h))
             {
                 // Found out by this very download, it is one that failed.
                 if item.auto_retries > 0 {
@@ -2886,7 +2911,7 @@ impl Engine {
                         sleep_cancel(self.client.limiter.backoff(attempt), cancel).await?;
                     }
                     Err(e) => {
-                        self.note_gone(&source, entry.hash.as_deref(), &e);
+                        self.note_gone(&item.post, &source, entry.hash.as_deref(), &e);
                         self.log.warn(
                             format!("Left {} out of {}", entry.name, item.label),
                             Some(e.to_string()),
@@ -3027,10 +3052,12 @@ impl Engine {
             if let Some(h) = &entries[i].hash {
                 // A picture that is saved by itself, too, is known by that.
                 let known = self.store.path_of(h).map(PathBuf::from);
+                let (post, at) = (item.post.key(), place.to_string_lossy());
                 if comic && known.is_some_and(|p| p != place && p.exists()) {
-                    continue;
+                    let _ = self.store.record_copy(h, &post, &at, now_ms());
+                } else {
+                    self.remember(options, h, &post, &at);
                 }
-                self.remember(options, h, &item.post.key(), &place.to_string_lossy());
             }
         }
         self.with_item(job_id, &item.id, |it| {
@@ -3314,8 +3341,10 @@ impl Engine {
                 let _ = self.store.record_post(&k, &job.title, now_ms());
             }
         }
-        let whole = job.whole.as_ref().filter(|_| !listed);
-        if let Some(whole) = whole.filter(|_| job.status == JobStatus::Done) {
+        // (One tried again by itself leaves what was cancelled with it.)
+        let cancelled = |i: &Item| i.status == ItemStatus::Cancelled;
+        let complete = job.status == JobStatus::Done && !job.items.iter().any(cancelled);
+        if let Some(whole) = job.whole.as_ref().filter(|_| complete && !listed) {
             let mut whole = whole.clone();
             if job.items.iter().any(|i| self.lacks(i)) {
                 let later = now_ms() + GONE_FOR_MS;
@@ -3630,10 +3659,15 @@ impl Engine {
     /// said that it does not have the file any more.
     fn ask_again(&self, item: &mut Item) {
         for hash in item.hashes() {
-            let _ = self.store.forget_gone(hash);
+            let _ = self.store.forget_gone(&on_site(&item.post, hash));
         }
         try_again(item);
     }
+}
+
+/// A file as one site has it: another may have what this one lost.
+fn on_site(post: &PostRef, hash: &str) -> String {
+    format!("{}:{hash}", split_service(&post.service).0.id())
 }
 
 /// Puts an item back in the line, an archive with the files it lacks.
@@ -6000,7 +6034,10 @@ mod tests {
             let told = archived(&rig, &format!("{at}1"), all("gone", "words", known), as_is).await;
             assert!(told.starts_with("failed Incomplete"), "{told}");
             rig.serve(&format!("/{at}"), b"words").await;
-            rig.core.store.forget_gone(&sha(b"words")).unwrap();
+            rig.core
+                .store
+                .forget_gone(&format!("pawchive:{}", sha(b"words")))
+                .unwrap();
             archived(&rig, &format!("{at}2"), all(at, "words", known), as_is).await;
             archived(&rig, &format!("{at}3"), all(at, "new", known), forced).await;
             let has = inside(&archive);
@@ -6061,7 +6098,10 @@ mod tests {
         let named: Vec<_> = has.iter().map(|k| (k.name.as_str(), k.broken)).collect();
         assert_eq!(named, [("1.png", true), ("1 (1).png", false)]);
         // Once it can be had again, it is added.
-        rig.core.store.forget_gone(&sha(b"1.png")).unwrap();
+        rig.core
+            .store
+            .forget_gone(&format!("pawchive:{}", sha(b"1.png")))
+            .unwrap();
         let told = archived(&rig, "c", vec![pic("1.png")], as_is).await;
         assert!(told.starts_with("done"), "{told}");
         assert_eq!(

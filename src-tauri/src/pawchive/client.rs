@@ -193,6 +193,11 @@ impl PawchiveClient {
         self.site_ok.lock().insert(site_key(url), home.into());
     }
 
+    #[cfg(test)]
+    pub fn forget_answers(&self) {
+        self.answers.lock().clear();
+    }
+
     /// Whether the site behind a media address answers right now, which tells
     /// a media server that is down apart from a lost connection. Only asked
     /// about a site that answered before.

@@ -34,6 +34,7 @@
   /** Asked before it is removed, with its filters and settings. */
   let removing = $state<WatchEntry | null>(null);
   const title = (e: WatchEntry) => withTag(e.name, e.tag);
+  const pageOf = (e: WatchEntry) => pageUrls.creator(e.service, e.creatorId, e.channel ?? e.tag);
   const customized = (e: WatchEntry) =>
     Boolean(e.options?.downloadDir || e.options?.mode || e.options?.filter);
 
@@ -181,7 +182,7 @@
   function exportList() {
     void saveTextFile(
       `pawchive-watchlist-${stamp()}.txt`,
-      `${entries!.map((e) => pageUrls.creator(e.service, e.creatorId, e.tag)).join('\n')}\n`,
+      `${entries!.map((e) => pageOf(e)).join('\n')}\n`,
       t('common.export'),
     );
   }
@@ -269,10 +270,10 @@
         <div class="who">
           <a
             class="name truncate"
-            href={pageUrls.creator(entry.service, entry.creatorId, entry.tag)}
+            href={pageOf(entry)}
             onclick={(e) => {
               e.preventDefault();
-              openLink(pageUrls.creator(entry.service, entry.creatorId, entry.tag));
+              openLink(pageOf(entry));
             }}
           >
             {title(entry)}
@@ -309,7 +310,7 @@
             <IconButton
               icon="compass"
               label={t('common.openInBrowse')}
-              onclick={() => openLink(pageUrls.creator(entry.service, entry.creatorId, entry.tag))}
+              onclick={() => openLink(pageOf(entry))}
             />
             <IconButton
               icon="filter"

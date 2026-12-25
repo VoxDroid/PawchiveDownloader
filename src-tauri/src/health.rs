@@ -64,6 +64,8 @@ struct Saved {
     posts: Vec<String>,
     /// When it was last saved.
     at: i64,
+    /// It has a file that was saved elsewhere, too.
+    copy: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -94,14 +96,23 @@ fn stamp(path: &Path) -> std::io::Result<Stamp> {
 /// The known files by where they are: an archive has many.
 fn by_path(known: Vec<(KnownFile, i64)>) -> Vec<Saved> {
     let mut files: BTreeMap<String, Saved> = BTreeMap::new();
+    let mut elsewhere: HashMap<String, String> = HashMap::new();
     for (file, at) in known {
         // (Files from before checksums were kept have a name of the site's.)
         if !crate::gallery::is_hash(&file.hash) {
             continue;
         }
-        let saved = files.entry(fold_path(Path::new(&file.path))).or_default();
+        let at_path = fold_path(Path::new(&file.path));
+        let first = elsewhere
+            .entry(file.hash.clone())
+            .or_insert_with(|| at_path.clone());
+        let copy = *first != at_path;
+        let saved = files.entry(at_path).or_default();
+        saved.copy |= copy;
         saved.path = file.path.into();
-        saved.hashes.push(file.hash);
+        if !saved.hashes.contains(&file.hash) {
+            saved.hashes.push(file.hash);
+        }
         if !saved.posts.contains(&file.post) {
             saved.posts.push(file.post);
         }
@@ -178,12 +189,12 @@ fn mode_of(saved: &Saved) -> DownloadMode {
     if !is_archive(&saved.path) {
         return DownloadMode::Individual;
     }
-    let texts = || {
+    let ours = || {
         let files = archive::contents(&saved.path).ok().flatten();
-        files.is_some_and(|files| files.iter().any(|f| f.text.is_some()))
+        files.is_some_and(|files| files.iter().any(|f| f.ours))
     };
     let ext = saved.path.extension().unwrap_or_default();
-    match saved.hashes.len() > 1 || texts() {
+    match saved.hashes.len() > 1 || ours() {
         true if ext.eq_ignore_ascii_case("cbz") => DownloadMode::Cbz,
         true => DownloadMode::Zip,
         false => DownloadMode::Individual,
@@ -287,35 +298,35 @@ impl Health {
         let damaged = std::mem::take(&mut *self.damaged.lock());
         let mut done = Repair::default();
         // (A download can have saved another file there meanwhile.)
-        let known: HashMap<PathBuf, i64> = by_path(store.list_known_files_with_time())
+        let known: HashMap<PathBuf, i64> = by_path(store.list_saved_files())
             .into_iter()
             .map(|s| (s.path, s.at))
             .collect();
-        let mut posts: Vec<(DownloadMode, Vec<PostRef>, Vec<String>)> = [
-            DownloadMode::Individual,
-            DownloadMode::Zip,
-            DownloadMode::Cbz,
-        ]
-        .map(|mode| (mode, Vec::new(), Vec::new()))
-        .into();
+        // (What a post had a copy of, it gets a copy of again.)
+        type Again = ((DownloadMode, bool), Vec<PostRef>, Vec<String>);
+        let mut posts: Vec<Again> = Vec::new();
         for (saved, before) in damaged {
             let same = stamp(&saved.path).is_ok_and(|now| now == before)
                 && known.get(&saved.path) == Some(&saved.at);
-            let mode = mode_of(&saved);
+            let how = (mode_of(&saved), saved.copy);
             let aside = same.then(|| archive::set_aside(&saved.path).ok()).flatten();
             let Some(aside) = aside else {
                 done.left += 1;
                 continue;
             };
             // Still known, it would not be downloaded again: it stays.
-            if store.forget_files(&saved.hashes, &saved.posts).is_err() {
+            if store.forget_saved(&saved.path, &saved.posts).is_err() {
                 let _ = std::fs::rename(&aside, &saved.path);
                 done.left += 1;
                 continue;
             }
             done.again += 1;
-            let mut of_mode = posts.iter_mut().filter(|(m, ..)| *m == mode);
-            let (_, refs, only) = of_mode.next().expect("every mode");
+            let at = posts.iter().position(|(h, ..)| *h == how);
+            let at = at.unwrap_or_else(|| {
+                posts.push((how, Vec::new(), Vec::new()));
+                posts.len() - 1
+            });
+            let (_, refs, only) = &mut posts[at];
             only.extend(saved.hashes);
             for post in saved.posts.iter().filter_map(|p| PostRef::from_key(p)) {
                 if !refs.contains(&post) {
@@ -325,7 +336,7 @@ impl Health {
         }
         let jobs = posts.into_iter().filter(|(_, refs, _)| !refs.is_empty());
         done.jobs = jobs
-            .map(|(mode, refs, only)| JobRequest::Refs {
+            .map(|((mode, copy), refs, only)| JobRequest::Refs {
                 title: Some(format!("Damaged files (posts: {})", refs.len())),
                 creator: None,
                 refs,
@@ -338,6 +349,7 @@ impl Health {
                     preview_only: Some(PreviewOnlyAction::Relay),
                     save_older: Some(mode == DownloadMode::Individual),
                     only: Some(only),
+                    complete_folders: copy.then_some(true),
                     ..Default::default()
                 },
             })
@@ -444,7 +456,7 @@ mod tests {
 
         fn check(&self) -> Status {
             assert!(self.health.begin());
-            self.health.run(self.store.list_known_files_with_time());
+            self.health.run(self.store.list_saved_files());
             self.health.status()
         }
 
@@ -517,7 +529,10 @@ mod tests {
         shelf.archive("text.zip", &[b"picture 5"], true, "3");
         shelf.archive("comic.cbz", &[b"picture 6"], true, "4");
         // Archives that were files of a post: one in order, two not.
-        let good = std::fs::read(shelf.path("fine.zip")).unwrap();
+        let mut foreign = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let plain = zip::write::SimpleFileOptions::default();
+        foreign.start_file("a.txt", plain).unwrap();
+        let good = foreign.finish().unwrap().into_inner();
         for (name, bytes) in [
             ("post.zip", &good[..]),
             ("other.zip", b"was"),
@@ -539,11 +554,11 @@ mod tests {
         let status = shelf.check();
         assert_eq!(found(&status), [2, 5, 0, 0, 0], "{status:?}");
         let mut jobs = shelf.repair();
-        jobs.2[0].1.sort();
+        jobs.2[1].1.sort();
         let want = [
-            (DownloadMode::Individual, vec!["6".to_string()]),
+            (DownloadMode::Cbz, vec!["4".to_string()]),
             (DownloadMode::Zip, vec!["2".into(), "3".into()]),
-            (DownloadMode::Cbz, vec!["4".into()]),
+            (DownloadMode::Individual, vec!["6".into()]),
         ];
         assert_eq!((jobs.0, jobs.1), (5, 0));
         assert_eq!(jobs.2, want);
@@ -631,7 +646,7 @@ mod tests {
         assert!(shelf.health.begin());
         assert!(!shelf.health.begin());
         shelf.health.stop();
-        shelf.health.run(shelf.store.list_known_files_with_time());
+        shelf.health.run(shelf.store.list_saved_files());
         let status = shelf.health.status();
         assert_eq!((status.phase, status.done), (Phase::Stopped, 0));
         assert_eq!(shelf.check().healthy, 1);

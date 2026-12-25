@@ -138,6 +138,8 @@ pub struct JobOverrides {
     pub apply_post_filter: Option<bool>,
     /// Only the files with these checksums, which they are held against.
     pub only: Option<Vec<String>>,
+    /// Also files another post has, as copies.
+    pub complete_folders: Option<bool>,
 }
 
 impl JobOptions {
@@ -177,7 +179,8 @@ impl JobOptions {
             save_announcements: extras && o.save_announcements.unwrap_or(s.save_announcements),
             save_older: files && o.save_older.unwrap_or(s.save_older),
             stop_at_known: s.stop_at_known,
-            complete_folders: s.complete_folders && o.skip_downloaded.unwrap_or(s.skip_downloaded),
+            complete_folders: o.complete_folders.unwrap_or(s.complete_folders)
+                && o.skip_downloaded.unwrap_or(s.skip_downloaded),
             post_dates: s.post_dates,
             download_links,
             comment_links: o.only.is_none()

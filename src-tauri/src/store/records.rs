@@ -5,6 +5,7 @@ use std::collections::HashSet;
 use serde::{Deserialize, Serialize};
 
 use crate::jobs::model::{CreatorInfo, JobStatus, PostRef};
+use crate::pawchive::discord::is_discord;
 use crate::pawchive::types::Post;
 use crate::settings::DownloadMode;
 
@@ -136,6 +137,10 @@ pub struct WatchEntry {
     /// Only the posts with this tag.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tag: Option<String>,
+    /// The id of a Discord channel, which stays when it gets another name.
+    /// Known once a message was seen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channel: Option<String>,
     /// The creator's name.
     pub name: String,
     pub added_at: i64,
@@ -189,6 +194,7 @@ impl WatchEntry {
             service: service.into(),
             creator_id: creator_id.into(),
             tag: tag.map(str::to_string),
+            channel: None,
             name: name.into(),
             added_at: now,
             last_checked_at: None,
@@ -208,6 +214,21 @@ impl WatchEntry {
         match &self.tag {
             Some(tag) => format!("{} #{tag}", self.name),
             None => self.name.clone(),
+        }
+    }
+
+    /// Learns from its messages which channel is followed, and what it is
+    /// called now. `taken` are the keys of the watchlist.
+    pub fn know_channel(&mut self, posts: &[Post], taken: &[String]) {
+        let (Some(post), true) = (posts.first(), is_discord(&self.service)) else {
+            return;
+        };
+        self.channel = post.id.split_once('-').map(|(id, _)| id.to_string());
+        let name = post.tags.first().map(String::as_str);
+        let key = watch_key(&self.service, &self.creator_id, name);
+        if key != self.key && !taken.contains(&key) {
+            self.tag = name.map(str::to_string);
+            self.key = key;
         }
     }
 

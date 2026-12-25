@@ -176,10 +176,12 @@ impl Watcher {
                 _ => None,
             };
             let outcome = self.update(|entries| {
+                let keys: Vec<String> = entries.iter().map(|e| e.key.clone()).collect();
                 let entry = entries.iter_mut().find(|e| e.key == target.key)?;
                 Some(match &page {
                     Ok(page) => {
                         let mut found = entry.apply_check(&page.posts, now_ms());
+                        entry.know_channel(&page.posts, &keys);
                         let mut to_get = found.len();
                         if let Some(late) = &late {
                             found.extend(entry.add_late(&late.posts));
@@ -256,7 +258,8 @@ impl Watcher {
         offset: u32,
         cancel: &CancellationToken,
     ) -> Result<PostsPage, ApiError> {
-        let (service, id, tag) = (&entry.service, &entry.creator_id, entry.tag.as_deref());
+        let (service, id) = (&entry.service, &entry.creator_id);
+        let tag = entry.channel.as_deref().or(entry.tag.as_deref());
         self.client
             .get_creator_page(service, id, offset, None, tag, cancel)
             .await
@@ -409,6 +412,50 @@ mod tests {
         assert_eq!(rig.core.engine.summaries().len(), 1);
         assert!(rig.core.watcher.list()[0].new_posts.is_empty());
         assert_eq!(check().found, 0);
+    }
+
+    /// A channel of Discord gets another name, and one more its old one.
+    #[test]
+    fn a_channel_is_followed_under_every_name() {
+        let rig = rig();
+        let serve = |at: &str, body: serde_json::Value| {
+            let answer = wiremock::ResponseTemplate::new(200).set_body_json(body);
+            let mock = wiremock::Mock::given(wiremock::matchers::path(at)).respond_with(answer);
+            block(mock.mount(&rig.server));
+        };
+        let watcher = &rig.core.watcher;
+        let server = "discord@kemono";
+        watcher.add(server, "9", Some("Art"), "Den").unwrap();
+        watcher.add(server, "9", Some("taken"), "Den").unwrap();
+        let channel =
+            |id: &str, name: &str| serde_json::json!({ "id": id, "name": name, "post_count": 1 });
+        let message = |id: &str| serde_json::json!([{ "id": id, "content": "https://a.b" }]);
+        let check = |channels: &[(&str, &str)], new: &str| {
+            block(rig.server.reset());
+            rig.core.client.forget_answers();
+            let channels: Vec<_> = channels
+                .iter()
+                .map(|(id, name)| channel(id, name))
+                .collect();
+            let info = serde_json::json!({ "name": "Den", "channels": channels });
+            serve("/api/v1/discord/server/9", info);
+            serve("/api/v1/discord/channel/11", message(new));
+            serve("/api/v1/discord/channel/12", message("7"));
+            let keys = Some(vec![watcher.list()[0].key.clone()]);
+            let report = block(watcher.check(keys, &rig.core.cancel.child_token()));
+            let entry = watcher.list().remove(0);
+            (report.found, report.failed, entry.title(), entry.channel)
+        };
+        let is = |found, title: &str| (found, 0, title.to_string(), Some("11".to_string()));
+        assert_eq!(check(&[("11", "art")], "1"), is(0, "Den #Art"));
+        assert_eq!(
+            check(&[("11", "sketches"), ("12", "art")], "2"),
+            is(1, "Den #sketches")
+        );
+        let twice = check(&[("11", "art"), ("12", "art")], "3");
+        assert_eq!(twice, is(1, "Den #art (11)"));
+        // (A name that is followed already stays that one's.)
+        assert_eq!(check(&[("11", "taken")], "4"), is(1, "Den #art (11)"));
     }
 
     #[test]

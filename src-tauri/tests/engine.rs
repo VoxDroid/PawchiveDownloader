@@ -1483,7 +1483,10 @@ async fn a_post_gets_a_copy_of_a_file_another_post_has() {
 
     // Even when the site does not have it any more, and in archives.
     let now = chrono::Utc::now().timestamp_millis();
-    env.core.store.mark_gone(&both.hash, now, 0).unwrap();
+    env.core
+        .store
+        .mark_gone(&format!("pawchive:{}", both.hash), now, 0)
+        .unwrap();
     let job = env.wait(&get(&["703"], no_text())).await;
     assert_eq!(job.stats.done, 1);
     let zip = JobOverrides {
@@ -4141,7 +4144,10 @@ async fn a_scan_ends_where_all_is_downloaded_when_asked() {
     // (Not later, however often it is left out.)
     assert_eq!(scan(no_text()).await, (JobStatus::Done, 0, 1));
     assert_eq!(again(), Some(at));
-    env.core.store.forget_gone(&lost.hash).unwrap();
+    env.core
+        .store
+        .forget_gone(&format!("pawchive:{}", lost.hash))
+        .unwrap();
     assert_eq!(scan(no_text()).await, (JobStatus::Done, 1, 1));
     assert_eq!(again(), Some(at));
     let key = "whole:[\"patreon\",\"7\",null,null]";
@@ -4226,7 +4232,10 @@ async fn a_file_that_is_gone_is_not_asked_for_again_for_a_while() {
     env.wait(&id).await;
     assert_eq!(shelf.asked_for(&at), 1);
     // An archive notices it, too.
-    env.core.store.forget_gone(&gone.hash).unwrap();
+    env.core
+        .store
+        .forget_gone(&format!("pawchive:{}", gone.hash))
+        .unwrap();
     let (id, status) = run("3", DownloadMode::Zip).await;
     assert_eq!((status, shelf.asked_for(&at)), (JobStatus::Failed, 1));
     env.core.engine.act(&id, JobAction::Retry);
@@ -4238,10 +4247,16 @@ async fn a_file_that_is_gone_is_not_asked_for_again_for_a_while() {
     let late = Fixture::new("late.bin", 40, 40);
     let three = post("4", "Three", &[&here, &gone, &late]);
     shelf.posts.lock().unwrap().push(three);
-    env.core.store.forget_gone(&gone.hash).unwrap();
+    env.core
+        .store
+        .forget_gone(&format!("pawchive:{}", gone.hash))
+        .unwrap();
     let (mixed, status) = run("4", DownloadMode::Zip).await;
     assert_eq!((status, shelf.asked_for(&at)), (JobStatus::Failed, 1));
-    env.core.store.forget_gone(&late.hash).unwrap();
+    env.core
+        .store
+        .forget_gone(&format!("pawchive:{}", late.hash))
+        .unwrap();
     let served = (late.data_path(), late.bytes.clone());
     shelf.files.lock().unwrap().extend([served]);
     assert_eq!(env.core.engine.auto_retry(0, 3), 1);
@@ -4822,4 +4837,288 @@ async fn what_a_new_file_replaces_is_not_known_any_more() {
     run().await;
     assert_eq!(env.core.store.path_of(&new.hash), Some(path));
     assert_eq!(env.core.store.path_of(&old.hash), None);
+}
+
+// ------------------------------------------ copies, comics and their health
+
+const COMIC: Option<DownloadMode> = Some(DownloadMode::Cbz);
+
+fn as_mode(mode: Option<DownloadMode>) -> JobOverrides {
+    JobOverrides { mode, ..no_text() }
+}
+
+/// Changes a bit of what `path` holds, as a bad disk does.
+fn damage(path: &Path, what: &Fixture) {
+    let mut bytes = std::fs::read(path).unwrap();
+    let start = &what.bytes[..64];
+    let at = bytes.windows(64).position(|w| w == start).unwrap();
+    bytes[at + 5] ^= 1;
+    std::fs::write(path, bytes).unwrap();
+}
+
+fn file_ending(env: &Env, end: &str) -> PathBuf {
+    let mut files = files_under(&env.out()).into_iter();
+    files
+        .find(|p| p.to_string_lossy().ends_with(end))
+        .unwrap_or_else(|| panic!("nothing ends with {end}: {:?}", saved_names(env)))
+}
+
+fn names_in(archive: &Path) -> Vec<String> {
+    entries_of(archive)
+        .into_iter()
+        .map(|(name, _)| name)
+        .collect()
+}
+
+impl Env {
+    async fn get(&self, id: &str, options: JobOverrides) -> JobSummary {
+        let id = self.core.engine.create(refs_request(id, options));
+        self.wait(&id).await
+    }
+
+    /// How many files are healthy and damaged.
+    fn health(&self) -> (usize, usize) {
+        assert!(self.core.health.begin());
+        self.core.health.run(self.core.store.list_saved_files());
+        let status = self.core.health.status();
+        (status.healthy, status.damaged)
+    }
+
+    async fn repair(&self) {
+        for request in self.core.health.repair(&self.core.store).jobs {
+            let job = self.wait(&self.core.engine.create(request)).await;
+            assert_eq!(job.status, JobStatus::Done);
+        }
+    }
+}
+
+/// A comic has pages that are saved as single files, too. All of it is
+/// checked, and all of it comes back.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_damaged_comic_comes_back_with_all_its_pages() {
+    let env = env().await;
+    let one = Fixture::new("one.png", 4000, 11);
+    let two = Fixture::new("two.png", 4100, 12);
+    let posts = vec![post("101", "A", &[&one]), post("102", "B", &[&one, &two])];
+    env.mount_creator(posts).await;
+    env.serve(&one).await;
+    env.serve(&two).await;
+    env.get("101", no_text()).await;
+    env.get("102", as_mode(COMIC)).await;
+    assert_eq!(env.health(), (2, 0));
+    let comic = file_ending(&env, ".cbz");
+    let pages = ["0001.png", "0002.png", "ComicInfo.xml"];
+    env.core.settings.write().save_content = ContentFormat::None;
+    // Damage in the page that is saved elsewhere, then in the other.
+    for page in [&one, &two] {
+        damage(&comic, page);
+        assert_eq!(env.health(), (1, 1));
+        env.repair().await;
+        assert_eq!(names_in(&comic), pages);
+        assert_eq!(env.health(), (2, 0));
+    }
+    // One that was deleted is not missed: its pages are there.
+    std::fs::remove_file(&comic).unwrap();
+    assert_eq!(env.health(), (1, 0));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_damaged_copy_is_found_and_copied_again() {
+    let env = env().await;
+    env.core.settings.write().complete_folders = true;
+    let both = Fixture::new("both.png", 4000, 16);
+    let posts = vec![post("101", "A", &[&both]), post("102", "B", &[&both])];
+    env.mount_creator(posts).await;
+    env.serve(&both).await;
+    env.get("101", no_text()).await;
+    env.get("102", no_text()).await;
+    let copy = file_ending(&env, "both.png");
+    let copies = || {
+        let all = files_under(&env.out()).into_iter();
+        all.filter(|p| std::fs::read(p).unwrap() == both.bytes)
+            .count()
+    };
+    assert_eq!((copies(), env.health()), (2, (2, 0)));
+    // (Also when the setting is off by now.)
+    env.core.settings.write().complete_folders = false;
+    let second = files_under(&env.out())
+        .into_iter()
+        .find(|p| p.to_string_lossy().contains("[102]"))
+        .unwrap();
+    damage(&second, &both);
+    assert_eq!(env.health(), (1, 1));
+    env.repair().await;
+    assert_eq!((copies(), env.health()), (2, (2, 0)));
+    assert!(copy.exists() && second.exists());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_damaged_zip_of_one_file_comes_back_as_a_zip() {
+    let env = env().await;
+    let one = Fixture::new("one.png", 4000, 15);
+    env.mount_creator(vec![post("101", "A", &[&one])]).await;
+    env.serve(&one).await;
+    env.get("101", as_mode(Some(DownloadMode::Zip))).await;
+    let archive = files_under(&env.out()).remove(0);
+    damage(&archive, &one);
+    env.core.settings.write().save_content = ContentFormat::None;
+    assert_eq!(env.health(), (0, 1));
+    env.repair().await;
+    assert_eq!(names_in(&archive), ["01_one.png"]);
+    assert_eq!(files_under(&env.out()).len(), 2);
+}
+
+/// The details of a comic say how many pages it has: they are written anew
+/// with a new page, and left alone without one.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_details_of_a_comic_follow_its_pages() {
+    let env = env().await;
+    let one = Fixture::new("one.png", 4000, 17);
+    let two = Fixture::new("two.png", 4100, 18);
+    let details = |env: &Env| {
+        let mut entries = entries_of(&file_ending(env, ".cbz")).into_iter();
+        let info = entries.find(|(name, _)| name == "ComicInfo.xml").unwrap().1;
+        String::from_utf8(info).unwrap()
+    };
+    for (title, files, pages, known_as) in [
+        ("Old", vec![&one], 1, "Old"),
+        ("New", vec![&one], 1, "Old"),
+        ("New", vec![&one, &two], 2, "New"),
+    ] {
+        env.server.reset().await;
+        env.mount_creator(vec![post("101", title, &files)]).await;
+        env.serve(&one).await;
+        env.serve(&two).await;
+        env.core.settings.write().archive_template = "comic".into();
+        env.get("101", as_mode(COMIC)).await;
+        let text = details(&env);
+        assert!(text.contains(&format!("<PageCount>{pages}<")), "{text}");
+        assert!(text.contains(&format!("<Title>{known_as}<")), "{text}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_size_limit_is_for_copies_in_an_archive_too() {
+    let env = env().await;
+    env.core.settings.write().complete_folders = true;
+    let big = Fixture::new("big.png", 40_000, 19);
+    let small = Fixture::new("small.png", 500, 20);
+    let posts = vec![post("101", "A", &[&big]), post("102", "B", &[&big, &small])];
+    env.mount_creator(posts).await;
+    env.serve(&big).await;
+    env.serve(&small).await;
+    env.get("101", no_text()).await;
+    let filter = PostFilter {
+        max_size_kb: 2,
+        ..Default::default()
+    };
+    let mut options = as_mode(Some(DownloadMode::Zip));
+    options.filter = Some(filter);
+    env.get("102", options).await;
+    assert_eq!(names_in(&file_ending(&env, ".zip")), ["02_small.png"]);
+}
+
+/// What one site lost, another may have.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_gone_on_one_site_is_asked_for_on_another() {
+    let env = env().await;
+    let a = Fixture::new("a.png", 900, 7);
+    let mut kemono = post("101", "One", &[&a]);
+    kemono["file"]["server"] = json!("https://n1.kemono.cr");
+    env.mount_creator(vec![kemono]).await;
+    let mut request = refs_request("101", no_text());
+    if let JobRequest::Refs { refs, .. } = &mut request {
+        refs[0].service = "patreon@kemono".into();
+    }
+    let job = env.wait(&env.core.engine.create(request)).await;
+    assert_eq!(job.status, JobStatus::Failed);
+    env.server.reset().await;
+    env.mount_creator(vec![post("101", "One", &[&a])]).await;
+    env.serve(&a).await;
+    env.get("101", no_text()).await;
+    assert_eq!(files_under(&env.out()).len(), 1);
+}
+
+/// One file of a cancelled download is tried again: the creator is not
+/// complete with it, and the others come with the next download.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_was_cancelled_is_downloaded_the_next_time() {
+    let env = env().await;
+    {
+        let mut settings = env.core.settings.write();
+        settings.stop_at_known = true;
+        settings.concurrency = 1;
+    }
+    let files: Vec<Fixture> = (0..3u8)
+        .map(|n| Fixture::new(&format!("f{n}.png"), 300, n))
+        .collect();
+    let posts = (0..3).map(|i| {
+        let mut p = post(&format!("{}", 103 - i), "P", &[&files[i]]);
+        p["published"] = json!(format!("2026-03-0{}T10:00:00", 3 - i));
+        p
+    });
+    env.mount_creator(posts.collect()).await;
+    let slow = ResponseTemplate::new(200).set_delay(Duration::from_secs(120));
+    Mock::given(method("GET"))
+        .and(path(files[0].data_path()))
+        .respond_with(slow)
+        .up_to_n_times(1)
+        .mount(&env.server)
+        .await;
+    for f in &files {
+        env.serve(f).await;
+    }
+    let id = env.core.engine.create(creator_request(no_text()));
+    let mut tries = 0;
+    let job = loop {
+        let job = env.core.engine.job(&id).unwrap();
+        let asked = env.server.received_requests().await.unwrap();
+        let asked = asked.iter().any(|r| r.url.path() == files[0].data_path());
+        if asked && job.request.is_none() {
+            break job;
+        }
+        tries += 1;
+        assert!(tries < 500, "never looked up");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    };
+    env.core.engine.act(&id, JobAction::Cancel);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    env.core.engine.retry_item(&id, &job.items[0].id);
+    assert_eq!(env.wait(&id).await.status, JobStatus::Done);
+    assert_eq!(files_under(&env.out()).len(), 1);
+    let again = env.core.engine.create(creator_request(no_text()));
+    env.wait(&again).await;
+    assert_eq!(files_under(&env.out()).len(), 3);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn two_older_versions_with_one_number_are_both_saved() {
+    let env = env().await;
+    env.core.settings.write().save_older = true;
+    let files = [("now.png", 21), ("a.png", 22), ("b.png", 23)];
+    let files = files.map(|(name, seed)| Fixture::new(name, 900, seed));
+    env.mount_creator(vec![post("101", "First", &[&files[0]])])
+        .await;
+    let older: Vec<Value> = (1..3)
+        .map(|i| {
+            let mut version = post("101", "Old", &[&files[i]]);
+            version["revision_id"] = json!(1);
+            version
+        })
+        .collect();
+    Mock::given(method("GET"))
+        .and(path("/api/v1/patreon/user/7/post/101/revisions"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(older))
+        .mount(&env.server)
+        .await;
+    for f in &files {
+        env.serve(f).await;
+    }
+    let job = env.get("101", no_text()).await;
+    assert_eq!(job.status, JobStatus::Done);
+    let saved: Vec<Vec<u8>> = files_under(&env.out())
+        .iter()
+        .map(|p| std::fs::read(p).unwrap())
+        .collect();
+    assert!(files.iter().all(|f| saved.contains(&f.bytes)));
 }

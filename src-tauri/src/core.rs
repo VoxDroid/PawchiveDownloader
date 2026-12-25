@@ -350,7 +350,7 @@ impl Core {
     }
 
     /// Stops a running countdown but keeps the action: it starts again once
-    /// the downloads, or the files being organized, are through.
+    /// the downloads, files being organized or a PDF are through.
     fn postpone_countdown(&self) {
         let running = {
             let mut after = self.after.lock();
@@ -361,6 +361,8 @@ impl Core {
             token.cancel();
             self.log.info(if self.organizer.moving() {
                 "Files are being organized; the action after the downloads waits for that"
+            } else if self.pdf.at_work() {
+                "A PDF is being made; the action after the downloads waits for that"
             } else {
                 "New downloads started; the action after the downloads waits for them"
             });
@@ -399,7 +401,7 @@ impl Core {
             }
             // Downloads queued since the last look at the queue, and files
             // being moved, come first; the countdown starts again after them.
-            if core.engine.has_unfinished() || core.organizer.moving() {
+            if core.engine.has_unfinished() || core.organizer.moving() || core.pdf.at_work() {
                 core.postpone_countdown();
                 return;
             }
@@ -531,14 +533,15 @@ impl Core {
             let finished_any = finished != finished_seen;
             finished_seen = finished;
             // Paused jobs are not done: pausing everything never shuts down.
-            let moving = self.organizer.moving();
+            let working = self.organizer.moving() || self.pdf.at_work();
             let through = was_busy || finished_any || self.after.lock().postponed;
-            if busy || moving {
+            if busy || working {
                 // New downloads during the countdown (queued by hand, by the
                 // watchlist or from the browser), or files being organized:
                 // the action waits for them instead of cutting them off, and
                 // stays chosen.
                 self.postpone_countdown();
+                self.after.lock().postponed |= through && !busy;
             } else if through && !self.engine.has_unfinished() {
                 self.start_countdown();
             }
@@ -1018,6 +1021,19 @@ mod tests {
         rx.recv_timeout(Duration::from_secs(20)).expect("it quits");
         assert!(!logged(&core, "Could not sleep or shut down"));
         assert_eq!(core.queue_status().when_done, WhenDone::Nothing);
+        core.shutdown();
+    }
+
+    #[test]
+    fn the_action_waits_for_a_pdf_being_made() {
+        let (core, _dir, _server) = when_done(WhenDone::Sleep, |core| {
+            assert!(core.pdf.begin(&Default::default(), &std::env::temp_dir()));
+        });
+        std::thread::sleep(Duration::from_millis(1500));
+        let off = "Could not sleep or shut down";
+        assert!(core.pdf.at_work() && !logged(&core, off));
+        core.pdf.run(&Default::default(), |_| None);
+        wait_until("the action", || logged(&core, off));
         core.shutdown();
     }
 

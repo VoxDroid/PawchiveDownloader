@@ -44,7 +44,7 @@ CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY, position INTEGER NOT NULL, data TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS files (hash TEXT PRIMARY KEY, post TEXT NOT NULL, path TEXT NOT NULL, at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS names (path TEXT PRIMARY KEY, post TEXT NOT NULL) WITHOUT ROWID;
-CREATE TABLE IF NOT EXISTS copies (hash TEXT NOT NULL, post TEXT NOT NULL, path TEXT NOT NULL, PRIMARY KEY (hash, post)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS file_copies (hash TEXT NOT NULL, post TEXT NOT NULL, path TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (hash, post, path)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS posts (key TEXT PRIMARY KEY, title TEXT NOT NULL, at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS history (id TEXT PRIMARY KEY, finished_at INTEGER NOT NULL, data TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS history_finished ON history (finished_at);
@@ -66,7 +66,7 @@ pub struct KnownFile {
 }
 
 /// The end of the year 9999, in milliseconds.
-const LAST_TIME: i64 = 253_402_300_799_999;
+pub const LAST_TIME: i64 = 253_402_300_799_999;
 
 impl Store {
     pub fn open(path: &Path) -> Result<Self> {
@@ -255,7 +255,7 @@ impl Store {
         let conn = self.conn.lock();
         let Ok(mut saved) = conn.prepare_cached(
             "SELECT path FROM files WHERE hash = ?1 AND post = ?2
-             UNION ALL SELECT path FROM copies WHERE hash = ?1 AND post = ?2",
+             UNION ALL SELECT path FROM file_copies WHERE hash = ?1 AND post = ?2",
         ) else {
             return HashSet::new();
         };
@@ -266,28 +266,40 @@ impl Store {
         hashes.iter().filter(|h| there(h)).cloned().collect()
     }
 
-    /// Remembers that a post has a copy of a file. The library goes on
-    /// showing it where it was saved first.
-    pub fn record_copy(&self, hash: &str, post: &str, path: &str) -> Result<()> {
+    /// Remembers that a post has a copy of a file, by itself or in an
+    /// archive. The library goes on showing it where it was saved first.
+    pub fn record_copy(&self, hash: &str, post: &str, path: &str, at: i64) -> Result<()> {
         self.conn
             .lock()
             .execute(
-                "INSERT OR REPLACE INTO copies (hash, post, path) VALUES (?1, ?2, ?3)",
-                [hash, post, path],
+                "INSERT OR REPLACE INTO file_copies (hash, post, path, at) VALUES (?1, ?2, ?3, ?4)",
+                params![hash, post, path, at],
             )
             .map_err(err)?;
         self.own(Path::new(path), post)
     }
 
-    /// Remembers that the site does not have a file any more. What was said
-    /// before `until` counts no longer and is forgotten.
-    pub fn mark_gone(&self, hash: &str, at: i64, until: i64) -> Result<()> {
+    /// A copy goes by its new place once it was moved.
+    pub fn move_copy(&self, from: &Path, to: &Path) -> Result<()> {
+        self.conn
+            .lock()
+            .execute(
+                "UPDATE OR REPLACE file_copies SET path = ?2 WHERE path = ?1",
+                [from.to_string_lossy(), to.to_string_lossy()],
+            )
+            .map(|_| ())
+            .map_err(err)
+    }
+
+    /// Remembers that a site does not have a file any more (`file` names
+    /// both). What was said before `until` counts no longer and is forgotten.
+    pub fn mark_gone(&self, file: &str, at: i64, until: i64) -> Result<()> {
         let conn = self.conn.lock();
         conn.execute("DELETE FROM gone WHERE at < ?1", [until])
             .and_then(|_| {
                 conn.execute(
                     "INSERT OR REPLACE INTO gone (hash, at) VALUES (?1, ?2)",
-                    params![hash, at],
+                    params![file, at],
                 )
             })
             .map(|_| ())
@@ -295,19 +307,19 @@ impl Store {
     }
 
     /// Whether the site said so since then.
-    pub fn is_gone(&self, hash: &str, since: i64) -> bool {
+    pub fn is_gone(&self, file: &str, since: i64) -> bool {
         self.conn
             .lock()
             .prepare_cached("SELECT 1 FROM gone WHERE hash = ?1 AND at >= ?2")
-            .and_then(|mut s| s.exists(params![hash, since]))
+            .and_then(|mut s| s.exists(params![file, since]))
             .unwrap_or(false)
     }
 
     /// It is asked for again.
-    pub fn forget_gone(&self, hash: &str) -> Result<()> {
+    pub fn forget_gone(&self, file: &str) -> Result<()> {
         self.conn
             .lock()
-            .execute("DELETE FROM gone WHERE hash = ?1", [hash])
+            .execute("DELETE FROM gone WHERE hash = ?1", [file])
             .map(|_| ())
             .map_err(err)
     }
@@ -339,14 +351,13 @@ impl Store {
 
     /// Forgets what was saved at `path`: it is not there any more.
     pub fn forget_files_at(&self, path: &Path) -> Result<()> {
-        self.conn
-            .lock()
-            .execute(
-                "DELETE FROM files WHERE path = ?1",
-                [path.to_string_lossy()],
-            )
-            .map(|_| ())
-            .map_err(err)
+        let conn = self.conn.lock();
+        for table in ["files", "file_copies"] {
+            let forget = format!("DELETE FROM {table} WHERE path = ?1");
+            conn.execute(&forget, [path.to_string_lossy()])
+                .map_err(err)?;
+        }
+        Ok(())
     }
 
     /// The post a file name belongs to: the one that took it last. Whether
@@ -509,6 +520,21 @@ impl Store {
         .unwrap_or_default()
     }
 
+    /// Every file that was saved and when, with the copies that are there.
+    pub fn list_saved_files(&self) -> Vec<(KnownFile, i64)> {
+        let mut all = self.list_known_files_with_time();
+        let conn = self.conn.lock();
+        if let Ok(mut stmt) = conn.prepare("SELECT hash, post, path, at FROM file_copies") {
+            let copies = stmt.query_map([], |r| {
+                let (hash, post, path) = (r.get(0)?, r.get(1)?, r.get(2)?);
+                Ok((KnownFile { hash, post, path }, r.get(3)?))
+            });
+            let copies = copies.into_iter().flatten().flatten();
+            all.extend(copies.filter(|(f, _)| Path::new(&f.path).exists()));
+        }
+        all
+    }
+
     /// Where a remembered file was saved.
     pub fn path_of(&self, hash: &str) -> Option<String> {
         self.conn
@@ -534,14 +560,29 @@ impl Store {
     /// Forgets some files and the "downloaded" mark of their posts. Nothing of
     /// their creators counts as complete then.
     pub fn forget_files(&self, hashes: &[String], posts: &[String]) -> Result<()> {
+        let hashes = hashes.iter().map(String::as_str);
+        self.forget("DELETE FROM files WHERE hash = ?1", hashes, posts)
+    }
+
+    /// The same for all that is saved at a path, and only there.
+    pub fn forget_saved(&self, path: &Path, posts: &[String]) -> Result<()> {
+        let path = path.to_string_lossy();
+        self.forget("DELETE FROM file_copies WHERE path = ?1", [&*path], &[])?;
+        self.forget("DELETE FROM files WHERE path = ?1", [&*path], posts)
+    }
+
+    fn forget<'a>(
+        &self,
+        what: &str,
+        of: impl IntoIterator<Item = &'a str>,
+        posts: &[String],
+    ) -> Result<()> {
         let mut conn = self.conn.lock();
         let tx = conn.transaction().map_err(err)?;
         {
-            let mut files = tx
-                .prepare("DELETE FROM files WHERE hash = ?1")
-                .map_err(err)?;
-            for h in hashes {
-                files.execute([h]).map_err(err)?;
+            let mut files = tx.prepare(what).map_err(err)?;
+            for one in of {
+                files.execute([one]).map_err(err)?;
             }
             let mut marks = tx
                 .prepare("DELETE FROM posts WHERE key = ?1")
@@ -565,7 +606,7 @@ impl Store {
         self.conn
             .lock()
             .execute_batch(
-                "DELETE FROM files; DELETE FROM copies; DELETE FROM posts; DELETE FROM names; DELETE FROM gone; DELETE FROM kv WHERE key LIKE 'whole:%';",
+                "DELETE FROM files; DELETE FROM file_copies; DELETE FROM posts; DELETE FROM names; DELETE FROM gone; DELETE FROM kv WHERE key LIKE 'whole:%';",
             )
             .map_err(err)
     }
@@ -1081,7 +1122,7 @@ mod failure_tests {
             .execute_batch(
                 "DROP TABLE kv; DROP TABLE jobs; DROP TABLE files; DROP TABLE posts;
                  DROP TABLE history; DROP TABLE watch; DROP TABLE favorites;
-                 DROP TABLE seen; DROP TABLE copies;",
+                 DROP TABLE seen; DROP TABLE file_copies;",
             )
             .unwrap();
         let one = ["x".to_string()];
@@ -1367,7 +1408,7 @@ mod failure_tests {
         };
         let (first, copy) = (put("a.png"), put("b.png"));
         store.record_file("h", "patreon:7:1", &first, 1).unwrap();
-        store.record_copy("h", "patreon:7:2", &copy).unwrap();
+        store.record_copy("h", "patreon:7:2", &copy, 2).unwrap();
         let has = |post: &str| store.known_in(post, &["h".into(), "other".into()]).len();
         let all = || ["1", "2", "3"].map(|id| has(&format!("patreon:7:{id}")));
         assert_eq!(all(), [1, 1, 0]);
@@ -1382,9 +1423,9 @@ mod failure_tests {
         store.forget_known().unwrap();
         assert_eq!(all(), [0, 0, 0]);
         // A damaged library knows nothing and says so.
-        store.sql("DROP TABLE copies");
+        store.sql("DROP TABLE file_copies");
         assert_eq!(all(), [0, 0, 0]);
-        assert!(store.record_copy("h", "patreon:7:2", &copy).is_err());
+        assert!(store.record_copy("h", "patreon:7:2", &copy, 2).is_err());
     }
 
     #[test]

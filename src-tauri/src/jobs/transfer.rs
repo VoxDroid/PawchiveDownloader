@@ -466,6 +466,10 @@ pub async fn verify(part: &Path, expected: Option<&str>) -> Result<(), FetchErro
 /// Sets when a file was last changed. Best effort: some drives keep no dates,
 /// and the file is as good without.
 pub fn set_date(path: &Path, at_ms: i64) -> std::io::Result<()> {
+    // (A site can send a year no system has.)
+    if at_ms > crate::store::LAST_TIME {
+        return Ok(());
+    }
     let since = Duration::from_millis(u64::try_from(at_ms).unwrap_or(0));
     let file = std::fs::File::options().write(true).open(path)?;
     file.set_modified(std::time::UNIX_EPOCH + since)
@@ -575,6 +579,19 @@ mod tests {
         assert!(FetchError::Checksum.retryable());
         assert_eq!(content_range_start("bytes 100-199/200"), Some(100));
         assert_eq!(content_range_total("bytes */200"), Some(200));
+    }
+
+    #[test]
+    fn a_date_beyond_every_calendar_is_left_out() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a");
+        std::fs::write(&path, b"x").unwrap();
+        let at = || path.metadata().unwrap().modified().unwrap();
+        let before = at();
+        set_date(&path, i64::MAX).unwrap();
+        assert_eq!(at(), before);
+        set_date(&path, 1_000).unwrap();
+        assert_eq!(at(), std::time::UNIX_EPOCH + Duration::from_secs(1));
     }
 
     #[tokio::test]

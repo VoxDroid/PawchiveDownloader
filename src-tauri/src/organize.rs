@@ -1422,7 +1422,12 @@ pub fn apply(
     roots: &[&Path],
     progress: impl Fn(u32),
 ) -> Result<Report, String> {
-    apply_with(core, moves, complete, roots, progress, &move_file)
+    let mover = |from: &Path, to: &Path| {
+        move_file(from, to)?;
+        let _ = core.store.move_copy(from, to);
+        Ok(())
+    };
+    apply_with(core, moves, complete, roots, progress, &mover)
 }
 
 /// How one file is moved: `move_file`.
