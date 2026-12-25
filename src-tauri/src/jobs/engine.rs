@@ -6898,6 +6898,42 @@ mod tests {
         }
     }
 
+    /// From the page of a post, too, and for those who only download them.
+    #[tokio::test]
+    async fn a_link_in_the_comments_of_a_picked_post_is_downloaded() {
+        let rig = rig().await;
+        {
+            let mut s = rig.core.settings.write();
+            s.links_in_comments = true;
+            s.save_links = false;
+            s.download_outside_links = true;
+        }
+        rig.on(
+            "/api/v1/patreon/user/7/post/1/comments",
+            ResponseTemplate::new(200).set_body_json(json!([
+                { "id": "c", "content": "https://pixeldrain.com/u/xyz" }
+            ])),
+        )
+        .await;
+        let raw = creator_posts(&["1"])[0].clone();
+        let post = crate::pawchive::normalize::normalize_post(serde_json::from_value(raw).unwrap());
+        let picked = SelectedPost {
+            post,
+            file_indexes: Some(vec![1]),
+        };
+        let id = rig.core.engine.create(JobRequest::Posts {
+            title: None,
+            creator: None,
+            posts: vec![picked.clone(), picked],
+            options: JobOverrides::default(),
+        });
+        let job = resolved(&rig.core, &id).await;
+        assert_eq!((job.post_count, job.title.as_str()), (1, "Post 1"));
+        let is_link =
+            |i: &&Item| matches!(&i.kind, ItemKind::External { url, .. } if url.ends_with("/xyz"));
+        assert_eq!(job.items.iter().filter(is_link).count(), 1);
+    }
+
     #[test]
     fn a_lookup_called_off_writes_nothing_any_more() {
         let dir = tempfile::tempdir().unwrap();
