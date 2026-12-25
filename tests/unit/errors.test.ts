@@ -17,6 +17,7 @@ describe('describeError', () => {
     expect(describeError('the key in the Mega link does not open its files')).toMatch(
       /key in this Mega link/,
     );
+    expect(describeError('the host gives this file only to a browser')).toMatch(/in your browser/);
     expect(
       describeError(
         "Mega's free transfer quota is used up for now; the download goes on when it resets, within a few hours",
