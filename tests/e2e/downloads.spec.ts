@@ -61,6 +61,8 @@ const file = (id: string, status: string, more: object = {}) => ({
   skipReason: null,
   fallback: false,
   building: false,
+  service: 'patreon',
+  creatorId: '48151623',
   postId: '7',
   ...more,
 });
@@ -395,12 +397,11 @@ test('with one download live there is nothing to reorder', async ({ page }) => {
 });
 
 test('the failed files of every download are saved to one list', async ({ page }) => {
-  const creator = { service: 'patreon', id: '48151623', name: 'Aster Vale' };
   await queue(
     page,
     [
-      job('known', 'failed', { failed: 1 }, { creator }),
-      job('loose', 'failed', { failed: 1 }),
+      job('one', 'failed', { failed: 1 }),
+      job('other', 'failed', { failed: 1 }),
       job('fine', 'done'),
     ],
     [file('a', 'done'), file('b', 'failed', { error: 'HTTP 404' }), file('c', 'failed')],
@@ -408,9 +409,8 @@ test('the failed files of every download are saved to one list', async ({ page }
   const list = await saved(page, () => clickTwice(button(page, 'Export failed')));
   expect(list.name).toMatch(/^pawchive-failed-.*\.txt$/);
   const post = 'https://pawchive.pw/patreon/user/48151623/post/7';
-  expect(list.text).toBe(
-    `${post}\tb.png\tHTTP 404\n${post}\tc.png\t\n7\tb.png\tHTTP 404\n7\tc.png\t\n`,
-  );
+  const lines = `${post}\tb.png\tHTTP 404\n${post}\tc.png\t\n`;
+  expect(list.text).toBe(lines + lines);
   await expect(toast(page, 'Saved 4 failed files to the list')).toBeVisible();
   expect(await times(page, 'job_items')).toBe(2);
 });
