@@ -210,23 +210,30 @@ pub struct ServiceWords {
     pub downloading: &'static str,
     /// The notification channel, as listed in the system settings.
     pub channel: &'static str,
+    /// The channel of what tells that something is done.
+    pub messages: &'static str,
 }
 
 pub fn service_words(lang: &str) -> ServiceWords {
-    let (downloading, channel) = match lang {
-        "ja" => ("ダウンロード中", "ダウンロード"),
-        "ko" => ("다운로드 중", "다운로드"),
-        "zh_CN" => ("正在下载", "下载"),
-        "es" => ("Descargando", "Descargas"),
-        "pt_BR" => ("Baixando", "Downloads"),
-        "ru" => ("Идёт загрузка", "Загрузки"),
-        "de" => ("Wird heruntergeladen", "Downloads"),
-        "fr" => ("Téléchargement en cours", "Téléchargements"),
-        _ => ("Downloading", "Downloads"),
+    let (downloading, channel, messages) = match lang {
+        "ja" => ("ダウンロード中", "ダウンロード", "通知"),
+        "ko" => ("다운로드 중", "다운로드", "알림"),
+        "zh_CN" => ("正在下载", "下载", "通知"),
+        "es" => ("Descargando", "Descargas", "Notificaciones"),
+        "pt_BR" => ("Baixando", "Downloads", "Notificações"),
+        "ru" => ("Идёт загрузка", "Загрузки", "Уведомления"),
+        "de" => ("Wird heruntergeladen", "Downloads", "Benachrichtigungen"),
+        "fr" => (
+            "Téléchargement en cours",
+            "Téléchargements",
+            "Notifications",
+        ),
+        _ => ("Downloading", "Downloads", "Notifications"),
     };
     ServiceWords {
         downloading,
         channel,
+        messages,
     }
 }
 
@@ -305,7 +312,17 @@ use std::os::windows::process::CommandExt;
 pub fn notify<R: Runtime>(app: &AppHandle<R>, title: &str, body: &str) {
     // Not `app.notification()`, which panics without the plugin (tests).
     if let Some(notification) = app.try_state::<Notification<R>>() {
-        let _ = notification.builder().title(title).body(body).show();
+        let message = notification.builder().title(title).body(body);
+        #[cfg(target_os = "android")]
+        let message = {
+            use tauri_plugin_notification::Channel;
+            // (Making it again only updates its name: the language may change.)
+            let lang = app.try_state::<Arc<Core>>().map(|core| language(&core));
+            let name = service_words(&lang.unwrap_or_default()).messages;
+            let _ = notification.create_channel(Channel::builder("messages", name).build());
+            message.channel_id("messages").icon("ic_stat_download")
+        };
+        let _ = message.show();
     }
 }
 

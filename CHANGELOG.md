@@ -137,6 +137,16 @@ All notable changes to Pawchive Downloader. The format follows
 - "Nothing new" is only said when all files are there, not when some are gone
   from the site. Times like "40 seconds ago" go on, and the bar of a paused
   download stays where it was.
+- **Android: saved files show in the gallery** and in other apps' file pickers
+  at once. Before, only a file manager listed them.
+- Android opens links to Discord servers of Kemono with the app. "Download
+  finished" has the app's icon, and its kind has a name in your language in
+  Android's settings.
+- The bar of something that takes its time moves. It stood still at a third
+  before, as if that much were done.
+- The small pictures under the viewer go along with the picture on show.
+- Channels in the watchlist are named whole on phones.
+- A button pressed with the keyboard keeps the keyboard's place while it works.
 - Keys do nothing on the page behind a dialog or the viewer, and Enter that ends
   a word of a Japanese, Korean or Chinese keyboard adds nothing yet.
 - "Clear history" could not be read in the light themes. In German, French,

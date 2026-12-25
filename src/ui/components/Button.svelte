@@ -31,6 +31,12 @@
     onclick,
     children,
   }: Props = $props();
+
+  /** A busy button waits, but keeps the focus: a disabled one would lose it. */
+  function click(event: MouseEvent) {
+    if (loading) event.preventDefault();
+    else onclick?.(event);
+  }
 </script>
 
 <button
@@ -38,10 +44,11 @@
   class="btn {variant} {size}"
   class:block
   class:loading
-  disabled={disabled || loading}
+  {disabled}
+  aria-disabled={loading || undefined}
   aria-busy={loading}
   data-tip={title}
-  {onclick}
+  onclick={click}
 >
   {#if loading}
     <Spinner size={size === 'sm' ? 12 : 14} />
