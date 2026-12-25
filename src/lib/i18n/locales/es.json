@@ -557,7 +557,7 @@
   "nav.help": "Ayuda",
   "common.search": "Buscar",
   "common.stop": "Detener",
-  "error.notFound": "Pawchive no tiene esta página. Revisa el enlace.",
+  "error.notFound": "El sitio no tiene esta página. Comprueba el enlace.",
   "options.thumbnails": "Miniaturas",
   "skip.exists": "Ya existe un archivo con este nombre",
   "conflict.skip": "Omitir la descarga",

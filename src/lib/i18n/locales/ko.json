@@ -511,7 +511,7 @@
   "nav.help": "도움말",
   "common.search": "검색",
   "common.stop": "중지",
-  "error.notFound": "Pawchive에 이 페이지가 없습니다. 링크를 확인하세요.",
+  "error.notFound": "사이트에 이 페이지가 없습니다. 링크를 확인하세요.",
   "options.thumbnails": "썸네일",
   "skip.exists": "같은 이름의 파일이 이미 있습니다",
   "conflict.skip": "다운로드 건너뛰기",

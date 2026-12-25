@@ -538,7 +538,7 @@
   "nav.help": "Help",
   "common.search": "Search",
   "common.stop": "Stop",
-  "error.notFound": "Pawchive does not have this page. Check the link.",
+  "error.notFound": "The site does not have this page. Check the link.",
   "options.thumbnails": "Thumbnails",
   "skip.exists": "A file with this name already exists",
   "conflict.skip": "Skip the download",

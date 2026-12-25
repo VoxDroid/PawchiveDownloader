@@ -52,10 +52,11 @@ export function fitText(node: HTMLElement, _key?: unknown) {
     cancelAnimationFrame(frame);
     frame = requestAnimationFrame(fit);
   };
-  // The bar changes size with the window and with the text zoom. (Every
-  // web view the app runs in has ResizeObserver; tests may not.)
+  // The bar changes size with the window, and its labels with the text zoom.
+  // (Every web view the app runs in has ResizeObserver; tests may not.)
   const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(schedule);
   observer?.observe(node);
+  for (const label of node.querySelectorAll(SELECTOR)) observer?.observe(label);
   schedule();
   return {
     update: schedule,

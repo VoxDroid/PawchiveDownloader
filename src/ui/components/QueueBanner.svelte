@@ -86,7 +86,8 @@
     align-items: center;
     gap: 10px;
     max-width: var(--page-width, 1040px);
-    margin: 0 auto 22px;
+    /* (The title bar below reaches 24 px up.) */
+    margin: 0 auto 34px;
     padding: 8px 12px;
     border-radius: var(--radius-md);
     border: 1px solid color-mix(in srgb, var(--info) 40%, transparent);

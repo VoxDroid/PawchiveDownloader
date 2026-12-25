@@ -3,7 +3,7 @@ import { describeError, describeFailure } from '../../src/ui/state/errors';
 
 describe('describeError', () => {
   it('turns backend codes into readable text', () => {
-    expect(describeError('not-found')).toBe('Pawchive does not have this page. Check the link.');
+    expect(describeError('not-found')).toBe('The site does not have this page. Check the link.');
     expect(describeError('folder-unwritable: Access is denied. (os error 5)')).toMatch(
       /cannot be written to/,
     );

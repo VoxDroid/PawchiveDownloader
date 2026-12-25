@@ -557,7 +557,7 @@
   "nav.help": "Hilfe",
   "common.search": "Suchen",
   "common.stop": "Stoppen",
-  "error.notFound": "Diese Seite gibt es auf Pawchive nicht. Prüfe den Link.",
+  "error.notFound": "Diese Seite gibt es auf der Website nicht. Prüfe den Link.",
   "options.thumbnails": "Vorschaubilder",
   "skip.exists": "Eine Datei mit diesem Namen existiert bereits",
   "conflict.skip": "Download überspringen",

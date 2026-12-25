@@ -4,7 +4,7 @@
   "nav.help": "Справка",
   "common.search": "Найти",
   "common.stop": "Остановить",
-  "error.notFound": "На Pawchive нет такой страницы. Проверьте ссылку.",
+  "error.notFound": "На сайте нет этой страницы. Проверьте ссылку.",
   "options.thumbnails": "Миниатюры",
   "skip.exists": "Файл с таким именем уже есть",
   "conflict.skip": "Пропустить загрузку",

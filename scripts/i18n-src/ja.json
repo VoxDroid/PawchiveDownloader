@@ -4,7 +4,7 @@
   "nav.help": "ヘルプ",
   "common.search": "検索",
   "common.stop": "停止",
-  "error.notFound": "Pawchive にこのページはありません。リンクを確認してください。",
+  "error.notFound": "サイトにこのページがありません。リンクを確認してください。",
   "options.thumbnails": "サムネイル",
   "skip.exists": "同じ名前のファイルがすでにあります",
   "conflict.skip": "ダウンロードをスキップ",

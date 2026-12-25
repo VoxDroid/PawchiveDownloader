@@ -52,7 +52,7 @@ test('a creator never checked, one with a problem, and names in order', async ({
   await open(page, '/#watchlist', 'Watchlist');
   await expect(names(page)).toHaveText(['Mid', 'Amber', 'Zed']);
   await expect(card(page, 'Zed')).toContainText('not checked yet');
-  await expect(card(page, 'Amber')).toContainText('Pawchive does not have this page.');
+  await expect(card(page, 'Amber')).toContainText('The site does not have this page.');
   await expect(page.getByText('Automatic checks are off.')).toBeVisible();
   // A post without a title is named by its number.
   await page.getByRole('button', { name: 'Show new posts' }).click();

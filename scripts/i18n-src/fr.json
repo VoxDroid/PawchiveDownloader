@@ -4,7 +4,7 @@
   "nav.help": "Aide",
   "common.search": "Rechercher",
   "common.stop": "Arrêter",
-  "error.notFound": "Cette page n'existe pas sur Pawchive. Vérifiez le lien.",
+  "error.notFound": "Le site n’a pas cette page. Vérifiez le lien.",
   "options.thumbnails": "Miniatures",
   "skip.exists": "Un fichier portant ce nom existe déjà",
   "conflict.skip": "Ignorer le téléchargement",

@@ -124,8 +124,7 @@
 
   <Progress
     value={progress}
-    indeterminate={(job.status === 'resolving' && s.total === 0) ||
-      (job.status === 'queued' && progress === 0)}
+    indeterminate={job.status === 'resolving' && s.total === 0}
     {tone}
     height={8}
     label={job.title}

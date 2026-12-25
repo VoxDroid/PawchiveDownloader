@@ -4,7 +4,7 @@
   "nav.help": "帮助",
   "common.search": "搜索",
   "common.stop": "停止",
-  "error.notFound": "Pawchive 上没有这个页面，请检查链接。",
+  "error.notFound": "该网站上没有此页面。请检查链接。",
   "options.thumbnails": "缩略图",
   "skip.exists": "已存在同名文件",
   "conflict.skip": "跳过下载",

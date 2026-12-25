@@ -1272,6 +1272,9 @@
   .sheet a {
     padding: 12px;
   }
+  .sheet .label {
+    min-width: 0;
+  }
   .drop {
     position: fixed;
     inset: var(--frame-h) 0 0;
