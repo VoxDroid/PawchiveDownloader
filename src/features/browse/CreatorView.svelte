@@ -632,10 +632,11 @@
   }
   .banner {
     position: absolute;
-    inset: 0 0 0 auto;
+    /* Below the trail, whose words could not be read on a light picture. */
+    inset: calc((var(--lift, 24px) - 24px) * 1.4) 0 0 auto;
     display: block;
-    width: 48%;
-    height: 100%;
+    width: 42%;
+    height: calc(100% - (var(--lift, 24px) - 24px) * 1.4);
     object-fit: cover;
     clip-path: polygon(64px 0, 100% 0, 100% 100%, 0 100%);
     pointer-events: none;
@@ -680,6 +681,7 @@
   }
   .hero-actions {
     display: flex;
+    margin-left: auto;
     gap: 6px;
     align-items: center;
   }
@@ -687,9 +689,9 @@
   .hero-actions :global(.icon-btn:not(:hover)) {
     background: var(--bg) !important;
   }
-  /* The words keep off it. */
+  /* The words keep off it: they start after the avatar. */
   .who {
-    max-width: 50%;
+    max-width: calc(58cqw - 112px);
   }
   /* Too narrow for both side by side: the picture is a strip on top. */
   @container (max-width: 560px) {

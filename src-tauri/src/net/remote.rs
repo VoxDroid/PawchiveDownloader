@@ -148,7 +148,9 @@ impl SiteMedia {
                 .and_then(|v| v.to_str().ok())
                 .map(str::to_string)
         };
-        let kind = header(&answer, "content-type").unwrap_or_default();
+        let kind = header(&answer, "content-type")
+            .unwrap_or_default()
+            .to_ascii_lowercase();
         let moving = kind.starts_with("video/") || kind.starts_with("audio/");
         // Only what the window can show: never a page or a script.
         if !moving && (!kind.starts_with("image/") || kind.contains("svg")) {
@@ -261,7 +263,11 @@ mod tests {
     #[tokio::test]
     async fn pages_errors_and_strangers_are_turned_away() {
         let (server, client, media) = site().await;
-        for (at, kind) in [("/page", "text/html"), ("/x.svg", "image/svg+xml")] {
+        for (at, kind) in [
+            ("/page", "text/html"),
+            ("/x.svg", "image/svg+xml"),
+            ("/y.svg", "image/SVG+xml"),
+        ] {
             Mock::given(path(at))
                 .respond_with(ResponseTemplate::new(200).set_body_raw("<script>", kind))
                 .mount(&server)
@@ -270,6 +276,7 @@ mod tests {
         for (address, status) in [
             ("https://pawchive.pw/page", 415),
             ("https://pawchive.pw/x.svg", 415),
+            ("https://pawchive.pw/y.svg", 415),
             ("https://pawchive.pw/gone", 404),
             ("https://example.com/a.jpg", 403),
         ] {

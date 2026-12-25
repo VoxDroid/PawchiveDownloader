@@ -55,6 +55,13 @@
   onFullscreen((on) => (shell.fullscreen = on));
 
   const progress = $derived(overallProgress(app.jobs));
+  /** Downloads that do something, not only wait for their turn. */
+  const underWay = $derived(progress.active - progress.waiting);
+  const goingOn = $derived(
+    underWay
+      ? t('nav.activeJobs', { count: underWay })
+      : t('nav.waiting', { count: progress.waiting }),
+  );
   const FOOT = ['downloads', 'library', 'watchlist', 'settings'] as const;
   let failedToStart = $state<string | null>(null);
   let dragging = $state(false);
@@ -559,10 +566,10 @@
               style="--p:{progress.ratio}"
               onclick={() => go('downloads')}
               aria-label={progress.active
-                ? `${t('nav.activeJobs', { count: progress.active })}, ${Math.round(progress.ratio * 100)}%`
+                ? `${goingOn}, ${Math.round(progress.ratio * 100)}%`
                 : t('nav.downloads')}
               data-tip={icons && progress.active
-                ? `${t('nav.activeJobs', { count: progress.active })}, ${Math.round(progress.ratio * 100)}%`
+                ? `${goingOn}, ${Math.round(progress.ratio * 100)}%`
                 : undefined}
             >
               <!-- The start of Browse has the cat already. -->
@@ -576,7 +583,11 @@
                   <span class="what truncate">{nowJob?.title || t('common.untitled')}</span>
                 {/if}
                 <span class="row mono-num">
-                  <span>{t('nav.running', { count: progress.active })}</span>
+                  <span>
+                    {underWay
+                      ? t('nav.running', { count: underWay })
+                      : t('nav.waiting', { count: progress.waiting })}
+                  </span>
                   <span>{Math.round(progress.ratio * 100)}%</span>
                 </span>
                 <span class="bar"><span></span></span>
@@ -658,9 +669,7 @@
           <button class="going" style={`--p:${progress.ratio}`} onclick={() => go('downloads')}>
             <span class="row mono-num">
               <span class="truncate">
-                {progress.active === 1
-                  ? nowJob?.title || t('common.untitled')
-                  : t('nav.activeJobs', { count: progress.active })}
+                {progress.active === 1 ? nowJob?.title || t('common.untitled') : goingOn}
               </span>
               <span class="pct">{Math.round(progress.ratio * 100)}%</span>
             </span>

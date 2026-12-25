@@ -45,6 +45,7 @@
         android:label="@string/app_name"
         android:theme="@style/Theme.pawchive_downloader"
         android:requestLegacyExternalStorage="true"
+        android:allowBackup="false"
         android:largeHeap="true"
         android:usesCleartextTraffic="${usesCleartextTraffic}">
         <!-- The activity is never rebuilt for a change of the system's text

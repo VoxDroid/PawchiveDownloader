@@ -64,8 +64,13 @@
     flex-wrap: wrap;
   }
   /* The bar is dark in the light themes, too. */
-  :global(#app[data-look]) .actions :global(.btn.danger:not(:hover)) {
+  :global(#app[data-look]) .actions :global(.btn.danger),
+  :global(#app[data-look]) .actions :global(.btn.danger:hover:not(:disabled)) {
     color: var(--hello-text);
+  }
+  .actions :global(.btn.danger:hover:not(:disabled) .label) {
+    text-decoration: underline;
+    text-underline-offset: 4px;
   }
   :global([data-dense='on']) header {
     min-height: 60px;

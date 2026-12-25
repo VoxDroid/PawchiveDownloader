@@ -17,7 +17,7 @@ use crate::pawchive::discord::is_discord;
 use crate::pawchive::types::Post;
 use crate::pawchive::urls::PAGE_SIZE;
 use crate::settings::Settings;
-use crate::store::records::{total_new, NewPost, WatchEntry};
+use crate::store::records::{total_new, WatchEntry};
 use crate::store::Store;
 
 /// Shows a notification: (count of new posts, creator names).
@@ -32,6 +32,8 @@ pub struct CheckReport {
     pub failed: u32,
 }
 
+/// Pages read for new posts when the first has none that is known.
+const NEW_PAGES: u32 = 10;
 /// Older pages looked through for posts the site added late...
 const LATE_PAGES: u32 = 4;
 /// ...at most once in this time per creator.
@@ -112,7 +114,7 @@ impl Watcher {
     pub fn update<R>(&self, f: impl FnOnce(&mut Vec<WatchEntry>) -> R) -> Result<R, String> {
         let result = {
             let _guard = self.edit.lock();
-            let mut entries = self.store.list_watch();
+            let mut entries = self.store.read_watch()?;
             let result = f(&mut entries);
             self.store.save_watch(&entries)?;
             result
@@ -160,12 +162,12 @@ impl Watcher {
             .filter(|e| keys.as_ref().is_none_or(|k| k.contains(&e.key)))
             .collect();
         let mut report = CheckReport::default();
-        let mut found_all: Vec<(WatchEntry, Vec<NewPost>, Vec<String>)> = Vec::new();
+        let mut names: Vec<String> = Vec::new();
         for target in targets {
             if cancel.is_cancelled() {
                 break;
             }
-            let page = self.page(&target, 0, cancel).await;
+            let page = self.new_page(&target, cancel).await;
             if matches!(page, Err(ApiError::Cancelled)) {
                 break;
             }
@@ -218,7 +220,12 @@ impl Watcher {
             match outcome {
                 Ok(Some(Ok((entry, found, claimed)))) if !found.is_empty() => {
                     report.found += found.len() as u32;
-                    found_all.push((entry, found, claimed));
+                    self.log
+                        .info(format!("{} new posts from {}", found.len(), entry.title()));
+                    // At once: they are no longer new, so a check that is cut
+                    // short (the app is closed, the power fails) loses none.
+                    self.queue(&entry, claimed);
+                    names.push(entry.title());
                 }
                 Ok(Some(Err(e))) => {
                     report.failed += 1;
@@ -228,20 +235,10 @@ impl Watcher {
                 _ => {}
             }
         }
-        for (entry, found, claimed) in &found_all {
-            self.log
-                .info(format!("{} new posts from {}", found.len(), entry.title()));
-            self.queue(entry, claimed.clone());
-        }
-        if !found_all.is_empty() && self.settings.read().notifications == "all" {
+        if !names.is_empty() && self.settings.read().notifications == "all" {
             if let Some(notify) = self.notify.read().clone() {
-                let total: usize = found_all.iter().map(|(_, f, _)| f.len()).sum();
-                let names: Vec<String> = found_all
-                    .iter()
-                    .map(|(e, _, _)| e.title())
-                    .take(3)
-                    .collect();
-                notify(total, names.join(", "));
+                names.truncate(3);
+                notify(report.found as usize, names.join(", "));
             }
         }
         if keys.is_none() && !cancel.is_cancelled() {
@@ -263,6 +260,31 @@ impl Watcher {
         self.client
             .get_creator_page(service, id, offset, None, tag, cancel)
             .await
+    }
+
+    /// The first page of posts, and more where that has none that is known:
+    /// there are more new ones than fit on it.
+    async fn new_page(
+        &self,
+        entry: &WatchEntry,
+        cancel: &CancellationToken,
+    ) -> Result<PostsPage, ApiError> {
+        let first = self.page(entry, 0, cancel).await?;
+        let known = |page: &PostsPage| page.posts.iter().any(|p| entry.knows(&p.id));
+        if entry.seen_ids.is_empty() || !first.full() || known(&first) {
+            return Ok(first);
+        }
+        let mut posts = first.posts.clone();
+        for n in 1..NEW_PAGES {
+            let page = self.page(entry, n * PAGE_SIZE, cancel).await?;
+            let (found, last) = (known(&page), !page.full());
+            posts.extend(page.posts);
+            if found || last {
+                return Ok(PostsPage { posts, ..first });
+            }
+        }
+        // None of those known is there any more: as if it were the first look.
+        Ok(first)
     }
 
     /// Looks for posts that the site added since the last look but that have
@@ -413,6 +435,90 @@ mod tests {
         assert_eq!(rig.core.engine.summaries().len(), 1);
         assert!(rig.core.watcher.list()[0].new_posts.is_empty());
         assert_eq!(check().found, 0);
+    }
+
+    /// The app is closed in the middle of a check: what was found so far is in
+    /// the queue, since it no longer counts as new.
+    #[test]
+    fn new_posts_are_queued_before_the_next_creator_is_asked() {
+        let rig = rig();
+        let post = |id: &str| serde_json::json!({ "id": id, "user": "7", "service": "patreon", "title": id });
+        let page = |ids: &[&str]| {
+            let posts: Vec<_> = ids.iter().map(|id| post(id)).collect();
+            wiremock::Mock::given(wiremock::matchers::path("/api/v1/patreon/user/7/posts"))
+                .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(posts))
+        };
+        block(page(&["1"]).up_to_n_times(1).mount(&rig.server));
+        block(page(&["2", "1"]).mount(&rig.server));
+        let watcher = &rig.core.watcher;
+        watcher.add("patreon", "7", None, "Aster").unwrap();
+        watcher
+            .update(|entries| entries[0].auto_download = true)
+            .unwrap();
+        block(watcher.check(None, &rig.core.cancel.child_token()));
+        rig.slow("/api/v1/patreon/user/8/posts");
+        watcher.add("patreon", "8", None, "Birch").unwrap();
+        let cancel = rig.core.cancel.child_token();
+        std::thread::scope(|scope| {
+            scope.spawn(|| block(watcher.check(None, &cancel)));
+            for _ in 0..400 {
+                if !rig.core.engine.summaries().is_empty() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            let queued = rig.core.engine.summaries().len();
+            let going_on = watcher.checking.load(std::sync::atomic::Ordering::Relaxed);
+            cancel.cancel();
+            assert_eq!((queued, going_on), (1, true));
+        });
+    }
+
+    /// Kemono's lists do not say when a post was added, so what is not on the
+    /// pages read now is never found later.
+    #[test]
+    fn more_new_posts_than_fit_on_a_page_are_all_found() {
+        let rig = rig();
+        let post = |id: u32| serde_json::json!({ "id": id.to_string(), "user": "7", "service": "patreon", "title": "t" });
+        let serve = |offset: Option<u32>, ids: std::ops::Range<u32>, times: u64| {
+            let posts: Vec<_> = ids.rev().map(post).collect();
+            let path = wiremock::matchers::path("/api/v1/patreon/user/7/posts");
+            let mock = match offset {
+                Some(n) => wiremock::Mock::given(path)
+                    .and(wiremock::matchers::query_param("o", n.to_string())),
+                None => wiremock::Mock::given(path),
+            };
+            let answer = wiremock::ResponseTemplate::new(200).set_body_json(posts);
+            let mock = mock.respond_with(answer).up_to_n_times(times);
+            block(mock.mount(&rig.server));
+        };
+        let check = || block(rig.core.watcher.check(None, &rig.core.cancel.child_token()));
+        rig.core.watcher.add("patreon", "7", None, "Aster").unwrap();
+        serve(None, 100..150, 1);
+        assert_eq!(check().found, 0);
+        // 120 more: the third page has the ones known.
+        serve(Some(50), 170..220, 1);
+        serve(Some(100), 120..170, 1);
+        serve(None, 220..270, 1);
+        assert_eq!(check().found, 120);
+        // All that was known is gone: only the first page counts.
+        serve(None, 1000..1050, 10);
+        assert_eq!(check().found, 50);
+        // Fewer posts than a page, after a first page of only new ones.
+        serve(Some(50), 2000..2010, 1);
+        serve(None, 2010..2060, 1);
+        assert_eq!(check().found, 60);
+    }
+
+    #[test]
+    fn a_watchlist_that_cannot_be_read_is_not_changed() {
+        let rig = rig();
+        rig.core.watcher.add("patreon", "7", None, "Aster").unwrap();
+        rig.core.store.break_reads("watch", true);
+        assert!(rig.core.watcher.add("patreon", "8", None, "Birch").is_err());
+        assert!(rig.core.watcher.list().is_empty());
+        rig.core.store.break_reads("watch", false);
+        assert_eq!(rig.core.watcher.list().len(), 1);
     }
 
     /// A channel of Discord gets another name, and one more its old one.

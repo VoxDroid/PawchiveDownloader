@@ -90,9 +90,22 @@ fn supported(command: Option<SystemCommand>) -> Result<Option<SystemCommand>, St
 
 type SystemCommand = (&'static str, Vec<&'static str>);
 
-/// Starts a program without waiting for it.
+/// A program of Windows by its whole path: by its name alone, one of that name
+/// in the app's own folder would be started (a portable app beside downloads).
+#[cfg(windows)]
+pub fn system_program(name: &str) -> std::path::PathBuf {
+    let windows = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
+    std::path::Path::new(&windows).join("System32").join(name)
+}
+
+#[cfg(not(windows))]
+fn system_program(name: &str) -> &str {
+    name
+}
+
+/// Starts a program of the system without waiting for it.
 fn start(program: &str, args: &[&str]) -> Result<(), String> {
-    Command::new(program)
+    Command::new(system_program(program))
         .args(args)
         .spawn()
         .map(|_| ())

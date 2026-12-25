@@ -7,7 +7,7 @@
     "demoTitle": "ライブデモ: Pawchive Downloader",
     "notFoundTitle": "ページが見つかりません",
     "compareTitle": "Pawchive Downloader とほかのツールの比較",
-    "compareDescription": "Pawchive Downloader を KToolBox、gallery-dl、kumono やほかの Pawchive 用ダウンローダーと機能ごとに並べました。確認に使った出典も載せています。",
+    "compareDescription": "Pawchive Downloader を KToolBox、gallery-dl やほかの Pawchive 用ダウンローダーと機能ごとに並べました。確認に使った出典も載せています。",
     "developTitle": "Pawchive Downloader のビルドと開発",
     "developDescription": "ソースから Pawchive Downloader を動かす方法。Windows、macOS、Linux で必要なもの、実行のしかた、テスト、インストーラーと Android APK のビルド、翻訳、コントリビュートについて。"
   },
@@ -50,7 +50,7 @@
   },
   "pitch": {
     "title": "リンクを貼り付けるか、名前を入力するだけ。",
-    "body": "欲しいものを選べば、あとはサイトに優しく、再開できて、チェックサムで検証するダウンロードエンジンがトレイからバックグラウンドで引き受けます。投稿内の Mega、Google Drive、Dropbox、Pixeldrain、GoFile、MediaFire へのリンクも一緒に取得し、投稿に書かれたパスワードを使ってお使いのコンピューター上で復号・展開します。"
+    "body": "欲しいものを選べば、あとはサイトに優しく、再開できて、チェックサムで検証するダウンロードエンジンがトレイからバックグラウンドで引き受けます。投稿内の Mega、Google Drive、Dropbox、Pixeldrain、MediaFire へのリンクも一緒に取得し、投稿に書かれたパスワードを使ってお使いのコンピューター上で復号・展開します。"
   },
   "glance": {
     "title": "ひと目でわかる特徴",
@@ -60,11 +60,11 @@
         "small": "つのサイト: Pawchive、Kemono、Coomer。古い kemono.su と coomer.su のリンクも使えます"
       },
       {
-        "big": "7",
+        "big": "5",
         "small": "種類の外部ホストに対応。Mega はお使いのコンピューター上で復号"
       },
       {
-        "big": "6 MB",
+        "big": "6.5 MB",
         "small": "Windows インストーラーのダウンロードサイズ"
       },
       {
@@ -236,7 +236,7 @@
           {
             "icon": "external",
             "title": "外部ホスト",
-            "body": "投稿が Mega、Google Drive、Dropbox、Pixeldrain、GoFile、MediaFire で共有しているファイルも、投稿と一緒にダウンロードします。"
+            "body": "投稿が Mega、Google Drive、Dropbox、Pixeldrain、MediaFire で共有しているファイルも、投稿と一緒にダウンロードします。"
           },
           {
             "icon": "folderZip",
@@ -465,10 +465,6 @@
         "body": "ファイルとリスト。"
       },
       {
-        "name": "GoFile",
-        "body": "共有フォルダー。"
-      },
-      {
         "name": "MediaFire",
         "body": "共有ファイル。"
       },
@@ -609,7 +605,8 @@
     "kinds": {
       "app": "デスクトップと Android のアプリ",
       "desktop": "デスクトップアプリ",
-      "cli": "コマンドライン"
+      "cli": "コマンドライン",
+      "cliweb": "コマンドラインと Web 画面"
     },
     "off": "現在は停止中",
     "rows": {
@@ -890,7 +887,7 @@
       "Downloads them": "ダウンロードする",
       "Metadata": "メタデータ",
       "Downloads from outside hosts": "外部ホストからのダウンロード",
-      "Yes: Mega (decrypted), Drive, Dropbox, Pixeldrain, GoFile, MediaFire": "対応: Mega (復号)、Drive、Dropbox、Pixeldrain、GoFile、MediaFire",
+      "Yes: Mega (decrypted), Drive, Dropbox, Pixeldrain, MediaFire": "対応: Mega (復号)、Drive、Dropbox、Pixeldrain、MediaFire",
       "Some": "一部",
       "Choosing what to download": "ダウンロードするものを選ぶ",
       "File types by category": "カテゴリ別のファイル形式",
@@ -962,7 +959,7 @@
       "**Signing in.** Everything the app does works without an account, and no password or cookie ever has to be handed to it.": "**サインイン。** アプリの機能はすべてアカウントなしで使えるので、パスワードや Cookie を渡す必要は一切ありません。",
       "**Discord servers on Kemono.** They are a chat archive rather than posts; they may come later.": "**Kemono の Discord サーバー。** 投稿ではなくチャットのアーカイブだからです。あとで対応するかもしれません。",
       "11, accents and 6 hand-drawn looks": "11、アクセントカラーと 6 種の手描きスタイル",
-      "A look at the other tools people use to download from Pawchive (and from Kemono, the site Pawchive is based on), made in November 2026 from each project's own documentation and releases, and checked again on 23 December 2026, this time against their source code too. It shows where Pawchive Downloader stands, where others are ahead, and what it deliberately leaves out.": "Pawchive (と、Pawchive の元になったサイト Kemono) からのダウンロードに使われているほかのツールをまとめました。2026 年 11 月に各プロジェクト自身のドキュメントとリリースをもとに作り、2026 年 12 月 23 日に今度はソースコードも含めてもう一度確認しています。Pawchive Downloader がどんな位置にあり、どこでほかのツールが先を行き、何をあえて入れていないのかがわかります。",
+      "A look at the other tools people use to download from Pawchive (and from Kemono, the site Pawchive is based on), made in November 2026 from each project's own documentation and releases, and checked again on 26 December 2026, this time against their source code too. It shows where Pawchive Downloader stands, where others are ahead, and what it deliberately leaves out.": "Pawchive (と、Pawchive の元になったサイト Kemono) からのダウンロードに使われているほかのツールをまとめました。2026 年 11 月に各プロジェクト自身のドキュメントとリリースをもとに作り、2026 年 12 月 26 日に今度はソースコードも含めてもう一度確認しています。Pawchive Downloader がどんな位置にあり、どこでほかのツールが先を行き、何をあえて入れていないのかがわかります。",
       "Legend: **Yes**, **Partly**, a short note, or **-** when neither the project's documentation nor its code showed it (it may still exist).": "凡例: **対応**、**一部対応**、短い補足、またはプロジェクトのドキュメントにもコードにも見当たらない場合は **-** (機能自体はあるかもしれません)。",
       "by Yuvi9587: Python desktop app made only for Pawchive, started in November 2026. In the tables it is \"Yuvi9587 Pawchive\".": "Yuvi9587 作。Pawchive 専用の Python 製デスクトップアプリで、2026 年 11 月に始まりました。表では「Yuvi9587 Pawchive」です。",
       "by Yuvi9587: Python desktop app for Kemono, Coomer, Pawchive and more, which also downloads from Mega, Google Drive, Dropbox and GoFile. In the tables it is \"Yuvi9587 Kemono\".": "Yuvi9587 作。Kemono、Coomer、Pawchive などに対応した Python 製のデスクトップアプリで、Mega、Google Drive、Dropbox、GoFile からもダウンロードできます。表では「Yuvi9587 Kemono」です。",
@@ -972,8 +969,25 @@
       "Windows app for Pawchive and several other sites, with a paid version that adds more.": "Pawchive などいくつかのサイトに対応した Windows アプリ。機能を追加した有料版もあります。",
       "Android app for Kemono and Coomer, made mainly for browsing them, which can also download.": "Kemono と Coomer 向けの Android アプリ。主に閲覧用で、ダウンロードもできます。",
       "app for Android and computers, made mainly for browsing the sites, which can also download.": "Android とパソコン向けのアプリ。主にサイトの閲覧用で、ダウンロードもできます。",
-      "Sizes are the Windows download of each project's latest release, checked on 2026-12-23. Star counts are left out: they change every day.": "サイズは各プロジェクトの最新リリースの Windows 版ダウンロードで、2026-12-23 に確認しました。スター数は毎日変わるので載せていません。",
-      "6.2 MB zip (20 MB exe)": "zip で 6.2 MB (exe は 20 MB)",
+      "Sizes are the Windows download of each project's latest release, checked on 2026-12-26. Star counts are left out: they change every day.": "サイズは各プロジェクトの最新リリースの Windows 版ダウンロードで、2026-12-26 に確認しました。スター数は毎日変わるので載せていません。",
+      "Creator list, no notes": "クリエイターの一覧のみ、メモなし",
+      "By hand, in its gallery": "ギャラリーから手動で",
+      "Several creators only": "複数のクリエイターのみ",
+      "Tries other hosts": "ほかのサーバーを試す",
+      "by KarlcxC: C# download tool for Pawchive and Kemono. It is not in the tables.": "KarlcxC 作。Pawchive と Kemono 用の C# 製ダウンロードツールです。表には入れていません。",
+      "Android app for Pawchive, Kemono, Coomer and cum.st, made mainly for browsing them, which can also download.": "Pawchive、Kemono、Coomer、cum.st 用の Android アプリ。主に閲覧のためのものですが、ダウンロードもできます。",
+      "Over 1,500 (Rust and unit on 3 systems, UI on Linux)": "1,500 以上 (Rust とユニットは 3 つの OS、画面は Linux)",
+      "Shows what changed between versions of a post": "投稿のバージョン間で変わった点を表示",
+      "Yes, by channel": "対応 (チャンネルごと)",
+      "Saved, listed, downloaded, also from comments": "保存、一覧表示、ダウンロード (コメントからも)",
+      "Yes, any or all of them": "対応 (いずれか、またはすべて)",
+      "Comic book files (CBZ) with title, artist and date": "タイトル、作者、日付入りのコミックファイル (CBZ)",
+      "CBZ, no details": "CBZ、情報なし",
+      "Finds files the disk damaged, and gets them back": "ディスクで壊れたファイルを見つけて取り直す",
+      "Empty files": "空のファイル",
+      "Make a PDF of saved pictures": "保存した画像から PDF を作る",
+      "Text only": "テキストのみ",
+      "6.5 MB zip (21 MB exe)": "zip で 6.5 MB (exe は 21 MB)",
       "392 MB zip": "zip で 392 MB",
       "44 MB zip": "zip で 44 MB",
       "18 MB exe + 131 MB `_internal.rar`": "exe 18 MB + `_internal.rar` 131 MB",
@@ -1213,10 +1227,7 @@
             "src-tauri/src/pawchive/",
             "サイト (Pawchive、Kemono、Coomer)、API クライアント、クリエイター一覧、リンク、プレビューのみのファイル"
           ],
-          [
-            "src-tauri/src/hosts/",
-            "Mega (復号あり)、Google Drive、Dropbox、Pixeldrain、GoFile、MediaFire"
-          ],
+          ["src-tauri/src/hosts/", "Mega (復号あり)、Google Drive、Dropbox、Pixeldrain、MediaFire"],
           ["src-tauri/src/net/", "HTTP クライアント、レートリミッター、速度制限"],
           ["src-tauri/src/naming/", "名前のテンプレートと安全なファイル名"],
           ["src-tauri/src/jobs/", "ジョブ、フィルター、計画、エンジン、転送、ZIP、展開"],

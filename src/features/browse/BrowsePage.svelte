@@ -83,7 +83,7 @@
       case 'creator':
         return t('browse.crumbCreator');
       case 'listing':
-        return t('browse.recentPosts');
+        return c.query ? t('listing.searchTitle', { query: c.query }) : t('browse.recentPosts');
       case 'search':
         return c.query ? `"${c.query}"` : t('browse.findCreators');
     }
@@ -583,8 +583,12 @@
   .fill .crumb {
     color: var(--text);
   }
+  /* What gets the keyboard's place comes out from under the download bar. */
+  .fill :global(:is(button, input, a):not(footer *)) {
+    scroll-margin-bottom: 190px;
+  }
   .fill:has(:global(.view:not([hidden]) .side aside)) .trail {
-    margin-right: calc(340px - var(--pad) + 12px);
+    margin-right: calc(376px - var(--pad) + 12px);
   }
   .linkbar {
     position: sticky;

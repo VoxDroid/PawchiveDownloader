@@ -26,10 +26,22 @@
   let timer: ReturnType<typeof setTimeout> | undefined;
   let last = -Infinity;
 
+  /** Words that are cut off, with dots or after some lines. */
+  function isCut(el: HTMLElement): boolean {
+    const style = getComputedStyle(el);
+    return (
+      (style.textOverflow === 'ellipsis' && el.scrollWidth > el.clientWidth) ||
+      (style.webkitLineClamp !== 'none' && el.scrollHeight > el.clientHeight + 2)
+    );
+  }
+
   function anchorOf(node: EventTarget | null): HTMLElement | null {
-    return node instanceof Element
-      ? node.closest<HTMLElement>('[data-tip]:not([data-tip=""])')
-      : null;
+    if (!(node instanceof HTMLElement)) node = node instanceof Element ? node.parentElement : null;
+    if (!(node instanceof HTMLElement)) return null;
+    const told = node.closest<HTMLElement>('[data-tip]:not([data-tip=""])');
+    if (told) return told;
+    // What is cut off says itself in full.
+    return [node, node.parentElement].find((el) => el && isCut(el)) ?? null;
   }
 
   function place(target: HTMLElement) {
@@ -49,7 +61,7 @@
   }
 
   function show(el: HTMLElement) {
-    const label = el.dataset.tip!;
+    const label = el.dataset.tip || el.innerText.trim();
     target = el;
     clearTimeout(timer);
     const warm = visible || performance.now() - last < WARM_MS;

@@ -126,7 +126,7 @@ fn words(lang: &str) -> Words {
             show: "Mostrar janela",
             pause: "Pausar tudo",
             resume: "Retomar tudo",
-            check: "Verificar lista",
+            check: "Verificar acompanhamento",
             folder: "Abrir pasta de downloads",
             quit: "Sair",
             finished: "Download concluído",
@@ -181,7 +181,7 @@ fn words(lang: &str) -> Words {
             failed: "Terminé avec des erreurs",
             new_posts: "Nouvelles publications : {count}",
             tray_title: "Toujours en arrière-plan",
-            tray_body: "Rouvrez-le depuis l'icône de la barre d'état.",
+            tray_body: "Rouvrez-le depuis l'icône de la zone de notification.",
             all_done: "Tous les téléchargements sont terminés",
             batch_body: "Téléchargements : {jobs}, fichiers enregistrés : {files}",
             batch_failed: "Fichiers non téléchargés : {failed}",
@@ -288,14 +288,16 @@ fn env_locale(var: impl Fn(&str) -> Option<String>) -> Option<String> {
 
 fn os_locale() -> String {
     #[cfg(windows)]
-    return culture_of("powershell");
+    return culture_of(&crate::power::system_program(
+        r"WindowsPowerShell\v1.0\powershell.exe",
+    ));
     #[cfg(not(windows))]
     "en".into()
 }
 
 /// The system's language as `shell` (PowerShell) says it, else English.
 #[cfg(windows)]
-fn culture_of(shell: &str) -> String {
+fn culture_of(shell: &std::path::Path) -> String {
     std::process::Command::new(shell)
         .args(["-NoProfile", "-Command", "(Get-Culture).Name"])
         .creation_flags(0x08000000)
@@ -1493,8 +1495,11 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn without_powershell_the_system_language_is_english() {
-        assert_eq!(culture_of("pawchive-no-such-shell"), "en");
-        assert!(!culture_of("powershell").is_empty());
+        assert_eq!(
+            culture_of(std::path::Path::new("pawchive-no-such-shell")),
+            "en"
+        );
+        assert!(!culture_of(std::path::Path::new("powershell")).is_empty());
     }
 
     /// A fault while reading answers this one request with "not found"; the

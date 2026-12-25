@@ -93,7 +93,7 @@ fn part_name() -> String {
 /// name is the same on this system) is never replaced. The same file is not
 /// kept twice.
 fn place(part: &Path, out: &Path) -> io::Result<()> {
-    // (Each look reads both files. No real archive has so many of one name.)
+    // (No real archive has so many of one name.)
     place_among(part, out, 500)
 }
 
@@ -104,7 +104,9 @@ fn place_among(part: &Path, out: &Path, names: u32) -> io::Result<()> {
         if fs::symlink_metadata(&to).is_err() {
             return fs::rename(part, &to);
         }
-        if same_content(part, &to).unwrap_or(false) {
+        // (Reads both files: an archive made to have hundreds of files of one
+        // name and size would keep it busy for hours.)
+        if n < 20 && same_content(part, &to).unwrap_or(false) {
             return fs::remove_file(part);
         }
     }
@@ -524,6 +526,21 @@ mod tests {
         assert_eq!(fs::read(&part).unwrap(), b"new");
         place_among(&part, &out, 3).unwrap();
         assert_eq!(fs::read(dir.path().join("a (2).txt")).unwrap(), b"new");
+    }
+
+    #[test]
+    fn only_the_first_files_of_a_name_are_compared() {
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("a.txt");
+        for n in 0..=20 {
+            fs::write(numbered(&out, n), format!("file {n:02}")).unwrap();
+        }
+        let part = dir.path().join("x.part");
+        for (text, kept) in [("file 19", false), ("file 20", true)] {
+            fs::write(&part, text).unwrap();
+            place(&part, &out).unwrap();
+            assert_eq!(dir.path().join("a (21).txt").exists(), kept, "{text}");
+        }
     }
 
     #[test]

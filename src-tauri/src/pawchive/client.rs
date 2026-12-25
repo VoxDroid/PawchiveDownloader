@@ -118,7 +118,7 @@ const INTERACTIVE_TIMEOUT: Duration = Duration::from_secs(30);
 const INTERACTIVE_MAX_WAIT: Duration = Duration::from_secs(20);
 
 /// The answer's bytes, up to `cap` (None past it).
-async fn read_capped(
+pub(crate) async fn read_capped(
     mut response: reqwest::Response,
     cap: usize,
 ) -> Result<Option<String>, reqwest::Error> {

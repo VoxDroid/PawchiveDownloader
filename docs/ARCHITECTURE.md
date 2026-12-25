@@ -16,7 +16,7 @@ Linux, Android System WebView on Android) and talks to the core through typed co
                                              |     |-- jobs/transfer.rs  resumable fetches
                                              |     `-- jobs/archive.rs   ZIP64 writer
                                              |-- pawchive/        API client, normalizing, relay links
-                                             |-- hosts/           Mega, Drive, Dropbox, Pixeldrain, GoFile, MediaFire
+                                             |-- hosts/           Mega, Drive, Dropbox, Pixeldrain, MediaFire
                                              |-- net/             HTTP client, limiter, speed limit, proxies,
                                              |                    pictures of the sites (pdl-site protocol)
                                              |-- naming/          templates, safe file names

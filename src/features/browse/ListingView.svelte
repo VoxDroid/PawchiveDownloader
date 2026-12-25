@@ -183,9 +183,11 @@
           : t('creator.loadedSoFar', { count: posts.length })}
       </span>
       <span>
-        <Button size="sm" variant="ghost" onclick={() => (selected = new Set(posts.map(keyOf)))}>
-          {t('common.selectAll')}
-        </Button>
+        {#if posts.length}
+          <Button size="sm" variant="ghost" onclick={() => (selected = new Set(posts.map(keyOf)))}>
+            {t('common.selectAll')}
+          </Button>
+        {/if}
         {#if selected.size}
           <Button size="sm" variant="ghost" onclick={() => (selected = new Set())}>
             {t('common.selectNone')}

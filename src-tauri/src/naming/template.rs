@@ -273,7 +273,9 @@ pub fn build_folder_path(folder_template: &str, ctx: &NameContext) -> String {
     if folder.trim().is_empty() {
         String::new()
     } else {
-        sanitize_path(&folder)
+        // As a file in it has it: with a long name the folder is shortened.
+        let path = sanitize_path(&format!("{folder}/x"));
+        path.strip_suffix("/x").unwrap_or("_").to_string()
     }
 }
 

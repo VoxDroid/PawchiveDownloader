@@ -477,7 +477,7 @@
       border-radius: var(--radius-md);
       background: var(--bg-elev-3);
       color: var(--text);
-      font-size: 18px;
+      font-size: var(--fs-md);
       font-weight: 600;
     }
     .open .toggle {

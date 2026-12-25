@@ -481,6 +481,13 @@
     display: flex;
     gap: 2px 18px;
   }
+  /* The details wrap instead of losing their end. */
+  @media (max-width: 1100px) {
+    .sub {
+      flex-wrap: wrap;
+      white-space: normal;
+    }
+  }
   .note {
     color: var(--text);
   }

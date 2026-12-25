@@ -2,7 +2,7 @@
 
 A look at the other tools people use to download from Pawchive (and from
 Kemono, the site Pawchive is based on), made in November 2026 from each
-project's own documentation and releases, and checked again on 23 December
+project's own documentation and releases, and checked again on 26 December
 2026, this time against their source code too. It shows where Pawchive
 Downloader stands, where others are ahead, and what it deliberately leaves out.
 
@@ -29,6 +29,8 @@ The tools:
 - **[kumono](https://github.com/APT37/kumono)**: Rust command line tool. Its
   repository is now archived, so it gets no more updates and has left the
   tables.
+- **[KemonoDownloader](https://github.com/KarlcxC/KemonoDownloader)** by KarlcxC:
+  C# download tool for Pawchive and Kemono. It is not in the tables.
 - **[Cyberdrop-DL](https://github.com/Cyberdrop-DL/cyberdrop-dl)**: command line
   bulk downloader for many sites, Pawchive among them. A broad tool like
   gallery-dl, so it is not in the tables.
@@ -52,12 +54,12 @@ documentation nor its code showed it (it may still exist).
 ## At a glance
 
 Sizes are the Windows download of each project's latest release, checked on
-2026-12-23. Star counts are left out: they change every day.
+2026-12-26. Star counts are left out: they change every day.
 
 |                  | This app                                             | whyamihere773                      | KToolBox              | Yuvi9587 Pawchive                  | Yuvi9587 Kemono                         | gallery-dl          |
 | ---------------- | ---------------------------------------------------- | ---------------------------------- | --------------------- | ---------------------------------- | --------------------------------------- | ------------------- |
 | Kind             | Desktop and Android app                              | Desktop app                        | CLI and web UI        | Desktop app                        | Desktop app                             | CLI                 |
-| Windows download | **6.2 MB** zip (20 MB exe)                           | 392 MB zip                         | 44 MB zip             | 18 MB exe + 131 MB `_internal.rar` | 15 MB exe + 120 MB `_internal.rar`      | 23 MB exe, or pip   |
+| Windows download | **6.5 MB** zip (21 MB exe)                           | 392 MB zip                         | 44 MB zip             | 18 MB exe + 131 MB `_internal.rar` | 15 MB exe + 120 MB `_internal.rar`      | 23 MB exe, or pip   |
 | Installers       | Setup, MSI, portable, DMG, AppImage, deb, rpm, APK   | Zip, tar.gz, Flatpak, Arch package | Zip per system, pip   | Exe and `_internal.rar`            | Exe and `_internal.rar`                 | pip, exe, Linux     |
 | Systems          | Windows, macOS (universal), Linux, Android           | Windows, Linux                     | Windows, macOS, Linux | Windows (others from source)       | Windows                                 | Any with Python     |
 | Built with       | Rust and Svelte (Tauri)                              | Python, PySide6 and QML            | Python and TypeScript | Python (Qt)                        | Python (Qt)                             | Python              |
@@ -68,25 +70,25 @@ Sizes are the Windows download of each project's latest release, checked on
 
 ## Getting posts
 
-| Feature                                                  | This app                                                             | whyamihere773                           | KToolBox        | Yuvi9587 Pawchive | Yuvi9587 Kemono | gallery-dl  |
-| -------------------------------------------------------- | -------------------------------------------------------------------- | --------------------------------------- | --------------- | ----------------- | --------------- | ----------- |
-| Single posts, creators, site search                      | Yes                                                                  | Yes                                     | Yes             | Yes               | Yes             | Yes         |
-| Paste, drop or import many links                         | Yes                                                                  | Yes                                     | Yes             | Yes               | Yes             | Yes         |
-| Search creators by name                                  | Yes                                                                  | Yes                                     | Yes             | Yes               | Yes             | Yes         |
-| Browse a post's files with thumbnails before downloading | Yes                                                                  | Yes                                     | Partly (web UI) | Yes               | -               | -           |
-| Image viewer while picking files                         | Yes                                                                  | Yes                                     | Partly (web UI) | Yes               | -               | -           |
-| Linked accounts of a creator                             | Shown                                                                | -                                       | Python API only | -                 | -               | -           |
-| Preview-only files (signed relay links)                  | Yes                                                                  | Yes                                     | Yes             | Yes               | -               | Yes         |
-| Comments                                                 | Yes                                                                  | Yes                                     | Python API only | Yes               | Yes             | Yes         |
-| Announcements                                            | Yes                                                                  | -                                       | Python API only | Yes               | -               | Kemono only |
-| Creators' direct messages                                | -                                                                    | Yes                                     | -               | -                 | -               | Kemono only |
-| Older versions of edited posts                           | Yes                                                                  | Partly                                  | Yes             | Yes               | Yes             | Yes         |
-| Shows what changed between versions of a post            | **Yes**                                                              | -                                       | -               | -                 | -               | -           |
-| Discord servers                                          | Yes, by channel                                                      | -                                       | -               | Yes               | Yes             | Kemono only |
-| Outside links (Mega, Drive...) and passwords             | Saved, listed, downloaded, also from comments                        | Downloads them                          | Links saved     | Downloads them    | Downloads them  | Metadata    |
-| Downloads from outside hosts                             | Yes: Mega (decrypted), Drive, Dropbox, Pixeldrain, GoFile, MediaFire | Yes: also OneDrive, Proton Drive, Bunkr | -               | Yes               | Yes             | Some        |
-| Pick files inside a shared folder before downloading     | -                                                                    | Yes                                     | -               | -                 | -               | -           |
-| Videos from embedded players (YouTube, Vimeo...)         | -                                                                    | Yes                                     | -               | -                 | -               | -           |
+| Feature                                                  | This app                                                     | whyamihere773                           | KToolBox              | Yuvi9587 Pawchive | Yuvi9587 Kemono | gallery-dl  |
+| -------------------------------------------------------- | ------------------------------------------------------------ | --------------------------------------- | --------------------- | ----------------- | --------------- | ----------- |
+| Single posts, creators, site search                      | Yes                                                          | Yes                                     | Yes                   | Yes               | Yes             | Yes         |
+| Paste, drop or import many links                         | Yes                                                          | Yes                                     | Several creators only | Yes               | Yes             | Yes         |
+| Search creators by name                                  | Yes                                                          | Yes                                     | Yes                   | Yes               | Yes             | Yes         |
+| Browse a post's files with thumbnails before downloading | Yes                                                          | Yes                                     | Partly (web UI)       | Yes               | -               | -           |
+| Image viewer while picking files                         | Yes                                                          | Yes                                     | Partly (web UI)       | Yes               | -               | -           |
+| Linked accounts of a creator                             | Shown                                                        | -                                       | Python API only       | -                 | -               | -           |
+| Preview-only files (signed relay links)                  | Yes                                                          | Yes                                     | Yes                   | Yes               | -               | Yes         |
+| Comments                                                 | Yes                                                          | Yes                                     | Python API only       | Yes               | Yes             | Yes         |
+| Announcements                                            | Yes                                                          | -                                       | Python API only       | -                 | -               | Kemono only |
+| Creators' direct messages                                | -                                                            | Yes                                     | -                     | -                 | -               | Kemono only |
+| Older versions of edited posts                           | Yes                                                          | -                                       | Yes                   | Yes               | Yes             | Yes         |
+| Shows what changed between versions of a post            | **Yes**                                                      | -                                       | -                     | -                 | -               | -           |
+| Discord servers                                          | Yes, by channel                                              | -                                       | -                     | Yes               | Yes             | Kemono only |
+| Outside links (Mega, Drive...) and passwords             | Saved, listed, downloaded, also from comments                | Downloads them                          | Links saved           | Downloads them    | Downloads them  | Metadata    |
+| Downloads from outside hosts                             | Yes: Mega (decrypted), Drive, Dropbox, Pixeldrain, MediaFire | Yes: also OneDrive, Proton Drive, Bunkr | -                     | Yes               | Yes             | Some        |
+| Pick files inside a shared folder before downloading     | -                                                            | Yes                                     | -                     | -                 | -               | -           |
+| Videos from embedded players (YouTube, Vimeo...)         | -                                                            | Yes                                     | -                     | -                 | -               | -           |
 
 ## Choosing what to download
 
@@ -106,47 +108,47 @@ Sizes are the Windows download of each project's latest release, checked on
 
 ## Downloading
 
-| Feature                                              | This app             | whyamihere773      | KToolBox      | Yuvi9587 Pawchive   | Yuvi9587 Kemono     | gallery-dl      |
-| ---------------------------------------------------- | -------------------- | ------------------ | ------------- | ------------------- | ------------------- | --------------- |
-| Resume after pause, network loss or restart          | Yes                  | Yes                | Yes           | Yes                 | Yes                 | Yes             |
-| SHA-256 check of files from the sites                | Yes                  | Partly             | -             | Partly              | Partly              | -               |
-| One ZIP per post (ZIP64, split parts)                | Yes                  | -                  | -             | -                   | -                   | Post-processor  |
-| Comic book files (CBZ) with title, artist and date   | **Yes**              | -                  | -             | -                   | -                   | CBZ, no details |
-| Polite limits and 429 cooldowns                      | Yes                  | Yes                | Yes           | Yes                 | Partly              | Yes             |
-| Proxy and Tor                                        | Yes, with setup help | Yes                | Yes           | Yes                 | Yes                 | Yes             |
-| Speed limit                                          | Yes                  | Yes                | -             | -                   | -                   | Yes             |
-| Waits for the network instead of failing             | Yes                  | -                  | -             | Partly              | -                   | -               |
-| Waits instead of failing when the disk is full       | Yes                  | Yes                | -             | -                   | -                   | -               |
-| Download window (for example at night)               | Yes                  | Yes                | Cron plans    | -                   | -                   | -               |
-| Keeps the computer awake                             | Yes                  | Yes                | -             | -                   | -                   | -               |
-| Quit, sleep or shut down when done                   | Yes                  | Yes                | -             | -                   | Yes                 | -               |
-| Queue with pause, reorder and retry per file         | Yes                  | Partly             | Yes           | Yes                 | -                   | -               |
-| Retry all failed, export failed list                 | Yes                  | Yes                | Rerun         | Yes                 | Yes                 | Partly          |
-| Notices dead media servers, falls back to thumbnails | Yes                  | Partly             | -             | -                   | -                   | -               |
-| Unpacks ZIP archives with the post's passwords       | Yes                  | Yes (zip, rar, 7z) | -             | -                   | -                   | -               |
-| Retries failed files later by itself                 | Yes                  | Yes                | -             | At the end of a run | At the end of a run | -               |
-| Temporary files first, before they expire            | Yes                  | Yes                | -             | -                   | -                   | -               |
-| File dates set to the post's date                    | Yes                  | Yes                | Server's date | -                   | -                   | Yes             |
+| Feature                                              | This app             | whyamihere773           | KToolBox      | Yuvi9587 Pawchive   | Yuvi9587 Kemono     | gallery-dl      |
+| ---------------------------------------------------- | -------------------- | ----------------------- | ------------- | ------------------- | ------------------- | --------------- |
+| Resume after pause, network loss or restart          | Yes                  | Yes                     | Yes           | Yes                 | Yes                 | Yes             |
+| SHA-256 check of files from the sites                | Yes                  | Partly                  | -             | Partly              | Partly              | -               |
+| One ZIP per post (ZIP64, split parts)                | Yes                  | By hand, in its gallery | -             | -                   | -                   | Post-processor  |
+| Comic book files (CBZ) with title, artist and date   | **Yes**              | -                       | -             | -                   | -                   | CBZ, no details |
+| Polite limits and 429 cooldowns                      | Yes                  | Yes                     | Yes           | Yes                 | Partly              | Yes             |
+| Proxy and Tor                                        | Yes, with setup help | Yes                     | Yes           | Yes                 | Yes                 | Yes             |
+| Speed limit                                          | Yes                  | Yes                     | -             | -                   | -                   | Yes             |
+| Waits for the network instead of failing             | Yes                  | -                       | -             | Partly              | -                   | -               |
+| Waits instead of failing when the disk is full       | Yes                  | Yes                     | -             | -                   | -                   | -               |
+| Download window (for example at night)               | Yes                  | Yes                     | Cron plans    | -                   | -                   | -               |
+| Keeps the computer awake                             | Yes                  | Yes                     | -             | -                   | -                   | -               |
+| Quit, sleep or shut down when done                   | Yes                  | Yes                     | -             | -                   | Yes                 | -               |
+| Queue with pause, reorder and retry per file         | Yes                  | Partly                  | Yes           | Yes                 | -                   | -               |
+| Retry all failed, export failed list                 | Yes                  | Yes                     | Rerun         | Yes                 | Yes                 | Partly          |
+| Notices dead media servers, falls back to thumbnails | Yes                  | Partly                  | -             | Tries other hosts   | -                   | -               |
+| Unpacks ZIP archives with the post's passwords       | Yes                  | Yes (zip, rar, 7z)      | -             | -                   | -                   | -               |
+| Retries failed files later by itself                 | Yes                  | Yes                     | -             | At the end of a run | At the end of a run | -               |
+| Temporary files first, before they expire            | Yes                  | Yes                     | -             | -                   | -                   | -               |
+| File dates set to the post's date                    | Yes                  | Yes                     | Server's date | -                   | -                   | Yes             |
 
 ## Keeping up and looking back
 
-| Feature                                                  | This app | whyamihere773     | KToolBox   | Yuvi9587 Pawchive | Yuvi9587 Kemono   | gallery-dl        |
-| -------------------------------------------------------- | -------- | ----------------- | ---------- | ----------------- | ----------------- | ----------------- |
-| Watchlist with new-post badges and notifications         | Yes      | Yes               | Sync plans | Auto-sync list    | Auto-sync list    | -                 |
-| Download new posts automatically                         | Yes      | Yes               | Yes        | Yes, when idle    | Yes, when idle    | -                 |
-| Per-creator folder, mode and filters                     | Yes      | Yes               | Per plan   | Yes               | Yes               | -                 |
-| Favorites with notes                                     | Yes      | Partly            | Yes        | Partly            | Account favorites | Account favorites |
-| History with download again and CSV                      | Yes      | Partly            | Partly     | Partly            | Partly            | -                 |
-| Statistics                                               | Yes      | Yes               | Overview   | -                 | -                 | -                 |
-| Offline gallery of everything downloaded                 | Yes      | Yes               | -          | -                 | -                 | -                 |
-| Find deleted or moved files and get them back            | Yes      | Yes               | -          | Moved files       | Moved files       | -                 |
-| Finds files the disk damaged, and gets them back         | **Yes**  | Empty files       | -          | -                 | -                 | -                 |
-| Make a PDF of saved pictures                             | **Yes**  | -                 | -          | Text only         | Text only         | -                 |
-| Sort files you already have, also from other downloaders | Yes      | Yes               | Partly     | -                 | -                 | -                 |
-| Crash-safe queue                                         | Yes      | Yes               | Yes        | Yes               | Yes               | -                 |
-| Read markers on posts                                    | **Yes**  | -                 | -          | -                 | -                 | -                 |
-| Portable mode, full backup and restore                   | **Yes**  | Partly (portable) | -          | -                 | -                 | -                 |
-| Browser extension hands downloads to the app             | **Yes**  | -                 | -          | -                 | -                 | -                 |
+| Feature                                                  | This app | whyamihere773     | KToolBox               | Yuvi9587 Pawchive | Yuvi9587 Kemono   | gallery-dl        |
+| -------------------------------------------------------- | -------- | ----------------- | ---------------------- | ----------------- | ----------------- | ----------------- |
+| Watchlist with new-post badges and notifications         | Yes      | Yes               | Sync plans             | Auto-sync list    | Auto-sync list    | -                 |
+| Download new posts automatically                         | Yes      | Yes               | Yes                    | Yes, when idle    | Yes, when idle    | -                 |
+| Per-creator folder, mode and filters                     | Yes      | Yes               | Per plan               | Yes               | Yes               | -                 |
+| Favorites with notes                                     | Yes      | Partly            | Creator list, no notes | Partly            | Account favorites | Account favorites |
+| History with download again and CSV                      | Yes      | Partly            | Partly                 | Partly            | Partly            | -                 |
+| Statistics                                               | Yes      | Yes               | Overview               | -                 | -                 | -                 |
+| Offline gallery of everything downloaded                 | Yes      | Yes               | -                      | -                 | -                 | -                 |
+| Find deleted or moved files and get them back            | Yes      | Yes               | -                      | Moved files       | Moved files       | -                 |
+| Finds files the disk damaged, and gets them back         | **Yes**  | Empty files       | -                      | -                 | -                 | -                 |
+| Make a PDF of saved pictures                             | **Yes**  | -                 | -                      | Text only         | Text only         | -                 |
+| Sort files you already have, also from other downloaders | Yes      | Yes               | Partly                 | -                 | -                 | -                 |
+| Crash-safe queue                                         | Yes      | Yes               | Yes                    | Yes               | Yes               | -                 |
+| Read markers on posts                                    | **Yes**  | -                 | -                      | -                 | -                 | -                 |
+| Portable mode, full backup and restore                   | **Yes**  | Partly (portable) | -                      | -                 | -                 | -                 |
+| Browser extension hands downloads to the app             | **Yes**  | -                 | -                      | -                 | -                 | -                 |
 
 ## The app itself
 

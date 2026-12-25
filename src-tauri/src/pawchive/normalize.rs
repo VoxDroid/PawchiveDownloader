@@ -312,9 +312,11 @@ pub fn normalize_post_on(site: Site, mut raw: RawPost) -> Post {
         .filter(|t| tag_seen.insert(t.clone()))
         .collect();
     let embed = embed_of(raw.embed.as_ref());
-    // The embedded page is a link of the post like those in its text.
+    // The embedded page is a link of the post like those in its text. (Not one
+    // in the home network: a post must not make the app ask there.)
     let mut links = super::links::file_host_links(&content_html);
-    if let Some(embed) = embed.as_ref().filter(|e| !links.contains(&e.url)) {
+    let is_link = |e: &&Embed| !links.contains(&e.url) && crate::hosts::is_public_http_url(&e.url);
+    if let Some(embed) = embed.as_ref().filter(is_link) {
         links.push(embed.url.clone());
     }
     Post {
@@ -663,6 +665,12 @@ mod hardening_tests {
         let twice = read(serde_json::json!({ "url": link, "title": "t" }), link);
         assert_eq!(twice.links, [link]);
         assert_eq!(twice.embed.unwrap().title.as_deref(), Some("t"));
+        // An address in the home network is no link to download.
+        let home = read(
+            serde_json::json!({ "url": "http://192.168.1.1/reboot/now.zip" }),
+            "",
+        );
+        assert!(home.links.is_empty());
         for none in [
             serde_json::json!({}),
             serde_json::json!(null),

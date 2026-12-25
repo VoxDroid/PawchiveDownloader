@@ -487,6 +487,7 @@
     color: var(--text-dim);
   }
   .error {
+    overflow-wrap: anywhere;
     color: var(--warning);
   }
   .expander {

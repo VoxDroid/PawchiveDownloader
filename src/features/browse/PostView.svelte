@@ -48,6 +48,7 @@
   let view = $state<PostView | null>(null);
   let error = $state<string | null>(null);
   let selected = $state(new Set<number>());
+  let allTags = $state(false);
   let filter = $state<Set<FileCategory>>(new Set());
   let hideDownloaded = $state(false);
   let tab = $state<'files' | 'text' | 'links' | 'older'>('files');
@@ -86,7 +87,7 @@
       if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
       const host = parsed.hostname.replace(/^www\./, '').toLowerCase();
       return (
-        /(^|\.)(mega\.(nz|co\.nz|io)|dropbox\.com|pixeldrain\.com|gofile\.io|mediafire\.com|catbox\.moe)$/i.test(
+        /(^|\.)(mega\.(nz|co\.nz|io)|dropbox\.com|pixeldrain\.com|mediafire\.com|catbox\.moe)$/i.test(
           host,
         ) ||
         host === 'db.tt' ||
@@ -324,7 +325,7 @@
         </p>
         {#if post.tags.length}
           <div class="tags">
-            {#each post.tags.slice(0, 12) as tag, i (`${tag}:${i}`)}
+            {#each allTags ? post.tags : post.tags.slice(0, 12) as tag, i (`${tag}:${i}`)}
               <button
                 class="tag"
                 data-tip={t('post.tagHint')}
@@ -333,6 +334,11 @@
                 #{tag}
               </button>
             {/each}
+            {#if post.tags.length > 12 && !allTags}
+              <button class="tag" onclick={() => (allTags = true)}>
+                {t('post.moreTags', { count: post.tags.length - 12 })}
+              </button>
+            {/if}
           </div>
         {/if}
       </div>
@@ -597,6 +603,7 @@
   }
   /* A long name wraps inside its button; the slash stays after it. */
   .part.creator {
+    white-space: normal;
     display: inline-flex;
     align-items: baseline;
     min-width: 0;
@@ -656,9 +663,12 @@
     margin-top: 2px;
   }
   .tag {
+    max-width: 100%;
     padding: 0;
     border: 0;
     background: none;
+    overflow-wrap: anywhere;
+    text-align: start;
     font-size: var(--fs-sm);
     color: var(--text-dim);
   }

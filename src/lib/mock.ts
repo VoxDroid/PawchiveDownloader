@@ -610,6 +610,7 @@ export function createMockBackend(): Backend {
       s.partial = (s.partial + 0.18) % 3;
       if (s.bytes >= s.totalBytes * 0.98) {
         s.done = s.total;
+        s.partial = 0;
         s.active = 0;
         return { ...job, stats: s, status: 'done', finishedAt: Date.now(), speed: 0, current: [] };
       }

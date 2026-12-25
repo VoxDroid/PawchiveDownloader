@@ -540,6 +540,13 @@ test.describe('the viewer', () => {
   });
 });
 
+test('a post says how many tags it has, and shows them all', async ({ page }) => {
+  await show(page, post({ tags: Array.from({ length: 15 }, (_, n) => `tag${n}`) }));
+  await expect(page.getByRole('button', { name: /^#tag/ })).toHaveCount(12);
+  await page.getByRole('button', { name: '3 more tags' }).click();
+  await expect(page.getByRole('button', { name: /^#tag/ })).toHaveCount(15);
+});
+
 test('a tag of the post opens the posts of its creator with it', async ({ page }) => {
   await show(page);
   await page.getByRole('button', { name: '#two' }).click();

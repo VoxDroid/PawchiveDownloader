@@ -35,6 +35,9 @@ notifications are on (Settings > Background and permissions).
 
 Your downloads go to the folder you choose.
 
+A backup or an exported settings file has everything in it as it is set, also
+the address of a proxy with its password. Keep it to yourself.
+
 ## Who the app talks to
 
 - **Pawchive, Kemono and Coomer** (`pawchive.pw`, `kemono.cr`, `coomer.st`
@@ -49,10 +52,9 @@ Your downloads go to the folder you choose.
   your device, and its SHA-256 (a fingerprint worked out from what is in it) is
   sent to Pawchive, Kemono and Coomer to ask which posts have it. The file and
   its name are never sent.
-- **File hosts** (Mega, Google Drive, Dropbox, Pixeldrain, GoFile,
-  MediaFire), only when you download a post's outside links. GoFile is used
-  through a guest account it creates for every visitor. Mega keys stay on
-  your computer: files are decrypted locally.
+- **File hosts** (Mega, Google Drive, Dropbox, Pixeldrain, MediaFire), only
+  when you download a post's outside links. Mega keys stay on your computer:
+  files are decrypted locally.
 - **Your browser extension**, only if you turn on Settings > Browser
   extension: the app then listens on `127.0.0.1` (this computer only) for a
   paired extension. Web pages cannot use it.

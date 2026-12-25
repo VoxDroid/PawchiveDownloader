@@ -319,6 +319,9 @@ for (const theme of LIGHT_THEMES) {
     await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
     const asks = clear(page);
     await expect.poll(() => contrast(asks)).toBeGreaterThanOrEqual(4.5);
+    await asks.hover();
+    await page.waitForTimeout(400);
+    expect(await contrast(asks.locator('.label'))).toBeGreaterThanOrEqual(4.5);
     await asks.click();
     const does = dialog(page).getByRole('button', { name: 'Clear history' });
     // Once the dialog has finished coming in.

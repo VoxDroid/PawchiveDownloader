@@ -3866,7 +3866,8 @@ async fn the_watchlist_finds_posts_the_site_added_late() {
         .watcher
         .update(|e| e[0].late_checked_at = None)
         .unwrap();
-    let pages = (0..7).map(|n| ok(posts(1000 + n * 50..1050 + n * 50, old)));
+    let first = [ok(posts(100..150, old))].into_iter();
+    let pages = first.chain((1..7).map(|n| ok(posts(1000 + n * 50..1050 + n * 50, old))));
     mount(Some("2027-01-01T00:00:00"), pages.collect()).await;
     check().await;
     assert_eq!(asked().await, 6);

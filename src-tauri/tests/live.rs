@@ -131,7 +131,6 @@ async fn live_mega_folder_inside_other_shares() {
     let files = hosts::resolve(
         &http,
         "https://mega.nz/folder/KotgSDaY#9ELgROMHalKV81hwrtjixg",
-        &[],
         &cancel,
     )
     .await
@@ -172,7 +171,6 @@ async fn live_mega_folder_inside_other_shares() {
     let single = hosts::resolve(
         &http,
         "https://mega.nz/file/38tEEaKB#gbAX3Z-M6WL9nnPWhblnQ4n90hFSZz9hgsYOxljNfkQ",
-        &[],
         &cancel,
     )
     .await
@@ -185,9 +183,7 @@ async fn live_mega_folder_inside_other_shares() {
     let text = "<p>trailer :  https://mega.nz/file/C59iTDIT #n9uLn5UMPxKP_3ve9LCwQ-IOnc5_OfUBsBlfjvfa04Q    Hello guys</p>";
     let links = pawchive_downloader_lib::pawchive::links::file_host_links(text);
     assert_eq!(links.len(), 1);
-    let trailer = hosts::resolve(&http, &links[0], &[], &cancel)
-        .await
-        .unwrap();
+    let trailer = hosts::resolve(&http, &links[0], &cancel).await.unwrap();
     println!(
         "key after the link: {} ({:?} bytes)",
         trailer[0].name, trailer[0].size
@@ -197,7 +193,6 @@ async fn live_mega_folder_inside_other_shares() {
     let wrong = hosts::resolve(
         &http,
         "https://mega.nz/file/C59iTDIT#AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
-        &[],
         &cancel,
     )
     .await;
@@ -487,18 +482,6 @@ async fn live_comic_search_and_repair() {
     let status = check();
     assert_eq!((status.damaged, status.healthy), (0, 1), "{status:?}");
     assert!(std::path::Path::new(&comic.replace(".cbz", " (damaged).cbz")).is_file());
-}
-
-/// A folder that does not exist: GoFile only says so to a visitor it accepts,
-/// so a change of how its page asks shows here.
-#[tokio::test]
-#[ignore = "talks to the real site"]
-async fn live_gofile_accepts_the_visitor() {
-    use pawchive_downloader_lib::hosts::{resolve, HostError};
-    let http = client().http();
-    let cancel = CancellationToken::new();
-    let found = resolve(&http, "https://gofile.io/d/zzZZ00", &[], &cancel).await;
-    assert_eq!(found, Err(HostError::NotFound));
 }
 
 /// Kemono's Discord servers: one with a channel of two thousand messages.

@@ -85,6 +85,9 @@ All notable changes to Pawchive Downloader. The format follows
 
 ### Changed
 
+- **GoFile** no longer lets programs read its folders, so the app does not try any
+  more. Its links stay in the post's list and in `links.txt`, to be opened in the
+  browser.
 - Files behind a temporary link go first in the queue, before the link
   expires. The link the site sends with the post is used, which saves reading
   the post's page.
@@ -92,7 +95,7 @@ All notable changes to Pawchive Downloader. The format follows
   version of the post is asked for it by itself.
 - A file the site does not have any more is not asked for again for a week,
   except when you try it again yourself.
-- docs/COMPARISON.md checked again on 23 December 2026, this time against each
+- docs/COMPARISON.md checked again on 26 December 2026, this time against each
   project's source code as well as its pages. whyamihere773's app now sorts
   files you already have; Yuvi9587 has a second app made only for Pawchive;
   kumono is archived and left the tables. New rows show where other tools are
@@ -103,10 +106,6 @@ All notable changes to Pawchive Downloader. The format follows
 
 ### Fixed
 
-- **GoFile links** stopped working because GoFile asks every visitor for
-  something new. The app sends it now. Folders with a password open with the
-  password the post gives, and folders with more than a thousand files come
-  whole, up to 2,000 files.
 - **Outside links** further down in a long post were missed when a creator was
   downloaded with neither the post text nor the links saved.
 - The filters of a download were squeezed into each other.
@@ -190,6 +189,24 @@ All notable changes to Pawchive Downloader. The format follows
   folder, the right password is found when the first file is empty, and names
   cannot hide the ending of a shortcut.
 - An archive with a file that cannot be read any more can be repaired.
+- The watchlist and the queue stay whole when the disk fails just as they are
+  read, and posts a check of the watchlist found are queued at once, so none are
+  lost when the app ends in the middle of it.
+- Restoring a backup leaves a proxy or Tor that is set as it is. Without a word
+  the next request could go out directly before.
+- Android does not copy the app's history and settings to your Google account
+  any more.
+- A post cannot make the app ask an address in your home network, and an archive
+  made to be slow to unpack no longer keeps the app busy.
+- When more than 50 posts of a followed creator were new at once, only the first
+  50 were found on Kemono and Coomer. Up to 500 are now.
+- The text and links of a post are saved when they were wanted only after its
+  files, or failed then. With very long names they went into another folder.
+- The path and the name of a creator could not be read on a light picture. Words
+  that are cut off show themselves in full under the pointer, and a post shows
+  all of its tags.
+- Downloads that only wait are not called running, and a log that cannot be read
+  says so.
 - **Large backups** can be restored. One of a long history (over 8 MB) was
   written, but not taken back. On a computer, an export that fails leaves the
   older file alone.
@@ -202,7 +219,8 @@ All notable changes to Pawchive Downloader. The format follows
 - The watchlist no longer misses a post that came while the site could not be
   reached.
 - "Shut down when done" waits for a check of the saved files, too.
-- A post saved as a web page (`content.html`) cannot run anything when opened.
+- A post saved as a web page (`content.html`) cannot run anything when opened,
+  nor sign in to somebody's network folder on Windows.
 - Keys do nothing on the page behind a dialog or the viewer, and Enter that ends
   a word of a Japanese, Korean or Chinese keyboard adds nothing yet.
 - "Clear history" could not be read in the light themes. In German, French,

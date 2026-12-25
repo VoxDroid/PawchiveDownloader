@@ -1,0 +1,176 @@
+/**
+ * What a close look at every page and size found: words on light pictures or cut
+ * without a way to read them, and numbers that say something else than they are.
+ */
+import { test, expect, type Page } from './test';
+import { answer, emit } from './demo';
+import { open, times } from './pages';
+
+const CREATOR = 'https://pawchive.pw/patreon/user/48151623';
+const POST = `${CREATOR}/post/175580208`;
+
+async function openLink(page: Page, url: string) {
+  await page.locator('.linkbar input').fill(url);
+  await page.locator('.linkbar input').press('Enter');
+}
+
+/** The first page, before anything is opened. */
+async function begin(page: Page, address = '/') {
+  await page.goto(address);
+  await expect(page.locator('html[data-ready="1"]')).toHaveCount(1);
+}
+
+const tip = (page: Page) => page.locator('.tooltip.visible');
+
+test.describe('the head of a creator', () => {
+  for (const width of [900, 1060, 1240, 1920])
+    test(`its words keep off the picture at ${width}`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 800 });
+      await answer(page, {
+        get_creator: {
+          patch: { name: 'Moss and Marrow Studio', bannerUrl: 'https://a.example/b.png' },
+        },
+      });
+      await begin(page, '/?layout=standard');
+      await openLink(page, POST);
+      await page.locator('.part.creator button').click();
+      await expect(page.locator('.hero .banner')).toHaveCount(1);
+      const room = await page.locator('.hero').evaluate((hero) => {
+        const words = (el: Element) => {
+          const range = document.createRange();
+          range.selectNodeContents(el);
+          return range.getBoundingClientRect();
+        };
+        const picture = hero.querySelector('.banner')!.getBoundingClientRect();
+        const trail = document.querySelector('.trail')!.getBoundingClientRect();
+        const last = hero.querySelector('.hero-actions')!.getBoundingClientRect();
+        return {
+          beside: picture.left - words(hero.querySelector('.who h2')!).right,
+          below: picture.top - trail.bottom,
+          end: hero.getBoundingClientRect().right - last.right,
+        };
+      });
+      expect(room.beside).toBeGreaterThanOrEqual(0);
+      expect(room.below).toBeGreaterThanOrEqual(0);
+      expect(room.end).toBeLessThan(80);
+    });
+});
+
+test('words that are cut off say themselves in full', async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 700 });
+  const title = 'A very long title of a download that goes on and on, far past the end of its line';
+  const entry = {
+    id: 'a',
+    title,
+    subtitle: '',
+    creator: null,
+    mode: 'individual',
+    status: 'done',
+    createdAt: 1,
+    startedAt: 1,
+    finishedAt: 2,
+    postCount: 1,
+    files: { done: 1, failed: 0, skipped: 0 },
+    bytes: 1,
+    folder: null,
+    firstFile: null,
+    refs: [],
+    errors: [],
+  };
+  await answer(page, { list_history: { value: [entry] } });
+  await open(page, '/#history', 'History');
+  await page.getByText(title).first().hover();
+  await expect(tip(page)).toHaveText(title);
+  // What is whole needs none.
+  await page.getByRole('heading', { level: 1 }).hover();
+  await expect(tip(page)).toHaveCount(0);
+});
+
+test('a search says what it is, also without a result', async ({ page }) => {
+  await answer(page, { get_recent_posts: { value: { posts: [], downloaded: [], total: 0 } } });
+  await begin(page);
+  await openLink(page, CREATOR);
+  await expect(page.locator('.hero')).toBeVisible();
+  await openLink(page, 'https://pawchive.pw/posts?q=zz');
+  await expect(page.locator('section.listing')).toBeVisible();
+  await expect(page.locator('.trail')).toContainText('Posts matching "zz"');
+  await expect(page.getByRole('button', { name: 'Select all' })).toHaveCount(0);
+});
+
+test('downloads that only wait are not called running', async ({ page }) => {
+  await begin(page);
+  const job = (id: string, status: string) => ({
+    id,
+    title: id,
+    subtitle: '',
+    creator: null,
+    status,
+    mode: 'individual',
+    createdAt: 1,
+    startedAt: null,
+    finishedAt: null,
+    postCount: 1,
+    stats: {
+      total: 4,
+      done: 0,
+      failed: 0,
+      skipped: 0,
+      cancelled: 0,
+      active: 0,
+      bytes: 0,
+      totalBytes: 9,
+      partial: 0,
+    },
+    scan: null,
+    error: null,
+    speed: 0,
+    current: [],
+    folder: null,
+  });
+  await emit(page, 'jobs', [job('a', 'queued'), job('b', 'queued')]);
+  await expect(page.locator('.now')).toContainText('2 waiting');
+  await emit(page, 'jobs', [job('a', 'running'), job('b', 'queued')]);
+  await expect(page.locator('.now')).toContainText('1 running');
+});
+
+test('a log that cannot be read says so on the page, and is read again', async ({ page }) => {
+  await answer(page, { get_logs: { fail: 'timed out' } });
+  await open(page, '/#logs', 'Logs');
+  await expect(page.getByRole('heading', { name: 'Could not load this page' })).toBeVisible();
+  await answer(page, { get_logs: { value: [] } });
+  await page.getByRole('button', { name: 'Retry' }).click();
+  await expect(page.getByRole('heading', { name: 'No log lines' })).toBeVisible();
+  expect(await times(page, 'get_logs')).toBeGreaterThan(1);
+});
+
+test('the bar about waiting downloads is as wide as the page', async ({ page }) => {
+  await page.setViewportSize({ width: 1240, height: 800 });
+  await open(page, '/#downloads', 'Downloads');
+  await emit(page, 'queue', {
+    whenDone: 'nothing',
+    actionAt: null,
+    awake: false,
+    downSites: [],
+    hold: { kind: 'disk', free: 5e8, need: 1e9, folder: 'C:/a' },
+  });
+  const [bar, main] = await Promise.all([
+    page.locator('.banner').boundingBox(),
+    page.locator('main').boundingBox(),
+  ]);
+  expect(bar!.width).toBeGreaterThan(main!.width - 24);
+});
+
+test('what gets the keyboard comes out from under the download bar', async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 600 });
+  await begin(page, '/?layout=standard');
+  await openLink(page, CREATOR);
+  const more = page.getByRole('button', { name: /^Load \d+ more/ });
+  await expect(more).toHaveCount(1);
+  await page.locator('main').evaluate((el) => el.scrollTo(0, 0));
+  await more.focus();
+  const covered = await more.evaluate((el) => {
+    const { left, top, width, height } = el.getBoundingClientRect();
+    return !el.contains(document.elementFromPoint(left + width / 2, top + height / 2));
+  });
+  expect(covered).toBe(false);
+});

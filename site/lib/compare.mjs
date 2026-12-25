@@ -3,7 +3,7 @@
 // on the date below. Keep the two in step. y = yes, p = partly, n = neither the
 // project's documentation nor its code showed it; anything else is shown as
 // written.
-export const CHECKED = '2026-12-23';
+export const CHECKED = '2026-12-26';
 
 export const TOOLS = [
   { name: 'Pawchive Downloader', self: true },
@@ -16,16 +16,16 @@ export const TOOLS = [
 
 // Row ids are keys of compare.rows in the content files.
 export const ROWS = [
-  ['kind', ['app', 'desktop', 'cli', 'desktop', 'desktop', 'cli']],
-  ['download', ['6.2 MB', '392 MB', '44 MB', '18 + 131 MB', '15 + 120 MB', '23 MB']],
+  ['kind', ['app', 'desktop', 'cliweb', 'desktop', 'desktop', 'cli']],
+  ['download', ['6.5 MB', '392 MB', '44 MB', '18 + 131 MB', '15 + 120 MB', '23 MB']],
   ['release', ['2.5.0', '1.5.5', '1.1.0', '2.2.0', '10.01', '1.32.23']],
   ['kemonoCoomer', ['y', 'off', 'n', 'n', 'y', 'y']],
   ['resume', ['y', 'y', 'y', 'y', 'y', 'y']],
   ['sha', ['y', 'p', 'n', 'p', 'p', 'n']],
   ['outside', ['y', 'y', 'n', 'y', 'y', 'p']],
   ['creatorSearch', ['y', 'y', 'y', 'y', 'y', 'y']],
-  ['watch', ['y', 'y', 'y', 'p', 'p', 'n']],
-  ['zip', ['y', 'n', 'n', 'n', 'n', 'p']],
+  ['watch', ['y', 'y', 'y', 'y', 'y', 'n']],
+  ['zip', ['y', 'p', 'n', 'n', 'n', 'p']],
   ['polite', ['y', 'y', 'y', 'y', 'p', 'y']],
   ['retries', ['y', 'y', 'n', 'y', 'y', 'n']],
   ['gallery', ['y', 'y', 'n', 'n', 'n', 'n']],

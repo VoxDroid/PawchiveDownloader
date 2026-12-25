@@ -7,7 +7,7 @@
     "demoTitle": "在线演示：Pawchive Downloader",
     "notFoundTitle": "找不到页面",
     "compareTitle": "Pawchive Downloader 和其他工具的比较",
-    "compareDescription": "把 Pawchive Downloader 和 KToolBox、gallery-dl、kumono 以及其他 Pawchive 下载器逐项对比，并附上核对时用到的来源。",
+    "compareDescription": "把 Pawchive Downloader 和 KToolBox、gallery-dl 以及其他 Pawchive 下载器逐项对比，并附上核对时用到的来源。",
     "developTitle": "构建和开发 Pawchive Downloader",
     "developDescription": "从源码搭建 Pawchive Downloader：Windows、macOS 和 Linux 上要准备什么，怎么运行、测试、构建安装包和 Android APK，以及怎么翻译和参与贡献。"
   },
@@ -50,7 +50,7 @@
   },
   "pitch": {
     "title": "粘贴链接，或者直接输入名字。",
-    "body": "选好你想要的内容，剩下的交给下载引擎：它对网站很友好，可断点续传，每个文件都会校验，在后台和托盘中默默运行。帖子里的 Mega、Google Drive、Dropbox、Pixeldrain、GoFile 和 MediaFire 链接也会一并下载，在你的电脑上解密，并用帖子里提到的密码解压。"
+    "body": "选好你想要的内容，剩下的交给下载引擎：它对网站很友好，可断点续传，每个文件都会校验，在后台和托盘中默默运行。帖子里的 Mega、Google Drive、Dropbox、Pixeldrain 和 MediaFire 链接也会一并下载，在你的电脑上解密，并用帖子里提到的密码解压。"
   },
   "glance": {
     "title": "一览",
@@ -60,11 +60,11 @@
         "small": "个网站：Pawchive、Kemono 和 Coomer，旧的 kemono.su 和 coomer.su 链接也可以"
       },
       {
-        "big": "7",
+        "big": "5",
         "small": "种外部网盘，Mega 在你的电脑上解密"
       },
       {
-        "big": "6 MB",
+        "big": "6.5 MB",
         "small": "Windows 安装包的下载大小"
       },
       {
@@ -236,7 +236,7 @@
           {
             "icon": "external",
             "title": "外部网盘",
-            "body": "帖子在 Mega、Google Drive、Dropbox、Pixeldrain、GoFile 和 MediaFire 上分享的文件会和帖子一起下载。"
+            "body": "帖子在 Mega、Google Drive、Dropbox、Pixeldrain 和 MediaFire 上分享的文件会和帖子一起下载。"
           },
           {
             "icon": "folderZip",
@@ -357,7 +357,7 @@
           {
             "icon": "fileCheck",
             "title": "我的文件还完好吗？",
-            "body": "读取从网站保存的文件，与保存时的校验和比较，ZIP 和漫画文件里面也会检查。损坏的文件可以重新下载。"
+            "body": "读取从网站保存的文件，与保存时的校验值，ZIP 和漫画文件里面也会检查。损坏的文件可以重新下载。"
           },
           {
             "icon": "book",
@@ -463,10 +463,6 @@
       {
         "name": "Pixeldrain",
         "body": "文件和列表。"
-      },
-      {
-        "name": "GoFile",
-        "body": "共享文件夹。"
       },
       {
         "name": "MediaFire",
@@ -609,7 +605,8 @@
     "kinds": {
       "app": "桌面和 Android 应用",
       "desktop": "桌面应用",
-      "cli": "命令行"
+      "cli": "命令行",
+      "cliweb": "命令行和网页界面"
     },
     "off": "暂时关闭",
     "rows": {
@@ -890,7 +887,7 @@
       "Downloads them": "会下载",
       "Metadata": "元数据",
       "Downloads from outside hosts": "从外部网盘下载",
-      "Yes: Mega (decrypted), Drive, Dropbox, Pixeldrain, GoFile, MediaFire": "支持：Mega（解密）、Drive、Dropbox、Pixeldrain、GoFile、MediaFire",
+      "Yes: Mega (decrypted), Drive, Dropbox, Pixeldrain, MediaFire": "支持：Mega（解密）、Drive、Dropbox、Pixeldrain、MediaFire",
       "Some": "部分",
       "Choosing what to download": "选择下载什么",
       "File types by category": "按类别选择文件类型",
@@ -962,7 +959,7 @@
       "**Signing in.** Everything the app does works without an account, and no password or cookie ever has to be handed to it.": "**登录。** 应用的所有功能都不需要账号，也从来不用把密码或 cookie 交给它。",
       "**Discord servers on Kemono.** They are a chat archive rather than posts; they may come later.": "**Kemono 上的 Discord 服务器。** 它们是聊天存档而不是帖子，以后可能会支持。",
       "11, accents and 6 hand-drawn looks": "11 种，另有强调色和 6 种手绘风格",
-      "A look at the other tools people use to download from Pawchive (and from Kemono, the site Pawchive is based on), made in November 2026 from each project's own documentation and releases, and checked again on 23 December 2026, this time against their source code too. It shows where Pawchive Downloader stands, where others are ahead, and what it deliberately leaves out.": "这里看看大家用来从 Pawchive（以及 Pawchive 所基于的 Kemono）下载的其他工具。内容于 2026 年 11 月根据各项目自己的文档和发布版本整理，并在 2026 年 12 月 23 日再次核对，这次也查看了源代码。从中可以看出 Pawchive Downloader 处在什么位置、其他工具哪里更强，以及它有意不做哪些事。",
+      "A look at the other tools people use to download from Pawchive (and from Kemono, the site Pawchive is based on), made in November 2026 from each project's own documentation and releases, and checked again on 26 December 2026, this time against their source code too. It shows where Pawchive Downloader stands, where others are ahead, and what it deliberately leaves out.": "这里看看大家用来从 Pawchive（以及 Pawchive 所基于的 Kemono）下载的其他工具。内容于 2026 年 11 月根据各项目自己的文档和发布版本整理，并在 2026 年 12 月 26 日再次核对，这次也查看了源代码。从中可以看出 Pawchive Downloader 处在什么位置、其他工具哪里更强，以及它有意不做哪些事。",
       "Legend: **Yes**, **Partly**, a short note, or **-** when neither the project's documentation nor its code showed it (it may still exist).": "图例：**支持**、**部分支持**、一句简短说明，或者在项目的文档和代码里都没看到时写 **-**（实际可能仍然有）。",
       "by Yuvi9587: Python desktop app made only for Pawchive, started in November 2026. In the tables it is \"Yuvi9587 Pawchive\".": "作者 Yuvi9587：专为 Pawchive 做的 Python 桌面应用，2026 年 11 月开始。表格里叫“Yuvi9587 Pawchive”。",
       "by Yuvi9587: Python desktop app for Kemono, Coomer, Pawchive and more, which also downloads from Mega, Google Drive, Dropbox and GoFile. In the tables it is \"Yuvi9587 Kemono\".": "作者 Yuvi9587：支持 Kemono、Coomer、Pawchive 等网站的 Python 桌面应用，也能从 Mega、Google Drive、Dropbox 和 GoFile 下载。表格里叫“Yuvi9587 Kemono”。",
@@ -972,8 +969,25 @@
       "Windows app for Pawchive and several other sites, with a paid version that adds more.": "支持 Pawchive 和另外几个网站的 Windows 应用，另有功能更多的付费版。",
       "Android app for Kemono and Coomer, made mainly for browsing them, which can also download.": "用于 Kemono 和 Coomer 的 Android 应用，主要用来浏览，也能下载。",
       "app for Android and computers, made mainly for browsing the sites, which can also download.": "用于 Android 和电脑的应用，主要用来浏览网站，也能下载。",
-      "Sizes are the Windows download of each project's latest release, checked on 2026-12-23. Star counts are left out: they change every day.": "大小指各项目最新版本的 Windows 下载，于 2026-12-23 核对。星标数没有列出，因为它每天都在变。",
-      "6.2 MB zip (20 MB exe)": "6.2 MB zip（20 MB exe）",
+      "Sizes are the Windows download of each project's latest release, checked on 2026-12-26. Star counts are left out: they change every day.": "大小指各项目最新版本的 Windows 下载，于 2026-12-26 核对。星标数没有列出，因为它每天都在变。",
+      "Creator list, no notes": "仅创作者列表，无备注",
+      "By hand, in its gallery": "在其图库中手动",
+      "Several creators only": "仅多个创作者",
+      "Tries other hosts": "尝试其他服务器",
+      "by KarlcxC: C# download tool for Pawchive and Kemono. It is not in the tables.": "作者 KarlcxC：用 C# 编写的 Pawchive 和 Kemono 下载工具，未列入表格。",
+      "Android app for Pawchive, Kemono, Coomer and cum.st, made mainly for browsing them, which can also download.": "适用于 Pawchive、Kemono、Coomer 和 cum.st 的 Android 应用，主要用于浏览，也可以下载。",
+      "Over 1,500 (Rust and unit on 3 systems, UI on Linux)": "超过 1500 个（Rust 和单元测试在 3 个系统上，界面测试在 Linux 上）",
+      "Shows what changed between versions of a post": "显示帖子各版本之间的变化",
+      "Yes, by channel": "支持，按频道",
+      "Saved, listed, downloaded, also from comments": "保存、列出并下载，也包括评论中的",
+      "Yes, any or all of them": "支持，任意一个或全部",
+      "Comic book files (CBZ) with title, artist and date": "带标题、作者和日期的漫画文件（CBZ）",
+      "CBZ, no details": "CBZ，不含信息",
+      "Finds files the disk damaged, and gets them back": "找出被磁盘损坏的文件并重新取回",
+      "Empty files": "空文件",
+      "Make a PDF of saved pictures": "用保存的图片制作 PDF",
+      "Text only": "仅文本",
+      "6.5 MB zip (21 MB exe)": "6.5 MB zip（21 MB exe）",
       "392 MB zip": "392 MB zip",
       "44 MB zip": "44 MB zip",
       "18 MB exe + 131 MB `_internal.rar`": "18 MB exe + 131 MB `_internal.rar`",
@@ -1203,7 +1217,7 @@
           ],
           [
             "src-tauri/src/hosts/",
-            "Mega（含解密）、Google Drive、Dropbox、Pixeldrain、GoFile 和 MediaFire"
+            "Mega（含解密）、Google Drive、Dropbox、Pixeldrain 和 MediaFire"
           ],
           ["src-tauri/src/net/", "HTTP 客户端、速率限制器和限速"],
           ["src-tauri/src/naming/", "文件名模板和安全的文件名"],

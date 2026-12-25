@@ -7,7 +7,7 @@
     "demoTitle": "라이브 데모: Pawchive Downloader",
     "notFoundTitle": "페이지를 찾을 수 없습니다",
     "compareTitle": "Pawchive Downloader와 다른 도구 비교",
-    "compareDescription": "Pawchive Downloader를 KToolBox, gallery-dl, kumono 등 다른 Pawchive 다운로더와 기능별로 나란히 비교했습니다. 확인에 쓴 출처도 함께 있습니다.",
+    "compareDescription": "Pawchive Downloader를 KToolBox, gallery-dl 등 다른 Pawchive 다운로더와 기능별로 나란히 비교했습니다. 확인에 쓴 출처도 함께 있습니다.",
     "developTitle": "Pawchive Downloader 빌드와 개발",
     "developDescription": "소스에서 Pawchive Downloader를 실행하는 방법: Windows, macOS, Linux에서 필요한 것, 실행, 테스트, 설치 파일과 Android APK 빌드, 번역, 기여하기."
   },
@@ -50,7 +50,7 @@
   },
   "pitch": {
     "title": "링크를 붙여넣거나, 이름만 입력하세요.",
-    "body": "원하는 것을 고르면 나머지는 다운로드 엔진이 트레이에서 백그라운드로 맡습니다. 사이트를 배려하고, 끊겨도 이어서 받고, 체크섬으로 검증합니다. 게시물 안의 Mega, Google Drive, Dropbox, Pixeldrain, GoFile, MediaFire 링크도 함께 받아, 게시물에 적힌 비밀번호로 내 컴퓨터에서 복호화하고 압축을 풉니다."
+    "body": "원하는 것을 고르면 나머지는 다운로드 엔진이 트레이에서 백그라운드로 맡습니다. 사이트를 배려하고, 끊겨도 이어서 받고, 체크섬으로 검증합니다. 게시물 안의 Mega, Google Drive, Dropbox, Pixeldrain, MediaFire 링크도 함께 받아, 게시물에 적힌 비밀번호로 내 컴퓨터에서 복호화하고 압축을 풉니다."
   },
   "glance": {
     "title": "한눈에 보기",
@@ -60,11 +60,11 @@
         "small": "개 사이트: Pawchive, Kemono, Coomer. 예전 kemono.su, coomer.su 링크도 열립니다"
       },
       {
-        "big": "7",
+        "big": "5",
         "small": "개 외부 호스트 지원, Mega는 내 컴퓨터에서 복호화"
       },
       {
-        "big": "6 MB",
+        "big": "6.5 MB",
         "small": "Windows 설치 파일 다운로드 크기"
       },
       {
@@ -236,7 +236,7 @@
           {
             "icon": "external",
             "title": "외부 호스트",
-            "body": "게시물이 Mega, Google Drive, Dropbox, Pixeldrain, GoFile, MediaFire로 공유한 파일도 게시물과 함께 다운로드합니다."
+            "body": "게시물이 Mega, Google Drive, Dropbox, Pixeldrain, MediaFire로 공유한 파일도 게시물과 함께 다운로드합니다."
           },
           {
             "icon": "folderZip",
@@ -465,10 +465,6 @@
         "body": "파일과 목록."
       },
       {
-        "name": "GoFile",
-        "body": "공유 폴더."
-      },
-      {
         "name": "MediaFire",
         "body": "공유 파일."
       },
@@ -609,7 +605,8 @@
     "kinds": {
       "app": "데스크톱 및 Android 앱",
       "desktop": "데스크톱 앱",
-      "cli": "명령줄"
+      "cli": "명령줄",
+      "cliweb": "명령줄과 웹 화면"
     },
     "off": "지금은 꺼져 있음",
     "rows": {
@@ -890,7 +887,7 @@
       "Downloads them": "다운로드함",
       "Metadata": "메타데이터",
       "Downloads from outside hosts": "외부 호스트에서 다운로드",
-      "Yes: Mega (decrypted), Drive, Dropbox, Pixeldrain, GoFile, MediaFire": "지원: Mega(복호화), Drive, Dropbox, Pixeldrain, GoFile, MediaFire",
+      "Yes: Mega (decrypted), Drive, Dropbox, Pixeldrain, MediaFire": "지원: Mega(복호화), Drive, Dropbox, Pixeldrain, MediaFire",
       "Some": "일부",
       "Choosing what to download": "받을 것 고르기",
       "File types by category": "분류별 파일 형식",
@@ -962,7 +959,7 @@
       "**Signing in.** Everything the app does works without an account, and no password or cookie ever has to be handed to it.": "**로그인.** 앱의 모든 기능은 계정 없이 동작하고, 비밀번호나 쿠키를 넘겨줄 일도 전혀 없습니다.",
       "**Discord servers on Kemono.** They are a chat archive rather than posts; they may come later.": "**Kemono의 Discord 서버.** 게시물이 아니라 채팅 기록이기 때문입니다. 나중에 추가될 수도 있습니다.",
       "11, accents and 6 hand-drawn looks": "11, 강조 색상과 손그림 스타일 6종",
-      "A look at the other tools people use to download from Pawchive (and from Kemono, the site Pawchive is based on), made in November 2026 from each project's own documentation and releases, and checked again on 23 December 2026, this time against their source code too. It shows where Pawchive Downloader stands, where others are ahead, and what it deliberately leaves out.": "Pawchive(그리고 Pawchive의 바탕이 된 사이트 Kemono)에서 다운로드할 때 사람들이 쓰는 다른 도구들을 살펴봤습니다. 2026년 11월에 각 프로젝트의 문서와 릴리스를 보고 만들었고, 2026년 12월 23일에는 소스 코드까지 보고 다시 확인했습니다. Pawchive Downloader가 어디쯤 있는지, 다른 도구가 어디에서 앞서는지, 그리고 일부러 빼 둔 것이 무엇인지 보여 줍니다.",
+      "A look at the other tools people use to download from Pawchive (and from Kemono, the site Pawchive is based on), made in November 2026 from each project's own documentation and releases, and checked again on 26 December 2026, this time against their source code too. It shows where Pawchive Downloader stands, where others are ahead, and what it deliberately leaves out.": "Pawchive(그리고 Pawchive의 바탕이 된 사이트 Kemono)에서 다운로드할 때 사람들이 쓰는 다른 도구들을 살펴봤습니다. 2026년 11월에 각 프로젝트의 문서와 릴리스를 보고 만들었고, 2026년 12월 26일에는 소스 코드까지 보고 다시 확인했습니다. Pawchive Downloader가 어디쯤 있는지, 다른 도구가 어디에서 앞서는지, 그리고 일부러 빼 둔 것이 무엇인지 보여 줍니다.",
       "Legend: **Yes**, **Partly**, a short note, or **-** when neither the project's documentation nor its code showed it (it may still exist).": "범례: **지원**, **일부 지원**, 짧은 설명, 또는 프로젝트의 문서와 코드 어디에서도 보이지 않으면 **-**(그래도 기능은 있을 수 있음).",
       "by Yuvi9587: Python desktop app made only for Pawchive, started in November 2026. In the tables it is \"Yuvi9587 Pawchive\".": "Yuvi9587 제작. Pawchive 전용 Python 데스크톱 앱으로 2026년 11월에 시작했습니다. 표에서는 \"Yuvi9587 Pawchive\"입니다.",
       "by Yuvi9587: Python desktop app for Kemono, Coomer, Pawchive and more, which also downloads from Mega, Google Drive, Dropbox and GoFile. In the tables it is \"Yuvi9587 Kemono\".": "Yuvi9587 제작. Kemono, Coomer, Pawchive 등을 지원하는 Python 데스크톱 앱으로, Mega, Google Drive, Dropbox, GoFile에서도 받을 수 있습니다. 표에서는 \"Yuvi9587 Kemono\"입니다.",
@@ -972,8 +969,25 @@
       "Windows app for Pawchive and several other sites, with a paid version that adds more.": "Pawchive를 비롯한 여러 사이트를 지원하는 Windows 앱. 기능이 더 많은 유료 버전도 있습니다.",
       "Android app for Kemono and Coomer, made mainly for browsing them, which can also download.": "Kemono와 Coomer용 Android 앱. 주로 둘러보기용이며 다운로드도 됩니다.",
       "app for Android and computers, made mainly for browsing the sites, which can also download.": "Android와 컴퓨터용 앱. 주로 사이트를 둘러보는 용도이며 다운로드도 됩니다.",
-      "Sizes are the Windows download of each project's latest release, checked on 2026-12-23. Star counts are left out: they change every day.": "크기는 각 프로젝트 최신 릴리스의 Windows 다운로드 기준이며, 2026-12-23에 확인했습니다. 스타 수는 매일 바뀌어서 넣지 않았습니다.",
-      "6.2 MB zip (20 MB exe)": "zip 6.2 MB (exe 20 MB)",
+      "Sizes are the Windows download of each project's latest release, checked on 2026-12-26. Star counts are left out: they change every day.": "크기는 각 프로젝트 최신 릴리스의 Windows 다운로드 기준이며, 2026-12-26에 확인했습니다. 스타 수는 매일 바뀌어서 넣지 않았습니다.",
+      "Creator list, no notes": "크리에이터 목록만, 메모 없음",
+      "By hand, in its gallery": "갤러리에서 직접",
+      "Several creators only": "여러 크리에이터만",
+      "Tries other hosts": "다른 서버를 시도",
+      "by KarlcxC: C# download tool for Pawchive and Kemono. It is not in the tables.": "KarlcxC 제작. Pawchive와 Kemono용 C# 다운로드 도구입니다. 표에는 넣지 않았습니다.",
+      "Android app for Pawchive, Kemono, Coomer and cum.st, made mainly for browsing them, which can also download.": "Pawchive, Kemono, Coomer, cum.st용 Android 앱. 주로 둘러보기 위한 앱이지만 다운로드도 할 수 있습니다.",
+      "Over 1,500 (Rust and unit on 3 systems, UI on Linux)": "1,500개 이상 (Rust와 단위 테스트는 3개 운영체제, 화면은 Linux)",
+      "Shows what changed between versions of a post": "게시물의 버전 사이에 바뀐 점을 표시",
+      "Yes, by channel": "지원, 채널별",
+      "Saved, listed, downloaded, also from comments": "저장, 목록 표시, 다운로드, 댓글에서도",
+      "Yes, any or all of them": "지원, 하나라도 또는 모두",
+      "Comic book files (CBZ) with title, artist and date": "제목, 작가, 날짜가 담긴 만화 파일(CBZ)",
+      "CBZ, no details": "CBZ, 정보 없음",
+      "Finds files the disk damaged, and gets them back": "디스크에서 손상된 파일을 찾아 다시 받기",
+      "Empty files": "빈 파일",
+      "Make a PDF of saved pictures": "저장한 그림으로 PDF 만들기",
+      "Text only": "텍스트만",
+      "6.5 MB zip (21 MB exe)": "zip 6.5 MB (exe 21 MB)",
       "392 MB zip": "zip 392 MB",
       "44 MB zip": "zip 44 MB",
       "18 MB exe + 131 MB `_internal.rar`": "exe 18 MB + `_internal.rar` 131 MB",
@@ -1205,7 +1219,7 @@
           ],
           [
             "src-tauri/src/hosts/",
-            "Mega(복호화 포함), Google Drive, Dropbox, Pixeldrain, GoFile, MediaFire"
+            "Mega(복호화 포함), Google Drive, Dropbox, Pixeldrain, MediaFire"
           ],
           ["src-tauri/src/net/", "HTTP 클라이언트, 요청 속도 제한기, 다운로드 속도 제한"],
           ["src-tauri/src/naming/", "이름 템플릿과 안전한 파일 이름"],

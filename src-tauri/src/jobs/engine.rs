@@ -2562,7 +2562,7 @@ impl Engine {
         progress: &Arc<Progress>,
     ) -> Result<Outcome, FetchError> {
         let http = self.client.http();
-        let files = match crate::hosts::resolve(&http, link, &item.passwords, cancel).await {
+        let files = match crate::hosts::resolve(&http, link, cancel).await {
             Ok(f) => f,
             Err(e) => return unresolved(e),
         };
@@ -3942,7 +3942,7 @@ fn unresolved(error: crate::hosts::HostError) -> Result<Outcome, FetchError> {
         HostError::Cancelled => Err(FetchError::Cancelled),
         HostError::NotFound => Err(FetchError::Status(404)),
         HostError::Unsupported => Ok(Outcome::Skipped(SkipReason::Empty)),
-        e @ (HostError::WrongKey | HostError::Locked) => Err(FetchError::Unusable(e.to_string())),
+        e @ HostError::WrongKey => Err(FetchError::Unusable(e.to_string())),
         HostError::Refused(m) | HostError::Network(m) => Err(FetchError::Network(m)),
     }
 }
@@ -7060,7 +7060,6 @@ mod tests {
         assert_eq!(failed(HostError::NotFound), FetchError::Status(404));
         // A wrong key is not tried again.
         assert!(!failed(HostError::WrongKey).retryable());
-        assert!(!failed(HostError::Locked).retryable());
         for error in [
             HostError::Refused("quota".into()),
             HostError::Network("quota".into()),
@@ -7453,13 +7452,13 @@ mod tests {
     fn the_parts_of_a_link_stay_while_another_download_needs_them() {
         let dir = tempfile::tempdir().unwrap();
         let core = core_at(dir.path(), "http://127.0.0.1:9");
-        let link = "https://gofile.io/d/abc";
+        let link = "https://mediafire.com/file/abc";
         let external = |folder: &str, url: &str| {
             let mut i = item(
                 "l",
                 ItemKind::External {
                     url: url.into(),
-                    host: crate::hosts::Host::Gofile,
+                    host: crate::hosts::Host::Mediafire,
                 },
             );
             i.path = folder.into();
@@ -7471,7 +7470,7 @@ mod tests {
         queue(
             &core,
             "other",
-            vec![external("A", "https://gofile.io/d/xyz")],
+            vec![external("A", "https://mediafire.com/file/xyz")],
         );
         queue(&core, "one", vec![external("A", link)]);
         queue(&core, "two", vec![external("A", link)]);

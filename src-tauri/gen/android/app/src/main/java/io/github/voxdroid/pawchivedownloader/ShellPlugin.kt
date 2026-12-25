@@ -479,7 +479,8 @@ class ShellPlugin(private val first: Activity) : Plugin(first) {
     activity.runOnUiThread {
       val board = activity.getSystemService(ClipboardManager::class.java)
       val text = board?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)
-        ?.coerceToText(activity)
+        // (Not coerceToText: that reads a whole file another app copied.)
+        ?.text
       val ret = JSObject()
       ret.put("text", text?.toString() ?: "")
       invoke.resolve(ret)

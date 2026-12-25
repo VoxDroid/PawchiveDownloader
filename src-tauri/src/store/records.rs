@@ -255,9 +255,7 @@ impl WatchEntry {
         // the page: after all that is known, only what the site added since is
         // new.
         if page.len() >= PAGE_SIZE as usize {
-            let last = page.iter().rposition(|p| {
-                self.seen_ids.contains(&p.id) || self.new_posts.iter().any(|n| n.id == p.id)
-            });
+            let last = page.iter().rposition(|p| self.knows(&p.id));
             // (A failed check says nothing of what came before it.)
             let checked = match self.error {
                 None => self.last_checked_at,
@@ -288,6 +286,11 @@ impl WatchEntry {
         let found = self.unseen(late);
         self.remember(late, &found);
         found
+    }
+
+    /// Whether a post was on a page before.
+    pub fn knows(&self, id: &String) -> bool {
+        self.seen_ids.contains(id) || self.new_posts.iter().any(|p| p.id == *id)
     }
 
     /// The posts that are neither seen nor among the new ones.

@@ -90,6 +90,7 @@
     padding: 0 22px;
   }
   .about strong {
+    overflow-wrap: anywhere;
     font-size: var(--fs-lg);
     font-weight: 700;
     line-height: 1.3;

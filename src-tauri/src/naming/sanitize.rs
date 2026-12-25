@@ -21,7 +21,7 @@ static RESERVED: LazyLock<Regex> = LazyLock::new(|| {
 // Extensions the shell treats as shortcuts or system hooks, and the one of
 // files that are still being written: `a.zip.part` is where `a.zip` grows.
 static SHELL_EXT: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)\.(lnk|local|scf|url|desktop|sys|cpl|cfg|ini|part)$").unwrap()
+    Regex::new(r"(?i)\.(lnk|local|scf|url|website|desktop|library-ms|searchconnector-ms|search-ms|theme|themepack|pif|sys|cpl|cfg|ini|part)$").unwrap()
 });
 static SPACES: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\s+").unwrap());
 
@@ -100,8 +100,9 @@ pub fn sanitize_segment(input: &str, fallback: &str) -> String {
     if value.is_empty() {
         value = fallback.to_string();
     }
+    // (`NUL .jpg` is the device, too, up to Windows 10.)
     let stem = value.split('.').next().unwrap_or(&value);
-    if RESERVED.is_match(stem) {
+    if RESERVED.is_match(stem.trim_end()) {
         value = format!("_{value}");
     }
     let marked = |mut value: String| {
@@ -348,10 +349,14 @@ mod reserved_tests {
 
     #[test]
     fn windows_also_reserves_superscript_device_names() {
-        for name in ["COM¹", "lpt²", "CONIN$", "conout$.txt"] {
+        for name in ["COM¹", "lpt²", "CONIN$", "conout$.txt", "NUL .jpg"] {
             assert_ne!(sanitize_segment(name, "_"), name, "{name}");
         }
         assert_eq!(sanitize_segment("COM10", "_"), "COM10");
+        // Explorer opens these by itself, or starts what they name.
+        for name in ["a.library-ms", "a.searchconnector-ms", "a.website", "a.PIF"] {
+            assert_eq!(sanitize_segment(name, "_"), format!("{name}_"));
+        }
     }
 
     #[test]

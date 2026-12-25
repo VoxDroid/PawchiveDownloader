@@ -289,6 +289,8 @@ export function filesDone({ stats: s }: JobSummary): number {
 
 export function overallProgress(jobs: readonly JobSummary[]): {
   active: number;
+  /** Those that wait for their turn. */
+  waiting: number;
   ratio: number;
   speed: number;
 } {
@@ -303,5 +305,6 @@ export function overallProgress(jobs: readonly JobSummary[]): {
     total += job.stats.total;
     speed += job.speed;
   }
-  return { active: running.length, ratio: total ? done / total : 0, speed };
+  const waiting = running.filter((j) => j.status === 'queued').length;
+  return { active: running.length, waiting, ratio: total ? done / total : 0, speed };
 }

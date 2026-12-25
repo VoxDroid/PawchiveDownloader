@@ -7,7 +7,7 @@
     "demoTitle": "Live demo: Pawchive Downloader",
     "notFoundTitle": "Page not found",
     "compareTitle": "How Pawchive Downloader compares",
-    "compareDescription": "Pawchive Downloader next to KToolBox, gallery-dl, kumono and the other Pawchive downloaders, feature by feature, with the sources it was checked against.",
+    "compareDescription": "Pawchive Downloader next to KToolBox, gallery-dl and the other Pawchive downloaders, feature by feature, with the sources it was checked against.",
     "developTitle": "Build and develop Pawchive Downloader",
     "developDescription": "Set up Pawchive Downloader from source: what you need on Windows, macOS and Linux, running it, the tests, building installers and the Android APK, translating and contributing."
   },
@@ -50,7 +50,7 @@
   },
   "pitch": {
     "title": "Paste a link, or just type a name.",
-    "body": "Pick exactly what you want, and a polite, resumable, checksum-verified download engine takes it from there, in the background, from the tray. Links to Mega, Google Drive, Dropbox, Pixeldrain, GoFile and MediaFire in a post come along too, decrypted and unpacked on your computer with the passwords the post mentions."
+    "body": "Pick exactly what you want, and a polite, resumable, checksum-verified download engine takes it from there, in the background, from the tray. Links to Mega, Google Drive, Dropbox, Pixeldrain and MediaFire in a post come along too, decrypted and unpacked on your computer with the passwords the post mentions."
   },
   "glance": {
     "title": "At a glance",
@@ -60,11 +60,11 @@
         "small": "sites: Pawchive, Kemono and Coomer, old kemono.su and coomer.su links included"
       },
       {
-        "big": "7",
+        "big": "5",
         "small": "outside hosts, Mega decrypted on your computer"
       },
       {
-        "big": "6 MB",
+        "big": "6.5 MB",
         "small": "the Windows installer download"
       },
       {
@@ -236,7 +236,7 @@
           {
             "icon": "external",
             "title": "Outside hosts",
-            "body": "Files a post shares on Mega, Google Drive, Dropbox, Pixeldrain, GoFile and MediaFire are downloaded with the post."
+            "body": "Files a post shares on Mega, Google Drive, Dropbox, Pixeldrain and MediaFire are downloaded with the post."
           },
           {
             "icon": "folderZip",
@@ -465,10 +465,6 @@
         "body": "Files and lists."
       },
       {
-        "name": "GoFile",
-        "body": "Shared folders."
-      },
-      {
         "name": "MediaFire",
         "body": "Shared files."
       },
@@ -609,7 +605,8 @@
     "kinds": {
       "app": "Desktop and Android app",
       "desktop": "Desktop app",
-      "cli": "Command line"
+      "cli": "Command line",
+      "cliweb": "Command line and web UI"
     },
     "off": "Turned off for now",
     "rows": {
@@ -1007,7 +1004,7 @@
           ],
           [
             "src-tauri/src/hosts/",
-            "Mega (with decryption), Google Drive, Dropbox, Pixeldrain, GoFile and MediaFire"
+            "Mega (with decryption), Google Drive, Dropbox, Pixeldrain and MediaFire"
           ],
           ["src-tauri/src/net/", "The HTTP client, the rate limiter and the speed limit"],
           ["src-tauri/src/naming/", "Name templates and safe file names"],

@@ -963,6 +963,11 @@ pub fn import_backup<Rt: Runtime>(
         let current = core.settings();
         let mut next = settings::merge(&current, &backup.settings);
         keep_usable_folder(&mut next, &current);
+        // Tor or a proxy set here stays: without it the next request would
+        // go out directly, without a word.
+        if current.proxy != Default::default() {
+            next.proxy = current.proxy;
+        }
         core.apply_settings(next)?
     };
     crate::app::emit(&app, "settings", &next);
@@ -3284,6 +3289,8 @@ mod tests {
         let mut backup: Value = serde_json::from_str(&read(&file)).unwrap();
         assert_eq!(backup["app"], "Pawchive Downloader");
         backup["settings"]["downloadDir"] = json!(blocked_folder(&new));
+        let proxy = json!({ "mode": "custom", "url": "http://127.0.0.1:8123" });
+        backup["settings"]["proxy"] = proxy.clone();
         backup["watch"][0]["options"]["downloadDir"] = json!(text(&new.dir.path().join("a-file")));
         // An entry that is in it twice counts once.
         for list in ["favorites", "history"] {
@@ -3292,6 +3299,8 @@ mod tests {
         }
         std::fs::write(&file, backup.to_string()).unwrap();
 
+        // (The test rig itself connects directly.)
+        new.core.settings.write().proxy = Default::default();
         let announced = events(&new.app, "settings");
         let report = new.ok("import_backup", json!({ "path": text(&file) }));
         assert_eq!(report, json!({ "watch": 1, "favorites": 1, "history": 2 }));
@@ -3306,7 +3315,14 @@ mod tests {
             .message
             .starts_with("Restored a backup: 1 watched creators")));
 
+        // The proxy of the file is taken over once, not in place of one that
+        // is set here.
+        let proxy_now = || serde_json::to_value(&new.core.settings().proxy).unwrap();
+        assert_eq!(proxy_now(), proxy);
+        backup["settings"]["proxy"] = json!({ "mode": "none", "url": "" });
+        std::fs::write(&file, backup.to_string()).unwrap();
         let again = new.ok("import_backup", json!({ "path": text(&file) }));
+        assert_eq!(proxy_now(), proxy);
         assert_eq!(again, json!({ "watch": 0, "favorites": 0, "history": 0 }));
         std::fs::write(&file, "{}").unwrap();
         assert_eq!(

@@ -90,10 +90,9 @@ fn is_file_host(url: &Url) -> bool {
             || url.path().contains("/file/")
             || crate::hosts::google_doc(url.as_str()).is_some();
     }
-    host.split('.')
-        .rev()
-        .nth(1)
-        .is_some_and(|name| FILE_HOST_NAMES.contains(&name))
+    let name = host.split('.').rev().nth(1);
+    // (Not `bunkr.local`, which is somebody's home network.)
+    name.is_some_and(|name| FILE_HOST_NAMES.contains(&name)) && crate::hosts::is_public_host(url)
 }
 
 fn clean(raw: &str) -> Option<Url> {
@@ -227,7 +226,7 @@ mod tests {
         let html = r#"<p>Full set: <a href="https://mega.nz/folder/abc#key">mega</a></p>
             <p>Mirror https://drive.google.com/file/d/xyz/view?usp=sharing.</p>
             <p>https://mega.nz/folder/abc#key and https://www.dropbox.com/s/q/a.zip?dl=0</p>
-            <p>https://bunkr.si/a/zz https://twitter.com/me https://docs.google.com/forms/d/1AbCdEfGhIjK</p>
+            <p>https://bunkr.si/a/zz http://bunkr.local/a.zip https://twitter.com/me https://docs.google.com/forms/d/1AbCdEfGhIjK</p>
             <p>https://docs.google.com/file/d/2</p>
             <p>https://docs.google.com/document/d/1AbCdEfGhIjK/edit</p>"#;
         assert_eq!(

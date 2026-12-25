@@ -1,6 +1,7 @@
 //! Turns posts into download items.
 
 use std::collections::{HashMap, HashSet};
+use std::path::Path;
 use std::sync::LazyLock;
 
 use chrono::Datelike;
@@ -131,8 +132,9 @@ pub(crate) fn escape_html(text: &str) -> String {
 }
 
 /// A post is a stranger's page: opened from the disk it shows its text and
-/// pictures, and runs nothing.
-const NO_SCRIPTS: &str = "default-src 'none'; img-src * data: file:; media-src * data: file:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'";
+/// pictures, and runs nothing. Nor does it open files: on Windows a picture at
+/// `//server/share` would sign in to that server (`*` allows that, too).
+const NO_SCRIPTS: &str = "default-src 'none'; img-src https: http: data:; media-src https: http: data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'";
 
 fn content_html_document(post: &Post) -> String {
     // (Nor does it lead on to another page by itself.)
@@ -596,9 +598,24 @@ fn plan_items(
         && planned
             .iter()
             .all(|p| p.skip == Some(SkipReason::Duplicate));
+    // When posts share a folder (no post-specific part in the template),
+    // each post's text gets its id in the name so they do not collide.
+    let shared_folder = !per_post_folder(&options.folder_template);
+    // The id goes into a file name here, so it is cleaned like one: an id
+    // such as `../x` must not lead out of the download folder.
+    let safe_id = sanitize_segment(&post.id, "post");
+    let text_name = |name: &str| match shared_folder {
+        true => format!("{safe_id}_{name}"),
+        false => name.to_string(),
+    };
+    // Files that are all here have their texts beside them, unless those were
+    // not wanted then, or failed. (Files moved elsewhere get no folder with
+    // nothing but texts.)
+    let dir = Path::new(&options.download_dir).join(&folder);
+    let wanted =
+        |name: &str| !already_saved || (dir.is_dir() && !dir.join(text_name(name)).exists());
     // (A post can be nothing but a video from elsewhere.)
-    let has_content =
-        !already_saved && (post.embed.is_some() || !html_to_text(&post.content_html).is_empty());
+    let has_content = post.embed.is_some() || !html_to_text(&post.content_html).is_empty();
     // The thumbnail mode always keeps the description, like KemonoDownloader's.
     let content = if thumbnails && options.save_content == ContentFormat::None {
         ContentFormat::Txt
@@ -607,27 +624,18 @@ fn plan_items(
     };
     if has_content {
         texts = post_texts(post, content);
+        texts.retain(|(name, _)| wanted(name));
     }
     if options.save_metadata {
         texts.push(("post.json", metadata_json(post, creator)));
     }
-    if options.save_links && options.mode != DownloadMode::Links && !already_saved {
+    if options.save_links && options.mode != DownloadMode::Links && wanted("links.txt") {
         if let Some(text) = links_text(&post.title, &post.url, &post.links, &post.passwords) {
             texts.push(("links.txt", text));
         }
     }
-    // When posts share a folder (no post-specific part in the template),
-    // each post's text gets its id in the name so they do not collide.
-    let shared_folder = !per_post_folder(&options.folder_template);
-    // The id goes into a file name here, so it is cleaned like one: an id
-    // such as `../x` must not lead out of the download folder.
-    let safe_id = sanitize_segment(&post.id, "post");
     let text_item = |name: &str, text: &String| {
-        let file = if shared_folder {
-            format!("{safe_id}_{name}")
-        } else {
-            name.to_string()
-        };
+        let file = text_name(name);
         base_item(
             post,
             format!("{}:{name}", post.id),
@@ -1432,6 +1440,8 @@ mod tests {
         };
         let html = content_html_document(&hostile);
         assert!(html.contains("&lt;META http-equiv"), "{html}");
+        // `*` would let it open files, on other computers of the network too.
+        assert!(html.contains("img-src https: http: data:; media-src https: http: data:;"));
         assert_eq!(
             text("content.txt"),
             format!("{}\n{}\n\nBody\n", p.title, p.url)
@@ -1439,6 +1449,35 @@ mod tests {
         let only = options(|s| s.save_content = ContentFormat::Html);
         let items = plan_post(&p, None, &only, None, &HashSet::new(), 0);
         assert!(items.iter().all(|i| i.label != "content.txt"));
+    }
+
+    #[test]
+    fn missing_texts_are_saved_beside_files_that_are_there() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut p = post();
+        p.links = vec!["https://mega.nz/file/a#b".into()];
+        let known: HashSet<String> = p.files.iter().filter_map(|f| f.hash.clone()).collect();
+        p.files.retain(|f| f.hash.is_some());
+        let mut opts = options(|s| {
+            s.save_content = ContentFormat::Txt;
+            s.save_links = true;
+        });
+        opts.download_dir = dir.path().to_string_lossy().into_owned();
+        let texts = || -> Vec<String> {
+            let items = plan_post(&p, None, &opts, None, &known, 0);
+            let of = |i: &Item| matches!(i.kind, ItemKind::Text { .. }).then(|| i.path.clone());
+            items.iter().filter_map(of).collect()
+        };
+        // The files are somewhere else: no folder with only texts in it.
+        assert_eq!(texts(), Vec::<String>::new());
+        let ctx = cleaned_context(&p, None, None, &opts, 0);
+        let folder = build_folder_path(&opts.folder_template, &ctx);
+        let there = dir.path().join(&folder);
+        std::fs::create_dir_all(&there).unwrap();
+        let both = ["content.txt", "links.txt"].map(|name| format!("{folder}/{name}"));
+        assert_eq!(texts(), both);
+        std::fs::write(there.join("content.txt"), "as it was").unwrap();
+        assert_eq!(texts(), both[1..]);
     }
 
     #[test]

@@ -50,15 +50,22 @@
       entries = [...entries.slice(-1999), entry];
     }),
   );
-  onMount(async () => {
-    const before = await api.getLogs().catch((e: unknown) => {
-      toast(describeError(e), 'error');
-      return [];
-    });
-    // A line written while these were read is in both.
-    const known = new Set(before.map((e) => e.id));
-    entries = [...before, ...entries.filter((e) => !known.has(e.id))];
-  });
+  let loading = $state(true);
+  let failed = $state('');
+  async function load() {
+    loading = true;
+    failed = '';
+    try {
+      const before = await api.getLogs();
+      // A line written while these were read is in both.
+      const known = new Set(before.map((e) => e.id));
+      entries = [...before, ...entries.filter((e) => !known.has(e.id))];
+    } catch (e) {
+      failed = describeError(e);
+    }
+    loading = false;
+  }
+  onMount(() => void load());
 
   $effect(() => {
     if (!follow) return;
@@ -168,7 +175,13 @@
       </div>
     {/snippet}
     {#snippet empty()}
-      <Empty compact icon="logs" title={t('logs.empty')} />
+      {#if failed}
+        <Empty compact icon="error" title={t('common.loadFailed')} body={failed}>
+          <Button icon="retry" onclick={load}>{t('common.retry')}</Button>
+        </Empty>
+      {:else}
+        <Empty compact icon="logs" title={loading ? t('common.loading') : t('logs.empty')} />
+      {/if}
     {/snippet}
   </VirtualList>
 </div>

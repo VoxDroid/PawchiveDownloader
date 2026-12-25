@@ -87,7 +87,7 @@
         <span class="state mono-num truncate">
           {t(`status.${job.status}`)}
           {#if job.stats.total}<span class="faint">
-              {Math.floor(done(job))} / {job.stats.total}
+              {fmt.number(Math.floor(done(job)))} / {fmt.number(job.stats.total)}
             </span>{/if}
         </span>
         <span class="mono-num">

@@ -17,10 +17,11 @@ use records::{Favorite, HistoryEntry, WatchEntry};
 
 pub struct Store {
     conn: Mutex<Connection>,
-    /// Rows of the queue and the watchlist that could not be read (written
-    /// by a newer version, say), as `table:id`. They are left in place when
-    /// the table is saved, instead of being deleted with it.
-    unreadable: Mutex<HashSet<String>>,
+    /// Rows of the queue and the watchlist that were read or written here, as
+    /// `table:id`. Only these are deleted when they are no longer in a list that
+    /// is saved: others could not be read (written by a newer version, or
+    /// the disk failed just then) and stay.
+    read: Mutex<HashSet<String>>,
 }
 
 #[derive(Debug, Clone, Copy, Default, serde::Serialize)]
@@ -131,7 +132,7 @@ impl Store {
         conn.execute_batch(SCHEMA)?;
         Ok(Self {
             conn: Mutex::new(conn),
-            unreadable: Mutex::new(HashSet::new()),
+            read: Mutex::new(HashSet::new()),
         })
     }
 
@@ -164,6 +165,7 @@ impl Store {
 
     pub fn load_jobs(&self) -> Vec<Job> {
         self.list_keyed("jobs", "SELECT id, data FROM jobs ORDER BY position")
+            .unwrap_or_default()
     }
 
     /// Replaces the saved queue in one transaction.
@@ -178,6 +180,7 @@ impl Store {
                 params![job.id, i as i64, data],
             )
             .map_err(err)?;
+            self.read.lock().insert(format!("jobs:{}", job.id));
         }
         tx.commit().map_err(err)
     }
@@ -193,8 +196,10 @@ impl Store {
                     "INSERT INTO jobs (id, position, data) VALUES (?1, 0, ?2) ON CONFLICT(id) DO UPDATE SET data = excluded.data",
                 )
                 .map_err(err)?;
+            let mut read = self.read.lock();
             for (id, json) in changed {
                 upsert.execute(params![id, json]).map_err(err)?;
+                read.insert(format!("jobs:{id}"));
             }
             let mut position = tx
                 .prepare_cached("UPDATE jobs SET position = ?2 WHERE id = ?1")
@@ -208,10 +213,9 @@ impl Store {
                 rows.filter_map(|r| r.ok()).collect()
             };
             let keep: HashSet<&String> = order.iter().collect();
-            let unreadable = self.unreadable.lock();
             for id in existing
                 .iter()
-                .filter(|id| !keep.contains(id) && !unreadable.contains(&format!("jobs:{id}")))
+                .filter(|id| !keep.contains(id) && read.contains(&format!("jobs:{id}")))
             {
                 tx.execute("DELETE FROM jobs WHERE id = ?1", [id])
                     .map_err(err)?;
@@ -689,13 +693,19 @@ impl Store {
     // ------------------------------------------------------------ watchlist
 
     pub fn list_watch(&self) -> Vec<WatchEntry> {
+        self.read_watch().unwrap_or_default()
+    }
+
+    /// The watchlist, to be changed: an error when it cannot be read now, so
+    /// nobody takes that for an empty one.
+    pub fn read_watch(&self) -> Result<Vec<WatchEntry>> {
         self.list_keyed("watch", "SELECT key, data FROM watch ORDER BY position")
     }
 
     pub fn save_watch(&self, entries: &[WatchEntry]) -> Result<()> {
-        // Always the database first, then `unreadable` (as `sync_jobs`).
+        // Always the database first, then `read` (as `sync_jobs`).
         let mut conn = self.conn.lock();
-        let mut unreadable = self.unreadable.lock();
+        let mut read = self.read.lock();
         let tx = conn.transaction().map_err(err)?;
         let existing: Vec<String> = {
             let mut stmt = tx.prepare("SELECT key FROM watch").map_err(err)?;
@@ -704,7 +714,7 @@ impl Store {
         };
         for key in existing
             .iter()
-            .filter(|k| !unreadable.contains(&format!("watch:{k}")))
+            .filter(|k| read.contains(&format!("watch:{k}")))
         {
             tx.execute("DELETE FROM watch WHERE key = ?1", [key])
                 .map_err(err)?;
@@ -719,7 +729,7 @@ impl Store {
         }
         tx.commit().map_err(err)?;
         for e in entries {
-            unreadable.remove(&format!("watch:{}", e.key));
+            read.insert(format!("watch:{}", e.key));
         }
         Ok(())
     }
@@ -822,28 +832,25 @@ impl Store {
         }
     }
 
-    /// Rows of `table` (`SELECT id, data`) that can be read; the others are
-    /// noted, so saving the table keeps them.
-    fn list_keyed<T: DeserializeOwned>(&self, table: &str, sql: &str) -> Vec<T> {
-        let rows: Vec<(String, String)> = {
-            let conn = self.conn.lock();
-            let Ok(mut stmt) = conn.prepare(sql) else {
-                return vec![];
-            };
-            stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
-                .map(|rows| rows.filter_map(|r| r.ok()).collect())
-                .unwrap_or_default()
-        };
-        let mut unreadable = self.unreadable.lock();
-        rows.into_iter()
-            .filter_map(|(id, data)| match serde_json::from_str(&data) {
-                Ok(value) => Some(value),
-                Err(_) => {
-                    unreadable.insert(format!("{table}:{id}"));
-                    None
-                }
+    /// Rows of `table` (`SELECT id, data`) that can be read. They are noted:
+    /// saving the table removes no others. An error when the disk fails.
+    fn list_keyed<T: DeserializeOwned>(&self, table: &str, sql: &str) -> Result<Vec<T>> {
+        let conn = self.conn.lock();
+        let mut stmt = conn.prepare(sql).map_err(err)?;
+        let text = |r: &rusqlite::Row, i| r.get::<_, String>(i).unwrap_or_default();
+        let rows = stmt
+            .query_map([], |r| Ok((text(r, 0), text(r, 1))))
+            .and_then(|rows| rows.collect::<rusqlite::Result<Vec<_>>>())
+            .map_err(err)?;
+        let mut read = self.read.lock();
+        Ok(rows
+            .into_iter()
+            .filter_map(|(id, data)| {
+                let value = serde_json::from_str(&data).ok()?;
+                read.insert(format!("{table}:{id}"));
+                Some(value)
             })
-            .collect()
+            .collect())
     }
 
     fn list_json<T: DeserializeOwned>(&self, sql: &str) -> Vec<T> {
@@ -875,6 +882,16 @@ mod tests {
         /// Runs SQL on the library, to damage it for a test.
         pub(crate) fn sql(&self, sql: &str) {
             self.conn.lock().execute_batch(sql).unwrap();
+        }
+
+        /// Makes reading `table` fail, as a failing disk does, or work again.
+        pub(crate) fn break_reads(&self, table: &str, broken: bool) {
+            let away = format!("{table}_away");
+            let (from, to) = match broken {
+                true => (table, &away[..]),
+                false => (&away[..], table),
+            };
+            self.sql(&format!("ALTER TABLE {from} RENAME TO {to}"));
         }
 
         /// Refuses every change to `table`.
@@ -1040,6 +1057,41 @@ mod hardening_tests {
             .unwrap();
         assert!(marked.is_none());
         assert!(store.list_favorites().is_empty());
+    }
+
+    /// The disk fails while the queue is read at the start: what was not seen
+    /// is not taken for removed when the queue is saved.
+    #[test]
+    fn what_could_not_be_read_is_not_deleted_later() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("library.db");
+        let watched = WatchEntry::new("patreon", "1", None, "Cat", 0);
+        let store = Store::open(&path).unwrap();
+        store
+            .sync_jobs(&["old".into()], &[("old".into(), "{}".into())])
+            .unwrap();
+        store.save_watch(std::slice::from_ref(&watched)).unwrap();
+        drop(store);
+        let store = Store::open(&path).unwrap();
+        for table in ["jobs", "watch"] {
+            store.break_reads(table, true);
+        }
+        assert!(store.load_jobs().is_empty() && store.read_watch().is_err());
+        for table in ["jobs", "watch"] {
+            store.break_reads(table, false);
+        }
+        store.sync_jobs(&[], &[]).unwrap();
+        store.save_watch(&[]).unwrap();
+        let counts = |table: &str| -> i64 {
+            let sql = format!("SELECT COUNT(*) FROM {table}");
+            let conn = store.conn.lock();
+            conn.query_row(&sql, [], |r| r.get(0)).unwrap()
+        };
+        assert_eq!((counts("jobs"), counts("watch")), (1, 1));
+        // Read again, it can be removed.
+        assert_eq!(store.list_watch(), [watched]);
+        store.save_watch(&[]).unwrap();
+        assert_eq!(counts("watch"), 0);
     }
 
     #[test]
