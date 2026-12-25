@@ -40,10 +40,10 @@
       .sort((a, b) => b[1] - a[1]),
   );
   const kindPeak = $derived(Math.max(1, ...kinds.map(([, n]) => n)));
-  const monthLabel = (month: string) => {
+  const monthLabel = (month: string, length: 'short' | 'narrow' = 'short') => {
     const [y, m] = month.split('-').map(Number);
     return new Date(y!, m! - 1, 1).toLocaleDateString(app.locale.replace('_', '-'), {
-      month: 'short',
+      month: length,
     });
   };
 
@@ -93,11 +93,17 @@
 {:else}
   <Numbers
     items={[
-      { value: stats.files.toLocaleString(), label: t('stats.files') },
+      { value: stats.files.toLocaleString(), label: t('stats.filesOf', { count: stats.files }) },
       { value: fmt.bytes(stats.bytes), label: t('stats.size') },
-      { value: stats.posts.toLocaleString(), label: t('stats.posts') },
-      { value: stats.creators.toLocaleString(), label: t('stats.creators') },
-      { value: stats.downloads.toLocaleString(), label: t('stats.downloads') },
+      { value: stats.posts.toLocaleString(), label: t('stats.postsOf', { count: stats.posts }) },
+      {
+        value: stats.creators.toLocaleString(),
+        label: t('stats.creatorsOf', { count: stats.creators }),
+      },
+      {
+        value: stats.downloads.toLocaleString(),
+        label: t('stats.downloadsOf', { count: stats.downloads }),
+      },
     ]}
   />
   {#if stats.firstAt}
@@ -128,7 +134,10 @@
               class:zero={m.bytes === 0}
               style:height="{Math.max(m.bytes ? 2 : 0, (m.bytes / peak) * 100)}%"
             ></span>
-            <span class="axis">{monthLabel(m.month)}</span>
+            <span class="axis">
+              <span class="name">{monthLabel(m.month)}</span>
+              <span class="letter" aria-hidden="true">{monthLabel(m.month, 'narrow')}</span>
+            </span>
           </div>
         {/each}
       </div>
@@ -282,9 +291,18 @@
   }
   .axis {
     position: absolute;
-    bottom: -28px;
+    inset: auto 0 -28px;
+    text-align: center;
     font-size: var(--fs-sm);
     color: var(--text-dim);
+  }
+  /* A phone has room for their first letters. */
+  .letter,
+  :global(.phone) .axis .name {
+    display: none;
+  }
+  :global(.phone) .axis .letter {
+    display: inline;
   }
   .tip {
     position: absolute;

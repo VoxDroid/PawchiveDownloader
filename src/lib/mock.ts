@@ -1401,6 +1401,7 @@ export function createMockBackend(): Backend {
     open_notification_settings: () => undefined,
     set_system_bars: () => undefined,
     set_immersive: () => undefined,
+    copied_text: () => '',
     check_updates: () => ({
       current: VERSION,
       latest: VERSION,

@@ -93,6 +93,24 @@ async function openIn(page: Page, text: string) {
   await page.locator('.linkbar input').press('Enter');
 }
 
+/** Words of titles and menus that go on in a second line. */
+const broken = (page: Page) =>
+  page.evaluate(() => {
+    const found: string[] = [];
+    const range = document.createRange();
+    for (const el of document.querySelectorAll('h1 span, [data-fit], .tab-label')) {
+      const node = el.firstChild;
+      if (!(node instanceof Text) || !el.checkVisibility()) continue;
+      for (const word of node.data.matchAll(/[\p{Script=Latin}\p{Script=Cyrillic}]+/gu)) {
+        range.setStart(node, word.index);
+        range.setEnd(node, word.index + word[0].length);
+        const lines = new Set([...range.getClientRects()].map((r) => Math.round(r.top)));
+        if (lines.size > 1) found.push(`broken: ${word[0]}`);
+      }
+    }
+    return found;
+  });
+
 /** The demo's pictures, but as tall as the ones of the site can be. */
 const tall = (page: Page) =>
   page.evaluate(() => {
@@ -130,10 +148,11 @@ for (const language of ['en', 'de', 'es', 'fr', 'ja', 'ko', 'pt_BR', 'ru', 'zh_C
 }
 
 /** As Android's text size does it: every text grows, and nothing else. */
-const enlarge = (page: Page, by: number) =>
-  page.evaluate((by) => {
+async function enlarge(page: Page, by: number) {
+  await page.evaluate((by) => {
     const all = [...document.querySelectorAll<HTMLElement>('#app, #app *')];
-    const texts = all.filter((el) => el instanceof HTMLElement);
+    // (What shrinks to its place follows the box it is in, and does so again.)
+    const texts = all.filter((el) => el instanceof HTMLElement && !el.matches('[data-fit]'));
     for (const el of texts) {
       el.style.removeProperty('font-size');
       el.style.removeProperty('line-height');
@@ -148,6 +167,11 @@ const enlarge = (page: Page, by: number) =>
       if (line) el.style.setProperty('line-height', `${line * by}px`, 'important');
     });
   }, by);
+  const { width, height } = page.viewportSize()!;
+  await page.setViewportSize({ width: width - 2, height });
+  await page.setViewportSize({ width, height });
+  await page.waitForTimeout(100);
+}
 
 for (const language of ['en', 'de', 'es', 'fr', 'ja', 'ko', 'pt_BR', 'ru', 'zh_CN']) {
   test(`every word fits a phone: ${language}`, async ({ page }) => {
@@ -158,7 +182,8 @@ for (const language of ['en', 'de', 'es', 'fr', 'ja', 'ko', 'pt_BR', 'ru', 'zh_C
       const note = async (id: string) => {
         await page.waitForTimeout(400);
         if (larger > 1) await enlarge(page, larger);
-        for (const words of await cut(page)) wrong.push(`${width} x${larger} ${id}: ${words}`);
+        for (const words of [...(await cut(page)), ...(await broken(page))])
+          wrong.push(`${width} x${larger} ${id}: ${words}`);
       };
       await page.setViewportSize({ width, height });
       await page.goto(`/?platform=android&lang=${language}`);
@@ -166,6 +191,9 @@ for (const language of ['en', 'de', 'es', 'fr', 'ja', 'ko', 'pt_BR', 'ru', 'zh_C
         await page.evaluate((hash) => (location.hash = hash), id);
         await note(id);
       }
+      await page.locator('nav.tabs button').last().click();
+      await note('more');
+      await page.keyboard.press('Escape');
       await page.evaluate(() => (location.hash = 'browse'));
       for (const link of OPENED) {
         await openIn(page, link);

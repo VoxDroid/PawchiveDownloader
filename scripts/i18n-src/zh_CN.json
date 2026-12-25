@@ -328,9 +328,6 @@
   "nav.stats": "统计",
   "stats.files": "文件",
   "stats.size": "大小",
-  "stats.posts": "帖子",
-  "stats.creators": "创作者",
-  "stats.downloads": "下载任务",
   "stats.since": "起始于",
   "stats.emptyTitle": "还没有下载任何内容",
   "stats.emptyBody": "完成的下载会统计在这里。",
@@ -755,5 +752,9 @@
   "links.notAdded": "{count} 个链接无法添加。第一个问题：{error}",
   "jobs.nothingNew": "没有新内容：{count} 个文件都已在下载文件夹中。",
   "source.empty": "这个文件是空的，无法判断它来自哪里。",
-  "batch.useless": "{count} 个链接不指向帖子或创作者"
+  "batch.useless": "{count} 个链接不指向帖子或创作者",
+  "stats.filesOf": "文件",
+  "stats.postsOf": "帖子",
+  "stats.creatorsOf": "创作者",
+  "stats.downloadsOf": "下载任务"
 }

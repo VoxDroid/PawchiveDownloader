@@ -713,6 +713,31 @@ impl Engine {
 
     // ------------------------------------------------------------ queries
 
+    /// Whether files wait for the network while none comes in. One that is
+    /// tried again waits on until something arrives.
+    pub fn waits_for_network(&self) -> bool {
+        let state = self.state.lock();
+        let mut waits = false;
+        for job in state
+            .jobs
+            .iter()
+            .filter(|j| matches!(j.status, JobStatus::Queued | JobStatus::Running))
+        {
+            for item in &job.items {
+                if item.status == ItemStatus::Active {
+                    let active = state.active.get(&key(&job.id, &item.id));
+                    let bytes = active.map_or(0, |a| a.progress.get().0);
+                    if item.waits == 0 || bytes > item.bytes {
+                        return false;
+                    }
+                }
+                waits |= item.waits > 0
+                    && matches!(item.status, ItemStatus::Active | ItemStatus::Pending);
+            }
+        }
+        waits
+    }
+
     pub fn summaries(&self) -> Vec<JobSummary> {
         let mut state = self.state.lock();
         let state = &mut *state;
@@ -2447,6 +2472,7 @@ impl Engine {
             Ok(Ok(super::extract::Extracted::Done(folder))) => {
                 self.log
                     .info(format!("Unpacked {name} into {}", folder.display()));
+                self.hooks.read().saved(&folder);
                 if options.extract_archives == "delete" {
                     let _ = tokio::fs::remove_file(target).await;
                 }
@@ -2963,6 +2989,7 @@ impl Engine {
                     Err(FetchError::RateLimited(d)) => sleep_cancel(d, cancel).await?,
                     Err(FetchError::Offline) if offline_waits < OFFLINE_WAITS => {
                         offline_waits += 1;
+                        let _said = self.client.waits_for_network();
                         sleep_cancel(Duration::from_millis(OFFLINE_RETRY_MS as u64), cancel)
                             .await?;
                     }
@@ -4618,6 +4645,55 @@ mod tests {
             assert!(out.join(id).join("mine.png").exists(), "{id}");
         }
         assert!(out.join("finished/a.png.part").exists());
+    }
+
+    #[test]
+    fn files_wait_for_the_network_until_something_arrives() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_at(dir.path(), "http://127.0.0.1:9");
+        let engine = &core.engine;
+        assert!(!engine.waits_for_network());
+        let mut done = file("done.png", None);
+        done.status = ItemStatus::Done;
+        queue(
+            &core,
+            "job",
+            vec![done, file("a.png", None), file("b.png", None)],
+        );
+        let run = |id: &str, bytes: u64| {
+            engine.with_item("job", id, |i| i.status = ItemStatus::Active);
+            let progress = Progress::new();
+            progress.base.store(bytes, Ordering::Relaxed);
+            engine.state.lock().active.insert(
+                key("job", id),
+                Active {
+                    cancel: CancellationToken::new(),
+                    stop: None,
+                    progress,
+                    label: id.into(),
+                    job_id: "job".into(),
+                    hash: None,
+                },
+            );
+        };
+        run("a.png", 0);
+        assert!(!engine.waits_for_network());
+        engine.settle("job", "a.png", Outcome::Failed(FetchError::Offline));
+        assert!(engine.waits_for_network());
+        assert!(core.queue_status().offline);
+        // Tried again, it still waits: nothing came yet.
+        run("a.png", 0);
+        assert!(engine.waits_for_network());
+        run("a.png", 10);
+        assert!(!engine.waits_for_network());
+        // One host may be out of reach while others are not.
+        engine.settle("job", "a.png", Outcome::Failed(FetchError::Offline));
+        run("b.png", 0);
+        assert!(!engine.waits_for_network());
+        engine.settle("job", "b.png", Outcome::Failed(FetchError::Offline));
+        assert!(engine.waits_for_network());
+        engine.act("job", JobAction::Pause);
+        assert!(!engine.waits_for_network());
     }
 
     #[test]

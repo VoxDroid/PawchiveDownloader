@@ -759,7 +759,7 @@
           aria-label={t('nav.more')}
           transition:fly={{ y: 24, duration: motion(320), easing: spring }}
         >
-          <ul>
+          <ul use:fitText={app.locale}>
             {#each MORE as item (item.id)}
               <li>
                 <a
@@ -772,7 +772,7 @@
                   }}
                 >
                   <Icon name={item.icon} />
-                  <span class="label">{label(item.id)}</span>
+                  <span class="label" data-fit>{label(item.id)}</span>
                   {#if item.id === 'about' && app.update?.available}
                     <span class="badge ok"><Icon name="update" /></span>
                   {/if}

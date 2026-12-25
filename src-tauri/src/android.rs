@@ -205,6 +205,15 @@ pub async fn set_immersive(app: &AppHandle, on: bool) -> Result<(), String> {
         .map(|_| ())
 }
 
+/// The text that was copied last.
+pub async fn clipboard(app: &AppHandle) -> Result<String, String> {
+    #[derive(Deserialize)]
+    struct Copied {
+        text: String,
+    }
+    Ok(call::<Copied>(app, "clipboard", ()).await?.text)
+}
+
 #[derive(Serialize)]
 struct UriArgs<'a> {
     uri: &'a str,

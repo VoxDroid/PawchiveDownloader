@@ -889,9 +889,6 @@
   "nav.stats": "Statistics",
   "stats.files": "Files",
   "stats.size": "Size",
-  "stats.posts": "Posts",
-  "stats.creators": "Creators",
-  "stats.downloads": "Downloads",
   "stats.since": "Since",
   "stats.emptyTitle": "Nothing downloaded yet",
   "stats.emptyBody": "Finished downloads are counted here.",
@@ -1359,5 +1356,13 @@
   "links.notAdded_other": "{count} links could not be added. First problem: {error}",
   "source.empty": "This file is empty, so nothing can tell where it is from.",
   "batch.useless_one": "{count} link leads to no post or creator",
-  "batch.useless_other": "{count} links lead to no post or creator"
+  "batch.useless_other": "{count} links lead to no post or creator",
+  "stats.filesOf_one": "File",
+  "stats.filesOf_other": "Files",
+  "stats.postsOf_one": "Post",
+  "stats.postsOf_other": "Posts",
+  "stats.creatorsOf_one": "Creator",
+  "stats.creatorsOf_other": "Creators",
+  "stats.downloadsOf_one": "Download",
+  "stats.downloadsOf_other": "Downloads"
 }

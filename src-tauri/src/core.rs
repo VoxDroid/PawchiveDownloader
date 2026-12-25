@@ -321,7 +321,7 @@ impl Core {
             action_at,
             awake: self.awake.is_held(),
             down_sites: self.client.down_sites(),
-            offline: self.client.is_offline(),
+            offline: self.client.is_offline() || self.engine.waits_for_network(),
         }
     }
 

@@ -898,9 +898,6 @@
   "nav.stats": "Statistiques",
   "stats.files": "Fichiers",
   "stats.size": "Taille",
-  "stats.posts": "Publications",
-  "stats.creators": "Créateurs",
-  "stats.downloads": "Téléchargements",
   "stats.since": "Depuis",
   "stats.emptyTitle": "Rien de téléchargé pour l'instant",
   "stats.emptyBody": "Les téléchargements terminés sont comptés ici.",
@@ -1456,5 +1453,17 @@
   "jobs.nothingNew_many": "Rien de nouveau : les {count} fichiers sont déjà dans le dossier de téléchargement.",
   "batch.useless_one": "{count} lien ne mène à aucune publication ni créateur",
   "batch.useless_other": "{count} liens ne mènent à aucune publication ni créateur",
-  "batch.useless_many": "{count} liens ne mènent à aucune publication ni créateur"
+  "batch.useless_many": "{count} liens ne mènent à aucune publication ni créateur",
+  "stats.filesOf_one": "Fichier",
+  "stats.filesOf_other": "Fichiers",
+  "stats.postsOf_one": "Publication",
+  "stats.postsOf_other": "Publications",
+  "stats.creatorsOf_one": "Créateur",
+  "stats.creatorsOf_other": "Créateurs",
+  "stats.downloadsOf_one": "Téléchargement",
+  "stats.downloadsOf_other": "Téléchargements",
+  "stats.filesOf_many": "Fichiers",
+  "stats.postsOf_many": "Publications",
+  "stats.creatorsOf_many": "Créateurs",
+  "stats.downloadsOf_many": "Téléchargements"
 }

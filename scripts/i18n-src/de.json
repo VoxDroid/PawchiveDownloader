@@ -343,9 +343,6 @@
   "nav.stats": "Statistik",
   "stats.files": "Dateien",
   "stats.size": "Größe",
-  "stats.posts": "Beiträge",
-  "stats.creators": "Creator",
-  "stats.downloads": "Downloads",
   "stats.since": "Seit",
   "stats.emptyTitle": "Noch nichts heruntergeladen",
   "stats.emptyBody": "Fertige Downloads werden hier gezählt.",
@@ -818,5 +815,9 @@
   "batch.useless": [
     "{count} Link führt zu keinem Beitrag oder Creator",
     "{count} Links führen zu keinem Beitrag oder Creator"
-  ]
+  ],
+  "stats.filesOf": ["Datei", "Dateien"],
+  "stats.postsOf": ["Beitrag", "Beiträge"],
+  "stats.creatorsOf": ["Creator", "Creator"],
+  "stats.downloadsOf": ["Download", "Downloads"]
 }

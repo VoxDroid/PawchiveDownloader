@@ -232,9 +232,15 @@
 <style>
   .setup {
     height: calc(100vh - var(--frame-h));
-    height: calc(100dvh - var(--frame-h));
     overflow-y: auto;
     background: var(--bg);
+  }
+  /* Not beside the line above: the build would leave out that one, and web
+     views before Chrome 108 have no such unit. */
+  @supports (height: 100dvh) {
+    .setup {
+      height: calc(100dvh - var(--frame-h));
+    }
   }
   .inner {
     max-width: 560px;

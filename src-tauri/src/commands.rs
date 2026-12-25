@@ -2024,6 +2024,18 @@ pub async fn set_system_bars<Rt: Runtime>(app: AppHandle<Rt>, dark: bool, color:
     }
 }
 
+/// Android: the text copied last. Elsewhere the page reads it itself.
+#[tauri::command]
+pub async fn copied_text<Rt: Runtime>(app: AppHandle<Rt>) -> R<String> {
+    #[cfg(target_os = "android")]
+    return crate::android::clipboard(shell_app(&app)?).await;
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = app;
+        Ok(String::new())
+    }
+}
+
 /// Android: a picture has the whole screen, without the system's bars.
 #[tauri::command]
 pub async fn set_immersive<Rt: Runtime>(app: AppHandle<Rt>, on: bool) -> R<()> {
@@ -3424,6 +3436,7 @@ mod tests {
             json!({ "dark": true, "color": "#0c0E13" }),
         );
         rig.ok("set_immersive", json!({ "on": true }));
+        assert_eq!(rig.ok("copied_text", json!({})), json!(""));
         for color in ["red", "#12345", "#12345g", "1234567"] {
             let args = json!({ "dark": false, "color": color });
             assert_eq!(rig.fail("set_system_bars", args), "invalid-color");

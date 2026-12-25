@@ -176,7 +176,7 @@ pub struct PawchiveClient {
 }
 
 /// A request that waits for the network, for as long as it does.
-struct Offline<'a>(&'a AtomicUsize);
+pub struct Offline<'a>(&'a AtomicUsize);
 
 impl<'a> Offline<'a> {
     fn begin(count: &'a AtomicUsize) -> Self {
@@ -207,6 +207,11 @@ impl PawchiveClient {
     /// Whether something waits for the network.
     pub fn is_offline(&self) -> bool {
         self.offline.load(Ordering::Relaxed) > 0
+    }
+
+    /// Says so for as long as the answer is kept.
+    pub fn waits_for_network(&self) -> Offline<'_> {
+        Offline::begin(&self.offline)
     }
 
     /// The site answered an API request.
@@ -735,7 +740,7 @@ impl PawchiveClient {
                     // an hour) instead of failing the whole scan.
                     if error.is_connect() && !waiting && offline < OFFLINE_WAITS {
                         offline += 1;
-                        without.get_or_insert_with(|| Offline::begin(&self.offline));
+                        without.get_or_insert_with(|| self.waits_for_network());
                         let delay = self.limiter.policy.backoff_cap.min(OFFLINE_WAIT);
                         self.retried(url, offline, delay, "no connection");
                         self.backoff_sleep(delay, cancel).await?;

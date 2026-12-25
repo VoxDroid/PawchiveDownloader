@@ -585,6 +585,10 @@
   .part {
     white-space: nowrap;
   }
+  /* With large text a date alone can be as wide as the screen. */
+  :global(.phone) .part {
+    white-space: normal;
+  }
   /* A long name wraps inside its button; the slash stays after it. */
   .part.creator {
     display: inline-flex;

@@ -898,9 +898,6 @@
   "nav.stats": "Statistik",
   "stats.files": "Dateien",
   "stats.size": "Größe",
-  "stats.posts": "Beiträge",
-  "stats.creators": "Creator",
-  "stats.downloads": "Downloads",
   "stats.since": "Seit",
   "stats.emptyTitle": "Noch nichts heruntergeladen",
   "stats.emptyBody": "Fertige Downloads werden hier gezählt.",
@@ -1359,5 +1356,13 @@
   "jobs.nothingNew_other": "Nichts Neues: Alle {count} Dateien sind schon im Download-Ordner.",
   "source.empty": "Diese Datei ist leer, also verrät nichts, woher sie kommt.",
   "batch.useless_one": "{count} Link führt zu keinem Beitrag oder Creator",
-  "batch.useless_other": "{count} Links führen zu keinem Beitrag oder Creator"
+  "batch.useless_other": "{count} Links führen zu keinem Beitrag oder Creator",
+  "stats.filesOf_one": "Datei",
+  "stats.filesOf_other": "Dateien",
+  "stats.postsOf_one": "Beitrag",
+  "stats.postsOf_other": "Beiträge",
+  "stats.creatorsOf_one": "Creator",
+  "stats.creatorsOf_other": "Creator",
+  "stats.downloadsOf_one": "Download",
+  "stats.downloadsOf_other": "Downloads"
 }

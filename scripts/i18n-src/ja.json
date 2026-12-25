@@ -328,9 +328,6 @@
   "nav.stats": "統計",
   "stats.files": "ファイル",
   "stats.size": "容量",
-  "stats.posts": "投稿",
-  "stats.creators": "クリエイター",
-  "stats.downloads": "ダウンロード",
   "stats.since": "開始日",
   "stats.emptyTitle": "まだ何もダウンロードしていません",
   "stats.emptyBody": "完了したダウンロードがここに集計されます。",
@@ -755,5 +752,9 @@
   "links.notAdded": "{count} 件のリンクを追加できませんでした。最初の問題: {error}",
   "jobs.nothingNew": "新しいものはありません。{count} 件すべてがダウンロードフォルダーにあります。",
   "source.empty": "このファイルは空なので、どこのものか分かりません。",
-  "batch.useless": "投稿やクリエイターのものではないリンク {count} 件"
+  "batch.useless": "投稿やクリエイターのものではないリンク {count} 件",
+  "stats.filesOf": "ファイル",
+  "stats.postsOf": "投稿",
+  "stats.creatorsOf": "クリエイター",
+  "stats.downloadsOf": "ダウンロード"
 }

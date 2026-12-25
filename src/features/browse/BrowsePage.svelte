@@ -209,11 +209,12 @@
 
   async function paste() {
     try {
-      const text = await navigator.clipboard.readText();
+      // (Android's web views keep it from pages.)
+      const text = isAndroid() ? await api.copiedText() : await navigator.clipboard.readText();
       if (text) {
         input = text.trim();
         void open(input);
-      }
+      } else field?.focus();
     } catch {
       field?.focus();
     }

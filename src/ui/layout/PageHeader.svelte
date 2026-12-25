@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
+  import { fitText } from '../actions/fitText';
   import Numbers from '../components/Numbers.svelte';
 
   type Fact = { value: string; label: string; hint?: string };
@@ -16,8 +17,8 @@
 </script>
 
 <header>
-  <div class="text">
-    <h1>{title}</h1>
+  <div class="text" use:fitText={title}>
+    <h1><span data-fit>{title}</span></h1>
     {#if facts?.length}<Numbers items={facts} small />{/if}
   </div>
   {#if actions}<div class="actions">{@render actions()}</div>{/if}
@@ -42,7 +43,7 @@
     flex-wrap: wrap;
     align-items: baseline;
     gap: 6px 32px;
-    min-width: min(min-content, 100%);
+    min-width: 0;
     flex: 1 1 320px;
   }
   h1 {
@@ -50,6 +51,11 @@
     font-weight: 800;
     letter-spacing: -0.03em;
     line-height: 1;
+    max-width: 100%;
+  }
+  /* Goes on in a second line; only a word too long for one shrinks it. */
+  h1 span {
+    display: block;
   }
   .actions {
     display: flex;

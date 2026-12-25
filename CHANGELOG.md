@@ -122,8 +122,8 @@ All notable changes to Pawchive Downloader. The format follows
   being tried again as if the host were busy.
 - "Download again" in the history gets what that download had: the picked files,
   its filters and its folder, not all files of the posts.
-- Without a connection the app says that it waits for the network. Lookups and
-  the check of the watchlist waited without a word.
+- Without a connection the app says that it waits for the network. Lookups, the
+  check of the watchlist and downloads under way waited without a word.
 - The history says in plain words why files failed, and why a download cannot be
   started again.
 - The watchlist no longer takes an old post for a new one when a newer post was
@@ -139,6 +139,10 @@ All notable changes to Pawchive Downloader. The format follows
   download stays where it was.
 - **Android: saved files show in the gallery** and in other apps' file pickers
   at once. Before, only a file manager listed them.
+- **Android: "Paste the link I copied"** pastes it. It only opened the keyboard.
+- Android: with a system web view too old for the app, it says so and closes,
+  instead of leaving a black screen. The bars of the system keep the colors of
+  the theme when Android makes the screen anew.
 - Android opens links to Discord servers of Kemono with the app. "Download
   finished" has the app's icon, and its kind has a name in your language in
   Android's settings.

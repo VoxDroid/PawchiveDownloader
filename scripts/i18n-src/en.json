@@ -334,9 +334,6 @@
   "nav.stats": "Statistics",
   "stats.files": "Files",
   "stats.size": "Size",
-  "stats.posts": "Posts",
-  "stats.creators": "Creators",
-  "stats.downloads": "Downloads",
   "stats.since": "Since",
   "stats.emptyTitle": "Nothing downloaded yet",
   "stats.emptyBody": "Finished downloads are counted here.",
@@ -800,5 +797,9 @@
   "batch.useless": [
     "{count} link leads to no post or creator",
     "{count} links lead to no post or creator"
-  ]
+  ],
+  "stats.filesOf": ["File", "Files"],
+  "stats.postsOf": ["Post", "Posts"],
+  "stats.creatorsOf": ["Creator", "Creators"],
+  "stats.downloadsOf": ["Download", "Downloads"]
 }

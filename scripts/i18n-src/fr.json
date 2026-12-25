@@ -340,9 +340,6 @@
   "nav.stats": "Statistiques",
   "stats.files": "Fichiers",
   "stats.size": "Taille",
-  "stats.posts": "Publications",
-  "stats.creators": "Créateurs",
-  "stats.downloads": "Téléchargements",
   "stats.since": "Depuis",
   "stats.emptyTitle": "Rien de téléchargé pour l'instant",
   "stats.emptyBody": "Les téléchargements terminés sont comptés ici.",
@@ -809,5 +806,9 @@
   "batch.useless": [
     "{count} lien ne mène à aucune publication ni créateur",
     "{count} liens ne mènent à aucune publication ni créateur"
-  ]
+  ],
+  "stats.filesOf": ["Fichier", "Fichiers"],
+  "stats.postsOf": ["Publication", "Publications"],
+  "stats.creatorsOf": ["Créateur", "Créateurs"],
+  "stats.downloadsOf": ["Téléchargement", "Téléchargements"]
 }

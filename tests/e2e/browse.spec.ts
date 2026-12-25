@@ -220,6 +220,17 @@ test.describe('the link field', () => {
     await expect(now(page)).toHaveText('Aster Vale');
   });
 
+  test("on Android the app reads the clipboard: a web view's pages may not", async ({ page }) => {
+    await answer(page, {
+      storage_access: { value: true },
+      link_access: { value: true },
+      copied_text: { value: ` ${CREATOR}\n` },
+    });
+    await page.goto('/?platform=android');
+    await page.getByRole('button', { name: 'Paste the link I copied', exact: true }).last().click();
+    await expect(now(page)).toHaveText('Aster Vale');
+  });
+
   test('works from other pages', async ({ page }) => {
     await page.keyboard.press('Control+2');
     await open(page, CREATOR);

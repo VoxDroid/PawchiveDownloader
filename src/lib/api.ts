@@ -268,6 +268,7 @@ export const api = {
   openNotificationSettings: () => call<void>('open_notification_settings'),
   setSystemBars: (dark: boolean, color: string) => call<void>('set_system_bars', { dark, color }),
   setImmersive: (on: boolean) => call<void>('set_immersive', { on }),
+  copiedText: () => call<string>('copied_text'),
 
   checkUpdates: () => call<UpdateInfo>('check_updates'),
   ackCrash: () => call<void>('ack_crash'),

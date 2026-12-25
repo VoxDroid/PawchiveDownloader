@@ -898,9 +898,6 @@
   "nav.stats": "Estatísticas",
   "stats.files": "Arquivos",
   "stats.size": "Tamanho",
-  "stats.posts": "Publicações",
-  "stats.creators": "Criadores",
-  "stats.downloads": "Downloads",
   "stats.since": "Desde",
   "stats.emptyTitle": "Nada baixado ainda",
   "stats.emptyBody": "Os downloads concluídos são contados aqui.",
@@ -1456,5 +1453,17 @@
   "jobs.nothingNew_many": "Nada novo: os {count} arquivos já estão na sua pasta de downloads.",
   "batch.useless_one": "{count} link não leva a nenhuma publicação nem criador",
   "batch.useless_other": "{count} links não levam a nenhuma publicação nem criador",
-  "batch.useless_many": "{count} links não levam a nenhuma publicação nem criador"
+  "batch.useless_many": "{count} links não levam a nenhuma publicação nem criador",
+  "stats.filesOf_one": "Arquivo",
+  "stats.filesOf_other": "Arquivos",
+  "stats.postsOf_one": "Publicação",
+  "stats.postsOf_other": "Publicações",
+  "stats.creatorsOf_one": "Criador",
+  "stats.creatorsOf_other": "Criadores",
+  "stats.downloadsOf_one": "Download",
+  "stats.downloadsOf_other": "Downloads",
+  "stats.filesOf_many": "Arquivos",
+  "stats.postsOf_many": "Publicações",
+  "stats.creatorsOf_many": "Criadores",
+  "stats.downloadsOf_many": "Downloads"
 }

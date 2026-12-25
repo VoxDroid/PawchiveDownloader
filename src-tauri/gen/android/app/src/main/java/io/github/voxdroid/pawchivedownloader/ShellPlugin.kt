@@ -3,6 +3,7 @@ package io.github.voxdroid.pawchivedownloader
 import android.Manifest
 import android.app.Activity
 import android.content.ActivityNotFoundException
+import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.verify.domain.DomainVerificationManager
@@ -93,7 +94,12 @@ class ServiceArgs {
     )
   ]
 )
-class ShellPlugin(private val activity: Activity) : Plugin(activity) {
+class ShellPlugin(private val first: Activity) : Plugin(first) {
+  /**
+   * The screen there is now. Android may make it anew while the app goes on
+   * (a changed system look), but a plugin is made only once.
+   */
+  private val activity: Activity get() = MainActivity.current?.get() ?: first
 
   // ------------------------------------------------------------- storage
 
@@ -463,6 +469,19 @@ class ShellPlugin(private val activity: Activity) : Plugin(activity) {
       controller.isAppearanceLightStatusBars = !args.dark
       controller.isAppearanceLightNavigationBars = !args.dark
       invoke.resolve()
+    }
+  }
+
+  /** The text copied last, for "Paste": web views do not give it to a page. */
+  @Command
+  fun clipboard(invoke: Invoke) {
+    activity.runOnUiThread {
+      val board = activity.getSystemService(ClipboardManager::class.java)
+      val text = board?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)
+        ?.coerceToText(activity)
+      val ret = JSObject()
+      ret.put("text", text?.toString() ?: "")
+      invoke.resolve(ret)
     }
   }
 
