@@ -176,15 +176,29 @@ test('a creator not recognised is added by their link', async ({ page }) => {
   await expect(toast(page, 'The disk is full.')).toBeVisible();
 });
 
+/** All a run says on its way, however short a line stays. */
+async function noted(page: Page) {
+  type Noted = { noted: string };
+  await page.evaluate(() => {
+    const w = window as unknown as Noted;
+    w.noted = '';
+    const note = () => (w.noted += `${document.querySelector('.running')?.textContent ?? ''}\n`);
+    const all = { childList: true, subtree: true, characterData: true };
+    new MutationObserver(note).observe(document.body, all);
+  });
+  return () => page.evaluate(() => (window as unknown as Noted).noted);
+}
+
 test('files are compared, moved, moved back and started over', async ({ page }) => {
   // Three runs of the demo organizer, each a few seconds long.
   test.slow();
   const done = { timeout: 15_000 };
   await tools(page);
+  const said = await noted(page);
   await button(page, 'Find creators').click();
   await clickTwice(button(page, 'Compare files'));
-  await expect(running(page)).toContainText('Reading the posts of');
-  await expect(running(page)).toContainText('Reading files');
+  await expect.poll(said).toContain('Reading the posts of');
+  await expect.poll(said).toContain('Reading files');
   await expect(tiles(page)).not.toHaveCount(0);
   expect(await times(page, 'organize_scan')).toBe(1);
   await expect(tool(page)).toContainText(`Files go to ${DOWNLOADS}`);
@@ -199,14 +213,14 @@ test('files are compared, moved, moved back and started over', async ({ page }) 
     .getByRole('button', { name: /^Move \d+ files$/ })
     .click();
   await clickTwice(confirm(page).getByRole('button', { name: /^Move/ }));
-  await expect(running(page)).toContainText('Moving files');
+  await expect.poll(said).toContain('Moving files');
   await expect(tool(page).locator('.result .ok')).toHaveText(/^\s*Moved \d+ files$/, done);
   expect(await times(page, 'organize_apply')).toBe(1);
 
   await button(page, 'Undo').click();
   await expect(confirm(page)).toContainText('back where they were?');
   await confirm(page).getByRole('button', { name: 'Undo' }).click();
-  await expect(running(page)).toContainText('Moving files back');
+  await expect.poll(said).toContain('Moving files back');
   await expect(tool(page).locator('.result .ok')).toHaveText(/^\s*Moved \d+ files back$/, done);
   await expect(button(page, 'Undo')).toHaveCount(0);
   // Starting over keeps the creators found, ready to compare again.
