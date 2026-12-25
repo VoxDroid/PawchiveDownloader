@@ -34,6 +34,7 @@ export function describeError(error: unknown): string {
   if (raw === 'got a web page instead of the file') return t('error.notAFile');
   if (raw === 'the file does not match its checksum') return t('error.checksum');
   if (raw === 'the key in the Mega link does not open its files') return t('error.megaKey');
+  if (raw === 'the host gives this file only to a browser') return t('error.onlyBrowser');
   if (raw.startsWith("Mega's free transfer quota is used up")) return t('error.megaQuota');
   if (raw.startsWith('internal error')) return t('error.internal');
   if (raw === 'timed out') return t('error.timeout');

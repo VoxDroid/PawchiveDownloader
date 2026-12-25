@@ -585,7 +585,7 @@
   }
   /* What gets the keyboard's place comes out from under the download bar. */
   .fill :global(:is(button, input, a):not(footer *)) {
-    scroll-margin-bottom: 190px;
+    scroll-margin-block: 76px min(190px, 30vh);
   }
   .fill:has(:global(.view:not([hidden]) .side aside)) .trail {
     margin-right: calc(376px - var(--pad) + 12px);

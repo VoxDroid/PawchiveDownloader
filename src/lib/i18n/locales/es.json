@@ -1477,5 +1477,6 @@
   "history.postsOf_many": "Publicaciones guardadas",
   "history.filesOf_many": "Archivos recordados",
   "nav.waiting_many": "{count} en espera",
-  "post.moreTags_many": "{count} etiquetas más"
+  "post.moreTags_many": "{count} etiquetas más",
+  "error.onlyBrowser": "El servicio no da este archivo a programas, o su dueño no lo ha compartido. Prueba el enlace en tu navegador."
 }

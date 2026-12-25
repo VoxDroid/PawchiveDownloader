@@ -758,5 +758,6 @@
   "history.filesOf": "기억한 파일",
   "settings.backupTooLarge": "이 백업은 너무 커서 복원할 수 없습니다 (최대 128MB)",
   "nav.waiting": "{count}개 대기 중",
-  "post.moreTags": "태그 {count}개 더"
+  "post.moreTags": "태그 {count}개 더",
+  "error.onlyBrowser": "호스트가 이 파일을 프로그램에 주지 않거나 소유자가 공유하지 않았습니다. 브라우저에서 링크를 열어 보세요."
 }

@@ -1371,5 +1371,6 @@
   "nav.waiting_one": "{count} wartet",
   "nav.waiting_other": "{count} warten",
   "post.moreTags_one": "{count} weiterer Tag",
-  "post.moreTags_other": "{count} weitere Tags"
+  "post.moreTags_other": "{count} weitere Tags",
+  "error.onlyBrowser": "Der Hoster gibt diese Datei nicht an Programme heraus, oder ihr Besitzer hat sie nicht freigegeben. Versuche den Link in deinem Browser."
 }

@@ -67,6 +67,13 @@
   z-index: 3;
   background: rgb(0 0 0 / 0.45);
 }
+/* Beside the camera, not under it. */
+.viewing.full .stage .prev {
+  left: calc(12px + var(--cut-left, 0px));
+}
+.viewing.full .stage .next {
+  right: calc(12px + var(--cut-right, 0px));
+}
 .viewing.full .stage .bar {
   bottom: calc(110px + var(--cut-bottom, 0px));
 }

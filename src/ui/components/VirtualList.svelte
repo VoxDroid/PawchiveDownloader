@@ -4,7 +4,7 @@
   /**
    * Renders only the part of a long list around the view, so lists with
    * thousands of posts scroll as smoothly as short ones. Rows have a fixed
-   * height.
+   * height, more where the system makes the words larger (Android).
    *
    * Rows come in blocks of BLOCK: the block in view and one on each side.
    * Scrolling then adds and removes a whole block once in a while instead of
@@ -15,6 +15,8 @@
   interface Props {
     items: T[];
     rowHeight: number;
+    /** The part of a row that is words, when not all of it. */
+    words?: number;
     key: (item: T) => string;
     row: Snippet<[T]>;
     empty?: Snippet;
@@ -22,15 +24,19 @@
     flow?: boolean;
   }
 
-  let { items, rowHeight, key, row, empty, flow = false }: Props = $props();
+  let { items, rowHeight, words, key, row, empty, flow = false }: Props = $props();
 
   const BLOCK = 50;
 
   let viewport: HTMLDivElement;
   let scrollTop = $state(0);
   let height = $state(400);
+  /** A line of words that should be 100 px high. */
+  let line: HTMLElement;
+  let larger = $state(1);
 
-  const blockHeight = $derived(BLOCK * rowHeight);
+  const tall = $derived(Math.round(rowHeight + (words ?? rowHeight) * (larger - 1)));
+  const blockHeight = $derived(BLOCK * tall);
   const lastBlock = $derived(Math.max(0, Math.ceil(items.length / BLOCK) - 1));
   const from = $derived(Math.max(0, Math.floor(scrollTop / blockHeight) - 1));
   const to = $derived(Math.min(lastBlock, Math.floor((scrollTop + height) / blockHeight) + 1));
@@ -58,33 +64,35 @@
         ? Math.max(0, scroller.getBoundingClientRect().top - viewport.getBoundingClientRect().top)
         : viewport.scrollTop;
     };
+    const measure = () => (larger = Math.max(1, line.offsetHeight / 100));
+    const sizes = new ResizeObserver(measure);
+    sizes.observe(line);
     const observer = new ResizeObserver(look);
     observer.observe(viewport);
     observer.observe(scroller);
     scroller.addEventListener('scroll', look, { passive: true });
     return () => {
+      sizes.disconnect();
       observer.disconnect();
       scroller.removeEventListener('scroll', look);
     };
   });
 
   export function scrollToIndex(index: number) {
-    viewport.scrollTo({ top: index * rowHeight, behavior: 'smooth' });
+    viewport.scrollTo({ top: index * tall, behavior: 'smooth' });
   }
 </script>
 
 <div class="viewport" class:flow bind:this={viewport}>
+  <span class="line" aria-hidden="true" bind:this={line}></span>
   {#if items.length === 0 && empty}
     {@render empty()}
   {:else}
-    <div class="spacer" style="height:{items.length * rowHeight}px">
+    <div class="spacer" style="height:{items.length * tall}px">
       {#each blocks as block (block.start)}
-        <div
-          class="block"
-          style="top:{block.start * rowHeight}px;height:{block.rows.length * rowHeight}px"
-        >
+        <div class="block" style="top:{block.start * tall}px;height:{block.rows.length * tall}px">
           {#each block.rows as entry (entry.id)}
-            <div class="row" style={`height:${rowHeight}px`}>
+            <div class="row" style={`height:${tall}px`}>
               {@render row(entry.item)}
             </div>
           {/each}
@@ -100,6 +108,16 @@
     overflow-y: auto;
     height: 100%;
     min-height: 0;
+  }
+  .line {
+    position: absolute;
+    visibility: hidden;
+    pointer-events: none;
+    font-size: 100px;
+    line-height: 1;
+  }
+  .line::before {
+    content: 'x';
   }
   .flow {
     height: auto;

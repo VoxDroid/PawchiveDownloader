@@ -1477,5 +1477,6 @@
   "history.postsOf_many": "Publicações salvas",
   "history.filesOf_many": "Arquivos lembrados",
   "nav.waiting_many": "{count} aguardando",
-  "post.moreTags_many": "mais {count} tags"
+  "post.moreTags_many": "mais {count} tags",
+  "error.onlyBrowser": "O serviço não entrega este arquivo a programas, ou o dono não o compartilhou. Tente o link no seu navegador."
 }

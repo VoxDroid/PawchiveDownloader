@@ -207,6 +207,15 @@ All notable changes to Pawchive Downloader. The format follows
   all of its tags.
 - Downloads that only wait are not called running, and a log that cannot be read
   says so.
+- **Outside links**: MediaFire links that begin with `http://` failed as gone.
+  A word right after a link became part of it, an apostrophe cut it short, and a
+  Google document linked twice was saved twice. One file of a shared folder that
+  is refused no longer keeps the others from coming, and it says when a host
+  gives a file only to a browser.
+- **Phones**: with large system text, rows grow instead of lying on each other. A
+  message with a button took most of the screen, "Allow" was under the button
+  below at the first start, and with the keyboard up on a phone held sideways
+  the field was hidden.
 - **Large backups** can be restored. One of a long history (over 8 MB) was
   written, but not taken back. On a computer, an export that fails leaves the
   older file alone.

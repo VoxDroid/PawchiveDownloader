@@ -137,6 +137,18 @@
     margin: 0 -20px;
     padding: 4px 20px;
   }
+  /* With the keyboard up on a phone held sideways: all of it scrolls, or
+     nothing is left for what is typed. */
+  @media (max-height: 300px) {
+    .dialog {
+      padding-block: 12px;
+      overflow-y: auto;
+    }
+    .body {
+      flex: none;
+      overflow: visible;
+    }
+  }
   /* Buttons wrap onto a second line rather than run past the edge. */
   .actions {
     display: flex;

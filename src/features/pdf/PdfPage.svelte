@@ -635,6 +635,11 @@
     padding: 18px var(--pad, 0px);
     background: var(--bg-elev);
   }
+  @media (max-height: 420px) {
+    .make {
+      position: static;
+    }
+  }
   .go {
     display: flex;
     flex-wrap: wrap;

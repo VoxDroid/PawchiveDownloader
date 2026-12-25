@@ -255,7 +255,8 @@
       width: 60px;
     }
     .sub {
-      gap: 7px;
+      flex-wrap: wrap;
+      gap: 0 7px;
       font-size: 12px;
       letter-spacing: -0.045em;
     }

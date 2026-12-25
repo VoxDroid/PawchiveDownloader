@@ -1583,5 +1583,6 @@
   "nav.waiting_few": "{count} ждут",
   "nav.waiting_many": "{count} ждут",
   "post.moreTags_few": "ещё {count} тега",
-  "post.moreTags_many": "ещё {count} тегов"
+  "post.moreTags_many": "ещё {count} тегов",
+  "error.onlyBrowser": "Сервис не отдаёт этот файл программам, или владелец не открыл к нему доступ. Попробуйте открыть ссылку в браузере."
 }

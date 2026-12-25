@@ -821,5 +821,6 @@
   "history.filesOf": ["Gemerkte Datei", "Gemerkte Dateien"],
   "settings.backupTooLarge": "Diese Sicherung ist zu groß zum Wiederherstellen (höchstens 128 MB)",
   "nav.waiting": ["{count} wartet", "{count} warten"],
-  "post.moreTags": ["{count} weiterer Tag", "{count} weitere Tags"]
+  "post.moreTags": ["{count} weiterer Tag", "{count} weitere Tags"],
+  "error.onlyBrowser": "Der Hoster gibt diese Datei nicht an Programme heraus, oder ihr Besitzer hat sie nicht freigegeben. Versuche den Link in deinem Browser."
 }

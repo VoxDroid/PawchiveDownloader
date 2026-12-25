@@ -201,6 +201,7 @@
             flow={!fixed}
             items={tiles}
             rowHeight={side + NAME}
+            words={NAME}
             key={(row) => id(row[0]!)}
             {empty}
           >

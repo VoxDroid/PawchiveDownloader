@@ -419,7 +419,7 @@ describe('small pieces', () => {
     inEffect(themeDocument);
     expect(document.documentElement.lang).toBe('en');
     expect(askedFor('set_system_bars')).toEqual([]);
-    expect(overallProgress([])).toEqual({ active: 0, ratio: 0, speed: 0 });
+    expect(overallProgress([])).toEqual({ active: 0, waiting: 0, ratio: 0, speed: 0 });
     // Jobs of an older version have no count of partly done files.
     const old = {
       status: 'running',

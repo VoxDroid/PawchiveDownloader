@@ -174,3 +174,88 @@ test('what gets the keyboard comes out from under the download bar', async ({ pa
   });
   expect(covered).toBe(false);
 });
+
+test.describe('on a phone', () => {
+  const phone = async (page: Page, width: number, height: number, lang = 'en', hash = '') => {
+    await page.setViewportSize({ width, height });
+    await answer(page, { storage_access: { value: true } });
+    await begin(page, `/?layout=standard&platform=android&lang=${lang}${hash}`);
+  };
+
+  test('a message with a button keeps the room for its words', async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 740 });
+    await answer(page, {
+      storage_access: { value: true },
+      app_info: { patch: { damagedLibrary: 'library.db.damaged-1' } },
+    });
+    await begin(page, '/?platform=android&lang=de');
+    const toast = page.locator('.toast').first();
+    await expect(toast).toBeVisible();
+    const box = await toast.boundingBox();
+    expect(box!.height).toBeLessThan(300);
+    const words = await toast.locator('.message').boundingBox();
+    expect(words!.width).toBeGreaterThan(165);
+  });
+
+  test('queueing many links fits the narrowest screen', async ({ page }) => {
+    await phone(page, 320, 640, 'ru');
+    await page.locator('.tabs, nav').first().waitFor();
+    await page.keyboard.press('Control+Shift+B');
+    const body = page.getByRole('dialog').locator('.body');
+    await expect(body).toBeVisible();
+    expect(await body.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+  });
+
+  test('a page cannot be pushed aside on a tablet', async ({ page }) => {
+    await phone(page, 800, 1280);
+    await openLink(page, CREATOR);
+    await expect(page.locator('.hero')).toBeVisible();
+    expect(await page.locator('main').evaluate((el) => getComputedStyle(el).overflowX)).toBe(
+      'hidden',
+    );
+  });
+
+  test('rows grow with the words of the system', async ({ page }) => {
+    await phone(page, 360, 780);
+    await openLink(page, CREATOR);
+    const row = page.locator('.viewport .row').first();
+    await expect(row).toBeVisible();
+    const before = (await row.boundingBox())!.height;
+    // As Android does it: every text is that much larger.
+    await page.addStyleTag({ content: '.viewport > .line { font-size: 150px !important }' });
+    await expect.poll(async () => (await row.boundingBox())!.height).toBe(before * 1.5);
+  });
+
+  test('what has to be allowed first is not under the button below', async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 740 });
+    await answer(page, {
+      storage_access: { value: false },
+      get_settings: { patch: { setupPending: true } },
+    });
+    await begin(page, '/?platform=android&setup=1');
+    await page.getByRole('button', { name: /Next|Continue/ }).click();
+    const allow = page.getByRole('button', { name: 'Allow' }).first();
+    await expect(allow).toBeVisible();
+    await page.waitForTimeout(600);
+    const seen = await allow.evaluate((el) => {
+      const { left, top, width, height } = el.getBoundingClientRect();
+      return el.contains(document.elementFromPoint(left + width / 2, top + height / 2));
+    });
+    expect(seen).toBe(true);
+  });
+
+  test('with the keyboard up, what is typed stays in sight', async ({ page }) => {
+    await phone(page, 640, 360);
+    await openLink(page, CREATOR);
+    const field = page.getByPlaceholder("Search this creator's posts");
+    await expect(field).toBeVisible();
+    await page.setViewportSize({ width: 640, height: 170 });
+    await field.focus();
+    await page.waitForTimeout(300);
+    const seen = await field.evaluate((el) => {
+      const { left, top, width, height } = el.getBoundingClientRect();
+      return el.contains(document.elementFromPoint(left + width / 2, top + height / 2));
+    });
+    expect(seen).toBe(true);
+  });
+});

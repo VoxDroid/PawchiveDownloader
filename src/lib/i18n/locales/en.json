@@ -1371,5 +1371,6 @@
   "nav.waiting_one": "{count} waiting",
   "nav.waiting_other": "{count} waiting",
   "post.moreTags_one": "{count} more tag",
-  "post.moreTags_other": "{count} more tags"
+  "post.moreTags_other": "{count} more tags",
+  "error.onlyBrowser": "The host does not give this file to programs, or its owner has not shared it. Try the link in your browser."
 }

@@ -1265,5 +1265,6 @@
   "history.filesOf_other": "已记录文件",
   "settings.backupTooLarge": "此备份过大，无法恢复（最大 128 MB）",
   "nav.waiting_other": "{count} 个等待中",
-  "post.moreTags_other": "还有 {count} 个标签"
+  "post.moreTags_other": "还有 {count} 个标签",
+  "error.onlyBrowser": "该网盘不向程序提供此文件，或所有者没有共享它。请尝试在浏览器中打开链接。"
 }

@@ -1477,5 +1477,6 @@
   "history.postsOf_many": "Publications enregistrées",
   "history.filesOf_many": "Fichiers mémorisés",
   "nav.waiting_many": "{count} en attente",
-  "post.moreTags_many": "{count} autres tags"
+  "post.moreTags_many": "{count} autres tags",
+  "error.onlyBrowser": "L'hébergeur ne donne pas ce fichier aux programmes, ou son propriétaire ne l'a pas partagé. Essayez le lien dans votre navigateur."
 }

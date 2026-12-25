@@ -435,6 +435,13 @@
   :global(.phone) .space {
     display: block;
   }
+  /* The keyboard is up on a phone held sideways: the field first. */
+  @media (max-height: 300px) {
+    .bar,
+    :global(.phone) .bar {
+      position: static;
+    }
+  }
   /* Phones: the gear alone, so the download button keeps its words. */
   @media (max-width: 480px) {
     .bar .toggle {

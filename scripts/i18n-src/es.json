@@ -809,5 +809,6 @@
   "history.filesOf": ["Archivo recordado", "Archivos recordados"],
   "settings.backupTooLarge": "Esta copia de seguridad es demasiado grande para restaurarla (128 MB como máximo)",
   "nav.waiting": ["{count} en espera", "{count} en espera"],
-  "post.moreTags": ["{count} etiqueta más", "{count} etiquetas más"]
+  "post.moreTags": ["{count} etiqueta más", "{count} etiquetas más"],
+  "error.onlyBrowser": "El servicio no da este archivo a programas, o su dueño no lo ha compartido. Prueba el enlace en tu navegador."
 }

@@ -587,15 +587,16 @@ async fn mediafire(
 ) -> Result<Vec<HostFile>, HostError> {
     let html = text(http.get(url.as_str()), cancel).await?;
     static BUTTON_RE: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r#"(?s)id="downloadButton"[^>]*href="(https://download[^"]+)""#).unwrap()
+        Regex::new(r#"(?s)id="downloadButton"[^>]*href="(https?://download[^"]+)""#).unwrap()
     });
     static BUTTON_RE2: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r#"href="(https://download\d*\.mediafire\.com/[^"]+)""#).unwrap()
+        Regex::new(r#"href="(https?://download\d*\.mediafire\.com/[^"]+)""#).unwrap()
     });
     let link = BUTTON_RE
         .captures(&html)
         .or_else(|| BUTTON_RE2.captures(&html))
-        .map(|c| html_unescape(&c[1]))
+        // (A page asked for without encryption gives such a link, too.)
+        .map(|c| html_unescape(&c[1]).replacen("http://", "https://", 1))
         .ok_or(HostError::NotFound)?;
     // The download address writes spaces as '+' ("C.+Valley+1.1.zip"): a
     // guess only, the name MediaFire gives with the file comes first.
@@ -1182,7 +1183,8 @@ mod tests {
         let server = MockServer::start().await;
         let button = r#"<a id="downloadButton" class="x" href="https://download1.mediafire.com/k/C.+Valley+1.1.zip">"#;
         serves(&server, "/file/a/x/file", 200, button).await;
-        let other = r#"<a href="https://download2.mediafire.com/k/b.zip?a=1&amp;b=2">get</a>"#;
+        // A page asked for without encryption has such a link.
+        let other = r#"<a href="http://download2.mediafire.com/k/b.zip?a=1&amp;b=2">get</a>"#;
         serves(&server, "/file/b/x/file", 200, other).await;
         let odd = r#"<a id="downloadButton" href="https://download:nope/c.zip">"#;
         serves(&server, "/file/c/x/file", 200, odd).await;

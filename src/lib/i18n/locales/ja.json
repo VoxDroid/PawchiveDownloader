@@ -1265,5 +1265,6 @@
   "history.filesOf_other": "記録済みファイル",
   "settings.backupTooLarge": "このバックアップは大きすぎて復元できません (最大 128 MB)",
   "nav.waiting_other": "{count} 件が待機中",
-  "post.moreTags_other": "ほか {count} 個のタグ"
+  "post.moreTags_other": "ほか {count} 個のタグ",
+  "error.onlyBrowser": "ホストがこのファイルをプログラムに渡さないか、所有者が共有していません。リンクをブラウザーで開いてみてください。"
 }

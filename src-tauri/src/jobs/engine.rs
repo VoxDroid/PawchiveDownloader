@@ -311,6 +311,8 @@ fn how_of(options: &JobOptions) -> String {
     hex::encode(Sha256::digest(text.as_bytes()))
 }
 const STAGING: &str = ".pawchive-staging";
+/// Words the window knows (src/lib/failures.ts).
+const ONLY_BROWSER: &str = "the host gives this file only to a browser";
 
 fn key(job_id: &str, item_id: &str) -> String {
     format!("{job_id}/{item_id}")
@@ -2641,6 +2643,7 @@ impl Engine {
         let replace = item.force || options.conflict_action == ConflictAction::Overwrite;
         let skip = !replace && options.conflict_action == ConflictAction::Skip;
         let mut skipped = 0;
+        let mut refused = None;
         for (i, f) in files.iter().enumerate() {
             if cancel.is_cancelled() {
                 return Err(FetchError::Cancelled);
@@ -2724,7 +2727,7 @@ impl Engine {
                 unwanted += 1;
                 continue;
             }
-            let (bytes, offered) = fetched.map_err(|e| match e {
+            let fetched = fetched.map_err(|e| match e {
                 // Dropbox has a page for what is not there any more.
                 FetchError::NotAFile if dropbox => FetchError::Status(404),
                 // Mega's free transfer quota is used up (per connection,
@@ -2734,8 +2737,19 @@ impl Engine {
                          when it resets, within a few hours"
                         .into(),
                 ),
+                // A captcha, or a file its owner has not shared.
+                FetchError::Status(401 | 403) => FetchError::Unusable(ONLY_BROWSER.into()),
                 other => other,
-            })?;
+            });
+            let (bytes, offered) = match fetched {
+                Ok(got) => got,
+                // One of several that cannot be had: the others can.
+                Err(e @ (FetchError::Unusable(_) | FetchError::Status(404 | 410))) => {
+                    refused.get_or_insert(e);
+                    continue;
+                }
+                Err(e) => return Err(e),
+            };
             // Google Drive only says the name when the download starts, and
             // some hosts' links only let the name be guessed.
             if f.name.is_empty() || f.guessed_name {
@@ -2807,6 +2821,9 @@ impl Engine {
                 .insert(fold(&target));
             self.maybe_extract(&target, item, options).await;
             done += bytes;
+        }
+        if let Some(e) = refused {
+            return Err(e);
         }
         progress.base.store(0, Ordering::Relaxed);
         progress.bytes.store(done, Ordering::Relaxed);
@@ -6595,6 +6612,28 @@ mod tests {
             Ok(outcome) => told(outcome),
             Err(e) => format!("failed {e:?}"),
         }
+    }
+
+    /// A captcha for one file of a list, a file that is gone: the others are
+    /// saved, and the first reason is said.
+    #[tokio::test]
+    async fn a_file_that_is_refused_does_not_keep_the_others_from_coming() {
+        let rig = rig().await;
+        rig.serve("/2", b"second").await;
+        Mock::given(path("/1"))
+            .respond_with(ResponseTemplate::new(403))
+            .mount(&rig.server)
+            .await;
+        let url = |n: u32| format!("{}/{n}", rig.server.uri());
+        let files = vec![
+            hosted("a.txt", &url(1)),
+            hosted("gone.txt", &url(3)),
+            hosted("b.txt", &url(2)),
+        ];
+        let said = save(&rig, files).await;
+        assert!(said.contains(ONLY_BROWSER), "{said}");
+        let saved = rig.out().join("A/Links/b.txt");
+        assert_eq!(std::fs::read(saved).unwrap(), b"second");
     }
 
     #[tokio::test]

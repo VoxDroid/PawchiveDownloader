@@ -809,5 +809,6 @@
   "history.filesOf": ["Arquivo lembrado", "Arquivos lembrados"],
   "settings.backupTooLarge": "Este backup é grande demais para restaurar (no máximo 128 MB)",
   "nav.waiting": ["{count} aguardando", "{count} aguardando"],
-  "post.moreTags": ["mais {count} tag", "mais {count} tags"]
+  "post.moreTags": ["mais {count} tag", "mais {count} tags"],
+  "error.onlyBrowser": "O serviço não entrega este arquivo a programas, ou o dono não o compartilhou. Tente o link no seu navegador."
 }

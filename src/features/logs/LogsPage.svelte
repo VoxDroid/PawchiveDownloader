@@ -252,7 +252,7 @@
   }
   .lvl {
     flex: none;
-    width: 56px;
+    min-width: 56px;
     text-transform: uppercase;
     font-weight: 700;
     color: var(--text-dim);

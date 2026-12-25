@@ -1062,7 +1062,7 @@
   main {
     grid-column: 2;
     min-width: 0;
-    overflow-y: auto;
+    overflow: hidden auto;
     --pad: clamp(18px, 2.6vw, 36px);
     padding: 24px var(--pad) 48px;
     position: relative;

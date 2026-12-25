@@ -213,7 +213,7 @@
       </ul>
     {/if}
 
-    <footer>
+    <footer class:after={blocked}>
       <Button variant="primary" size="lg" block disabled={blocked} onclick={next}>
         {last ? t('setup.continue') : t('setup.next')}
       </Button>
@@ -435,6 +435,13 @@
     inset: -28px 0 100%;
     background: linear-gradient(transparent, var(--bg));
     pointer-events: none;
+  }
+  /* What has to be pressed first is not under it. */
+  footer.after {
+    position: static;
+  }
+  footer.after::before {
+    display: none;
   }
   /* On a computer the page sits in the middle of the window, the button
      under the choices; phones keep it at the bottom, under the thumb. */

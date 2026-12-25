@@ -803,5 +803,6 @@
   "history.filesOf": ["File remembered", "Files remembered"],
   "settings.backupTooLarge": "This backup is too big to restore (128 MB at most)",
   "nav.waiting": ["{count} waiting", "{count} waiting"],
-  "post.moreTags": ["{count} more tag", "{count} more tags"]
+  "post.moreTags": ["{count} more tag", "{count} more tags"],
+  "error.onlyBrowser": "The host does not give this file to programs, or its owner has not shared it. Try the link in your browser."
 }
