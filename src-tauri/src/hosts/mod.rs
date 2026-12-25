@@ -709,7 +709,8 @@ async fn gofile(
             if out.len() >= MOST_FILES {
                 return Ok(out);
             }
-            if v["metadata"]["hasNextPage"] != true {
+            let empty = data["children"].as_object().is_none_or(|c| c.is_empty());
+            if empty || v["metadata"]["hasNextPage"] != true {
                 break;
             }
             page += 1;

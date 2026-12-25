@@ -429,6 +429,7 @@ async fn live_comic_search_and_repair() {
         }
     };
     let saved_as = |mode| JobRequest::Refs {
+        picks: Default::default(),
         title: None,
         creator: None,
         refs: vec![PostRef {

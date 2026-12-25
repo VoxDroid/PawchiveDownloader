@@ -337,6 +337,7 @@ impl Health {
         let jobs = posts.into_iter().filter(|(_, refs, _)| !refs.is_empty());
         done.jobs = jobs
             .map(|((mode, copy), refs, only)| JobRequest::Refs {
+                picks: Default::default(),
                 title: Some(format!("Damaged files (posts: {})", refs.len())),
                 creator: None,
                 refs,

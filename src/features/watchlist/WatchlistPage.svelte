@@ -208,7 +208,7 @@
     <Button
       variant="primary"
       icon="sync"
-      loading={checking === 'all'}
+      loading={checking === 'all' || app.watchChecking}
       disabled={!entries?.length}
       onclick={() => check()}
     >

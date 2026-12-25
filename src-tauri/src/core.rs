@@ -93,6 +93,8 @@ pub struct QueueStatus {
     pub awake: bool,
     /// Sites whose media servers are not answering (only thumbnails work).
     pub down_sites: Vec<String>,
+    /// Something waits for the network.
+    pub offline: bool,
 }
 
 /// Seconds between the queue finishing and the when-done action.
@@ -319,6 +321,7 @@ impl Core {
             action_at,
             awake: self.awake.is_held(),
             down_sites: self.client.down_sites(),
+            offline: self.client.is_offline(),
         }
     }
 
@@ -706,6 +709,7 @@ mod tests {
 
     fn queue(core: &Core, post: &str) -> String {
         core.engine.create(JobRequest::Refs {
+            picks: Default::default(),
             title: None,
             creator: None,
             refs: vec![PostRef {

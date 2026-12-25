@@ -120,6 +120,10 @@ All notable changes to Pawchive Downloader. The format follows
   for a name, for good. Now nothing is added, and it says why.
 - A Dropbox link that does not work any more fails at once as gone, instead of
   being tried again as if the host were busy.
+- "Download again" in the history gets what that download had: the picked files,
+  its filters and its folder, not all files of the posts.
+- Without a connection the app says that it waits for the network. Lookups and
+  the check of the watchlist waited without a word.
 - The history says in plain words why files failed, and why a download cannot be
   started again.
 - "Nothing new" is only said when all files are there, not when some are gone

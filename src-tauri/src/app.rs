@@ -1173,6 +1173,7 @@ mod tests {
 
     fn one_job(core: &Arc<Core>) -> String {
         core.engine.create(JobRequest::Refs {
+            picks: Default::default(),
             title: Some("Spring".into()),
             creator: None,
             refs: vec![PostRef {

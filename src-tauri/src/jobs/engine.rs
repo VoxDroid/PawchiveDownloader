@@ -897,7 +897,11 @@ impl Engine {
             signature: Some(sig),
             whole: None,
             others: vec![],
+            asked: Default::default(),
+            picks: Default::default(),
         };
+        job.asked = request.options().clone();
+        job.picks = picks_of(&request);
         // (The comments of posts that came with it are looked up first.)
         let resolve = !matches!(request, JobRequest::Posts { .. }) || job.options.comment_links;
         if resolve {
@@ -1242,6 +1246,7 @@ impl Engine {
                 refs,
                 creator,
                 title,
+                picks,
                 ..
             } => {
                 let one_post = refs.len() == 1;
@@ -1301,7 +1306,8 @@ impl Engine {
                             } else {
                                 post.title.clone()
                             };
-                            self.plan_of(job, creator, post, &mut job_known);
+                            let picked = picks.get(&r.key()).cloned();
+                            self.plan_of(job, creator, post, picked, &mut job_known);
                             if one_post && untitled {
                                 job.title = title;
                             }
@@ -1558,7 +1564,7 @@ impl Engine {
                         known.extend(self.known_for(&options, [&post]));
                         self.found(job_id, cancel, |job| {
                             job.scan = Some(scan);
-                            self.plan_of(job, creator, post, &mut known);
+                            self.plan_of(job, creator, post, None, &mut known);
                         });
                         self.changed();
                     }
@@ -1576,13 +1582,14 @@ impl Engine {
         job: &mut Job,
         creator: CreatorInfo,
         post: Post,
+        picked: Option<Vec<u32>>,
         known: &mut HashSet<String>,
     ) {
         if job.creator.is_none() && !job.others.contains(&creator) {
             job.others.push(creator.clone());
         }
         let own = job.creator.replace(creator);
-        self.plan_into(job, &[(post, None)], known);
+        self.plan_into(job, &[(post, picked)], known);
         job.creator = own;
     }
 
@@ -3434,6 +3441,8 @@ impl Engine {
             refs: job.refs.clone(),
             errors,
             creators: shares_of(job),
+            asked: job.asked.clone(),
+            picks: job.picks.clone(),
         };
         let msg = format!(
             "Finished \"{}\": {} done, {} skipped, {} failed",
@@ -3726,6 +3735,21 @@ impl Engine {
             let _ = self.store.forget_gone(&on_site(&item.post, hash));
         }
         try_again(item);
+    }
+}
+
+/// Which files of its posts a request is for, when it says so.
+fn picks_of(request: &JobRequest) -> Picks {
+    match request {
+        JobRequest::Posts { posts, .. } => {
+            let picked = posts.iter().filter_map(|p| {
+                let key = post_key(&p.post.service, &p.post.creator_id, &p.post.id);
+                Some((key, p.file_indexes.clone()?))
+            });
+            picked.collect()
+        }
+        JobRequest::Refs { picks, .. } => picks.clone(),
+        _ => Picks::new(),
     }
 }
 
@@ -4038,6 +4062,8 @@ mod tests {
             signature: None,
             whole: None,
             others: vec![],
+            asked: Default::default(),
+            picks: Default::default(),
         };
         core.engine.state.lock().jobs.push(job);
     }
@@ -4876,6 +4902,7 @@ mod tests {
             post_id: post.into(),
         };
         let id = rig.core.engine.create(JobRequest::Refs {
+            picks: Default::default(),
             title: None,
             creator: None,
             refs: vec![one("1"), one("2"), one("1")],
@@ -4905,6 +4932,7 @@ mod tests {
             name: "Cat".into(),
         };
         let refs = |creator: Option<CreatorInfo>| JobRequest::Refs {
+            picks: Default::default(),
             title: None,
             creator,
             refs: vec![PostRef {
@@ -6941,6 +6969,7 @@ mod tests {
             ("42", "Cat")
         );
         let refs = made(JobRequest::Refs {
+            picks: Default::default(),
             title: None,
             creator: Some(cat),
             refs: vec![PostRef {
@@ -7107,6 +7136,7 @@ mod tests {
             options: JobOverrides::default(),
         };
         let refs = || JobRequest::Refs {
+            picks: Default::default(),
             title: None,
             creator: None,
             refs: vec![PostRef {
@@ -7833,6 +7863,7 @@ mod tests {
         )
         .await;
         let id = rig.core.engine.create(JobRequest::Refs {
+            picks: Default::default(),
             title: None,
             creator: None,
             refs: vec![PostRef {
@@ -8381,6 +8412,7 @@ mod tests {
         let rig = rig().await;
         let _fault = fault(&rig, "resolve");
         let id = rig.core.engine.create(JobRequest::Refs {
+            picks: Default::default(),
             title: None,
             creator: None,
             refs: vec![PostRef {

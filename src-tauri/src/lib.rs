@@ -958,6 +958,7 @@ mod tests {
         core.set_when_done(power::WhenDone::Quit);
         // A post the site does not have: the job ends at once.
         core.engine.create(jobs::model::JobRequest::Refs {
+            picks: Default::default(),
             title: None,
             creator: None,
             refs: vec![jobs::model::PostRef {

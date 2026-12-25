@@ -258,8 +258,24 @@ impl PawchiveClient {
                 left -= pages;
                 continue;
             }
+            let mut starts = channel.starts(skip);
+            if skip == 0 {
+                // The site counts now and then: a last page that is full has
+                // newer ones after it.
+                let mut from = channel.last();
+                while starts.len() < MOST_KEPT
+                    && self
+                        .messages(service, channel, from, cancel)
+                        .await?
+                        .as_array()
+                        .is_some_and(|m| m.len() as u64 >= MESSAGES)
+                {
+                    from += MESSAGES;
+                    starts.insert(0, from);
+                }
+            }
             let mut posts = Vec::new();
-            for from in channel.starts(skip) {
+            for from in starts {
                 let answer = self.messages(service, channel, from, cancel).await?;
                 let messages = answer.as_array().into_iter().flatten().rev();
                 posts.extend(messages.filter_map(|m| post_of(m, server, channel)));
@@ -492,6 +508,30 @@ mod tests {
         }
         let gone = client.get_post(SERVICE, "8", "11-1000", &cancel).await;
         assert!(gone.unwrap_err().not_found());
+    }
+
+    /// The number of messages the site tells is older than its newest ones.
+    #[tokio::test]
+    async fn messages_the_site_has_not_counted_yet_are_found() {
+        let (server, client, cancel) = site().await;
+        let info = json!({ "name": "den", "channels": [
+            { "id": "20", "name": "busy", "post_count": 10 },
+        ]});
+        answers(&server, "/api/v1/discord/server/10", None, info).await;
+        let full: Value = (1..=150).map(|id| message(id, "chat", None)).collect();
+        let new = json!([message(151, "new", Some("a.png"))]);
+        for (from, body) in [("0", full), ("150", new)] {
+            answers(&server, "/api/v1/discord/channel/20", Some(from), body).await;
+        }
+        let page = client.get_creator_page(SERVICE, "10", 0, None, None, &cancel);
+        let ids: Vec<_> = page
+            .await
+            .unwrap()
+            .posts
+            .into_iter()
+            .map(|p| p.id)
+            .collect();
+        assert_eq!(ids, ["20-151"]);
     }
 
     #[test]

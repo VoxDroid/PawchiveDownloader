@@ -4,7 +4,7 @@ use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
 
-use crate::jobs::model::{CreatorInfo, JobStatus, PostRef};
+use crate::jobs::model::{CreatorInfo, JobOverrides, JobStatus, Picks, PostRef};
 use crate::pawchive::discord::is_discord;
 use crate::pawchive::types::Post;
 use crate::settings::DownloadMode;
@@ -43,6 +43,11 @@ pub struct HistoryEntry {
     /// Whose posts they were, when not all by `creator`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub creators: Vec<CreatorShare>,
+    /// What was asked for beside the settings, and which files of the posts.
+    #[serde(default)]
+    pub asked: JobOverrides,
+    #[serde(default, skip_serializing_if = "Picks::is_empty")]
+    pub picks: Picks,
 }
 
 /// What one creator had in a download with posts of several.
@@ -82,6 +87,8 @@ impl HistoryEntry {
             refs: vec![],
             errors: vec![],
             creators: vec![],
+            asked: Default::default(),
+            picks: Default::default(),
         }
     }
 }

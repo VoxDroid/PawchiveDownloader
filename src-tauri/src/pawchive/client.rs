@@ -1,6 +1,7 @@
 //! Small client for Pawchive's JSON API. The site (like Kemono) serves JSON
 //! only to requests that ask for `text/css`, which is what its front end sends.
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -170,6 +171,24 @@ pub struct PawchiveClient {
     media_down: Mutex<std::collections::HashMap<String, Instant>>,
     /// What was last read of Discord servers.
     pub(super) answers: Mutex<super::discord::Answers>,
+    /// Requests that wait for the network.
+    offline: AtomicUsize,
+}
+
+/// A request that waits for the network, for as long as it does.
+struct Offline<'a>(&'a AtomicUsize);
+
+impl<'a> Offline<'a> {
+    fn begin(count: &'a AtomicUsize) -> Self {
+        count.fetch_add(1, Ordering::Relaxed);
+        Self(count)
+    }
+}
+
+impl Drop for Offline<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Relaxed);
+    }
 }
 
 /// `host` or `host:port` of a URL.
@@ -185,6 +204,11 @@ pub fn host_key(url: &str) -> String {
 }
 
 impl PawchiveClient {
+    /// Whether something waits for the network.
+    pub fn is_offline(&self) -> bool {
+        self.offline.load(Ordering::Relaxed) > 0
+    }
+
     /// The site answered an API request.
     pub fn note_site_ok(&self, url: &str) {
         let Ok(home) = url::Url::parse(&self.target(url)).and_then(|u| u.join("/")) else {
@@ -266,6 +290,7 @@ impl PawchiveClient {
             site_ok: Mutex::new(Default::default()),
             media_down: Mutex::new(Default::default()),
             answers: Mutex::new(Default::default()),
+            offline: AtomicUsize::new(0),
         }
     }
 
@@ -664,6 +689,7 @@ impl PawchiveClient {
         let mut failures = 0u32;
         let mut rate_limits = 0u32;
         let mut offline = 0u32;
+        let mut without = None;
         let waiting = is_interactive();
         let max_retries = *self.max_retries.lock();
         let max_rate_limits = if waiting {
@@ -700,12 +726,16 @@ impl PawchiveClient {
                 _ = cancel.cancelled() => return Err(ApiError::Cancelled),
             };
             let response = match response {
-                Ok(r) => r,
+                Ok(r) => {
+                    without = None;
+                    r
+                }
                 Err(error) => {
                     // No connection at all: wait for the network (up to about
                     // an hour) instead of failing the whole scan.
                     if error.is_connect() && !waiting && offline < OFFLINE_WAITS {
                         offline += 1;
+                        without.get_or_insert_with(|| Offline::begin(&self.offline));
                         let delay = self.limiter.policy.backoff_cap.min(OFFLINE_WAIT);
                         self.retried(url, offline, delay, "no connection");
                         self.backoff_sleep(delay, cancel).await?;
@@ -840,6 +870,20 @@ mod tests {
         )
         .await;
         assert!(waits.is_err());
+        // Meanwhile it is told, and no longer than that.
+        assert!(!client.is_offline());
+        let _ = tokio::join!(
+            tokio::time::timeout(
+                Duration::from_secs(3),
+                client.get_post("patreon", "1", "2", &cancel)
+            ),
+            async {
+                while !client.is_offline() {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+            }
+        );
+        assert!(!client.is_offline());
     }
 
     use crate::net::limiter::RateLimitPolicy;

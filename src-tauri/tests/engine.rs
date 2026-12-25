@@ -233,6 +233,7 @@ async fn downloads_a_whole_creator_and_records_it() {
 
     // A second run skips everything already downloaded.
     let again = env.core.engine.create(JobRequest::Refs {
+        picks: Default::default(),
         title: None,
         creator: None,
         refs: vec![PostRef {
@@ -309,6 +310,7 @@ async fn resumes_a_part_file_with_a_range_request() {
         s.conflict_action = pawchive_downloader_lib::settings::ConflictAction::Overwrite;
     }
     let id = env.core.engine.create(JobRequest::Refs {
+        picks: Default::default(),
         title: None,
         creator: None,
         refs: vec![PostRef {
@@ -352,6 +354,7 @@ async fn waits_out_rate_limits_and_rejects_bad_checksums() {
         .mount(&env.server)
         .await;
     let id = env.core.engine.create(JobRequest::Refs {
+        picks: Default::default(),
         title: Some("Mixed".into()),
         creator: None,
         refs: vec![PostRef {
@@ -418,6 +421,7 @@ async fn fetches_preview_only_files_through_relay_links() {
         s.verify_hashes = true;
     }
     let id = env.core.engine.create(JobRequest::Refs {
+        picks: Default::default(),
         title: None,
         creator: None,
         refs: vec![PostRef {
@@ -484,6 +488,7 @@ async fn writes_one_zip_archive_per_post() {
     env.serve(&a).await;
     env.serve(&b).await;
     let id = env.core.engine.create(JobRequest::Refs {
+        picks: Default::default(),
         title: None,
         creator: None,
         refs: vec![PostRef {
@@ -532,6 +537,7 @@ async fn pauses_resumes_and_cancels() {
         .mount(&env.server)
         .await;
     let request = || JobRequest::Refs {
+        picks: Default::default(),
         title: None,
         creator: None,
         refs: vec![PostRef {
@@ -616,6 +622,7 @@ fn creator_request(options: JobOverrides) -> JobRequest {
 
 fn refs_request(post_id: &str, options: JobOverrides) -> JobRequest {
     JobRequest::Refs {
+        picks: Default::default(),
         title: None,
         creator: None,
         refs: vec![PostRef {
@@ -1701,6 +1708,7 @@ async fn watchlist_downloads_can_filter_posts() {
         ..Default::default()
     };
     let id = env.core.engine.create(JobRequest::Refs {
+        picks: Default::default(),
         title: None,
         creator: None,
         refs: ["701", "702"]
@@ -4470,6 +4478,7 @@ async fn a_list_of_the_files_addresses_is_saved_instead_of_the_files() {
         post_id: post.into(),
     };
     let request = JobRequest::Refs {
+        picks: Default::default(),
         title: None,
         creator: None,
         refs: vec![of("7", "1"), of("8", "5"), of("7", "3")],

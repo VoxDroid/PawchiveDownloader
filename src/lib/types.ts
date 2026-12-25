@@ -519,6 +519,8 @@ export interface QueueStatus {
   awake: boolean;
   /** Media hosts that are not answering (only thumbnails work). */
   downSites: string[];
+  /** Something waits for the network. */
+  offline?: boolean;
 }
 
 export interface CreatorInfo {

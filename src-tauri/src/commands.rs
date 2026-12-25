@@ -771,6 +771,7 @@ pub fn repair_library(
     check_folder(&core.settings().download_dir)?;
     let count = refs.len();
     let id = core.engine.create(JobRequest::Refs {
+        picks: Default::default(),
         title: Some(format!("Missing files (posts: {count})")),
         creator: None,
         refs,
@@ -1347,6 +1348,7 @@ pub fn queue_links(
     for (_, list) in groups {
         let (urls, refs) = list.into_iter().unzip();
         let request = JobRequest::Refs {
+            picks: Default::default(),
             title: None,
             creator: None,
             refs,
@@ -1434,10 +1436,12 @@ pub fn redownload(core: State<'_, Core_>, id: String) -> R<String> {
         title: Some(entry.title),
         creator: entry.creator,
         refs: entry.refs,
+        // The same files again, not all the posts have.
+        picks: entry.picks,
         options: JobOverrides {
             mode: Some(entry.mode),
             skip_downloaded: Some(false),
-            ..Default::default()
+            ..entry.asked
         },
     }))
 }
@@ -1592,6 +1596,7 @@ pub fn queue_favorites(core: State<'_, Core_>, keys: Vec<String>) -> R<Vec<Strin
     for fav in favorites.into_iter().filter(|f| keys.contains(&f.key)) {
         let id = match (&fav.kind, &fav.post_id) {
             (FavoriteKind::Post, Some(post_id)) => core.engine.create(JobRequest::Refs {
+                picks: Default::default(),
                 title: Some(fav.title.clone()),
                 creator: fav.creator_name.clone().map(|name| CreatorInfo {
                     service: fav.service.clone(),
@@ -2869,6 +2874,31 @@ mod tests {
         // Again, also what was downloaded before.
         let again = rig.ok("redownload", json!({ "id": entry }));
         rig.wait_for_job(again.as_str().unwrap());
+        // But only what was asked for then: these files of the post, so.
+        let post = rig.ok(
+            "get_post",
+            json!({ "service": "patreon", "creatorId": "7", "postId": "1" }),
+        )["post"]
+            .clone();
+        let picked = json!({ "request": {
+            "kind": "posts",
+            "posts": [{ "post": post, "fileIndexes": [] }],
+            "options": { "saveContent": "txt", "saveMetadata": true },
+        }});
+        let labels = |id: &Value| {
+            let items = rig.ok("job_items", json!({ "jobId": id }));
+            let items = items.as_array().unwrap().iter();
+            items.map(|i| i["label"].to_string()).collect::<Vec<_>>()
+        };
+        let first = rig.ok("create_job", picked)["jobId"].clone();
+        rig.wait_for_job(first.as_str().unwrap());
+        let texts = [r#""post.json""#];
+        assert_eq!(labels(&first), texts);
+        let entry =
+            json!({ "id": rig.core.store.get_history(first.as_str().unwrap()).unwrap().id });
+        let again = rig.ok("redownload", entry);
+        rig.wait_for_job(again.as_str().unwrap());
+        assert_eq!(labels(&again), texts);
         assert_eq!(rig.fail("redownload", json!({ "id": "nope" })), "not-found");
         let mut empty = rig.core.store.list_history()[0].clone();
         empty.id = "empty".into();

@@ -40,6 +40,14 @@
       {t('common.cancel')}
     </Button>
   </div>
+{:else if app.queue.offline}
+  <div class="banner warn" role="status" transition:slide={{ duration: 180 }}>
+    <Icon name="cloudOff" />
+    <span class="text">{t('error.offline')}</span>
+    <Button size="sm" variant="ghost" onclick={() => go('tools')}>
+      {t('nav.tools')}
+    </Button>
+  </div>
 {:else if hold}
   <div class="banner" role="status" transition:slide={{ duration: 180 }}>
     {#if hold.kind === 'schedule'}

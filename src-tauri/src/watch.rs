@@ -313,6 +313,7 @@ impl Watcher {
             })
             .collect();
         Some(self.engine.create(JobRequest::Refs {
+            picks: Default::default(),
             title: Some(format!("{} ({count} new)", entry.title())),
             creator: Some(CreatorInfo {
                 service: entry.service.clone(),

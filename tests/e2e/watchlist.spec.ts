@@ -212,6 +212,22 @@ test('checking says what it found, or that it could not check', async ({ page })
   await expect(button(page, 'Check all now')).toBeEnabled();
 });
 
+test('a check that goes on, and waits for the network, says so', async ({ page }) => {
+  await open(page, '/#watchlist', 'Watchlist');
+  const all = button(page, 'Check all now');
+  await expect(all).toBeEnabled();
+  await emit(page, 'watch', { newCount: 2, checking: true });
+  await expect(all).toBeDisabled();
+  const queue = { hold: null, whenDone: 'nothing', actionAt: null, awake: false, downSites: [] };
+  const note = page.getByRole('status').filter({ hasText: 'No connection, waiting' });
+  await expect(note).toHaveCount(0);
+  await emit(page, 'queue', { ...queue, offline: true });
+  await note.getByRole('button', { name: 'Tools' }).click();
+  await expect(page).toHaveURL(/#tools$/);
+  await emit(page, 'queue', { ...queue, offline: false });
+  await expect(note).toHaveCount(0);
+});
+
 test('only one check runs at a time', async ({ page }) => {
   await open(page, '/#watchlist', 'Watchlist');
   await clickTwice(button(page, 'Check all now'));

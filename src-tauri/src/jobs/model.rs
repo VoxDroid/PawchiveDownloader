@@ -2,6 +2,8 @@
 //! selection, a whole creator); its items are the files, texts and archives
 //! that make it up. Jobs are saved as JSON so they survive a crash.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 use super::filter::{PostFilter, Sizes};
@@ -460,6 +462,9 @@ pub struct Scan {
     pub matched: u32,
 }
 
+/// The files picked in posts, by the post.
+pub type Picks = BTreeMap<String, Vec<u32>>;
+
 /// What the UI sends to start a job.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
@@ -481,6 +486,9 @@ pub enum JobRequest {
         #[serde(default)]
         creator: Option<CreatorInfo>,
         refs: Vec<PostRef>,
+        /// Which files of these posts (by post), when not all of them.
+        #[serde(default, skip_serializing_if = "Picks::is_empty")]
+        picks: Picks,
         #[serde(default)]
         options: JobOverrides,
     },
@@ -579,6 +587,11 @@ pub struct Job {
     /// Whose posts it has, when they are not all by `creator`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub others: Vec<CreatorInfo>,
+    /// What was asked for beside the settings, for "download again".
+    #[serde(default)]
+    pub asked: JobOverrides,
+    #[serde(default, skip_serializing_if = "Picks::is_empty")]
+    pub picks: Picks,
 }
 
 /// Up to when a creator is downloaded without a gap.
@@ -782,6 +795,7 @@ mod tests {
         assert_eq!(none.categories, FileCategory::ALL.to_vec());
         assert_eq!(none.download_dir, settings.download_dir);
         let mut request = JobRequest::Refs {
+            picks: Default::default(),
             title: None,
             creator: None,
             refs: vec![],
