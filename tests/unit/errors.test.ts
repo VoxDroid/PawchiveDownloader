@@ -24,6 +24,10 @@ describe('describeError', () => {
     ).toMatch(/transfer limit/);
     expect(describeError('internal error (task 7 panicked)')).toMatch(/report it/);
     expect(describeError('timed out')).toMatch(/too long/);
+    expect(describeError('unsupported')).not.toBe('unsupported');
+    expect(describeError('the folder needs a password that the post does not give')).toMatch(
+      /password/,
+    );
   });
 
   it('knows every other code the Rust side sends', () => {

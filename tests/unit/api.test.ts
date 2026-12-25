@@ -242,6 +242,13 @@ describe('inside the app', () => {
     expect(saved.mock.lastCall![0]).toMatchObject({ filters: [{ name: 'Text' }] });
     saved.mockResolvedValueOnce(null);
     expect(await saveTextFile('a.txt', 'text', 't')).toBeNull();
+    // One that cannot be written is said.
+    const { exportText } = await import('../../src/ui/state/save');
+    const { toasts } = await import('../../src/ui/state/toasts.svelte');
+    expect(await exportText('a.csv', 'text')).toBe('C:\\out.csv');
+    invoke.mockRejectedValueOnce('the disk is full');
+    expect(await exportText('a.csv', 'text')).toBeNull();
+    expect(toasts.at(-1)).toMatchObject({ message: 'The disk is full.', kind: 'error' });
     expect(await openTextFile('t')).toBe('answer');
     opened.mockResolvedValueOnce(null);
     expect(await openTextFile('t', ['csv'])).toBeNull();
