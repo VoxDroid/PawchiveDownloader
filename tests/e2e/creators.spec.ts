@@ -934,3 +934,52 @@ test('pages without a post are passed over, a few at a time', async ({ page }) =
   await expect(row(page, 'Bravo').filter({ visible: true })).toBeVisible();
   expect((await rare()).at(-1)).toBe(250);
 });
+
+/** The labels and fields of the filters that lie over each other. */
+const overlapping = (page: Page) =>
+  page.locator('.editor').evaluate((editor) => {
+    const parts = [...editor.querySelectorAll('.label, input, select, button, .hint')].filter(
+      (el) => el.checkVisibility() && !el.parentElement!.closest('button'),
+    );
+    const found: string[] = [];
+    const name = (el: Element) => el.textContent!.trim() || el.getAttribute('aria-label');
+    parts.forEach((one, i) => {
+      const a = one.getBoundingClientRect();
+      for (const other of parts.slice(i + 1)) {
+        if (one.contains(other) || other.contains(one)) continue;
+        const b = other.getBoundingClientRect();
+        if (
+          Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1 &&
+          Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1
+        )
+          found.push(`${name(one)} / ${name(other)}`);
+      }
+    });
+    return { parts: parts.length, found };
+  });
+
+for (const size of [null, { width: 900, height: 600 }]) {
+  const where = size ? `${size.width}x${size.height}` : 'the usual size';
+  test(`nothing in the filters lies over something else at ${where}`, async ({ page }) => {
+    if (size) await page.setViewportSize(size);
+    await show(page);
+    // (A small window names the button otherwise.)
+    await page
+      .locator('footer.bar')
+      .getByRole('button', { name: /(More|Download) options/ })
+      .click();
+    await page.locator('footer.bar').getByRole('button', { name: 'File filters' }).click();
+    const dialog = page.getByRole('dialog');
+    const words = dialog.getByRole('textbox', { name: 'Only posts with' });
+    for (const word of ['fog', 'sea']) {
+      await words.fill(word);
+      await words.press('Enter');
+    }
+    await expect(dialog.getByRole('radiogroup', { name: 'How many of the words' })).toBeVisible();
+    // Once it has finished coming in.
+    await page.waitForTimeout(500);
+    const { parts, found } = await overlapping(page);
+    expect(parts).toBeGreaterThan(12);
+    expect(found).toEqual([]);
+  });
+}

@@ -50,3 +50,33 @@ export const clickTwice = (button: Locator) =>
     el.click();
     el.click();
   });
+
+/**
+ * How well the words or the icon of an element stand out from what is behind
+ * them, as WCAG counts it (1 to 21). The browser mixes the colors, however
+ * they are written.
+ */
+export const contrast = (element: Locator) =>
+  element.evaluate((el) => {
+    const pen = document.createElement('canvas').getContext('2d', { willReadFrequently: true })!;
+    const paint = (color: string) => {
+      pen.fillStyle = color;
+      pen.fillRect(0, 0, 1, 1);
+    };
+    const light = () => {
+      const [r, g, b] = [...pen.getImageData(0, 0, 1, 1).data].slice(0, 3).map((v) => {
+        const c = v / 255;
+        return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+      });
+      return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+    };
+    const behind: string[] = [];
+    for (let up: Element | null = el; up; up = up.parentElement)
+      behind.unshift(getComputedStyle(up).backgroundColor);
+    paint('white');
+    behind.forEach(paint);
+    const back = light();
+    paint(getComputedStyle(el).color);
+    const front = light();
+    return (Math.max(front, back) + 0.05) / (Math.min(front, back) + 0.05);
+  });

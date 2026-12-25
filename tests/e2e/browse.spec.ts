@@ -1,5 +1,6 @@
 import { expect, test, type Page } from './test';
 import { answer, calls, pick } from './demo';
+import { contrast } from './pages';
 
 const CREATOR = 'https://pawchive.pw/patreon/user/48151623';
 const OTHER = 'https://pawchive.pw/fanbox/user/90210';
@@ -598,4 +599,31 @@ test('a paste and a key with nothing in focus count too', async ({ page }) => {
   }, POST);
   await expect(now(page)).toHaveText('Spring Sketchbook: Forest Studies');
   expect(wrong).toEqual([]);
+});
+
+test("a phone's paste and queue buttons can be seen on every page", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await answer(page, { storage_access: { value: true }, link_access: { value: true } });
+  await page.goto('/?platform=android');
+  const bar = page.locator('.linkbar');
+  const field = bar.locator('input');
+  for (const address of [
+    'https://pawchive.pw/patreon/user/48151623',
+    'https://pawchive.pw/patreon/user/48151623/post/175580208',
+    'https://pawchive.pw/posts',
+    'aster',
+  ]) {
+    await field.fill(address);
+    await field.press('Enter');
+    for (const name of ['Paste', 'Batch']) {
+      const button = bar.getByRole('button', { name, exact: true });
+      await expect(button).toBeVisible();
+      // What is drawn in it: an icon or words with a size of their own.
+      const drawn = button.locator('svg:visible, .label:visible').first();
+      await expect(drawn, `${name} on ${address}`).toBeVisible();
+      const box = (await drawn.boundingBox())!;
+      expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(12);
+      await expect.poll(() => contrast(drawn), `${name} on ${address}`).toBeGreaterThanOrEqual(3);
+    }
+  }
 });

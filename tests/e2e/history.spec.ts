@@ -1,6 +1,7 @@
 import { expect, test, type Page } from './test';
 import { answer, calls, emit, menu, usual } from './demo';
-import { clickTwice, last, open, saved, times, toast } from './pages';
+import { clickTwice, contrast, last, open, saved, times, toast } from './pages';
+import { LIGHT_THEMES } from '../../src/lib/types';
 
 const rows = (page: Page) => page.getByRole('article');
 const row = (page: Page, title: string) => rows(page).filter({ hasText: title });
@@ -310,3 +311,18 @@ test('the list says it is loading', async ({ page }) => {
   await page.clock.runFor(200);
   await expect(rows(page)).toHaveCount(8);
 });
+
+for (const theme of LIGHT_THEMES) {
+  test(`"Clear history" can be read in the ${theme} theme`, async ({ page }) => {
+    await answer(page, { get_settings: { patch: { theme } } });
+    await open(page, '/#history', 'History');
+    await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+    const asks = clear(page);
+    await expect.poll(() => contrast(asks)).toBeGreaterThanOrEqual(4.5);
+    await asks.click();
+    const does = dialog(page).getByRole('button', { name: 'Clear history' });
+    // Once the dialog has finished coming in.
+    await page.waitForTimeout(500);
+    expect(await contrast(does.locator('.label'))).toBeGreaterThanOrEqual(4.5);
+  });
+}

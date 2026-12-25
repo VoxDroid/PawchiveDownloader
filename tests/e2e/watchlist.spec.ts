@@ -518,3 +518,26 @@ test('a long list can be searched, and kept to what is new', async ({ page }) =>
   await page.getByRole('button', { name: /Only with new posts/ }).click();
   await expect(names(page)).toHaveText(['Creator 5']);
 });
+
+test('a long channel name is whole on a narrow phone', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 780 });
+  const channel = 'work-in-progress-sketches-and-early-access-for-supporters';
+  const watched = entry("Cat's den", { service: 'discord@kemono', tag: channel });
+  await answer(page, {
+    storage_access: { value: true },
+    list_watch: { value: [watched] },
+  });
+  await open(page, '/?platform=android#watchlist', 'Watchlist');
+  const name = names(page);
+  await expect(name).toHaveText(`Cat's den #${channel}`);
+  const whole = await name.evaluate((el) => {
+    const words = document.createRange();
+    words.selectNodeContents(el);
+    const box = el.getBoundingClientRect();
+    return {
+      cut: el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1,
+      outside: [...words.getClientRects()].some((r) => r.right > Math.min(box.right, 360) + 1),
+    };
+  });
+  expect(whole).toEqual({ cut: false, outside: false });
+});

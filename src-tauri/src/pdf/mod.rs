@@ -476,6 +476,38 @@ mod tests {
     }
 
     #[test]
+    fn the_pictures_are_only_read() {
+        let desk = desk();
+        let names = [
+            desk.draw("a.png", 30, 20),
+            desk.draw("b.jpg", 1700, 1800),
+            desk.draw("c.webp", 9, 9),
+        ];
+        let old = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000);
+        let look = |name: &String| {
+            let path = desk.dir.path().join(name);
+            let time = path.metadata().unwrap().modified().unwrap();
+            (std::fs::read(path).unwrap(), time)
+        };
+        for name in &names {
+            let file = std::fs::File::options()
+                .write(true)
+                .open(desk.dir.path().join(name));
+            file.unwrap().set_modified(old).unwrap();
+        }
+        let before: Vec<_> = names.iter().map(look).collect();
+        for (smaller, paper) in [(false, Paper::Picture), (true, Paper::A4)] {
+            let files: Vec<&str> = names.iter().map(String::as_str).collect();
+            let mut asked = request(vec![document("Read", vec![chapter("Read", &files)])]);
+            (asked.smaller, asked.paper) = (smaller, paper);
+            let status = desk.run(&asked);
+            assert_eq!((status.phase, status.left_out), (Phase::Done, 0));
+        }
+        let after: Vec<_> = names.iter().map(look).collect();
+        assert!(after == before, "a picture was changed");
+    }
+
+    #[test]
     fn a_long_pdf_goes_on_in_another_file() {
         let desk = desk();
         let a = desk.draw("a.png", 8, 8);

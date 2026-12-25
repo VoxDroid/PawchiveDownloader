@@ -640,6 +640,22 @@ mod tests {
     }
 
     #[test]
+    fn what_changes_a_download_is_off_until_chosen() {
+        for fresh in [Settings::default(), coerce(&json!({}))] {
+            let off = [
+                ("copy files", fresh.complete_folders),
+                ("stop at known posts", fresh.stop_at_known),
+                ("older versions", fresh.save_older),
+                ("links in comments", fresh.links_in_comments),
+                ("post dates", fresh.post_dates),
+                ("outside links", fresh.download_outside_links),
+            ];
+            let on: Vec<_> = off.iter().filter(|(_, on)| *on).map(|o| o.0).collect();
+            assert_eq!(on, Vec::<&str>::new(), "on without being chosen");
+        }
+    }
+
+    #[test]
     fn looks_are_kept_or_reset() {
         assert_eq!(Settings::default().look, "standard");
         for look in LOOKS {

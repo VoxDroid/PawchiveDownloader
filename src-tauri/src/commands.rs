@@ -2959,6 +2959,63 @@ mod tests {
     }
 
     #[test]
+    fn download_again_keeps_the_filters_and_the_folder() {
+        let rig = rig();
+        rig.creator();
+        rig.start();
+        let file = |name: &str| {
+            let bytes = format!("file {name}").into_bytes();
+            let hash = hex::encode(<sha2::Sha256 as sha2::Digest>::digest(&bytes));
+            let at = format!("/{}/{}/{hash}.bin", &hash[0..2], &hash[2..4]);
+            block(
+                Mock::given(path(format!("/data{at}")))
+                    .respond_with(ResponseTemplate::new(200).set_body_bytes(bytes))
+                    .mount(&rig.server),
+            );
+            json!({ "name": name, "path": at, "server": "https://n1.pawchive.pw" })
+        };
+        let post = json!({ "id": "1", "user": "7", "service": "patreon", "title": "T",
+            "file": file("kept.png"), "attachments": [file("unwanted.psd")] });
+        rig.serve("/api/v1/patreon/user/7/post/1", post);
+        let chosen = rig.dir.path().join("chosen");
+        let mut asked = refs(&["1"]);
+        asked["request"]["options"] = json!({
+            "downloadDir": text(&chosen),
+            "filter": { "skipExtensions": ["psd"] },
+        });
+        let first = rig.ok("create_job", asked)["jobId"].clone();
+        rig.wait_for_job(first.as_str().unwrap());
+        let saved = |under: &Path| {
+            let mut found = Vec::new();
+            let mut folders = vec![under.to_path_buf()];
+            while let Some(folder) = folders.pop() {
+                for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+                    if entry.path().is_dir() {
+                        folders.push(entry.path());
+                    } else {
+                        let name = entry.file_name().to_string_lossy().into_owned();
+                        found.push(name);
+                    }
+                }
+            }
+            found.sort();
+            found
+        };
+        let names = saved(&chosen);
+        assert_eq!(names.len(), 1, "{names:?}");
+        assert!(names[0].ends_with("kept.png"), "{names:?}");
+        wait_until("the history", || {
+            len(&rig.ok("list_history", json!({}))) == 1
+        });
+
+        std::fs::remove_dir_all(&chosen).unwrap();
+        let again = rig.ok("redownload", json!({ "id": first }));
+        rig.wait_for_job(again.as_str().unwrap());
+        assert_eq!(saved(&chosen), names);
+        assert_eq!(saved(&rig.out()), Vec::<String>::new());
+    }
+
+    #[test]
     fn pasted_links_become_jobs_by_creator() {
         let rig = rig();
         // Slow enough that the jobs are still waiting when pasted again.
@@ -3313,6 +3370,28 @@ mod tests {
             "write_text_file",
             json!({ "path": at("no/such/folder.txt"), "text": "x" }),
         );
+    }
+
+    /// (Only Windows lets a test hold a file so that nothing can take its
+    /// place.)
+    #[cfg(windows)]
+    #[test]
+    fn an_export_that_fails_leaves_the_older_file() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let rig = rig();
+        let file = rig.dir.path().join("list.txt");
+        std::fs::write(&file, "the older one").unwrap();
+        // Others may read and write it, but not rename over it.
+        let held = std::fs::File::options()
+            .read(true)
+            .share_mode(3)
+            .open(&file)
+            .unwrap();
+        let args = json!({ "path": text(&file), "text": "the newer one" });
+        rig.fail("write_text_file", args);
+        drop(held);
+        assert_eq!(read(&file), "the older one");
+        assert!(!rig.dir.path().join("list.txt.part").exists());
     }
 
     /// No opener is there in tests, so "not-supported" means the path passed

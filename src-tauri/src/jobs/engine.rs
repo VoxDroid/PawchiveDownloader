@@ -8003,6 +8003,47 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_link_only_the_full_text_has_is_found_with_nothing_else_saved() {
+        let rig = rig().await;
+        {
+            let mut s = rig.core.settings.write();
+            s.save_content = ContentFormat::None;
+            s.save_links = false;
+            s.save_metadata = false;
+            s.download_outside_links = true;
+        }
+        rig.on("/api/v1/patreon/user/7/profile", ResponseTemplate::new(500))
+            .await;
+        // The list has only the start of the text.
+        let mut listed = creator_posts(&["1"]);
+        listed[0].as_object_mut().unwrap().remove("content");
+        listed[0]["substring"] = json!("Body");
+        rig.on(
+            "/api/v1/patreon/user/7/posts",
+            ResponseTemplate::new(200).set_body_json(listed),
+        )
+        .await;
+        let mut full = creator_posts(&["1"])[0].clone();
+        full["content"] = json!("<p>Body</p><p>https://pixeldrain.com/u/xyz</p>");
+        rig.on(
+            "/api/v1/patreon/user/7/post/1",
+            ResponseTemplate::new(200).set_body_json(full),
+        )
+        .await;
+        let id = rig.core.engine.create(creator_request(|_| {}));
+        let job = resolved(&rig.core, &id).await;
+        let links: Vec<_> = job
+            .items
+            .iter()
+            .filter_map(|i| match &i.kind {
+                ItemKind::External { url, .. } => Some(url.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(links, ["https://pixeldrain.com/u/xyz"]);
+    }
+
+    #[tokio::test]
     async fn a_lookup_can_be_stopped_while_it_reads_a_whole_post() {
         let rig = rig().await;
         rig.on("/api/v1/patreon/user/7/profile", ResponseTemplate::new(500))

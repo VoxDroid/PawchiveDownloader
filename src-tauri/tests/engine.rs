@@ -520,6 +520,7 @@ async fn writes_one_zip_archive_per_post() {
     assert_eq!(names, ["01_a.png", "02_b.txt", "content.txt"]);
     // The staging folder is gone.
     assert!(!env.out().join(".pawchive-staging").join(&id).exists());
+    assert!(!env.out().join(".pawchive-staging").exists());
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -581,6 +582,48 @@ async fn pauses_resumes_and_cancels() {
     assert!(files_under(&env.out())
         .iter()
         .all(|p| !p.to_string_lossy().ends_with(".part")));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cancelled_zip_leaves_no_staging_folder() {
+    let env = env().await;
+    let here = Fixture::new("here.png", 500, 61);
+    let slow = Fixture::new("slow.bin", 2000, 62);
+    env.mount_creator(vec![post("109", "Stopped", &[&here, &slow])])
+        .await;
+    env.serve(&here).await;
+    Mock::given(method("GET"))
+        .and(path(slow.data_path()))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_delay(Duration::from_secs(5))
+                .set_body_bytes(slow.bytes.clone()),
+        )
+        .mount(&env.server)
+        .await;
+    env.core.settings.write().concurrency = 1;
+    let options = JobOverrides {
+        mode: Some(DownloadMode::Zip),
+        ..no_text()
+    };
+    let id = env.core.engine.create(refs_request("109", options));
+    let staging = env.out().join(".pawchive-staging");
+    for _ in 0..200 {
+        if !files_under(&staging).is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert!(!files_under(&staging).is_empty(), "nothing was fetched");
+    env.core.engine.act(&id, JobAction::Cancel);
+    assert_eq!(env.wait(&id).await.status, JobStatus::Cancelled);
+    for _ in 0..200 {
+        if !staging.exists() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert!(!staging.exists(), "{:?}", files_under(&env.out()));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -4308,6 +4351,30 @@ async fn a_file_that_is_gone_is_not_asked_for_again_for_a_while() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_gone_file_is_left_alone_for_a_week_and_no_longer() {
+    const WEEK_MS: i64 = 7 * 24 * 60 * 60 * 1000;
+    let env = env().await;
+    let shelf = Shelf::on(&env).await;
+    let gone = shelf.put(0, 1, 1, false);
+    let run = async || {
+        let id = env.core.engine.create(refs_request("1", no_text()));
+        env.wait(&id).await;
+        shelf.asked_for(&gone.data_path())
+    };
+    assert_eq!(run().await, 1);
+    // As if the site had said so that long ago.
+    let said = |ago: i64| {
+        let at = chrono::Utc::now().timestamp_millis() - ago;
+        let file = format!("pawchive:{}", gone.hash);
+        env.core.store.mark_gone(&file, at, 0).unwrap();
+    };
+    said(WEEK_MS - 60_000);
+    assert_eq!(run().await, 0);
+    said(WEEK_MS + 60_000);
+    assert_eq!(run().await, 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn the_link_a_preview_comes_with_is_used_before_its_page_is_read() {
     let env = env().await;
     let shelf = Shelf::on(&env).await;
@@ -4680,6 +4747,48 @@ async fn links_and_passwords_in_comments_count_when_asked_for() {
     };
     assert!(links("1").contains("https://pixeldrain.com/u/xyz"));
     assert!(!links("2").contains("pixeldrain"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_password_from_a_comment_opens_the_archive_of_the_post() {
+    use std::io::Write;
+    let env = env().await;
+    let mut bytes = Vec::new();
+    {
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(&mut bytes));
+        let options = zip::write::SimpleFileOptions::default()
+            .with_aes_encryption(zip::AesMode::Aes256, "kitty");
+        zip.start_file("page.txt", options).unwrap();
+        zip.write_all(b"full resolution").unwrap();
+        zip.finish().unwrap();
+    }
+    let pack = Fixture {
+        hash: sha(&bytes),
+        bytes,
+        name: "pack.zip".into(),
+    };
+    env.mount_creator(vec![post("111", "Locked", &[&pack])])
+        .await;
+    env.serve(&pack).await;
+    Mock::given(method("GET"))
+        .and(path("/api/v1/patreon/user/7/post/111/comments"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!([{ "id": "a", "content": "Password: kitty" }])),
+        )
+        .mount(&env.server)
+        .await;
+    {
+        let mut s = env.core.settings.write();
+        s.links_in_comments = true;
+        s.extract_archives = "delete".into();
+    }
+    let id = env.core.engine.create(creator_request(no_text()));
+    assert_eq!(env.wait(&id).await.status, JobStatus::Done);
+    let saved = files_under(&env.out());
+    let page = saved.iter().find(|p| p.ends_with("page.txt"));
+    let page = page.unwrap_or_else(|| panic!("not unpacked: {saved:?}"));
+    assert_eq!(std::fs::read(page).unwrap(), b"full resolution");
 }
 
 /// What is in an archive, by name.

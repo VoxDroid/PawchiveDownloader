@@ -576,6 +576,16 @@ mod tests {
     }
 
     #[test]
+    fn one_page_that_cannot_be_read_damages_the_whole_comic() {
+        let shelf = shelf();
+        shelf.archive("comic.cbz", &[b"picture one", b"picture two"], true, "1");
+        assert_eq!(found(&shelf.check()), [1, 0, 0, 0, 0]);
+        // The other page is as sound as before.
+        shelf.damage("comic.cbz", b"picture two");
+        assert_eq!(found(&shelf.check()), [0, 1, 0, 0, 0]);
+    }
+
+    #[test]
     fn an_archive_the_user_changed_or_downloaded_is_no_comic_of_the_app() {
         let shelf = shelf();
         shelf.archive("edited.zip", &[b"picture 1", b"picture 2"], false, "1");
