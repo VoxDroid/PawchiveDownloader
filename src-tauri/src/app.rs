@@ -839,19 +839,26 @@ static ASKED: AtomicUsize = AtomicUsize::new(0);
 /// one at a time, so scrolling finds them ready. Only one runs at a time.
 pub fn warm_thumbnails(core: Arc<Core>, files: Vec<(String, Media)>) {
     static WARMING: AtomicBool = AtomicBool::new(false);
-    let dir = core.data_dir.join("thumbs");
-    let todo: Vec<_> = files
-        .into_iter()
-        .filter(|(hash, media)| {
-            crate::gallery::can_thumbnail(media.name())
-                && !crate::gallery::thumb_path(&dir, hash).exists()
-        })
-        .collect();
-    if todo.is_empty() || WARMING.swap(true, Ordering::SeqCst) {
+    if files.is_empty() || WARMING.swap(true, Ordering::SeqCst) {
         return;
     }
+    let dir = core.data_dir.join("thumbs");
+    // (One look at the folder, not one for each of thousands of files.)
+    let missing = move || {
+        let there = std::fs::read_dir(&dir).into_iter().flatten().flatten();
+        let there: std::collections::HashSet<_> = there.map(|e| e.file_name()).collect();
+        let made = |hash: &str| {
+            let path = crate::gallery::thumb_path(&dir, hash);
+            path.file_name().is_some_and(|name| there.contains(name))
+        };
+        let missing = |(hash, media): &(String, Media)| {
+            crate::gallery::can_thumbnail(media.name()) && !made(hash)
+        };
+        files.into_iter().filter(missing).collect::<Vec<_>>()
+    };
     tauri::async_runtime::spawn(async move {
-        for (hash, media) in todo {
+        let todo = tauri::async_runtime::spawn_blocking(missing).await;
+        for (hash, media) in todo.unwrap_or_default() {
             // The ones on screen first: they are what someone waits for.
             while ASKED.load(Ordering::SeqCst) > 0 {
                 tokio::time::sleep(Duration::from_millis(100)).await;

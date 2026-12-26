@@ -22,6 +22,9 @@ All notable changes to Pawchive Downloader. The format follows
 
 - Posts downloaded from now on have the title and day of the site in the Library,
   with every letter: a folder cannot have a ":" in its name.
+- A very large Library opens many times faster, and takes much less memory: with
+  200,000 files it was put together in seconds instead of almost a minute.
+- A search in the Library lists the creators whose posts it found.
 
 ## [2.5.0] - 2026-12-26
 

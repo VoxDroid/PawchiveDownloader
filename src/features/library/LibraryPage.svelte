@@ -65,7 +65,8 @@
     }
   };
 
-  let gallery = $state<Gallery | null>(null);
+  // (Not watched to the last file: there can be hundreds of thousands.)
+  let gallery = $state.raw<Gallery | null>(null);
   let error = $state<string | null>(null);
   let loading = $state(false);
   let creator = $state<string>(last.creator);
@@ -109,7 +110,9 @@
   const since = (seenUntil ??= Number(recall(SEEN)) || Date.now());
   const isNew = (post: MediaPost) => post.at > since;
   onMount(() => () => {
-    if (gallery) remember(SEEN, String((seenUntil = Date.now())));
+    if (!gallery) return;
+    seenUntil = Date.now();
+    remember(SEEN, String(seenUntil));
   });
 
   onMount(() => {
@@ -178,12 +181,12 @@
     return words.every((w) => text.includes(w) || said(w));
   };
 
+  /** The posts of all creators that are asked for. */
+  const wanted = $derived(gallery!.posts.filter((p) => (!onlyNew || isNew(p)) && matches(p)));
   /** The posts on show, with only the files of the chosen kind. */
   const posts = $derived.by(() => {
-    const list = gallery!.posts
+    const list = wanted
       .filter((p) => creator === 'all' || p.creatorKey === creator)
-      .filter((p) => !onlyNew || isNew(p))
-      .filter(matches)
       .map((p) => (kind === 'all' ? p : { ...p, files: p.files.filter((f) => f.kind === kind) }))
       .filter((p) => p.files.length > 0);
     if (sort === 'oldest') list.reverse();
@@ -200,9 +203,9 @@
   $effect(() => {
     if (!hits) return;
     const asked = hits.query;
-    const wanted = shown.map((p) => p.key).filter((key) => !untrack(() => found[key]));
-    if (!wanted.length) return;
-    api.libraryFoundIn(asked, wanted).then(
+    const open = shown.map((p) => p.key).filter((key) => !untrack(() => found[key]));
+    if (!open.length) return;
+    api.libraryFoundIn(asked, open).then(
       (more) => {
         if (hits?.query === asked) found = { ...found, ...more };
       },
@@ -216,12 +219,11 @@
   const indexOf = $derived(new Map(items.map((item, i) => [item.file.path, i])));
   // Gone from the list (deleted, or filtered out): the viewer closes.
   const viewing = $derived(viewingPath === null ? null : (indexOf.get(viewingPath) ?? null));
-  const creators = $derived(
-    gallery!.creators.filter(
-      (c) =>
-        !words.length || words.every((w) => c.name.toLowerCase().includes(w)) || creator === c.key,
-    ),
-  );
+  const creators = $derived.by(() => {
+    if (!words.length && !onlyNew) return gallery!.creators;
+    const have = new Set(wanted.map((p) => p.creatorKey));
+    return gallery!.creators.filter((c) => have.has(c.key) || creator === c.key);
+  });
   const current = $derived(gallery?.creators.find((c) => c.key === creator) ?? null);
 
   // A new filter starts at the top of the list.
@@ -315,6 +317,14 @@
         { value: 'video', label: t('library.kindVideos') },
       ]}
     />
+    {#if fresh}
+      <Chip
+        label={t('library.new')}
+        count={fresh}
+        active={onlyNew}
+        onclick={() => (onlyNew = !onlyNew)}
+      />
+    {/if}
     <Select
       label={t('library.sort')}
       value={sort}
@@ -338,17 +348,6 @@
       ]}
     />
   </div>
-
-  {#if fresh}
-    <div class="fresh">
-      <Chip
-        label={t('library.new')}
-        count={fresh}
-        active={onlyNew}
-        onclick={() => (onlyNew = !onlyNew)}
-      />
-    </div>
-  {/if}
 
   <div class="layout">
     <aside class="creators" aria-label={t('library.creators')}>
@@ -558,10 +557,7 @@
     min-width: 220px;
     max-width: 380px;
   }
-  .fresh {
-    margin: -8px 0 24px;
-  }
-  .new {
+  .post .title .new {
     flex: none;
     padding: 1px 8px 2px;
     background: var(--text);

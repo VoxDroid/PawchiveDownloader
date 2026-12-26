@@ -240,6 +240,44 @@ impl Look {
     }
 }
 
+impl Look {
+    /// Whose the files are that the library has no record of, by their names.
+    pub fn own(&mut self, files: &[(KnownFile, i64)], owner: impl Fn(&Path) -> Option<String>) {
+        let recorded = files.iter().map(|(f, _)| fold_path(Path::new(&f.path)));
+        let recorded: HashSet<String> = recorded.collect();
+        // (An archive has many: it is asked for once.)
+        let mut asked: HashMap<PathBuf, Option<String>> = HashMap::new();
+        for f in self.media.iter_mut().chain(&mut self.texts) {
+            if f.piece.is_some() {
+                let known = asked.entry(f.path.clone());
+                f.post = known.or_insert_with(|| owner(&f.path)).clone();
+            } else if !recorded.contains(&fold_path(&f.path)) {
+                f.post = owner(&f.path);
+            }
+        }
+    }
+}
+
+/// Sizes of the files, as the look at the folders gave them: to ask for each
+/// again would take minutes in a large library. One from elsewhere is asked
+/// for; None when it is gone.
+pub struct Sizes(HashMap<String, u64>);
+
+impl Sizes {
+    pub fn of(look: &Look) -> Self {
+        let files = look.media.iter().filter(|f| f.piece.is_none());
+        Self(files.map(|f| (fold_path(&f.path), f.size)).collect())
+    }
+
+    pub fn get(&self, path: &Path) -> Option<u64> {
+        let known = self.0.get(&fold_path(path)).copied();
+        known.or_else(|| {
+            let meta = std::fs::metadata(path).ok()?;
+            meta.is_file().then_some(meta.len())
+        })
+    }
+}
+
 /// The images and videos under these folders. Blocking.
 pub fn scan(roots: &[PathBuf]) -> Vec<Found> {
     look(roots).media
@@ -1394,6 +1432,35 @@ mod tests {
     }
 
     #[test]
+    fn files_seen_on_the_way_are_not_asked_for_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let away = tempfile::tempdir().unwrap();
+        for (folder, name) in [(&dir, "a.png"), (&dir, "b.png"), (&away, "c.png")] {
+            std::fs::write(folder.path().join(name), b"123").unwrap();
+        }
+        let comic = dir.path().join("Set [5].cbz");
+        crate::inside::tests::pack(&comic, &[("1.png", b"-"), ("2.png", b"-")]);
+        let mut look = look(&[dir.path().to_path_buf()]);
+        look.open_archives(&Index::in_memory());
+        let sizes = Sizes::of(&look);
+        assert_eq!(sizes.get(&dir.path().join("a.png")), Some(3));
+        assert_eq!(sizes.get(&away.path().join("c.png")), Some(3));
+        assert_eq!(sizes.get(&away.path().join("d.png")), None);
+        assert_eq!(sizes.get(away.path()), None);
+        // Only what the library has no record of is looked up, an archive once.
+        let recorded = known("h", "p:1:1", &dir.path().join("a.png"));
+        let asked = std::cell::RefCell::new(Vec::new());
+        look.own(&[(recorded, 1)], |path| {
+            asked.borrow_mut().push(name_of(path));
+            Some("p:1:2".into())
+        });
+        let mut asked = asked.into_inner();
+        asked.sort();
+        assert_eq!(asked, ["Set [5].cbz", "b.png"]);
+        assert_eq!(look.media.iter().filter(|f| f.post.is_some()).count(), 3);
+    }
+
+    #[test]
     fn the_name_of_an_archive_tells_the_post() {
         for (name, stem) in [
             ("Set [5].zip", "Set [5]"),
@@ -2311,9 +2378,12 @@ mod timing {
             timed("scan", t);
             for (what, files) in [("recorded", &files[..]), ("found", &[])] {
                 let t = std::time::Instant::now();
-                let gallery = build(files, &[], &[], &found, |p| {
-                    std::fs::metadata(p).ok().map(|m| m.len())
-                });
+                let look = Look {
+                    media: found.clone(),
+                    ..Default::default()
+                };
+                let sizes = Sizes::of(&look);
+                let gallery = build(files, &[], &[], &found, |p| sizes.get(p));
                 timed(&format!("build, {what}"), t);
                 let t = std::time::Instant::now();
                 let text = serde_json::to_string(&gallery).unwrap();

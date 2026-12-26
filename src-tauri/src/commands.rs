@@ -13,6 +13,7 @@ use tokio_util::sync::CancellationToken;
 use {tauri::Manager, tauri_plugin_opener::Opener};
 
 use crate::core::Core;
+use crate::inside::Media;
 use crate::jobs::engine::{now_ms, JobAction};
 use crate::jobs::model::{CreatorInfo, ItemView, JobOverrides, JobRequest, JobSummary, PostRef};
 use crate::logs::LogEntry;
@@ -631,16 +632,11 @@ pub async fn library_media<Rt: Runtime>(
         let index = &store.store.index;
         let mut look = crate::gallery::look(&crate::gallery::roots(candidates));
         look.open_archives(index);
-        for f in look.media.iter_mut().chain(&mut look.texts) {
-            f.post = store.store.owner_of(&f.path);
-        }
+        let sizes = crate::gallery::Sizes::of(&look);
+        look.own(&files, |path| store.store.owner_of(path));
         let found = (&look.media[..], &look.texts[..]);
-        let mut gallery = crate::gallery::build_with(&files, &history, &known, found, |p| {
-            std::fs::metadata(p)
-                .ok()
-                .filter(|m| m.is_file())
-                .map(|m| m.len())
-        });
+        let mut gallery =
+            crate::gallery::build_with(&files, &history, &known, found, |p| sizes.get(p));
         crate::gallery::name_posts(&mut gallery, &index.details());
         gallery
     })
@@ -653,7 +649,13 @@ pub async fn library_media<Rt: Runtime>(
         .iter()
         .flat_map(|p| &p.files)
         .filter(|f| f.kind == crate::gallery::MediaKind::Image)
-        .filter_map(|f| Some((f.hash.clone(), core.media_of(&f.hash)?)))
+        .filter_map(|f| {
+            let media = match f.archive {
+                Some(_) => core.media_index.read().get(&f.hash).cloned()?,
+                None => Media::file(&f.path),
+            };
+            Some((f.hash.clone(), media))
+        })
         .collect();
     crate::app::warm_thumbnails(Arc::clone(&core), images);
     crate::app::learn_words(app, Arc::clone(&core), std::mem::take(&mut gallery.texts));
@@ -3947,6 +3949,66 @@ mod tests {
         assert!(rig.core.pdf.begin(&Default::default(), &other));
         assert_eq!(rig.fail("pdf_make", ask(Value::Null)), "busy");
         rig.ok("pdf_stop", json!({}));
+    }
+
+    /// A comic, and a post with its text: their pictures are shown and served,
+    /// and their words are found.
+    #[test]
+    fn the_library_opens_comics_and_searches_texts() {
+        let rig = rig();
+        let folder = rig.out().join("Pawchive/Aster Vale (patreon)");
+        crate::inside::tests::pack(
+            &folder.join("Aster Vale - 2026-11-01 Forest [1].cbz"),
+            &[
+                ("01_a.png", b"picture"),
+                (
+                    "ComicInfo.xml*",
+                    b"<Summary>Pines at dawn</Summary><Tags>Moss, ink</Tags>",
+                ),
+            ],
+        );
+        let post = folder.join("2026-11-02 Lake [2]");
+        std::fs::create_dir_all(&post).unwrap();
+        std::fs::write(post.join("b.png"), "b").unwrap();
+        std::fs::write(post.join("content.txt"), "Reeds\nand PINES").unwrap();
+        let told = events(&rig.app, "library-words");
+        // (Another test can be reading texts just now: then it is asked again.)
+        let gallery = std::cell::RefCell::new(Value::Null);
+        wait_until("the texts to be read", || {
+            *gallery.borrow_mut() = rig.ok("library_media", json!({}));
+            told.recv_timeout(Duration::from_millis(300)).is_ok()
+        });
+        let gallery = gallery.into_inner();
+        let key = |title: &str| {
+            let posts = gallery["posts"].as_array().unwrap();
+            let post = posts.iter().find(|p| p["title"] == title).unwrap();
+            (post["key"].clone(), post["files"][0].clone())
+        };
+        let ((forest, page), (lake, _)) = (key("Forest"), key("Lake"));
+        assert!(page["archive"].as_str().unwrap().ends_with(".cbz"));
+        let hits = rig.ok("library_search", json!({ "query": " Pines moss " }));
+        assert_eq!(hits["words"], json!(["pines", "moss"]));
+        assert_eq!(hits["posts"][0].as_array().unwrap().len(), 2);
+        assert_eq!(hits["posts"][1], json!([forest]));
+        let asked = json!({ "query": "pines ink", "posts": [forest, lake, "none"] });
+        let found = rig.ok("library_found_in", asked);
+        let of = |post: &Value| found[post.as_str().unwrap()].clone();
+        assert_eq!(
+            of(&forest),
+            json!({ "tags": ["ink"], "text": "Pines at dawn" })
+        );
+        assert_eq!(of(&lake), json!({ "tags": [], "text": "and PINES" }));
+        assert_eq!(found["none"], json!({ "tags": [], "text": null }));
+        // The archive is opened by the system, which tests lack.
+        let hash = page["hash"].clone();
+        assert_eq!(
+            rig.fail("open_media", json!({ "hash": hash })),
+            "not-supported"
+        );
+        // Its words are forgotten with the files.
+        rig.ok("forget_known", json!({}));
+        let hits = rig.ok("library_search", json!({ "query": "pines" }));
+        assert_eq!(hits["posts"], json!([[]]));
     }
 
     #[test]

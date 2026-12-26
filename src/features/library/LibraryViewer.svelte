@@ -52,7 +52,14 @@
   });
 
   /** The files of the post on show, for the strip at the bottom. */
-  const strip = $derived(items.filter((i) => i.post.key === item!.post.key));
+  const strip = $derived.by(() => {
+    // They stand together: no need to go through all of a large library.
+    const same = (i: number) => items[i]?.post.key === item!.post.key;
+    let [from, to] = [index!, index!];
+    while (same(from - 1)) from -= 1;
+    while (same(to + 1)) to += 1;
+    return items.slice(from, to + 1).map((i, n) => ({ ...i, at: from + n }));
+  });
 
   /** A swiped picture is followed by the next one from the same side. */
   let from = $state(0);
@@ -265,7 +272,7 @@
               class:on={s.file.path === file.path}
               aria-current={s.file.path === file.path}
               aria-label={s.file.name}
-              onclick={() => onindex(items.indexOf(s))}
+              onclick={() => onindex(s.at)}
             >
               {#if s.file.kind === 'image'}
                 <img src={mediaSrc(s.file, true)} alt="" loading="lazy" />
