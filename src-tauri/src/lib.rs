@@ -13,6 +13,8 @@ pub mod core;
 pub mod gallery;
 pub mod health;
 pub mod hosts;
+pub mod index;
+pub mod inside;
 pub mod jobs;
 pub mod library;
 pub mod logs;
@@ -28,6 +30,7 @@ pub mod store;
 pub mod updates;
 pub mod watch;
 pub mod window;
+pub mod words;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -273,6 +276,8 @@ fn handler<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync
         commands::export_backup,
         commands::bridge_status,
         commands::library_media,
+        commands::library_search,
+        commands::library_found_in,
         commands::open_media,
         commands::check_media,
         commands::bridge_pair,

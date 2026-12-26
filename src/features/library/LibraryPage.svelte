@@ -1,14 +1,23 @@
 <script module lang="ts">
   /** What was on show, for coming back from another page. */
   const last = { creator: 'all', kind: 'all', query: '', limit: 16, scroll: 0 };
+  /** What was saved after this is new: when the Library was last left. */
+  let seenUntil: number | null = null;
 </script>
 
 <script lang="ts">
   import { onMount, tick, untrack } from 'svelte';
   import { fade } from 'svelte/transition';
-  import { api } from '../../lib/api';
+  import { api, on } from '../../lib/api';
   import { mediaSrc } from '../../lib/media';
-  import type { Gallery, MediaCreator, MediaFile, MediaPost } from '../../lib/types';
+  import type {
+    FoundIn,
+    Gallery,
+    MediaCreator,
+    MediaFile,
+    MediaPost,
+    WordHits,
+  } from '../../lib/types';
   import { pageUrls } from '../../lib/urls';
   import { app, fmt, t } from '../../ui/state/app.svelte';
   import { describeError } from '../../ui/state/errors';
@@ -16,6 +25,7 @@
   import { toast } from '../../ui/state/toasts.svelte';
   import Avatar from '../../ui/components/Avatar.svelte';
   import Button from '../../ui/components/Button.svelte';
+  import Chip from '../../ui/components/Chip.svelte';
   import Empty from '../../ui/components/Empty.svelte';
   import Icon from '../../ui/components/Icon.svelte';
   import IconButton from '../../ui/components/IconButton.svelte';
@@ -29,18 +39,23 @@
   import VideoThumb from './VideoThumb.svelte';
 
   type Kind = 'all' | 'image' | 'video';
-  type Sort = 'newest' | 'oldest' | 'title';
+  type Sort = 'newest' | 'oldest' | 'posted' | 'postedOldest' | 'title';
+  const SORTS: Sort[] = ['newest', 'oldest', 'posted', 'postedOldest', 'title'];
   type Size = 's' | 'm' | 'l';
   const SIZES: Record<Size, number> = { s: 120, m: 170, l: 240 };
   const PAGE = 16;
+  const NEVER = Number.MAX_SAFE_INTEGER;
 
-  const remembered = <T extends string>(key: string, fallback: T, allowed: readonly T[]): T => {
+  const recall = (key: string) => {
     try {
-      const value = localStorage.getItem(key) as T | null;
-      return value && allowed.includes(value) ? value : fallback;
+      return localStorage.getItem(key);
     } catch {
-      return fallback;
+      return null;
     }
+  };
+  const remembered = <T extends string>(key: string, fallback: T, allowed: readonly T[]): T => {
+    const value = recall(key) as T | null;
+    return value && allowed.includes(value) ? value : fallback;
   };
   const remember = (key: string, value: string) => {
     try {
@@ -55,10 +70,12 @@
   let loading = $state(false);
   let creator = $state<string>(last.creator);
   let kind = $state<Kind>(last.kind as Kind);
-  let sort = $state<Sort>(remembered('pdl.library.sort', 'newest', ['newest', 'oldest', 'title']));
+  let sort = $state<Sort>(remembered('pdl.library.sort', 'newest', SORTS));
   let size = $state<Size>(remembered('pdl.library.size', 'm', ['s', 'm', 'l']));
   let query = $state(last.query);
   let limit = $state(last.limit);
+  /** Only posts with something new. */
+  let onlyNew = $state(false);
   /** The file open in the viewer, by its path: by position, it would turn
    *  into another file when the list changes (a download finishing while
    *  the viewer is open puts new posts first). */
@@ -86,6 +103,15 @@
       await load();
     }
   }
+  // New is what came since the page was left the last time; the first time,
+  // nothing is.
+  const SEEN = 'pdl.library.seen';
+  const since = (seenUntil ??= Number(recall(SEEN)) || Date.now());
+  const isNew = (post: MediaPost) => post.at > since;
+  onMount(() => () => {
+    if (gallery) remember(SEEN, String((seenUntil = Date.now())));
+  });
+
   onMount(() => {
     const main = document.querySelector('main')!;
     const { scroll } = last;
@@ -121,23 +147,68 @@
   });
 
   const words = $derived(query.trim().toLowerCase().split(/\s+/).filter(Boolean));
+  /** What the app found in the texts and tags of the posts, for `query`. */
+  let hits = $state<{ query: string; words: Map<string, Set<string>> } | null>(null);
+  let found = $state<Record<string, FoundIn>>({});
+  async function search(asked: string) {
+    const none: WordHits = { words: [], posts: [] };
+    const { words, posts } = await api.librarySearch(asked).catch(() => none);
+    if (asked !== query.trim()) return;
+    hits = { query: asked, words: new Map(words.map((w, i) => [w, new Set(posts[i])])) };
+    found = {};
+  }
+  let read = $state(0);
+  onMount(() => {
+    const off = on('library-words', () => (read += 1));
+    return () => void off.then((stop) => stop());
+  });
+  $effect(() => {
+    void read;
+    const asked = query.trim();
+    if (!asked) {
+      hits = null;
+      return;
+    }
+    const timer = setTimeout(() => void search(asked), 150);
+    return () => clearTimeout(timer);
+  });
   const matches = (post: MediaPost) => {
     const text = `${post.title} ${post.creatorName}`.toLowerCase();
-    return words.every((w) => text.includes(w));
+    const said = (w: string) => hits?.words.get(w.normalize('NFKC'))?.has(post.key);
+    return words.every((w) => text.includes(w) || said(w));
   };
 
   /** The posts on show, with only the files of the chosen kind. */
   const posts = $derived.by(() => {
     const list = gallery!.posts
       .filter((p) => creator === 'all' || p.creatorKey === creator)
+      .filter((p) => !onlyNew || isNew(p))
       .filter(matches)
       .map((p) => (kind === 'all' ? p : { ...p, files: p.files.filter((f) => f.kind === kind) }))
       .filter((p) => p.files.length > 0);
     if (sort === 'oldest') list.reverse();
+    // (Those without a day come last.)
+    else if (sort === 'posted') list.sort((a, b) => (b.posted ?? 0) - (a.posted ?? 0));
+    else if (sort === 'postedOldest')
+      list.sort((a, b) => (a.posted ?? NEVER) - (b.posted ?? NEVER));
     else if (sort === 'title') list.sort((a, b) => a.title.localeCompare(b.title));
     return list;
   });
   const shown = $derived(posts.slice(0, limit));
+  const fresh = $derived(gallery!.posts.filter(isNew).length);
+  /** Which of the posts on show have the words elsewhere than in their names. */
+  $effect(() => {
+    if (!hits) return;
+    const asked = hits.query;
+    const wanted = shown.map((p) => p.key).filter((key) => !untrack(() => found[key]));
+    if (!wanted.length) return;
+    api.libraryFoundIn(asked, wanted).then(
+      (more) => {
+        if (hits?.query === asked) found = { ...found, ...more };
+      },
+      () => undefined,
+    );
+  });
   /** Every file on show, in order, for moving through them in the viewer. */
   const items = $derived<ViewerItem[]>(
     posts.flatMap((post) => post.files.map((file) => ({ file, post }))),
@@ -156,7 +227,7 @@
   // A new filter starts at the top of the list.
   let started = false;
   $effect(() => {
-    void [creator, kind, sort, query];
+    void [creator, kind, sort, query, onlyNew];
     if (started) limit = PAGE;
     started = true;
   });
@@ -251,6 +322,8 @@
       options={[
         { value: 'newest', label: t('library.sortNewest') },
         { value: 'oldest', label: t('library.sortOldest') },
+        { value: 'posted', label: t('library.sortPosted') },
+        { value: 'postedOldest', label: t('library.sortPostedOldest') },
         { value: 'title', label: t('library.sortTitle') },
       ]}
     />
@@ -265,6 +338,17 @@
       ]}
     />
   </div>
+
+  {#if fresh}
+    <div class="fresh">
+      <Chip
+        label={t('library.new')}
+        count={fresh}
+        active={onlyNew}
+        onclick={() => (onlyNew = !onlyNew)}
+      />
+    </div>
+  {/if}
 
   <div class="layout">
     <aside class="creators" aria-label={t('library.creators')}>
@@ -327,17 +411,25 @@
         <article class="post">
           <header>
             <div class="title">
-              <h3 class="truncate selectable">{post.title}</h3>
+              <div class="named">
+                {#if isNew(post)}<span class="new">{t('library.new')}</span>{/if}
+                <h3 class="truncate selectable">{post.title}</h3>
+              </div>
               <span class="faint truncate details">
                 {[
                   creator === 'all' ? post.creatorName : '',
                   siteName(post.site),
-                  fmt.date(post.at),
+                  sort.startsWith('posted') && post.posted
+                    ? t('library.postedOn', { date: fmt.date(post.posted) })
+                    : fmt.date(post.at),
                   t('library.files', { count: post.files.length }),
                 ]
                   .filter(Boolean)
                   .join(', ')}
               </span>
+              {#if hits && found[post.key]}
+                {@render where(found[post.key]!)}
+              {/if}
             </div>
             {#if post.files.some((f) => f.kind === 'image')}
               <IconButton
@@ -381,6 +473,13 @@
     onindex={(i) => (viewingPath = i === null ? null : items[i]!.file.path)}
   />
 {/if}
+
+{#snippet where(place: FoundIn)}
+  {#if place.tags.length}
+    <span class="truncate details">{t('library.inTags', { tags: place.tags.join(', ') })}</span>
+  {/if}
+  {#if place.text}<span class="truncate details">{place.text}</span>{/if}
+{/snippet}
 
 {#snippet creatorRow(c: MediaCreator)}
   <button
@@ -458,6 +557,17 @@
     flex: 1;
     min-width: 220px;
     max-width: 380px;
+  }
+  .fresh {
+    margin: -8px 0 24px;
+  }
+  .new {
+    flex: none;
+    padding: 1px 8px 2px;
+    background: var(--text);
+    color: var(--bg);
+    font-size: var(--fs-sm);
+    font-weight: 700;
   }
   .layout {
     display: grid;
@@ -559,7 +669,14 @@
     flex: 1;
     min-width: 0;
   }
+  .named {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+  }
   .post h3 {
+    min-width: 0;
     font-size: 20px;
     letter-spacing: -0.02em;
     font-weight: 700;

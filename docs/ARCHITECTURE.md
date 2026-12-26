@@ -22,6 +22,9 @@ Linux, Android System WebView on Android) and talks to the core through typed co
                                              |-- naming/          templates, safe file names
                                              |-- store/           SQLite library
                                              |-- gallery.rs       the Library and the pdl-media protocol
+                                             |-- inside.rs        pictures in ZIPs and comics
+                                             |-- words.rs         the words of saved posts
+                                             |-- index.rs         words.db, for the Library's search
                                              |-- library.rs       statistics, missing-file check
                                              |-- organize.rs      Tools: organize downloaded files, undo
                                              |-- health.rs        Tools: check saved files, repair damaged ones
@@ -131,6 +134,18 @@ protocol (`app.rs` registers it). The protocol takes a content hash (recorded
 files) or an id the last scan gave a found file (from its path, size and
 time), never a path, so it can only hand out those files, and only images and
 videos.
+**`inside.rs`** adds what is in archives: those the app made (their entries are
+marked), those whose name ends with a post's id, and every CBZ. Pictures and
+videos are stored in them as they are, so an entry is served as a piece of the
+archive; one that somebody packed is unpacked in memory. What an archive holds
+is remembered by its size and time, so only new ones are opened.
+**`words.rs`** reads the texts saved with posts (`content.txt`, comments,
+`post.json`, `ComicInfo.xml`) in the background, and the engine notes the title,
+day and tags of each post it plans. A search goes through them with their letters
+folded (any case, wide or narrow), which needs no word breaks and so works for
+Japanese and Chinese, too. All of this is in `words.db` (**`index.rs`**), beside
+the library and not in it: it can be made again, and the check of the library at
+the start stays quick.
 Videos are served in byte ranges (at most 4 MB per answer), so they start and
 seek without being read whole. Thumbnails are made on first request with the
 `image` crate (on Android by its own decoders, `Pictures.kt`), by up to half the processor's cores at a time (two to six),

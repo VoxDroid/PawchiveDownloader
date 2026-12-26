@@ -1729,7 +1729,10 @@ async fn downloaded_images_and_videos_appear_in_the_library() {
         .unwrap();
     // The protocol finds the file by its hash and hands out pieces of it.
     let path = env.core.store.path_of(&video.hash).unwrap();
-    let part = gallery::serve_file(std::path::Path::new(&path), Some("bytes=0-99"));
+    let part = gallery::serve_file(
+        &pawchive_downloader_lib::inside::Media::file(&path),
+        Some("bytes=0-99"),
+    );
     assert_eq!(part.status, 206);
     assert_eq!(part.body, clip.bytes[..100]);
 }

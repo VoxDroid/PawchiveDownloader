@@ -454,6 +454,8 @@ export interface MediaFile {
   size: number;
   path: string;
   at: number;
+  /** The ZIP or comic it is in. */
+  archive?: string;
   /** Demo backend only: where to show it from. */
   demo?: { src: string; thumb: string };
 }
@@ -497,6 +499,18 @@ export interface Gallery {
   videos: number;
   bytes: number;
   missing: number;
+}
+
+/** For each word asked for, the posts that have it in their texts or tags. */
+export interface WordHits {
+  words: string[];
+  posts: string[][];
+}
+
+/** Where in a post the words were found. */
+export interface FoundIn {
+  tags: string[];
+  text: string | null;
 }
 
 export interface BridgePairing {

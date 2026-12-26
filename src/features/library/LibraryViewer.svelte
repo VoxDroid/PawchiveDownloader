@@ -186,7 +186,7 @@
       <IconButton
         icon="folderOpen"
         label={t('library.showFolder')}
-        onclick={() => run(() => api.revealPath(file.path))}
+        onclick={() => run(() => api.revealPath(file.archive ?? file.path))}
       />
       <IconButton
         icon="external"

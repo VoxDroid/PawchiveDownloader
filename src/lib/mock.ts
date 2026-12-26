@@ -232,8 +232,17 @@ function summary(
 }
 
 /** A small Library: three creators, images and a video or two. */
+/** The tags and texts of the demo's posts, in their order. */
+const DEMO_WORDS: Array<[string[], string]> = [
+  [['sketch', 'forest'], 'Morning light in the pines, and a few studies of old trees.'],
+  [['wallpaper'], 'This month in 4K and for phones. The password is in the first comment.'],
+  [['character', 'sheet'], 'Turnarounds of the whole crew, with notes on their colors.'],
+  [['concept', 'night'], 'Lanterns, food stalls and rain. The brushes come next week.'],
+];
+const demoWords = (i: number) => (DEMO_WORDS[i] ?? []).flat().join(' ');
+
 function demoGallery(): Gallery {
-  const now = Date.now();
+  const now = Date.now() - 60_000;
   const sets: Array<[string, string, string, string, number, number]> = [
     ['patreon', '48151623', 'Aster Vale', 'Spring Sketchbook: Forest Studies', 9, 1],
     ['patreon', '48151623', 'Aster Vale', 'Monthly Wallpapers - November', 6, 0],
@@ -1035,6 +1044,25 @@ export function createMockBackend(): Backend {
       return bridge;
     },
     library_media: () => demoGallery(),
+    library_search: ({ query }) => {
+      const words = String(query).toLowerCase().split(/\s+/).filter(Boolean);
+      const has = (w: string) =>
+        demoGallery()
+          .posts.map((p) => p.key)
+          .filter((_, i) => demoWords(i).toLowerCase().includes(w));
+      return { words, posts: words.map(has) };
+    },
+    library_found_in: ({ query, posts }) => {
+      const words = String(query).toLowerCase().split(/\s+/).filter(Boolean);
+      const has = (text: string) => words.some((w) => text.toLowerCase().includes(w));
+      const all = demoGallery().posts;
+      return Object.fromEntries(
+        (posts as string[]).map((key) => {
+          const [tags, text] = DEMO_WORDS[all.findIndex((p) => p.key === key)] ?? [[], ''];
+          return [key, { tags: tags.filter(has), text: has(text) ? text : null }];
+        }),
+      );
+    },
     open_media: () => null,
     bridge_cancel_pairing: () => {
       bridge = { ...bridge, code: null, codeExpiresAt: null };

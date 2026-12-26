@@ -8,6 +8,7 @@ use std::time::Duration;
 use parking_lot::RwLock;
 use tokio_util::sync::CancellationToken;
 
+use crate::inside::Media;
 use crate::jobs::engine::{now_ms, Engine, Hold};
 use crate::logs::{Level, Logger};
 use crate::net::http::{blocked_client, build_client};
@@ -66,7 +67,7 @@ pub struct Core {
     pub damaged_library: Option<PathBuf>,
     /// Files the last Library scan found in the download folders, by the id
     /// the window asks for them with.
-    pub media_index: parking_lot::RwLock<std::collections::HashMap<String, PathBuf>>,
+    pub media_index: parking_lot::RwLock<std::collections::HashMap<String, Media>>,
     /// The Tools page's file organizer and its current run.
     pub organizer: crate::organize::Organizer,
     /// The check of the saved files, and what it found.
@@ -642,10 +643,10 @@ impl Core {
 
     /// Where a Library file is: recorded files by content hash, files found
     /// in the download folders by the id the last scan gave them.
-    pub fn media_path(&self, id: &str) -> Option<PathBuf> {
+    pub fn media_of(&self, id: &str) -> Option<Media> {
         self.store
             .path_of(id)
-            .map(PathBuf::from)
+            .map(Media::file)
             .or_else(|| self.media_index.read().get(id).cloned())
     }
 

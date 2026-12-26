@@ -480,7 +480,7 @@
   "settings.search.android": "Pesquisar configurações",
   "help.network.body.android": "Em Configurações, Rede, você pode enviar todas as solicitações por um proxy (http, https ou socks5) ou pelo Tor rodando neste aparelho. Um limite de velocidade evita que os downloads ocupem toda a banda.\nSe um site não abrir, use ali “Verificar minha conexão”: ela diz o que há de errado e procura o Tor ou um programa de VPN que possa ser usado. Imagens e vídeos no app também passam pelo proxy.",
   "help.post.body.android": "Uma publicação mostra todos os arquivos com miniatura. Toque nos arquivos para selecionar e use as etiquetas de tipo para filtrar. Arquivos que você já tem aparecem como Salvo.\nA aba Texto mostra a descrição. “Salvar o texto da publicação” guarda a descrição ao lado dos arquivos como content.txt.",
-  "help.gallery.body.android": "A Biblioteca mostra as imagens e os vídeos que o app baixou, por criador e publicação, direto do armazenamento do aparelho: sem site e sem rede. Busque, mostre só imagens ou vídeos e escolha o tamanho das miniaturas.\nTambém mostra as imagens e os vídeos que já estão nas suas pastas de download sem registro no app (salvos por outra instalação, pela extensão do navegador ou antes de limpar o histórico), organizados pelos nomes das pastas.\nToque num arquivo para vê-lo: deslize ou use as setas para mover, o botão de reproduzir inicia uma apresentação, o gesto de pinça ou os botões + e - dão zoom, um toque duplo mostra o tamanho real e uma imagem ampliada se move com um dedo. Os vídeos permitem avançar.\nAs miniaturas são criadas uma vez e guardadas na pasta de dados do app. Arquivos apagados ou movidos depois ficam de fora e são contados, e Estatísticas pode baixá-los de novo.\nEm Explorar, os vídeos do site também tocam no visualizador pelo botão de reproduzir da miniatura.",
+  "help.gallery.body.android": "A Biblioteca mostra as imagens e os vídeos que o app baixou, por criador e publicação, direto do armazenamento do aparelho: sem site e sem rede. Busque, mostre só imagens ou vídeos e escolha o tamanho das miniaturas. A busca passa pelos nomes, tags e textos salvos com as publicações, e o que chegou desde a última visita aparece marcado como novo. As imagens dos quadrinhos e dos ZIPs do app também aparecem.\nTambém mostra as imagens e os vídeos que já estão nas suas pastas de download sem registro no app (salvos por outra instalação, pela extensão do navegador ou antes de limpar o histórico), organizados pelos nomes das pastas.\nToque num arquivo para vê-lo: deslize ou use as setas para mover, o botão de reproduzir inicia uma apresentação, o gesto de pinça ou os botões + e - dão zoom, um toque duplo mostra o tamanho real e uma imagem ampliada se move com um dedo. Os vídeos permitem avançar.\nAs miniaturas são criadas uma vez e guardadas na pasta de dados do app. Arquivos apagados ou movidos depois ficam de fora e são contados, e Estatísticas pode baixá-los de novo.\nEm Explorar, os vídeos do site também tocam no visualizador pelo botão de reproduzir da miniatura.",
   "settings.blurPreviewsHint.android": "Miniaturas, avatares, banners e a biblioteca ficam desfocados até você tocar neles, para compartilhar a tela ou usar o app em público.",
   "error.noApp": "Nenhum app deste aparelho consegue abrir isto.",
   "setup.title": "Boas-vindas ao Pawchive Downloader",
@@ -811,5 +811,13 @@
   "settings.backupTooLarge": "Este backup é grande demais para restaurar (no máximo 1 GB)",
   "nav.waiting": ["{count} aguardando", "{count} aguardando"],
   "post.moreTags": ["mais {count} tag", "mais {count} tags"],
-  "error.onlyBrowser": "O serviço não entrega este arquivo a programas, ou o dono não o compartilhou. Tente o link no seu navegador."
+  "error.onlyBrowser": "O serviço não entrega este arquivo a programas, ou o dono não o compartilhou. Tente o link no seu navegador.",
+  "library.sortNewest": "Adicionados por último",
+  "library.sortOldest": "Adicionados primeiro",
+  "library.sortPosted": "Publicações mais recentes",
+  "library.sortPostedOldest": "Publicações mais antigas",
+  "library.new": "Novo",
+  "library.postedOn": "publicado em {date}",
+  "library.inTags": "Tags: {tags}",
+  "library.search": "Pesquisar nomes, tags e textos"
 }

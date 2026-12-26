@@ -18,6 +18,8 @@ use records::{Favorite, HistoryEntry, WatchEntry};
 
 pub struct Store {
     conn: Mutex<Connection>,
+    /// What can be read again, in a file of its own.
+    pub index: crate::index::Index,
     /// Rows of the queue and the watchlist that were read or written here, as
     /// `table:id`. Only these are deleted when they are no longer in a list that
     /// is saved: others could not be read (written by a newer version, or
@@ -108,7 +110,13 @@ impl Store {
             std::fs::create_dir_all(dir).map_err(err)?;
         }
         let conn = Connection::open(path).map_err(err)?;
-        Self::init(conn)
+        Ok(Self::init(conn)?.beside(path))
+    }
+
+    /// With the index that lies beside the library.
+    fn beside(mut self, path: &Path) -> Self {
+        self.index = crate::index::Index::open(&path.with_file_name("words.db"));
+        self
     }
 
     /// Opens the library; when the file is not a database SQLite can read
@@ -122,7 +130,7 @@ impl Store {
             std::fs::create_dir_all(dir).map_err(err)?;
         }
         match Connection::open(path).and_then(Self::init_raw) {
-            Ok(store) if store.is_whole() => return Ok((store, None)),
+            Ok(store) if store.is_whole() => return Ok((store.beside(path), None)),
             // Read on, a list would seem empty, and the settings (the proxy, too)
             // as if none had ever been made.
             Ok(_) => {}
@@ -216,6 +224,7 @@ impl Store {
         conn.execute_batch(SCHEMA)?;
         Ok(Self {
             conn: Mutex::new(conn),
+            index: crate::index::Index::in_memory(),
             read: Mutex::new(HashSet::new()),
         })
     }
@@ -822,6 +831,7 @@ impl Store {
     }
 
     pub fn forget_known(&self) -> Result<()> {
+        self.index.clear()?;
         self.conn
             .lock()
             .execute_batch(

@@ -6,6 +6,23 @@ All notable changes to Pawchive Downloader. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Comics and ZIPs in the Library**: the pictures and videos in the archives the
+  app makes, and in any CBZ, show like those of other posts. They can be zoomed,
+  played and put in a PDF, and nothing is unpacked. Archives a creator shared stay
+  files of their post.
+- **Search in texts and tags**: the search of the Library also finds words in the
+  texts and comments saved with posts and in their tags, and shows the line they are
+  in. It works in every language and without a connection.
+- The Library can be sorted by the day posts were **posted**, and marks what came
+  since you last looked as **new**.
+
+### Changed
+
+- Posts downloaded from now on have the title and day of the site in the Library,
+  with every letter: a folder cannot have a ":" in its name.
+
 ## [2.5.0] - 2026-12-26
 
 ### Added

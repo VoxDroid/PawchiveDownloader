@@ -138,7 +138,7 @@ pub fn renumber(kept: &mut [Kept], pages: &[(&str, Option<&Kept>)]) {
 }
 
 /// Whether the disk is why a file could not be read, not what is in it.
-fn of_the_disk(error: &std::io::Error) -> bool {
+pub fn of_the_disk(error: &std::io::Error) -> bool {
     error.raw_os_error().is_some()
 }
 
@@ -147,6 +147,11 @@ fn of_the_disk(error: &std::io::Error) -> bool {
 const TEXT_MARK: &str = "text of the app: ";
 /// Marks a file of a post: an archive that has one was made by the app.
 const FILE_MARK: &str = "file of the post";
+
+/// Whether the comment of an entry says that the app put it there.
+pub fn is_ours(comment: &str) -> bool {
+    comment.starts_with(TEXT_MARK) || comment == FILE_MARK
+}
 
 /// What an archive holds, read to the last byte. None when it is no archive
 /// that can be read; an error when it cannot be opened right now.
@@ -173,7 +178,7 @@ pub fn contents(archive: &Path) -> std::io::Result<Option<Vec<Kept>>> {
         if let Ok(entry) = zip.by_index_raw(index) {
             kept.name = String::from_utf8_lossy(entry.name_raw()).into_owned();
             kept.text = entry.comment().strip_prefix(TEXT_MARK).map(str::to_string);
-            kept.ours = kept.text.is_some() || entry.comment() == FILE_MARK;
+            kept.ours = is_ours(entry.comment());
         }
         match zip.by_index(index) {
             Ok(mut entry) => {

@@ -12,6 +12,7 @@ import type {
   CreatorSort,
   CreatorView,
   Favorite,
+  FoundIn,
   Gallery,
   HistoryEntry,
   ItemView,
@@ -40,6 +41,7 @@ import type {
   TemplatePreview,
   UpdateInfo,
   WatchEntry,
+  WordHits,
   WatchOptions,
   WhenDone,
 } from './types';
@@ -249,6 +251,9 @@ export const api = {
 
   openPath: (path: string) => call<void>('open_path', { path }),
   libraryMedia: () => call<Gallery>('library_media'),
+  librarySearch: (query: string) => call<WordHits>('library_search', { query }),
+  libraryFoundIn: (query: string, posts: string[]) =>
+    call<Record<string, FoundIn>>('library_found_in', { query, posts }),
   openMedia: (hash: string) => call<void>('open_media', { hash }),
   revealPath: (path: string) => call<boolean>('reveal_path', { path }),
   pathExists: (path: string) => call<boolean>('path_exists', { path }),

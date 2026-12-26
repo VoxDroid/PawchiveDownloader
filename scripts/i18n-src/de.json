@@ -489,7 +489,7 @@
   "settings.search.android": "Einstellungen durchsuchen",
   "help.network.body.android": "Unter Einstellungen, Netzwerk lassen sich alle Anfragen über einen Proxy (http, https oder socks5) oder über Tor auf diesem Gerät leiten. Ein Geschwindigkeitslimit verhindert, dass Downloads die ganze Bandbreite belegen.\nIst eine Website nicht erreichbar, drücke dort „Verbindung prüfen“: Die App sagt, woran es liegt, und sucht nach Tor oder einem VPN-Programm, das sich nutzen lässt. Auch Bilder und Videos in der App laufen über den Proxy.",
   "help.post.body.android": "Ein Beitrag zeigt alle Dateien mit Vorschaubild. Tippe Dateien zum Auswählen an, und die Typ-Chips filtern. Dateien, die du schon hast, sind als gespeichert markiert.\nDer Reiter Text zeigt die Beschreibung des Beitrags. Mit „Beitragstext speichern“ liegt sie als content.txt neben den Dateien.",
-  "help.gallery.body.android": "Die Bibliothek zeigt die heruntergeladenen Bilder und Videos nach Creator und Beitrag direkt aus dem Gerätespeicher: ohne Seite und ohne Netz. Suche, zeige nur Bilder oder Videos und wähle die Kachelgröße.\nAußerdem zeigt sie Bilder und Videos, die schon in deinen Download-Ordnern liegen, aber der App nicht bekannt sind (von einer anderen Installation, der Browser-Erweiterung oder von vor dem Leeren des Verlaufs), geordnet nach den Ordnernamen.\nTippe eine Datei an: Wischen oder die Pfeile wechseln, die Abspieltaste startet eine Diashow, Zwei-Finger-Zoom oder die Tasten + und - zoomen, zweimal Tippen zeigt die Originalgröße, und ein vergrößertes Bild lässt sich mit einem Finger verschieben. Videos lassen sich spulen.\nVorschaubilder werden einmal erstellt und im Datenordner der App gespeichert. Seitdem gelöschte oder verschobene Dateien werden ausgelassen und gezählt; die Statistik kann sie erneut laden.\nIn Durchsuchen spielen Videos der Seite ebenfalls im Betrachter, über die Abspieltaste auf ihrer Kachel.",
+  "help.gallery.body.android": "Die Bibliothek zeigt die heruntergeladenen Bilder und Videos nach Creator und Beitrag direkt aus dem Gerätespeicher: ohne Seite und ohne Netz. Suche, zeige nur Bilder oder Videos und wähle die Kachelgröße. Die Suche geht durch Namen, Tags und die gespeicherten Beitragstexte, und was seit dem letzten Mal dazukam, ist als neu markiert. Bilder in Comics und in den ZIPs der App werden auch gezeigt.\nAußerdem zeigt sie Bilder und Videos, die schon in deinen Download-Ordnern liegen, aber der App nicht bekannt sind (von einer anderen Installation, der Browser-Erweiterung oder von vor dem Leeren des Verlaufs), geordnet nach den Ordnernamen.\nTippe eine Datei an: Wischen oder die Pfeile wechseln, die Abspieltaste startet eine Diashow, Zwei-Finger-Zoom oder die Tasten + und - zoomen, zweimal Tippen zeigt die Originalgröße, und ein vergrößertes Bild lässt sich mit einem Finger verschieben. Videos lassen sich spulen.\nVorschaubilder werden einmal erstellt und im Datenordner der App gespeichert. Seitdem gelöschte oder verschobene Dateien werden ausgelassen und gezählt; die Statistik kann sie erneut laden.\nIn Durchsuchen spielen Videos der Seite ebenfalls im Betrachter, über die Abspieltaste auf ihrer Kachel.",
   "settings.blurPreviewsHint.android": "Vorschaubilder, Avatare, Banner und die Bibliothek bleiben unscharf, bis du sie berührst: für geteilte Bildschirme oder an öffentlichen Orten.",
   "error.noApp": "Keine App auf diesem Gerät kann das öffnen.",
   "setup.title": "Willkommen bei Pawchive Downloader",
@@ -823,5 +823,13 @@
   "settings.backupTooLarge": "Diese Sicherung ist zu groß zum Wiederherstellen (höchstens 1 GB)",
   "nav.waiting": ["{count} wartet", "{count} warten"],
   "post.moreTags": ["{count} weiterer Tag", "{count} weitere Tags"],
-  "error.onlyBrowser": "Der Hoster gibt diese Datei nicht an Programme heraus, oder ihr Besitzer hat sie nicht freigegeben. Versuche den Link in deinem Browser."
+  "error.onlyBrowser": "Der Hoster gibt diese Datei nicht an Programme heraus, oder ihr Besitzer hat sie nicht freigegeben. Versuche den Link in deinem Browser.",
+  "library.sortNewest": "Zuletzt hinzugefügt",
+  "library.sortOldest": "Zuerst hinzugefügt",
+  "library.sortPosted": "Neueste Beiträge",
+  "library.sortPostedOldest": "Älteste Beiträge",
+  "library.new": "Neu",
+  "library.postedOn": "gepostet am {date}",
+  "library.inTags": "Tags: {tags}",
+  "library.search": "Namen, Tags und Texte durchsuchen"
 }

@@ -604,7 +604,10 @@ pub fn library_stats(core: State<'_, Core_>) -> crate::library::Stats {
 /// The Library: downloaded images and videos that are still on disk,
 /// grouped by post and creator.
 #[tauri::command]
-pub async fn library_media(core: State<'_, Core_>) -> R<crate::gallery::Gallery> {
+pub async fn library_media<Rt: Runtime>(
+    app: AppHandle<Rt>,
+    core: State<'_, Core_>,
+) -> R<crate::gallery::Gallery> {
     let files = core.store.list_known_files_with_time();
     let history = core.store.list_history();
     let known: Vec<(String, String, String)> = core
@@ -625,16 +628,21 @@ pub async fn library_media(core: State<'_, Core_>) -> R<crate::gallery::Gallery>
     let store = core.inner().clone();
     let mut gallery = tauri::async_runtime::spawn_blocking(move || {
         seam!("gallery", candidates[0].display());
-        let mut found = crate::gallery::scan(&crate::gallery::roots(candidates));
-        for f in &mut found {
+        let index = &store.store.index;
+        let mut look = crate::gallery::look(&crate::gallery::roots(candidates));
+        look.open_archives(index);
+        for f in look.media.iter_mut().chain(&mut look.texts) {
             f.post = store.store.owner_of(&f.path);
         }
-        crate::gallery::build(&files, &history, &known, &found, |p| {
+        let found = (&look.media[..], &look.texts[..]);
+        let mut gallery = crate::gallery::build_with(&files, &history, &known, found, |p| {
             std::fs::metadata(p)
                 .ok()
                 .filter(|m| m.is_file())
                 .map(|m| m.len())
-        })
+        });
+        crate::gallery::name_posts(&mut gallery, &index.details());
+        gallery
     })
     .await
     .map_err(|e| e.to_string())?;
@@ -645,10 +653,63 @@ pub async fn library_media(core: State<'_, Core_>) -> R<crate::gallery::Gallery>
         .iter()
         .flat_map(|p| &p.files)
         .filter(|f| f.kind == crate::gallery::MediaKind::Image)
-        .map(|f| (f.hash.clone(), PathBuf::from(&f.path)))
+        .filter_map(|f| Some((f.hash.clone(), core.media_of(&f.hash)?)))
         .collect();
     crate::app::warm_thumbnails(Arc::clone(&core), images);
+    crate::app::learn_words(app, Arc::clone(&core), std::mem::take(&mut gallery.texts));
     Ok(gallery)
+}
+
+/// The posts of the Library that have the words of a question in their texts,
+/// titles or tags: for each word, which.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WordHits {
+    words: Vec<String>,
+    posts: Vec<std::collections::HashSet<String>>,
+}
+
+#[tauri::command(async)]
+pub fn library_search(core: State<'_, Core_>, query: String) -> WordHits {
+    let words = crate::words::asked(&query);
+    let posts = words.iter().map(|w| core.store.index.with_word(w));
+    WordHits {
+        posts: posts.collect(),
+        words,
+    }
+}
+
+/// Where in a post the words were found.
+#[derive(Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FoundIn {
+    tags: Vec<String>,
+    text: Option<String>,
+}
+
+/// For posts that are shown: their tags and the line of their text with the
+/// words of a question.
+#[tauri::command(async)]
+pub fn library_found_in(
+    core: State<'_, Core_>,
+    query: String,
+    posts: Vec<String>,
+) -> HashMap<String, FoundIn> {
+    let words = crate::words::asked(&query);
+    let look = |post: String| {
+        let mut found = FoundIn::default();
+        for (tags, body) in core.store.index.of_post(&post) {
+            for tag in tags {
+                let folded = crate::words::fold(&tag);
+                if words.iter().any(|w| folded.contains(w)) && !found.tags.contains(&tag) {
+                    found.tags.push(tag);
+                }
+            }
+            found.text = found.text.or_else(|| crate::words::around(&body, &words));
+        }
+        (post, found)
+    };
+    posts.into_iter().take(200).map(look).collect()
 }
 
 /// Opens a downloaded image or video in the program the system uses for
@@ -663,8 +724,10 @@ pub async fn open_media<Rt: Runtime>(
     if !crate::gallery::is_hash(&hash) {
         return Err("missing".into());
     }
-    let path = core.media_path(&hash).ok_or("missing")?;
-    if crate::gallery::kind_of(&path).is_none() || !path.is_file() {
+    let media = core.media_of(&hash).ok_or("missing")?;
+    // (One in an archive: the archive is opened.)
+    let path = media.path.clone();
+    if crate::gallery::kind_of(media.name()).is_none() || !path.is_file() {
         return Err("missing".into());
     }
     #[cfg(target_os = "android")]
@@ -847,7 +910,7 @@ pub async fn pdf_make(core: State<'_, Core_>, request: crate::pdf::Request) -> R
     }
     let core = Arc::clone(&core);
     tauri::async_runtime::spawn_blocking(move || {
-        core.pdf.run(&request, |id| core.media_path(id));
+        core.pdf.run(&request, |id| core.media_of(id));
         let status = core.pdf.status();
         #[cfg(target_os = "android")]
         for file in &status.made {
