@@ -64,9 +64,6 @@ export function keepOptions(options: Options): void {
   }
 }
 
-/** The day shown for a post: when it was posted, or else saved. */
-export const dayOf = (post: MediaPost) => post.posted ?? post.at;
-
 /**
  * By the day they were posted. Where one does not tell it, their numbers do
  * better than when they were saved: a creator is downloaded newest first.
@@ -74,7 +71,7 @@ export const dayOf = (post: MediaPost) => post.posted ?? post.at;
 function oldestFirst(posts: MediaPost[]): MediaPost[] {
   const dated = posts.every((p) => p.posted !== null);
   const numbered = posts.every((p) => /^\d+$/.test(p.postId));
-  const day = (p: MediaPost) => (dated ? dayOf(p) : numbered ? 0 : p.at);
+  const day = (p: MediaPost) => (dated ? p.posted! : numbered ? 0 : p.at);
   return posts.sort(
     (a, b) => day(a) - day(b) || a.postId.localeCompare(b.postId, 'en', { numeric: true }),
   );

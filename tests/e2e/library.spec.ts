@@ -72,7 +72,7 @@ const open = (page: Page, name: string) =>
 test('the posts are searched, sorted and kept to one creator or kind', async ({ page }) => {
   await show(page);
   await expect(posts(page)).toHaveCount(4);
-  const search = page.getByRole('textbox', { name: 'Search creators and posts' });
+  const search = page.getByRole('textbox', { name: 'Search names, tags and texts' });
   await search.fill('night');
   await expect(titles(page)).toHaveText(['Night Market Concept Set']);
   await search.fill('nothing like it');
@@ -590,4 +590,191 @@ test('the strip of a long post goes along with the picture on show', async ({ pa
   await expect(page.locator('.viewer')).toContainText('41 / 60');
   await expect(current).toHaveAttribute('aria-label', 'p40.png');
   await expect(current).toBeInViewport();
+});
+
+test('the words and tags of the posts are searched, and shown where they are', async ({ page }) => {
+  await show(page);
+  const search = page.getByRole('textbox', { name: 'Search names, tags and texts' });
+  await search.fill('pines');
+  await expect(titles(page)).toHaveText(['Spring Sketchbook: Forest Studies']);
+  await expect(posts(page).getByText('Morning light in the pines')).toBeVisible();
+  // One word of the title and one of the tags.
+  await search.fill('market concept');
+  await expect(titles(page)).toHaveText(['Night Market Concept Set']);
+  await expect(posts(page).getByText('Tags: concept')).toBeVisible();
+  // Looked up once: the same posts in another order need no second look.
+  const looked = (await calls(page, 'library_found_in')).length;
+  await page.getByRole('combobox', { name: 'Order' }).selectOption('oldest');
+  await expect(posts(page).getByText('Tags: concept')).toBeVisible();
+  expect((await calls(page, 'library_found_in')).length).toBe(looked);
+  await search.fill('');
+  await expect(posts(page)).toHaveCount(4);
+  await expect(page.getByText('Tags: concept')).toHaveCount(0);
+});
+
+test('a search goes on by names when the texts cannot be read', async ({ page }) => {
+  await show(page, { library_search: { fail: 'busy' }, library_found_in: { fail: 'busy' } });
+  const search = page.getByRole('textbox', { name: 'Search names, tags and texts' });
+  await search.fill('pines');
+  await expect(page.getByText('Nothing matches')).toBeVisible();
+  await usual(page, 'library_search');
+  // New texts were read in the meantime.
+  await emit(page, 'library-words', null);
+  await expect(titles(page)).toHaveText(['Spring Sketchbook: Forest Studies']);
+  await expect(posts(page).getByText('Morning light')).toHaveCount(0);
+});
+
+test('an answer to an earlier search is not shown', async ({ page }) => {
+  await show(page);
+  const search = page.getByRole('textbox', { name: 'Search names, tags and texts' });
+  const arrive = await late(page, 'library_search', {
+    value: { words: ['x'], posts: [['none']] },
+  });
+  await search.fill('pines');
+  await expect.poll(async () => (await calls(page, 'library_search')).length).toBe(1);
+  await usual(page, 'library_search');
+  await search.fill('lanterns');
+  await arrive();
+  await expect(titles(page)).toHaveText(['Night Market Concept Set']);
+  const later = await late(page, 'library_found_in', { value: {} });
+  await search.fill('wallpaper');
+  await expect.poll(async () => (await calls(page, 'library_found_in')).length).toBeGreaterThan(1);
+  await search.fill('');
+  await later();
+  await expect(posts(page)).toHaveCount(4);
+});
+
+test('posts are in the order they were posted, those without a day last', async ({ page }) => {
+  const day = (d: string) => Date.parse(`${d}T12:00:00Z`);
+  const list = [
+    post(1, [media('a')], { posted: day('2026-03-01') }),
+    post(2, [media('b')], { posted: null }),
+    post(3, [media('c')], { posted: day('2026-05-01') }),
+    post(4, [media('d')], { posted: null }),
+  ];
+  await show(page, gallery(list));
+  const order = page.getByRole('combobox', { name: 'Order' });
+  await order.selectOption('posted');
+  await expect(titles(page)).toHaveText(['Post 3', 'Post 1', 'Post 2', 'Post 4']);
+  await expect(posts(page).first()).toContainText('posted May 1, 2026');
+  await order.selectOption('postedOldest');
+  await expect(titles(page)).toHaveText(['Post 1', 'Post 3', 'Post 2', 'Post 4']);
+});
+
+test('what came since the last look is marked as new, and can be looked at alone', async ({
+  page,
+}) => {
+  const [was, is] = [Date.parse('2026-11-01T00:00:00Z'), Date.parse('2026-11-05T00:00:00Z')];
+  await page.addInitScript((seen) => {
+    if (!sessionStorage.getItem('set')) localStorage.setItem('pdl.library.seen', String(seen));
+    sessionStorage.setItem('set', '1');
+  }, was + 1);
+  await show(page, gallery([post(2, [media('b')], { at: is }), post(1, [media('a')])]));
+  await expect(posts(page).filter({ hasText: 'New' })).toHaveCount(1);
+  await expect(posts(page).first()).toContainText('New');
+  const only = page.getByRole('button', { name: 'New 1' });
+  await only.click();
+  await expect(posts(page)).toHaveCount(1);
+  await only.click();
+  await expect(posts(page)).toHaveCount(2);
+  // Seen once the page is left.
+  await page.goto('/#history');
+  await expect(page.getByRole('heading', { name: 'History', level: 1 })).toBeVisible();
+  await page.goto('/#library');
+  await expect(posts(page)).toHaveCount(2);
+  await expect(only).toHaveCount(0);
+});
+
+test('what was seen is not new when the app was closed on this page', async ({ page }) => {
+  const is = Date.parse('2026-11-05T00:00:00Z');
+  await page.addInitScript(() => {
+    if (!sessionStorage.getItem('set')) localStorage.setItem('pdl.library.seen', '5');
+    sessionStorage.setItem('set', '1');
+  });
+  const kept = () => page.evaluate(() => Number(localStorage.getItem('pdl.library.seen')));
+  await show(page, gallery([post(1, [media('a')], { at: is })]));
+  await expect(posts(page).first()).toContainText('New');
+  await expect.poll(kept).toBeGreaterThan(is);
+  // What comes while nobody looks is seen when somebody does.
+  const hide = (hidden: boolean) =>
+    page.evaluate((hidden) => {
+      Object.defineProperty(document, 'hidden', { value: hidden, configurable: true });
+      if (hidden) localStorage.setItem('pdl.library.seen', '5');
+      document.dispatchEvent(new Event('visibilitychange'));
+    }, hidden);
+  await hide(true);
+  await page.getByRole('button', { name: 'Refresh' }).click();
+  await expect.poll(async () => (await calls(page, 'library_media')).length).toBe(2);
+  expect(await kept()).toBe(5);
+  await hide(false);
+  expect(await kept()).toBeGreaterThan(is);
+  await page.reload();
+  await expect(posts(page)).toHaveCount(1);
+  await expect(posts(page).first()).not.toContainText('New');
+});
+
+test('a search is asked again when the Library is read, and kept for coming back', async ({
+  page,
+}) => {
+  await answer(page, { library_search: { value: { words: ['pines'], posts: [['patreon:1:1']] } } });
+  await show(page, gallery([post(1, [media('a')]), post(2, [media('b')])]));
+  const search = page.getByRole('textbox', { name: 'Search names, tags and texts' });
+  await search.fill('pines');
+  await expect(titles(page)).toHaveText(['Post 1']);
+  const asked = async () => (await calls(page, 'library_search')).length;
+  const before = await asked();
+  await page.getByRole('button', { name: 'Refresh' }).click();
+  await expect.poll(asked).toBeGreaterThan(before);
+  // What was found is there at once, before the app has answered again.
+  await page.goto('/#history');
+  await expect(page.getByRole('heading', { name: 'History', level: 1 })).toBeVisible();
+  const answered = await late(page, 'library_search', { value: { words: [], posts: [] } });
+  await page.goto('/#library');
+  await expect(titles(page)).toHaveText(['Post 1']);
+  await answered();
+  await expect(titles(page)).toHaveCount(0);
+});
+
+test('only new ones can be turned off when none are left', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('pdl.library.seen', '5'));
+  await show(page, gallery([post(1, [media('a')], { at: 9 }), post(2, [media('b')], { at: 1 })]));
+  await page.getByRole('button', { name: 'New 1' }).click();
+  await expect(posts(page)).toHaveCount(1);
+  await answer(page, gallery([post(2, [media('b')], { at: 1 })]));
+  await page.getByRole('button', { name: 'Refresh' }).click();
+  await expect(posts(page)).toHaveCount(0);
+  await page.getByRole('button', { name: 'New 0' }).click();
+  await expect(posts(page)).toHaveCount(1);
+});
+
+test('names are found in wide letters, and a long question asks for its first words', async ({
+  page,
+}) => {
+  await show(
+    page,
+    gallery([post(1, [media('a')], { title: '\uff32\uff41\uff49\uff4e a b c d e f g h i j k' })]),
+  );
+  const search = page.getByRole('textbox', { name: 'Search names, tags and texts' });
+  await search.fill('rain a b c d e f g h i j k and no more of it');
+  await expect(posts(page)).toHaveCount(1);
+  await search.fill('rain z');
+  await expect(posts(page)).toHaveCount(0);
+});
+
+test.describe('far from the time of the site', () => {
+  test.use({ timezoneId: 'Asia/Seoul' });
+  test('a post has the day the site says', async ({ page }) => {
+    const posted = Date.parse('2026-05-01T23:30:00Z');
+    await show(page, gallery([post(1, [media('a')], { posted })]));
+    await page.getByRole('combobox', { name: 'Order' }).selectOption('posted');
+    await expect(posts(page).first()).toContainText('posted May 1, 2026');
+  });
+});
+
+test('a picture in a comic shows the comic in its folder', async ({ page }) => {
+  const inside = media('a', { path: '/d/Set.cbz/a', archive: '/d/Set.cbz' });
+  await show(page, gallery([post(1, [inside])]));
+  await open(page, 'a');
+  await viewer(page).getByRole('button', { name: 'Show in folder' }).click();
+  expect((await calls(page, 'reveal_path')).at(-1)).toMatchObject({ path: '/d/Set.cbz' });
 });

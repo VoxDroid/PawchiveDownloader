@@ -2,6 +2,7 @@
 //! settings, the job queue, the history, the hashes of downloaded files (to
 //! skip duplicates), the watchlist and favorites.
 
+pub mod carry;
 pub mod records;
 
 use std::collections::{HashMap, HashSet};
@@ -18,6 +19,8 @@ use records::{Favorite, HistoryEntry, WatchEntry};
 
 pub struct Store {
     conn: Mutex<Connection>,
+    /// What can be read again, in a file of its own.
+    pub index: crate::index::Index,
     /// Rows of the queue and the watchlist that were read or written here, as
     /// `table:id`. Only these are deleted when they are no longer in a list that
     /// is saved: others could not be read (written by a newer version, or
@@ -108,7 +111,13 @@ impl Store {
             std::fs::create_dir_all(dir).map_err(err)?;
         }
         let conn = Connection::open(path).map_err(err)?;
-        Self::init(conn)
+        Ok(Self::init(conn)?.beside(path))
+    }
+
+    /// With the index that lies beside the library.
+    fn beside(mut self, path: &Path) -> Self {
+        self.index = crate::index::Index::open(&path.with_file_name("words.db"));
+        self
     }
 
     /// Opens the library; when the file is not a database SQLite can read
@@ -122,7 +131,7 @@ impl Store {
             std::fs::create_dir_all(dir).map_err(err)?;
         }
         match Connection::open(path).and_then(Self::init_raw) {
-            Ok(store) if store.is_whole() => return Ok((store, None)),
+            Ok(store) if store.is_whole() => return Ok((store.beside(path), None)),
             // Read on, a list would seem empty, and the settings (the proxy, too)
             // as if none had ever been made.
             Ok(_) => {}
@@ -216,6 +225,7 @@ impl Store {
         conn.execute_batch(SCHEMA)?;
         Ok(Self {
             conn: Mutex::new(conn),
+            index: crate::index::Index::in_memory(),
             read: Mutex::new(HashSet::new()),
         })
     }
@@ -827,7 +837,8 @@ impl Store {
             .execute_batch(
                 "DELETE FROM files; DELETE FROM file_copies; DELETE FROM posts; DELETE FROM names; DELETE FROM gone; DELETE FROM texts; DELETE FROM kv WHERE key LIKE 'whole:%';",
             )
-            .map_err(err)
+            .map_err(err)?;
+        self.index.clear()
     }
 
     // -------------------------------------------------------------- history
@@ -1630,6 +1641,10 @@ mod failure_tests {
             store.record_post("p", "t", 1),
             store.forget_files(&one, &one),
             store.forget_known(),
+            {
+                store.index.break_it();
+                store.forget_known()
+            },
             store.add_history(&entry),
             store.remove_history(&one),
             store.clear_history(true),

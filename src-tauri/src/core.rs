@@ -8,6 +8,7 @@ use std::time::Duration;
 use parking_lot::RwLock;
 use tokio_util::sync::CancellationToken;
 
+use crate::inside::Media;
 use crate::jobs::engine::{now_ms, Engine, Hold};
 use crate::logs::{Level, Logger};
 use crate::net::http::{blocked_client, build_client};
@@ -66,7 +67,9 @@ pub struct Core {
     pub damaged_library: Option<PathBuf>,
     /// Files the last Library scan found in the download folders, by the id
     /// the window asks for them with.
-    pub media_index: parking_lot::RwLock<std::collections::HashMap<String, PathBuf>>,
+    pub media_index: parking_lot::RwLock<std::collections::HashMap<String, Media>>,
+    /// Texts are being read for the search, and those to read after them.
+    pub reading: parking_lot::Mutex<Reading>,
     /// The Tools page's file organizer and its current run.
     pub organizer: crate::organize::Organizer,
     /// The check of the saved files, and what it found.
@@ -80,6 +83,12 @@ pub struct Core {
     on_queue: RwLock<Option<OnQueue>>,
     /// Quits the app (for the when-done action).
     on_quit: RwLock<Option<OnQuit>>,
+}
+
+#[derive(Default)]
+pub struct Reading {
+    pub busy: bool,
+    pub next: Option<Vec<(String, crate::gallery::Found)>>,
 }
 
 pub type OnQueue = Arc<dyn Fn(QueueStatus) + Send + Sync>;
@@ -334,6 +343,7 @@ impl Core {
             settings_edit: parking_lot::Mutex::new(()),
             damaged_library,
             media_index: Default::default(),
+            reading: Default::default(),
             organizer: Default::default(),
             health: Default::default(),
             pdf: Default::default(),
@@ -354,6 +364,7 @@ impl Core {
             .attach_runtime(tokio::runtime::Handle::current());
         self.engine.restore();
         crate::organize::clear_half(&self.data_dir);
+        crate::gallery::tidy_thumbs(&self.data_dir.join("thumbs"));
         // Before anything starts, not once the guard has had a first look.
         let s = self.settings();
         let hold = self
@@ -361,9 +372,11 @@ impl Core {
             .or_else(|| full_disk(&s, &self.engine.pending_folders()));
         self.engine.set_hold(hold.clone());
         self.say_hold(None, hold.as_ref());
+        // Counted before anything can finish: the guard may get its turn late.
+        let finished = self.engine.finished_total();
         tokio::spawn(Arc::clone(&self.engine).run());
         tokio::spawn(Arc::clone(&self.watcher).run(self.cancel.clone()));
-        tokio::spawn(Arc::clone(self).guard());
+        tokio::spawn(Arc::clone(self).guard(finished));
     }
 
     pub fn set_on_queue(&self, f: OnQueue) {
@@ -552,8 +565,9 @@ impl Core {
 
     /// Every few seconds: holds downloads outside the download window or when
     /// the drive is nearly full, keeps the computer awake while they run, and
-    /// starts the when-done countdown once the queue is empty.
-    async fn guard(self: Arc<Self>) {
+    /// starts the when-done countdown once the queue is empty. `finished_seen`
+    /// is how many jobs had finished before it started.
+    async fn guard(self: Arc<Self>, mut finished_seen: u64) {
         let period = if self.fast_timing {
             Duration::from_millis(20)
         } else {
@@ -562,7 +576,6 @@ impl Core {
         let mut tick = tokio::time::interval(period);
         let mut last_status = self.queue_status();
         let mut was_busy = false;
-        let mut finished_seen = self.engine.finished_total();
         let mut disk_checked: Option<(std::time::Instant, Option<Hold>)> = None;
         let mut disk_folders = Vec::new();
         loop {
@@ -640,10 +653,10 @@ impl Core {
 
     /// Where a Library file is: recorded files by content hash, files found
     /// in the download folders by the id the last scan gave them.
-    pub fn media_path(&self, id: &str) -> Option<PathBuf> {
+    pub fn media_of(&self, id: &str) -> Option<Media> {
         self.store
             .path_of(id)
-            .map(PathBuf::from)
+            .map(Media::file)
             .or_else(|| self.media_index.read().get(id).cloned())
     }
 

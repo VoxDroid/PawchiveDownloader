@@ -50,15 +50,31 @@ pub async fn make_thumbnail(
     src: &std::path::Path,
     dest: &std::path::Path,
     side: u32,
-    video: bool,
 ) -> Result<(), String> {
     let app = APP.get().ok_or("The Android shell is not ready")?;
     let _: serde_json::Value = call(
         app,
         "thumbnail",
-        serde_json::json!({ "path": src, "dest": dest, "side": side, "video": video }),
+        serde_json::json!({ "path": src, "dest": dest, "side": side }),
     )
     .await?;
+    Ok(())
+}
+
+/// The same of a video: a file, or that part of one (where it begins and how
+/// long it is) when that is not empty.
+pub async fn video_thumbnail(
+    src: &std::path::Path,
+    (offset, length): (u64, u64),
+    dest: &std::path::Path,
+    side: u32,
+) -> Result<(), String> {
+    let app = APP.get().ok_or("The Android shell is not ready")?;
+    let args = serde_json::json!({
+        "path": src, "dest": dest, "side": side, "video": true,
+        "offset": offset, "length": length,
+    });
+    let _: serde_json::Value = call(app, "thumbnail", args).await?;
     Ok(())
 }
 

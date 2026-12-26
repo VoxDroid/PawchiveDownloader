@@ -159,6 +159,7 @@ describe('settings', () => {
     expect(fmt.duration(61_000)).toBe('1m 1s');
     expect(fmt.relative(Date.now())).toBe('now');
     expect(fmt.date('2026-01-02')).toContain('2026');
+    expect(fmt.day(Date.parse('2026-01-02T23:30:00Z'))).toBe('Jan 2, 2026');
   });
 
   it('has its own words for Android where they differ', async () => {

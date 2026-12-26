@@ -172,6 +172,8 @@ export const fmt = {
     void beat;
     return fmtRelative(at, app.locale);
   },
+  /** The day of a time the site gave: the same one everywhere. */
+  day: (at: number) => fmtDate(new Date(at).toISOString(), app.locale),
   date: (value: string | number | null, withTime = false) => fmtDate(value, app.locale, withTime),
 };
 

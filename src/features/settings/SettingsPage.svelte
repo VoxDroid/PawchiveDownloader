@@ -22,6 +22,7 @@
     WATCH_INTERVALS,
     type Counts,
     type ProxyMode,
+    type RestoreReport,
     type Settings,
   } from '../../lib/types';
   import {
@@ -39,7 +40,7 @@
     device,
     refreshDevice,
   } from '../../ui/state/device.svelte';
-  import { router } from '../../ui/state/router.svelte';
+  import { go, router } from '../../ui/state/router.svelte';
   import { isHandLook, LOOK_INFO } from '../../ui/looks/looks';
   import { exportText } from '../../ui/state/save';
   import { toast } from '../../ui/state/toasts.svelte';
@@ -101,7 +102,11 @@
     kb === 0 ? t('settings.unlimited') : `${fmt.bytes(kb * 1024)}/s`;
 
   onMount(() => {
-    void api.counts().then((c) => (counts = c));
+    // (Without them there is nothing to forget.)
+    void api.counts().then(
+      (c) => (counts = c),
+      () => undefined,
+    );
     void refreshDevice();
     if (router.section) {
       requestAnimationFrame(() =>
@@ -196,6 +201,9 @@
     if (!proxyError) set('proxy', { mode: 'custom', url: proxyUrl.trim() });
   }
 
+  /** With a very large library, either takes a while. */
+  let backingUp = $state<'save' | 'restore' | null>(null);
+
   async function exportBackup() {
     const path = await pickSavePath(
       t('settings.backupSave'),
@@ -203,22 +211,33 @@
       [{ name: 'JSON', extensions: ['json'] }],
     );
     if (!path) return;
+    backingUp = 'save';
     try {
-      await api.exportBackup(path);
+      const { outside, gone } = await api.exportBackup(path);
       toast(t('settings.backupSaved'), 'success');
+      if (outside) toast(t('settings.backupOutside', { count: outside }), 'warning');
+      if (gone) toast(t('settings.backupGone', { count: gone }), 'warning');
     } catch (e) {
       toast(describeError(e), 'error');
+    } finally {
+      backingUp = null;
     }
   }
+
+  /** What the last restore found of the downloaded files. */
+  let restored = $state<RestoreReport | null>(null);
+  const someMissing = $derived(!!restored && restored.found < restored.files);
 
   async function restoreBackup() {
     const path = await pickFile(t('settings.backupRestore'), [
       { name: 'JSON', extensions: ['json'] },
     ]);
     if (!path) return;
+    backingUp = 'restore';
     try {
       const r = await api.importBackup(path);
-      toast(t('settings.backupRestored', r), 'success');
+      toast(t('settings.backupRestored', { ...r }), 'success');
+      if (r.files) restored = r;
     } catch (e) {
       const why = errorText(e);
       const said =
@@ -228,6 +247,8 @@
             ? t('settings.backupTooLarge')
             : describeError(e);
       toast(said, 'error');
+    } finally {
+      backingUp = null;
     }
   }
 
@@ -1109,8 +1130,24 @@
       <Button size="sm" icon="import" onclick={importFile}>{t('common.import')}</Button>
     </SettingRow>
     <SettingRow label={t('settings.backup')} description={t('settings.backupHint')}>
-      <Button size="sm" icon="export" onclick={exportBackup}>{t('settings.backupSave')}</Button>
-      <Button size="sm" icon="import" onclick={restoreBackup}>{t('settings.backupRestore')}</Button>
+      <Button
+        size="sm"
+        icon="export"
+        loading={backingUp === 'save'}
+        disabled={backingUp === 'restore'}
+        onclick={exportBackup}
+      >
+        {t('settings.backupSave')}
+      </Button>
+      <Button
+        size="sm"
+        icon="import"
+        loading={backingUp === 'restore'}
+        disabled={backingUp === 'save'}
+        onclick={restoreBackup}
+      >
+        {t('settings.backupRestore')}
+      </Button>
     </SettingRow>
     <!-- On Android the app's own folder is out of reach of file managers. -->
     {#if !android}
@@ -1169,6 +1206,36 @@
     oncancel={() => (forgetOpen = false)}
   >
     <p>{t('settings.forgetBody')}</p>
+  </Dialog>
+
+  <!-- What the backup named of the downloaded files, and what is here. -->
+  <Dialog
+    open={restored !== null}
+    title={t('settings.restoreTitle')}
+    cancelLabel={t('common.close')}
+    confirmLabel={t('settings.restoreOpenTools')}
+    onconfirm={someMissing
+      ? () => {
+          restored = null;
+          go('tools');
+        }
+      : undefined}
+    oncancel={() => (restored = null)}
+  >
+    {#if restored}
+      <p>{t('settings.restoreFound', { found: restored.found, count: restored.files })}</p>
+      {#if restored.posts}
+        <p>{t('organize.rememberedPosts', { count: restored.posts })}</p>
+      {/if}
+      {#if someMissing}
+        <p class="selectable">
+          {t('settings.restoreMissing', {
+            folder: app.settings.downloadDir,
+            tool: t('organize.title'),
+          })}
+        </p>
+      {/if}
+    {/if}
   </Dialog>
 
   <Dialog

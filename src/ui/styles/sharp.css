@@ -46,6 +46,20 @@
   --shadow-lg: 0 18px 50px rgb(0 0 0 / 0.45);
 }
 
+/* A web view from before 2023 cannot mix colors. Without these the title and
+   the open page's icon would be as light as what they are on. (Android asks to
+   update it, but it can be used until then.) */
+@supports not (color: color-mix(in srgb, red, blue)) {
+  [data-look] {
+    --text-faint: var(--text-dim);
+    --frame: #33295c;
+    --frame-dim: #c9c2d6;
+    --pick: var(--bg-elev-2);
+    --accent-strong: var(--accent);
+    --accent-soft: var(--bg-elev-2);
+  }
+}
+
 :is(:root, #app, .mini)[data-look='standard'][data-theme='midnight'] {
   --bg: #0e0c13;
   --bg-elev: #17141f;

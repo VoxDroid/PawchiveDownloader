@@ -283,7 +283,7 @@ test('the library shows downloads by creator and opens them in its viewer', asyn
   await expect(viewer).toBeHidden();
   // Search narrows the creators and posts.
   await creators.getByRole('button', { name: /All creators/ }).click();
-  await page.getByRole('textbox', { name: 'Search creators and posts' }).fill('night market');
+  await page.getByRole('textbox', { name: 'Search names, tags and texts' }).fill('night market');
   await expect(page.getByRole('heading', { level: 3 })).toHaveText(['Night Market Concept Set']);
 });
 
