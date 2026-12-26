@@ -39,6 +39,24 @@ pub enum At {
     Entry(usize),
 }
 
+impl Piece {
+    /// Writes all of it out, a little at a time.
+    #[cfg(any(target_os = "android", test))]
+    pub fn copy_to(&self, archive: &Path, out: &mut impl Write) -> std::io::Result<()> {
+        use std::io::{copy, Seek, SeekFrom};
+        let first = match self.at {
+            At::Entry(n) => return unpack(archive, n, self.size, out),
+            At::Byte(first) => first,
+        };
+        let mut file = File::open(archive)?;
+        let part = file.seek(SeekFrom::Start(first));
+        match part.and_then(|_| copy(&mut file.take(self.size), out))? {
+            all if all == self.size => Ok(()),
+            _ => Err(std::io::ErrorKind::UnexpectedEof.into()),
+        }
+    }
+}
+
 /// What the Library wants of an archive.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Contents {
@@ -86,14 +104,9 @@ pub fn list(path: &Path) -> std::io::Result<Contents> {
             Err(_) => continue,
         };
         out.ours |= archive::is_ours(entry.comment());
-        // Many packers write UTF-8 without saying so. Letters of another kind
-        // are read as the crate does, one for each byte.
-        let raw = entry.name_raw();
-        let mut name = match (std::str::from_utf8(raw), entry.name()) {
-            (Ok(name), _) => name.to_string(),
-            (_, Ok(name)) => name.into_owned(),
-            _ => String::from_utf8_lossy(raw).into_owned(),
-        };
+        // (UTF-8 where it is that, also when the archive does not say so; other
+        // letters one for each byte.)
+        let mut name = entry.name().unwrap_or_default().into_owned();
         // (A Mac puts a hidden twin of each file in its archives.)
         let hidden = |part: &str| part.starts_with('.') || part == "__MACOSX";
         if entry.encrypted() || name.split(['/', '\\']).any(hidden) {
@@ -179,23 +192,6 @@ impl Media {
         }
     }
 
-    /// Writes all of it out, a little at a time.
-    #[cfg(any(target_os = "android", test))]
-    pub fn copy_to(&self, out: &mut impl Write) -> std::io::Result<()> {
-        use std::io::{Seek, SeekFrom};
-        let (first, size) = match self.piece.as_ref().map(|p| (p.at, p.size)) {
-            Some((At::Entry(n), size)) => return unpack(&self.path, n, size, out),
-            Some((At::Byte(first), size)) => (first, size),
-            None => (0, self.size()?),
-        };
-        let mut file = File::open(&self.path)?;
-        file.seek(SeekFrom::Start(first))?;
-        match std::io::copy(&mut file.take(size), out)? {
-            all if all == size => Ok(()),
-            _ => Err(std::io::ErrorKind::UnexpectedEof.into()),
-        }
-    }
-
     /// All of it.
     pub fn whole(&self) -> std::io::Result<Vec<u8>> {
         self.read(0, self.size()?)
@@ -222,10 +218,10 @@ impl Drop for OnDisk {
 #[cfg(target_os = "android")]
 impl Media {
     pub fn on_disk(&self, folder: &Path) -> std::io::Result<OnDisk> {
-        if self.piece.is_none() {
+        let Some(piece) = &self.piece else {
             let path = self.path.clone();
             return Ok(OnDisk { path, made: false });
-        }
+        };
         let ending = self.name().extension().unwrap_or_default();
         let name = format!(
             ".{:016x}.{}",
@@ -237,7 +233,7 @@ impl Media {
             made: true,
         };
         std::fs::create_dir_all(folder)?;
-        self.copy_to(&mut File::create(&out.path)?)?;
+        piece.copy_to(&self.path, &mut File::create(&out.path)?)?;
         Ok(out)
     }
 }
@@ -316,14 +312,18 @@ pub mod tests {
             (clip.size().unwrap(), clip.read(3, 4).unwrap()),
             (10, b"3456".to_vec())
         );
-        for media in [&first, &second, &clip, &Media::file(&path)] {
+        for piece in &held.media {
             let mut out = Vec::new();
-            media.copy_to(&mut out).unwrap();
-            assert_eq!(out, media.whole().unwrap());
+            piece.copy_to(&path, &mut out).unwrap();
+            assert_eq!(out, of(piece).whole().unwrap());
+            // No room left.
+            assert!(piece.copy_to(&path, &mut &mut [0u8; 4][..]).is_err());
+            let gone = dir.path().join("gone.cbz");
+            assert!(piece.copy_to(&gone, &mut out).is_err());
         }
-        let mut cut = clip.clone();
-        cut.piece.as_mut().unwrap().size = 9_999;
-        assert!(cut.copy_to(&mut Vec::new()).is_err());
+        let mut cut = held.media[2].clone();
+        cut.size = 9_999;
+        assert!(cut.copy_to(&path, &mut Vec::new()).is_err());
         // One that is longer than it says is not read on.
         let mut more = second.clone();
         more.piece.as_mut().unwrap().size = 5;
@@ -395,35 +395,29 @@ pub mod tests {
         assert_eq!(texts.len(), 1);
     }
 
-    /// Names in letters that are not UTF-8 stay apart, whether the archive
-    /// says they are UTF-8 or not.
+    /// Names in letters that are not UTF-8 stay apart, also from one that
+    /// reads the same.
     #[test]
     fn names_in_other_letters_stay_apart() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("a.cbz");
-        pack(&path, &[("\u{e9}.png", b"-"), ("\u{e8}.png", b"-")]);
-        let whole = std::fs::read(&path).unwrap();
-        for said in [true, false] {
-            let mut bytes = whole.clone();
-            for at in 0..bytes.len() - 6 {
-                if bytes[at] == 0xc3 && bytes[at + 2..].starts_with(b".png") {
-                    bytes[at + 1] = if bytes[at + 1] == 0xa9 { 0xff } else { 0xfe };
-                }
-                let flags = match &bytes[at..at + 4] {
-                    b"PK\x03\x04" => at + 7,
-                    b"PK\x01\x02" => at + 9,
-                    _ => continue,
-                };
-                if !said {
-                    bytes[flags] &= !8;
-                }
+        // (In the letters of old archives 0x82 is an e with an accent.)
+        pack(
+            &path,
+            &[("@.png", b"-"), ("#.png", b"-"), ("\u{e9}.png", b"-")],
+        );
+        let mut bytes = std::fs::read(&path).unwrap();
+        for at in 0..bytes.len() - 5 {
+            match &bytes[at..at + 5] {
+                b"@.png" => bytes[at] = 0x82,
+                b"#.png" => bytes[at] = 0x83,
+                _ => {}
             }
-            std::fs::write(&path, bytes).unwrap();
-            let media = list(&path).unwrap().media;
-            assert_eq!(media.len(), 2);
-            assert_ne!(media[0].name, media[1].name, "{said}");
-            assert!(media.iter().all(|p| p.name.ends_with(".png")));
         }
+        std::fs::write(&path, bytes).unwrap();
+        let media = list(&path).unwrap().media;
+        let names: Vec<&str> = media.iter().map(|p| &*p.name).collect();
+        assert_eq!(names, ["\u{e9}.png", "\u{e2}.png", "2/\u{e9}.png"]);
     }
 
     /// Its bytes are kept by another program.
@@ -437,6 +431,13 @@ pub mod tests {
         assert!(list(&path).is_err());
         drop(held);
         assert_eq!(list(&path).unwrap().media.len(), 1);
+        // Only where the first one begins: the list at the end is read.
+        let far = vec![b'-'; 1 << 20];
+        pack(&path, &[("a.png", b"-"), ("b.png", &far)]);
+        let held = crate::gallery::tests::locked_from(&path, 0, 1);
+        assert!(list(&path).is_err());
+        drop(held);
+        assert_eq!(list(&path).unwrap().media.len(), 2);
     }
 
     #[test]

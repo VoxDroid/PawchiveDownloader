@@ -2297,6 +2297,12 @@ pub mod tests {
     /// can still be opened.
     #[cfg(windows)]
     pub fn locked(path: &Path) -> File {
+        locked_from(path, 0, u32::MAX)
+    }
+
+    /// Only that part of it.
+    #[cfg(windows)]
+    pub fn locked_from(path: &Path, start: u32, length: u32) -> File {
         use std::os::windows::io::AsRawHandle;
         #[link(name = "kernel32")]
         extern "system" {
@@ -2314,7 +2320,7 @@ pub mod tests {
             .open(path)
             .unwrap();
         // SAFETY: the handle is open for as long as the call.
-        let done = unsafe { LockFile(file.as_raw_handle().cast(), 0, 0, u32::MAX, 0) };
+        let done = unsafe { LockFile(file.as_raw_handle().cast(), start, 0, length, 0) };
         assert_ne!(done, 0, "{}", std::io::Error::last_os_error());
         file
     }

@@ -444,9 +444,14 @@ impl Store {
     pub fn write_library(&self, dir: &str, out: &mut dyn Write) -> io::Result<LeftOut> {
         let conn = self.conn.lock();
         let mut folders = Folders::default();
+        let by = std::hash::RandomState::new();
         let mut outside: HashSet<String> = HashSet::new();
         let mut gone: HashSet<String> = HashSet::new();
-        let mut lost: HashSet<(String, String)> = HashSet::new();
+        // What each post has, by content, and what it lacks. (As numbers: there
+        // can be hundreds of thousands.)
+        let mut has: HashSet<u64> = HashSet::new();
+        let mut lost: Vec<(u64, String)> = Vec::new();
+        let of = |hash: &str, post: &str| std::hash::BuildHasher::hash_one(&by, (hash, post));
         let sql = io::Error::other::<rusqlite::Error>;
         for (name, table) in [("{\"files\":[", "files"), ("],\"copies\":[", "file_copies")] {
             out.write_all(name.as_bytes())?;
@@ -468,33 +473,23 @@ impl Store {
                 let size = folders.size_of(Path::new(&path));
                 if size.is_none() && !is_unpacked(Path::new(&path)) {
                     gone.insert(path);
-                    lost.insert((hash, post));
+                    lost.push((of(&hash, &post), post));
                     continue;
                 }
                 let Some(place) = place_under(dir, &path) else {
                     outside.insert(path);
-                    lost.insert((hash, post));
+                    lost.push((of(&hash, &post), post));
                     continue;
                 };
+                has.insert(of(&hash, &post));
                 out.write_all(comma.as_bytes())?;
                 comma = ",";
                 serde_json::to_writer(&mut *out, &(place, hash, post, at, size))?;
             }
         }
         // A post that has the same content at another place lacks nothing.
-        let mut left: HashSet<String> = HashSet::new();
-        for (hash, post) in lost {
-            let mut of = copies_of(&conn, &hash, &post).map_err(sql)?;
-            of.extend(record_in(&conn, &hash).map_err(sql)?);
-            let mut has = false;
-            for (owner, path) in of.iter().filter(|(owner, _)| *owner == post) {
-                has |= place_under(dir, path).is_some()
-                    && holds(&conn, &mut folders, &hash, (owner, path)).map_err(sql)?;
-            }
-            if !has {
-                left.insert(post);
-            }
-        }
+        lost.retain(|(what, _)| !has.contains(what));
+        let left: HashSet<String> = lost.into_iter().map(|(_, post)| post).collect();
         out.write_all(b"],\"posts\":[")?;
         let mut stmt = conn
             .prepare("SELECT key, title, at FROM posts")

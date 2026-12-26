@@ -1732,7 +1732,10 @@ mod tests {
         let (text, text_path) = record(&rig.core, rig.dir.path(), "note.txt", b"text");
         let thumb =
             |hash: &str| crate::gallery::thumb_path(&rig.core.data_dir.join("thumbs"), hash);
-        // In the background, for what is missing and can be made.
+        // In the background, for what is missing and can be made. (One is there.)
+        let there = thumb(&"0".repeat(64));
+        std::fs::create_dir_all(there.parent().unwrap()).unwrap();
+        std::fs::write(there, b"-").unwrap();
         let todo = vec![
             (bad.clone(), Media::file(&bad_path)),
             (text.clone(), Media::file(&text_path)),

@@ -302,6 +302,12 @@ mod tests {
         }
         assert!(learn(&index, &look("p:1:4")));
         assert_eq!(index.read_before().len(), BATCH + 1);
+        // One as long as no text is.
+        write(
+            "long_content.txt",
+            &" ".repeat(crate::inside::MOST_TEXT as usize + 1),
+        );
+        assert!(!learn(&index, &look("p:1:4")));
         // On a drive that is not there: its words stay.
         let away = Words {
             source: "Q:/away/content.txt".into(),
