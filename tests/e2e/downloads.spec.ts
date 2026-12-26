@@ -612,9 +612,9 @@ test.describe('why files failed', () => {
     await expect(why(page).getByRole('button')).toHaveCount(0);
   });
 
-  test('a folder with an unknown password says so', async ({ page }) => {
-    await openWith(page, ['the folder needs a password that the post does not give']);
-    await expect(why(page)).toContainText('This folder has a password');
+  test('a file only a browser gets says so', async ({ page }) => {
+    await openWith(page, ['the host gives this file only to a browser']);
+    await expect(why(page)).toContainText('Try the link in your browser.');
     await expect(why(page).getByRole('button')).toHaveCount(0);
   });
 

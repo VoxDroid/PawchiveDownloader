@@ -84,7 +84,7 @@ test('the creators found in the folder can be ticked and unticked', async ({ pag
   await expect(creators(page).nth(0)).toContainText('742 files');
   await expect(creators(page).nth(0)).toContainText('patreon, Downloaded with this app');
   await expect(creators(page).nth(1)).toContainText('Found by folder name');
-  await expect(tool(page)).toContainText('Folders not recognised: 5521_Old Name');
+  await expect(tool(page)).toContainText('Folders not recognized: 5521_Old Name');
   for (const n of [0, 1, 2]) await creators(page).nth(n).getByRole('checkbox').click();
   await expect(button(page, 'Compare files')).toBeDisabled();
   await creators(page).nth(1).getByRole('checkbox').click();
@@ -131,14 +131,14 @@ test('a folder that cannot be searched says why', async ({ page }) => {
   }
 });
 
-test('a creator not recognised is added by their link', async ({ page }) => {
+test('a creator not recognized is added by their link', async ({ page }) => {
   await answer(page, {
     organize_find: { patch: { creators: [], unmatched: [] } },
   });
   await tools(page);
   await button(page, 'Find creators').click();
-  await expect(tool(page)).toContainText('No creators were recognised in this folder.');
-  await expect(tool(page)).not.toContainText('Folders not recognised');
+  await expect(tool(page)).toContainText('No creators were recognized in this folder.');
+  await expect(tool(page)).not.toContainText('Folders not recognized');
 
   await linkField(page).press('Enter');
   expect(await times(page, 'parse_links')).toBe(0);
@@ -261,7 +261,7 @@ test('the plan lists each move, and can be filtered', async ({ page }) => {
   await filter.fill('nothing like it');
   await expect(tool(page).getByRole('heading', { name: 'No files match' })).toBeVisible();
 
-  await tool(page).getByText('Show files not recognised').click();
+  await tool(page).getByText('Show files not recognized').click();
   await expect(tool(page).getByText('notes.txt')).toBeVisible();
 
   // Back drops the plan and the filter with it.

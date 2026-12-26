@@ -84,7 +84,7 @@
 </script>
 
 <div class="viewport" class:flow bind:this={viewport}>
-  <span class="line" aria-hidden="true" bind:this={line}></span>
+  <span class="ruler" aria-hidden="true" bind:this={line}></span>
   {#if items.length === 0 && empty}
     {@render empty()}
   {:else}
@@ -109,14 +109,14 @@
     height: 100%;
     min-height: 0;
   }
-  .line {
+  .ruler {
     position: absolute;
     visibility: hidden;
     pointer-events: none;
     font-size: 100px;
     line-height: 1;
   }
-  .line::before {
+  .ruler::before {
     content: 'x';
   }
   .flow {

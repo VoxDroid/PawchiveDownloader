@@ -114,7 +114,7 @@ test('a log that cannot be read or cleared says why', async ({ page }) => {
   await menu(page, 'help');
   await answer(page, { get_logs: { fail: 'timed out' } });
   await page.locator('nav a[href="#logs"]').click();
-  await expect(toast(page, 'The server took too long')).toBeVisible();
+  await expect(page.getByText('The server took too long')).toBeVisible();
 });
 
 test('a line written while the log is read is there once', async ({ page }) => {

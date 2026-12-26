@@ -565,7 +565,7 @@ test.describe('on a computer', () => {
 
   test('the remembered files can be forgotten', async ({ page }) => {
     const here = section(page, 'data');
-    await expect(here).toContainText('1,342 files and 187 posts are recognised');
+    await expect(here).toContainText('1,342 files and 187 posts are recognized');
     const button = here.getByRole('button', { name: 'Forget' });
     const dialog = page.getByRole('dialog', { name: 'Forget downloaded files?' });
     await button.click();

@@ -98,6 +98,12 @@ test('a search says what it is, also without a result', async ({ page }) => {
 });
 
 test('downloads that only wait are not called running', async ({ page }) => {
+  await page.addInitScript(() => {
+    // The demo moves its own jobs along every quarter second.
+    const every = window.setInterval.bind(window);
+    window.setInterval = ((run: () => void, ms?: number) =>
+      ms === 250 ? 0 : every(run, ms)) as typeof window.setInterval;
+  });
   await begin(page);
   const job = (id: string, status: string) => ({
     id,
@@ -222,7 +228,7 @@ test.describe('on a phone', () => {
     await expect(row).toBeVisible();
     const before = (await row.boundingBox())!.height;
     // As Android does it: every text is that much larger.
-    await page.addStyleTag({ content: '.viewport > .line { font-size: 150px !important }' });
+    await page.addStyleTag({ content: '.viewport > .ruler { font-size: 150px !important }' });
     await expect.poll(async () => (await row.boundingBox())!.height).toBe(before * 1.5);
   });
 
