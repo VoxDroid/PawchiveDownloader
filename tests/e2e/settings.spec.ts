@@ -538,11 +538,13 @@ test.describe('on a computer', () => {
     expect(await times(page, 'import_backup')).toBe(0);
 
     await pick(page, 'C:\\backup.json');
-    await answer(page, { export_backup: { value: { outside: 2 } } });
     await save.click();
     await expect(toast(page, 'Backup saved')).toBeVisible();
-    await expect(toast(page, '2 downloaded files are not in the backup')).toBeVisible();
     expect(await last(page, 'export_backup')).toEqual({ path: 'C:\\backup.json' });
+    await expect(toast(page, 'not in the backup')).toHaveCount(0);
+    await answer(page, { export_backup: { value: { outside: 2 } } });
+    await save.click();
+    await expect(toast(page, '2 downloaded files are not in the backup')).toBeVisible();
     await answer(page, { export_backup: { fail: 'the disk is full' } });
     await save.click();
     await expect(toast(page, 'The disk is full.')).toBeVisible();
