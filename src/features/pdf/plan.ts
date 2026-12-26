@@ -64,18 +64,32 @@ export function keepOptions(options: Options): void {
   }
 }
 
+/** The day shown for a post: when it was posted, or else saved. */
+export const dayOf = (post: MediaPost) => post.posted ?? post.at;
+
+/**
+ * By the day they were posted. Where one does not tell it, their numbers do
+ * better than when they were saved: a creator is downloaded newest first.
+ */
+function oldestFirst(posts: MediaPost[]): MediaPost[] {
+  const dated = posts.every((p) => p.posted !== null);
+  const numbered = posts.every((p) => /^\d+$/.test(p.postId));
+  const day = (p: MediaPost) => (dated ? dayOf(p) : numbered ? 0 : p.at);
+  return posts.sort(
+    (a, b) => day(a) - day(b) || a.postId.localeCompare(b.postId, 'en', { numeric: true }),
+  );
+}
+
 /** The posts of a creator that have pictures, oldest first. */
 export function draftsOf(gallery: Gallery, creator: string, post: string | null): Draft[] {
-  return gallery.posts
-    .filter((p) => p.creatorKey === creator)
+  return oldestFirst(gallery.posts.filter((p) => p.creatorKey === creator))
     .map((p) => ({
       post: p,
       on: post === null || p.key === post,
       open: p.key === post,
       pages: p.files.filter((f) => f.kind === 'image').map((file) => ({ file, on: true })),
     }))
-    .filter((d) => d.pages.length > 0)
-    .reverse();
+    .filter((d) => d.pages.length > 0);
 }
 
 /** Picks and order as they were before, for the posts and pictures still there. */

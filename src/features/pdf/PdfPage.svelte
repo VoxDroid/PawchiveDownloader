@@ -29,6 +29,7 @@
     chosen,
     documentsOf,
     draftsOf,
+    dayOf,
     keepOptions,
     movePage,
     putBack,
@@ -128,7 +129,7 @@
       post.title,
       [
         post.creatorName,
-        fmt.date(post.at),
+        fmt.date(dayOf(post)),
         t('pdf.pictures', { count: pages.filter((p) => p.on).length }),
       ],
       options.paper,
@@ -262,7 +263,7 @@
                 <strong class="truncate">{draft.post.title}</strong>
                 <span class="muted">
                   {[
-                    fmt.date(draft.post.at),
+                    fmt.date(dayOf(draft.post)),
                     on === draft.pages.length
                       ? t('pdf.pictures', { count: on })
                       : t('pdf.some', { on: fmt.number(on), count: draft.pages.length }),

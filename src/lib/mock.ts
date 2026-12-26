@@ -270,6 +270,7 @@ function demoGallery(): Gallery {
         creatorName,
         folder: `/downloads/${creatorName}/${title}`,
         at: now - p * 86_400_000,
+        posted: now - p * 86_400_000,
         files,
       } as MediaPost;
     },

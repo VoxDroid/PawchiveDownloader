@@ -332,4 +332,16 @@
       white-space: normal;
     }
   }
+  /* Where it would be squeezed, a running one's title has the whole width. */
+  @media (max-width: 560px) {
+    .job:not(.finished) .head {
+      flex-wrap: wrap;
+    }
+    .job:not(.finished) .titles {
+      flex-basis: 100%;
+    }
+    .actions {
+      margin-left: auto;
+    }
+  }
 </style>

@@ -155,7 +155,9 @@ All notable changes to Pawchive Downloader. The format follows
 - The bar of something that takes its time moves. It stood still at a third
   before, as if that much were done.
 - The small pictures under the viewer go along with the picture on show.
-- Channels in the watchlist are named whole on phones.
+- Channels in the watchlist are named whole on phones, a running download shows
+  its title over the whole width, and a tap on words that are cut off, as in the
+  logs, shows them in full.
 - A button pressed with the keyboard keeps the keyboard's place while it works.
 - Nothing typed is lost any more: links that could not be added stay in the
   field, and so do those typed while others are looked up. A folder template is

@@ -244,7 +244,11 @@ pub fn again(store: &Store, posts: &[MissingPost]) -> Again {
         };
         for file in files.iter().filter(wanted) {
             let how = (mode, own_folder(&folders, Path::new(path)));
-            again.add(how, vec![file.hash.clone()], &[file.post.clone()]);
+            again.add(
+                how,
+                vec![file.hash.clone()],
+                std::slice::from_ref(&file.post),
+            );
         }
     }
     // One without a record any more.
@@ -252,7 +256,7 @@ pub fn again(store: &Store, posts: &[MissingPost]) -> Again {
         let recorded = |f: &KnownFile| f.post == post.post && post.hashes.contains(&f.hash);
         if !known.iter().any(recorded) {
             let how = (DownloadMode::Individual, None);
-            again.add(how, post.hashes.clone(), &[post.post.clone()]);
+            again.add(how, post.hashes.clone(), std::slice::from_ref(&post.post));
         }
     }
     again

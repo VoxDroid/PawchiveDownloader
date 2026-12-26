@@ -96,6 +96,19 @@
     // To another one with a tip, that one takes over.
     if (!anchorOf(e.relatedTarget)) hide();
   }
+  /** A finger has no pointer to rest on it: a tap on cut words says them. */
+  function onclick(e: MouseEvent) {
+    if ((e as PointerEvent).pointerType !== 'touch') return;
+    const el = anchorOf(e.target);
+    // (What does something of its own when tapped does only that.)
+    if (
+      el &&
+      !(e.target as Element).closest(
+        'button, a, input, label, summary, [role="button"], [role="option"]',
+      )
+    )
+      show(el);
+  }
   function onfocusin(e: FocusEvent) {
     const el = anchorOf(e.target);
     if (el && (e.target as HTMLElement).matches(':focus-visible')) show(el);
@@ -108,6 +121,7 @@
   {onpointerover}
   {onpointerout}
   {onfocusin}
+  {onclick}
   onfocusout={() => queueMicrotask(hide)}
   onpointerdowncapture={hide}
   onscrollcapture={hide}

@@ -171,8 +171,16 @@ class MainActivity : TauriActivity() {
     AlertDialog.Builder(this)
       .setCancelable(!hopeless)
       .setTitle(getString(R.string.webview_title, name))
-      .setMessage(getString(R.string.webview_body, name, MIN_WEBVIEW, version))
-      .setPositiveButton(R.string.webview_update) { _, _ -> openStore(pkg.packageName) }
+      .setMessage(
+        getString(
+          if (hopeless) R.string.webview_too_old else R.string.webview_body,
+          name, MIN_WEBVIEW, version
+        )
+      )
+      .setPositiveButton(R.string.webview_update) { _, _ ->
+        openStore(pkg.packageName)
+        if (hopeless) finish()
+      }
       .setNegativeButton(if (hopeless) android.R.string.cancel else R.string.webview_later) { _, _ ->
         if (hopeless) finish()
       }

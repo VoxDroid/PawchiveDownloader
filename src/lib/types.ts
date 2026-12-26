@@ -470,7 +470,10 @@ export interface MediaPost {
   /** `service:creator`, or a stand-in for creators known only by a folder. */
   creatorKey: string;
   folder: string;
+  /** When its newest file was saved. */
   at: number;
+  /** When it was posted, where its folder or files are named with the day. */
+  posted: number | null;
   files: MediaFile[];
 }
 

@@ -118,13 +118,20 @@
   /** Android may not go on without access to files (it can put it off). */
   const blocked = $derived(page === 'permissions' && !device.storage);
 
+  let screen: HTMLElement;
+
+  function go(by: number) {
+    index += by;
+    // The next step starts at its top.
+    screen.scrollTop = 0;
+  }
   function next() {
     if (last) void finishSetup();
-    else index += 1;
+    else go(1);
   }
 </script>
 
-<div class="setup">
+<div class="setup" bind:this={screen}>
   <div class="inner" class:wide={page === 'language'}>
     {#if setup.pages.length > 1}
       <div
@@ -221,7 +228,7 @@
         <p class="hint">{t('setup.needsFiles')}</p>
         <Button variant="ghost" block onclick={() => void finishSetup()}>{t('setup.later')}</Button>
       {:else if index > 0}
-        <Button variant="ghost" block icon="chevronLeft" onclick={() => (index -= 1)}>
+        <Button variant="ghost" block icon="chevronLeft" onclick={() => go(-1)}>
           {t('setup.back')}
         </Button>
       {/if}

@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { linesOf } from '../../src/features/pdf/cover';
 import {
   chosen,
+  dayOf,
   documentsOf,
   draftsOf,
   keepOptions,
@@ -19,6 +20,9 @@ const post = (id: string, files: MediaFile[], more: Partial<MediaPost> = {}) =>
   ({
     key: `p:7:${id}`,
     creatorKey: 'p:7',
+    postId: id,
+    at: 0,
+    posted: null,
     title: `Post ${id}`,
     creatorName: 'Aster',
     files,
@@ -46,6 +50,21 @@ describe('what goes into a PDF', () => {
       ['Post 1', true, false, 1],
       ['Post 3', true, false, 3],
     ]);
+  });
+
+  it('goes by the day they were posted, then by number, then by when they were saved', () => {
+    const order = (...posts: MediaPost[]) =>
+      draftsOf({ posts } as Gallery, 'p:7', null).map((d) => d.post.postId);
+    const of = (id: string, more: Partial<MediaPost>) => post(id, [file(id)], more);
+    // Downloaded newest first, as a creator is.
+    expect(order(of('10', { posted: 5, at: 1 }), of('30', { posted: 2, at: 2 }))).toEqual([
+      '30',
+      '10',
+    ]);
+    expect(order(of('30', { posted: 5 }), of('10', { posted: 5 }))).toEqual(['10', '30']);
+    expect(order(of('100', { posted: 5, at: 1 }), of('20', { at: 2 }))).toEqual(['20', '100']);
+    expect(order(of('ab', { at: 9 }), of('cd', { at: 3 }))).toEqual(['cd', 'ab']);
+    expect([dayOf(of('1', { posted: 5, at: 9 })), dayOf(of('1', { at: 9 }))]).toEqual([5, 9]);
   });
 
   it('or those of one post, which is open', () => {

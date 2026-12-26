@@ -293,3 +293,45 @@ test('the pairing code is whole in the small window', async ({ page }) => {
   }
   expect(card.x + card.width).toBeLessThanOrEqual(420);
 });
+
+test.describe('with a finger', () => {
+  test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
+
+  test('a tap on cut words says them in full, and one on a button only presses it', async ({
+    page,
+  }) => {
+    await begin(page, '/#logs');
+    const line = page.locator('.console .line').first();
+    const words = (await line.locator('.msg').innerText()).trim();
+    await line.locator('.msg').tap();
+    await expect(tip(page)).toContainText(words);
+    await page.getByRole('heading', { name: 'Logs' }).tap();
+    await expect(tip(page)).toHaveCount(0);
+    await page.locator('.toolbar button').first().tap();
+    await page.waitForTimeout(600);
+    await expect(tip(page)).toHaveCount(0);
+  });
+
+  test('the title of a running download has the whole width', async ({ page }) => {
+    await begin(page, '/#downloads');
+    const head = page.locator('.job:not(.finished) .head').first();
+    const whole = (await head.boundingBox())!;
+    const title = (await head.locator('.titles').boundingBox())!;
+    const buttons = (await head.locator('.actions').boundingBox())!;
+    expect(title.width).toBeCloseTo(whole.width, 0);
+    expect(buttons.y).toBeGreaterThanOrEqual(title.y + title.height);
+    expect(buttons.x + buttons.width).toBeCloseTo(whole.x + whole.width, 0);
+  });
+
+  test('each step of the setup starts at its top', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 420 });
+    await page.goto('/?platform=android&setup=1');
+    const setup = page.locator('.setup');
+    const next = page.getByRole('button', { name: 'Next', exact: true });
+    await next.scrollIntoViewIfNeeded();
+    await setup.evaluate((el) => (el.scrollTop = 300));
+    await next.tap();
+    await expect(page.getByRole('heading', { name: 'Allow what the app needs' })).toBeVisible();
+    expect(await setup.evaluate((el) => el.scrollTop)).toBe(0);
+  });
+});
