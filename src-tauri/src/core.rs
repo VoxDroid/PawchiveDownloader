@@ -361,9 +361,11 @@ impl Core {
             .or_else(|| full_disk(&s, &self.engine.pending_folders()));
         self.engine.set_hold(hold.clone());
         self.say_hold(None, hold.as_ref());
+        // Counted before anything can finish: the guard may get its turn late.
+        let finished = self.engine.finished_total();
         tokio::spawn(Arc::clone(&self.engine).run());
         tokio::spawn(Arc::clone(&self.watcher).run(self.cancel.clone()));
-        tokio::spawn(Arc::clone(self).guard());
+        tokio::spawn(Arc::clone(self).guard(finished));
     }
 
     pub fn set_on_queue(&self, f: OnQueue) {
@@ -552,8 +554,9 @@ impl Core {
 
     /// Every few seconds: holds downloads outside the download window or when
     /// the drive is nearly full, keeps the computer awake while they run, and
-    /// starts the when-done countdown once the queue is empty.
-    async fn guard(self: Arc<Self>) {
+    /// starts the when-done countdown once the queue is empty. `finished_seen`
+    /// is how many jobs had finished before it started.
+    async fn guard(self: Arc<Self>, mut finished_seen: u64) {
         let period = if self.fast_timing {
             Duration::from_millis(20)
         } else {
@@ -562,7 +565,6 @@ impl Core {
         let mut tick = tokio::time::interval(period);
         let mut last_status = self.queue_status();
         let mut was_busy = false;
-        let mut finished_seen = self.engine.finished_total();
         let mut disk_checked: Option<(std::time::Instant, Option<Hold>)> = None;
         let mut disk_folders = Vec::new();
         loop {
