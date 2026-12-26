@@ -408,7 +408,7 @@
   "settings.blurPreviews": "Vorschauen weichzeichnen",
   "settings.blurPreviewsHint": "Vorschaubilder, Avatare, Banner und die Bibliothek bleiben unscharf, bis du darauf zeigst: für geteilte Bildschirme oder an öffentlichen Orten.",
   "settings.backup": "Sicherung",
-  "settings.backupHint": "Eine Datei mit Einstellungen, Beobachtungsliste, Favoriten und Verlauf, für einen anderen Computer oder zur Sicherheit. Beim Wiederherstellen werden ihre Einstellungen übernommen, außer wenn du einen Proxy eingestellt hast: der bleibt. Fehlendes kommt dazu, alles andere bleibt.",
+  "settings.backupHint": "Eine Datei mit Einstellungen, Beobachtungsliste, Favoriten, Verlauf und dem, was du heruntergeladen hast, für einen anderen Computer oder zur Sicherheit. Die Dateien selbst sind nicht darin: Kopiere vor dem Wiederherstellen deinen Download-Ordner hinüber. Beim Wiederherstellen werden ihre Einstellungen übernommen, außer wenn du einen Proxy eingestellt hast: der bleibt. Fehlendes kommt dazu, alles andere bleibt.",
   "settings.backupSave": "Sicherung speichern",
   "settings.backupRestore": "Wiederherstellen",
   "settings.backupSaved": "Sicherung gespeichert",
@@ -440,7 +440,7 @@
   "help.outside.title": "Mega, Google Drive und andere",
   "help.outside.body": "Schalte Einstellungen > Downloads > Externe Links herunterladen ein (oder das Feld Externe Links beim Download), dann landen Dateien, die Beiträge auf Mega, Google Drive, Dropbox, Pixeldrain, MediaFire und direkten Links teilen, in einem Ordner Links.\nMega-Dateien werden auf diesem Computer mit dem Schlüssel aus dem Link entschlüsselt; der Schlüssel wird nirgendwohin gesendet.\nJeder Link im Reiter „Links“ hat auch eine eigene Download-Schaltfläche.\nEinstellungen > Downloads > ZIP-Archive entpacken entpackt ZIPs daneben und probiert die Passwörter aus dem Beitrag.\nEinstellungen > Downloads > Links in Kommentaren suchen nimmt auch die Links und Passwörter aus den Kommentaren.",
   "help.portable.title": "Portabler Modus und Sicherungen",
-  "help.portable.body": "Mit einem Ordner namens data neben dem Programm (das portable Zip enthält ihn) bleiben Einstellungen, Bibliothek und Protokolle darin, so läuft die App vom USB-Stick. „Info“ zeigt dann „Portabel“.\nEinstellungen > Daten > Sicherung speichert Einstellungen, Beobachtungsliste, Favoriten und Verlauf in einer Datei; Wiederherstellen ergänzt auf einem anderen Computer, was fehlt.",
+  "help.portable.body": "Mit einem Ordner namens data neben dem Programm (das portable Zip enthält ihn) bleiben Einstellungen, Bibliothek und Protokolle darin, so läuft die App vom USB-Stick. „Info“ zeigt dann „Portabel“.\nEinstellungen > Daten > Sicherung speichert Einstellungen, Beobachtungsliste, Favoriten, Verlauf und was du heruntergeladen hast in einer Datei; Wiederherstellen ergänzt auf einem anderen Computer, was fehlt. Die Dateien selbst sind nicht darin: Kopiere zuerst den Download-Ordner hinüber.",
   "help.bridge.title": "Die Browser-Erweiterung",
   "help.bridge.body": "Einstellungen > Browser-Erweiterung lässt die Erweiterung von Pawchive Downloader Downloads hierher senden. Einschalten, Browser koppeln drücken und den sechsstelligen Code innerhalb von zwei Minuten in den Einstellungen der Erweiterung eingeben; die App erkennt den neuen Browser selbst.\nJeder gekoppelte Browser steht mit Namen in der Liste, mit grünem Licht Verbunden, solange er läuft. Es lauscht nur auf diesem Computer, Webseiten können es nicht nutzen, und jede Kopplung lässt sich wieder entfernen (Entkoppeln in der Erweiterung entfernt sie auch hier).",
   "common.openInBrowse": "In Durchsuchen öffnen",
@@ -483,7 +483,7 @@
   "help.privacy.body.android": "Es gibt keine Konten, keine Analysen und kein Tracking. Alles, was die App sich merkt, bleibt in ihrem Speicher auf diesem Gerät und lässt sich jederzeit löschen.",
   "help.schedule.title.android": "Zeitfenster, Speicherplatz und Ruhezustand",
   "help.schedule.body.android": "Einstellungen > Downloads > Download-Zeitfenster startet Downloads nur zwischen zwei Uhrzeiten, zum Beispiel 01:00 bis 07:00. Außerhalb zeigt eine Leiste oben, wann es weitergeht.\nFrei lassen auf dem Laufwerk lässt neue Downloads warten (statt fehlzuschlagen), wenn das Laufwerk fast voll ist; sie laufen von selbst weiter, sobald Platz ist.\nGerät wach halten verhindert den Ruhezustand, solange Downloads laufen.",
-  "settings.backupHint.android": "Eine Datei mit Einstellungen, Beobachtungsliste, Favoriten und Verlauf, für ein anderes Gerät oder zur Sicherheit. Beim Wiederherstellen werden ihre Einstellungen übernommen, außer wenn du einen Proxy eingestellt hast: der bleibt. Fehlendes kommt dazu, alles andere bleibt.",
+  "settings.backupHint.android": "Eine Datei mit Einstellungen, Beobachtungsliste, Favoriten, Verlauf und dem, was du heruntergeladen hast, für ein anderes Gerät oder zur Sicherheit. Die Dateien selbst sind nicht darin: Kopiere vor dem Wiederherstellen deinen Download-Ordner hinüber. Beim Wiederherstellen werden ihre Einstellungen übernommen, außer wenn du einen Proxy eingestellt hast: der bleibt. Fehlendes kommt dazu, alles andere bleibt.",
   "settings.outsideLinksHint.android": "Lädt auch, was Beiträge auf Mega (auf diesem Gerät entschlüsselt), Google Drive, Dropbox, Pixeldrain, MediaFire und direkten Links teilen, in einen Ordner Links.",
   "help.outside.body.android": "Schalte Einstellungen > Downloads > Externe Links herunterladen ein (oder das Feld Externe Links beim Download), dann landen Dateien, die Beiträge auf Mega, Google Drive, Dropbox, Pixeldrain, MediaFire und direkten Links teilen, in einem Ordner Links.\nMega-Dateien werden auf diesem Gerät mit dem Schlüssel aus dem Link entschlüsselt; der Schlüssel wird nirgendwohin gesendet.\nJeder Link im Reiter „Links“ hat auch eine eigene Download-Schaltfläche.\nEinstellungen > Downloads > ZIP-Archive entpacken entpackt ZIPs daneben und probiert die Passwörter aus dem Beitrag.\nEinstellungen > Downloads > Links in Kommentaren suchen nimmt auch die Links und Passwörter aus den Kommentaren.",
   "settings.search.android": "Einstellungen durchsuchen",
@@ -823,5 +823,44 @@
   "settings.backupTooLarge": "Diese Sicherung ist zu groß zum Wiederherstellen (höchstens 1 GB)",
   "nav.waiting": ["{count} wartet", "{count} warten"],
   "post.moreTags": ["{count} weiterer Tag", "{count} weitere Tags"],
-  "error.onlyBrowser": "Der Hoster gibt diese Datei nicht an Programme heraus, oder ihr Besitzer hat sie nicht freigegeben. Versuche den Link in deinem Browser."
+  "error.onlyBrowser": "Der Hoster gibt diese Datei nicht an Programme heraus, oder ihr Besitzer hat sie nicht freigegeben. Versuche den Link in deinem Browser.",
+  "organize.title.android": "Mitgebrachte Dateien",
+  "organize.body": "Benennt vorhandene Dateien um und verschiebt sie, damit sie zu den Ordner- und Dateinamen aus den Einstellungen passen, auch Dateien älterer Versionen oder anderer Downloader. Oder sie werden nur dort vermerkt, wo sie liegen, etwa bei einem von einem anderen Gerät kopierten Ordner. Dateien werden an ihrem Inhalt erkannt, du siehst zuerst den Plan, und Verschiebungen lassen sich rückgängig machen.",
+  "organize.body.android": "Hast du deinen Download-Ordner von einem anderen Gerät kopiert? Die App sieht sich die Dateien im Download-Ordner an, erkennt sie an ihrem Inhalt und merkt sie sich dort, wo sie liegen. Nichts wird verschoben oder verändert.",
+  "organize.folder.android": "Download-Ordner",
+  "organize.remember": "Dateien merken",
+  "organize.rememberOnly": "Nur merken",
+  "organize.rememberHint": "Beim Merken wird jede Datei dort vermerkt, wo sie liegt. Nichts wird verschoben oder verändert.",
+  "organize.remembering": "Dateien werden gemerkt",
+  "organize.recognized": "Erkannt",
+  "organize.newToApp": "Neu für die App",
+  "organize.newFiles": [
+    "{count} Datei kennt die App noch nicht.",
+    "{count} Dateien kennt die App noch nicht."
+  ],
+  "organize.newPosts": [
+    "{count} Beitrag gilt dann als heruntergeladen.",
+    "{count} Beiträge gelten dann als heruntergeladen."
+  ],
+  "organize.remembered": ["{count} Datei gemerkt", "{count} Dateien gemerkt"],
+  "organize.rememberedPosts": [
+    "{count} Beitrag gilt jetzt als heruntergeladen",
+    "{count} Beiträge gelten jetzt als heruntergeladen"
+  ],
+  "organize.allKnown": "Die App kennt diese Dateien schon",
+  "organize.nothingRecognized": "Keine Datei wurde erkannt",
+  "help.organize.body": "Nach dem Ändern der Vorlagen, oder um Dateien älterer Versionen oder anderer Downloader wie KemonoDownloader zu übernehmen, öffne Werkzeuge und Heruntergeladene Dateien ordnen. Wähle den Ordner, prüfe die darin gefundenen Creator, füge nicht erkannte über ihren Link hinzu und vergleiche. Jede Datei wird an ihrem Inhalt erkannt, ihr alter Name spielt keine Rolle.\nDer Plan zeigt jede Verschiebung, bevor etwas passiert. Dateien werden nie überschrieben, weitere Kopien und unbekannte Dateien bleiben, wo sie sind, und der letzte Durchgang lässt sich rückgängig machen. Pausiere zuerst die Downloads: Während sie laufen, wird nichts verschoben.\nAuf einen anderen Computer umgezogen? Kopiere den Download-Ordner hinüber und stelle dann eine Sicherung wieder her, oder vergleiche hier und lass die Dateien nur merken: Dann kennt die App sie dort, wo sie liegen, und Beiträge, von denen alle Dateien da sind, gelten als heruntergeladen.",
+  "help.organize.title.android": "Mitgebrachte Dateien",
+  "help.organize.body.android": "Hast du deinen Download-Ordner von einem anderen Gerät kopiert? Öffne Werkzeuge und Mitgebrachte Dateien, prüfe die im Ordner gefundenen Creator, füge nicht erkannte über ihren Link hinzu und vergleiche. Jede Datei wird an ihrem Inhalt erkannt, ihr Name spielt keine Rolle.\nDateien merken vermerkt jede Datei dort, wo sie liegt, und Beiträge, von denen alle Dateien da sind, gelten als heruntergeladen. Nichts wird verschoben, umbenannt oder verändert. Das Wiederherstellen einer Sicherung des anderen Geräts tut dasselbe für alles, was darin steht.",
+  "settings.backupOutside": [
+    "{count} heruntergeladene Datei ist nicht in der Sicherung: Sie liegt außerhalb des Download-Ordners, oder andere Systeme erlauben ihren Namen nicht.",
+    "{count} heruntergeladene Dateien sind nicht in der Sicherung: Sie liegen außerhalb des Download-Ordners, oder andere Systeme erlauben ihre Namen nicht."
+  ],
+  "settings.restoreTitle": "Sicherung wiederhergestellt",
+  "settings.restoreFound": [
+    "{found} von {count} heruntergeladenen Datei wurde im Download-Ordner gefunden.",
+    "{found} von {count} heruntergeladenen Dateien wurden im Download-Ordner gefunden."
+  ],
+  "settings.restoreMissing": "Für den Rest kopiere den Inhalt deines alten Download-Ordners nach {folder} und stelle erneut wieder her, oder nutze „{tool}“ auf der Seite Werkzeuge.",
+  "settings.restoreOpenTools": "Werkzeuge öffnen"
 }

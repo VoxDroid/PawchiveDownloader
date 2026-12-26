@@ -22,6 +22,7 @@
     WATCH_INTERVALS,
     type Counts,
     type ProxyMode,
+    type RestoreReport,
     type Settings,
   } from '../../lib/types';
   import {
@@ -39,7 +40,7 @@
     device,
     refreshDevice,
   } from '../../ui/state/device.svelte';
-  import { router } from '../../ui/state/router.svelte';
+  import { go, router } from '../../ui/state/router.svelte';
   import { isHandLook, LOOK_INFO } from '../../ui/looks/looks';
   import { exportText } from '../../ui/state/save';
   import { toast } from '../../ui/state/toasts.svelte';
@@ -204,12 +205,17 @@
     );
     if (!path) return;
     try {
-      await api.exportBackup(path);
+      const { outside } = await api.exportBackup(path);
       toast(t('settings.backupSaved'), 'success');
+      if (outside) toast(t('settings.backupOutside', { count: outside }), 'warning');
     } catch (e) {
       toast(describeError(e), 'error');
     }
   }
+
+  /** What the last restore found of the downloaded files. */
+  let restored = $state<RestoreReport | null>(null);
+  const someMissing = $derived(!!restored && restored.found < restored.files);
 
   async function restoreBackup() {
     const path = await pickFile(t('settings.backupRestore'), [
@@ -218,7 +224,8 @@
     if (!path) return;
     try {
       const r = await api.importBackup(path);
-      toast(t('settings.backupRestored', r), 'success');
+      toast(t('settings.backupRestored', { ...r }), 'success');
+      if (r.files) restored = r;
     } catch (e) {
       const why = errorText(e);
       const said =
@@ -1169,6 +1176,36 @@
     oncancel={() => (forgetOpen = false)}
   >
     <p>{t('settings.forgetBody')}</p>
+  </Dialog>
+
+  <!-- What the backup named of the downloaded files, and what is here. -->
+  <Dialog
+    open={restored !== null}
+    title={t('settings.restoreTitle')}
+    cancelLabel={t('common.close')}
+    confirmLabel={t('settings.restoreOpenTools')}
+    onconfirm={someMissing
+      ? () => {
+          restored = null;
+          go('tools');
+        }
+      : undefined}
+    oncancel={() => (restored = null)}
+  >
+    {#if restored}
+      <p>{t('settings.restoreFound', { found: restored.found, count: restored.files })}</p>
+      {#if restored.posts}
+        <p>{t('organize.rememberedPosts', { count: restored.posts })}</p>
+      {/if}
+      {#if someMissing}
+        <p class="selectable">
+          {t('settings.restoreMissing', {
+            folder: app.settings.downloadDir,
+            tool: t('organize.title'),
+          })}
+        </p>
+      {/if}
+    {/if}
   </Dialog>
 
   <Dialog

@@ -28,6 +28,7 @@ import type {
   OrganizeFound,
   OrganizePreview,
   OrganizeStatus,
+  RestoreReport,
   ParsedLink,
   PostPage,
   HealthStatus,
@@ -169,14 +170,13 @@ export const api = {
   jobsActionAll: (action: 'pause' | 'resume' | 'retry') =>
     call<void>('jobs_action_all', { action }),
   queueStatus: () => call<QueueStatus>('queue_status'),
-  exportBackup: (path: string) => call<void>('export_backup', { path }),
+  exportBackup: (path: string) => call<{ outside: number }>('export_backup', { path }),
   bridgeStatus: () => call<BridgeStatus>('bridge_status'),
   checkMedia: (url: string) => call<{ reachable: boolean; host: string }>('check_media', { url }),
   bridgePair: () => call<BridgeStatus>('bridge_pair'),
   bridgeCancelPairing: () => call<BridgeStatus>('bridge_cancel_pairing'),
   bridgeRevoke: (id: string) => call<BridgeStatus>('bridge_revoke', { id }),
-  importBackup: (path: string) =>
-    call<{ watch: number; favorites: number; history: number }>('import_backup', { path }),
+  importBackup: (path: string) => call<RestoreReport>('import_backup', { path }),
   libraryStats: () => call<LibraryStats>('library_stats'),
   checkLibrary: () => call<LibraryCheck>('check_library'),
   repairLibrary: (posts: MissingPost[], redownload: boolean) =>
@@ -201,6 +201,7 @@ export const api = {
   organizePreview: () => call<OrganizePreview | null>('organize_preview'),
   organizeCancel: () => call<void>('organize_cancel'),
   organizeApply: () => call<void>('organize_apply'),
+  organizeRemember: () => call<void>('organize_remember'),
   organizeUndo: () => call<void>('organize_undo'),
   setWatchOptions: (key: string, options: WatchOptions) =>
     call<void>('set_watch_options', { key, options }),

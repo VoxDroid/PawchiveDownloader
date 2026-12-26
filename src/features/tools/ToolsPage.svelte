@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { isAndroid, t } from '../../ui/state/app.svelte';
+  import { t } from '../../ui/state/app.svelte';
   import { go } from '../../ui/state/router.svelte';
   import Button from '../../ui/components/Button.svelte';
   import PageHeader from '../../ui/layout/PageHeader.svelte';
@@ -27,8 +27,8 @@
 <div class="box"><HealthTool /></div>
 <div class="box"><MoveTool /></div>
 
-<!-- Moving files in Android's shared storage is not supported. -->
-{#if !isAndroid()}<OrganizeTool />{/if}
+<!-- On Android it only remembers files: nothing is moved there. -->
+<OrganizeTool />
 
 <section class="card">
   <div class="text">

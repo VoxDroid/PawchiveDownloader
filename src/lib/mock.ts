@@ -668,6 +668,7 @@ export function createMockBackend(): Backend {
   };
   let organizePlan: OrganizePreview | null = null;
   let organizeTimer: ReturnType<typeof setInterval> | null = null;
+  const nothingNew = { files: 0, posts: 0 };
   const organizeStep = (
     phase: OrganizePhase,
     total: number,
@@ -1114,6 +1115,9 @@ export function createMockBackend(): Backend {
                 duplicates: 4,
                 unknown: 3,
                 unknownExamples: ['notes.txt', 'wallpapers/old-desktop.jpg', 'misc/readme.md'],
+                recognised: moves.length + 1135,
+                newFiles: moves.length + 212,
+                newPosts: 48,
                 creators: wanted.map((c, i) => ({
                   service: CREATORS[i]?.service ?? 'patreon',
                   id: c.id,
@@ -1155,8 +1159,41 @@ export function createMockBackend(): Backend {
           organize = {
             ...organize,
             phase: 'done',
-            report: { moved: plan.moves.length, failed: [], failedCount: 0, undo: false },
+            report: {
+              moved: plan.moves.length,
+              failed: [],
+              failedCount: 0,
+              undo: false,
+              // The files that were in their places already.
+              remembered: { files: 212, posts: 48 },
+              rememberOnly: false,
+            },
             undo: { at: Date.now(), files: plan.moves.length },
+          };
+        },
+      );
+      return null;
+    },
+    organize_remember: () => {
+      const plan = organizePlan;
+      if (!plan) throw new Error('no-plan');
+      organizePlan = null;
+      organizeStep(
+        'remembering',
+        plan.newFiles,
+        () => '',
+        () => {
+          organize = {
+            ...organize,
+            phase: 'done',
+            report: {
+              moved: 0,
+              failed: [],
+              failedCount: 0,
+              undo: false,
+              remembered: { files: plan.newFiles, posts: plan.newPosts },
+              rememberOnly: true,
+            },
           };
         },
       );
@@ -1173,7 +1210,14 @@ export function createMockBackend(): Backend {
           organize = {
             ...organize,
             phase: 'done',
-            report: { moved: last.files, failed: [], failedCount: 0, undo: true },
+            report: {
+              moved: last.files,
+              failed: [],
+              failedCount: 0,
+              undo: true,
+              remembered: nothingNew,
+              rememberOnly: false,
+            },
             undo: null,
           };
         },
@@ -1388,8 +1432,8 @@ export function createMockBackend(): Backend {
     get_logs: () => logs,
     clear_logs: () => undefined,
     export_logs: () => undefined,
-    export_backup: () => undefined,
-    import_backup: () => ({ watch: 0, favorites: 0, history: 0 }),
+    export_backup: () => ({ outside: 0 }),
+    import_backup: () => ({ watch: 0, favorites: 0, history: 0, files: 0, found: 0, posts: 0 }),
     open_path: () => undefined,
     reveal_path: () => true,
     path_exists: () => true,

@@ -29,6 +29,8 @@ const report = (more: object = {}) => ({
   failed: [],
   failedCount: 0,
   undo: false,
+  remembered: { files: 0, posts: 0 },
+  rememberOnly: false,
   ...more,
 });
 const move = (n: number, more: object = {}) => ({
@@ -49,6 +51,9 @@ const plan = (more: object = {}) => ({
   duplicates: 1,
   unknown: 0,
   unknownExamples: [],
+  recognised: 7,
+  newFiles: 0,
+  newPosts: 0,
   creators: [],
   ...more,
 });
@@ -68,12 +73,106 @@ test('missing files are looked for in Statistics', async ({ page }) => {
   await expect(page.getByRole('heading', { level: 1, name: 'Statistics' })).toBeVisible();
 });
 
-test('on Android organizing is left to the desktop app', async ({ page }) => {
-  await answer(page, { storage_access: { value: true } });
+const broughtAlong = (page: Page) =>
+  page.locator('section.card').filter({ hasText: 'Files you brought along' });
+
+async function android(page: Page, more: Parameters<typeof answer>[1] = {}) {
+  await answer(page, { storage_access: { value: true }, ...more });
   await open(page, '/?platform=android#tools', 'Tools');
-  await expect(page.getByRole('heading', { name: 'Where is this from?' })).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Missing files' })).toBeVisible();
-  await expect(page.getByText('Organize downloaded files')).toHaveCount(0);
+}
+
+test('on Android files brought along are remembered, never moved', async ({ page }) => {
+  await android(page);
+  const card = broughtAlong(page);
+  const press = (name: string) => card.getByRole('button', { name, exact: true }).click();
+  await expect(card).toContainText('Nothing is moved or changed.');
+  await expect(card.getByRole('button', { name: 'Change' })).toHaveCount(0);
+  await expect(card).not.toContainText('Files go to');
+  await press('Find creators');
+  await press('Compare files');
+  await expect(card.locator('.stats .value')).toHaveCount(3, { timeout: 15_000 });
+  await expect(card).toContainText('files are not known to the app yet.');
+  await expect(card).toContainText('48 posts will then count as downloaded.');
+  await expect(card.locator('.move')).toHaveCount(0);
+  await expect(card.getByRole('button', { name: /^Move/ })).toHaveCount(0);
+  await press('Remember them');
+  await expect(card.locator('.result .ok')).toHaveText(/^\s*Remembered \d+ files$/, {
+    timeout: 15_000,
+  });
+  await expect(card).toContainText('48 posts now count as downloaded');
+  await expect(card.getByRole('button', { name: 'Undo' })).toHaveCount(0);
+  expect(await times(page, 'organize_remember')).toBe(1);
+  expect(await times(page, 'organize_apply')).toBe(0);
+  await press('Start over');
+  await expect(card.getByRole('button', { name: 'Compare files' })).toBeEnabled();
+});
+
+test('on Android with nothing new there is nothing to remember', async ({ page }) => {
+  await android(page, {
+    organize_status: { value: status('ready') },
+    organize_preview: { value: plan() },
+  });
+  const card = broughtAlong(page);
+  await expect(
+    card.getByRole('heading', { name: 'The app knows these files already' }),
+  ).toBeVisible();
+  await expect(card.getByRole('button', { name: /Remember|Move/ })).toHaveCount(0);
+  await answer(page, { organize_preview: { value: plan({ recognised: 0 }) } });
+  await answer(page, { organize_status: { value: status('idle') } });
+  await card.getByRole('button', { name: 'Back' }).click();
+  await answer(page, { organize_status: { value: status('ready') } });
+  await page.reload();
+  await expect(card.getByRole('heading', { name: 'No file was recognized' })).toBeVisible();
+});
+
+test('files can be remembered without being moved', async ({ page }) => {
+  await reports(page, status('ready'), {
+    organize_preview: { value: plan({ newFiles: 3, newPosts: 1 }) },
+    organize_remember: { value: null },
+  });
+  await expect(tool(page)).toContainText('3 files are not known to the app yet.');
+  await expect(tool(page)).toContainText('1 post will then count as downloaded.');
+  await expect(button(page, /^Move 2 files$/)).toBeVisible();
+  await answer(page, {
+    organize_status: {
+      value: status('done', {
+        report: report({ moved: 0, rememberOnly: true, remembered: { files: 3, posts: 0 } }),
+        // An older run can still be undone, but not from here.
+        undo: { at: Date.now(), files: 2 },
+      }),
+    },
+  });
+  await button(page, 'Only remember them').click();
+  await expect(tool(page).locator('.result .ok')).toHaveText(/^\s*Remembered 3 files$/);
+  await expect(tool(page)).not.toContainText('count as downloaded');
+  await expect(button(page, 'Undo')).toHaveCount(0);
+  expect(await times(page, 'organize_remember')).toBe(1);
+  expect(await times(page, 'organize_apply')).toBe(0);
+});
+
+test('with every file in place, unknown ones can still be remembered', async ({ page }) => {
+  await reports(page, status('ready'), {
+    organize_preview: { value: plan({ moves: [], newPosts: 2 }) },
+    organize_remember: { fail: 'busy' },
+  });
+  await expect(
+    tool(page).getByRole('heading', { name: 'Everything is already in place' }),
+  ).toBeVisible();
+  await expect(tool(page)).toContainText('2 posts will then count as downloaded.');
+  await expect(tool(page)).not.toContainText('not known to the app yet');
+  await button(page, 'Remember them').click();
+  await expect(toast(page, 'The organizer is busy.')).toBeVisible();
+});
+
+test('a move says what else it remembered, and remembering shows its run', async ({ page }) => {
+  await reports(page, status('done', { report: report({ remembered: { files: 4, posts: 1 } }) }));
+  await expect(tool(page)).toContainText('Moved 2 files');
+  await expect(tool(page)).toContainText('Remembered 4 files');
+  await expect(tool(page)).toContainText('1 post now counts as downloaded');
+  await answer(page, { organize_status: { value: status('remembering') } });
+  await page.reload();
+  await expect(running(page)).toContainText('Remembering files');
+  await expect(running(page).getByRole('button', { name: 'Cancel' })).toHaveCount(0);
 });
 
 test('the creators found in the folder can be ticked and unticked', async ({ page }) => {
