@@ -5309,3 +5309,296 @@ async fn both_files_are_checked_when_both_are_kept() {
         assert_eq!(env.health(), (1 - n, 1 + n));
     }
 }
+
+/// Paths below the download folder, `/` between them, and what is in archives.
+fn all_names(env: &Env) -> Vec<String> {
+    let mut names = Vec::new();
+    for file in files_under(&env.out()) {
+        let name = file.strip_prefix(env.out()).unwrap().to_string_lossy();
+        let name = name.replace('\\', "/");
+        match name.ends_with(".zip") {
+            true => names.extend(names_in(&file).iter().map(|n| format!("{name}: {n}"))),
+            false => names.push(name),
+        }
+    }
+    names
+}
+
+/// The whole creator, waited for.
+async fn whole_creator(env: &Env) -> JobSummary {
+    let request = creator_request(JobOverrides::default());
+    let id = env.core.engine.create(request);
+    env.wait(&id).await
+}
+
+fn templates(env: &Env, folder: &str) {
+    env.core.settings.write().folder_template = folder.into();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_post_queued_by_itself_and_with_its_creator_is_saved_once() {
+    for (mode, conflict) in [
+        (DownloadMode::Individual, ConflictAction::Skip),
+        (DownloadMode::Individual, ConflictAction::Uniquify),
+        (DownloadMode::Zip, ConflictAction::Uniquify),
+    ] {
+        let env = env().await;
+        {
+            let mut s = env.core.settings.write();
+            s.download_mode = mode;
+            s.conflict_action = conflict;
+        }
+        let (a, b) = (
+            Fixture::new("a.png", 90_000, 1),
+            Fixture::new("b.png", 90_000, 2),
+        );
+        env.mount_creator(vec![post("101", "One", &[&a, &b])]).await;
+        env.serve(&a).await;
+        env.serve(&b).await;
+        let all = creator_request(JobOverrides::default());
+        let one = refs_request("101", JobOverrides::default());
+        for (id, _) in env.core.engine.create_all(vec![all, one]) {
+            assert_eq!(env.wait(&id).await.status, JobStatus::Done);
+        }
+        assert_eq!(all_names(&env).len(), 3, "{:?}", all_names(&env));
+    }
+}
+
+/// Texts belong to their post, not to a folder: they are saved once, also when
+/// they are in an archive, or the folders have other names by now.
+#[tokio::test(flavor = "multi_thread")]
+async fn texts_are_not_saved_again_somewhere_else() {
+    for (mode, videos, folder) in [
+        (DownloadMode::Zip, true, "{creator}/{title} [{post_id}]"),
+        (DownloadMode::Zip, false, "{creator}"),
+        (DownloadMode::Individual, false, "{creator}/{title}"),
+    ] {
+        let env = env().await;
+        {
+            let mut s = env.core.settings.write();
+            s.download_mode = mode;
+            s.zip_videos_separately = videos;
+            s.save_metadata = true;
+        }
+        templates(&env, folder);
+        let a = Fixture::new("a.png", 900, 1);
+        let v = Fixture::new("v.mp4", 900, 2);
+        env.mount_creator(vec![post("101", "One", &[&a, &v])]).await;
+        env.serve(&a).await;
+        env.serve(&v).await;
+        whole_creator(&env).await;
+        let saved = all_names(&env);
+        assert_eq!(saved.len(), 4, "{saved:?}");
+        for folder in [folder, "{creator}", "{creator} {service}"] {
+            templates(&env, folder);
+            whole_creator(&env).await;
+            assert_eq!(all_names(&env), saved, "{folder}");
+        }
+    }
+}
+
+/// What was not asked for the first time comes when it is; and a post whose
+/// files another one has is told of by its text.
+#[tokio::test(flavor = "multi_thread")]
+async fn texts_a_post_lacks_come_later() {
+    let env = env().await;
+    let a = Fixture::new("a.png", 900, 1);
+    env.mount_creator(vec![post("101", "One", &[&a]), post("102", "News", &[&a])])
+        .await;
+    env.serve(&a).await;
+    let comments = "/api/v1/patreon/user/7/post/101/comments";
+    let comment = json!([{ "id": "1", "commenter_name": "Birch", "content": "Nice" }]);
+    Mock::given(path(comments))
+        .respond_with(ResponseTemplate::new(200).set_body_json(comment))
+        .expect(1)
+        .mount(&env.server)
+        .await;
+    env.get("101", JobOverrides::default()).await;
+    whole_creator(&env).await;
+    let texts = |name: &str| all_names(&env).iter().filter(|n| n.ends_with(name)).count();
+    assert_eq!((texts("content.txt"), texts("comments.txt")), (2, 0));
+    env.core.settings.write().save_comments = true;
+    for _ in 0..2 {
+        whole_creator(&env).await;
+        assert_eq!((texts("content.txt"), texts("comments.txt")), (2, 1));
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_zip_that_was_unpacked_and_deleted_is_not_fetched_again() {
+    let env = env().await;
+    env.core.settings.write().extract_archives = "delete".into();
+    templates(&env, "{creator}");
+    // Two posts have one of the same name.
+    let packs = ["one", "two"].map(|text| {
+        let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let options = zip::write::SimpleFileOptions::default();
+        writer.start_file("in.txt", options).unwrap();
+        std::io::Write::write_all(&mut writer, text.as_bytes()).unwrap();
+        let bytes = writer.finish().unwrap().into_inner();
+        Fixture {
+            hash: sha(&bytes),
+            bytes,
+            name: "pack.zip".into(),
+        }
+    });
+    env.mount_creator(vec![
+        post("101", "One", &[&packs[0]]),
+        post("102", "Two", &[&packs[1]]),
+    ])
+    .await;
+    for pack in &packs {
+        env.serve(pack).await;
+    }
+    let asked = || async {
+        let all = env.server.received_requests().await.unwrap();
+        let files = all.iter().filter(|r| r.url.path().starts_with("/data/"));
+        files.count()
+    };
+    for _ in 0..2 {
+        whole_creator(&env).await;
+        assert_eq!(asked().await, 2);
+        let unpacked = all_names(&env);
+        let unpacked = unpacked.iter().filter(|n| n.ends_with("/in.txt")).count();
+        assert_eq!(unpacked, 2);
+    }
+    // Their folders are gone, too.
+    std::fs::remove_dir_all(env.out()).unwrap();
+    whole_creator(&env).await;
+    assert_eq!(asked().await, 4);
+}
+
+/// The app is killed: its library as it is right then, opened by another one.
+fn killed(env: &Env) -> Arc<Core> {
+    let (from, to) = (env.dir.path().join("data"), env.dir.path().join("copy"));
+    std::fs::create_dir_all(&to).unwrap();
+    for name in ["library.db", "library.db-wal"] {
+        std::fs::copy(from.join(name), to.join(name)).unwrap();
+    }
+    env.core.shutdown();
+    Core::new(CoreOptions {
+        data_dir: to,
+        log_file: None,
+        origin_override: Some(env.server.uri()),
+        in_memory: false,
+        fast_timing: true,
+    })
+    .unwrap()
+}
+
+/// An app with its library on the disk.
+async fn env_on_disk(settings: Value) -> Env {
+    let server = MockServer::start().await;
+    let dir = tempfile::tempdir().unwrap();
+    let core = Core::new(CoreOptions {
+        data_dir: dir.path().join("data"),
+        log_file: None,
+        origin_override: Some(server.uri()),
+        in_memory: false,
+        fast_timing: true,
+    })
+    .unwrap();
+    let mut all = json!({ "downloadDir": dir.path().join("out"), "minFreeSpaceMb": 0 });
+    for (name, value) in settings.as_object().unwrap() {
+        all[name] = value.clone();
+    }
+    let all = pawchive_downloader_lib::settings::coerce(&all);
+    core.apply_settings(all).unwrap();
+    core.start();
+    Env { server, core, dir }
+}
+
+/// "Keep both" keeps both of two files, not one twice.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_kill_doubles_nothing() {
+    for mode in ["individual", "zip"] {
+        let settings = json!({ "conflictAction": "uniquify", "downloadMode": mode });
+        let mut env = env_on_disk(settings).await;
+        let a = Fixture::new("a.png", 900, 1);
+        env.mount_creator(vec![post("101", "One", &[&a])]).await;
+        env.serve(&a).await;
+        let id = env.core.engine.create(refs_request("101", no_text()));
+        env.wait(&id).await;
+        whole_creator(&env).await;
+        let saved = all_names(&env);
+        assert_eq!(saved.len(), 2, "{saved:?}");
+        env.core = killed(&env);
+        env.core.start();
+        for job in env.core.engine.summaries() {
+            assert_eq!(env.wait(&job.id).await.status, JobStatus::Done);
+        }
+        assert_eq!(all_names(&env), saved);
+    }
+}
+
+/// Killed while the creator is looked up: a picture is there, the comments of
+/// its post were still to come.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_kill_loses_no_text() {
+    let mut env = env_on_disk(json!({ "saveComments": true, "conflictAction": "uniquify" })).await;
+    let a = Fixture::new("a.png", 900, 1);
+    env.mount_creator(vec![post("101", "One", &[&a])]).await;
+    env.serve(&a).await;
+    let answer = json!([{ "id": "1", "commenter_name": "Birch", "content": "Nice" }]);
+    let slow = Duration::from_secs(1);
+    Mock::given(path("/api/v1/patreon/user/7/post/101/comments"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(answer)
+                .set_delay(slow),
+        )
+        .mount(&env.server)
+        .await;
+    let id = (env.core.engine).create(creator_request(JobOverrides::default()));
+    let there = |env: &Env| {
+        let known = env.core.store.known_hashes(std::slice::from_ref(&a.hash));
+        let post = env.core.store.texts_of("patreon:7:101");
+        !known.is_empty() && post.contains("text")
+    };
+    for _ in 0..400 {
+        if there(&env) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(2)).await;
+    }
+    env.core = killed(&env);
+    env.core.start();
+    assert_eq!(env.wait(&id).await.status, JobStatus::Done);
+    let names: Vec<String> = all_names(&env)
+        .iter()
+        .filter_map(|n| Some(n.rsplit_once('/')?.1.to_string()))
+        .collect();
+    assert_eq!(names, ["01_a.png", "comments.txt", "content.txt"]);
+}
+
+/// "Checking your browser" instead of the page with the link of a file: that
+/// is a failure, which can be tried again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_page_that_is_not_the_posts_is_a_failure() {
+    let env = env().await;
+    env.core.settings.write().max_retries = 0;
+    let clip = Fixture::new("clip.mp4", 900, 6);
+    let mut raw = post("105", "Clip", &[&clip]);
+    raw["file"]["preview_only"] = json!(true);
+    env.mount_creator(vec![raw]).await;
+    let page = "/patreon/user/7/post/105";
+    let wall = ResponseTemplate::new(200).set_body_string("<title>Just a moment...</title>");
+    Mock::given(path(page))
+        .respond_with(wall)
+        .up_to_n_times(1)
+        .mount(&env.server)
+        .await;
+    let link = r#"<a href="https://t4.pawchive.pw/f/abc/clip.mp4?s=sig" download="clip.mp4">"#;
+    Mock::given(path(page))
+        .respond_with(ResponseTemplate::new(200).set_body_string(format!("{link}x</a>")))
+        .mount(&env.server)
+        .await;
+    Mock::given(path("/f/abc/clip.mp4"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(clip.bytes.clone()))
+        .mount(&env.server)
+        .await;
+    let id = env.core.engine.create(refs_request("105", no_text()));
+    assert_eq!(env.wait(&id).await.status, JobStatus::Failed);
+    env.core.engine.act(&id, JobAction::Retry);
+    assert_eq!(env.wait(&id).await.status, JobStatus::Done);
+}

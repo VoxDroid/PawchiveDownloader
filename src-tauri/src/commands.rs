@@ -1870,7 +1870,7 @@ fn read_local_text(path: &str, most: u64) -> R<String> {
 /// Text files read for imports are at most this big.
 const MAX_TEXT_FILE: u64 = 8 * 1024 * 1024;
 /// The app's own backups may be larger: a long history has every post in it.
-const MAX_BACKUP: u64 = 128 * 1024 * 1024;
+const MAX_BACKUP: u64 = 1024 * 1024 * 1024;
 
 /// A `content://` address from Android's file picker instead of a path.
 fn is_content_uri(path: &str) -> bool {

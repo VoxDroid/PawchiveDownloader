@@ -9,7 +9,7 @@ use parking_lot::{Mutex, RwLock};
 use serde::Serialize;
 use tokio_util::sync::CancellationToken;
 
-use crate::jobs::engine::{now_ms, Engine};
+use crate::jobs::engine::{now_ms, went_by, Engine};
 use crate::jobs::model::{CreatorInfo, JobOverrides, JobRequest, PostRef};
 use crate::logs::Logger;
 use crate::pawchive::client::{ApiError, PawchiveClient, PostsPage};
@@ -366,7 +366,7 @@ impl Watcher {
             let minutes = self.settings.read().watch_interval_minutes;
             if minutes > 0 && !self.store.list_watch().is_empty() {
                 let last: i64 = self.store.get("watch.lastRun").unwrap_or(0);
-                if now_ms() - last >= i64::from(minutes) * 60_000 {
+                if went_by(last, now_ms(), i64::from(minutes) * 60_000) {
                     let report = self.check(None, &cancel).await;
                     self.log.debug(format!(
                         "Watchlist check: {} checked, {} new",

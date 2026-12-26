@@ -17,7 +17,7 @@ use tokio_util::sync::CancellationToken;
 use crate::logs::Logger;
 use crate::net::limiter::Cancelled;
 use crate::net::throttle::Throttle;
-use crate::pawchive::client::{ApiError, PawchiveClient};
+use crate::pawchive::client::{ApiError, PawchiveClient, Repeats};
 use crate::pawchive::discord::is_discord;
 use crate::pawchive::normalize::category_of;
 use crate::pawchive::relay::{find_relay, is_live_relay, RelayIndex};
@@ -29,7 +29,7 @@ use crate::store::Store;
 
 use super::archive::{self, ArchiveEntry, EntryData};
 use super::model::*;
-use super::plan::{hashes_of, plan_post, COMIC_INFO};
+use super::plan::{hashes_of, plan_known, texts_of, COMIC_INFO};
 use super::transfer::{
     choose_target, finish, part_path, verify, write_text, FetchError, Fetcher, Progress,
 };
@@ -75,6 +75,33 @@ impl Hooks for NoHooks {
 /// (an archive a minute apart, for up to four).
 const OFFLINE_RETRY_MS: i64 = 15_000;
 const OFFLINE_WAITS: u32 = 240;
+/// Nothing waits longer than a site may ask for. Whatever would has a clock that
+/// was set back since.
+const LONGEST_WAIT_MS: i64 = 5 * 60 * 1000;
+
+/// Whether something waits until `at`.
+fn still_waits(at: Option<i64>, now: i64) -> bool {
+    at.is_some_and(|at| at > now && at - now <= LONGEST_WAIT_MS)
+}
+
+/// Whether this long went by since then. (A time to come is from before the
+/// clock was set back.)
+pub fn went_by(since: i64, now: i64, long: i64) -> bool {
+    since > now || now - since >= long
+}
+
+/// So much an hour is written at most for the queue while files come in: a
+/// large creator is megabytes of text, and each save goes to the disk twice.
+const QUEUE_BYTES_AN_HOUR: u64 = 1_000_000_000;
+
+/// How long the running downloads (so many bytes as text) are not saved again.
+/// What their items came to is noted one by one meanwhile.
+fn save_pause(bytes: usize) -> Duration {
+    Duration::from_millis(bytes as u64 * 2 * 3_600_000 / QUEUE_BYTES_AN_HOUR)
+}
+
+/// Tries to read the queue at the start.
+const QUEUE_READS: u32 = 5;
 
 /// Targets compare like the file system does: case-insensitively on Windows,
 /// macOS and Android's shared storage, where `A.png` and `a.png` are the same
@@ -147,8 +174,43 @@ struct Active {
     stop: Option<Stop>,
     progress: Arc<Progress>,
     label: String,
+    work: Work,
+}
+
+/// What a transfer is at. No other download is at the same meanwhile: it finds
+/// it saved, once it is its turn.
+struct Work {
     job_id: String,
-    hash: Option<String>,
+    post: PostRef,
+    hashes: Vec<String>,
+}
+
+impl Work {
+    fn of(job_id: &str, item: &Item) -> Self {
+        Self {
+            job_id: job_id.to_string(),
+            post: item.post.clone(),
+            hashes: item.hashes().into_iter().map(str::to_string).collect(),
+        }
+    }
+
+    /// Whether an item of this job has to wait for it.
+    fn is_before(&self, job_id: &str, item: &Item) -> bool {
+        self.job_id != job_id
+            && (self.post == item.post
+                || item
+                    .hashes()
+                    .iter()
+                    .any(|h| self.hashes.iter().any(|w| w == h)))
+    }
+}
+
+/// A job as it was saved last.
+struct Saved {
+    hash: u64,
+    bytes: usize,
+    at: Instant,
+    status: JobStatus,
 }
 
 #[derive(Default)]
@@ -164,8 +226,18 @@ struct State {
     /// The files (folded) an item with an outside link has saved so far, so
     /// trying it again does not fetch them again.
     hosted: HashMap<String, HashSet<String>>,
-    /// Hash of each job as last saved, so unchanged jobs are not rewritten.
-    saved: HashMap<String, u64>,
+    /// Each job as last saved, so unchanged jobs are not rewritten, and large
+    /// ones not all the time.
+    saved: HashMap<String, Saved>,
+    /// Jobs somebody changed: saved at once.
+    dirty: HashSet<String>,
+    /// The last item noted (see `Store::note_item`).
+    noted: i64,
+    /// When the first site that asked for a pause can be asked again.
+    rested_at: Option<Instant>,
+    /// Texts and archives saved since the app started (see `same_work`), and
+    /// when and where.
+    done: HashMap<String, (i64, PathBuf)>,
     speed: HashMap<String, VecDeque<(Instant, u64)>>,
 }
 
@@ -234,8 +306,8 @@ impl State {
         for item in &mut job.items {
             let folder = Engine::staging_dir(&job.options, job_id, &item.id);
             if let ItemKind::Zip { entries, .. } = &mut item.kind {
-                for (i, e) in entries.iter_mut().enumerate() {
-                    e.fetched &= !folder.join(format!("{i}.bin")).exists();
+                for e in entries.iter_mut() {
+                    e.fetched &= !staged(&folder, e, "bin").exists();
                 }
             }
         }
@@ -347,6 +419,62 @@ fn owner(item: &Item) -> String {
     }
 }
 
+/// Where a file of an archive is put until all are there (`bin`), and while it
+/// is fetched (`part`). Named for what it is: planned anew after the app was
+/// closed, the archive can have others of the files.
+fn staged(folder: &Path, entry: &ZipEntry, ending: &str) -> PathBuf {
+    let source = entry.source.as_ref();
+    let source = source.map(|s| match &entry.hash {
+        Some(hash) => (hash, &s.name, None),
+        None => (&s.path, &s.name, s.url.as_ref()),
+    });
+    let what = format!("{source:?} {}", entry.preview);
+    let mark = hex::encode(&Sha256::digest(what.as_bytes())[..8]);
+    folder.join(format!("{mark}.{ending}"))
+}
+
+/// What another download saves, too, when it has the same: a text or an archive
+/// of a post, in one folder.
+fn same_work(options: &JobOptions, item: &Item) -> String {
+    let (dir, mode) = (&options.download_dir, options.mode);
+    format!("{dir}|{mode:?}|{}|{}", item.post.key(), item.id)
+}
+
+/// Whether an item is over, and what it saves is there.
+fn is_saved(item: &Item) -> bool {
+    use SkipReason::{Duplicate, Empty, Exists};
+    match item.status {
+        ItemStatus::Done => true,
+        ItemStatus::Skipped => matches!(item.skip_reason, Some(Exists | Empty | Duplicate)),
+        _ => false,
+    }
+}
+
+/// The kinds of text (see `Store::texts_of`) that this item, being over, says are
+/// saved with its post. The outside links are when no other has something left
+/// to bring.
+fn texts_with(job: &Job, item: &Item) -> Vec<&'static str> {
+    let through = |i: &Item| is_saved(i) || i.hopeless;
+    let links = |i: &&Item| i.post == item.post && matches!(i.kind, ItemKind::External { .. });
+    let over = match item.kind {
+        ItemKind::External { .. } => job.items.iter().filter(links).all(through),
+        _ => is_saved(item),
+    };
+    if over {
+        texts_of(item)
+    } else {
+        Vec::new()
+    }
+}
+
+/// Whether an item asks the site of its post, so the site's pauses are its own.
+fn asks_its_site(item: &Item) -> bool {
+    !matches!(
+        item.kind,
+        ItemKind::Text { .. } | ItemKind::Links { .. } | ItemKind::External { .. }
+    )
+}
+
 /// Whose a file name is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Whose {
@@ -443,6 +571,8 @@ pub struct Engine {
     /// One save at a time: two saves running together could write an older
     /// copy of the queue after a newer one.
     saving: Mutex<()>,
+    /// Why the queue cannot be saved now.
+    unsaved: Mutex<Option<String>>,
     shutdown: CancellationToken,
     /// The runtime tasks run on. Commands and menu events arrive on threads
     /// without one (Tauri runs synchronous commands on the main thread), so
@@ -485,6 +615,7 @@ impl Engine {
             version: AtomicU64::new(1),
             relays: Mutex::new(HashMap::new()),
             saving: Mutex::new(()),
+            unsaved: Mutex::new(None),
             shutdown: CancellationToken::new(),
             runtime: tokio::runtime::Handle::try_current()
                 .map(std::sync::OnceLock::from)
@@ -536,7 +667,7 @@ impl Engine {
     pub fn auto_retry(self: &Arc<Self>, after_ms: i64, max: u32) -> usize {
         let now = now_ms();
         let mut count = 0;
-        let mut lookups = Vec::new();
+        let (mut lookups, mut dirty) = (Vec::new(), Vec::new());
         {
             let mut state = self.state.lock();
             for job in state
@@ -550,7 +681,7 @@ impl Engine {
                         && i.auto_retries < max
                         // (Asking again for what is gone is left to the user.)
                         && !self.only_gone(i)
-                        && i.failed_at.is_some_and(|t| now - t >= after_ms)
+                        && i.failed_at.is_some_and(|t| went_by(t, now, after_ms))
                 }) {
                     try_again(item);
                     item.failed_at = None;
@@ -558,17 +689,35 @@ impl Engine {
                     any = true;
                     count += 1;
                 }
-                if any && job.status.finished() && reopen(job) {
-                    lookups.push(job.id.clone());
+                // A lookup that failed as a whole, by the same rule.
+                let at = job.finished_at.unwrap_or(now);
+                if !any
+                    && job.status == JobStatus::Failed
+                    && job.request.is_some()
+                    && !job.gone
+                    && job.lookups < max
+                    && went_by(at, now, after_ms)
+                {
+                    job.lookups += 1;
+                    any = true;
+                    count += 1;
+                }
+                if any {
+                    dirty.push(job.id.clone());
+                    if job.status.finished() && reopen(job) {
+                        lookups.push(job.id.clone());
+                    }
                 }
             }
+            state.dirty.extend(dirty);
         }
         for id in lookups {
             self.spawn_resolve(id);
         }
         if count > 0 {
-            self.log
-                .info(format!("Trying {count} failed files again automatically"));
+            self.log.info(format!(
+                "Trying {count} failed downloads again automatically"
+            ));
             self.changed();
             self.wake.notify_one();
         }
@@ -632,9 +781,22 @@ impl Engine {
     /// Loads saved jobs. Whatever was transferring when the app stopped goes
     /// back to the queue and resumes from its part file.
     pub fn restore(self: &Arc<Self>) {
-        let mut jobs = self.store.load_jobs();
+        let mut read = self.store.read_jobs();
+        for _ in 1..QUEUE_READS {
+            if read.is_err() {
+                std::thread::sleep(Duration::from_millis(50));
+                read = self.store.read_jobs();
+            }
+        }
+        // (What was not read stays where it is.)
+        let (mut jobs, mut noted) = read.unwrap_or_else(|e| {
+            self.log.error("Could not read the download queue", Some(e));
+            Default::default()
+        });
         let mut resolve = Vec::new();
         for job in &mut jobs {
+            let left = noted.remove(&job.id).unwrap_or_default();
+            job.noted = left.into_iter().map(|i| (i.id.clone(), i)).collect();
             for item in &mut job.items {
                 if item.status != ItemStatus::Active {
                     continue;
@@ -654,7 +816,15 @@ impl Engine {
             self.log.warn("Could not read whose the files are", Some(e));
         }
         let count = jobs.len();
-        self.state.lock().jobs = jobs;
+        let ids: Vec<String> = jobs.iter().map(|j| j.id.clone()).collect();
+        {
+            let mut state = self.state.lock();
+            state.jobs = jobs;
+            // Its last item was noted, but not any more that this was the last.
+            for id in &ids {
+                self.check_finished(&mut state, id);
+            }
+        }
         for id in resolve {
             self.spawn_resolve(id);
         }
@@ -670,7 +840,7 @@ impl Engine {
         let _ = tokio::runtime::Handle::try_current().map(|h| self.attach_runtime(h));
         let saver = Arc::clone(&self);
         self.spawn(async move {
-            let mut saved = 0;
+            let (mut saved, mut left) = (0, false);
             let mut tick = tokio::time::interval(Duration::from_secs(2));
             loop {
                 tokio::select! {
@@ -678,9 +848,9 @@ impl Engine {
                     _ = saver.shutdown.cancelled() => break,
                 }
                 let v = saver.version();
-                if v != saved {
+                if v != saved || left {
                     saved = v;
-                    saver.save();
+                    left = saver.write_queue(false);
                 }
             }
         });
@@ -698,48 +868,94 @@ impl Engine {
         }
     }
 
-    /// Saves the queue with the live byte counts of running items. Only jobs
-    /// that changed since the last save are written, so a huge creator does
-    /// not rewrite megabytes every few seconds.
+    /// Saves the queue with the live byte counts of running items.
     pub fn save(&self) {
+        self.write_queue(true);
+    }
+
+    /// Writes the jobs that changed since they were saved: `all` of them, or
+    /// those somebody changed and those that are over at once, and a running one
+    /// the less often the larger it is. Says whether something is left to write.
+    fn write_queue(&self, all: bool) -> bool {
         use std::hash::{Hash, Hasher};
         let _saving = self.saving.lock();
-        let (order, changed) = {
+        let now = Instant::now();
+        let mut left = false;
+        let (order, due, noted) = {
             let mut state = self.state.lock();
             let state = &mut *state;
-            let mut changed = Vec::new();
-            let mut hashes = HashMap::new();
-            let saved = &state.saved;
-            let active = &state.active;
-            // (Turning a job into text cannot fail.)
-            let written = state.jobs.iter().filter_map(|job| {
+            let dirty = std::mem::take(&mut state.dirty);
+            // (Paused, a job can still be looked up.)
+            let changing = |j: &Job| runnable(j) || j.request.is_some();
+            let running = state.jobs.iter().filter(|j| changing(j));
+            let bytes = running
+                .filter_map(|j| state.saved.get(&j.id))
+                .map(|s| s.bytes);
+            let pause = save_pause(bytes.sum());
+            let mut due = Vec::new();
+            for job in &state.jobs {
+                let before = state.saved.get(&job.id);
+                let same = before.filter(|s| s.status == job.status);
+                if let Some(before) = same.filter(|_| !all && !dirty.contains(&job.id)) {
+                    if !changing(job) || now.duration_since(before.at) < pause {
+                        left |= changing(job);
+                        continue;
+                    }
+                }
                 let mut job = job.clone();
                 for item in &mut job.items {
-                    if let Some(a) = active.get(&key(&job.id, &item.id)) {
+                    if let Some(a) = state.active.get(&key(&job.id, &item.id)) {
                         let (bytes, total) = a.progress.get();
                         item.bytes = bytes;
                         item.total_bytes = total;
                     }
                 }
-                serde_json::to_string(&job).ok().map(|json| (job.id, json))
-            });
-            for (id, json) in written {
-                let mut hasher = std::collections::hash_map::DefaultHasher::new();
-                json.hash(&mut hasher);
-                let hash = hasher.finish();
-                if saved.get(&id) != Some(&hash) {
-                    changed.push((id.clone(), json));
-                }
-                hashes.insert(id, hash);
+                due.push((job, before.map(|s| s.hash)));
             }
-            state.saved = hashes;
             let order: Vec<String> = state.jobs.iter().map(|j| j.id.clone()).collect();
-            (order, changed)
+            (order, due, state.noted)
         };
-        if let Err(e) = self.store.sync_jobs(&order, &changed) {
-            self.state.lock().saved.clear();
-            self.log.error("Could not save the download queue", Some(e));
+        // Without the lock: a large creator takes a moment.
+        let (mut changed, mut written) = (Vec::new(), HashMap::new());
+        for (job, before) in due {
+            // (Turning a job into text cannot fail.)
+            let json = serde_json::to_string(&job).unwrap_or_default();
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            json.hash(&mut hasher);
+            let saved = Saved {
+                hash: hasher.finish(),
+                bytes: json.len(),
+                at: now,
+                status: job.status,
+            };
+            if before != Some(saved.hash) {
+                changed.push((job.id.clone(), json));
+            }
+            written.insert(job.id, saved);
         }
+        let result = self.store.sync_jobs(&order, &changed, noted);
+        let mut state = self.state.lock();
+        let mut unsaved = self.unsaved.lock();
+        if let Err(e) = &result {
+            state.saved.clear();
+            // (Tried again every two seconds: said once.)
+            if unsaved.is_none() {
+                self.log
+                    .error("Could not save the download queue", Some(e.clone()));
+            }
+        } else {
+            let there: HashSet<String> = order.into_iter().collect();
+            state.saved.extend(written);
+            state.saved.retain(|id, _| there.contains(id));
+        }
+        *unsaved = result.err();
+        left || unsaved.is_some()
+    }
+
+    /// Whether the queue cannot be saved because the disk is full.
+    pub fn library_full(&self) -> bool {
+        let unsaved = self.unsaved.lock();
+        unsaved.as_ref().is_some_and(|e| e.contains("disk is full"))
     }
 
     /// Stops every transfer (keeping part files) and saves the queue.
@@ -760,14 +976,20 @@ impl Engine {
     fn next_wake(&self) -> Option<Duration> {
         let state = self.state.lock();
         let now = now_ms();
+        // (One that is over is no reason to look again and again, when downloads
+        // are held or all places taken.)
+        let rest = state.rested_at.map(|at| at.duration_since(Instant::now()));
+        let rest = rest.filter(|left| !left.is_zero());
         state
             .jobs
             .iter()
             .filter(|j| runnable(j))
             .flat_map(|j| j.items.iter())
             .filter(|i| i.status == ItemStatus::Pending)
+            .filter(|i| still_waits(i.not_before, now))
             .filter_map(|i| i.not_before)
-            .map(|t| Duration::from_millis((t - now).max(0) as u64))
+            .map(|t| Duration::from_millis((t - now) as u64))
+            .chain(rest)
             .min()
     }
 
@@ -943,7 +1165,7 @@ impl Engine {
     pub fn create_checked(self: &Arc<Self>, request: JobRequest) -> (String, bool) {
         let made = self.add(request);
         self.changed();
-        self.save();
+        self.write_queue(false);
         made
     }
 
@@ -951,7 +1173,7 @@ impl Engine {
     pub fn create_all(self: &Arc<Self>, requests: Vec<JobRequest>) -> Vec<(String, bool)> {
         let made = requests.into_iter().map(|r| self.add(r)).collect();
         self.changed();
-        self.save();
+        self.write_queue(false);
         made
     }
 
@@ -989,6 +1211,9 @@ impl Engine {
             others: vec![],
             asked: Default::default(),
             picks: Default::default(),
+            lookups: 0,
+            gone: false,
+            noted: Default::default(),
         };
         job.asked = request.options().clone();
         job.picks = picks_of(&request);
@@ -1123,12 +1348,16 @@ impl Engine {
             if job.options.complete_folders {
                 *known = self.known_for(&job.options, [post]);
             }
-            let mut items = plan_post(
+            let texts = self
+                .store
+                .texts_of(&post_key(&post.service, &post.creator_id, &post.id));
+            let mut items = plan_known(
                 post,
                 job.creator.as_ref(),
                 &job.options,
                 indexes.as_deref(),
                 known,
+                &texts,
                 now,
             );
             for item in &mut items {
@@ -1136,6 +1365,10 @@ impl Engine {
                     item.id = format!("{}:{}:{}", post.service, post.creator_id, item.id);
                 }
                 ids.insert(item.id.clone());
+                // Over before the app was closed.
+                if let Some(over) = job.noted.remove(&item.id) {
+                    *item = over;
+                }
             }
             if job.options.skip_downloaded {
                 for item in &items {
@@ -1197,6 +1430,7 @@ impl Engine {
             match result {
                 Ok(()) => {
                     job.request = None;
+                    job.lookups = 0;
                     if job.post_count == 0 {
                         job.error = Some("nothing-found".into());
                     }
@@ -1221,6 +1455,7 @@ impl Engine {
                 Err(error) => {
                     job.status = JobStatus::Failed;
                     job.error = Some(error.to_string());
+                    job.gone = error.not_found();
                     engine.log.error(
                         format!("Could not look up \"{}\"", job.title),
                         Some(error.to_string()),
@@ -1437,7 +1672,9 @@ impl Engine {
                         && !job.items.iter().any(|i| i.id == "creator:announcements")
                     {
                         let item = super::plan::announcements_item(&job.options, &info, now_ms());
-                        job.items.push(item);
+                        // (Over before the app was closed.)
+                        let over = job.noted.remove(&item.id);
+                        job.items.push(over.unwrap_or(item));
                     }
                     job.creator = Some(info);
                     job.title = name.clone();
@@ -1490,6 +1727,7 @@ impl Engine {
                 let mut offset = 0u32;
                 let mut pages = 0u32;
                 let mut seen = 0u32;
+                let mut repeats = Repeats::default();
                 loop {
                     let (q, t) = (query.as_deref(), tag.as_deref());
                     let page = self
@@ -1498,7 +1736,7 @@ impl Engine {
                         .await?;
                     pages += 1;
                     seen += page.sent as u32;
-                    let mut stop = !page.full();
+                    let mut stop = !page.full() || repeats.ends(&page);
                     let page = page.posts;
                     if let Some(whole) = whole.as_mut() {
                         let dates = page.iter().filter_map(|p| p.published.clone());
@@ -1785,16 +2023,28 @@ impl Engine {
             return;
         }
         let concurrency = self.settings.read().concurrency.max(1) as usize;
-        let mut state = self.state.lock();
+        let mut guard = self.state.lock();
+        let state = &mut *guard;
         let mut running = state.active.len();
         if running >= concurrency {
             return;
         }
         let now = now_ms();
         let mut starts = Vec::new();
+        let mut at_work: Vec<Work> = Vec::new();
+        // The sites that asked for a pause: their files are left, so that those
+        // of the others have the places. (Asked once each: thousands may wait.)
+        let mut resting: HashMap<String, Duration> = HashMap::new();
+        let mut rests = |service: &str| {
+            let left = resting.entry(service.to_string()).or_insert_with(|| {
+                let site = format!("https://{}/", split_service(service).0.host());
+                self.client.limiter.remaining(&site)
+            });
+            !left.is_zero()
+        };
         // What is being fetched: another post that has it, too, copies it then.
         let mut fetching: Vec<String> =
-            (state.active.values().filter_map(|a| a.hash.clone())).collect();
+            (state.active.values().flat_map(|a| a.work.hashes.clone())).collect();
         // Files the site has only for a while go before all others, whichever
         // download they are in: they may be gone by the time it is their turn.
         'jobs: for temporary in [true, false] {
@@ -1805,15 +2055,24 @@ impl Engine {
                         break 'jobs;
                     }
                     if item.status != ItemStatus::Pending
-                        || item.not_before.is_some_and(|t| t > now)
+                        || still_waits(item.not_before, now)
                         || (temporary && !item.is_temporary())
                         // (The list is written when it is complete.)
                         || (looking && matches!(item.kind, ItemKind::Links { .. }))
                         || (job.options.complete_folders
                             && item.hash().is_some_and(|h| fetching.iter().any(|f| f == h)))
+                        || (asks_its_site(item) && rests(&item.post.service))
                     {
                         continue;
                     }
+                    let mut others = state.active.values().map(|a| &a.work).chain(&at_work);
+                    if job.options.skip_downloaded
+                        && !item.force
+                        && others.any(|w| w.is_before(&job.id, item))
+                    {
+                        continue;
+                    }
+                    at_work.push(Work::of(&job.id, item));
                     fetching.extend(item.hash().map(str::to_string));
                     item.status = ItemStatus::Active;
                     if job.status == JobStatus::Queued {
@@ -1825,6 +2084,8 @@ impl Engine {
                 }
             }
         }
+        let rest = resting.into_values().filter(|left| !left.is_zero()).min();
+        state.rested_at = rest.map(|left| Instant::now() + left);
         let mut unstarted = Vec::new();
         for (job_id, item, options) in starts {
             let progress = Progress::new();
@@ -1838,8 +2099,7 @@ impl Engine {
                     stop: None,
                     progress: Arc::clone(&progress),
                     label: item.label.clone(),
-                    job_id: job_id.clone(),
-                    hash: item.hash().map(str::to_string),
+                    work: Work::of(&job_id, &item),
                 },
             );
             let engine = Arc::clone(self);
@@ -1866,7 +2126,7 @@ impl Engine {
                 unstarted.push((failed_job, failed_item));
             }
         }
-        drop(state);
+        drop(guard);
         for (job_id, item_id) in unstarted {
             self.settle(
                 &job_id,
@@ -1886,6 +2146,9 @@ impl Engine {
         progress: &Arc<Progress>,
     ) -> Outcome {
         seam!("run-item", options.download_dir);
+        if self.is_there_by_now(job_id, item, options) {
+            return Outcome::Skipped(SkipReason::Duplicate);
+        }
         let result = match &item.kind {
             ItemKind::File { source, hash, .. } => {
                 self.run_file(
@@ -1956,6 +2219,19 @@ impl Engine {
         }
     }
 
+    /// Whether another download saved the same text or archive since this one
+    /// was queued. (A file is found in the library.)
+    fn is_there_by_now(&self, job_id: &str, item: &Item, options: &JobOptions) -> bool {
+        if !options.skip_downloaded || item.force {
+            return false;
+        }
+        let state = self.state.lock();
+        let job = state.jobs.iter().find(|j| j.id == job_id);
+        let saved = state.done.get(&same_work(options, item));
+        let since = job.zip(saved).filter(|(job, (at, _))| *at > job.created_at);
+        since.is_some_and(|(_, (_, place))| super::extract::is_there(place))
+    }
+
     /// Gives a saved file the date of its post, when that is asked for.
     fn date(&self, file: &Path, item: &Item) {
         let Some(at) = item.date.filter(|_| file.is_file()) else {
@@ -2020,6 +2296,12 @@ impl Engine {
                 }
             }
             new.retain(|i| !there.contains(&i.id));
+            for item in &mut new {
+                // Over before the app was closed.
+                if let Some(over) = job.noted.remove(&item.id) {
+                    *item = over;
+                }
+            }
             // The list is written anew when there is something new in it.
             item.force |= new.iter().any(|i| i.status == ItemStatus::Pending);
             job.items.splice(at + 1..at + 1, new);
@@ -2053,7 +2335,9 @@ impl Engine {
 
     /// Whose the name at `path` is, for an item of the download folder `root`.
     fn whose(&self, state: &State, path: &Path, me: &str, item: &Item, root: &Path) -> Whose {
-        let there = path.exists();
+        // (A ZIP that was unpacked and deleted keeps its name: another one would go
+        // into its folder.)
+        let there = super::extract::is_there(path);
         let mine = owner(item);
         let second = archive::part_name(path, 2);
         match self.store.owner_of(path) {
@@ -2303,9 +2587,7 @@ impl Engine {
                 saved
             };
             if done {
-                if let Some(t) = &item.target {
-                    let _ = tokio::fs::remove_file(part_path(Path::new(t))).await;
-                }
+                self.drop_part(job_id, item, options);
                 return Ok(Outcome::Skipped(SkipReason::Duplicate));
             }
             elsewhere = hash.filter(|_| saved);
@@ -2317,6 +2599,14 @@ impl Engine {
             } else {
                 Ok(Outcome::Skipped(SkipReason::Gone))
             };
+        }
+        // Finished in an earlier session, but the app was closed before that was
+        // written down.
+        if let Some(target) = self.saved_before(item, options).await {
+            self.drop_part(job_id, item, options);
+            let bytes = std::fs::metadata(&target).map_or(0, |m| m.len());
+            self.maybe_extract(&target, item, options).await;
+            return Ok(Outcome::Done { target, bytes });
         }
         let Some(target) = self.ensure_target(job_id, item, options).await else {
             // A file of that name is there already. When it is this very
@@ -2350,6 +2640,7 @@ impl Engine {
             };
             if same {
                 let bytes = std::fs::metadata(&target).map(|m| m.len()).unwrap_or(0);
+                self.maybe_extract(&target, item, options).await;
                 return Ok(Outcome::Done { target, bytes });
             }
             self.drop_target(job_id, &item.id, &target);
@@ -2419,6 +2710,42 @@ impl Engine {
         finish(&part, &target).await?;
         self.maybe_extract(&target, item, options).await;
         Ok(Outcome::Done { target, bytes })
+    }
+
+    /// Deletes what a file has so far, as it is there by now. The app can have
+    /// been closed before it was written down which name that has.
+    fn drop_part(&self, job_id: &str, item: &Item, options: &JobOptions) {
+        let planned = Path::new(&options.download_dir).join(&item.path);
+        let target = item.target.as_ref().map_or(planned, PathBuf::from);
+        // (Nobody's is one from before names were remembered.)
+        let owner = self.store.owner_of(&target);
+        let ours = owner.map_or(item.target.is_some(), |o| o == item.post.key());
+        let me = key(job_id, &item.id);
+        if ours && !self.state.lock().held_by_another(&target, &me) {
+            let _ = std::fs::remove_file(part_path(&target));
+        }
+    }
+
+    /// The file of this item, where it has a name of its post but nobody knows
+    /// it: the app was closed right after it got the name.
+    async fn saved_before(&self, item: &Item, options: &JobOptions) -> Option<PathBuf> {
+        item.hash().filter(|_| !item.fallback && !item.force)?;
+        let p = &item.post;
+        let others = super::plan::other_names(&item.path, &p.service, &p.post_id);
+        let root = Path::new(&options.download_dir);
+        for name in std::iter::once(&item.path).chain(&others) {
+            for n in 0.. {
+                let path = super::transfer::numbered(&root.join(name), n);
+                if !path.is_file() {
+                    break;
+                }
+                let ours = self.store.owner_of(&path) == Some(p.key());
+                if ours && !self.store.has_saved(&path) && holds(&path, item).await {
+                    return Some(path);
+                }
+            }
+        }
+        None
     }
 
     /// Remembers a saved file. With complete folders, one another post has too
@@ -2882,6 +3209,13 @@ impl Engine {
         cancel: &CancellationToken,
         progress: &Arc<Progress>,
     ) -> Result<Outcome, FetchError> {
+        // (With "keep both" a name that is there would get a number.)
+        if options.conflict_action == ConflictAction::Uniquify && !item.force {
+            if let Some(there) = self.archive_before(item, options).await {
+                let there = there.to_string_lossy().into_owned();
+                self.with_item(job_id, &item.id, |i| i.target = Some(there));
+            }
+        }
         let Some(target) = self.ensure_target(job_id, item, options).await else {
             return Ok(Outcome::Skipped(SkipReason::Exists));
         };
@@ -2898,8 +3232,7 @@ impl Engine {
         let staging = Self::staging_dir(options, job_id, &item.id);
         let there: Vec<Option<&archive::Kept>> = entries
             .iter()
-            .enumerate()
-            .map(|(i, e)| {
+            .map(|e| {
                 // (The details of a comic say how many pages it has.)
                 let replace = replace || e.name == COMIC_INFO && more_pages;
                 let is = |k: &&archive::Kept, hash: &str| {
@@ -2933,7 +3266,7 @@ impl Engine {
                 // only one of that name.
                 let alone = entries.iter().filter(|o| o.name == e.name).count() == 1;
                 // (One fetched to replace it is not in there yet.)
-                let waits = || staging.join(format!("{i}.bin")).exists();
+                let waits = || staged(&staging, e, "bin").exists();
                 kept.iter()
                     .find(|k| k.text.is_none() && named(k))
                     .filter(|_| alone && (!replace || e.fetched && !waits()))
@@ -2944,15 +3277,12 @@ impl Engine {
             .map_err(|e| FetchError::Disk(e.to_string()))?;
         let max_retries = self.settings.read().max_retries;
         let mut permit = None;
+        // What is in the staging folder is whole, also when the app was closed
+        // before that was written down.
         let mut fetched_bytes: u64 = entries
             .iter()
-            .enumerate()
-            .filter(|(_, e)| e.fetched && e.source.is_some())
-            .filter_map(|(i, _)| {
-                std::fs::metadata(staging.join(format!("{i}.bin")))
-                    .ok()
-                    .map(|m| m.len())
-            })
+            .filter_map(|e| std::fs::metadata(staged(&staging, e, "bin")).ok())
+            .map(|m| m.len())
             .sum();
         let mut status: Vec<(bool, bool)> = entries.iter().map(|e| (e.fetched, e.failed)).collect();
         // Files of a size that is not wanted stay out, and those the site
@@ -2971,12 +3301,13 @@ impl Engine {
             let Some(source) = &entry.source else {
                 continue;
             };
-            let done_file = staging.join(format!("{i}.bin"));
+            let done_file = staged(&staging, entry, "bin");
             if there[i].is_some() {
                 status[i] = (true, false);
                 continue;
             }
-            if status[i].0 && done_file.exists() {
+            if done_file.is_file() {
+                status[i] = (true, false);
                 continue;
             }
             if status[i].1 {
@@ -2985,7 +3316,10 @@ impl Engine {
             let saved = comic || (options.complete_folders && !item.force);
             if let Some(hash) = entry.hash.as_ref().filter(|_| saved) {
                 let archive = entry.category == FileCategory::Archive;
-                if let Some(size) = self.copy_saved(hash, &done_file, archive).await {
+                let part = staged(&staging, entry, "part");
+                let copied = self.copy_saved(hash, &part, archive).await;
+                let whole = |_: &u64| std::fs::rename(&part, &done_file).is_ok();
+                if let Some(size) = copied.filter(whole) {
                     let sizes = item.sizes.filter(|_| !entry.preview && !item.force);
                     if sizes.is_some_and(|sizes| !sizes.allow(size)) {
                         unwanted.insert(i);
@@ -3041,7 +3375,7 @@ impl Engine {
                 } else {
                     self.client.limiter.pace(&url, cancel).await?;
                 }
-                let part = staging.join(format!("{i}.part"));
+                let part = staged(&staging, entry, "part");
                 let sizes = item.sizes.filter(|_| !entry.preview && !item.force);
                 let result = async {
                     let size = self
@@ -3065,9 +3399,9 @@ impl Engine {
                         unwanted.insert(i);
                         break true;
                     }
-                    Err(FetchError::RateLimited(d)) => sleep_cancel(d, cancel).await?,
                     // It waits in the queue like any other, where it is in
                     // nobody's way. What is here already stays.
+                    Err(e @ FetchError::RateLimited(_)) => return Err(e),
                     Err(FetchError::Offline) if item.waits < OFFLINE_WAITS => {
                         return Err(FetchError::Offline)
                     }
@@ -3116,7 +3450,7 @@ impl Engine {
             let data = match (&e.source, &e.text) {
                 _ if there[i].is_some() || unwanted.contains(&i) => continue,
                 (Some(_), _) if status[i].0 => {
-                    let file = staging.join(format!("{i}.bin"));
+                    let file = staged(&staging, e, "bin");
                     // A preview has no known content, and with the check off a
                     // file can be another than the site says: it may be there
                     // after all.
@@ -3214,6 +3548,8 @@ impl Engine {
             places.extend(at.into_iter().zip(into));
         }
         let _ = tokio::fs::remove_dir_all(&staging).await;
+        // Its texts first: with the files alone known they would come again.
+        let _ = self.store.record_texts(&item.post.key(), &texts_of(item));
         // The library knows each file by the part it is in.
         for (i, place) in places {
             if let Some(h) = &entries[i].hash {
@@ -3244,6 +3580,21 @@ impl Engine {
             None if left_out => Outcome::Skipped(why),
             None => Outcome::Skipped(SkipReason::Exists),
         })
+    }
+
+    /// The archive of this item, where it was made right before the app was
+    /// closed: it has all its files.
+    async fn archive_before(&self, item: &Item, options: &JobOptions) -> Option<PathBuf> {
+        let path = Path::new(&options.download_dir).join(&item.path);
+        let ours = path.is_file() && self.store.owner_of(&path) == Some(item.post.key());
+        if !ours || !options.skip_downloaded && self.store.has_saved(&path) {
+            return None;
+        }
+        let there = self.archived(&path, item).await;
+        let kept = there.map(|(_, kept, _)| kept).unwrap_or_default();
+        let has = |hash: &&str| kept.iter().any(|k| k.hash.as_deref() == Some(*hash));
+        let hashes = item.hashes();
+        (!hashes.is_empty() && hashes.iter().all(has)).then_some(path)
     }
 
     /// The parts of the archive `target` that are there, what is in them,
@@ -3424,6 +3775,10 @@ impl Engine {
                             Some(error.to_string()),
                         );
                     } else {
+                        item.hopeless = matches!(
+                            error,
+                            FetchError::Unusable(_) | FetchError::Status(404 | 410)
+                        );
                         item.status = ItemStatus::Failed;
                         item.failed_at = Some(now_ms());
                         item.error = Some(error.to_string());
@@ -3453,6 +3808,7 @@ impl Engine {
             let _ = self.store.forget_files_at(Path::new(&path));
             self.remember(&state.jobs[job_index].options, &hash, &post, &path);
         }
+        self.note(&mut state, job_index, item_index);
         if state.jobs[job_index].items[item_index].status == ItemStatus::Cancelled {
             state.release(|owner| owner == me);
         }
@@ -3463,6 +3819,37 @@ impl Engine {
         state.clear_staging(job_id);
         drop(state);
         self.changed();
+    }
+
+    /// Writes down what an item came to, so that a job need not be saved whole
+    /// after each: what its post has now, and how the item is.
+    fn note(&self, state: &mut State, job_index: usize, item_index: usize) {
+        let job = &state.jobs[job_index];
+        let item = &job.items[item_index];
+        if item.is_open() {
+            return;
+        }
+        let texts = texts_with(job, item);
+        if !texts.is_empty() {
+            let _ = self.store.record_texts(&item.post.key(), &texts);
+        }
+        let by_name = item.hash().is_none() && item.status == ItemStatus::Done;
+        if let Some(target) = item.target.as_ref().filter(|_| by_name) {
+            let place = (now_ms(), PathBuf::from(target));
+            state.done.insert(same_work(&job.options, item), place);
+        }
+        // (What is not noted is saved with the job. A list of older versions
+        // brought more items into it, which would be missing without it.)
+        let alone = !matches!(item.kind, ItemKind::Older { .. });
+        let noted = alone.then(|| self.store.note_item(&job.id, item).ok());
+        match noted.flatten() {
+            Some(n) => state.noted = n,
+            None => drop(state.dirty.insert(job.id.clone())),
+        }
+        // (Nothing else would save a job that is over or paused.)
+        if !runnable(job) {
+            state.dirty.insert(job.id.clone());
+        }
     }
 
     /// Marks a job done once nothing is left to do, and writes its history.
@@ -3517,6 +3904,9 @@ impl Engine {
         let listed = job.options.mode == DownloadMode::Links;
         for (k, ok) in posts_done {
             if ok && !listed {
+                // (First: without a word of its texts it would count as one
+                // downloaded before they were noted.)
+                let _ = self.store.record_texts(&k, &[]);
                 let _ = self.store.record_post(&k, &job.title, now_ms());
             }
         }
@@ -3608,10 +3998,11 @@ impl Engine {
         if !any {
             return;
         }
+        self.state.lock().dirty.extend(job_ids.iter().cloned());
         self.changed();
         // Saved right away, so even a hard kill does not bring a removed or
         // cancelled job back.
-        self.save();
+        self.write_queue(false);
     }
 
     /// Whether there was something to do.
@@ -3701,6 +4092,7 @@ impl Engine {
                 };
                 job.finished_at = None;
                 job.error = None;
+                job.lookups = 0;
                 self.log.info(format!("Retrying \"{}\"", job.title));
                 if rescan && !state.resolving.contains_key(job_id) {
                     drop(state);
@@ -3812,7 +4204,7 @@ impl Engine {
             }
         }
         self.changed();
-        self.save();
+        self.write_queue(false);
     }
 
     /// Retries one item (from the job details).
@@ -3834,6 +4226,7 @@ impl Engine {
         self.ask_again(item);
         item.skip_reason = None;
         let lookup = job.status.finished() && reopen(job);
+        state.dirty.insert(job_id.to_string());
         drop(state);
         if lookup {
             self.spawn_resolve(job_id.to_string());
@@ -3897,6 +4290,7 @@ fn try_again(item: &mut Item) {
     item.waits = 0;
     item.error = None;
     item.not_before = None;
+    item.hopeless = false;
     if let ItemKind::Zip { entries, .. } = &mut item.kind {
         for e in entries.iter_mut() {
             e.failed = false;
@@ -3946,7 +4340,11 @@ fn job_folder(job: &Job) -> PathBuf {
 }
 
 fn stop_active(state: &mut State, job_id: &str, how: Stop) {
-    for a in state.active.values_mut().filter(|a| a.job_id == job_id) {
+    for a in state
+        .active
+        .values_mut()
+        .filter(|a| a.work.job_id == job_id)
+    {
         a.stop = Some(how);
         a.cancel.cancel();
     }
@@ -4103,6 +4501,7 @@ mod tests {
             waits: 0,
             failed_at: None,
             auto_retries: 0,
+            hopeless: false,
             passwords: Vec::new(),
             force: false,
             date: None,
@@ -4178,6 +4577,9 @@ mod tests {
             others: vec![],
             asked: Default::default(),
             picks: Default::default(),
+            lookups: 0,
+            gone: false,
+            noted: Default::default(),
         };
         core.engine.state.lock().jobs.push(job);
     }
@@ -4261,6 +4663,8 @@ mod tests {
     async fn files_with_temporary_links_go_first() {
         let rig = rig().await;
         rig.core.settings.write().concurrency = 2;
+        // (They are all of one post, which would be done by one at a time.)
+        rig.core.settings.write().skip_downloaded = false;
         let mut soon_gone = file("c.png", None);
         let mut packed = entry("d.png", Some("https://n1.pawchive.pw/data/d"));
         for source in [
@@ -4381,6 +4785,21 @@ mod tests {
                 .unwrap();
         }
         assert_eq!(engine.job("off").unwrap().items.len(), 1);
+        // Closed before the job was saved with them: those that were over are.
+        queue(&rig.core, "again", vec![older("x")]);
+        let mut over = file("1:older:4:1", None);
+        over.status = ItemStatus::Failed;
+        engine.with_job("again", |j| j.noted.insert(over.id.clone(), over));
+        let item = item_of(&rig.core, "again", "x");
+        let brought = engine.run_older("again", &item, &options, &cancel).await;
+        assert_eq!(
+            item_of(&rig.core, "again", "1:older:4:1").status,
+            ItemStatus::Failed
+        );
+        // The list is no sign that they came: it is not noted by itself.
+        engine.settle("again", "x", brought.unwrap());
+        assert!(engine.state.lock().dirty.contains("again"));
+        assert_eq!(engine.state.lock().noted, 0);
         // Only the item for older versions plans them.
         let (text, items) = super::super::plan::plan_older(
             &file("a.png", None),
@@ -4750,8 +5169,7 @@ mod tests {
                     stop: None,
                     progress,
                     label: id.into(),
-                    job_id: "job".into(),
-                    hash: None,
+                    work: at_nothing("job"),
                 },
             );
         };
@@ -4799,8 +5217,7 @@ mod tests {
                     stop,
                     progress: Progress::new(),
                     label: "a.png".into(),
-                    job_id: id.into(),
-                    hash: None,
+                    work: at_nothing(id),
                 },
             );
             engine.settle(id, "a.png", outcome);
@@ -4878,8 +5295,7 @@ mod tests {
                 stop: None,
                 progress: Arc::clone(&progress),
                 label: "a.png".into(),
-                job_id: "j".into(),
-                hash: None,
+                work: at_nothing("j"),
             },
         );
         let job = core.engine.summaries().remove(0);
@@ -5405,6 +5821,10 @@ mod tests {
         files
     }
 
+    fn files_in(folder: &Path) -> usize {
+        std::fs::read_dir(folder).unwrap().count()
+    }
+
     fn pairs(of: &[(&str, &str)]) -> Vec<(String, String)> {
         of.iter()
             .map(|(a, b)| (a.to_string(), b.to_string()))
@@ -5427,10 +5847,7 @@ mod tests {
     /// setting for files that exist, none is left out or written over.
     #[tokio::test]
     async fn files_of_other_posts_are_kept_beside_each_other() {
-        for (n, action) in [ConflictAction::Skip, ConflictAction::Overwrite]
-            .into_iter()
-            .enumerate()
-        {
+        for action in [ConflictAction::Skip, ConflictAction::Overwrite] {
             let rig = rig().await;
             for post in ["11", "22"] {
                 rig.serve(&format!("/data/{post}"), post.as_bytes()).await;
@@ -5456,7 +5873,9 @@ mod tests {
                     vec![of_post(post, Some(&sha(post.as_bytes())))],
                 );
                 let told = run(&rig.core, job, "a.png").await;
-                assert_eq!(told, ["skipped Exists", "done 2"][n]);
+                // (Not written down as saved, as `run` leaves that out: it is
+                // taken for one saved right before the app was closed.)
+                assert_eq!(told, "done 2");
             }
             assert_eq!(saved(&rig.out().join("A")), both);
         }
@@ -5855,6 +6274,7 @@ mod tests {
     async fn numbering_keeps_a_preview_downloaded_twice() {
         let rig = rig().await;
         rig.core.settings.write().conflict_action = ConflictAction::Uniquify;
+        rig.core.settings.write().skip_downloaded = false;
         rig.serve("/data/11", b"11").await;
         for job in ["j1", "j2"] {
             queue(&rig.core, job, vec![of_post("11", None)]);
@@ -6446,7 +6866,8 @@ mod tests {
         assert_eq!(asked_for(&rig).await.len(), 1);
         let twice = vec![preview("a_preview.png"), preview("a_preview.png")];
         assert_eq!(archived(&rig, "c", twice, as_is).await, "skipped Exists");
-        assert_eq!(asked_for(&rig).await.len(), 3);
+        // (Two from one address are fetched once.)
+        assert_eq!(asked_for(&rig).await.len(), 2);
         // Downloaded again: the same preview is not added, the text is new.
         assert_eq!(archived(&rig, "d", same.clone(), forced).await, "done 10");
         assert_eq!(
@@ -6486,10 +6907,12 @@ mod tests {
             )],
         );
         let options = rig.core.engine.job("j").unwrap().options;
-        put(
-            &Engine::staging_dir(&options, "j", "z.zip").join("0.bin"),
-            b"first",
-        );
+        let folder = Engine::staging_dir(&options, "j", "z.zip");
+        let first = entry("1.png", Some("https://n1.pawchive.pw/one"));
+        put(&staged(&folder, &first, "bin"), b"first");
+        // Meanwhile others have its place.
+        let told = run(&rig.core, "j", "z.zip").await;
+        assert!(told.starts_with("failed RateLimited"), "{told}");
         assert_eq!(run(&rig.core, "j", "z.zip").await, "done 11");
         let ItemKind::Zip { entries, parts } = item_of(&rig.core, "j", "z.zip").kind else {
             panic!();
@@ -6538,7 +6961,8 @@ mod tests {
         let options = rig.core.engine.job("disk").unwrap().options;
         // A folder has the name the first file is kept under.
         let staging = Engine::staging_dir(&options, "disk", "z.zip");
-        put(&staging.join("0.bin/in the way"), b"x");
+        let first = staged(&staging, &two()[0], "bin");
+        put(&first.join("in the way"), b"x");
         let failed = run(&rig.core, "disk", "z.zip").await;
         assert!(failed.starts_with("failed Disk"), "{failed}");
 
@@ -7440,6 +7864,407 @@ mod tests {
         assert_eq!(write("j", "Late"), "Found");
     }
 
+    /// The app was closed right after an archive got its name. "Keep both" is
+    /// for another one of that name.
+    #[tokio::test]
+    async fn an_archive_that_was_ready_is_not_made_twice() {
+        let rig = rig().await;
+        rig.core.settings.write().conflict_action = ConflictAction::Uniquify;
+        rig.serve("/one", b"one").await;
+        let page = || {
+            let mut page = entry("1.png", Some("https://n1.pawchive.pw/one"));
+            page.hash = Some(sha(b"one"));
+            zip("z.zip", vec![page])
+        };
+        let told = |id: &'static str, change: fn(&mut Job)| {
+            queue(&rig.core, id, vec![page()]);
+            let mut state = rig.core.engine.state.lock();
+            state.reserved.clear();
+            change(state.jobs.last_mut().unwrap());
+            let rig = &rig;
+            async move { run(&rig.core, id, "z.zip").await }
+        };
+        assert_eq!(told("a", |_| {}).await, "done 3");
+        assert_eq!(told("b", |_| {}).await, "skipped Exists");
+        // Asked for once more, and with another file in it.
+        let again = |j: &mut Job| j.options.skip_downloaded = false;
+        assert_eq!(told("c", again).await, "done 3");
+        let other = |j: &mut Job| {
+            if let ItemKind::Zip { entries, .. } = &mut j.items[0].kind {
+                entries[0].hash = None;
+            }
+        };
+        assert_eq!(told("d", other).await, "done 3");
+        assert_eq!(files_in(&rig.out().join("A")), 3);
+    }
+
+    /// Closed in the middle of an archive, and planned anew with one file less:
+    /// what is there is not taken for another file.
+    #[tokio::test]
+    async fn a_file_waiting_for_its_archive_stays_that_file() {
+        let rig = rig().await;
+        rig.serve("/two", b"second").await;
+        let one = entry("1.png", Some("https://n1.pawchive.pw/one"));
+        let two = entry("2.png", Some("https://n1.pawchive.pw/two"));
+        queue(&rig.core, "j", vec![zip("z.zip", vec![two])]);
+        let folder = Engine::staging_dir(&options_of(&rig.core), "j", "z.zip");
+        for ending in ["bin", "part"] {
+            put(&staged(&folder, &one, ending), b"first");
+        }
+        assert_eq!(run(&rig.core, "j", "z.zip").await, "done 6");
+        let archive = std::fs::File::open(rig.out().join("A/z.zip")).unwrap();
+        let mut archive = zip::ZipArchive::new(archive).unwrap();
+        let mut text = String::new();
+        std::io::Read::read_to_string(&mut archive.by_index(0).unwrap(), &mut text).unwrap();
+        assert_eq!((archive.len(), text.as_str()), (1, "second"));
+    }
+
+    fn active(core: &Core) -> Vec<String> {
+        let state = core.engine.state.lock();
+        let mut all: Vec<String> = state.active.keys().cloned().collect();
+        all.sort();
+        all
+    }
+
+    /// The limits are for all sites, a pause only for the one that asked.
+    #[tokio::test]
+    async fn a_site_that_asks_to_wait_holds_only_its_own_files() {
+        let rig = slow_rig().await;
+        let engine = &rig.core.engine;
+        rig.core.settings.write().concurrency = 2;
+        engine
+            .client
+            .limiter
+            .note("https://n1.pawchive.pw/x", 429, Some("60"));
+        let mut other = file("k.png", None);
+        other.post.service = "patreon@kemono".into();
+        let text = item("t.txt", ItemKind::Text { text: "t".into() });
+        queue(&rig.core, "j", vec![file("a.png", None), other, text]);
+        engine.pump();
+        assert_eq!(active(&rig.core), ["j/k.png", "j/t.txt"]);
+        // Its files go on when the pause is over.
+        let wake = engine.next_wake().unwrap();
+        assert!((55..=60).contains(&wake.as_secs()), "{wake:?}");
+        engine.state.lock().rested_at = Some(Instant::now());
+        assert_eq!(engine.next_wake(), None);
+    }
+
+    #[tokio::test]
+    async fn a_clock_set_back_makes_nothing_wait_for_hours() {
+        let rig = rig().await;
+        let engine = &rig.core.engine;
+        let hours = 3 * 3_600_000;
+        let mut soon = file("soon.png", None);
+        soon.not_before = Some(now_ms() + 60_000);
+        let mut late = file("late.png", None);
+        late.not_before = Some(now_ms() + hours);
+        late.post.post_id = "2".into();
+        queue(&rig.core, "j", vec![soon, late]);
+        let wake = engine.next_wake().unwrap();
+        assert!(wake <= Duration::from_secs(60), "{wake:?}");
+        engine.pump();
+        assert_eq!(active(&rig.core), ["j/late.png"]);
+
+        let mut failed = file("f.png", None);
+        failed.status = ItemStatus::Failed;
+        failed.failed_at = Some(now_ms() + hours);
+        queue(&rig.core, "f", vec![failed]);
+        assert_eq!(engine.auto_retry(60_000, 1), 1);
+        assert!(!went_by(5, 9, 5) && went_by(5, 10, 5));
+    }
+
+    #[tokio::test]
+    async fn a_failed_lookup_is_tried_again_by_itself() {
+        let rig = rig().await;
+        let engine = &rig.core.engine;
+        let profile = "/api/v1/patreon/user/7/profile";
+        let posts = "/api/v1/patreon/user/7/posts";
+        engine.client.configure(0, Duration::ZERO);
+        Mock::given(path(posts))
+            .respond_with(ResponseTemplate::new(500))
+            .up_to_n_times(2)
+            .mount(&rig.server)
+            .await;
+        for (at, body) in [
+            (posts, creator_posts(&["1"])),
+            (
+                profile,
+                json!({"id": "7", "name": "Cat", "service": "patreon"}),
+            ),
+        ] {
+            rig.on(at, ResponseTemplate::new(200).set_body_json(body))
+                .await;
+        }
+        let id = engine.create(creator_request(|_| {}));
+        assert_eq!(resolved(&rig.core, &id).await.status, JobStatus::Failed);
+        assert_eq!(engine.auto_retry(60_000, 2), 0);
+        assert_eq!(engine.auto_retry(0, 2), 1);
+        let job = resolved(&rig.core, &id).await;
+        assert_eq!((job.status, job.lookups), (JobStatus::Failed, 1));
+        assert_eq!(engine.auto_retry(0, 1), 0);
+        assert_eq!(engine.auto_retry(0, 2), 1);
+        let job = resolved(&rig.core, &id).await;
+        assert_eq!((job.status, job.lookups), (JobStatus::Queued, 0));
+        assert_eq!(job.refs.len(), 1);
+        // A creator the site does not have is not asked for again.
+        let nobody = creator_request(|r| match r {
+            JobRequest::Creator { creator_id, .. } => *creator_id = "8".into(),
+            other => panic!("{other:?}"),
+        });
+        let id = engine.create(nobody);
+        assert!(resolved(&rig.core, &id).await.gone);
+        assert_eq!(engine.auto_retry(0, 2), 0);
+    }
+
+    /// Two downloads have the same post: one is at it, the other waits, and
+    /// finds then what is there.
+    #[tokio::test]
+    async fn two_downloads_are_never_at_the_same_post() {
+        let first = rig().await;
+        let text = || {
+            let mut text = item("7:content.txt", ItemKind::Text { text: "t".into() });
+            text.path = "content.txt".into();
+            text
+        };
+        let mut same = of_post("9", Some("aa"));
+        same.id = "same".into();
+        queue(&first.core, "one", vec![text(), of_post("8", Some("aa"))]);
+        queue(&first.core, "two", vec![text(), same]);
+        first.core.engine.pump();
+        assert_eq!(active(&first.core), ["one/7:content.txt", "one/a.png"]);
+
+        let rig = rig().await;
+        let engine = &rig.core.engine;
+        rig.core.settings.write().conflict_action = ConflictAction::Uniquify;
+        queue(&rig.core, "one", vec![text()]);
+        queue(&rig.core, "two", vec![text()]);
+        assert_eq!(go(&rig.core, "one", "7:content.txt").await, "Done");
+        assert_eq!(go(&rig.core, "two", "7:content.txt").await, "Skipped");
+        assert_eq!(saved(&rig.out()), pairs(&[("content.txt", "t")]));
+        // Asked for later, once more is what was wanted. So it is without the
+        // skipping, and when the file was deleted.
+        let once_more = |id: &str, change: fn(&mut Job)| {
+            queue(&rig.core, id, vec![text()]);
+            change(engine.state.lock().jobs.last_mut().unwrap());
+        };
+        once_more("later", |j| j.created_at = now_ms() + 1);
+        assert_eq!(go(&rig.core, "later", "7:content.txt").await, "Done");
+        once_more("again", |j| j.options.skip_downloaded = false);
+        assert_eq!(go(&rig.core, "again", "7:content.txt").await, "Done");
+        std::fs::remove_dir_all(rig.out()).unwrap();
+        once_more("gone", |_| {});
+        assert_eq!(go(&rig.core, "gone", "7:content.txt").await, "Done");
+    }
+
+    /// The outside links of a post are there when none has anything left to
+    /// bring; one that leads nowhere has not.
+    #[test]
+    fn texts_are_noted_with_their_post() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_at(dir.path(), "http://127.0.0.1:9");
+        let link = |n: u32| {
+            let url = format!("https://mediafire.com/file/{n}");
+            let host = crate::hosts::Host::Mediafire;
+            item(&format!("7:link:{n}"), ItemKind::External { url, host })
+        };
+        let comments = ItemKind::Comments {
+            title: "T".into(),
+            url: "u".into(),
+        };
+        let items = vec![link(1), link(2), item("7:comments", comments)];
+        let post = items[0].post.key();
+        queue(&core, "j", items);
+        let ends = |id: &str, outcome: Outcome| {
+            core.engine.settle("j", id, outcome);
+            let mut has: Vec<_> = core.store.texts_of(&post).into_iter().collect();
+            has.sort();
+            has
+        };
+        let failed = |status| Outcome::Failed(FetchError::Status(status));
+        core.settings.write().max_retries = 0;
+        assert!(ends("7:link:1", failed(404)).is_empty());
+        assert!(ends("7:link:2", failed(500)).is_empty());
+        let empty = Outcome::Skipped(SkipReason::Empty);
+        assert_eq!(ends("7:comments", empty), ["comments"]);
+        core.engine.retry_item("j", "7:link:2");
+        let there = Outcome::Skipped(SkipReason::Exists);
+        assert_eq!(ends("7:link:2", there), ["comments", "outside"]);
+        // Of the post's own file nothing is said.
+        assert!(texts_of(&file("a.png", None)).is_empty());
+    }
+
+    /// The app was closed between giving a ZIP its name and unpacking it.
+    #[tokio::test]
+    async fn a_zip_that_was_not_unpacked_yet_is_after_a_restart() {
+        let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let options = zip::write::SimpleFileOptions::default();
+        writer.start_file("in.txt", options).unwrap();
+        std::io::Write::write_all(&mut writer, b"inside").unwrap();
+        let bytes = writer.finish().unwrap().into_inner();
+        // The name can be in the queue already, or not yet.
+        for known in [false, true] {
+            for action in [ConflictAction::Skip, ConflictAction::Uniquify] {
+                let rig = rig().await;
+                {
+                    let mut s = rig.core.settings.write();
+                    s.extract_archives = "keep".into();
+                    s.conflict_action = action;
+                }
+                let mut pack = file("pack.zip", Some(&sha(&bytes)));
+                let folder = rig.out().join("A");
+                let at = folder.join("pack.zip");
+                put(&at, &bytes);
+                put(&folder.join("pack/.unpacking-0-0.part"), b"ins");
+                rig.core.store.own(&at, &pack.post.key()).unwrap();
+                pack.target = known.then(|| at.to_string_lossy().into_owned());
+                queue(&rig.core, "j", vec![pack]);
+                assert_eq!(go(&rig.core, "j", "pack.zip").await, "Done");
+                let there = saved(&folder.join("pack"));
+                assert_eq!(there, pairs(&[("in.txt", "inside")]), "{known} {action:?}");
+                assert_eq!(files_in(&folder), 2);
+            }
+        }
+    }
+
+    /// A running job of a large creator is megabytes of text: it is not written
+    /// each time a file came, but what came is.
+    #[test]
+    fn a_large_running_job_is_not_written_all_the_time() {
+        assert_eq!(save_pause(100_000), Duration::from_millis(720));
+        assert_eq!(save_pause(9_000_000).as_secs(), 64);
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_at(dir.path(), "http://127.0.0.1:9");
+        let text = "x".repeat(3_000_000);
+        let large = item("t.txt", ItemKind::Text { text });
+        let files = ["a.png", "b.png"].map(|id| file(id, None));
+        queue(&core, "large", [vec![large], files.to_vec()].concat());
+        queue(&core, "small", vec![]);
+        let engine = &core.engine;
+        for job in &mut engine.state.lock().jobs {
+            job.status = JobStatus::Running;
+        }
+        let status = |job: &str, id: &str| {
+            let jobs = core.store.load_jobs();
+            let job = jobs.into_iter().find(|j| j.id == job).unwrap();
+            job.items.into_iter().find(|i| i.id == id).unwrap().status
+        };
+        let written = || {
+            let jobs = core.store.load_jobs();
+            jobs.iter().map(|j| j.title.clone()).collect::<Vec<_>>()
+        };
+        let rename = |to: &str| {
+            for job in &mut engine.state.lock().jobs {
+                job.title = to.into();
+            }
+        };
+        assert!(!engine.write_queue(false));
+        assert_eq!(written(), ["large", "small"]);
+        rename("new");
+        // Something is left for later.
+        assert!(engine.write_queue(false));
+        assert_eq!(written(), ["large", "small"]);
+        // What came to an end is known all the same.
+        let done = |id: &str| {
+            let target = dir.path().join(id);
+            engine.settle("large", id, Outcome::Done { target, bytes: 1 });
+        };
+        done("a.png");
+        assert_eq!(status("large", "a.png"), ItemStatus::Done);
+        // Somebody pressed something: at once. So is a job that is over.
+        engine.act("large", JobAction::Pause);
+        assert_eq!(written()[0], "new");
+        done("b.png");
+        engine.write_queue(false);
+        rename("newer");
+        engine.save();
+        assert_eq!(written(), ["newer", "newer"]);
+        assert_eq!(status("large", "b.png"), ItemStatus::Done);
+    }
+
+    /// The app was closed right after the last file of a download: it is over.
+    #[test]
+    fn a_download_whose_last_file_was_noted_is_over() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_at(dir.path(), "http://127.0.0.1:9");
+        queue(&core, "j", vec![file("a.png", None)]);
+        queue(&core, "open", vec![file("b.png", None)]);
+        core.engine.save();
+        let target = dir.path().join("a.png");
+        (core.engine).settle("j", "a.png", Outcome::Done { target, bytes: 1 });
+        core.engine.state.lock().jobs.clear();
+        core.engine.restore();
+        let status = |id: &str| core.engine.job(id).unwrap().status;
+        assert_eq!(status("j"), JobStatus::Done);
+        assert_eq!(status("open"), JobStatus::Queued);
+    }
+
+    #[test]
+    fn a_queue_that_cannot_be_read_is_said_and_left_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_at(dir.path(), "http://127.0.0.1:9");
+        queue(&core, "j", vec![]);
+        core.engine.save();
+        core.engine.state.lock().jobs.clear();
+        core.store.break_reads("jobs", true);
+        core.engine.restore();
+        let log = core.log.entries();
+        let said = log.iter().filter(|e| e.message.contains("Could not read"));
+        assert_eq!(said.count(), 1);
+        core.store.break_reads("jobs", false);
+        core.engine.restore();
+        assert_eq!(core.engine.summaries().len(), 1);
+    }
+
+    /// No room for the queue: said once, and saved when there is some again.
+    #[test]
+    fn a_queue_that_cannot_be_saved_is_tried_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_at(dir.path(), "http://127.0.0.1:9");
+        queue(&core, "j", vec![file("a.png", None)]);
+        core.store.fill("jobs", true);
+        core.store.fill("job_items", true);
+        assert!(core.engine.write_queue(false) && core.engine.write_queue(false));
+        assert!(core.engine.library_full());
+        let target = dir.path().join("a.png");
+        (core.engine).settle("j", "a.png", Outcome::Done { target, bytes: 1 });
+        let log = core.log.entries();
+        let said = log.iter().filter(|e| e.message.contains("Could not save"));
+        assert_eq!(said.count(), 1);
+        core.store.fill("jobs", false);
+        core.store.fill("job_items", false);
+        assert!(!core.engine.write_queue(false) && !core.engine.library_full());
+        assert_eq!(core.store.load_jobs()[0].items[0].status, ItemStatus::Done);
+    }
+
+    #[tokio::test]
+    async fn a_list_that_never_ends_is_left() {
+        let rig = rig().await;
+        rig.on(
+            "/api/v1/patreon/user/7/profile",
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"id": "7", "name": "Cat", "service": "patreon"})),
+        )
+        .await;
+        let posts: Vec<_> = (100..150)
+            .map(|id| json!({"id": id.to_string(), "user": "7", "service": "patreon"}))
+            .collect();
+        rig.on(
+            "/api/v1/patreon/user/7/posts",
+            ResponseTemplate::new(200).set_body_json(posts),
+        )
+        .await;
+        rig.core.settings.write().save_links = false;
+        let id = rig.core.engine.create(creator_request(|_| {}));
+        let job = resolved(&rig.core, &id).await;
+        assert_eq!((job.refs.len(), job.scan.unwrap().pages), (50, 3));
+    }
+
+    /// What a transfer is at in tests that are not about it.
+    fn at_nothing(job: &str) -> Work {
+        let item = item("nothing", ItemKind::Text { text: "".into() });
+        Work::of(job, &item)
+    }
+
     /// Marks an item as being downloaded.
     fn started(core: &Core, job: &str, item: &str) {
         let mut state = core.engine.state.lock();
@@ -7448,8 +8273,7 @@ mod tests {
             stop: None,
             progress: Progress::new(),
             label: item.into(),
-            job_id: job.into(),
-            hash: None,
+            work: at_nothing(job),
         };
         state.active.insert(key(job, item), running);
         let jobs = state.jobs.iter_mut().filter(|j| j.id == job);
@@ -7564,8 +8388,7 @@ mod tests {
                     stop: None,
                     progress: Progress::new(),
                     label: "a.png".into(),
-                    job_id: id.into(),
-                    hash: None,
+                    work: at_nothing(id),
                 },
             );
         };
@@ -7906,8 +8729,7 @@ mod tests {
                     stop: None,
                     progress,
                     label: "a.png".into(),
-                    job_id: "j".into(),
-                    hash: None,
+                    work: at_nothing("j"),
                 },
             );
             let samples = state.speed.entry("j".into()).or_default();
@@ -8450,20 +9272,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_archive_stops_while_it_waits_out_a_rate_limit() {
-        let rig = slow_rig().await;
-        rig.on(
-            "/busy",
-            ResponseTemplate::new(429).insert_header("retry-after", "60"),
-        )
-        .await;
-        let busy = entry("1.png", Some("https://n1.pawchive.pw/busy"));
-        queue(&rig.core, "j", vec![zip("z.zip", vec![busy])]);
-        let told = run_and_stop(&rig, "z.zip", "/busy", 1, Duration::from_millis(500)).await;
-        assert_eq!(told, "failed Cancelled");
-    }
-
-    #[tokio::test]
     async fn an_archive_stops_before_its_next_file_waits_its_turn() {
         let rig = slow_rig().await;
         rig.serve("/one", b"one").await;
@@ -8478,8 +9286,9 @@ mod tests {
         let told = run_and_stop(&rig, "z.zip", "/one", 1, Duration::from_millis(500)).await;
         assert_eq!(told, "failed Cancelled");
         // The first file is kept for next time.
-        let staged = rig.out().join(STAGING).join("j/z_zip/0.bin");
-        assert_eq!(std::fs::read(staged).unwrap(), b"one");
+        let folder = rig.out().join(STAGING).join("j/z_zip");
+        let one = entry("1.png", Some("https://n1.pawchive.pw/one"));
+        assert_eq!(std::fs::read(staged(&folder, &one, "bin")).unwrap(), b"one");
     }
 
     #[tokio::test]
@@ -8705,14 +9514,18 @@ mod tests {
     async fn the_running_engine_saves_the_queue_by_itself() {
         let rig = rig().await;
         queue(&rig.core, "j", vec![]);
-        rig.core.engine.state.lock().jobs[0].status = JobStatus::Done;
+        rig.core.engine.state.lock().jobs[0].status = JobStatus::Paused;
         let running = tokio::spawn(Arc::clone(&rig.core.engine).run());
         let saved = || -> Vec<String> {
             let jobs = rig.core.store.load_jobs();
             jobs.into_iter().map(|j| j.title).collect()
         };
         for title in ["j", "new"] {
-            rig.core.engine.state.lock().jobs[0].title = title.into();
+            {
+                let mut state = rig.core.engine.state.lock();
+                state.jobs[0].title = title.into();
+                state.dirty.insert("j".into());
+            }
             rig.core.engine.changed();
             tokio::time::sleep(Duration::from_secs(3)).await;
             assert_eq!(saved(), [title]);
@@ -8820,8 +9633,9 @@ mod tests {
                 entries[1].fetched = true;
             }
         });
-        let staged = Engine::staging_dir(&options_of(&rig.core), "j", "z.zip");
-        put(&staged.join("1.bin"), b"fetched before");
+        let folder = Engine::staging_dir(&options_of(&rig.core), "j", "z.zip");
+        let there = staged(&folder, &entry("a.png", Some("u")), "bin");
+        put(&there, b"fetched before");
         let told = run(&rig.core, "j", "z.zip").await;
         assert!(told.starts_with("failed Disk("), "{told}");
         assert!(!rig.out().join("A/z.zip").exists());
@@ -8859,8 +9673,9 @@ mod tests {
                 entries[0].fetched = true;
             }
         });
-        let staged = Engine::staging_dir(&options_of(&rig.core), "k", "y.zip");
-        put(&staged.join("0.bin"), b"fetched before");
+        let folder = Engine::staging_dir(&options_of(&rig.core), "k", "y.zip");
+        let there = staged(&folder, &entry("a.png", Some("u")), "bin");
+        put(&there, b"fetched before");
         let told = run(&rig.core, "k", "y.zip").await;
         assert!(told.starts_with("failed Disk("), "{told}");
     }

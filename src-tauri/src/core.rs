@@ -55,6 +55,9 @@ pub struct Core {
     /// The local server a browser extension can talk to.
     pub bridge: Arc<crate::bridge::Bridge>,
     pub data_dir: PathBuf,
+    /// The settings are there but could not be read: those in use are not the
+    /// user's, and are never saved over them.
+    settings_unread: bool,
     /// Held from reading the settings to saving the changed ones, so two
     /// changes at once (two windows, a quick toggle) cannot undo each other.
     pub settings_edit: parking_lot::Mutex<()>,
@@ -99,6 +102,10 @@ pub struct QueueStatus {
 
 /// Seconds between the queue finishing and the when-done action.
 pub const WHEN_DONE_DELAY_MS: i64 = 60_000;
+/// Tries to read the settings at the start.
+const SETTINGS_READS: u32 = 5;
+/// The room the library needs to be saved again.
+const LIBRARY_ROOM: u64 = 1024 * 1024;
 /// Set once the old default for existing files (Uniquify) moved to Skip.
 const SKIP_DEFAULT_KEY: &str = "migrated.conflictSkip";
 /// Set once it is decided which layout this install starts with.
@@ -128,37 +135,47 @@ fn full_disk(s: &Settings, folders: &[String]) -> Option<Hold> {
 
 /// When the download window opens next (epoch ms), or None while it is open.
 /// The window may cross midnight; equal start and end mean always open.
-pub fn closed_until(now: chrono::DateTime<chrono::Local>, start: &str, end: &str) -> Option<i64> {
-    use chrono::{Duration as Days, Timelike};
-    let (Some((sh, sm)), Some((eh, em))) =
-        (settings::parse_clock(start), settings::parse_clock(end))
-    else {
+pub fn closed_until<Tz: chrono::TimeZone>(
+    now: chrono::DateTime<Tz>,
+    start: &str,
+    end: &str,
+) -> Option<i64> {
+    use chrono::{Duration as Time, Timelike};
+    let clock = |text: &str| settings::parse_clock(text).map(|(h, m)| h * 60 + m);
+    let (Some(start), Some(end)) = (clock(start), clock(end)) else {
         return None;
     };
-    let (start, end) = (sh * 60 + sm, eh * 60 + em);
-    let minute = now.hour() * 60 + now.minute();
-    let open = if start == end {
-        true
-    } else if start < end {
-        minute >= start && minute < end
-    } else {
-        minute >= start || minute < end
+    let open = |at: &chrono::DateTime<Tz>| {
+        let minute = at.hour() * 60 + at.minute();
+        if start <= end {
+            start == end || (minute >= start && minute < end)
+        } else {
+            minute >= start || minute < end
+        }
     };
-    if open {
+    if open(&now) {
         return None;
     }
-    let today = now.date_naive().and_time(chrono::NaiveTime::MIN) + Days::minutes(start.into());
-    let opens = if minute < start {
-        today
-    } else {
-        today + Days::days(1)
-    };
-    // A time that does not exist that day (skipped when the clocks go
-    // forward) opens an hour later, instead of not closing at all.
-    [opens, opens + Days::hours(1)]
-        .into_iter()
-        .find_map(|t| t.and_local_timezone(chrono::Local).earliest())
-        .map(|t| t.timestamp_millis())
+    let zone = now.timezone();
+    let today = now.date_naive().and_time(chrono::NaiveTime::MIN) + Time::minutes(start.into());
+    (0..=3).find_map(|day| {
+        // Where the clocks go forward that time may not exist: the first one after
+        // it does. Where they go back it comes twice.
+        let times = (0..=180).find_map(|late| {
+            let time = today + Time::days(day) + Time::minutes(late);
+            let found = zone.from_local_datetime(&time);
+            let found = [found.clone().earliest(), found.latest()];
+            found[0].is_some().then_some(found)
+        });
+        // (Which of the two is the first is not always right.)
+        let next = times
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|at| *at > now && open(at))
+            .min();
+        next.map(|at| at.timestamp_millis())
+    })
 }
 
 pub struct CoreOptions {
@@ -188,11 +205,21 @@ impl Core {
         if fresh {
             let _ = store.set(SETUP_KEY, &true);
         }
-        let stored = store.get_raw("settings").unwrap_or(serde_json::Value::Null);
-        let mut settings = settings::coerce(&stored);
+        // What cannot be read is not the same as never set: nothing is written over
+        // it, and nothing connects, as there may be a proxy.
+        let mut stored = store.read_value::<serde_json::Value>("settings");
+        for _ in 1..SETTINGS_READS {
+            if stored.is_err() {
+                std::thread::sleep(Duration::from_millis(50));
+                stored = store.read_value("settings");
+            }
+        }
+        let unread = stored.as_ref().err().cloned();
+        let is_new = |key: &str| matches!(store.read_value::<bool>(key), Ok(None));
+        let mut settings = settings::coerce(&stored.ok().flatten().unwrap_or_default());
         // 2.1 made Skip the default for files that already exist; settings
         // still on the old default (Uniquify) move over once.
-        if store.get::<bool>(SKIP_DEFAULT_KEY).is_none() {
+        if unread.is_none() && is_new(SKIP_DEFAULT_KEY) {
             if settings.conflict_action == settings::ConflictAction::Uniquify {
                 settings.conflict_action = settings::ConflictAction::Skip;
                 let _ = store.set("settings", &settings);
@@ -201,7 +228,7 @@ impl Core {
         }
         // An app in use before there were layouts keeps the arrangement its
         // people know, decided once.
-        if store.get::<bool>(LAYOUT_KEY).is_none() {
+        if unread.is_none() && is_new(LAYOUT_KEY) {
             if !fresh && !options.in_memory {
                 settings.use_familiar_layout();
                 let _ = store.set("settings", &settings);
@@ -221,13 +248,21 @@ impl Core {
         }
         // Never around the proxy: with settings that cannot be used nothing
         // connects until they are fixed.
-        let http = build_client(&settings.proxy).unwrap_or_else(|e| {
+        let http = if let Some(e) = &unread {
             log.error(
-                "The proxy settings are not usable; nothing connects until they are fixed",
-                Some(e),
+                "The settings could not be read; nothing connects until the app is started again",
+                Some(e.clone()),
             );
             blocked_client()
-        });
+        } else {
+            build_client(&settings.proxy).unwrap_or_else(|e| {
+                log.error(
+                    "The proxy settings are not usable; nothing connects until they are fixed",
+                    Some(e),
+                );
+                blocked_client()
+            })
+        };
         let interval = if options.fast_timing {
             Duration::ZERO
         } else {
@@ -295,6 +330,7 @@ impl Core {
                 .map(|s| Arc::new(Directory::for_site(options.data_dir.clone(), *s)))
                 .collect(),
             data_dir: options.data_dir,
+            settings_unread: unread.is_some(),
             settings_edit: parking_lot::Mutex::new(()),
             damaged_library,
             media_index: Default::default(),
@@ -317,6 +353,7 @@ impl Core {
         self.engine
             .attach_runtime(tokio::runtime::Handle::current());
         self.engine.restore();
+        crate::organize::clear_half(&self.data_dir);
         // Before anything starts, not once the guard has had a first look.
         let s = self.settings();
         let hold = self
@@ -478,6 +515,16 @@ impl Core {
         Some(Hold::Schedule { opens_at })
     }
 
+    /// Downloads wait while the disk has no room for the queue: they would be
+    /// forgotten when the app is closed.
+    fn library_full(&self) -> Option<Hold> {
+        self.engine.library_full().then(|| Hold::Disk {
+            free: power::free_space(&self.data_dir).unwrap_or(0),
+            need: LIBRARY_ROOM,
+            folder: self.data_dir.to_string_lossy().into_owned(),
+        })
+    }
+
     /// Writes in the log why downloads wait now, or that they go on.
     fn say_hold(&self, previous: Option<&Hold>, hold: Option<&Hold>) {
         match (previous, hold) {
@@ -531,7 +578,7 @@ impl Core {
             let wanted = s.bridge_enabled && !cfg!(target_os = "android");
             bridge.apply(Arc::clone(&self), wanted).await;
             let folders = self.engine.pending_folders();
-            let mut hold = self.closed(&s);
+            let mut hold = self.closed(&s).or_else(|| self.library_full());
             if hold.is_none() && s.min_free_space_mb > 0 {
                 // Checked even when idle, so a new job never starts on a full
                 // drive before the next check.
@@ -624,6 +671,9 @@ impl Core {
 
     /// Saves new settings and applies the parts that affect running services.
     pub fn apply_settings(&self, next: Settings) -> Result<Settings, String> {
+        if self.settings_unread {
+            return Err("the settings could not be read: start the app again".into());
+        }
         let previous = self.settings();
         self.store.set("settings", &next)?;
         *self.settings.write() = next.clone();
@@ -660,7 +710,7 @@ impl Core {
     /// Reads the system's proxy again, when that is what the app uses.
     pub fn refresh_connection(&self) {
         let proxy = self.settings().proxy;
-        if proxy.mode == crate::net::http::ProxyMode::System {
+        if proxy.mode == crate::net::http::ProxyMode::System && !self.settings_unread {
             self.connect_with(&proxy);
         }
     }
@@ -714,6 +764,81 @@ mod tests {
         // Same start and end, or a broken value: always open.
         assert_eq!(closed_until(at(9, 0), "08:00", "08:00"), None);
         assert_eq!(closed_until(at(9, 0), "25:00", "08:00"), None);
+    }
+
+    /// A place where the clocks go forward from 2 to 3 on 8 March 2026, and back
+    /// from 2 to 1 on 1 November.
+    #[derive(Clone, Copy, Debug)]
+    struct Zone;
+
+    impl TimeZone for Zone {
+        type Offset = chrono::FixedOffset;
+        fn from_offset(_: &Self::Offset) -> Self {
+            Zone
+        }
+        fn offset_from_local_date(
+            &self,
+            _: &chrono::NaiveDate,
+        ) -> chrono::LocalResult<Self::Offset> {
+            unreachable!()
+        }
+        fn offset_from_local_datetime(
+            &self,
+            local: &chrono::NaiveDateTime,
+        ) -> chrono::LocalResult<Self::Offset> {
+            let fits = |hours: i32| {
+                let offset = chrono::FixedOffset::west_opt(hours * 3600).unwrap();
+                (self.offset_from_utc_datetime(&(*local - offset)) == offset).then_some(offset)
+            };
+            match (fits(4), fits(5)) {
+                // (As the zone of a system can say it.)
+                (Some(a), Some(b)) => chrono::LocalResult::Ambiguous(b, a),
+                (Some(a), None) | (None, Some(a)) => chrono::LocalResult::Single(a),
+                (None, None) => chrono::LocalResult::None,
+            }
+        }
+        fn offset_from_utc_date(&self, _: &chrono::NaiveDate) -> Self::Offset {
+            unreachable!()
+        }
+        fn offset_from_utc_datetime(&self, utc: &chrono::NaiveDateTime) -> Self::Offset {
+            let day = |month, day, hour| {
+                let day = chrono::NaiveDate::from_ymd_opt(2026, month, day).unwrap();
+                day.and_hms_opt(hour, 0, 0).unwrap()
+            };
+            let summer = (day(3, 8, 7)..day(11, 1, 6)).contains(utc);
+            chrono::FixedOffset::west_opt(if summer { 4 } else { 5 } * 3600).unwrap()
+        }
+    }
+
+    /// In the nights the clocks change, too, the window opens when it says so.
+    #[test]
+    fn the_download_window_opens_on_time_when_the_clocks_change() {
+        for (month, day) in [(3, 7), (10, 31)] {
+            let from = chrono::Utc.with_ymd_and_hms(2026, month, day, 0, 0, 0);
+            for minutes in (0..3 * 24 * 60).step_by(10) {
+                let now = from.unwrap() + chrono::Duration::minutes(minutes);
+                let now = now.with_timezone(&Zone);
+                for (start, end) in [
+                    ("01:30", "06:00"),
+                    ("02:30", "06:00"),
+                    ("22:00", "01:00"),
+                    ("01:00", "01:30"),
+                    ("02:10", "02:50"),
+                ] {
+                    let Some(opens) = closed_until(now, start, end) else {
+                        continue;
+                    };
+                    let closed = |at: i64| {
+                        let at = chrono::Utc.timestamp_millis_opt(at).unwrap();
+                        closed_until(at.with_timezone(&Zone), start, end).is_some()
+                    };
+                    let what = format!("{now} {start}-{end}");
+                    assert!(opens > now.timestamp_millis() && !closed(opens), "{what}");
+                    let before = (now.timestamp_millis()..opens).step_by(600_000);
+                    assert!(before.into_iter().all(closed), "{what}");
+                }
+            }
+        }
     }
 
     use crate::jobs::model::{JobRequest, PostRef};
@@ -789,6 +914,61 @@ mod tests {
             open(dir.path(), false).settings().conflict_action,
             settings::ConflictAction::Uniquify
         );
+    }
+
+    /// The disk fails while the app starts: the settings in use are not the
+    /// user's, who may have a proxy.
+    #[test]
+    fn settings_that_cannot_be_read_connect_nowhere_and_are_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("library.db");
+        let store = Store::open(&db).unwrap();
+        store
+            .set("settings", &json!({ "theme": "forest" }))
+            .unwrap();
+        store.break_reads("kv", true);
+        let fault = "abs(-9223372036854775807 - 1)";
+        store.sql(&format!(
+            "CREATE VIEW kv AS SELECT 'settings' AS key, {fault} AS value"
+        ));
+        drop(store);
+        let core = open(dir.path(), true);
+        assert!(logged(&core, "The settings could not be read"));
+        assert!(core.damaged_library.is_none());
+        assert!(core.apply_settings(Settings::default()).is_err());
+        core.refresh_connection();
+        let rig = rig();
+        let reaches = |core: &Core| {
+            let request = core.client.http().get(rig.server.uri());
+            block(async move { request.send().await }).is_ok()
+        };
+        assert!(reaches(&rig.core) && !reaches(&core));
+        core.store.sql("DROP VIEW kv");
+        core.store.break_reads("kv", false);
+        assert_eq!(open(dir.path(), true).settings().theme, "forest");
+    }
+
+    #[test]
+    fn downloads_wait_while_the_library_has_no_room() {
+        let rig = rig();
+        let core = &rig.core;
+        core.store.fill("jobs", true);
+        start(core);
+        core.engine.create(JobRequest::Refs {
+            picks: Default::default(),
+            title: None,
+            creator: None,
+            refs: vec![],
+            options: Default::default(),
+        });
+        let full = || match core.engine.hold() {
+            Some(Hold::Disk { need, .. }) => need == LIBRARY_ROOM,
+            _ => false,
+        };
+        wait_until("the hold", full);
+        core.store.fill("jobs", false);
+        wait_until("the queue to be saved", || !full());
+        assert_eq!(core.store.load_jobs().len(), 1);
     }
 
     #[test]

@@ -9,6 +9,7 @@ use chrono::{Datelike, TimeZone};
 use serde::{Deserialize, Serialize};
 
 use crate::health::{own_folder, own_folders, Again};
+use crate::jobs::extract::is_unpacked;
 use crate::jobs::model::{CreatorInfo, PostRef};
 use crate::pawchive::normalize::{category_of, extension_of};
 use crate::pawchive::types::FileCategory;
@@ -199,7 +200,7 @@ pub fn check(known: &[KnownFile]) -> LibraryCheck {
     for f in known {
         let present = *exists
             .entry(f.path.as_str())
-            .or_insert_with(|| Path::new(&f.path).is_file());
+            .or_insert_with(|| Path::new(&f.path).is_file() || is_unpacked(Path::new(&f.path)));
         if present {
             continue;
         }
@@ -440,6 +441,11 @@ mod tests {
         let r = check(&known);
         assert_eq!((r.checked, r.missing_files, r.posts.len()), (3, 2, 2));
         assert_eq!(r.posts[0].hashes, ["2"]);
+        // A ZIP deleted once it was unpacked is not missing.
+        std::fs::create_dir(dir.path().join("pack")).unwrap();
+        let mut unpacked = known[..1].to_vec();
+        unpacked[0].path = dir.path().join("pack.zip").to_string_lossy().into();
+        assert_eq!(check(&unpacked).missing_files, 0);
     }
 
     #[test]

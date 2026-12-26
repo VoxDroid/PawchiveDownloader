@@ -202,8 +202,12 @@ All notable changes to Pawchive Downloader. The format follows
   made to be slow to unpack no longer keeps the app busy.
 - When more than 50 posts of a followed creator were new at once, only the first
   50 were found on Kemono and Coomer. Up to 500 are now.
-- The text and links of a post are saved when they were wanted only after its
-  files, or failed then. With very long names they went into another folder.
+- **The text, links, comments and outside links of a post** are saved when they
+  were wanted only after its files, or failed then, and also when another post
+  has all of its files. They come once, whatever your folders are called later,
+  and not beside a ZIP that has them. (For posts downloaded before this version
+  all of them count as saved.) With very long names they, and older versions,
+  went into another folder.
 - The path and the name of a creator could not be read on a light picture. Words
   that are cut off show themselves in full under the pointer, and a post shows
   all of its tags.
@@ -230,6 +234,30 @@ All notable changes to Pawchive Downloader. The format follows
 - Portable mode works for the AppImage and the Mac app: the `data` folder goes
   beside them.
 - The Library names a creator by their folder when the files are not known.
+- **A post in two downloads at once**, by itself and with its creator, was saved
+  twice. Now one waits for the other, and skips what is there by then.
+- **When one site asks to wait**, the downloads from the others go on. All of
+  them stood still before, for up to five minutes.
+- With "Unpack and delete the ZIP" the same ZIP was fetched again by every later
+  download of its creator, and counted as missing.
+- **When the app is closed in the middle**, a ZIP is still unpacked at the next
+  start, and what was half unpacked, or half moved to another drive, is cleared
+  away. With "Keep both", what was saved in the last seconds came twice.
+- **Settings that cannot be read** when the app starts are tried again. If the
+  disk still fails, nothing connects and nothing is written over them, so a proxy
+  or Tor is not left out without a word.
+- While a large creator downloads, the app writes much less to your disk: the
+  whole list went there every two seconds.
+- A creator or post that could not be looked up is tried again by itself, like
+  files that failed. A list of posts that never ends is left.
+- After the clock was set back, downloads waited for hours. In the nights the
+  clocks change, "opens at" was an hour off.
+- When the disk has no room for the list of downloads, the downloads wait and the
+  app says so. Before, the list was lost when the app was closed.
+- A page like "checking your browser" in place of a post's page counts as a
+  failure that can be tried again, not as a file without a link.
+- "Undo" of "Organize" brings every file back also when the disk refused a write
+  in the middle of the run.
 - **Large backups** can be restored. One of a long history (over 8 MB) was
   written, but not taken back. On a computer, an export that fails leaves the
   older file alone.

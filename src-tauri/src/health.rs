@@ -14,6 +14,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::gallery::{self, fold_path};
 use crate::jobs::archive;
+use crate::jobs::extract::is_unpacked;
 use crate::jobs::model::{JobOverrides, JobRequest, PostRef};
 use crate::pawchive::types::FileCategory;
 use crate::settings::{DownloadMode, PreviewOnlyAction};
@@ -334,7 +335,9 @@ impl Health {
         }
         let over = Over(self);
         let cancel = self.cancel.lock().clone();
-        let files = by_path(known);
+        let mut files = by_path(known);
+        // (Unpacked and deleted, as the settings say: neither there nor missing.)
+        files.retain(|saved| !is_unpacked(&saved.path));
         self.status.lock().total = files.len();
         for saved in files {
             seam!("health", saved.path.display());
@@ -619,6 +622,16 @@ mod tests {
         // The other page is as sound as before.
         shelf.damage("comic.cbz", b"picture two");
         assert_eq!(found(&shelf.check()), [0, 1, 0, 0, 0]);
+    }
+
+    #[test]
+    fn a_zip_deleted_once_it_was_unpacked_is_not_missing() {
+        let shelf = shelf();
+        shelf.archive("pack.zip", &[b"picture"], false, "1");
+        std::fs::remove_file(shelf.path("pack.zip")).unwrap();
+        assert_eq!(found(&shelf.check()), [0, 0, 0, 1, 0]);
+        std::fs::create_dir(shelf.path("pack")).unwrap();
+        assert_eq!(found(&shelf.check()), [0, 0, 0, 0, 0]);
     }
 
     /// One bit says that a page has a password: no page of the app's has any.

@@ -31,6 +31,20 @@ pub fn folder_for(archive: &Path) -> PathBuf {
     archive.with_file_name(stem)
 }
 
+/// Whether a saved file is still there. A ZIP that was unpacked and deleted is,
+/// as long as its folder is.
+pub fn is_there(file: &Path) -> bool {
+    file.exists() || is_unpacked(file)
+}
+
+/// Whether only the folder of an archive is left.
+pub fn is_unpacked(file: &Path) -> bool {
+    let zip = file
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("zip"));
+    zip && !file.exists() && folder_for(file).is_dir()
+}
+
 /// An entry's path as the archive's maker meant it. Names not marked UTF-8
 /// are often Shift-JIS (Japanese Windows writes them so); read as the old
 /// DOS code page they turn into noise ("âCâëâXâg"). UTF-8 when the bytes are
@@ -80,12 +94,29 @@ fn open_entry<'a>(
     }
 }
 
+/// What the names of the files begin with that this run of the app unpacks.
+fn part_mark() -> String {
+    format!(".unpacking-{}-", std::process::id())
+}
+
 /// The name of the file being unpacked, until it is whole: one of its own for
 /// each archive, should two go to one folder.
 fn part_name() -> String {
     static UNPACKED: AtomicU32 = AtomicU32::new(0);
     let n = UNPACKED.fetch_add(1, Ordering::Relaxed);
-    format!(".unpacking-{n}.part")
+    format!("{}{n}.part", part_mark())
+}
+
+/// Deletes what an app that was closed in the middle left half unpacked.
+fn clear_parts(folder: &Path) {
+    let ours = part_mark();
+    for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let part = name.starts_with(".unpacking-") && name.ends_with(".part");
+        if part && !name.starts_with(&ours) {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
 }
 
 /// Gives an unpacked file its name, or the first free numbered one: a file
@@ -181,6 +212,7 @@ fn extract_within(
     }
     let target = folder_for(archive);
     fs::create_dir_all(&target)?;
+    clear_parts(&target);
     let part = target.join(part_name());
     let mut total = 0u64;
     for i in 0..zip.len() {
@@ -526,6 +558,40 @@ mod tests {
         assert_eq!(fs::read(&part).unwrap(), b"new");
         place_among(&part, &out, 3).unwrap();
         assert_eq!(fs::read(dir.path().join("a (2).txt")).unwrap(), b"new");
+    }
+
+    #[test]
+    fn only_the_folder_of_an_archive_stands_for_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let [zip, picture] = ["a.ZIP", "b.png"].map(|name| dir.path().join(name));
+        for folder in ["a", "b"] {
+            fs::create_dir(dir.path().join(folder)).unwrap();
+        }
+        assert!(is_there(&zip) && is_unpacked(&zip));
+        assert!(!is_there(&picture) && !is_unpacked(&picture));
+        fs::write(&zip, "z").unwrap();
+        assert!(is_there(&zip) && !is_unpacked(&zip));
+    }
+
+    /// The app was closed while it unpacked: what is half there goes, but not
+    /// what this one is unpacking, nor files of the user.
+    #[test]
+    fn what_was_left_half_unpacked_is_deleted() {
+        let dir = tempfile::tempdir().unwrap();
+        let ours = part_name();
+        for name in [
+            ".unpacking-0-3.part",
+            ".unpacking-7.part",
+            &ours,
+            ".unpacking-0-3.txt",
+        ] {
+            fs::write(dir.path().join(name), "x").unwrap();
+        }
+        clear_parts(dir.path());
+        clear_parts(&dir.path().join("none"));
+        let left = |name: &str| dir.path().join(name).exists();
+        assert!(!left(".unpacking-0-3.part") && !left(".unpacking-7.part"));
+        assert!(left(&ours) && left(".unpacking-0-3.txt"));
     }
 
     #[test]

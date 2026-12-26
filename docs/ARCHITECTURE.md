@@ -57,7 +57,9 @@ Facts this relies on, verified against the live site:
 
 **`net/limiter.rs`** is the politeness policy, shared by every request: at most
 five transfers at once, at least one second between new requests, and a site
-cooldown when Pawchive answers 429 (or 503 with Retry-After). Turns are handed
+cooldown when Pawchive answers 429 (or 503 with Retry-After). The limits are for
+all sites together, a cooldown is for the site that asked: the scheduler passes
+over its files meanwhile. The turns of a site are handed
 out first come, first served. It runs on tokio's clock, so its tests use paused
 time instead of waiting.
 
@@ -86,19 +88,38 @@ texts and archives that make it up.
   with what it has. An archive that lacks files is a failed item, so Retry
   completes it.
 
+- Two jobs are never at the same post or file at the same time (unless they are
+  to fetch again what is there): the second waits, and then finds it saved.
+
 Progress is read from atomic counters, so transfers never lock the queue for
-every chunk. The queue is saved to SQLite every two seconds while it changes,
-and on exit; anything that was transferring when the app stopped goes back to
-pending and resumes from its part file.
+every chunk. The queue is saved to SQLite within two seconds after something
+changed, at once after a press of a button, and on exit; anything that was
+transferring when the app stopped goes back to
+pending and resumes from its part file. A running job is saved whole the less
+often the larger it is (about 1 GB an hour at most). Meanwhile each item that
+comes to an end is noted by itself in the table `job_items`, and reading the
+queue puts the two together, so a killed app forgets nothing it had saved.
+When the disk is too full to save the queue, downloads wait (`Hold::Disk`).
+
+What is saved with the files of a post (its text, web page, metadata, links,
+comments, outside links) is in the table `texts`, by post and not by path: a
+download gets what is missing there and nothing twice, wherever a template or
+Organize puts files. A post in `posts` without a row there was downloaded before
+2.5.0 and counts as having all of them. A row goes when the last file of its post
+is forgotten.
 
 **`store/`** is one SQLite database, `library.db`: settings, the queue, the
-history, the hashes of downloaded files and posts, the watchlist and
-favorites. It runs in WAL mode, so a crash or a killed process leaves it
-whole. A file SQLite cannot read at all (`NotADatabase` or `DatabaseCorrupt`
-on opening) is renamed `library.db.damaged-<time>` and a new library is
-started, with the setup screen and a notice in the window; any other error
+history, the hashes of downloaded files and posts, the texts saved with them, the
+watchlist and favorites. It runs in WAL mode, so a crash or a killed process leaves it
+whole. A file SQLite cannot read (`NotADatabase` or `DatabaseCorrupt`
+on opening), or not all of (`quick_check`), is renamed
+`library.db.damaged-<time>` and a new library is started with the tables that can
+still be read, with a notice in the window, and the setup screen when the settings
+are lost; any other error
 when opening stops the app as before, so a locked library is never set
-aside.
+aside. Settings that cannot be read are not taken for settings never made: after a
+few tries the app starts without any connection (there may be a proxy) and
+refuses to save settings over them.
 
 **`gallery.rs`** is the Library: it groups the recorded files that are still
 on disk into posts and creators (names from the history, else from the folder

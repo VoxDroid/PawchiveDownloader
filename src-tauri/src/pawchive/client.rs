@@ -30,6 +30,29 @@ pub struct PostsPage {
     pub more: Option<bool>,
     /// How many posts there are in all, where the site says it.
     pub total: Option<u64>,
+    /// The ids of what the site sent, also of posts left out here.
+    pub ids: Vec<String>,
+}
+
+/// Notices a list that has no end: a site that sends the same pages again and
+/// again, whatever page is asked for.
+#[derive(Debug, Default)]
+pub struct Repeats {
+    seen: std::collections::HashSet<String>,
+    stale: u32,
+}
+
+impl Repeats {
+    /// Whether this page and the one before brought nothing new. (Just one can
+    /// be the last page, moved on by new posts.)
+    pub fn ends(&mut self, page: &PostsPage) -> bool {
+        let mut new = page.ids.is_empty();
+        for id in &page.ids {
+            new |= self.seen.insert(id.clone());
+        }
+        self.stale = if new { 0 } else { self.stale + 1 };
+        self.stale > 1
+    }
 }
 
 impl PostsPage {
@@ -51,6 +74,7 @@ fn each<T: DeserializeOwned>(items: Vec<serde_json::Value>) -> Vec<T> {
 pub(super) fn read_posts(site: Site, items: Vec<serde_json::Value>) -> PostsPage {
     let sent = items.len();
     let mut seen = std::collections::HashSet::new();
+    let ids = items.iter().map(|i| i["id"].to_string()).collect();
     let posts = each::<RawPost>(items)
         .into_iter()
         .filter(|p| usable_id(&p.id) && usable_id(&p.user))
@@ -62,6 +86,7 @@ pub(super) fn read_posts(site: Site, items: Vec<serde_json::Value>) -> PostsPage
         sent,
         more: None,
         total: None,
+        ids,
     }
 }
 
@@ -583,12 +608,13 @@ impl PawchiveClient {
         let max = max_posts.unwrap_or(usize::MAX);
         let mut offset = 0;
         let mut pages = 0;
+        let mut repeats = Repeats::default();
         loop {
             let page = self
                 .get_creator_page(service, creator_id, offset, query, None, cancel)
                 .await?;
             pages += 1;
-            let full = page.full();
+            let full = page.full() && !repeats.ends(&page);
             let page = page.posts;
             for post in &page {
                 if seen.insert(post.id.clone()) {
@@ -657,7 +683,15 @@ impl PawchiveClient {
                 cancel,
             )
             .await?;
-        Ok(parse_relay_links(&html))
+        let index = parse_relay_links(&html);
+        // The page of a post has its number in many places. Another one ("checking
+        // your browser") says nothing about the links.
+        if index.is_empty() && !html.contains(post_id) {
+            return Err(ApiError::Format {
+                url: page::post(service, creator_id, post_id),
+            });
+        }
+        Ok(index)
     }
 
     pub(super) async fn json<T: DeserializeOwned>(
@@ -1170,6 +1204,20 @@ mod tests {
         assert!(gone.await.unwrap_err().not_found());
     }
 
+    #[test]
+    fn a_list_that_only_repeats_itself_has_ended() {
+        let page = |ids: &[u32]| {
+            let items = ids.iter().map(|id| serde_json::json!({ "id": id }));
+            read_posts(Site::Pawchive, items.collect())
+        };
+        let mut repeats = Repeats::default();
+        // One page moved on by new posts, one with a new post, and none at all.
+        for ids in [&[1, 2][..], &[1, 2], &[2, 3], &[3], &[]] {
+            assert!(!repeats.ends(&page(ids)), "{ids:?}");
+        }
+        assert!(!repeats.ends(&page(&[1])) && repeats.ends(&page(&[2])));
+    }
+
     #[tokio::test]
     async fn asks_for_relay_links_only_where_there_are_some() {
         let (server, client, _) = mock_site().await;
@@ -1183,6 +1231,16 @@ mod tests {
         assert_eq!(server.received_requests().await.unwrap().len(), 1);
         let gone = client.get_relay_index("patreon", "7", "2", &cancel).await;
         assert!(gone.unwrap_err().not_found());
+        // A page without links says that there are none; one that is not the
+        // post's does not.
+        for (id, html, right) in [
+            ("33", "<a href=\"/patreon/user/7/post/33\">Cat</a>", true),
+            ("44", "<title>Checking your browser</title>", false),
+        ] {
+            answers(&server, &format!("/patreon/user/7/post/{id}"), 200, html).await;
+            let index = client.get_relay_index("patreon", "7", id, &cancel).await;
+            assert_eq!(index.is_ok_and(|i| i.is_empty()), right, "{id}");
+        }
     }
 
     #[tokio::test]

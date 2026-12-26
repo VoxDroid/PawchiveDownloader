@@ -72,6 +72,12 @@ pub struct RelayIndex {
     pub older: bool,
 }
 
+impl RelayIndex {
+    pub fn is_empty(&self) -> bool {
+        self.by_path.is_empty() && self.by_name.is_empty()
+    }
+}
+
 pub fn parse_relay_links(html: &str) -> RelayIndex {
     let mut index = RelayIndex::default();
     // Two files can have one name: then it tells neither.

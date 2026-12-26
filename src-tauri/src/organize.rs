@@ -1391,8 +1391,10 @@ fn logs_dir(data_dir: &Path) -> PathBuf {
 }
 
 fn write_line(log: &mut std::fs::File, value: &impl Serialize) -> std::io::Result<()> {
-    let json = serde_json::to_string(value).map_err(std::io::Error::other)?;
-    writeln!(log, "{json}")?;
+    // In one go: a line whose end was not written would take the next one along.
+    let mut line = serde_json::to_string(value).map_err(std::io::Error::other)?;
+    line.push('\n');
+    log.write_all(line.as_bytes())?;
     log.sync_data()
 }
 
@@ -1716,6 +1718,8 @@ struct Log {
     announced: bool,
     /// The lines an undo cut short had carried out.
     undone: HashSet<usize>,
+    /// The file that was being moved when the app was closed, and where to.
+    moving: Option<(PathBuf, PathBuf)>,
 }
 
 impl Log {
@@ -1792,6 +1796,12 @@ fn read_log(path: &Path) -> std::io::Result<Log> {
         }
     }
     log.announced = next.is_some();
+    let back = undoing.and_then(|i: usize| log.lines.get(i));
+    log.moving = match (&next, back) {
+        (_, Some(l)) => Some((l.to.clone(), l.from.clone())),
+        (Some(l), None) => Some((l.from.clone(), l.to.clone())),
+        (None, None) => None,
+    };
     log.lines.extend(next.and_then(Logged::happened));
     // Cut short in the middle of one file: the disk tells where it is.
     let there = |path: &Path| std::fs::symlink_metadata(path).is_ok();
@@ -1801,6 +1811,19 @@ fn read_log(path: &Path) -> std::io::Result<Log> {
             .is_some_and(|l| there(&l.from) && !there(&l.to))
     }));
     Ok(log)
+}
+
+/// Removes the half copy that a run or an undo left when the app was closed in
+/// the middle of a move to another drive: as large as a video, and nobody knows
+/// it. Not when it could be all there is of the file.
+pub fn clear_half(data_dir: &Path) {
+    let last = logs(data_dir).into_iter().next();
+    let log = last.and_then(|(path, _)| read_log(&path).ok());
+    if let Some((from, to)) = log.and_then(|log| log.moving) {
+        if from.is_file() {
+            let _ = std::fs::remove_file(part_of(&to));
+        }
+    }
 }
 
 pub fn undo_info(data_dir: &Path) -> Option<UndoInfo> {
@@ -1853,6 +1876,7 @@ pub fn undo(core: &Core, progress: impl Fn(u32)) -> Result<Report, String> {
     let Some((path, _)) = last_log(&core.data_dir) else {
         return Err("nothing-to-undo".into());
     };
+    clear_half(&core.data_dir);
     seam!("undo-read", path.display());
     let log = read_log(&path).map_err(|e| e.to_string())?;
     let steps = log.steps();
@@ -1865,6 +1889,7 @@ pub fn undo(core: &Core, progress: impl Fn(u32)) -> Result<Report, String> {
         marked,
         announced,
         undone: already,
+        ..
     } = log;
     if announced {
         // Settled before anything moves: a line like the others if it
@@ -4314,6 +4339,44 @@ mod tests {
         let report = apply(&core, &[gone], &[], &[&root], |_| {}).unwrap();
         assert_eq!((report.moved, report.failed.len()), (0, 1));
         assert_eq!(undo_info(&core.data_dir), Some(before));
+    }
+
+    /// The app was closed while a video was copied to another drive.
+    #[test]
+    fn a_half_copy_is_removed_at_the_next_start_or_undo() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_in(dir.path());
+        let root = dir.path().join("files");
+        let (from, to) = (root.join("a.png"), root.join("new/a.png"));
+        let half = part_of(&to);
+        let back = part_of(&from);
+        let log = logs_dir(&core.data_dir).join("5.jsonl");
+        clear_half(&core.data_dir);
+        write(&from, b"whole");
+        std::fs::create_dir_all(log.parent().unwrap()).unwrap();
+        let start = |lines: &[serde_json::Value]| {
+            let lines: Vec<String> = lines.iter().map(|l| l.to_string()).collect();
+            std::fs::write(&log, lines.join("\n")).unwrap();
+        };
+        let head = serde_json::json!({ "roots": [root] });
+        let line = serde_json::json!({ "from": from, "to": to, "size": 5 });
+        let next = serde_json::json!({ "next": line });
+        write(&half, b"who");
+        start(&[head.clone(), next.clone()]);
+        clear_half(&core.data_dir);
+        assert!(!half.exists() && from.exists());
+        // It could be all there is.
+        write(&half, b"who");
+        std::fs::remove_file(&from).unwrap();
+        clear_half(&core.data_dir);
+        assert!(half.exists());
+        // On the way back.
+        write(&to, b"whole");
+        write(&back, b"who");
+        start(&[head, line, serde_json::json!({ "undo": 0 })]);
+        assert_eq!(undo(&core, |_| {}).unwrap().moved, 1);
+        assert!(!back.exists() && !to.exists());
+        assert_eq!(std::fs::read(&from).unwrap(), b"whole");
     }
 
     /// Moved back by hand before the undo: that is what was wanted.

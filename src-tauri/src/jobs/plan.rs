@@ -1,7 +1,6 @@
 //! Turns posts into download items.
 
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
 use std::sync::LazyLock;
 
 use chrono::Datelike;
@@ -313,6 +312,7 @@ fn base_item(post: &Post, id: String, label: String, path: String, kind: ItemKin
         waits: 0,
         failed_at: None,
         auto_retries: 0,
+        hopeless: false,
         passwords: Vec::new(),
         force: false,
         date: None,
@@ -412,7 +412,23 @@ pub fn plan_post(
     known: &HashSet<String>,
     now_ms: i64,
 ) -> Vec<Item> {
-    let mut items = plan_items(post, creator, options, file_indexes, known, now_ms);
+    let texts = HashSet::new();
+    plan_known(post, creator, options, file_indexes, known, &texts, now_ms)
+}
+
+/// `plan_post` for a post that has these kinds of text already (see
+/// `Store::texts_of`), wherever they are now: where all its files are there,
+/// too, those are not saved again.
+pub fn plan_known(
+    post: &Post,
+    creator: Option<&CreatorInfo>,
+    options: &JobOptions,
+    file_indexes: Option<&[u32]>,
+    known: &HashSet<String>,
+    texts: &HashSet<String>,
+    now_ms: i64,
+) -> Vec<Item> {
+    let mut items = plan_items(post, creator, options, file_indexes, known, texts, now_ms);
     let sizes = options.filter.sizes().filter(|_| file_indexes.is_none());
     for item in &mut items {
         item.date = date_of(post, options);
@@ -443,6 +459,35 @@ fn file_mark(file: &PostFile) -> String {
 fn text_mark(post: &Post) -> String {
     let text = format!("{}\n{}", post.title, html_to_text(&post.content_html));
     format!("text:{}", hex::encode(Sha256::digest(text.as_bytes())))
+}
+
+/// Which kind of text (see `TEXT_KINDS`) is saved under this name.
+fn text_kind(name: &str) -> Option<&'static str> {
+    match name {
+        "content.txt" => Some("text"),
+        "content.html" => Some("html"),
+        "post.json" => Some("metadata"),
+        "links.txt" => Some("links"),
+        _ => None,
+    }
+}
+
+/// The kinds of text an item saves with its post: an archive several.
+pub fn texts_of(item: &Item) -> Vec<&'static str> {
+    match &item.kind {
+        ItemKind::Comments { .. } => vec!["comments"],
+        ItemKind::External { .. } => vec!["outside"],
+        ItemKind::Zip { entries, .. } => {
+            let texts = entries.iter().filter(|e| e.text.is_some());
+            texts.filter_map(|e| text_kind(&e.name)).collect()
+        }
+        // (Those of an older version are not the post's.)
+        ItemKind::Text { .. } if !item.id.contains(":older:") => {
+            let name = item.id.rsplit(':').next();
+            name.and_then(text_kind).into_iter().collect()
+        }
+        _ => Vec::new(),
+    }
 }
 
 /// The files older versions of a post had and the newer ones have not, and
@@ -551,6 +596,7 @@ fn plan_items(
     options: &JobOptions,
     file_indexes: Option<&[u32]>,
     known: &HashSet<String>,
+    saved_texts: &HashSet<String>,
     now_ms: i64,
 ) -> Vec<Item> {
     let chosen: Vec<&PostFile> = match file_indexes {
@@ -604,16 +650,7 @@ fn plan_items(
     // The id goes into a file name here, so it is cleaned like one: an id
     // such as `../x` must not lead out of the download folder.
     let safe_id = sanitize_segment(&post.id, "post");
-    let text_name = |name: &str| match shared_folder {
-        true => format!("{safe_id}_{name}"),
-        false => name.to_string(),
-    };
-    // Files that are all here have their texts beside them, unless those were
-    // not wanted then, or failed. (Files moved elsewhere get no folder with
-    // nothing but texts.)
-    let dir = Path::new(&options.download_dir).join(&folder);
-    let wanted =
-        |name: &str| !already_saved || (dir.is_dir() && !dir.join(text_name(name)).exists());
+    let wanted = |kind: &str| !already_saved || !saved_texts.contains(kind);
     // (A post can be nothing but a video from elsewhere.)
     let has_content = post.embed.is_some() || !html_to_text(&post.content_html).is_empty();
     // The thumbnail mode always keeps the description, like KemonoDownloader's.
@@ -624,18 +661,22 @@ fn plan_items(
     };
     if has_content {
         texts = post_texts(post, content);
-        texts.retain(|(name, _)| wanted(name));
+        texts.retain(|(name, _)| text_kind(name).is_some_and(wanted));
     }
-    if options.save_metadata {
+    if options.save_metadata && wanted("metadata") {
         texts.push(("post.json", metadata_json(post, creator)));
     }
-    if options.save_links && options.mode != DownloadMode::Links && wanted("links.txt") {
+    if options.save_links && options.mode != DownloadMode::Links && wanted("links") {
         if let Some(text) = links_text(&post.title, &post.url, &post.links, &post.passwords) {
             texts.push(("links.txt", text));
         }
     }
     let text_item = |name: &str, text: &String| {
-        let file = text_name(name);
+        let file = if shared_folder {
+            format!("{safe_id}_{name}")
+        } else {
+            name.to_string()
+        };
         base_item(
             post,
             format!("{}:{name}", post.id),
@@ -656,7 +697,7 @@ fn plan_items(
     });
 
     // Comments are fetched when the item runs; next to an archive.
-    let comments = (options.save_comments && !already_saved).then(|| {
+    let comments = (options.save_comments && wanted("comments")).then(|| {
         let path = if let Some(archive) = &archive {
             sanitize_path(&format!("{archive} - comments.txt"))
         } else if shared_folder {
@@ -685,8 +726,9 @@ fn plan_items(
     // folder of their own: next to the archive in ZIP mode. Also when all of
     // the post is there already: this may be new to it.
     let older = (options.save_older && !thumbnails && post.may_have_older()).then(|| {
+        // (Cleaned once more, a long name would become that of another folder.)
         let folder = if let Some(archive) = &archive {
-            format!("{archive} - older versions")
+            sanitize_path(&format!("{archive} - older versions"))
         } else if shared_folder {
             in_folder(&format!("{safe_id}_older versions"))
         } else {
@@ -697,7 +739,7 @@ fn plan_items(
             post,
             format!("{}:older", post.id),
             "versions.txt".into(),
-            sanitize_path(&format!("{folder}/versions.txt")),
+            format!("{folder}/versions.txt"),
             ItemKind::Older {
                 title: post.title.clone(),
                 url: post.url.clone(),
@@ -710,7 +752,7 @@ fn plan_items(
 
     // Files the post shares on Mega, Google Drive and other hosts.
     let mut outside: Vec<Item> = Vec::new();
-    if options.download_links && !already_saved {
+    if options.download_links && wanted("outside") {
         let base = if let Some(archive) = &archive {
             sanitize_path(&format!("{archive} - links"))
         } else {
@@ -985,6 +1027,7 @@ pub fn announcements_item(options: &JobOptions, creator: &CreatorInfo, now_ms: i
         waits: 0,
         failed_at: None,
         auto_retries: 0,
+        hopeless: false,
         passwords: Vec::new(),
         force: false,
         date: None,
@@ -1453,33 +1496,64 @@ mod tests {
         assert!(items.iter().all(|i| i.label != "content.txt"));
     }
 
+    /// Texts are saved once with a post, whatever the folders are called by now;
+    /// those it has not come, also where all its files are there.
     #[test]
-    fn missing_texts_are_saved_beside_files_that_are_there() {
-        let dir = tempfile::tempdir().unwrap();
+    fn only_texts_a_post_has_not_are_saved_beside_files_that_are_there() {
         let mut p = post();
-        p.links = vec!["https://mega.nz/file/a#b".into()];
+        p.links = vec!["https://mega.nz/file/abcdefgh#ijklmnop".into()];
         let known: HashSet<String> = p.files.iter().filter_map(|f| f.hash.clone()).collect();
         p.files.retain(|f| f.hash.is_some());
-        let mut opts = options(|s| {
-            s.save_content = ContentFormat::Txt;
+        let opts = options(|s| {
+            s.save_content = ContentFormat::Both;
+            s.save_metadata = true;
             s.save_links = true;
+            s.save_comments = true;
+            s.download_outside_links = true;
         });
-        opts.download_dir = dir.path().to_string_lossy().into_owned();
-        let texts = || -> Vec<String> {
-            let items = plan_post(&p, None, &opts, None, &known, 0);
-            let of = |i: &Item| matches!(i.kind, ItemKind::Text { .. }).then(|| i.path.clone());
-            items.iter().filter_map(of).collect()
+        let planned = |known: &HashSet<String>, has: &[&str]| -> Vec<&str> {
+            let has = has.iter().map(|k| k.to_string()).collect();
+            let items = plan_known(&p, None, &opts, None, known, &has, 0);
+            items.iter().flat_map(texts_of).collect()
         };
-        // The files are somewhere else: no folder with only texts in it.
-        assert_eq!(texts(), Vec::<String>::new());
-        let ctx = cleaned_context(&p, None, None, &opts, 0);
-        let folder = build_folder_path(&opts.folder_template, &ctx);
-        let there = dir.path().join(&folder);
-        std::fs::create_dir_all(&there).unwrap();
-        let both = ["content.txt", "links.txt"].map(|name| format!("{folder}/{name}"));
-        assert_eq!(texts(), both);
-        std::fs::write(there.join("content.txt"), "as it was").unwrap();
-        assert_eq!(texts(), both[1..]);
+        let all = crate::store::TEXT_KINDS;
+        assert_eq!(planned(&known, &[]), all);
+        assert_eq!(
+            planned(&known, &["text", "links", "outside"]),
+            ["html", "metadata", "comments"]
+        );
+        assert_eq!(planned(&known, &all), Vec::<&str>::new());
+        // With a file to come its texts do, too: both may have been deleted.
+        assert_eq!(planned(&HashSet::new(), &all), all);
+    }
+
+    /// With a long name, too.
+    #[test]
+    fn older_versions_are_in_the_folder_of_their_post() {
+        let mut p = post();
+        p.title = "Cat ".repeat(30);
+        p.edited = Some("2026-02-02T00:00:00".into());
+        let name = "Aster Vale ".repeat(5);
+        let creator = CreatorInfo {
+            service: "patreon".into(),
+            id: "9".into(),
+            name,
+        };
+        for template in ["{creator}/{title} [{post_id}]", "{creator}"] {
+            let opts = options(|s| {
+                s.save_older = true;
+                s.folder_template = template.into();
+            });
+            let items = plan_post(&p, Some(&creator), &opts, None, &HashSet::new(), 0);
+            let list = items.last().unwrap();
+            assert!(matches!(list.kind, ItemKind::Older { .. }), "{items:?}");
+            let folder = items[0].path.rsplit_once('/').unwrap().0;
+            assert!(
+                list.path.starts_with(&format!("{folder}/")),
+                "{}",
+                list.path
+            );
+        }
     }
 
     #[test]
@@ -1511,11 +1585,11 @@ mod tests {
         );
         assert_eq!(items.len(), 2);
         // All there already: each file says so and no archive is planned.
-        let items = plan_post(&p, None, &opts, None, &known, 0);
+        let texts = crate::store::TEXT_KINDS.map(str::to_string).into();
+        let items = plan_known(&p, None, &opts, None, &known, &texts, 0);
         let labels: Vec<_> = items.iter().map(|i| i.label.as_str()).collect();
-        assert_eq!(labels, ["a.png", "v.mp4", "post.json"]);
+        assert_eq!(labels, ["a.png", "v.mp4"]);
         assert_eq!(items[0].skip_reason, Some(SkipReason::Duplicate));
-        assert_eq!(items[2].status, ItemStatus::Pending);
         // Previews in an archive carry no thumbnail to fall back to.
         let mut p = post();
         p.files[0].thumbnail_url = Some("https://img.pawchive.pw/t.jpg".into());

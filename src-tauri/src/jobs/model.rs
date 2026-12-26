@@ -374,6 +374,9 @@ pub struct Item {
     /// Automatic retries it has had.
     #[serde(default)]
     pub auto_retries: u32,
+    /// It failed for a reason that stays: a link that leads nowhere.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hopeless: bool,
     /// Passwords found in the post, for unpacking archives.
     #[serde(default)]
     pub passwords: Vec<String>,
@@ -592,6 +595,16 @@ pub struct Job {
     pub asked: JobOverrides,
     #[serde(default, skip_serializing_if = "Picks::is_empty")]
     pub picks: Picks,
+    /// Times its lookup was tried again by itself after it failed.
+    #[serde(default)]
+    pub lookups: u32,
+    /// The site does not have what was asked for.
+    #[serde(default)]
+    pub gone: bool,
+    /// Items that were over before the app was closed, of posts still to be
+    /// planned again: by their ids, as they were.
+    #[serde(skip)]
+    pub noted: BTreeMap<String, Item>,
 }
 
 /// Up to when a creator is downloaded without a gap.
