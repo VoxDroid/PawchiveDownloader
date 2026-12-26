@@ -8,6 +8,7 @@
 
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
+use std::ffi::OsString;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
@@ -125,26 +126,69 @@ fn place_under(dir: &str, path: &str) -> Option<String> {
     portable(&place).then_some(place)
 }
 
-/// The file at a place under `dir`, when it is there.
-fn file_at(dir: &Path, place: &str) -> Option<String> {
-    if !portable(place) {
-        return None;
-    }
-    let mut path: PathBuf = dir.to_path_buf();
-    path.extend(place.split('/'));
-    (path.is_file() || is_unpacked(&path)).then(|| path.to_string_lossy().into_owned())
+/// Looks whether files are there, reading each folder once: asking for every
+/// file of a large library by itself takes many times as long.
+#[derive(Default)]
+struct Folders {
+    listed: HashMap<PathBuf, Option<HashSet<OsString>>>,
+    /// Files just seen to be there, not to be asked for again.
+    seen: HashSet<PathBuf>,
 }
 
-/// `file_at` for many places, several at once: a large library has hundreds
-/// of thousands.
-fn files_at<'a>(dir: &Path, places: &[&'a str]) -> HashMap<&'a str, Option<String>> {
+impl Folders {
+    /// The files of a folder, none where there is no such folder.
+    fn list(folder: &Path) -> Option<HashSet<OsString>> {
+        match std::fs::read_dir(folder) {
+            Ok(entries) => Some(
+                entries
+                    .flatten()
+                    .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+                    .map(|e| e.file_name())
+                    .collect(),
+            ),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+            Err(_) => Some(HashSet::new()),
+        }
+    }
+
+    fn has_file(&mut self, path: &Path) -> bool {
+        let (Some(folder), Some(name)) = (path.parent(), path.file_name()) else {
+            return false;
+        };
+        if !self.listed.contains_key(folder) {
+            self.listed.insert(folder.to_path_buf(), Self::list(folder));
+        }
+        // A name the list does not have as written is asked for: in another
+        // case, behind a link, or in a folder that cannot be listed.
+        self.listed[folder]
+            .as_ref()
+            .is_some_and(|names| names.contains(name) || path.is_file())
+    }
+
+    /// Whether a saved file is still there (see `is_there`).
+    fn has_saved(&mut self, path: &Path) -> bool {
+        self.seen.contains(path) || self.has_file(path) || is_unpacked(path)
+    }
+}
+
+/// The files at these places under `dir` that are there, several folders
+/// looked into at once.
+fn files_at<'a>(dir: &Path, mut places: Vec<&'a str>) -> HashMap<&'a str, Option<String>> {
+    // (Those of one folder after each other.)
+    places.sort_unstable();
     let each = places.len().div_ceil(8).max(1);
     std::thread::scope(|scope| {
         let parts: Vec<_> = places
             .chunks(each)
             .map(|part| {
                 scope.spawn(move || {
-                    let found = part.iter().map(|p| (*p, file_at(dir, p)));
+                    let mut folders = Folders::default();
+                    let found = part.iter().map(|place| {
+                        let mut path = dir.to_path_buf();
+                        path.extend(place.split('/'));
+                        let there = portable(place) && folders.has_saved(&path);
+                        (*place, there.then(|| path.to_string_lossy().into_owned()))
+                    });
                     found.collect::<Vec<_>>()
                 })
             })
@@ -178,9 +222,14 @@ fn copies_in(conn: &Connection, hash: &str) -> rusqlite::Result<Vec<(String, Str
 }
 
 /// Whether a record is right: its file is there, and nobody else's by now.
-fn holds(conn: &Connection, post: &str, path: &str) -> rusqlite::Result<bool> {
+fn holds(
+    conn: &Connection,
+    folders: &mut Folders,
+    post: &str,
+    path: &str,
+) -> rusqlite::Result<bool> {
     let owned = owner_in(conn, path)?.is_none_or(|o| o == post);
-    Ok(owned && crate::jobs::extract::is_there(Path::new(path)))
+    Ok(owned && folders.has_saved(Path::new(path)))
 }
 
 /// Writes down the record of a content, or a copy of it.
@@ -202,7 +251,12 @@ fn write_record(
 
 /// Takes note of a file that was looked at: its content is what was said.
 /// Whether it was news.
-fn note(conn: &Connection, file: &KnownFile, at: i64) -> rusqlite::Result<bool> {
+fn note(
+    conn: &Connection,
+    folders: &mut Folders,
+    file: &KnownFile,
+    at: i64,
+) -> rusqlite::Result<bool> {
     let KnownFile { hash, post, path } = file;
     let owner = owner_in(conn, path)?;
     let here = |of: &(String, String)| {
@@ -215,7 +269,7 @@ fn note(conn: &Connection, file: &KnownFile, at: i64) -> rusqlite::Result<bool> 
         return Ok(false);
     }
     let right = match &record {
-        Some((post, path)) => holds(conn, post, path)?.then_some(post),
+        Some((post, path)) => holds(conn, folders, post, path)?.then_some(post),
         None => None,
     };
     let copy = match right {
@@ -226,7 +280,7 @@ fn note(conn: &Connection, file: &KnownFile, at: i64) -> rusqlite::Result<bool> 
             let mine = |of: &&(String, String)| of.0 == *post;
             let mut has = false;
             for of in copies.iter().filter(mine) {
-                has |= holds(conn, &of.0, &of.1)?;
+                has |= holds(conn, folders, &of.0, &of.1)?;
             }
             if first == post || has {
                 return Ok(false);
@@ -242,7 +296,13 @@ fn note(conn: &Connection, file: &KnownFile, at: i64) -> rusqlite::Result<bool> 
 
 /// Takes a record of a backup whose file is there, where nothing says
 /// otherwise here.
-fn take(conn: &Connection, copy: bool, file: (&str, &str, &str), at: i64) -> rusqlite::Result<()> {
+fn take(
+    conn: &Connection,
+    folders: &mut Folders,
+    copy: bool,
+    file: (&str, &str, &str),
+    at: i64,
+) -> rusqlite::Result<()> {
     let (hash, post, path) = file;
     // Another post's file is there now.
     if owner_in(conn, path)?.is_some_and(|o| o != post) {
@@ -256,7 +316,7 @@ fn take(conn: &Connection, copy: bool, file: (&str, &str, &str), at: i64) -> rus
         return Ok(());
     }
     let right = match &record {
-        Some((post, path)) => holds(conn, post, path)?,
+        Some((post, path)) => holds(conn, folders, post, path)?,
         None => false,
     };
     write_record(conn, copy || right, file, at)?;
@@ -279,7 +339,12 @@ fn add_post(conn: &Connection, key: &str, title: &str, at: i64) -> rusqlite::Res
 
 /// Whether every file of a post is known: saved somewhere, or with
 /// `own_copies` (complete folders) saved for this post.
-fn all_known(conn: &Connection, post: &WholePost, own_copies: bool) -> rusqlite::Result<bool> {
+fn all_known(
+    conn: &Connection,
+    folders: &mut Folders,
+    post: &WholePost,
+    own_copies: bool,
+) -> rusqlite::Result<bool> {
     for hash in &post.hashes {
         let mut of = record_in(conn, hash)?.into_iter().collect::<Vec<_>>();
         if own_copies {
@@ -288,7 +353,7 @@ fn all_known(conn: &Connection, post: &WholePost, own_copies: bool) -> rusqlite:
         }
         let mut known = false;
         for (post, path) in &of {
-            known |= holds(conn, post, path)?;
+            known |= holds(conn, folders, post, path)?;
         }
         if !known {
             return Ok(false);
@@ -312,12 +377,15 @@ impl Store {
         let mut conn = self.conn.lock();
         let tx = conn.transaction().map_err(err)?;
         let mut done = Remembered::default();
+        let mut folders = Folders::default();
+        let paths = files.iter().map(|(f, _)| PathBuf::from(&f.path));
+        folders.seen.extend(paths);
         for (file, at) in files {
-            done.files += u32::from(note(&tx, file, *at).map_err(err)?);
+            done.files += u32::from(note(&tx, &mut folders, file, *at).map_err(err)?);
         }
         for post in posts {
             let new = !has_post(&tx, &post.key).map_err(err)?;
-            if new && all_known(&tx, post, own_copies).map_err(err)? {
+            if new && all_known(&tx, &mut folders, post, own_copies).map_err(err)? {
                 // (First: without a word of its texts it would count as one
                 // downloaded before they were noted.)
                 texts_in(&tx, &post.key)
@@ -417,9 +485,8 @@ impl Store {
     pub fn restore_library(&self, rows: &LibraryRows, dir: &Path) -> Result<Restored> {
         let all = || rows.files.iter().chain(&rows.copies);
         let places: HashSet<&str> = all().map(|f| &*f.0).collect();
-        let places: Vec<&str> = places.into_iter().collect();
         // (Looked for before the library is held.)
-        let found = files_at(dir, &places);
+        let found = files_at(dir, places.iter().copied().collect());
         let mut done = Restored {
             files: places.len() as u32,
             found: found.values().flatten().count() as u32,
@@ -443,6 +510,10 @@ impl Store {
         };
         let mut conn = self.conn.lock();
         let tx = conn.transaction().map_err(err)?;
+        let mut folders = Folders::default();
+        folders
+            .seen
+            .extend(found.values().flatten().map(PathBuf::from));
         for (list, copy) in [(&rows.files, false), (&rows.copies, true)] {
             for FileRow(place, hash, post, at) in list {
                 let Some(path) = &found[&**place] else {
@@ -451,7 +522,7 @@ impl Store {
                 if hash.is_empty() || PostRef::from_key(post).is_none() {
                     continue;
                 }
-                take(&tx, copy, (hash, post, path), *at).map_err(err)?;
+                take(&tx, &mut folders, copy, (hash, post, path), *at).map_err(err)?;
             }
         }
         // (The texts first: a post here without any counts as having all.)
