@@ -86,6 +86,19 @@ test('words that are cut off say themselves in full', async ({ page }) => {
   await expect(tip(page)).toHaveCount(0);
 });
 
+test('so do words that are cut off after two lines', async ({ page }) => {
+  // (A narrow window gives the titles of posts two lines.)
+  await page.setViewportSize({ width: 420, height: 700 });
+  await begin(page, '/?layout=standard');
+  await openLink(page, CREATOR);
+  const title = page.locator('.viewport .title').first();
+  await expect(title).toBeVisible();
+  const long = 'A title of a post with more words than two lines have room for '.repeat(4).trim();
+  await title.evaluate((el, words) => (el.textContent = words), long);
+  await title.hover();
+  await expect(tip(page)).toHaveText(long);
+});
+
 test('a search says what it is, also without a result', async ({ page }) => {
   await answer(page, { get_recent_posts: { value: { posts: [], downloaded: [], total: 0 } } });
   await begin(page);
