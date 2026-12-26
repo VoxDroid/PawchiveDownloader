@@ -116,6 +116,9 @@
             : 'none',
   );
 
+  /** (Removed here or in the browser, it is not paired any more.) */
+  const greeted = $derived(pairings.find((p) => p.id === welcomed?.id));
+
   async function pair() {
     welcomed = null;
     // Pairing is offered only while the bridge is known to run.
@@ -141,7 +144,6 @@
   const showError = (e: unknown) => toast(describeError(e), 'error');
 
   async function revoke(p: BridgePairing) {
-    if (welcomed?.id === p.id) welcomed = null;
     status = await api.bridgeRevoke(p.id);
   }
 
@@ -242,11 +244,11 @@
           </Button>
         </div>
       </div>
-    {:else if welcomed}
+    {:else if greeted}
       <div class="welcome" transition:slide={{ duration: 200 }}>
         <Icon name="checkCircle" size={22} />
         <div>
-          <strong>{t('bridge.pairedToast', { browser: browserOf(welcomed).name })}</strong>
+          <strong>{t('bridge.pairedToast', { browser: browserOf(greeted).name })}</strong>
           <span>{t('bridge.pairedBody')}</span>
         </div>
         <IconButton icon="close" label={t('common.close')} onclick={() => (welcomed = null)} />

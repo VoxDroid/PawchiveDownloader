@@ -366,6 +366,13 @@ impl Fetcher {
         if let Some(site) = self.client.media_down(url) {
             return Err(FetchError::ServerDown(site));
         }
+        if let Some(sizes) = sizes.filter(|_| existing == 0 && outside.is_none()) {
+            match self.size_of(url, cancel).await? {
+                Some(total) if !sizes.allow(total) => return Err(FetchError::Size),
+                // (Called off meanwhile, the next step notices.)
+                _ => drop(self.client.limiter.pace(url, cancel).await),
+            }
+        }
         let answer = async {
             match request.send().await {
                 Ok(response) => Ok(response),
@@ -512,6 +519,38 @@ impl Fetcher {
         }
         progress.total.store(written, Ordering::Relaxed);
         Ok((written, offered))
+    }
+
+    /// How large a file is, asked for with its first byte. Megabytes of it would
+    /// be on their way before the answer to a request for all of it can be
+    /// refused. None where the server does not say: then the download tells.
+    async fn size_of(
+        &self,
+        url: &str,
+        cancel: &CancellationToken,
+    ) -> Result<Option<u64>, FetchError> {
+        let request = self
+            .client
+            .http()
+            .get(self.client.target(url))
+            .header("Accept", "*/*")
+            .header("Accept-Encoding", "identity")
+            .header("Range", "bytes=0-0");
+        let answer = tokio::select! {
+            r = request.send() => r,
+            _ = cancel.cancelled() => return Err(FetchError::Cancelled),
+        };
+        let Ok(answer) = answer else {
+            return Ok(None);
+        };
+        let header = |name: &str| answer.headers().get(name).and_then(|v| v.to_str().ok());
+        let status = answer.status().as_u16();
+        let limiter = &self.client.limiter;
+        if let Some(cooldown) = limiter.note(url, status, header("retry-after")) {
+            return Err(FetchError::RateLimited(cooldown));
+        }
+        let range = header("content-range").filter(|_| status == 206);
+        Ok(range.and_then(content_range_total))
     }
 
     /// Drops what is there; the error makes the next try start over.
@@ -801,6 +840,57 @@ mod tests {
             .await;
         assert_eq!(result, Ok(0));
         assert!(!FetchError::Size.retryable() && !FetchError::Size.missing());
+    }
+
+    /// Refused after a look at one byte: nobody asks for the file itself.
+    #[tokio::test]
+    async fn a_file_of_a_size_not_wanted_is_not_asked_for() {
+        use wiremock::{matchers::header, Mock, ResponseTemplate};
+        let dir = tempfile::tempdir().unwrap();
+        let part = dir.path().join("a.part");
+        let progress = Progress::default();
+        let server = wiremock::MockServer::start().await;
+        let first = ResponseTemplate::new(206)
+            .insert_header("content-range", "bytes 0-0/9")
+            .set_body_bytes(vec![7]);
+        Mock::given(header("range", "bytes=0-0"))
+            .respond_with(first)
+            .with_priority(1)
+            .mount(&server)
+            .await;
+        Mock::given(wiremock::matchers::any())
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(vec![7; 9]))
+            .mount(&server)
+            .await;
+        let f = fetcher(0);
+        let url = server.uri();
+        let ask = |max, cancel: CancellationToken| {
+            let (f, url, part, progress) = (&f, &url, &part, &progress);
+            async move {
+                let sizes = Some(Sizes { min: 0, max });
+                f.fetch_sized(url, part, "a.bin", sizes, progress, &cancel)
+                    .await
+            }
+        };
+        let asked = || async { server.received_requests().await.unwrap().len() };
+        assert_eq!(ask(8, Default::default()).await, Err(FetchError::Size));
+        assert_eq!(asked().await, 1);
+        assert_eq!(ask(9, Default::default()).await, Ok(9));
+        assert_eq!(asked().await, 3);
+        std::fs::remove_file(&part).unwrap();
+        let cancel = CancellationToken::new();
+        cancel.cancel();
+        assert_eq!(ask(9, cancel).await, Err(FetchError::Cancelled));
+
+        // The site asks for a pause, or is not there.
+        let busy = answering(ResponseTemplate::new(429)).await.uri();
+        for (url, limited) in [(&busy[..], true), ("http://127.0.0.1:9/x", false)] {
+            let sizes = Some(Sizes { min: 0, max: 9 });
+            let cancel = CancellationToken::new();
+            let result = f.fetch_sized(url, &part, "a.bin", sizes, &progress, &cancel);
+            let told = matches!(result.await, Err(FetchError::RateLimited(_)));
+            assert_eq!(told, limited);
+        }
     }
 
     #[tokio::test]
