@@ -560,6 +560,24 @@ test.describe('on a computer', () => {
     await expect(toast(page, 'That file is not a Pawchive Downloader backup')).toBeVisible();
   });
 
+  test('while one of them is busy, the other waits', async ({ page }) => {
+    const save = section(page, 'data').getByRole('button', { name: 'Save backup' });
+    const restore = section(page, 'data').getByRole('button', { name: 'Restore' });
+    await pick(page, 'C:\\backup.json');
+    const saved = await late(page, 'export_backup', { value: { outside: 0, gone: 0 } });
+    await save.click();
+    await expect(save).toHaveAttribute('aria-disabled', 'true');
+    await expect(restore).toBeDisabled();
+    await saved();
+    await expect(restore).toBeEnabled();
+    const restored = await late(page, 'import_backup', { fail: 'not-a-backup' });
+    await restore.click();
+    await expect(restore).toHaveAttribute('aria-disabled', 'true');
+    await expect(save).toBeDisabled();
+    await restored();
+    await expect(save).toBeEnabled();
+  });
+
   test('restoring says how many downloaded files were found', async ({ page }) => {
     const restore = section(page, 'data').getByRole('button', { name: 'Restore' });
     const dialog = page.getByRole('dialog', { name: 'Backup restored' });

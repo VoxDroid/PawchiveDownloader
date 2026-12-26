@@ -197,6 +197,9 @@
     if (!proxyError) set('proxy', { mode: 'custom', url: proxyUrl.trim() });
   }
 
+  /** With a very large library, either takes a while. */
+  let backingUp = $state<'save' | 'restore' | null>(null);
+
   async function exportBackup() {
     const path = await pickSavePath(
       t('settings.backupSave'),
@@ -204,6 +207,7 @@
       [{ name: 'JSON', extensions: ['json'] }],
     );
     if (!path) return;
+    backingUp = 'save';
     try {
       const { outside, gone } = await api.exportBackup(path);
       toast(t('settings.backupSaved'), 'success');
@@ -211,6 +215,8 @@
       if (gone) toast(t('settings.backupGone', { count: gone }), 'warning');
     } catch (e) {
       toast(describeError(e), 'error');
+    } finally {
+      backingUp = null;
     }
   }
 
@@ -223,6 +229,7 @@
       { name: 'JSON', extensions: ['json'] },
     ]);
     if (!path) return;
+    backingUp = 'restore';
     try {
       const r = await api.importBackup(path);
       toast(t('settings.backupRestored', { ...r }), 'success');
@@ -236,6 +243,8 @@
             ? t('settings.backupTooLarge')
             : describeError(e);
       toast(said, 'error');
+    } finally {
+      backingUp = null;
     }
   }
 
@@ -1117,8 +1126,24 @@
       <Button size="sm" icon="import" onclick={importFile}>{t('common.import')}</Button>
     </SettingRow>
     <SettingRow label={t('settings.backup')} description={t('settings.backupHint')}>
-      <Button size="sm" icon="export" onclick={exportBackup}>{t('settings.backupSave')}</Button>
-      <Button size="sm" icon="import" onclick={restoreBackup}>{t('settings.backupRestore')}</Button>
+      <Button
+        size="sm"
+        icon="export"
+        loading={backingUp === 'save'}
+        disabled={backingUp === 'restore'}
+        onclick={exportBackup}
+      >
+        {t('settings.backupSave')}
+      </Button>
+      <Button
+        size="sm"
+        icon="import"
+        loading={backingUp === 'restore'}
+        disabled={backingUp === 'save'}
+        onclick={restoreBackup}
+      >
+        {t('settings.backupRestore')}
+      </Button>
     </SettingRow>
     <!-- On Android the app's own folder is out of reach of file managers. -->
     {#if !android}

@@ -145,6 +145,9 @@ type Listed = HashMap<OsString, u64>;
 #[derive(Default)]
 struct Folders {
     listed: HashMap<PathBuf, Option<Listed>>,
+    /// Folders that are not there, so nothing in them is looked for: a backup
+    /// can name thousands of posts of a creator who was not copied.
+    absent: HashSet<PathBuf>,
     /// Files just seen to be there, not to be asked for again.
     seen: HashSet<PathBuf>,
     /// What was just found in files, by their folded paths.
@@ -169,7 +172,13 @@ impl Folders {
     fn size_of(&mut self, path: &Path) -> Option<u64> {
         let (folder, name) = (path.parent()?, path.file_name()?);
         if !self.listed.contains_key(folder) {
-            self.listed.insert(folder.to_path_buf(), Self::list(folder));
+            let known = folder.ancestors().any(|f| self.absent.contains(f));
+            let list = if known { None } else { Self::list(folder) };
+            if list.is_none() && !known {
+                let above = folder.ancestors().take_while(|f| !f.exists());
+                self.absent.extend(above.last().map(PathBuf::from));
+            }
+            self.listed.insert(folder.to_path_buf(), list);
         }
         // A name the list does not have as written is asked for: in another
         // case, behind a link, or in a folder that cannot be listed.
@@ -1141,6 +1150,13 @@ mod tests {
         let mut folders = Folders::default();
         assert!(folders.size_of(&file).is_some());
         assert!(folders.size_of(&dir.path().join("gone/a.png")).is_none());
+        // Of what is not there, only the first is looked at.
+        let away = dir.path().join("creator");
+        for post in 0..3 {
+            let path = away.join(format!("{post}/a.png"));
+            assert!(folders.size_of(&path).is_none());
+        }
+        assert!(folders.absent.contains(&away) && folders.absent.len() == 2);
         // A file where a folder should be.
         assert!(folders.size_of(&file.join("b.png")).is_none());
         for odd in ["", "a/.."] {
