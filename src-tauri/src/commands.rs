@@ -2,6 +2,7 @@
 //! error message the UI can show.
 
 use std::collections::HashMap;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -26,6 +27,7 @@ use crate::pawchive::client::{interactive, ApiError, PostsPage};
 use crate::pawchive::types::{Creator, Older, Post};
 use crate::pawchive::urls::{all_links, extract_links, parse_page_url, PageRef, Site};
 use crate::settings::{self, Settings};
+use crate::store::carry::LibraryRows;
 use crate::store::records::{watch_key, Favorite, FavoriteKind, HistoryEntry, WatchEntry};
 use crate::store::Counts;
 use crate::updates::{self, UpdateInfo};
@@ -204,7 +206,7 @@ pub fn export_settings<Rt: Runtime>(
     path: String,
 ) -> R<()> {
     let text = serde_json::to_string_pretty(&core.settings()).map_err(|e| e.to_string())?;
-    write_text(&app, &path, &text)
+    write_to(&app, &path, |out| out.write_all(text.as_bytes()))
 }
 
 #[tauri::command(async)]
@@ -721,6 +723,14 @@ pub async fn organize_apply(core: State<'_, Core_>) -> R<()> {
     Ok(())
 }
 
+/// Remembers the files the last scan recognised, where they are.
+#[tauri::command]
+pub async fn organize_remember(core: State<'_, Core_>) -> R<()> {
+    let work = Organizer::start_remember(&core)?;
+    tauri::async_runtime::spawn(work);
+    Ok(())
+}
+
 /// Moves the files of the last run back.
 #[tauri::command]
 pub async fn organize_undo(core: State<'_, Core_>) -> R<()> {
@@ -892,7 +902,7 @@ pub fn set_watch_options(
 /// Everything worth keeping when moving to another computer.
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Backup {
+pub struct Backup<'a> {
     app: String,
     version: String,
     created_at: i64,
@@ -903,6 +913,17 @@ pub struct Backup {
     favorites: Vec<Favorite>,
     #[serde(default)]
     history: Vec<HistoryEntry>,
+    /// What was downloaded. Written row by row after the rest (see
+    /// `export_backup`); older versions pass over it.
+    #[serde(borrow, default, skip_serializing)]
+    library: Option<LibraryRows<'a>>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExportReport {
+    /// Downloaded files left out: they are not under the download folder.
+    outside: u32,
 }
 
 #[derive(Serialize)]
@@ -911,6 +932,12 @@ pub struct RestoreReport {
     watch: u32,
     favorites: u32,
     history: u32,
+    /// Downloaded files the backup names, and those of them found under the
+    /// download folder.
+    files: u32,
+    found: u32,
+    /// Posts that count as downloaded now.
+    posts: u32,
 }
 
 #[tauri::command(async)]
@@ -918,7 +945,7 @@ pub fn export_backup<Rt: Runtime>(
     app: AppHandle<Rt>,
     core: State<'_, Core_>,
     path: String,
-) -> R<()> {
+) -> R<ExportReport> {
     let backup = Backup {
         app: "Pawchive Downloader".into(),
         version: env!("CARGO_PKG_VERSION").into(),
@@ -927,14 +954,26 @@ pub fn export_backup<Rt: Runtime>(
         watch: core.store.list_watch(),
         favorites: core.store.list_favorites(),
         history: core.store.list_history(),
+        library: None,
     };
     // (Nothing in it could fail to be written down.)
-    let text = serde_json::to_string(&backup).unwrap();
-    write_text_file(app, path, text)
+    let mut head = serde_json::to_string(&backup).unwrap();
+    head.pop();
+    check_export(&path)?;
+    let dir = core.settings().download_dir;
+    let mut outside = 0;
+    write_to(&app, &path, |out| {
+        out.write_all(head.as_bytes())?;
+        out.write_all(b",\"library\":")?;
+        outside = core.store.write_library(&dir, out)?;
+        out.write_all(b"}")
+    })?;
+    Ok(ExportReport { outside })
 }
 
 /// Restores a backup on top of what is here: settings are replaced, the
-/// watchlist, favorites and history gain what they do not have yet.
+/// watchlist, favorites, history and the record of downloads gain what they
+/// do not have yet.
 #[tauri::command(async)]
 pub fn import_backup<Rt: Runtime>(
     app: AppHandle<Rt>,
@@ -960,6 +999,9 @@ pub fn import_backup<Rt: Runtime>(
         watch: 0,
         favorites: 0,
         history: 0,
+        files: 0,
+        found: 0,
+        posts: 0,
     };
     core.watcher.update(|entries| {
         for mut w in backup.watch {
@@ -1005,9 +1047,15 @@ pub fn import_backup<Rt: Runtime>(
             report.history += 1;
         }
     }
+    // (Under the folder in use now, with the backup's settings taken.)
+    if let Some(library) = &backup.library {
+        let dir = core.settings().download_dir;
+        let done = core.store.restore_library(library, Path::new(&dir))?;
+        (report.files, report.found, report.posts) = (done.files, done.found, done.posts);
+    }
     core.log.info(format!(
-        "Restored a backup: {} watched creators, {} favorites, {} downloads",
-        report.watch, report.favorites, report.history
+        "Restored a backup: {} watched creators, {} favorites, {} downloads, {} of {} files found",
+        report.watch, report.favorites, report.history, report.found, report.files
     ));
     Ok(report)
 }
@@ -1646,7 +1694,7 @@ pub fn export_favorites<Rt: Runtime>(
         .iter()
         .map(|f| format!("{}\t{}\n", f.url(), f.title.replace(['\t', '\n'], " ")))
         .collect();
-    write_text(&app, &path, &text)?;
+    write_to(&app, &path, |out| out.write_all(text.as_bytes()))?;
     Ok(favorites.len() as u32)
 }
 
@@ -1717,7 +1765,9 @@ pub fn clear_logs(core: State<'_, Core_>) {
 
 #[tauri::command(async)]
 pub fn export_logs<Rt: Runtime>(app: AppHandle<Rt>, core: State<'_, Core_>, path: String) -> R<()> {
-    write_text(&app, &path, &core.log.export_text())
+    write_to(&app, &path, |out| {
+        out.write_all(core.log.export_text().as_bytes())
+    })
 }
 
 // -------------------------------------------------------------------- files
@@ -1820,12 +1870,17 @@ pub fn ensure_dir(path: String) -> R<()> {
 
 #[tauri::command(async)]
 pub fn write_text_file<Rt: Runtime>(app: AppHandle<Rt>, path: String, text: String) -> R<()> {
-    // Exports only: never anything that could be run. A `content://`
-    // address comes from Android's save dialog, which named the file.
-    if !is_content_uri(&path) {
-        has_extension(&path, &["csv", "json", "txt", "log"])?;
+    check_export(&path)?;
+    write_to(&app, &path, |out| out.write_all(text.as_bytes()))
+}
+
+/// Exports only: never anything that could be run. A `content://` address
+/// comes from Android's save dialog, which named the file.
+fn check_export(path: &str) -> R<()> {
+    if is_content_uri(path) {
+        return Ok(());
     }
-    write_text(&app, &path, &text)
+    has_extension(path, &["csv", "json", "txt", "log"])
 }
 
 fn has_extension(path: &str, allowed: &[&str]) -> R<()> {
@@ -1881,17 +1936,30 @@ fn content_uri_on(android: bool, path: &str) -> bool {
     android && path.starts_with("content://")
 }
 
-/// Writes an export to a path, or on Android to where the save dialog
-/// pointed.
-fn write_text<Rt: Runtime>(app: &AppHandle<Rt>, path: &str, text: &str) -> R<()> {
+/// Writes an export, made as it goes, to a path, or on Android to where the
+/// save dialog pointed.
+fn write_to<Rt: Runtime>(
+    app: &AppHandle<Rt>,
+    path: &str,
+    make: impl FnOnce(&mut dyn Write) -> std::io::Result<()>,
+) -> R<()> {
+    // (The picker takes it whole.)
     #[cfg(target_os = "android")]
     if is_content_uri(path) {
-        return crate::android::write_uri(shell_app(app)?, path, text);
+        let mut all = Vec::new();
+        make(&mut all).map_err(|e| e.to_string())?;
+        let text = String::from_utf8_lossy(&all);
+        return crate::android::write_uri(shell_app(app)?, path, &text);
     }
     let _ = app;
     // Beside it first: a full disk leaves an older file of that name alone.
     let part = format!("{path}.part");
-    std::fs::write(&part, text)
+    std::fs::File::create(&part)
+        .and_then(|file| {
+            let mut out = std::io::BufWriter::new(file);
+            make(&mut out)?;
+            out.flush()
+        })
         .and_then(|()| std::fs::rename(&part, path))
         .map_err(|e| {
             let _ = std::fs::remove_file(&part);
@@ -3288,7 +3356,11 @@ mod tests {
         new.core.settings.write().proxy = Default::default();
         let announced = events(&new.app, "settings");
         let report = new.ok("import_backup", json!({ "path": text(&file) }));
-        assert_eq!(report, json!({ "watch": 1, "favorites": 1, "history": 2 }));
+        let counted = |watch: u32, favorites: u32, history: u32| {
+            json!({ "watch": watch, "favorites": favorites, "history": history,
+                    "files": 0, "found": 0, "posts": 0 })
+        };
+        assert_eq!(report, counted(1, 1, 2));
         assert_eq!(announced.try_recv().unwrap()["theme"], "plum");
         assert_eq!(new.core.settings().download_dir, text(&new.out()));
         assert_eq!(new.core.watcher.list()[0].options.download_dir, None);
@@ -3308,13 +3380,75 @@ mod tests {
         std::fs::write(&file, backup.to_string()).unwrap();
         let again = new.ok("import_backup", json!({ "path": text(&file) }));
         assert_eq!(proxy_now(), proxy);
-        assert_eq!(again, json!({ "watch": 0, "favorites": 0, "history": 0 }));
+        assert_eq!(again, counted(0, 0, 0));
         std::fs::write(&file, "{}").unwrap();
         assert_eq!(
             new.fail("import_backup", json!({ "path": text(&file) })),
             "not-a-backup"
         );
         new.fail("import_backup", json!({ "path": "backup.exe" }));
+    }
+
+    #[test]
+    fn a_backup_carries_what_was_downloaded() {
+        let old = rig();
+        let file = old.out().join("Aster").join("1.png");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, "x").unwrap();
+        let store = &old.core.store;
+        store
+            .record_file("h", "patreon:7:1", &text(&file), 1)
+            .unwrap();
+        store
+            .record_file("g", "patreon:7:2", "/else.png", 1)
+            .unwrap();
+        store.record_post("patreon:7:1", "P1", 1).unwrap();
+        store.mark_seen("patreon:7:1", 1).unwrap();
+        let backup = old.dir.path().join("backup.json");
+        assert_eq!(
+            old.ok("export_backup", json!({ "path": text(&backup) })),
+            json!({ "outside": 1 })
+        );
+        assert_eq!(
+            old.fail("export_backup", json!({ "path": "backup.exe" })),
+            "file-type"
+        );
+        let mut read: Value = serde_json::from_str(&read(&backup)).unwrap();
+        assert_eq!(read["library"]["files"][0][0], "Aster/1.png");
+
+        // Copied to the other computer's download folder.
+        let new = rig();
+        read["settings"]["downloadDir"] = json!(blocked_folder(&new));
+        std::fs::write(&backup, read.to_string()).unwrap();
+        let there = new.out().join("Aster").join("1.png");
+        std::fs::create_dir_all(there.parent().unwrap()).unwrap();
+        std::fs::write(&there, "x").unwrap();
+        let report = new.ok("import_backup", json!({ "path": text(&backup) }));
+        assert_eq!(
+            (&report["files"], &report["found"], &report["posts"]),
+            (&json!(1), &json!(1), &json!(1)),
+            "{report}"
+        );
+        assert_eq!(new.core.store.path_of("h"), Some(text(&there)));
+        assert!(new
+            .core
+            .log
+            .entries()
+            .iter()
+            .any(|e| e.message.ends_with("1 of 1 files found")));
+
+        // A library that takes or gives nothing is an error, and no half
+        // backup is left.
+        let full = rig();
+        full.core.store.refuse("files");
+        std::fs::create_dir_all(full.out().join("Aster")).unwrap();
+        std::fs::write(full.out().join("Aster").join("1.png"), "x").unwrap();
+        refused(&full, "import_backup", json!({ "path": text(&backup) }));
+        old.core.store.break_reads("seen", true);
+        let other = old.dir.path().join("other.json");
+        old.fail("export_backup", json!({ "path": text(&other) }));
+        assert!(!other.exists());
+        assert!(!old.dir.path().join("other.json.part").exists());
     }
 
     #[test]
@@ -3992,6 +4126,21 @@ mod tests {
         rig.ok("organize_undo", json!({}));
         wait_until("the way back", || loose.exists() && phase() == "done");
         rig.ok("organize_cancel", json!({}));
+
+        // Or they are only remembered, where they are.
+        assert_eq!(rig.fail("organize_remember", json!({})), "no-plan");
+        rig.ok(
+            "organize_scan",
+            json!({ "source": text(&source), "creators": [
+                { "service": "patreon", "id": "7", "name": "Aster Vale" }] }),
+        );
+        wait_until("the plan", || phase() == "ready");
+        rig.ok("organize_remember", json!({}));
+        wait_until("remembered", || phase() == "done");
+        let report = rig.ok("organize_status", json!({}))["report"].clone();
+        assert_eq!(report["rememberOnly"], true);
+        assert_eq!(report["remembered"], json!({ "files": 1, "posts": 1 }));
+        assert!(loose.exists());
     }
 
     #[test]

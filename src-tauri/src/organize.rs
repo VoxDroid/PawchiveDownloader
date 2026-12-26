@@ -8,6 +8,10 @@
 //! folder names; their post lists are fetched once each. Nothing moves until
 //! the user has seen the plan, files are never overwritten, and every run
 //! keeps a log it can be undone with.
+//!
+//! Instead of moving them, the recognised files can only be remembered where
+//! they are, as when a download folder was copied from another device. That
+//! is all Android does.
 
 use std::collections::{HashMap, HashSet};
 use std::io::{Read, Write};
@@ -29,6 +33,8 @@ use crate::pawchive::client::ApiError;
 use crate::pawchive::types::{usable_id, FileCategory, Post};
 use crate::pawchive::urls::{split_service, Site};
 use crate::settings::{ContentFormat, DownloadMode, PreviewOnlyAction, Settings};
+use crate::store::carry::{Remembered, WholePost};
+use crate::store::KnownFile;
 
 /// How deep and how much a folder is read, so a folder set to a whole drive
 /// cannot make it run for ever.
@@ -491,6 +497,109 @@ pub fn post_files(targets: &HashMap<String, Vec<Target>>) -> HashMap<String, Has
         }
     }
     out
+}
+
+/// The posts of these creators that can be told complete: all of them but
+/// those of which not every file can be named (`unsure`, or a file without a
+/// content).
+fn whole_posts(creators: &[(CreatorInfo, Vec<Post>)], unsure: &HashSet<String>) -> Vec<WholePost> {
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for post in creators.iter().flat_map(|(_, posts)| posts) {
+        let key = format!("{}:{}:{}", post.service, post.creator_id, post.id);
+        let hashes: Option<HashSet<String>> = post
+            .files
+            .iter()
+            .map(|f| f.hash.as_ref().map(|h| h.to_ascii_lowercase()))
+            .collect();
+        let Some(hashes) = hashes.filter(|h| !h.is_empty()) else {
+            continue;
+        };
+        if !unsure.contains(&key) && seen.insert(key.clone()) {
+            out.push(WholePost {
+                key,
+                title: post.title.clone(),
+                hashes: hashes.into_iter().collect(),
+            });
+        }
+    }
+    out
+}
+
+/// A recognised file, and the post it is remembered for.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Recognised {
+    pub file: LocalFile,
+    pub hash: String,
+    /// `service:creator:post`.
+    pub post: String,
+    /// When it was saved, as `Scanned::saved`.
+    pub saved: i64,
+    /// The plan moves it, so a run of moves records it at its new place.
+    pub moves: bool,
+}
+
+/// The recognised files, those in their places first: of two copies of a
+/// content that is the one remembered.
+fn recognised(files: &[Scanned], plan: &Plan, target_root: &Path) -> Vec<Recognised> {
+    let moved: HashMap<String, &str> = plan
+        .moves
+        .iter()
+        .filter(|m| !m.hop && !m.companion)
+        .filter_map(|m| {
+            let from = m.origin.as_ref().unwrap_or(&m.from);
+            Some((fold_path(from), m.post.as_deref()?))
+        })
+        .collect();
+    let mut out: Vec<(u8, Recognised)> = files
+        .iter()
+        .filter_map(|s| {
+            let hash = s.hash.as_ref()?;
+            let first = s.targets.first()?;
+            let here = fold_path(&s.file.path);
+            let folder = s.file.path.parent().map(fold_path);
+            let place = |t: &Target| target_root.join(rel_string(&t.path));
+            let (rank, post) = match moved.get(&here) {
+                Some(post) => (2, post.to_string()),
+                None => {
+                    let at = s.targets.iter().find(|t| fold_path(&place(t)) == here);
+                    // (A numbered one is in its post's folder all the same.)
+                    let near = || {
+                        let same = |t: &&Target| place(t).parent().map(fold_path) == folder;
+                        s.targets.iter().find(same)
+                    };
+                    let rank = u8::from(at.is_none());
+                    (rank, at.or_else(near).unwrap_or(first).post.clone())
+                }
+            };
+            let found = Recognised {
+                file: s.file.clone(),
+                hash: hash.clone(),
+                post,
+                saved: s.saved,
+                moves: rank == 2,
+            };
+            Some((rank, found))
+        })
+        .collect();
+    out.sort_by_key(|(rank, _)| *rank);
+    out.into_iter().map(|(_, found)| found).collect()
+}
+
+/// What the library takes of recognised files: those still as they were read,
+/// whose names can be written down.
+fn to_record<'a>(files: impl Iterator<Item = &'a Recognised>) -> Vec<(KnownFile, i64)> {
+    files
+        .filter(|r| unchanged(&r.file.path, r.file.size, r.file.modified))
+        .filter_map(|r| {
+            let file = KnownFile {
+                hash: r.hash.clone(),
+                post: r.post.clone(),
+                path: r.file.path.to_str()?.to_string(),
+            };
+            Some((file, r.saved))
+        })
+        .collect()
 }
 
 /// A file read for a scan: its content and where that content belongs.
@@ -1378,6 +1487,10 @@ pub struct Report {
     pub failed_count: u32,
     /// The run moved files back (an undo).
     pub undo: bool,
+    /// What the library did not know before the run.
+    pub remembered: Remembered,
+    /// The run only remembered files: nothing was to be moved.
+    pub remember_only: bool,
     /// The moves done: from, to, size and last change.
     #[serde(skip)]
     pub moves: Vec<(String, String, u64, i64)>,
@@ -2172,6 +2285,7 @@ pub enum Phase {
     Hashing,
     Ready,
     Applying,
+    Remembering,
     Undoing,
     Done,
     Failed,
@@ -2182,7 +2296,7 @@ impl Phase {
     fn busy(self) -> bool {
         matches!(
             self,
-            Phase::Posts | Phase::Hashing | Phase::Applying | Phase::Undoing
+            Phase::Posts | Phase::Hashing | Phase::Applying | Phase::Remembering | Phase::Undoing
         )
     }
 }
@@ -2235,6 +2349,12 @@ pub struct Preview {
     pub unknown: u32,
     /// Some of the files not recognised, relative to the folder.
     pub unknown_examples: Vec<String>,
+    /// Files whose content a post of these creators has.
+    pub recognised: u32,
+    /// What only remembering them would add: files the library does not know
+    /// where they are, and posts that would count as downloaded.
+    pub new_files: u32,
+    pub new_posts: u32,
     pub creators: Vec<Looked>,
 }
 
@@ -2245,6 +2365,8 @@ struct Ready {
     options: JobOptions,
     plan: Plan,
     preview: Preview,
+    recognised: Vec<Recognised>,
+    posts: Vec<WholePost>,
 }
 
 #[derive(Default)]
@@ -2333,8 +2455,13 @@ impl Organizer {
     }
 
     /// Stops new downloads for a run that moves files, when none is going
-    /// on; returns the hold there was, to put back after.
-    fn hold_downloads(core: &Core) -> Result<Option<Hold>, String> {
+    /// on; returns the hold there was, to put back after. Every run that moves
+    /// files starts here, and none does on Android, whose shared storage is
+    /// only looked at.
+    fn hold_downloads(core: &Core, android: bool) -> Result<Option<Hold>, String> {
+        if android {
+            return Err("desktop-only".into());
+        }
         if core.organizer.status.lock().phase.busy() {
             return Err("busy".into());
         }
@@ -2656,6 +2783,8 @@ impl Organizer {
         me.set(|s| s.total = wanted.len() as u32);
         let mut lists: Vec<(CreatorInfo, Vec<Post>)> = Vec::new();
         let mut looked: Vec<Looked> = Vec::new();
+        // Posts whose files may not all be known from what the site said.
+        let mut unsure: HashSet<String> = HashSet::new();
         for (n, c) in wanted.iter().enumerate() {
             let label = if c.name.is_empty() {
                 c.id.clone()
@@ -2697,7 +2826,11 @@ impl Organizer {
                         {
                             Ok(p) => full.push(p),
                             Err(ApiError::Cancelled) => return Err(ApiError::Cancelled),
-                            Err(_) => full.push(post),
+                            Err(_) => {
+                                let of = (&post.service, &post.creator_id, &post.id);
+                                unsure.insert(format!("{}:{}:{}", of.0, of.1, of.2));
+                                full.push(post)
+                            }
                         }
                     } else {
                         full.push(post);
@@ -2755,10 +2888,12 @@ impl Organizer {
             s.total = 0;
             s.current.clear();
         });
+        let posts = whole_posts(&lists, &unsure);
         let worked = {
             let root = root.to_path_buf();
             let target = target.to_path_buf();
             let options = naming_options(settings);
+            let own_copies = settings.complete_folders;
             let cancel = cancel.clone();
             let core = Arc::clone(core);
             tokio::task::spawn_blocking(move || {
@@ -2888,15 +3023,24 @@ impl Organizer {
                     };
                     me.hash_cached(&file, &cancel, || {}).as_deref() == Some(hash)
                 };
-                let plan = plan(&root, &target, &scanned, &post_files(&today), &same);
-                Some((scanned.len() as u32, plan))
+                let mut plan = plan(&root, &target, &scanned, &post_files(&today), &same);
+                // (Never downloaded where a file of the post cannot be told.)
+                let sure: HashSet<&str> = posts.iter().map(|p| p.key.as_str()).collect();
+                plan.complete
+                    .retain(|(post, _)| sure.contains(post.as_str()));
+                let found = recognised(&scanned, &plan, &target);
+                let new =
+                    core.store
+                        .remember(&to_record(found.iter()), &posts, own_copies, now, false);
+                Some((scanned.len() as u32, plan, found, posts, new))
             })
             .await
             .map_err(|e| e.to_string())?
         };
-        let Some((files, plan)) = worked else {
+        let Some((files, plan, recognised, posts, new)) = worked else {
             return Err("cancelled".into());
         };
+        let new = new?;
         let preview = Preview {
             source: root.to_string_lossy().into_owned(),
             target: target.to_string_lossy().into_owned(),
@@ -2921,6 +3065,9 @@ impl Organizer {
                 .take(200)
                 .map(|p| shown(p, root))
                 .collect(),
+            recognised: recognised.len() as u32,
+            new_files: new.files,
+            new_posts: new.posts,
             creators: looked,
         };
         core.log.info(format!(
@@ -2935,6 +3082,8 @@ impl Organizer {
             options: naming_options(settings),
             plan,
             preview,
+            recognised,
+            posts,
         })
     }
 
@@ -2943,7 +3092,7 @@ impl Organizer {
         core: &Arc<Core>,
     ) -> Result<impl std::future::Future<Output = ()> + Send + 'static, String> {
         let me = &core.organizer;
-        let previous = Self::hold_downloads(core)?;
+        let previous = Self::hold_downloads(core, cfg!(target_os = "android"))?;
         let release = |e: &str| {
             Self::release_downloads(core, previous.clone());
             Err(e.to_string())
@@ -2985,13 +3134,21 @@ impl Organizer {
             let result = tokio::task::spawn_blocking(move || {
                 seam!("organize-apply", ready.target.display());
                 let roots = [ready.source.as_path(), ready.target.as_path()];
-                apply(
+                // What stays where it is is remembered first: the moves then
+                // find it there, and its records are theirs to leave alone.
+                let stay = ready.recognised.iter().filter(|r| !r.moves);
+                let remembered = remember_in(&worker, &to_record(stay), &ready.posts);
+                let report = apply(
                     &worker,
                     &ready.plan.moves,
                     &ready.plan.complete,
                     &roots,
                     |n| worker.organizer.set(|s| s.done = n),
-                )
+                );
+                report.map(|report| Report {
+                    remembered: remembered.unwrap_or_default(),
+                    ..report
+                })
             })
             .await
             .map_err(|e| e.to_string())
@@ -3000,6 +3157,54 @@ impl Organizer {
                 core.organizer.remember_moved(report);
             }
             Self::finish(&core, result, "moved", previous);
+        })
+    }
+
+    /// Remembers the files the last scan recognised, where they are. Nothing
+    /// is moved or changed.
+    pub fn start_remember(
+        core: &Arc<Core>,
+    ) -> Result<impl std::future::Future<Output = ()> + Send + 'static, String> {
+        let me = &core.organizer;
+        let ready = {
+            let mut status = me.status.lock();
+            if status.phase.busy() {
+                return Err("busy".into());
+            }
+            let Some(ready) = me.ready.lock().take() else {
+                return Err("no-plan".into());
+            };
+            *status = Status {
+                phase: Phase::Remembering,
+                ..Default::default()
+            };
+            ready
+        };
+        let core = Arc::clone(core);
+        Ok(async move {
+            let worker = Arc::clone(&core);
+            let result = tokio::task::spawn_blocking(move || {
+                seam!("organize-remember", ready.source.display());
+                let files = to_record(ready.recognised.iter());
+                remember_in(&worker, &files, &ready.posts)
+            })
+            .await
+            .map_err(|e| e.to_string())
+            .and_then(|r| r);
+            match result {
+                Ok(remembered) => core.organizer.set(|s| {
+                    s.phase = Phase::Done;
+                    s.report = Some(Report {
+                        remembered,
+                        remember_only: true,
+                        ..Default::default()
+                    });
+                }),
+                Err(e) => core.organizer.set(|s| {
+                    s.phase = Phase::Failed;
+                    s.error = Some(e);
+                }),
+            }
         })
     }
 
@@ -3012,7 +3217,7 @@ impl Organizer {
         if total == 0 {
             return Err("nothing-to-undo".into());
         }
-        let previous = Self::hold_downloads(core)?;
+        let previous = Self::hold_downloads(core, cfg!(target_os = "android"))?;
         seam!("organize-held", core.data_dir.display());
         if let Err(e) = me.begin(Phase::Undoing) {
             Self::release_downloads(core, previous);
@@ -3076,6 +3281,28 @@ impl Organizer {
         }
         Self::release_downloads(core, previous);
     }
+}
+
+/// Notes files and the posts they complete, and logs what was news.
+fn remember_in(
+    core: &Core,
+    files: &[(KnownFile, i64)],
+    posts: &[WholePost],
+) -> Result<Remembered, String> {
+    let own_copies = core.settings().complete_folders;
+    let done = core
+        .store
+        .remember(files, posts, own_copies, now_ms(), true);
+    match &done {
+        Ok(done) => core.log.info(format!(
+            "Organize: remembered {} files and {} posts",
+            done.files, done.posts
+        )),
+        Err(e) => core
+            .log
+            .warn(format!("Organize: not remembered: {e}"), None),
+    }
+    done
 }
 
 #[cfg(test)]
@@ -5403,13 +5630,246 @@ mod tests {
         assert_eq!(*organizer.status.lock(), Status::default());
     }
 
+    /// The files under a folder with what is in them.
+    fn contents(root: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+        let cancel = CancellationToken::new();
+        let skip = root.join("none");
+        list_files(root, &skip, &cancel)
+            .into_iter()
+            .map(|f| (f.path.clone(), std::fs::read(f.path).unwrap()))
+            .collect()
+    }
+
+    fn posts_known(core: &Core, ids: &[&str]) -> Vec<String> {
+        let keys: Vec<String> = ids.iter().map(|id| format!("patreon:7:{id}")).collect();
+        let known = core.store.known_posts(&keys);
+        keys.into_iter().filter(|k| known.contains(k)).collect()
+    }
+
+    /// A download folder copied from another device: the files are noted where
+    /// they are, the posts that have all of theirs count as downloaded, and
+    /// nothing on the disk changes.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn files_brought_along_are_remembered_and_nothing_moves() {
+        let server = MockServer::start().await;
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_at(dir.path(), &server.uri());
+        let mut two = raw_post("2", "Two", b"two", "");
+        two["attachments"] = json!([raw_post("2", "Two", b"three", "")["file"]]);
+        // A file whose content the site does not name.
+        let mut unnamed = raw_post("4", "Four", b"one", "");
+        unnamed["attachments"] = json!([{"name": "x.png", "path": "/x/y/x.png"}]);
+        creator_with(
+            &server,
+            vec![
+                raw_post("1", "One", b"one", ""),
+                two,
+                // The content of the first post again.
+                raw_post("3", "Again", b"one", ""),
+                unnamed,
+                // Cannot be read in full: files may be missing from it.
+                raw_post("5", "Five", b"two", "<img src=\"/x\">"),
+            ],
+        )
+        .await;
+        answers(
+            &server,
+            "/api/v1/patreon/user/7/post/5",
+            ResponseTemplate::new(404),
+        )
+        .await;
+        let out = dir.path().join("out");
+        write(&out.join("Old/1.png"), b"one");
+        write(&out.join("Old/copy of 1.png"), b"one");
+        write(&out.join("Old/2.png"), b"two");
+        write(&out.join("Old/notes.txt"), b"mine");
+        let before = contents(&out);
+
+        let status = scan(&core, &out, vec![wanted("7")]).await;
+        assert_eq!(status.phase, Phase::Ready, "{status:?}");
+        let preview = core.organizer.preview().unwrap();
+        assert_eq!(
+            (preview.recognised, preview.new_files, preview.new_posts),
+            (3, 3, 2),
+            "{preview:#?}"
+        );
+        // Looking says it, and writes nothing.
+        assert!(core.store.list_known_files().is_empty());
+        assert!(posts_known(&core, &["1", "2", "3", "4", "5"]).is_empty());
+
+        Organizer::start_remember(&core).unwrap().await;
+        let status = core.organizer.status(&core.data_dir);
+        assert_eq!(status.phase, Phase::Done, "{status:?}");
+        let report = status.report.unwrap();
+        assert!(report.remember_only);
+        // The copy is the second post's, as a move would make it.
+        assert_eq!(report.remembered, Remembered { files: 3, posts: 2 });
+        assert_eq!((report.moved, status.undo), (0, None));
+        assert_eq!(contents(&out), before);
+        assert!(logs(&core.data_dir).is_empty());
+        let known = core
+            .store
+            .known_hashes(&[sha(b"one"), sha(b"two"), sha(b"three")]);
+        assert_eq!(known.len(), 2);
+        assert_eq!(
+            posts_known(&core, &["1", "2", "3", "4", "5"]),
+            ["patreon:7:1", "patreon:7:3"]
+        );
+        // Nothing is known of their texts, which are saved when asked for.
+        assert!(core.store.texts_of("patreon:7:1").is_empty());
+        assert_eq!(core.engine.hold(), None);
+        assert_eq!(
+            Organizer::start_remember(&core).err().as_deref(),
+            Some("no-plan")
+        );
+
+        // A second look finds nothing new.
+        scan(&core, &out, vec![wanted("7")]).await;
+        let preview = core.organizer.preview().unwrap();
+        assert_eq!((preview.new_files, preview.new_posts), (0, 0));
+
+        // With complete folders a post needs its own copy.
+        core.settings.write().complete_folders = true;
+        core.store.forget_known().unwrap();
+        std::fs::remove_file(out.join("Old/copy of 1.png")).unwrap();
+        scan(&core, &out, vec![wanted("7")]).await;
+        let preview = core.organizer.preview().unwrap();
+        assert_eq!((preview.new_files, preview.new_posts), (2, 1));
+        core.settings.write().complete_folders = false;
+        scan(&core, &out, vec![wanted("7")]).await;
+        let preview = core.organizer.preview().unwrap();
+        assert_eq!((preview.new_files, preview.new_posts), (2, 2));
+    }
+
+    /// Moving remembers what stays where it is, too, and undo leaves that.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_run_of_moves_remembers_the_files_in_their_places() {
+        let server = MockServer::start().await;
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_at(dir.path(), &server.uri());
+        {
+            let mut s = core.settings.write();
+            s.folder_template = "Posts".into();
+            s.file_template = "{post_id}".into();
+        }
+        creator_with(
+            &server,
+            vec![
+                raw_post("1", "One", b"one", ""),
+                raw_post("2", "Two", b"two", ""),
+            ],
+        )
+        .await;
+        let out = dir.path().join("out");
+        write(&out.join("Posts/1.png"), b"one");
+        write(&out.join("old/second.png"), b"two");
+        scan(&core, &out, vec![wanted("7")]).await;
+        let preview = core.organizer.preview().unwrap();
+        assert_eq!(
+            (preview.moves.len(), preview.in_place),
+            (1, 1),
+            "{preview:#?}"
+        );
+        assert_eq!((preview.new_files, preview.new_posts), (2, 2));
+        Organizer::start_apply(&core).unwrap().await;
+        let status = core.organizer.status(&core.data_dir);
+        let report = status.report.unwrap();
+        assert!(!report.remember_only);
+        assert_eq!((report.moved, report.failed_count), (1, 0));
+        // (The one that moved is recorded by the move.)
+        assert_eq!(report.remembered, Remembered { files: 1, posts: 1 });
+        assert_eq!(
+            posts_known(&core, &["1", "2"]),
+            ["patreon:7:1", "patreon:7:2"]
+        );
+        let path_of = |bytes: &[u8]| core.store.path_of(&sha(bytes)).map(PathBuf::from);
+        assert_eq!(path_of(b"one"), Some(out.join("Posts").join("1.png")));
+        assert_eq!(path_of(b"two"), Some(out.join("Posts").join("2.png")));
+        Organizer::start_undo(&core).unwrap().await;
+        assert!(out.join("old/second.png").exists());
+        assert_eq!(path_of(b"one"), Some(out.join("Posts").join("1.png")));
+        assert_eq!(path_of(b"two"), None);
+        assert_eq!(posts_known(&core, &["1", "2"]), ["patreon:7:1"]);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn remembering_waits_for_a_run_and_says_when_it_could_not() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_in(dir.path());
+        core.organizer.begin(Phase::Posts).unwrap();
+        assert_eq!(
+            Organizer::start_remember(&core).err().as_deref(),
+            Some("busy")
+        );
+        core.organizer.set(|s| s.phase = Phase::Idle);
+        // A library that takes nothing.
+        ready(&core, Vec::new());
+        let file = dir.path().join("a.png");
+        write(&file, b"mine");
+        core.organizer
+            .ready
+            .lock()
+            .as_mut()
+            .unwrap()
+            .recognised
+            .push(Recognised {
+                file: LocalFile {
+                    path: file.clone(),
+                    size: 4,
+                    modified: modified_ms(&std::fs::metadata(&file).unwrap()),
+                },
+                hash: sha(b"mine"),
+                post: "patreon:7:1".into(),
+                saved: 1,
+                moves: false,
+            });
+        core.store.refuse("files");
+        Organizer::start_remember(&core).unwrap().await;
+        let status = core.organizer.status(&core.data_dir);
+        assert_eq!(status.phase, Phase::Failed);
+        assert!(status.error.unwrap().contains("refused"));
+    }
+
+    /// A file changed since it was read is not what was said of it.
+    #[test]
+    fn only_files_as_they_were_read_are_recorded() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("a.png");
+        write(&file, b"mine");
+        let mut found = Recognised {
+            file: LocalFile {
+                path: file.clone(),
+                size: 4,
+                modified: modified_ms(&std::fs::metadata(&file).unwrap()),
+            },
+            hash: "h".into(),
+            post: "patreon:7:1".into(),
+            saved: 1,
+            moves: false,
+        };
+        assert_eq!(to_record([&found].into_iter()).len(), 1);
+        found.file.size = 5;
+        assert!(to_record([&found].into_iter()).is_empty());
+    }
+
+    #[test]
+    fn android_moves_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_in(dir.path());
+        assert_eq!(
+            Organizer::hold_downloads(&core, true).err().as_deref(),
+            Some("desktop-only")
+        );
+        assert_eq!(core.engine.hold(), None);
+    }
+
     #[test]
     fn downloads_get_back_the_hold_they_had() {
         let dir = tempfile::tempdir().unwrap();
         let core = core_in(dir.path());
         let waiting = Hold::Schedule { opens_at: 5 };
         core.engine.set_hold(Some(waiting.clone()));
-        let previous = Organizer::hold_downloads(&core).unwrap();
+        let previous = Organizer::hold_downloads(&core, false).unwrap();
         assert_eq!(previous, Some(waiting.clone()));
         assert_eq!(core.engine.hold(), Some(Hold::Organizing));
         // While files move, the hold stays.
@@ -5417,12 +5877,12 @@ mod tests {
         Organizer::release_downloads(&core, previous.clone());
         assert_eq!(core.engine.hold(), Some(Hold::Organizing));
         assert_eq!(
-            Organizer::hold_downloads(&core).err().as_deref(),
+            Organizer::hold_downloads(&core, false).err().as_deref(),
             Some("busy")
         );
         // Another run's hold is not one to go back to.
         core.organizer.set(|s| s.phase = Phase::Done);
-        assert_eq!(Organizer::hold_downloads(&core), Ok(None));
+        assert_eq!(Organizer::hold_downloads(&core, false), Ok(None));
         core.engine.set_hold(Some(Hold::Organizing));
         Organizer::release_downloads(&core, previous);
         assert_eq!(core.engine.hold(), Some(waiting));
@@ -5462,8 +5922,13 @@ mod tests {
                 duplicates: 0,
                 unknown: 0,
                 unknown_examples: Vec::new(),
+                recognised: 0,
+                new_files: 0,
+                new_posts: 0,
                 creators: Vec::new(),
             },
+            recognised: Vec::new(),
+            posts: Vec::new(),
         });
     }
 

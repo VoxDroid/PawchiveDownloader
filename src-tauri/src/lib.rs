@@ -267,6 +267,7 @@ fn handler<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync
         commands::organize_preview,
         commands::organize_cancel,
         commands::organize_apply,
+        commands::organize_remember,
         commands::organize_undo,
         commands::repair_library,
         commands::set_watch_options,

@@ -2,6 +2,7 @@
 //! settings, the job queue, the history, the hashes of downloaded files (to
 //! skip duplicates), the watchlist and favorites.
 
+pub mod carry;
 pub mod records;
 
 use std::collections::{HashMap, HashSet};
