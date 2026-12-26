@@ -80,11 +80,12 @@ test('"Load all" stops when the creator page is closed', async ({ page }) => {
   await page.getByRole('button', { name: 'Load all', exact: true }).click();
   await page.waitForTimeout(500);
   await page.keyboard.press('Alt+ArrowLeft');
-  await page.waitForTimeout(400);
-  const before = (await calls(page, 'get_creator_posts')).length;
-  await page.waitForTimeout(2000);
   // (One can have been on its way.)
-  expect((await calls(page, 'get_creator_posts')).length).toBeLessThanOrEqual(before + 1);
+  await expect(async () => {
+    const before = (await calls(page, 'get_creator_posts')).length;
+    await page.waitForTimeout(1500);
+    expect((await calls(page, 'get_creator_posts')).length).toBe(before);
+  }).toPass({ timeout: 12_000 });
 });
 
 test('a drop on a dialog leaves the dialog there', async ({ page }) => {

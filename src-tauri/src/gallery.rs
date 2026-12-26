@@ -380,10 +380,10 @@ fn day_of(name: &str) -> Option<&str> {
 
 /// The day a post's folder or file is named with, at noon (epoch ms).
 fn posted_of(name: &str) -> Option<i64> {
-    let day: chrono::NaiveDate = day_of(name)?.parse().ok()?;
-    let noon = day.and_hms_opt(12, 0, 0)?;
-    let at = noon.and_local_timezone(chrono::Local).earliest()?;
-    Some(at.timestamp_millis())
+    let noon = format!("{}T12:00:00", day_of(name)?);
+    let noon: chrono::NaiveDateTime = noon.parse().ok()?;
+    let at = noon.and_local_timezone(chrono::Local).earliest();
+    at.map(|at| at.timestamp_millis())
 }
 
 /// The day a post was posted, from its folder or this file of it.

@@ -315,12 +315,16 @@ test.describe('with a finger', () => {
   test('the title of a running download has the whole width', async ({ page }) => {
     await begin(page, '/#downloads');
     const head = page.locator('.job:not(.finished) .head').first();
-    const whole = (await head.boundingBox())!;
-    const title = (await head.locator('.titles').boundingBox())!;
-    const buttons = (await head.locator('.actions').boundingBox())!;
-    expect(title.width).toBeCloseTo(whole.width, 0);
-    expect(buttons.y).toBeGreaterThanOrEqual(title.y + title.height);
-    expect(buttons.x + buttons.width).toBeCloseTo(whole.x + whole.width, 0);
+    // (All at once: the page may still be sliding in.)
+    const [whole, title, buttons] = await head.evaluate((el) =>
+      [el, el.querySelector('.titles')!, el.querySelector('.actions')!].map((e) => {
+        const { width, top, right, bottom } = e.getBoundingClientRect();
+        return { width, top, right, bottom };
+      }),
+    );
+    expect(title!.width).toBeCloseTo(whole!.width, 0);
+    expect(buttons!.top).toBeGreaterThanOrEqual(title!.bottom);
+    expect(buttons!.right).toBeCloseTo(whole!.right, 0);
   });
 
   test('each step of the setup starts at its top', async ({ page }) => {

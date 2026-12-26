@@ -581,7 +581,9 @@ test.describe('moving to another site', () => {
     await page.goto('/#tools');
     await look(page).click();
     await expect(
-      tool(page).getByText('You follow and starred no creators on Kemono.'),
+      tool(page).getByText(
+        'You follow no creators on Kemono and have none in your favorites there.',
+      ),
     ).toBeVisible();
     await tool(page).getByText('Pawchive to Kemono').click();
     await expect(tool(page).getByText('no creators on Kemono')).toHaveCount(0);

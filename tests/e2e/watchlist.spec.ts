@@ -530,14 +530,15 @@ test('a long channel name is whole on a narrow phone', async ({ page }) => {
   await open(page, '/?platform=android#watchlist', 'Watchlist');
   const name = names(page);
   await expect(name).toHaveText(`Cat's den #${channel}`);
-  const whole = await name.evaluate((el) => {
-    const words = document.createRange();
-    words.selectNodeContents(el);
-    const box = el.getBoundingClientRect();
-    return {
-      cut: el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1,
-      outside: [...words.getClientRects()].some((r) => r.right > Math.min(box.right, 360) + 1),
-    };
-  });
-  expect(whole).toEqual({ cut: false, outside: false });
+  const whole = () =>
+    name.evaluate((el) => {
+      const words = document.createRange();
+      words.selectNodeContents(el);
+      const box = el.getBoundingClientRect();
+      return {
+        cut: el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1,
+        outside: [...words.getClientRects()].some((r) => r.right > Math.min(box.right, 360) + 1),
+      };
+    });
+  await expect.poll(whole).toEqual({ cut: false, outside: false });
 });
