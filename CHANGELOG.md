@@ -206,8 +206,8 @@ All notable changes to Pawchive Downloader. The format follows
   were wanted only after its files, or failed then, and also when another post
   has all of its files. They come once, whatever your folders are called later,
   and not beside a ZIP that has them. (For posts downloaded before this version
-  all of them count as saved.) With very long names they, and older versions,
-  went into another folder.
+  all of them count as saved.) With very long names they, older versions and ZIP
+  archives went into another folder.
 - The path and the name of a creator could not be read on a light picture. Words
   that are cut off show themselves in full under the pointer, and a post shows
   all of its tags.
