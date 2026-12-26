@@ -2,7 +2,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { linesOf } from '../../src/features/pdf/cover';
 import {
   chosen,
-  dayOf,
   documentsOf,
   draftsOf,
   keepOptions,
@@ -64,7 +63,6 @@ describe('what goes into a PDF', () => {
     expect(order(of('30', { posted: 5 }), of('10', { posted: 5 }))).toEqual(['10', '30']);
     expect(order(of('100', { posted: 5, at: 1 }), of('20', { at: 2 }))).toEqual(['20', '100']);
     expect(order(of('ab', { at: 9 }), of('cd', { at: 3 }))).toEqual(['cd', 'ab']);
-    expect([dayOf(of('1', { posted: 5, at: 9 })), dayOf(of('1', { at: 9 }))]).toEqual([5, 9]);
   });
 
   it('or those of one post, which is open', () => {

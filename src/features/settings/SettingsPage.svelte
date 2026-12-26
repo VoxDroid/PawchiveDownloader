@@ -102,7 +102,11 @@
     kb === 0 ? t('settings.unlimited') : `${fmt.bytes(kb * 1024)}/s`;
 
   onMount(() => {
-    void api.counts().then((c) => (counts = c));
+    // (Without them there is nothing to forget.)
+    void api.counts().then(
+      (c) => (counts = c),
+      () => undefined,
+    );
     void refreshDevice();
     if (router.section) {
       requestAnimationFrame(() =>

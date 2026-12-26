@@ -713,6 +713,28 @@ test('what was seen is not new when the app was closed on this page', async ({ p
   await expect(posts(page).first()).not.toContainText('New');
 });
 
+test('a search is asked again when the Library is read, and kept for coming back', async ({
+  page,
+}) => {
+  await answer(page, { library_search: { value: { words: ['pines'], posts: [['patreon:1:1']] } } });
+  await show(page, gallery([post(1, [media('a')]), post(2, [media('b')])]));
+  const search = page.getByRole('textbox', { name: 'Search names, tags and texts' });
+  await search.fill('pines');
+  await expect(titles(page)).toHaveText(['Post 1']);
+  const asked = async () => (await calls(page, 'library_search')).length;
+  const before = await asked();
+  await page.getByRole('button', { name: 'Refresh' }).click();
+  await expect.poll(asked).toBeGreaterThan(before);
+  // What was found is there at once, before the app has answered again.
+  await page.goto('/#history');
+  await expect(page.getByRole('heading', { name: 'History', level: 1 })).toBeVisible();
+  const answered = await late(page, 'library_search', { value: { words: [], posts: [] } });
+  await page.goto('/#library');
+  await expect(titles(page)).toHaveText(['Post 1']);
+  await answered();
+  await expect(titles(page)).toHaveCount(0);
+});
+
 test('only new ones can be turned off when none are left', async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('pdl.library.seen', '5'));
   await show(page, gallery([post(1, [media('a')], { at: 9 }), post(2, [media('b')], { at: 1 })]));

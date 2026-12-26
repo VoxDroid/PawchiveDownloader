@@ -228,7 +228,8 @@
   const fresh = $derived(gallery!.posts.filter(isNew).length);
   /** Which of the posts on show have the words elsewhere than in their names. */
   $effect(() => {
-    if (!hits) return;
+    // (Those of the last time are here before the posts are.)
+    if (!hits || !gallery) return;
     const asked = hits.query;
     const open = shown.map((p) => p.key).filter((key) => !untrack(() => found[key]));
     if (!open.length) return;
