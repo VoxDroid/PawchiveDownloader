@@ -336,25 +336,25 @@ fn note(
 }
 
 /// Takes a record of a backup whose file is there, where nothing says
-/// otherwise here.
+/// otherwise here. Whether the post has the file.
 fn take(
     conn: &Connection,
     folders: &mut Folders,
     copy: bool,
     file: (&str, &str, &str),
     at: i64,
-) -> rusqlite::Result<()> {
+) -> rusqlite::Result<bool> {
     let (hash, post, path) = file;
     // Another post's file is there now.
     if owner_in(conn, path)?.is_some_and(|o| o != post) {
-        return Ok(());
+        return Ok(false);
     }
+    // It is recorded already. (By an old version, which noted no owner, maybe
+    // for another post: then it stays that one's.)
     let record = record_in(conn, hash)?;
-    let same = |of: &(String, String)| {
-        of.0 == post && fold_path(Path::new(&of.1)) == fold_path(Path::new(path))
-    };
+    let same = |of: &(String, String)| fold_path(Path::new(&of.1)) == fold_path(Path::new(path));
     if record.iter().any(same) || copies_of(conn, hash, post)?.iter().any(same) {
-        return Ok(());
+        return Ok(true);
     }
     let right = match &record {
         Some((post, path)) => holds(conn, folders, hash, (post, path))?,
@@ -363,7 +363,7 @@ fn take(
     write_record(conn, copy || right, file, at)?;
     conn.prepare_cached("INSERT OR IGNORE INTO names (path, post) VALUES (?1, ?2)")?
         .execute([&fold_path(Path::new(path)), post])?;
-    Ok(())
+    Ok(true)
 }
 
 /// Whether a post counts as downloaded already.
@@ -477,6 +477,7 @@ impl Store {
                     .map_err(sql)?
                     .is_some_and(|o| o != post)
                 {
+                    lost.push((of(&hash, &post), post));
                     continue;
                 }
                 let size = folders.size_of(Path::new(&path));
@@ -558,10 +559,29 @@ impl Store {
             found: found.values().flatten().count() as u32,
             posts: 0,
         };
+        let mut conn = self.conn.lock();
+        let tx = conn.transaction().map_err(err)?;
+        let mut folders = Folders::default();
+        folders
+            .seen
+            .extend(found.values().flatten().map(PathBuf::from));
+        let mut files: HashSet<(&str, &str)> = HashSet::new();
+        for (list, copy) in [(&rows.files, false), (&rows.copies, true)] {
+            for FileRow(place, hash, post, at, size) in list {
+                let Some(path) = &found[&(&**place, *size)] else {
+                    continue;
+                };
+                if hash.is_empty() || PostRef::from_key(post).is_none() {
+                    continue;
+                }
+                let at = (*at).clamp(0, super::LAST_TIME);
+                if take(&tx, &mut folders, copy, (hash, post, path), at).map_err(err)? {
+                    files.insert((hash, post));
+                }
+            }
+        }
         // Posts with a file that is here, and posts with one that is not, nor
         // the same at another place.
-        let is_here = |f: &&FileRow| found[&(&*f.0, f.4)].is_some();
-        let files: HashSet<(&str, &str)> = all().filter(is_here).map(|f| (&*f.1, &*f.2)).collect();
         let here: HashSet<&str> = files.iter().map(|(_, post)| *post).collect();
         let lacks = all().filter(|f| !files.contains(&(&*f.1, &*f.2)));
         let missing: HashSet<&str> = lacks.map(|f| &*f.2).collect();
@@ -572,24 +592,6 @@ impl Store {
                 && (whole || here.contains(key))
                 && PostRef::from_key(key).is_some()
         };
-        let mut conn = self.conn.lock();
-        let tx = conn.transaction().map_err(err)?;
-        let mut folders = Folders::default();
-        folders
-            .seen
-            .extend(found.values().flatten().map(PathBuf::from));
-        for (list, copy) in [(&rows.files, false), (&rows.copies, true)] {
-            for FileRow(place, hash, post, at, size) in list {
-                let Some(path) = &found[&(&**place, *size)] else {
-                    continue;
-                };
-                if hash.is_empty() || PostRef::from_key(post).is_none() {
-                    continue;
-                }
-                let at = (*at).clamp(0, super::LAST_TIME);
-                take(&tx, &mut folders, copy, (hash, post, path), at).map_err(err)?;
-            }
-        }
         // (The texts first: a post here without any counts as having all.)
         for TextRow(key, kinds) in rows.texts.iter().filter(|t| takes(&t.0)) {
             let kinds = kinds.split_whitespace();
@@ -1002,6 +1004,31 @@ mod tests {
         assert_eq!(store.path_of("h1"), Some(two));
         assert_eq!(store.path_of("h2"), Some(one));
         assert_eq!(store.remember(&now, &[], false, 1, true).unwrap().files, 0);
+    }
+
+    /// Another post's file is where the backup has one: the post lacks it.
+    #[test]
+    fn a_post_whose_file_is_anothers_does_not_count() {
+        let dir = tempfile::tempdir().unwrap();
+        let place = put(&dir.path().join("a.png"));
+        let store = Store::in_memory();
+        store.record_file("h", B, &place, 1).unwrap();
+        let text =
+            format!("{{\"files\":[[\"a.png\",\"k\",\"{A}\",1,1]],\"posts\":[[\"{A}\",\"T\",1]]}}");
+        assert_eq!(restore(&store, &text, dir.path()).posts, 0);
+        assert!(store.known_posts(&[A.into()]).is_empty());
+        // One an old version recorded, without a word of whose it is.
+        store.sql("DELETE FROM names");
+        restore(&store, &text.replace("\"k\"", "\"h\""), dir.path());
+        assert!(!store.known_in(B, &["h".into()]).is_empty());
+        // And in a backup, of a post that lost its file to another.
+        store.own(Path::new(&place), A).unwrap();
+        store.record_post(B, "T", 1).unwrap();
+        let mut out = Vec::new();
+        let root = dir.path().to_str().unwrap();
+        store.write_library(root, &mut out).unwrap();
+        let text = String::from_utf8(out).unwrap();
+        assert!(!text.contains(B), "{text}");
     }
 
     /// A copy that was cut short on its way is not the file.

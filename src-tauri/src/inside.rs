@@ -12,7 +12,7 @@ use zip::result::ZipError;
 use zip::CompressionMethod;
 
 use crate::gallery::{kind_of, MediaKind};
-use crate::jobs::archive;
+use crate::jobs::{archive, extract};
 
 /// Entries of one archive that are looked at: a hostile one can claim millions.
 const MOST_ENTRIES: usize = 20_000;
@@ -104,15 +104,14 @@ pub fn list(path: &Path) -> std::io::Result<Contents> {
             Err(_) => continue,
         };
         out.ours |= archive::is_ours(entry.comment());
-        // (UTF-8 where it is that, also when the archive does not say so; other
-        // letters one for each byte.)
-        let mut name = entry.name().unwrap_or_default().into_owned();
+        let said = entry.name().ok();
+        let mut name = extract::entry_name(entry.name_raw(), said.as_deref());
         // (A Mac puts a hidden twin of each file in its archives.)
         let hidden = |part: &str| part.starts_with('.') || part == "__MACOSX";
         if entry.encrypted() || name.split(['/', '\\']).any(hidden) {
             continue;
         }
-        if !names.insert(name.clone()) {
+        while !names.insert(name.clone()) {
             name = format!("{n}/{name}");
         }
         // What it says of its size is not believed past the archive's end.
@@ -173,17 +172,23 @@ impl Media {
     /// `want` bytes of it from `start` on. Fails rather than aborting the app
     /// when the memory is not there, and when there are fewer.
     pub fn read(&self, start: u64, want: u64) -> std::io::Result<Vec<u8>> {
+        use std::io::ErrorKind;
         let read = crate::gallery::read_exactly;
-        match self.piece.as_ref().map(|p| (p.at, p.size)) {
-            None => read(&self.path, start, want),
-            Some((At::Byte(first), _)) => read(&self.path, first + start, want),
-            Some((At::Entry(n), size)) => {
+        let Some(piece) = &self.piece else {
+            return read(&self.path, start, want);
+        };
+        // Never what comes after it in the archive.
+        let end = start.saturating_add(want);
+        if end > piece.size {
+            return Err(ErrorKind::UnexpectedEof.into());
+        }
+        match piece.at {
+            At::Byte(first) => read(&self.path, first + start, want),
+            At::Entry(n) => {
                 let mut all = Vec::new();
-                unpack(&self.path, n, size, &mut all)?;
-                let end = start.saturating_add(want);
-                if end > size {
-                    return Err(std::io::ErrorKind::UnexpectedEof.into());
-                }
+                all.try_reserve_exact(piece.size as usize + 1)
+                    .map_err(|_| ErrorKind::OutOfMemory)?;
+                unpack(&self.path, n, piece.size, &mut all)?;
                 // (Cut down where it is: there is one of it in memory.)
                 all.truncate(end as usize);
                 all.drain(..start as usize);
@@ -321,6 +326,7 @@ pub mod tests {
             let gone = dir.path().join("gone.cbz");
             assert!(piece.copy_to(&gone, &mut out).is_err());
         }
+        assert!(clip.read(4, 9).is_err() && clip.read(u64::MAX, 9).is_err());
         let mut cut = held.media[2].clone();
         cut.size = 9_999;
         assert!(cut.copy_to(&path, &mut Vec::new()).is_err());

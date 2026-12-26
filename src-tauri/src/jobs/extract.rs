@@ -50,7 +50,7 @@ pub fn is_unpacked(file: &Path) -> bool {
 /// DOS code page they turn into noise ("âCâëâXâg"). UTF-8 when the bytes are
 /// UTF-8, else Shift-JIS when they read as Shift-JIS without a fault, else
 /// what the ZIP library made of them.
-fn entry_name(raw: &[u8], decoded: Option<&str>) -> String {
+pub fn entry_name(raw: &[u8], decoded: Option<&str>) -> String {
     if let Ok(text) = std::str::from_utf8(raw) {
         return text.to_string();
     }
