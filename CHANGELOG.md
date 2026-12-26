@@ -38,6 +38,11 @@ All notable changes to Pawchive Downloader. The format follows
   200,000 files it was put together in seconds instead of almost a minute.
 - A search in the Library lists the creators whose posts it found.
 
+### Fixed
+
+- On Android with an outdated system web view, the title and the open page's icon
+  could not be seen in light themes.
+
 ## [2.5.0] - 2026-12-26
 
 ### Added
