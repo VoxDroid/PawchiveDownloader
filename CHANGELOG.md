@@ -149,6 +149,7 @@ All notable changes to Pawchive Downloader. The format follows
 - Android: with a system web view too old to run the app at all (before version
   92), it says so and closes, instead of leaving a black screen. The bars of
   the system keep the colors of the theme when Android makes the screen anew.
+- Android: the title bar of a computer window no longer flashes at the start.
 - Android opens links to Discord servers of Kemono with the app. "Download
   finished" has the app's icon, and its kind has a name in your language in
   Android's settings.

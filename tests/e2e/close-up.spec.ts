@@ -339,3 +339,29 @@ test.describe('with a finger', () => {
     expect(await setup.evaluate((el) => el.scrollTop)).toBe(0);
   });
 });
+
+test.describe('while the app starts', () => {
+  test.use({ viewport: { width: 412, height: 866 } });
+  const PHONE = 'Mozilla/5.0 (Linux; Android 16; Pixel 9) AppleWebKit/537.36 Chrome/140 Mobile';
+
+  for (const [where, bars] of [
+    ['a phone', 0],
+    ['a computer', 1],
+  ] as const)
+    test(`${where} has ${bars} title bars of a window`, async ({ page }) => {
+      // The core takes its time to say what it runs on: the web view tells.
+      await page.addInitScript(
+        (agent) => {
+          const w = window as unknown as { __demo: object };
+          const wait = new Promise(() => undefined);
+          w.__demo = { answers: { app_info: { patch: {}, wait } } };
+          if (agent) Object.defineProperty(navigator, 'userAgent', { value: agent });
+        },
+        bars ? null : PHONE,
+      );
+      await page.goto('/');
+      await expect(page.locator('#app[data-theme]')).toHaveCount(1);
+      await page.waitForTimeout(300);
+      await expect(page.getByRole('button', { name: 'Minimize' })).toHaveCount(bars);
+    });
+});
