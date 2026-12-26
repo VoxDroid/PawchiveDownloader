@@ -64,7 +64,7 @@
         "small": "개 외부 호스트 지원, Mega는 내 컴퓨터에서 복호화"
       },
       {
-        "big": "6.5 MB",
+        "big": "6.6 MB",
         "small": "Windows 설치 파일 다운로드 크기"
       },
       {
@@ -987,7 +987,7 @@
       "Empty files": "빈 파일",
       "Make a PDF of saved pictures": "저장한 그림으로 PDF 만들기",
       "Text only": "텍스트만",
-      "6.5 MB zip (21 MB exe)": "zip 6.5 MB (exe 21 MB)",
+      "6.6 MB zip (21 MB exe)": "zip 6.6 MB (exe 21 MB)",
       "392 MB zip": "zip 392 MB",
       "44 MB zip": "zip 44 MB",
       "18 MB exe + 131 MB `_internal.rar`": "exe 18 MB + `_internal.rar` 131 MB",

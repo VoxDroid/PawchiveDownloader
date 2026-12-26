@@ -46,7 +46,7 @@ It is the successor of [KemonoDownloader](#coming-from-kemonodownloader), and it
 | ---------------------- | ---------------------------------------------------------------------------------------------------------------------- |
 | **3 sites**            | Pawchive, Kemono (Discord servers, too) and Coomer, with old kemono.su and coomer.su links still opening               |
 | **5 outside hosts**    | Mega (decrypted locally), Google Drive, Dropbox, Pixeldrain and MediaFire, and links straight to a file                |
-| **6.5 MB**             | the Windows installer download (8.7 MB portable); native installers for Windows, macOS (universal) and Linux           |
+| **6.6 MB**             | the Windows installer download (8.5 MB portable); native installers for Windows, macOS (universal) and Linux           |
 | **Android too**        | the same app on phones and tablets, with a phone layout and downloads that go on in the background                     |
 | **Files verified**     | every file from the sites is SHA-256 checked against the site's own hash, and resumed after any interruption           |
 | **Never stuck**        | dead media servers detected in seconds, thumbnails as a fallback, failed files retried later                           |

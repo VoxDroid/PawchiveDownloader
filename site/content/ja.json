@@ -64,7 +64,7 @@
         "small": "種類の外部ホストに対応。Mega はお使いのコンピューター上で復号"
       },
       {
-        "big": "6.5 MB",
+        "big": "6.6 MB",
         "small": "Windows インストーラーのダウンロードサイズ"
       },
       {
@@ -987,7 +987,7 @@
       "Empty files": "空のファイル",
       "Make a PDF of saved pictures": "保存した画像から PDF を作る",
       "Text only": "テキストのみ",
-      "6.5 MB zip (21 MB exe)": "zip で 6.5 MB (exe は 21 MB)",
+      "6.6 MB zip (21 MB exe)": "zip で 6.6 MB (exe は 21 MB)",
       "392 MB zip": "zip で 392 MB",
       "44 MB zip": "zip で 44 MB",
       "18 MB exe + 131 MB `_internal.rar`": "exe 18 MB + `_internal.rar` 131 MB",
