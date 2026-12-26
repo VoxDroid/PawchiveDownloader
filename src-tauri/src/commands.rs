@@ -963,10 +963,13 @@ pub fn export_backup<Rt: Runtime>(
     let dir = core.settings().download_dir;
     let mut outside = 0;
     write_to(&app, &path, |out| {
-        out.write_all(head.as_bytes())?;
-        out.write_all(b",\"library\":")?;
-        outside = core.store.write_library(&dir, out)?;
-        out.write_all(b"}")
+        out.write_all(head.as_bytes())
+            .and_then(|()| out.write_all(b",\"library\":"))
+            .and_then(|()| core.store.write_library(&dir, out))
+            .and_then(|left| {
+                outside = left;
+                out.write_all(b"}")
+            })
     })?;
     Ok(ExportReport { outside })
 }
@@ -1877,10 +1880,10 @@ pub fn write_text_file<Rt: Runtime>(app: AppHandle<Rt>, path: String, text: Stri
 /// Exports only: never anything that could be run. A `content://` address
 /// comes from Android's save dialog, which named the file.
 fn check_export(path: &str) -> R<()> {
-    if is_content_uri(path) {
-        return Ok(());
+    if !is_content_uri(path) {
+        has_extension(path, &["csv", "json", "txt", "log"])?;
     }
-    has_extension(path, &["csv", "json", "txt", "log"])
+    Ok(())
 }
 
 fn has_extension(path: &str, allowed: &[&str]) -> R<()> {
@@ -3377,6 +3380,8 @@ mod tests {
         let proxy_now = || serde_json::to_value(&new.core.settings().proxy).unwrap();
         assert_eq!(proxy_now(), proxy);
         backup["settings"]["proxy"] = json!({ "mode": "none", "url": "" });
+        // (As a version before 2.6.0 wrote it: with no record of downloads.)
+        backup.as_object_mut().unwrap().remove("library");
         std::fs::write(&file, backup.to_string()).unwrap();
         let again = new.ok("import_backup", json!({ "path": text(&file) }));
         assert_eq!(proxy_now(), proxy);

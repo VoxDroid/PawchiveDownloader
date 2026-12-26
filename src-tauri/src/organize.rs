@@ -548,7 +548,7 @@ fn recognised(files: &[Scanned], plan: &Plan, target_root: &Path) -> Vec<Recogni
         .filter(|m| !m.hop && !m.companion)
         .filter_map(|m| {
             let from = m.origin.as_ref().unwrap_or(&m.from);
-            Some((fold_path(from), m.post.as_deref()?))
+            m.post.as_deref().map(|post| (fold_path(from), post))
         })
         .collect();
     let mut out: Vec<(u8, Recognised)> = files
@@ -5832,6 +5832,27 @@ mod tests {
         let status = core.organizer.status(&core.data_dir);
         assert_eq!(status.phase, Phase::Failed);
         assert!(status.error.unwrap().contains("refused"));
+        // A run that breaks off says so.
+        ready(&core, Vec::new());
+        let source = core.settings().download_dir.clone();
+        let _broken = crate::seam::testing::at("organize-remember", source, |_| panic!("broke"));
+        Organizer::start_remember(&core).unwrap().await;
+        let status = core.organizer.status(&core.data_dir);
+        assert!(status.error.unwrap().contains("panicked"));
+    }
+
+    /// What is new cannot be told where the library cannot be read.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_scan_of_a_library_that_cannot_be_read_fails() {
+        let server = MockServer::start().await;
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_at(dir.path(), &server.uri());
+        creator_with(&server, vec![raw_post("1", "One", b"one", "")]).await;
+        let source = dir.path().join("old");
+        write(&source.join("a.png"), b"one");
+        core.store.sql("DROP TABLE names");
+        let status = scan(&core, &source, vec![wanted("7")]).await;
+        assert_eq!(status.phase, Phase::Failed, "{status:?}");
     }
 
     /// A file changed since it was read is not what was said of it.
@@ -5854,6 +5875,16 @@ mod tests {
         assert_eq!(to_record([&found].into_iter()).len(), 1);
         found.file.size = 5;
         assert!(to_record([&found].into_iter()).is_empty());
+        // A name that cannot be written down.
+        #[cfg(windows)]
+        {
+            let odd = dir.path().join(broken_name());
+            write(&odd, b"mine");
+            found.file.size = 4;
+            found.file.modified = modified_ms(&std::fs::metadata(&odd).unwrap());
+            found.file.path = odd;
+            assert!(to_record([&found].into_iter()).is_empty());
+        }
     }
 
     #[test]

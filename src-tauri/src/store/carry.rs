@@ -936,4 +936,243 @@ mod tests {
         let files = [file("h", A, &put(&new.join("a.png")))];
         assert!(empty.remember(&files, &[], false, 1, true).is_err());
     }
+
+    #[test]
+    fn a_folder_that_cannot_be_listed_is_asked_file_by_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("a.png");
+        put(&file);
+        let mut folders = Folders::default();
+        assert!(folders.has_file(&file));
+        assert!(!folders.has_file(&dir.path().join("gone/a.png")));
+        // A file where a folder should be.
+        assert!(!folders.has_file(&file.join("b.png")));
+        assert!(!folders.has_file(Path::new("")));
+    }
+
+    /// A library that knows a file of the backup already, at another place.
+    fn knowing(dir: &Path) -> Store {
+        let store = Store::in_memory();
+        let mine = put(&dir.join("mine.png"));
+        store.record_file("h1", B, &mine, 1).unwrap();
+        store
+            .record_copy("h1", A, &put(&dir.join("copy.png")), 1)
+            .unwrap();
+        store
+    }
+
+    /// Every way the library can fail to be read or written is an error, and
+    /// nothing is half done.
+    #[test]
+    fn a_library_that_fails_is_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_, text, _) = library(dir.path());
+        let new = dir.path().join("new");
+        for name in ["Aster/1.png", "Aster/2.png", "Aster/copy.png"] {
+            put(&new.join(name));
+        }
+        let third = put(&new.join("third.png"));
+        let blob = |table: &str, what: &str| format!("UPDATE {table} SET {what} = x'00'");
+        let owner_of_mine = "UPDATE names SET post = x'00' WHERE path LIKE '%/mine.png'";
+        let owner_of_copy = "UPDATE names SET post = x'00' WHERE path LIKE '%/copy.png'";
+        let damage = [
+            blob("files", "post"),
+            blob("file_copies", "post"),
+            owner_of_mine.to_string(),
+            "ALTER TABLE files DROP COLUMN at".to_string(),
+            "DROP TABLE names; CREATE TABLE names (path TEXT, post TEXT)".to_string(),
+            "DROP TABLE file_copies".to_string(),
+            "DROP TABLE names".to_string(),
+        ];
+        let restore_fails = |store: &Store, what: &str| {
+            let rows: LibraryRows = serde_json::from_str(&text).unwrap();
+            assert!(store.restore_library(&rows, &new).is_err(), "{what}");
+        };
+        // (One post has the content as its own copy already, one has not.)
+        let files = [file("h1", "patreon:7:3", &third)];
+        let posts = [post("patreon:7:4", &["h1"])];
+        for what in &damage {
+            let store = knowing(dir.path());
+            store.sql(what);
+            let done = store.remember(&files, &posts, true, 1, true);
+            assert!(done.is_err() || what.contains("DROP COLUMN"), "{what}");
+        }
+        for what in [
+            owner_of_mine.to_string(),
+            "DROP TABLE file_copies".to_string(),
+            blob("files", "path"),
+        ] {
+            let store = knowing(dir.path());
+            store.sql(&what);
+            restore_fails(&store, &what);
+        }
+        // The copy of the post noted is looked at, too.
+        let store = knowing(dir.path());
+        store.sql(owner_of_copy);
+        let own = [file("h1", A, &third)];
+        assert!(store.remember(&own, &[], false, 1, true).is_err());
+        assert!(store
+            .remember(&[], &[post(A, &["h1"])], true, 1, true)
+            .is_err());
+        // A content not known yet: its record cannot be written.
+        for (table, column) in [("files", "at"), ("posts", "title")] {
+            let store = Store::in_memory();
+            store.sql(&format!("ALTER TABLE {table} DROP COLUMN {column}"));
+            let files = [file("h9", A, &third)];
+            let posts = [post(A, &["h9"])];
+            assert!(store.remember(&files, &posts, false, 1, true).is_err());
+            restore_fails(&store, table);
+        }
+        for table in ["names", "file_copies", "posts"] {
+            let store = knowing(dir.path());
+            store.refuse(table);
+            restore_fails(&store, table);
+        }
+    }
+
+    #[test]
+    fn a_change_that_cannot_be_started_or_kept_is_an_error() {
+        let store = Store::in_memory();
+        let rows = LibraryRows::default();
+        store.sql("BEGIN");
+        assert!(store.remember(&[], &[], false, 1, true).is_err());
+        assert!(store.restore_library(&rows, Path::new("x")).is_err());
+        store.sql("ROLLBACK");
+        // A rule that is only looked at as the change is kept.
+        store.sql(
+            "PRAGMA foreign_keys = ON;
+             CREATE TABLE parent (id INTEGER PRIMARY KEY);
+             CREATE TABLE child (of INTEGER REFERENCES parent DEFERRABLE INITIALLY DEFERRED);
+             CREATE TRIGGER late AFTER INSERT ON seen BEGIN INSERT INTO child VALUES (1); END;
+             CREATE TRIGGER later AFTER INSERT ON files BEGIN INSERT INTO child VALUES (1); END;",
+        );
+        let text = "{\"seen\":[[\"a\",1]]}";
+        let rows: LibraryRows = serde_json::from_str(text).unwrap();
+        let why = store.restore_library(&rows, Path::new("x")).unwrap_err();
+        assert!(why.contains("FOREIGN KEY"), "{why}");
+        let dir = tempfile::tempdir().unwrap();
+        let files = [file("h", A, &put(&dir.path().join("a.png")))];
+        assert!(store.remember(&files, &[], false, 1, true).is_err());
+    }
+
+    /// Takes so many bytes and then no more, as a full disk does.
+    struct Full(usize);
+
+    impl Write for Full {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            if self.0 < buf.len() {
+                return Err(io::Error::other("full"));
+            }
+            self.0 -= buf.len();
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_backup_that_cannot_be_written_whole_is_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let (store, text, _) = library(dir.path());
+        let old = dir.path().join("old");
+        let old = old.to_str().unwrap();
+        // (A second copy, so that list has a comma, too.)
+        let again = put(&dir.path().join("old/again.png"));
+        store.record_copy("h2", A, &again, 1).unwrap();
+        store.mark_seen("patreon:7:9", 1).unwrap();
+        let mut whole = Vec::new();
+        store.write_library(old, &mut whole).unwrap();
+        assert!(whole.len() > text.len());
+        for room in 0..whole.len() {
+            assert!(store.write_library(old, &mut Full(room)).is_err(), "{room}");
+        }
+        assert!(store.write_library(old, &mut Full(whole.len())).is_ok());
+        assert!(Full(0).flush().is_ok());
+    }
+
+    /// Rows that cannot be read, whatever is wrong with them.
+    #[test]
+    fn a_row_that_cannot_be_read_stops_the_backup() {
+        let fails = "abs(-9223372036854775808)";
+        let tables: [(&str, &[&str]); 5] = [
+            ("files", &["hash", "post", "path", "at"]),
+            ("file_copies", &["hash", "post", "path", "at"]),
+            ("posts", &["key", "title", "at"]),
+            ("texts", &["post", "kinds"]),
+            ("seen", &["key", "at"]),
+        ];
+        for (table, columns) in tables {
+            // Each value of the wrong kind in turn, then a row that is none.
+            for wrong in 0..=columns.len() {
+                let store = Store::in_memory();
+                let values: Vec<String> = columns
+                    .iter()
+                    .enumerate()
+                    .map(|(n, column)| {
+                        let value = match (n == wrong, *column) {
+                            (true, _) => "x'00'",
+                            _ if wrong == columns.len() => fails,
+                            (_, "at") => "1",
+                            _ => "'a'",
+                        };
+                        format!("{value} AS {column}")
+                    })
+                    .collect();
+                store.sql(&format!(
+                    "DROP TABLE {table}; CREATE VIEW {table} AS SELECT {}",
+                    values.join(", ")
+                ));
+                let written = store.write_library("/d", &mut Vec::new());
+                assert!(written.is_err(), "{table} {wrong}");
+            }
+        }
+        // Whose a name is cannot be read.
+        let store = Store::in_memory();
+        store.record_file("h", A, "/d/a.png", 1).unwrap();
+        store.sql("UPDATE names SET post = x'00'");
+        assert!(store.write_library("/d", &mut Vec::new()).is_err());
+    }
+
+    /// A statement is made ready once and kept: these fail as it is made, on
+    /// a library that has not run it yet.
+    #[test]
+    fn a_table_that_is_not_as_it_should_be_is_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let found = [file("h", A, &put(&dir.path().join("a.png")))];
+        let posts = [post(A, &["h"])];
+        let damaged = |what: &str| {
+            let store = Store::in_memory();
+            store.sql(what);
+            store
+        };
+        for what in [
+            "ALTER TABLE files DROP COLUMN path",
+            "DROP TABLE posts",
+            "DROP TABLE names; CREATE TABLE names (path TEXT, post TEXT)",
+        ] {
+            let done = damaged(what).remember(&found, &posts, true, 1, true);
+            assert!(done.is_err(), "{what}");
+        }
+        // With no file to note, the posts are looked at first.
+        for what in ["DROP TABLE files", "DROP TABLE file_copies"] {
+            let done = damaged(what).remember(&[], &posts, true, 1, true);
+            assert!(done.is_err(), "{what}");
+        }
+        let restored = |what: &str, text: &str| {
+            let rows: LibraryRows = serde_json::from_str(text).unwrap();
+            damaged(what).restore_library(&rows, dir.path())
+        };
+        let files = format!("{{\"files\":[[\"a.png\",\"h\",\"{A}\",1]]}}");
+        for what in [
+            "DROP TABLE names",
+            // Looked into, but not written to.
+            "DROP TABLE names; CREATE VIEW names AS SELECT 'a' AS path, 'b' AS post WHERE 0",
+        ] {
+            assert!(restored(what, &files).is_err(), "{what}");
+        }
+        let marks = format!("{{\"posts\":[[\"{A}\",\"T\",1]]}}");
+        assert!(restored("DROP TABLE posts", &marks).is_err());
+    }
 }
