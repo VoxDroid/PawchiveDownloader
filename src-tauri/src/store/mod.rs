@@ -79,24 +79,29 @@ impl Store {
     }
 
     /// Opens the library; when the file is not a database SQLite can read
-    /// (damaged on disk), it and its journal are moved aside, renamed with
-    /// the time, and a new library is started. Returns where they went.
+    /// (damaged on disk, or a part of it), it and its journal are moved aside,
+    /// renamed with the time, and a new library is started with what can still
+    /// be read of it. Returns where they went.
     /// Anything else (a locked or unreadable file) is an error as before:
     /// only a file that cannot be read at all is set aside.
     pub fn open_or_set_aside(path: &Path) -> Result<(Self, Option<PathBuf>)> {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir).map_err(err)?;
         }
-        let e = match Connection::open(path).and_then(Self::init_raw) {
-            Ok(store) => return Ok((store, None)),
-            Err(e) => e,
-        };
-        let damaged = matches!(
-            e.sqlite_error_code(),
-            Some(rusqlite::ErrorCode::NotADatabase | rusqlite::ErrorCode::DatabaseCorrupt)
-        );
-        if !damaged {
-            return Err(err(e));
+        match Connection::open(path).and_then(Self::init_raw) {
+            Ok(store) if store.is_whole() => return Ok((store, None)),
+            // Read on, a list would seem empty, and the settings (the proxy, too)
+            // as if none had ever been made.
+            Ok(_) => {}
+            Err(e) => {
+                let damaged = matches!(
+                    e.sqlite_error_code(),
+                    Some(rusqlite::ErrorCode::NotADatabase | rusqlite::ErrorCode::DatabaseCorrupt)
+                );
+                if !damaged {
+                    return Err(err(e));
+                }
+            }
         }
         let stamp = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -115,7 +120,52 @@ impl Store {
             }
         }
         seam!("set-aside", path.display());
-        Ok((Self::open(path)?, Some(aside)))
+        let store = Self::open(path)?;
+        store.take_over(&aside);
+        Ok((store, Some(aside)))
+    }
+
+    /// Whether every page of the file can be read.
+    fn is_whole(&self) -> bool {
+        let sql = "PRAGMA quick_check(1)";
+        let said = self
+            .conn
+            .lock()
+            .query_row(sql, [], |r| r.get::<_, String>(0));
+        said.is_ok_and(|s| s == "ok")
+    }
+
+    /// Copies the tables of a damaged library that can still be read, each whole
+    /// or not at all.
+    fn take_over(&self, damaged: &Path) {
+        let conn = self.conn.lock();
+        let path = damaged.to_string_lossy();
+        if conn.execute("ATTACH ?1 AS old", [path]).is_err() {
+            return;
+        }
+        let take = |table: &str| {
+            let sql = format!("INSERT OR IGNORE INTO {table} SELECT * FROM old.{table}");
+            conn.execute(&sql, []).is_ok()
+        };
+        // Without the settings nothing goes on by itself: it could go around
+        // the proxy.
+        if take("kv") {
+            take("jobs");
+        }
+        for table in [
+            "files",
+            "names",
+            "file_copies",
+            "posts",
+            "history",
+            "watch",
+            "favorites",
+            "seen",
+            "gone",
+        ] {
+            take(table);
+        }
+        let _ = conn.execute("DETACH old", []);
     }
 
     pub fn in_memory() -> Self {
@@ -926,6 +976,49 @@ mod tests {
         assert_eq!(owner().as_deref(), Some("patreon:7:3"));
         store.forget_known().unwrap();
         assert_eq!(owner(), None);
+    }
+
+    /// One page of the file is garbage, and the rest is fine: SQLite opens it.
+    #[test]
+    fn what_can_be_read_of_a_damaged_library_is_kept() {
+        for (table, lost) in [("history", 1), ("kv", 2)] {
+            let dir = tempfile::tempdir().unwrap();
+            let db = dir.path().join("library.db");
+            let store = Store::open(&db).unwrap();
+            store.set("settings", &"mine").unwrap();
+            store
+                .sync_jobs(&["j".into()], &[("j".into(), "{}".into())])
+                .unwrap();
+            store.add_history(&HistoryEntry::sample("h", 1)).unwrap();
+            store
+                .put_favorite(&Favorite::creator("patreon", "1", "Cat", 5))
+                .unwrap();
+            store.sql("PRAGMA wal_checkpoint(TRUNCATE)");
+            let number = |sql: &str| -> usize {
+                let conn = store.conn.lock();
+                conn.query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap() as usize
+            };
+            let size = number("PRAGMA page_size");
+            let sql = format!("SELECT rootpage FROM sqlite_master WHERE name = '{table}'");
+            let at = (number(&sql) - 1) * size;
+            drop(store);
+            let mut bytes = std::fs::read(&db).unwrap();
+            bytes[at..at + size].fill(0xa5);
+            std::fs::write(&db, &bytes).unwrap();
+
+            let (store, aside) = Store::open_or_set_aside(&db).unwrap();
+            assert_eq!(std::fs::read(aside.unwrap()).unwrap().len(), bytes.len());
+            assert_eq!(store.list_favorites().len(), 1);
+            let count = |table: &str| -> usize {
+                let sql = format!("SELECT COUNT(*) FROM {table}");
+                let conn = store.conn.lock();
+                conn.query_row(&sql, [], |r| r.get::<_, i64>(0)).unwrap() as usize
+            };
+            // Without the settings no download goes on by itself.
+            let kept = [count("history"), count("kv"), count("jobs")];
+            assert_eq!(kept.iter().filter(|n| **n == 0).count(), lost, "{kept:?}");
+            assert_eq!(count(table), 0);
+        }
     }
 
     #[test]

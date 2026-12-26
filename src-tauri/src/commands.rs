@@ -752,35 +752,20 @@ pub fn repair_library(
     posts: Vec<crate::library::MissingPost>,
     redownload: bool,
 ) -> R<Option<String>> {
+    let again = crate::library::again(&core.store, &posts);
     crate::library::forget(&core.store, &posts)?;
     core.log.info(format!(
         "Forgot {} missing files in {} posts",
         posts.iter().map(|p| p.hashes.len()).sum::<usize>(),
         posts.len()
     ));
-    if !redownload || posts.is_empty() {
-        return Ok(None);
-    }
-    let refs: Vec<PostRef> = posts
-        .iter()
-        .filter_map(|p| PostRef::from_key(&p.post))
-        .collect();
-    if refs.is_empty() {
+    let jobs = again.jobs("Missing files");
+    if !redownload || jobs.is_empty() {
         return Ok(None);
     }
     check_folder(&core.settings().download_dir)?;
-    let count = refs.len();
-    let id = core.engine.create(JobRequest::Refs {
-        picks: Default::default(),
-        title: Some(format!("Missing files (posts: {count})")),
-        creator: None,
-        refs,
-        options: JobOverrides {
-            skip_downloaded: Some(true),
-            ..Default::default()
-        },
-    });
-    Ok(Some(id))
+    let ids = jobs.into_iter().map(|job| core.engine.create(job));
+    Ok(ids.collect::<Vec<_>>().into_iter().next())
 }
 
 /// Starts reading every saved file; the status follows it. Nothing happens

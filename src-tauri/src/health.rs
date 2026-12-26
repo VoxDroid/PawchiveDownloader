@@ -12,7 +12,7 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 use tokio_util::sync::CancellationToken;
 
-use crate::gallery::fold_path;
+use crate::gallery::{self, fold_path};
 use crate::jobs::archive;
 use crate::jobs::model::{JobOverrides, JobRequest, PostRef};
 use crate::pawchive::types::FileCategory;
@@ -216,6 +216,82 @@ pub struct Repair {
     pub jobs: Vec<JobRequest>,
 }
 
+/// The form files had, and the folder that was chosen for their download, if one
+/// was.
+type How = (DownloadMode, Option<String>);
+
+/// Files to be downloaded again as they were, whatever the settings are by now.
+#[derive(Default)]
+pub struct Again(Vec<(How, Vec<PostRef>, Vec<String>)>);
+
+impl Again {
+    pub fn add(&mut self, how: How, hashes: Vec<String>, posts: &[String]) {
+        let at = self.0.iter().position(|(h, ..)| *h == how);
+        let at = at.unwrap_or_else(|| {
+            self.0.push((how, Vec::new(), Vec::new()));
+            self.0.len() - 1
+        });
+        let (_, refs, only) = &mut self.0[at];
+        only.extend(hashes);
+        for post in posts.iter().filter_map(|p| PostRef::from_key(p)) {
+            if !refs.contains(&post) {
+                refs.push(post);
+            }
+        }
+    }
+
+    pub fn jobs(self, title: &str) -> Vec<JobRequest> {
+        let jobs = self.0.into_iter().filter(|(_, refs, _)| !refs.is_empty());
+        jobs.map(|((mode, download_dir), refs, only)| JobRequest::Refs {
+            picks: Default::default(),
+            title: Some(format!("{title} (posts: {})", refs.len())),
+            creator: None,
+            refs,
+            options: JobOverrides {
+                download_dir,
+                skip_downloaded: Some(true),
+                mode: Some(mode),
+                categories: Some(FileCategory::ALL.to_vec()),
+                filter: Some(Default::default()),
+                preview_only: Some(PreviewOnlyAction::Relay),
+                save_older: Some(mode == DownloadMode::Individual),
+                // Files from before checksums were kept cannot be told apart.
+                only: (!only.is_empty() && only.iter().all(|h| gallery::is_hash(h)))
+                    .then_some(only),
+                // A file two of the posts have comes back to both: just one
+                // would get it, and maybe not the one that had it.
+                complete_folders: Some(true),
+                ..Default::default()
+            },
+        })
+        .collect()
+    }
+}
+
+/// The folders that were chosen for single downloads and followed creators.
+pub fn own_folders(store: &crate::store::Store) -> Vec<String> {
+    let asked = store.list_history().into_iter();
+    let asked = asked.filter_map(|h| h.asked.download_dir);
+    let watched = store.list_watch().into_iter();
+    asked
+        .chain(watched.filter_map(|w| w.options.download_dir))
+        .collect()
+}
+
+/// The innermost of these folders that a file is in.
+pub fn own_folder(folders: &[String], file: &Path) -> Option<String> {
+    let file = fold_path(file);
+    let inside = |f: &&String| {
+        let rest = file.strip_prefix(&fold_path(Path::new(f)));
+        rest.is_some_and(|rest| rest.starts_with('/'))
+    };
+    folders
+        .iter()
+        .filter(inside)
+        .max_by_key(|f| f.len())
+        .cloned()
+}
+
 impl Health {
     pub fn status(&self) -> Status {
         self.status.lock().clone()
@@ -303,12 +379,12 @@ impl Health {
             .into_iter()
             .map(|s| (fold_path(&s.path), s.at))
             .collect();
-        type Again = (DownloadMode, Vec<PostRef>, Vec<String>);
-        let mut posts: Vec<Again> = Vec::new();
+        let folders = own_folders(store);
+        let mut posts = Again::default();
         for (saved, before) in damaged {
             let same = stamp(&saved.path).is_ok_and(|now| now == before)
                 && known.get(&fold_path(&saved.path)) == Some(&saved.at);
-            let how = mode_of(&saved);
+            let how = (mode_of(&saved), own_folder(&folders, &saved.path));
             let aside = same.then(|| archive::set_aside(&saved.path).ok()).flatten();
             let Some(aside) = aside else {
                 done.left += 1;
@@ -321,42 +397,9 @@ impl Health {
                 continue;
             }
             done.again += 1;
-            let at = posts.iter().position(|(h, ..)| *h == how);
-            let at = at.unwrap_or_else(|| {
-                posts.push((how, Vec::new(), Vec::new()));
-                posts.len() - 1
-            });
-            let (_, refs, only) = &mut posts[at];
-            only.extend(saved.hashes);
-            for post in saved.posts.iter().filter_map(|p| PostRef::from_key(p)) {
-                if !refs.contains(&post) {
-                    refs.push(post);
-                }
-            }
+            posts.add(how, saved.hashes, &saved.posts);
         }
-        let jobs = posts.into_iter().filter(|(_, refs, _)| !refs.is_empty());
-        done.jobs = jobs
-            .map(|(mode, refs, only)| JobRequest::Refs {
-                picks: Default::default(),
-                title: Some(format!("Damaged files (posts: {})", refs.len())),
-                creator: None,
-                refs,
-                // Just these files, whatever the settings leave out by now.
-                options: JobOverrides {
-                    skip_downloaded: Some(true),
-                    mode: Some(mode),
-                    categories: Some(FileCategory::ALL.to_vec()),
-                    filter: Some(Default::default()),
-                    preview_only: Some(PreviewOnlyAction::Relay),
-                    save_older: Some(mode == DownloadMode::Individual),
-                    only: Some(only),
-                    // A file two of the posts have comes back to both: just
-                    // one would get it, and maybe not the one that had it.
-                    complete_folders: Some(true),
-                    ..Default::default()
-                },
-            })
-            .collect();
+        done.jobs = posts.jobs("Damaged files");
         let mut status = self.status.lock();
         status.damaged = 0;
         status.damaged_files.clear();

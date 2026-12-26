@@ -599,7 +599,8 @@ pub fn build(
                 post_id: place.post_id.clone().unwrap_or_default(),
                 title: place.title.clone(),
                 creator_name: if creator_name.is_empty() {
-                    place.title.clone()
+                    let folder = place.creator_folder.as_deref().map(name_of);
+                    folder.unwrap_or_else(|| place.title.clone())
                 } else {
                     creator_name.clone()
                 },
@@ -1337,6 +1338,16 @@ mod tests {
             modified,
             post: None,
         }
+    }
+
+    /// A folder template without the service, and no record of the files.
+    #[test]
+    fn a_creator_has_the_name_of_their_folder() {
+        let folder = Path::new("/dl/David Revoy/2020 Pepper [21]");
+        let files = [found(&folder.join("01.png"), 1, 1)];
+        let g = build(&[], &[], &[], &files, |_| Some(1));
+        assert_eq!(g.posts[0].creator_name, "David Revoy");
+        assert_eq!(g.posts[0].title, "2020 Pepper");
     }
 
     /// One folder for all posts of a creator: the files are told apart by the

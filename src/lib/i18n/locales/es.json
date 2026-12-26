@@ -786,7 +786,7 @@
   "support.body": "El código fuente es libre para compilarlo tú mismo. Las versiones listas para Windows, macOS, Linux y Android están en Ko-fi y mantienen vivo el proyecto.",
   "crash.notice": "Pawchive Downloader se cerró inesperadamente la última vez. Se guardó un informe del fallo.",
   "crash.show": "Ver informe",
-  "crash.libraryDamaged": "No se pudo leer tu biblioteca, así que se creó una nueva y los ajustes volvieron a los valores predeterminados. Se conservó el archivo dañado.",
+  "crash.libraryDamaged": "Tu biblioteca estaba dañada. Se creó una nueva con todo lo que aún se podía leer y se conservó el archivo dañado. Revisa tus ajustes.",
   "toast.alreadyQueued": "Esta descarga ya está en la cola.",
   "jobs.stillScanning": "todavía buscando publicaciones, {posts} por ahora",
   "downloads.building": "Creando el ZIP",

@@ -42,7 +42,21 @@ use crate::core::{Core, CoreOptions};
 #[cfg(desktop)]
 pub fn portable_dir() -> Option<std::path::PathBuf> {
     let exe = std::env::current_exe().ok()?;
-    portable_in(exe.parent()?)
+    let image = std::env::var_os("APPIMAGE").zip(std::env::var_os("APPDIR"));
+    portable_in(&beside(&exe, image)?)
+}
+
+/// The folder the user sees the program in. An AppImage runs from a folder of
+/// its own making (`image`: its file, and that folder), a Mac app within itself.
+#[cfg(desktop)]
+fn beside(exe: &Path, image: Option<(std::ffi::OsString, std::ffi::OsString)>) -> Option<PathBuf> {
+    // (Another AppImage can have started this program.)
+    let image = image.filter(|(_, inside)| exe.starts_with(inside));
+    let bundle = exe.ancestors().nth(3);
+    let bundle = bundle.filter(|b| b.extension().is_some_and(|e| e == "app"));
+    let program = image.map(|(file, _)| file.into());
+    let program = program.unwrap_or_else(|| bundle.unwrap_or(exe).to_path_buf());
+    program.parent().map(Path::to_path_buf)
 }
 
 /// Phones keep an app's files where the system says.
@@ -813,6 +827,18 @@ mod tests {
     fn a_data_folder_or_a_marker_next_to_the_program_makes_it_portable() {
         let dir = tempfile::tempdir().unwrap();
         assert_eq!(portable_in(dir.path()), None);
+        let folder = |exe: &str, image: Option<(&str, &str)>| {
+            let image = image.map(|(file, inside)| (file.into(), inside.into()));
+            beside(Path::new(exe), image).unwrap()
+        };
+        let stick = Path::new("/stick");
+        assert_eq!(folder("/stick/pawchive", None), stick);
+        // An AppImage, and a program that another one started.
+        let image = Some(("/stick/Pawchive.AppImage", "/tmp/.mount_1"));
+        assert_eq!(folder("/tmp/.mount_1/usr/bin/pawchive", image), stick);
+        assert_eq!(folder("/usr/bin/pawchive", image), Path::new("/usr/bin"));
+        // A Mac app is a folder.
+        assert_eq!(folder("/stick/Pawchive.app/Contents/MacOS/p", None), stick);
         std::fs::write(dir.path().join("portable"), "").unwrap();
         assert_eq!(portable_in(dir.path()), Some(dir.path().join("data")));
         std::fs::remove_file(dir.path().join("portable")).unwrap();

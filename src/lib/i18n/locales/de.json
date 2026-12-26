@@ -786,7 +786,7 @@
   "support.body": "Den Quellcode kannst du frei selbst bauen. Fertige Builds für Windows, macOS, Linux und Android gibt es auf Ko-fi, und sie halten das Projekt am Leben.",
   "crash.notice": "Pawchive Downloader wurde beim letzten Mal unerwartet beendet. Ein Absturzbericht wurde gespeichert.",
   "crash.show": "Bericht anzeigen",
-  "crash.libraryDamaged": "Deine Bibliothek konnte nicht gelesen werden. Eine neue wurde angelegt und die Einstellungen sind zurückgesetzt. Die beschädigte Datei wurde aufbewahrt.",
+  "crash.libraryDamaged": "Deine Bibliothek war beschädigt. Eine neue wurde mit allem angelegt, was sich noch lesen ließ, und die beschädigte Datei wurde aufbewahrt. Bitte prüfe deine Einstellungen.",
   "toast.alreadyQueued": "Dieser Download ist schon in der Warteschlange.",
   "jobs.stillScanning": "sucht noch Beiträge, bisher {posts}",
   "downloads.building": "Archiv wird erstellt",

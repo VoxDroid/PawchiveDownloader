@@ -106,6 +106,26 @@ const LAYOUT_KEY: &str = "migrated.layout";
 /// Set on a fresh install, until the first-run setup screen is finished.
 const SETUP_KEY: &str = "setupPending";
 
+/// The first of the folders downloads go to whose drive has less room than is
+/// to be kept free.
+fn full_disk(s: &Settings, folders: &[String]) -> Option<Hold> {
+    if s.min_free_space_mb == 0 {
+        return None;
+    }
+    let need = u64::from(s.min_free_space_mb) * 1024 * 1024;
+    let others = folders.iter().filter(|f| **f != s.download_dir);
+    std::iter::once(&s.download_dir)
+        .chain(others)
+        .find_map(|folder| {
+            let free = power::free_space(Path::new(folder))?;
+            (free < need).then(|| Hold::Disk {
+                free,
+                need,
+                folder: folder.clone(),
+            })
+        })
+}
+
 /// When the download window opens next (epoch ms), or None while it is open.
 /// The window may cross midnight; equal start and end mean always open.
 pub fn closed_until(now: chrono::DateTime<chrono::Local>, start: &str, end: &str) -> Option<i64> {
@@ -162,8 +182,8 @@ impl Core {
         } else {
             Store::open_or_set_aside(&db)?
         };
-        // Its settings went with it: the setup screen asks again.
-        fresh |= damaged_library.is_some();
+        // Where its settings went with it, the setup screen asks again.
+        fresh |= damaged_library.is_some() && store.get_raw("settings").is_none();
         let store = Arc::new(store);
         if fresh {
             let _ = store.set(SETUP_KEY, &true);
@@ -195,7 +215,7 @@ impl Core {
         log.set_level(Level::parse(&settings.log_level));
         if let Some(aside) = &damaged_library {
             log.error(
-                "The library could not be read, so a new one was started",
+                "The library was damaged, so a new one was started with what could be read",
                 Some(format!("The damaged file was kept as {}", aside.display())),
             );
         }
@@ -297,6 +317,13 @@ impl Core {
         self.engine
             .attach_runtime(tokio::runtime::Handle::current());
         self.engine.restore();
+        // Before anything starts, not once the guard has had a first look.
+        let s = self.settings();
+        let hold = self
+            .closed(&s)
+            .or_else(|| full_disk(&s, &self.engine.pending_folders()));
+        self.engine.set_hold(hold.clone());
+        self.say_hold(None, hold.as_ref());
         tokio::spawn(Arc::clone(&self.engine).run());
         tokio::spawn(Arc::clone(&self.watcher).run(self.cancel.clone()));
         tokio::spawn(Arc::clone(self).guard());
@@ -439,6 +466,43 @@ impl Core {
         });
     }
 
+    /// Whether nothing may be downloaded at this time.
+    fn closed(&self, s: &Settings) -> Option<Hold> {
+        // Files being moved come first: nothing may be saved among them.
+        if self.organizer.moving() {
+            return Some(Hold::Organizing);
+        }
+        let (from, to) = (&s.schedule_start, &s.schedule_end);
+        let opens_at = || closed_until(chrono::Local::now(), from, to);
+        let opens_at = s.schedule_enabled.then(opens_at).flatten()?;
+        Some(Hold::Schedule { opens_at })
+    }
+
+    /// Writes in the log why downloads wait now, or that they go on.
+    fn say_hold(&self, previous: Option<&Hold>, hold: Option<&Hold>) {
+        match (previous, hold) {
+            // Still full: the free space changes all the time, and each change
+            // is no news for the log.
+            (Some(Hold::Disk { folder: before, .. }), Some(Hold::Disk { folder, .. }))
+                if before == folder => {}
+            (_, Some(Hold::Disk { free, folder, .. })) => self.log.warn(
+                format!(
+                    "Downloads wait: only {} MB free in {folder}",
+                    free / 1024 / 1024
+                ),
+                None,
+            ),
+            (_, Some(Hold::Schedule { .. })) => {
+                self.log.info("Downloads wait for the download window")
+            }
+            (_, Some(Hold::Organizing)) => {
+                self.log.info("Downloads wait while files are organized")
+            }
+            (Some(_), None) => self.log.info("Downloads continue"),
+            _ => {}
+        }
+    }
+
     /// Every few seconds: holds downloads outside the download window or when
     /// the drive is nearly full, keeps the computer awake while they run, and
     /// starts the when-done countdown once the queue is empty.
@@ -467,15 +531,7 @@ impl Core {
             let wanted = s.bridge_enabled && !cfg!(target_os = "android");
             bridge.apply(Arc::clone(&self), wanted).await;
             let folders = self.engine.pending_folders();
-            // Files being moved come first: nothing may be saved among them.
-            let mut hold = self.organizer.moving().then_some(Hold::Organizing);
-            if hold.is_none() && s.schedule_enabled {
-                if let Some(opens_at) =
-                    closed_until(chrono::Local::now(), &s.schedule_start, &s.schedule_end)
-                {
-                    hold = Some(Hold::Schedule { opens_at });
-                }
-            }
+            let mut hold = self.closed(&s);
             if hold.is_none() && s.min_free_space_mb > 0 {
                 // Checked even when idle, so a new job never starts on a full
                 // drive before the next check.
@@ -485,18 +541,7 @@ impl Core {
                 // (A download into another folder: that one is looked at now.)
                 if stale || disk_folders != folders {
                     disk_folders.clone_from(&folders);
-                    let need = u64::from(s.min_free_space_mb) * 1024 * 1024;
-                    let mut check = vec![s.download_dir.clone()];
-                    check.extend(folders.iter().filter(|f| **f != s.download_dir).cloned());
-                    let low = check.iter().find_map(|folder| {
-                        let free = power::free_space(Path::new(folder))?;
-                        (free < need).then(|| Hold::Disk {
-                            free,
-                            need,
-                            folder: folder.clone(),
-                        })
-                    });
-                    disk_checked = Some((std::time::Instant::now(), low));
+                    disk_checked = Some((std::time::Instant::now(), full_disk(&s, &folders)));
                 }
                 hold = disk_checked.as_ref().and_then(|(_, h)| h.clone());
             } else {
@@ -504,27 +549,7 @@ impl Core {
             }
             let previous = self.engine.hold();
             if self.engine.set_hold(hold.clone()) {
-                match (&previous, &hold) {
-                    // Still full: the free space changes all the time, and
-                    // each change is no news for the log.
-                    (Some(Hold::Disk { folder: before, .. }), Some(Hold::Disk { folder, .. }))
-                        if before == folder => {}
-                    (_, Some(Hold::Disk { free, folder, .. })) => self.log.warn(
-                        format!(
-                            "Downloads wait: only {} MB free in {folder}",
-                            free / 1024 / 1024
-                        ),
-                        None,
-                    ),
-                    (_, Some(Hold::Schedule { .. })) => {
-                        self.log.info("Downloads wait for the download window")
-                    }
-                    (_, Some(Hold::Organizing)) => {
-                        self.log.info("Downloads wait while files are organized")
-                    }
-                    (Some(_), None) => self.log.info("Downloads continue"),
-                    _ => {}
-                }
+                self.say_hold(previous.as_ref(), hold.as_ref());
             }
             if s.auto_retry_minutes > 0 {
                 let after = if self.fast_timing {
@@ -814,7 +839,7 @@ mod tests {
         std::fs::write(dir.path().join("library.db"), "not a database ".repeat(400)).unwrap();
         let core = open(dir.path(), true);
         assert!(core.damaged_library.is_some());
-        assert!(logged(&core, "The library could not be read"));
+        assert!(logged(&core, "The library was damaged"));
     }
 
     #[test]
@@ -857,9 +882,8 @@ mod tests {
             s.schedule_end = hour(3);
         });
         start(&core);
-        wait_until("the window", || {
-            matches!(core.engine.hold(), Some(Hold::Schedule { .. }))
-        });
+        // At once: not only when something was fetched already.
+        assert!(matches!(core.engine.hold(), Some(Hold::Schedule { .. })));
         wait_until("the log", || {
             logged(&core, "Downloads wait for the download window")
         });

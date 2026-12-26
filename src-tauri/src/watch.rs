@@ -271,7 +271,9 @@ impl Watcher {
     ) -> Result<PostsPage, ApiError> {
         let first = self.page(entry, 0, cancel).await?;
         let known = |page: &PostsPage| page.posts.iter().any(|p| entry.knows(&p.id));
-        if entry.seen_ids.is_empty() || !first.full() || known(&first) {
+        // (A channel of Discord lists only messages with files: often none on a page.)
+        let whole = !is_discord(&entry.service) && first.full();
+        if entry.seen_ids.is_empty() || !whole || known(&first) {
             return Ok(first);
         }
         let mut posts = first.posts.clone();

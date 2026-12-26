@@ -8,9 +8,11 @@ use std::path::Path;
 use chrono::{Datelike, TimeZone};
 use serde::{Deserialize, Serialize};
 
+use crate::health::{own_folder, own_folders, Again};
 use crate::jobs::model::{CreatorInfo, PostRef};
 use crate::pawchive::normalize::{category_of, extension_of};
 use crate::pawchive::types::FileCategory;
+use crate::settings::DownloadMode;
 use crate::store::records::{CreatorShare, HistoryEntry};
 use crate::store::{KnownFile, Store};
 
@@ -218,6 +220,53 @@ pub fn check(known: &[KnownFile]) -> LibraryCheck {
     }
 }
 
+/// The downloads that bring missing files back as they were: loose, or in an
+/// archive, and in the folder they were in. Asked before they are forgotten.
+pub fn again(store: &Store, posts: &[MissingPost]) -> Again {
+    let known = store.list_known_files();
+    let folders = own_folders(store);
+    let history = store.list_history();
+    let mut files: BTreeMap<&str, Vec<&KnownFile>> = BTreeMap::new();
+    for file in &known {
+        files.entry(&file.path).or_default().push(file);
+    }
+    let mut again = Again::default();
+    for (path, files) in files {
+        let wanted = |f: &&&KnownFile| {
+            let post = posts.iter().find(|p| p.post == f.post);
+            post.is_some_and(|p| p.hashes.contains(&f.hash))
+        };
+        let mode = match extension_of(path).as_str() {
+            "cbz" => DownloadMode::Cbz,
+            // One file: an archive of the app, or one that was in the post.
+            "zip" if files.len() > 1 || zipped(&history, &files[0].post) => DownloadMode::Zip,
+            _ => DownloadMode::Individual,
+        };
+        for file in files.iter().filter(wanted) {
+            let how = (mode, own_folder(&folders, Path::new(path)));
+            again.add(how, vec![file.hash.clone()], &[file.post.clone()]);
+        }
+    }
+    // One without a record any more.
+    for post in posts {
+        let recorded = |f: &KnownFile| f.post == post.post && post.hashes.contains(&f.hash);
+        if !known.iter().any(recorded) {
+            let how = (DownloadMode::Individual, None);
+            again.add(how, post.hashes.clone(), &[post.post.clone()]);
+        }
+    }
+    again
+}
+
+/// Whether a post was last downloaded as an archive.
+fn zipped(history: &[HistoryEntry], post: &str) -> bool {
+    let of = |h: &&HistoryEntry| h.refs.iter().any(|r| r.key() == post);
+    history
+        .iter()
+        .find(of)
+        .is_some_and(|h| h.mode == DownloadMode::Zip)
+}
+
 /// Forgets missing files (and their posts' "downloaded" marks) so the next
 /// download fetches them again.
 pub fn forget(store: &Store, posts: &[MissingPost]) -> Result<(), String> {
@@ -229,7 +278,7 @@ pub fn forget(store: &Store, posts: &[MissingPost]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::jobs::model::{CreatorInfo, PostRef};
+    use crate::jobs::model::{CreatorInfo, JobRequest, PostRef};
 
     fn entry(
         id: &str,
@@ -252,6 +301,60 @@ mod tests {
             post_id: id.into(),
         }];
         h
+    }
+
+    /// Loose files, a ZIP of two, one of a single file, a comic, and one in a
+    /// folder of its own: each comes back as it was.
+    #[test]
+    fn missing_files_come_back_in_the_form_and_the_folder_they_had() {
+        let store = Store::in_memory();
+        let hash = |n: u32| format!("{n:064}");
+        for (n, post, path) in [
+            (1, "1", "/dl/a/01.png"),
+            (2, "2", "/dl/b.zip"),
+            (3, "2", "/dl/b.zip"),
+            (4, "3", "/dl/c.zip"),
+            (5, "4", "/dl/d.cbz"),
+            (6, "5", "/mine/special/e.png"),
+            (7, "6", "/dl/of the post.zip"),
+        ] {
+            let post = format!("fanbox:9:{post}");
+            store.record_file(&hash(n), &post, path, 1).unwrap();
+        }
+        let mut zip = entry("3", 1, Some(("9", "Kemo")), 1, 1);
+        zip.mode = DownloadMode::Zip;
+        store.add_history(&zip).unwrap();
+        let mut special = entry("5", 2, Some(("9", "Kemo")), 1, 1);
+        special.asked.download_dir = Some("/mine/special".into());
+        store.add_history(&special).unwrap();
+        let mut posts = check(&store.list_known_files()).posts;
+        // One file of the ZIP is not asked for.
+        posts[1].hashes.truncate(1);
+        let mut jobs: Vec<_> = again(&store, &posts)
+            .jobs("Missing files")
+            .into_iter()
+            .map(|job| match job {
+                JobRequest::Refs { refs, options, .. } => (
+                    options.mode.unwrap(),
+                    options.download_dir,
+                    refs.into_iter().map(|r| r.post_id).collect::<Vec<_>>(),
+                    options.only.unwrap().len(),
+                ),
+                _ => unreachable!(),
+            })
+            .collect();
+        jobs.sort_by_key(|j| j.2.clone());
+        let ids = |ids: &[&str]| ids.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let special = Some("/mine/special".to_string());
+        assert_eq!(
+            jobs,
+            [
+                (DownloadMode::Individual, None, ids(&["1", "6"]), 2),
+                (DownloadMode::Zip, None, ids(&["2", "3"]), 2),
+                (DownloadMode::Cbz, None, ids(&["4"]), 1),
+                (DownloadMode::Individual, special, ids(&["5"]), 1),
+            ]
+        );
     }
 
     #[test]

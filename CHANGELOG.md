@@ -218,6 +218,16 @@ All notable changes to Pawchive Downloader. The format follows
   the field was hidden.
 - Linux: on a desktop without a place for tray icons, closing the window ends the
   app instead of hiding it where nobody finds it.
+- **A library damaged by the disk** is noticed also when only a part of it is.
+  What can still be read is kept, instead of everything being started anew.
+- "Download them again" for missing files, and for damaged ones, brings them back
+  as they were: loose, in a ZIP or as a comic, and in the folder they were in,
+  whatever the settings are by now.
+- The download window and the free space to keep count from the moment the app
+  starts. Some files were fetched before.
+- Portable mode works for the AppImage and the Mac app: the `data` folder goes
+  beside them.
+- The Library names a creator by their folder when the files are not known.
 - **Large backups** can be restored. One of a long history (over 8 MB) was
   written, but not taken back. On a computer, an export that fails leaves the
   older file alone.
