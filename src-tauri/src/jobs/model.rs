@@ -603,7 +603,7 @@ pub struct Job {
     pub gone: bool,
     /// Items that were over before the app was closed, of posts still to be
     /// planned again: by their ids, as they were.
-    #[serde(skip)]
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub noted: BTreeMap<String, Item>,
 }
 

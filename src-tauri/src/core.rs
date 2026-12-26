@@ -446,7 +446,7 @@ impl Core {
     /// not counting already.
     fn start_countdown(self: &Arc<Self>) {
         let delay = if self.fast_timing {
-            300
+            1_000
         } else {
             WHEN_DONE_DELAY_MS
         };

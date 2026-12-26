@@ -434,10 +434,19 @@ fn staged(folder: &Path, entry: &ZipEntry, ending: &str) -> PathBuf {
 }
 
 /// What another download saves, too, when it has the same: a text or an archive
-/// of a post, in one folder.
-fn same_work(options: &JobOptions, item: &Item) -> String {
+/// of a post, in one folder. (An archive with other files in it is another.)
+/// None for what is known by its content, a thumbnail in place of a file, and
+/// what depends on the rest of the download.
+fn same_work(options: &JobOptions, item: &Item) -> Option<String> {
     let (dir, mode) = (&options.download_dir, options.mode);
-    format!("{dir}|{mode:?}|{}|{}", item.post.key(), item.id)
+    let inside: Vec<_> = match &item.kind {
+        ItemKind::Zip { entries, .. } => entries.iter().map(|e| (&e.name, &e.hash)).collect(),
+        ItemKind::Links { .. } | ItemKind::Older { .. } => return None,
+        _ if item.fallback || item.hash().is_some() => return None,
+        _ => Vec::new(),
+    };
+    let post = item.post.key();
+    Some(format!("{dir}|{mode:?}|{post}|{}|{inside:?}", item.id))
 }
 
 /// Whether an item is over, and what it saves is there.
@@ -796,7 +805,8 @@ impl Engine {
         let mut resolve = Vec::new();
         for job in &mut jobs {
             let left = noted.remove(&job.id).unwrap_or_default();
-            job.noted = left.into_iter().map(|i| (i.id.clone(), i)).collect();
+            job.noted
+                .extend(left.into_iter().map(|i| (i.id.clone(), i)));
             for item in &mut job.items {
                 if item.status != ItemStatus::Active {
                     continue;
@@ -820,6 +830,7 @@ impl Engine {
         {
             let mut state = self.state.lock();
             state.jobs = jobs;
+            state.noted = self.store.last_note();
             // Its last item was noted, but not any more that this was the last.
             for id in &ids {
                 self.check_finished(&mut state, id);
@@ -910,6 +921,9 @@ impl Engine {
                         item.total_bytes = total;
                     }
                 }
+                // (One somebody changed can be as it was saved, but not as an item
+                // was noted since.)
+                let before = before.filter(|_| !dirty.contains(&job.id));
                 due.push((job, before.map(|s| s.hash)));
             }
             let order: Vec<String> = state.jobs.iter().map(|j| j.id.clone()).collect();
@@ -1431,6 +1445,7 @@ impl Engine {
                 Ok(()) => {
                     job.request = None;
                     job.lookups = 0;
+                    job.noted.clear();
                     if job.post_count == 0 {
                         job.error = Some("nothing-found".into());
                     }
@@ -1463,6 +1478,8 @@ impl Engine {
                     engine.finalize(&mut state, &job_id);
                 }
             }
+            // (A paused one would not be saved otherwise.)
+            state.dirty.insert(job_id);
             drop(state);
             engine.changed();
         });
@@ -2227,7 +2244,7 @@ impl Engine {
         }
         let state = self.state.lock();
         let job = state.jobs.iter().find(|j| j.id == job_id);
-        let saved = state.done.get(&same_work(options, item));
+        let saved = same_work(options, item).and_then(|work| state.done.get(&work));
         let since = job.zip(saved).filter(|(job, (at, _))| *at > job.created_at);
         since.is_some_and(|(_, (_, place))| super::extract::is_there(place))
     }
@@ -3318,13 +3335,19 @@ impl Engine {
                 let archive = entry.category == FileCategory::Archive;
                 let part = staged(&staging, entry, "part");
                 let copied = self.copy_saved(hash, &part, archive).await;
-                let whole = |_: &u64| std::fs::rename(&part, &done_file).is_ok();
-                if let Some(size) = copied.filter(whole) {
-                    let sizes = item.sizes.filter(|_| !entry.preview && !item.force);
-                    if sizes.is_some_and(|sizes| !sizes.allow(size)) {
+                let sizes = item.sizes.filter(|_| !entry.preview && !item.force);
+                let refused = |size| sizes.is_some_and(|sizes| !sizes.allow(size));
+                // (Under its name it would be taken for one that is wanted.)
+                let settled = |size: &u64| match refused(*size) {
+                    true => std::fs::remove_file(&part).is_ok(),
+                    false => std::fs::rename(&part, &done_file).is_ok(),
+                };
+                if let Some(size) = copied.filter(settled) {
+                    if refused(size) {
                         unwanted.insert(i);
+                    } else {
+                        fetched_bytes += size;
                     }
-                    fetched_bytes += size;
                     status[i] = (true, false);
                     continue;
                 }
@@ -3833,10 +3856,13 @@ impl Engine {
         if !texts.is_empty() {
             let _ = self.store.record_texts(&item.post.key(), &texts);
         }
-        let by_name = item.hash().is_none() && item.status == ItemStatus::Done;
-        if let Some(target) = item.target.as_ref().filter(|_| by_name) {
+        let done = item
+            .target
+            .as_ref()
+            .filter(|_| item.status == ItemStatus::Done);
+        if let Some((target, work)) = done.zip(same_work(&job.options, item)) {
             let place = (now_ms(), PathBuf::from(target));
-            state.done.insert(same_work(&job.options, item), place);
+            state.done.insert(work, place);
         }
         // (What is not noted is saved with the job. A list of older versions
         // brought more items into it, which would be missing without it.)
@@ -7919,6 +7945,38 @@ mod tests {
         assert_eq!((archive.len(), text.as_str()), (1, "second"));
     }
 
+    /// A copy of a size that is not wanted is not in the archive either when the
+    /// site asked for a pause in between.
+    #[tokio::test]
+    async fn a_file_refused_for_its_size_stays_refused() {
+        let rig = rig().await;
+        rig.core.settings.write().complete_folders = true;
+        let large = rig.out().join("B/large.png");
+        put(&large, b"large");
+        let at = large.to_string_lossy();
+        let store = &rig.core.store;
+        store
+            .record_file(&sha(b"large"), "patreon:7:9", &at, 1)
+            .unwrap();
+        let mut first = entry("1.png", Some("https://n1.pawchive.pw/one"));
+        first.hash = Some(sha(b"large"));
+        let second = entry("2.png", Some("https://n1.pawchive.pw/two"));
+        let mut both = zip("z.zip", vec![first, second]);
+        both.sizes = Some(crate::jobs::filter::Sizes { min: 0, max: 3 });
+        queue(&rig.core, "j", vec![both]);
+        let busy = ResponseTemplate::new(429);
+        Mock::given(path("/two"))
+            .respond_with(busy)
+            .up_to_n_times(1)
+            .mount(&rig.server)
+            .await;
+        rig.serve("/two", b"two").await;
+        let told = run(&rig.core, "j", "z.zip").await;
+        assert!(told.starts_with("failed RateLimited"), "{told}");
+        assert_eq!(run(&rig.core, "j", "z.zip").await, "done 3");
+        assert_eq!(inside(&rig.out().join("A/z.zip")), ["2.png two"]);
+    }
+
     fn active(core: &Core) -> Vec<String> {
         let state = core.engine.state.lock();
         let mut all: Vec<String> = state.active.keys().cloned().collect();
@@ -8054,6 +8112,88 @@ mod tests {
         std::fs::remove_dir_all(rig.out()).unwrap();
         once_more("gone", |_| {});
         assert_eq!(go(&rig.core, "gone", "7:content.txt").await, "Done");
+
+        // Two archives of the post, each with a file of its own picked.
+        for (id, name) in [("zip-1", "1.png"), ("zip-2", "2.png")] {
+            rig.serve(&format!("/{name}"), name.as_bytes()).await;
+            let mut page = entry(name, Some(&format!("https://n1.pawchive.pw/{name}")));
+            page.hash = Some(sha(name.as_bytes()));
+            queue(&rig.core, id, vec![zip("z.zip", vec![page])]);
+        }
+        for id in ["zip-1", "zip-2"] {
+            assert_eq!(go(&rig.core, id, "z.zip").await, "Done");
+        }
+        // The lists of links of two downloads are two, and a thumbnail does not
+        // stand for the file.
+        let options = options_of(&rig.core);
+        let mut thumbnail = file("a.png", None);
+        assert!(same_work(&options, &thumbnail).is_some());
+        thumbnail.fallback = true;
+        for other in [
+            item("job:links", ItemKind::Links { urls: vec![] }),
+            thumbnail,
+            file("a.png", Some("aa")),
+        ] {
+            assert_eq!(same_work(&options, &other), None);
+        }
+    }
+
+    /// Tried again after a restart, or before the job was saved with it: an older
+    /// note does not take that back.
+    #[test]
+    fn a_retry_counts_more_than_what_was_noted_before() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_at(dir.path(), "http://127.0.0.1:9");
+        let engine = &core.engine;
+        queue(&core, "j", vec![file("a.png", None), file("b.png", None)]);
+        engine.with_job("j", |j| j.status = JobStatus::Running);
+        engine.save();
+        let status = || core.store.load_jobs()[0].items[0].status;
+        let exists = || Outcome::Skipped(SkipReason::Exists);
+        engine.settle("j", "a.png", exists());
+        assert_eq!(status(), ItemStatus::Skipped);
+        engine.retry_item("j", "a.png");
+        engine.save();
+        assert_eq!(status(), ItemStatus::Pending);
+
+        engine.settle("j", "a.png", exists());
+        engine.state.lock().jobs.clear();
+        engine.state.lock().noted = 0;
+        engine.restore();
+        engine.retry_item("j", "a.png");
+        engine.save();
+        assert_eq!(status(), ItemStatus::Pending);
+    }
+
+    /// Notes of a post that is still looked up are saved with the job, and gone
+    /// with the lookup, which counts at once when the job is paused, too.
+    #[tokio::test]
+    async fn a_lookup_that_ends_while_paused_is_saved() {
+        let rig = rig().await;
+        let engine = &rig.core.engine;
+        rig.on(
+            "/api/v1/patreon/user/7/profile",
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"id": "7", "name": "Cat", "service": "patreon"})),
+        )
+        .await;
+        rig.on(
+            "/api/v1/patreon/user/7/posts",
+            ResponseTemplate::new(200)
+                .set_body_json(creator_posts(&["1"]))
+                .set_delay(Duration::from_millis(300)),
+        )
+        .await;
+        let id = engine.create(creator_request(|_| {}));
+        let over = file("elsewhere", None);
+        engine.with_job(&id, |j| j.noted.insert(over.id.clone(), over));
+        engine.act(&id, JobAction::Pause);
+        let saved = || rig.core.store.load_jobs().remove(0);
+        assert_eq!((saved().noted.len(), saved().refs.len()), (1, 0));
+        assert!(resolved(&rig.core, &id).await.request.is_none());
+        engine.write_queue(false);
+        assert_eq!((saved().noted.len(), saved().refs.len()), (0, 1));
+        assert_eq!(saved().status, JobStatus::Paused);
     }
 
     /// The outside links of a post are there when none has anything left to

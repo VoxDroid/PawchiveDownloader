@@ -230,6 +230,7 @@ const library = (posts: number, size = 1000) => ({
     creatorName: 'Aster',
     folder: '/x',
     at: i,
+    posted: null,
     files: [{ hash: `${i}`, name: `${i}.png`, kind: 'image', size, path: `/x/${i}.png`, at: i }],
   })),
 });
@@ -247,6 +248,20 @@ test('a long list comes in parts, and a huge PDF can be split', async ({ page })
   await bar(page).getByRole('button', { name: 'Every 200 pages' }).click();
   await expect(bar(page).getByText('very large')).toHaveCount(0);
   await expect(page.getByRole('combobox', { name: 'Split long PDFs' })).toHaveValue('200');
+});
+
+test('posts whose day is not known go by number, or by when they were saved', async ({ page }) => {
+  // Downloaded newest first, as a creator is.
+  const three = library(3);
+  three.posts.forEach((p) => (p.at = 9 - p.at));
+  const names = page.locator('ul.posts strong');
+  await answer(page, { library_media: { value: three } });
+  await pdf(page);
+  await expect(names).toHaveText(['Post 0', 'Post 1', 'Post 2']);
+  three.posts.forEach((p) => (p.postId = `a${p.postId}`));
+  await answer(page, { library_media: { value: three } });
+  await page.reload();
+  await expect(names).toHaveText(['Post 2', 'Post 1', 'Post 0']);
 });
 
 test('without pictures, or without an answer, it says so', async ({ page }) => {

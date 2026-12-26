@@ -55,7 +55,7 @@ CREATE TABLE IF NOT EXISTS favorites (key TEXT PRIMARY KEY, added_at INTEGER NOT
 CREATE TABLE IF NOT EXISTS seen (key TEXT PRIMARY KEY, at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS gone (hash TEXT PRIMARY KEY, at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS texts (post TEXT PRIMARY KEY, kinds TEXT NOT NULL) WITHOUT ROWID;
-CREATE TABLE IF NOT EXISTS job_items (n INTEGER PRIMARY KEY, job TEXT NOT NULL, item TEXT NOT NULL, data TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS job_items (n INTEGER PRIMARY KEY AUTOINCREMENT, job TEXT NOT NULL, item TEXT NOT NULL, data TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS job_items_job ON job_items (job);
 ";
 
@@ -289,6 +289,13 @@ impl Store {
         conn.prepare_cached("INSERT INTO job_items (job, item, data) VALUES (?1, ?2, ?3)")
             .and_then(|mut s| s.insert(params![job, item.id, data]))
             .map_err(err)
+    }
+
+    /// The number of the last note there is.
+    pub fn last_note(&self) -> i64 {
+        let sql = "SELECT COALESCE(MAX(n), 0) FROM job_items";
+        let conn = self.conn.lock();
+        conn.query_row(sql, [], |r| r.get(0)).unwrap_or_default()
     }
 
     /// Replaces the saved queue in one transaction.
@@ -1499,6 +1506,7 @@ mod failure_tests {
         write(0).unwrap();
         store.note_item("j", &item("a", 1)).unwrap();
         let noted = store.note_item("j", &item("a", 2)).unwrap();
+        assert_eq!((noted, store.last_note()), (2, 2));
         store.sql("INSERT INTO job_items (job, item, data) VALUES ('j', 'x', 'not an item')");
         let bytes = || store.load_jobs()[0].items[0].bytes;
         assert_eq!(bytes(), 2);
@@ -1513,6 +1521,9 @@ mod failure_tests {
         store.sync_jobs(&[], &[], 0).unwrap();
         write(0).unwrap();
         assert!(store.read_jobs().unwrap().1.is_empty());
+        // A number is never given again: it could be of one that is written.
+        assert_eq!(store.last_note(), 0);
+        assert!(store.note_item("j", &item("a", 1)).unwrap() > 2);
         store.sql("DROP TABLE job_items");
         assert!(store.read_jobs().is_err() && store.note_item("j", &item("a", 1)).is_err());
         assert!(write(0).is_err());
