@@ -1,0 +1,1 @@
+import{o as e}from"./index-O0xT9qL8.js";async function t(t,n){await e(`plugin:opener|open_url`,{url:t,with:n})}export{t as openUrl};
