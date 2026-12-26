@@ -64,7 +64,7 @@
         "small": "种外部网盘，Mega 在你的电脑上解密"
       },
       {
-        "big": "6.6 MB",
+        "big": "6.5 MB",
         "small": "Windows 安装包的下载大小"
       },
       {
@@ -580,7 +580,7 @@
     "title": "从 KemonoDownloader 迁移过来",
     "lead": "Pawchive Downloader 是 KemonoDownloader 的后继者。2026 年 11 月 20 日发布的 KemonoDownloader 5.16.0 是它的最终版本。它仍然可以下载，也仍然开源，但新功能和网站适配都会放在这里。",
     "whyTitle": "为什么要做一个新应用",
-    "why": "KemonoDownloader 是用 Python 和 PyQt6 写的，功能是一个标签页一个标签页加上去的。要打包 Python 和 Qt，它在 Windows 上有 54 到 82 MB，而且重启后还能继续的下载、统一的队列、外部网盘和关注列表这些功能，都很难塞进它原来的设计。所以这个应用是从零开始写的：Rust 下载引擎加 Svelte 界面，运行在 Tauri 中，只有 6.6 MB。",
+    "why": "KemonoDownloader 是用 Python 和 PyQt6 写的，功能是一个标签页一个标签页加上去的。要打包 Python 和 Qt，它在 Windows 上有 54 到 82 MB，而且重启后还能继续的下载、统一的队列、外部网盘和关注列表这些功能，都很难塞进它原来的设计。所以这个应用是从零开始写的：Rust 下载引擎加 Svelte 界面，运行在 Tauri 中，只有 6.5 MB。",
     "carriesTitle": "保留下来的",
     "carries": [
       "同样的三个网站，旧的 kemono.su 和 coomer.su 链接仍然可以打开。",
@@ -984,7 +984,7 @@
       "Empty files": "空文件",
       "Make a PDF of saved pictures": "用保存的图片制作 PDF",
       "Text only": "仅文本",
-      "6.6 MB zip (21 MB exe)": "6.6 MB zip（21 MB exe）",
+      "6.5 MB zip (21 MB exe)": "6.5 MB zip（21 MB exe）",
       "392 MB zip": "392 MB zip",
       "44 MB zip": "44 MB zip",
       "18 MB exe + 131 MB `_internal.rar`": "18 MB exe + 131 MB `_internal.rar`",

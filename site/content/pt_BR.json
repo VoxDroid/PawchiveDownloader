@@ -64,7 +64,7 @@
         "small": "serviços externos, com o Mega descriptografado no seu computador"
       },
       {
-        "big": "6.6 MB",
+        "big": "6.5 MB",
         "small": "o tamanho do instalador para Windows"
       },
       {
@@ -580,7 +580,7 @@
     "title": "Vindo do KemonoDownloader",
     "lead": "O Pawchive Downloader é o sucessor do KemonoDownloader. O KemonoDownloader 5.16.0, lançado em 20 de novembro de 2026, é a versão final dele. Ele continua disponível e de código aberto, mas recursos novos e atualizações para os sites vêm para cá.",
     "whyTitle": "Por que um app novo",
-    "why": "O KemonoDownloader é um app em Python e PyQt6 que cresceu uma aba de cada vez. Ter que levar Python e Qt junto o deixava com 54 a 82 MB no Windows, e coisas como downloads que sobrevivem a um reinício, uma fila única para tudo, serviços externos e uma lista de acompanhamento não cabiam no design dele. Então este foi escrito do zero, com um motor de download em Rust e uma interface em Svelte no Tauri, e tem 6,6 MB.",
+    "why": "O KemonoDownloader é um app em Python e PyQt6 que cresceu uma aba de cada vez. Ter que levar Python e Qt junto o deixava com 54 a 82 MB no Windows, e coisas como downloads que sobrevivem a um reinício, uma fila única para tudo, serviços externos e uma lista de acompanhamento não cabiam no design dele. Então este foi escrito do zero, com um motor de download em Rust e uma interface em Svelte no Tauri, e tem 6,5 MB.",
     "carriesTitle": "O que continua",
     "carries": [
       "Os mesmos três sites, e os links antigos de kemono.su e coomer.su ainda abrem.",
@@ -984,7 +984,7 @@
       "Empty files": "Arquivos vazios",
       "Make a PDF of saved pictures": "Criar um PDF com as imagens salvas",
       "Text only": "Só texto",
-      "6.6 MB zip (21 MB exe)": "zip de 6,6 MB (exe de 21 MB)",
+      "6.5 MB zip (21 MB exe)": "zip de 6,5 MB (exe de 21 MB)",
       "392 MB zip": "zip de 392 MB",
       "44 MB zip": "zip de 44 MB",
       "18 MB exe + 131 MB `_internal.rar`": "exe de 18 MB + `_internal.rar` de 131 MB",

@@ -64,7 +64,7 @@
         "small": "種類の外部ホストに対応。Mega はお使いのコンピューター上で復号"
       },
       {
-        "big": "6.6 MB",
+        "big": "6.5 MB",
         "small": "Windows インストーラーのダウンロードサイズ"
       },
       {
@@ -580,7 +580,7 @@
     "title": "KemonoDownloader から移る方へ",
     "lead": "Pawchive Downloader は KemonoDownloader の後継です。2026 年 11 月 20 日にリリースされた KemonoDownloader 5.16.0 が最終バージョンです。今後も入手でき、オープンソースのままですが、新機能やサイトの変更への対応はこちらで行います。",
     "whyTitle": "なぜ新しいアプリなのか",
-    "why": "KemonoDownloader は、タブを 1 つずつ増やしながら育ってきた Python と PyQt6 のアプリです。Python と Qt を同梱するため Windows では 54〜82 MB になり、再起動しても続くダウンロード、すべてをまとめる 1 つのキュー、外部ホスト、ウォッチリストといった機能は、その設計には収まりませんでした。そこでこちらは、Tauri の上に Rust のダウンロードエンジンと Svelte のインターフェースでゼロから作り直し、サイズは6.6 MB になりました。",
+    "why": "KemonoDownloader は、タブを 1 つずつ増やしながら育ってきた Python と PyQt6 のアプリです。Python と Qt を同梱するため Windows では 54〜82 MB になり、再起動しても続くダウンロード、すべてをまとめる 1 つのキュー、外部ホスト、ウォッチリストといった機能は、その設計には収まりませんでした。そこでこちらは、Tauri の上に Rust のダウンロードエンジンと Svelte のインターフェースでゼロから作り直し、サイズは6.5 MB になりました。",
     "carriesTitle": "引き継がれるもの",
     "carries": [
       "同じ 3 つのサイト。古い kemono.su や coomer.su のリンクも今までどおり開けます。",
@@ -984,7 +984,7 @@
       "Empty files": "空のファイル",
       "Make a PDF of saved pictures": "保存した画像から PDF を作る",
       "Text only": "テキストのみ",
-      "6.6 MB zip (21 MB exe)": "zip で 6.6 MB (exe は 21 MB)",
+      "6.5 MB zip (21 MB exe)": "zip で 6.5 MB (exe は 21 MB)",
       "392 MB zip": "zip で 392 MB",
       "44 MB zip": "zip で 44 MB",
       "18 MB exe + 131 MB `_internal.rar`": "exe 18 MB + `_internal.rar` 131 MB",
