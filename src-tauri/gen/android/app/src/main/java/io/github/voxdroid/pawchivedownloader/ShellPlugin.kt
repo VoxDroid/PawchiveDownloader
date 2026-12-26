@@ -50,6 +50,8 @@ class PictureArgs {
   var name: String = ""
   var side: Int = 480
   var video: Boolean = false
+  var offset: Long = 0
+  var length: Long = 0
 }
 
 @InvokeArg
@@ -345,7 +347,8 @@ class ShellPlugin(private val first: Activity) : Plugin(first) {
   fun thumbnail(invoke: Invoke) {
     val args = invoke.parseArgs(PictureArgs::class.java)
     work(invoke) {
-      Pictures.thumbnail(File(args.path), File(args.dest), args.side, args.video)
+      val part = if (args.length > 0) Pictures.Part(args.offset, args.length) else null
+      Pictures.thumbnail(File(args.path), File(args.dest), args.side, args.video, part)
       invoke.resolve()
     }
   }

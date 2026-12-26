@@ -29,9 +29,12 @@ object Pictures {
   private const val VIEW_WIDTH = 1080
   private const val VIEWS_KEPT = 24
 
+  /** Where in an archive a video is. */
+  class Part(val offset: Long, val length: Long)
+
   /** A JPEG with `side` pixels on its longest side, written to `dest`. */
-  fun thumbnail(src: File, dest: File, side: Int, video: Boolean) {
-    val large = if (video) frame(src, side) else {
+  fun thumbnail(src: File, dest: File, side: Int, video: Boolean, part: Part? = null) {
+    val large = if (video) frame(src, side, part) else {
       val size = bounds(src)
       var sample = 1
       while (max(size.outWidth, size.outHeight) / (sample * 2) >= side) sample *= 2
@@ -114,10 +117,11 @@ object Pictures {
   }
 
   /** A picture of the video, from its beginning. */
-  private fun frame(src: File, side: Int): Bitmap {
+  private fun frame(src: File, side: Int, part: Part?): Bitmap {
     val video = MediaMetadataRetriever()
     try {
-      video.setDataSource(src.path)
+      if (part == null) video.setDataSource(src.path)
+      else src.inputStream().use { video.setDataSource(it.fd, part.offset, part.length) }
       val sync = MediaMetadataRetriever.OPTION_CLOSEST_SYNC
       val image = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
         video.getScaledFrameAtTime(0, sync, side, side)

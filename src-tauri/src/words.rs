@@ -80,6 +80,7 @@ pub fn read(name: &str, bytes: &[u8]) -> (Vec<String>, String) {
     if let Some((end, _)) = body.char_indices().nth(MOST) {
         body.truncate(end);
     }
+    body.shrink_to_fit();
     (tags, body)
 }
 
@@ -124,14 +125,16 @@ pub fn around(body: &str, words: &[String]) -> Option<String> {
     Some(shown)
 }
 
-/// The most texts that are taken in at once.
+/// The most texts that are taken in at once, and the most bytes of them.
 const BATCH: usize = 500;
+const BATCH_BYTES: usize = 8 * 1024 * 1024;
 
 /// Reads the texts of the Library's posts that are new or have changed, and
 /// forgets those that are gone. Tells whether there were any. Blocking.
 pub fn learn(index: &Index, texts: &[(String, Found)]) -> bool {
     let mut before = index.read_before();
     let mut new = Vec::new();
+    let mut held = 0;
     let mut learned = false;
     for (post, text) in texts {
         let path = text.path.to_string_lossy();
@@ -142,11 +145,15 @@ pub fn learn(index: &Index, texts: &[(String, Found)]) -> bool {
         if known.is_some_and(|(then, of)| then == stamp && of == *post) {
             continue;
         }
+        if text.size > crate::inside::MOST_TEXT {
+            continue;
+        }
         // (One that cannot be read now is tried the next time.)
         let Ok(bytes) = text.media().whole() else {
             continue;
         };
         let (tags, body) = read(name.unwrap_or(&path), &bytes);
+        held += body.len();
         new.push(Words {
             source,
             stamp,
@@ -155,7 +162,8 @@ pub fn learn(index: &Index, texts: &[(String, Found)]) -> bool {
             body,
             ..Default::default()
         });
-        if new.len() == BATCH {
+        if new.len() == BATCH || held > BATCH_BYTES {
+            held = 0;
             learned |= index.put(std::mem::take(&mut new)).is_ok();
         }
     }
@@ -303,7 +311,7 @@ mod tests {
         };
         index.put(vec![away]).unwrap();
         learn(&index, &[]);
-        let stays = !Path::new("Q:/").exists() && cfg!(windows);
+        let stays = !Path::new("Q:/").exists();
         assert_eq!(index.with_word("faraway").contains("p:1:5"), stays);
     }
 }

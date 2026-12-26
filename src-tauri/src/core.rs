@@ -68,6 +68,8 @@ pub struct Core {
     /// Files the last Library scan found in the download folders, by the id
     /// the window asks for them with.
     pub media_index: parking_lot::RwLock<std::collections::HashMap<String, Media>>,
+    /// Texts are being read for the search, and those to read after them.
+    pub reading: parking_lot::Mutex<Reading>,
     /// The Tools page's file organizer and its current run.
     pub organizer: crate::organize::Organizer,
     /// The check of the saved files, and what it found.
@@ -81,6 +83,12 @@ pub struct Core {
     on_queue: RwLock<Option<OnQueue>>,
     /// Quits the app (for the when-done action).
     on_quit: RwLock<Option<OnQuit>>,
+}
+
+#[derive(Default)]
+pub struct Reading {
+    pub busy: bool,
+    pub next: Option<Vec<(String, crate::gallery::Found)>>,
 }
 
 pub type OnQueue = Arc<dyn Fn(QueueStatus) + Send + Sync>;
@@ -335,6 +343,7 @@ impl Core {
             settings_edit: parking_lot::Mutex::new(()),
             damaged_library,
             media_index: Default::default(),
+            reading: Default::default(),
             organizer: Default::default(),
             health: Default::default(),
             pdf: Default::default(),
@@ -355,6 +364,7 @@ impl Core {
             .attach_runtime(tokio::runtime::Handle::current());
         self.engine.restore();
         crate::organize::clear_half(&self.data_dir);
+        crate::gallery::tidy_thumbs(&self.data_dir.join("thumbs"));
         // Before anything starts, not once the guard has had a first look.
         let s = self.settings();
         let hold = self

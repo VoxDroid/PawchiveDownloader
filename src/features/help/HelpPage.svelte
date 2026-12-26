@@ -45,9 +45,8 @@
     { id: 'privacy', group: 'help' },
   ];
 
-  // The portable folder, the browser extension and organizing files are
-  // desktop features.
-  const DESKTOP_ONLY = new Set(['portable', 'bridge', 'organize']);
+  // The portable folder and the browser extension are desktop features.
+  const DESKTOP_ONLY = new Set(['portable', 'bridge']);
   const topics = $derived(TOPICS.filter((topic) => !(isAndroid() && DESKTOP_ONLY.has(topic.id))));
 
   let query = $state('');

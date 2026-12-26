@@ -1,6 +1,9 @@
 <script module lang="ts">
   /** What was on show, for coming back from another page. */
   const last = { creator: 'all', kind: 'all', query: '', limit: 16, scroll: 0 };
+  /** What the app found in the texts and tags of the posts, for `query`. */
+  type Hits = { query: string; words: Map<string, Set<string>> };
+  let lastHits: Hits | null = null;
   /** What was saved after this is new: when the Library was last left. */
   let seenUntil: number | null = null;
 </script>
@@ -91,9 +94,14 @@
       return;
     }
     loading = true;
+    const begun = Date.now();
     try {
       gallery = await api.libraryMedia();
       error = null;
+      loaded = begun;
+      look();
+      // A new post can have the words, too.
+      if (query.trim()) read += 1;
     } catch (e) {
       error = describeError(e);
     } finally {
@@ -107,12 +115,21 @@
   // New is what came since the page was left the last time; the first time,
   // nothing is.
   const SEEN = 'pdl.library.seen';
-  const since = (seenUntil ??= Number(recall(SEEN)) || Date.now());
+  if (seenUntil === null) seenUntil = Number(recall(SEEN)) || Date.now();
+  const since: number = seenUntil;
   const isNew = (post: MediaPost) => post.at > since;
-  onMount(() => () => {
-    if (!gallery) return;
-    seenUntil = Date.now();
-    remember(SEEN, String(seenUntil));
+  /** When what is on show was read. Kept as soon as somebody sees it: the app
+   *  can be closed on this page, too. */
+  let loaded = 0;
+  const look = () => {
+    if (loaded && !document.hidden) remember(SEEN, String(loaded));
+  };
+  onMount(() => {
+    document.addEventListener('visibilitychange', look);
+    return () => {
+      document.removeEventListener('visibilitychange', look);
+      if (loaded) seenUntil = loaded;
+    };
   });
 
   onMount(() => {
@@ -149,13 +166,23 @@
     });
   });
 
-  const words = $derived(query.trim().toLowerCase().split(/\s+/).filter(Boolean));
-  /** What the app found in the texts and tags of the posts, for `query`. */
-  let hits = $state<{ query: string; words: Map<string, Set<string>> } | null>(null);
+  /** As the app compares words: any case, and wide and narrow letters alike. */
+  const fold = (text: string) => text.normalize('NFKC').toLowerCase();
+  /** (The app looks for as many.) */
+  const MOST_WORDS = 12;
+  const words = $derived(fold(query).split(/\s+/).filter(Boolean).slice(0, MOST_WORDS));
+  // (Those of the last time at once, so the list is as long as it was left.)
+  let hits = $state.raw<Hits | null>(lastHits?.query === last.query.trim() ? lastHits : null);
+  $effect(() => void (lastHits = hits));
   let found = $state<Record<string, FoundIn>>({});
   async function search(asked: string) {
-    const none: WordHits = { words: [], posts: [] };
-    const { words, posts } = await api.librarySearch(asked).catch(() => none);
+    let said: WordHits = { words: [], posts: [] };
+    try {
+      said = await api.librarySearch(asked);
+    } catch {
+      // Then only the names are searched.
+    }
+    const { words, posts } = said;
     if (asked !== query.trim()) return;
     hits = { query: asked, words: new Map(words.map((w, i) => [w, new Set(posts[i])])) };
     found = {};
@@ -176,8 +203,8 @@
     return () => clearTimeout(timer);
   });
   const matches = (post: MediaPost) => {
-    const text = `${post.title} ${post.creatorName}`.toLowerCase();
-    const said = (w: string) => hits?.words.get(w.normalize('NFKC'))?.has(post.key);
+    const text = fold(`${post.title} ${post.creatorName}`);
+    const said = (w: string) => hits?.words.get(w)?.has(post.key);
     return words.every((w) => text.includes(w) || said(w));
   };
 
@@ -317,7 +344,7 @@
         { value: 'video', label: t('library.kindVideos') },
       ]}
     />
-    {#if fresh}
+    {#if fresh || onlyNew}
       <Chip
         label={t('library.new')}
         count={fresh}
@@ -419,7 +446,7 @@
                   creator === 'all' ? post.creatorName : '',
                   siteName(post.site),
                   sort.startsWith('posted') && post.posted
-                    ? t('library.postedOn', { date: fmt.date(post.posted) })
+                    ? t('library.postedOn', { date: fmt.day(post.posted) })
                     : fmt.date(post.at),
                   t('library.files', { count: post.files.length }),
                 ]

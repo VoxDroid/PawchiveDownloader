@@ -257,5 +257,17 @@
     "code": "sha256_file(to.to_path_buf()).await.ok()?",
     "only": "?",
     "why": "Needs a disk that fails to read the copy it has just written."
+  },
+  {
+    "file": "src/store/carry.rs",
+    "code": "stmt.query([]).map_err(sql)?",
+    "only": "?",
+    "why": "Running a query without values, which was prepared just before, does not fail."
+  },
+  {
+    "file": "src/store/carry.rs",
+    "code": "stmt.query_map([hash, post]",
+    "only": "?",
+    "why": "Starting a query that was just prepared does not fail; what its rows cannot give does."
   }
 ]

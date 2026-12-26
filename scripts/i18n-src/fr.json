@@ -134,7 +134,7 @@
   "settings.knownFilesHint": "{files} et {posts} sont reconnus comme déjà téléchargés.",
   "settings.forget": "Oublier",
   "settings.forgetTitle": "Oublier les fichiers téléchargés ?",
-  "settings.forgetBody": "Les fichiers ne seront plus ignorés ni marqués comme enregistrés. Vos fichiers sur le disque et votre historique ne sont pas touchés.",
+  "settings.forgetBody": "Les fichiers ne seront plus ignorés ni marqués comme enregistrés. Vos fichiers sur le disque et votre historique ne sont pas touchés. La bibliothèque oublie aussi les tags et les titres complets donnés par le site.",
   "settings.forgotten": "Fichiers mémorisés effacés",
   "settings.exported": "Paramètres enregistrés dans un fichier",
   "settings.resetHint": "L'historique, la liste de suivi, les favoris et le dossier de téléchargement sont conservés.",
@@ -405,7 +405,7 @@
   "settings.blurPreviews": "Flouter les aperçus",
   "settings.blurPreviewsHint": "Miniatures, avatars, bannières et la bibliothèque restent floutés jusqu'au survol, pour partager l'écran ou travailler en public.",
   "settings.backup": "Sauvegarde",
-  "settings.backupHint": "Un fichier avec vos paramètres, liste de suivi, favoris et historique, pour un autre ordinateur ou par sécurité. La restauration reprend ses paramètres, sauf le proxy si vous en avez réglé un, ajoute ce qui manque et garde le reste.",
+  "settings.backupHint": "Un fichier avec vos paramètres, liste de suivi, favoris, historique et la trace de ce que vous avez téléchargé, pour un autre ordinateur ou par sécurité. Les fichiers eux-mêmes n'y sont pas : copiez votre dossier de téléchargement avant de restaurer. La restauration reprend ses paramètres, ajoute ce qui manque et garde le reste. Un proxy que vous avez réglé reste, ainsi que votre dossier de téléchargement si celui de la sauvegarde n'existe pas ici.",
   "settings.backupSave": "Enregistrer la sauvegarde",
   "settings.backupRestore": "Restaurer",
   "settings.backupSaved": "Sauvegarde enregistrée",
@@ -437,7 +437,7 @@
   "help.outside.title": "Mega, Google Drive et autres",
   "help.outside.body": "Activez Paramètres > Téléchargements > Télécharger les liens externes (ou la case Liens externes au téléchargement) et ce que les publications partagent sur Mega, Google Drive, Dropbox, Pixeldrain, MediaFire et liens directs est téléchargé dans un dossier Links.\nLes fichiers Mega sont déchiffrés sur cet ordinateur avec la clé du lien ; la clé n'est envoyée nulle part.\nChaque lien de l'onglet Liens a aussi son bouton de téléchargement.\nParamètres > Téléchargements > Décompresser les ZIP décompresse les ZIP à côté, en essayant les mots de passe de la publication.\nParamètres > Téléchargements > Chercher des liens dans les commentaires prend aussi les liens et mots de passe écrits dans les commentaires.",
   "help.portable.title": "Mode portable et sauvegardes",
-  "help.portable.body": "Avec un dossier nommé data à côté du programme (le zip portable en contient un), paramètres, bibliothèque et journaux restent dans ce dossier, et l'application fonctionne depuis une clé USB. À propos indique Portable quand c'est le cas.\nParamètres > Données > Sauvegarde enregistre paramètres, liste de suivi, favoris et historique dans un fichier ; Restaurer ajoute ce qui manque sur un autre ordinateur.",
+  "help.portable.body": "Avec un dossier nommé data à côté du programme (le zip portable en contient un), paramètres, bibliothèque et journaux restent dans ce dossier, et l'application fonctionne depuis une clé USB. À propos indique Portable quand c'est le cas.\nParamètres > Données > Sauvegarde enregistre paramètres, liste de suivi, favoris, historique et la trace de ce que vous avez téléchargé dans un fichier ; Restaurer ajoute ce qui manque sur un autre ordinateur. Les fichiers eux-mêmes n'y sont pas : copiez d'abord le dossier de téléchargement.",
   "help.bridge.title": "L'extension du navigateur",
   "help.bridge.body": "Paramètres > Extension du navigateur permet à l'extension Pawchive Downloader d'envoyer des téléchargements ici. Activez, appuyez sur Associer un navigateur et saisissez le code à six chiffres dans les paramètres de l'extension en moins de deux minutes ; l'application repère le navigateur toute seule.\nChaque navigateur associé est listé par son nom, avec un voyant vert Connecté tant qu'il tourne. Il n'écoute que sur cet ordinateur, les pages web ne peuvent pas l'utiliser et chaque navigateur associé peut être retiré (le dissocier dans l'extension le retire aussi ici).",
   "common.openInBrowse": "Ouvrir dans Explorer",
@@ -480,7 +480,7 @@
   "help.privacy.body.android": "Ni compte, ni statistiques, ni pistage. Tout ce que l'application mémorise reste dans son stockage sur cet appareil, et vous pouvez l'effacer à tout moment.",
   "help.schedule.title.android": "Plage horaire, espace disque et veille",
   "help.schedule.body.android": "Paramètres > Téléchargements > Plage de téléchargement ne démarre les téléchargements qu'entre deux heures, par exemple de 01:00 à 07:00. En dehors, une barre en haut indique quand ils reprennent.\nEspace libre à garder fait attendre les nouveaux téléchargements (au lieu d'échouer) quand le disque est presque plein ; ils reprennent seuls quand il y a de la place.\nGarder l'appareil éveillé empêche la mise en veille pendant les téléchargements.",
-  "settings.backupHint.android": "Un fichier avec vos paramètres, liste de suivi, favoris et historique, pour un autre appareil ou par sécurité. La restauration reprend ses paramètres, sauf le proxy si vous en avez réglé un, ajoute ce qui manque et garde le reste.",
+  "settings.backupHint.android": "Un fichier avec vos paramètres, liste de suivi, favoris, historique et la trace de ce que vous avez téléchargé, pour un autre appareil ou par sécurité. Les fichiers eux-mêmes n'y sont pas : copiez votre dossier de téléchargement avant de restaurer. La restauration reprend ses paramètres, ajoute ce qui manque et garde le reste. Un proxy que vous avez réglé reste, ainsi que votre dossier de téléchargement si celui de la sauvegarde n'existe pas ici.",
   "settings.outsideLinksHint.android": "Télécharge aussi ce que les publications partagent sur Mega (déchiffré sur cet appareil), Google Drive, Dropbox, Pixeldrain, MediaFire et liens directs, dans un dossier Links.",
   "help.outside.body.android": "Activez Paramètres > Téléchargements > Télécharger les liens externes (ou la case Liens externes au téléchargement) et ce que les publications partagent sur Mega, Google Drive, Dropbox, Pixeldrain, MediaFire et liens directs est téléchargé dans un dossier Links.\nLes fichiers Mega sont déchiffrés sur cet appareil avec la clé du lien ; la clé n'est envoyée nulle part.\nChaque lien de l'onglet Liens a aussi son bouton de téléchargement.\nParamètres > Téléchargements > Décompresser les ZIP décompresse les ZIP à côté, en essayant les mots de passe de la publication.\nParamètres > Téléchargements > Chercher des liens dans les commentaires prend aussi les liens et mots de passe écrits dans les commentaires.",
   "settings.search.android": "Rechercher dans les paramètres",
@@ -822,5 +822,46 @@
   "library.new": "Nouveau",
   "library.postedOn": "publié le {date}",
   "library.inTags": "Tags : {tags}",
-  "library.search": "Rechercher dans les noms, tags et textes"
+  "library.search": "Rechercher dans les noms, tags et textes",
+  "organize.title.android": "Fichiers que vous avez apportés",
+  "organize.body": "Renomme et déplace les fichiers que vous avez déjà pour qu'ils suivent les noms de dossiers et de fichiers des paramètres, y compris ceux enregistrés par d'anciennes versions ou d'autres téléchargeurs. Ou les retient seulement là où ils sont, pour un dossier copié depuis un autre appareil. Les fichiers sont reconnus par leur contenu, vous voyez d'abord le plan, et les déplacements peuvent être annulés.",
+  "organize.body.android": "Vous avez copié votre dossier de téléchargement depuis un autre appareil ? L'application examine les fichiers de ce dossier, les reconnaît par leur contenu et les retient là où ils sont. Rien n'est déplacé ni modifié.",
+  "organize.folder.android": "Dossier de téléchargement",
+  "organize.remember": "Les retenir",
+  "organize.rememberOnly": "Les retenir seulement",
+  "organize.rememberHint": "Retenir note chaque fichier là où il est. Rien n'est déplacé ni modifié.",
+  "organize.remembering": "Mémorisation des fichiers",
+  "organize.recognized": "Reconnus",
+  "organize.newToApp": "Nouveaux pour l'application",
+  "organize.newFiles": [
+    "{count} fichier n'est pas encore connu de l'application.",
+    "{count} fichiers ne sont pas encore connus de l'application."
+  ],
+  "organize.newPosts": [
+    "{count} publication comptera alors comme téléchargée.",
+    "{count} publications compteront alors comme téléchargées."
+  ],
+  "organize.remembered": ["{count} fichier retenu", "{count} fichiers retenus"],
+  "organize.rememberedPosts": [
+    "{count} publication compte maintenant comme téléchargée",
+    "{count} publications comptent maintenant comme téléchargées"
+  ],
+  "organize.allKnown": "L'application connaît déjà ces fichiers",
+  "organize.nothingRecognized": "Aucun fichier n'a été reconnu",
+  "help.organize.body": "Après avoir changé les modèles, ou pour reprendre des fichiers enregistrés par d'anciennes versions ou d'autres téléchargeurs comme KemonoDownloader, ouvrez Outils puis Ranger les fichiers téléchargés. Choisissez le dossier, vérifiez les créateurs trouvés, ajoutez par leur lien ceux qui n'ont pas été reconnus, puis comparez. Chaque fichier est reconnu par son contenu, son ancien nom n'a donc pas d'importance.\nLe plan montre chaque déplacement avant que rien ne se passe. Aucun fichier n'est écrasé, les copies en trop et les fichiers inconnus restent où ils sont, et le dernier rangement peut être annulé. Mettez d'abord les téléchargements en pause : rien n'est déplacé pendant qu'ils tournent.\nVous avez changé d'ordinateur ? Copiez le dossier de téléchargement, puis restaurez une sauvegarde, ou comparez ici et faites seulement retenir les fichiers : l'application les connaît alors là où ils sont, et les publications dont tous les fichiers sont là comptent comme téléchargées.",
+  "help.organize.title.android": "Fichiers que vous avez apportés",
+  "help.organize.body.android": "Vous avez copié votre dossier de téléchargement depuis un autre appareil ? Ouvrez Outils puis Fichiers que vous avez apportés, vérifiez les créateurs trouvés dans le dossier, ajoutez par leur lien ceux qui n'ont pas été reconnus, puis comparez. Chaque fichier est reconnu par son contenu, son nom n'a donc pas d'importance.\nLes retenir note chaque fichier là où il est, et les publications dont tous les fichiers sont là comptent comme téléchargées. Rien n'est déplacé, renommé ni modifié. Restaurer une sauvegarde de l'autre appareil fait de même pour ce qu'elle contient.",
+  "settings.backupOutside": [
+    "{count} fichier téléchargé n'est pas dans la sauvegarde : il est hors du dossier de téléchargement, ou d'autres systèmes n'acceptent pas son nom.",
+    "{count} fichiers téléchargés ne sont pas dans la sauvegarde : ils sont hors du dossier de téléchargement, ou d'autres systèmes n'acceptent pas leurs noms."
+  ],
+  "settings.backupGone": [
+    "{count} fichier téléchargé n'est pas dans la sauvegarde : il n'est plus là où il a été enregistré. Si son disque n'est pas connecté, connectez-le et enregistrez à nouveau la sauvegarde.",
+    "{count} fichiers téléchargés ne sont pas dans la sauvegarde : ils ne sont plus là où ils ont été enregistrés. Si leur disque n'est pas connecté, connectez-le et enregistrez à nouveau la sauvegarde."
+  ],
+  "settings.restoreTitle": "Sauvegarde restaurée",
+  "settings.restoreFound": "Fichiers téléchargés trouvés dans le dossier de téléchargement : {found} sur {count}.",
+  "settings.restoreMissing": "Pour le reste, copiez le contenu de votre ancien dossier de téléchargement dans {folder} puis restaurez à nouveau, ou utilisez « {tool} » sur la page Outils.",
+  "settings.restoreOpenTools": "Ouvrir Outils",
+  "organize.confirmRemember": "Les fichiers déjà à leur place sont aussi mémorisés. Annuler n'y change rien."
 }

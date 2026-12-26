@@ -2,6 +2,7 @@
 //! settings, the job queue, the history, the hashes of downloaded files (to
 //! skip duplicates), the watchlist and favorites.
 
+pub mod carry;
 pub mod records;
 
 use std::collections::{HashMap, HashSet};
@@ -831,13 +832,13 @@ impl Store {
     }
 
     pub fn forget_known(&self) -> Result<()> {
-        self.index.clear()?;
         self.conn
             .lock()
             .execute_batch(
                 "DELETE FROM files; DELETE FROM file_copies; DELETE FROM posts; DELETE FROM names; DELETE FROM gone; DELETE FROM texts; DELETE FROM kv WHERE key LIKE 'whole:%';",
             )
-            .map_err(err)
+            .map_err(err)?;
+        self.index.clear()
     }
 
     // -------------------------------------------------------------- history
@@ -1640,6 +1641,10 @@ mod failure_tests {
             store.record_post("p", "t", 1),
             store.forget_files(&one, &one),
             store.forget_known(),
+            {
+                store.index.break_it();
+                store.forget_known()
+            },
             store.add_history(&entry),
             store.remove_history(&one),
             store.clear_history(true),

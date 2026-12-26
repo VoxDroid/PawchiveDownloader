@@ -143,14 +143,15 @@ pub struct Found {
 }
 
 impl Found {
-    /// Its path, as if the archive were a folder.
+    /// Its path, as if the archive were a folder with its files in it. (The
+    /// folders in an archive say nothing of whose it is.)
     fn unpacked(&self) -> PathBuf {
         let Some(piece) = &self.piece else {
             return self.path.clone();
         };
         self.path
             .with_file_name(stem_of(&self.path))
-            .join(&piece.name)
+            .join(name_of(Path::new(&piece.name)))
     }
 
     /// Where it is, for reading it.
@@ -543,8 +544,7 @@ fn day_of(name: &str) -> Option<&str> {
 fn posted_of(name: &str) -> Option<i64> {
     let noon = format!("{}T12:00:00", day_of(name)?);
     let noon: chrono::NaiveDateTime = noon.parse().ok()?;
-    let at = noon.and_local_timezone(chrono::Local).earliest();
-    at.map(|at| at.timestamp_millis())
+    Some(noon.and_utc().timestamp_millis())
 }
 
 /// The day a post was posted, from its folder or this file of it.
@@ -1190,6 +1190,16 @@ pub fn is_animated(path: &Path) -> bool {
     read.is_ok() && (head.starts_with(b"GIF8") || (head.len() == 21 && extended(&head)))
 }
 
+/// Removes what a run that was cut short left half done in the thumbnails'
+/// folder. For the start of the app, before any is made.
+pub fn tidy_thumbs(dir: &Path) {
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        if entry.file_name().to_string_lossy().starts_with('.') {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
 /// Where the thumbnail of a file is kept.
 pub fn thumb_path(dir: &Path, hash: &str) -> PathBuf {
     dir.join(format!("{}.jpg", hash.to_ascii_lowercase()))
@@ -1290,7 +1300,7 @@ pub fn serve_thumb(path: &Path) -> Served {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use crate::jobs::model::{CreatorInfo, PostRef};
 
@@ -1422,6 +1432,20 @@ mod tests {
         assert_eq!(serve_file(at, None).body, &png[..9]);
         assert_eq!(serve_file(at, Some("bytes=2-3")).body, &png[2..4]);
         assert!(make_thumbnail(at, &dir.path().join("t.jpg")).is_err());
+        let mut lost = at.clone();
+        lost.path = dir.path().join("gone.cbz");
+        assert!(make_thumbnail(&lost, &dir.path().join("t.jpg")).is_err());
+        // A text whose name belongs to a post says so itself; an archive that
+        // goes away on the way is passed over.
+        let mut seen = look(&[dir.path().to_path_buf()]);
+        let brushes = |f: &Found| name_of(&f.path) == "brushes.zip";
+        let at = seen.archives.iter().position(brushes).unwrap();
+        seen.archives[at].path = lost.path;
+        seen.open_archives(&Index::in_memory());
+        seen.own(&[], |_| Some("patreon:7:1".into()));
+        let g2 = build_with(&[], &[], &[], (&seen.media, &seen.texts), |_| None);
+        let keys: Vec<&str> = g2.texts.iter().map(|(key, _)| &**key).collect();
+        assert_eq!(keys, ["patreon:7:1"]);
         // Only new and changed ones are opened again; one that is gone is
         // forgotten.
         assert_eq!(index.archives().len(), 6);
@@ -1429,6 +1453,36 @@ mod tests {
         pack(&comic, &[("01_a.png", &png[..])]);
         assert_eq!(shelf(&[]).images, 3);
         assert_eq!(index.archives().len(), 5);
+    }
+
+    /// Names in an archive that lead elsewhere, or that look like a post's
+    /// folder, do not say whose it is.
+    #[test]
+    fn the_names_in_an_archive_do_not_say_whose_it_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let comic = dir.path().join("Aster (patreon)").join("Set [5].cbz");
+        let names = ["/x/Other (fanbox)/P [9]/a.png", "Part [1]/b.png", "c.png"];
+        crate::inside::tests::pack(&comic, &names.map(|n| (n, &b"-"[..])));
+        let mut look = look(&[dir.path().to_path_buf()]);
+        look.open_archives(&Index::in_memory());
+        let g = build_with(&[], &[], &[], (&look.media, &look.texts), |_| None);
+        assert_eq!(g.posts.len(), 1);
+        let post = &g.posts[0];
+        assert_eq!((&*post.service, &*post.post_id), ("patreon", "5"));
+        assert_eq!(post.files.len(), 3);
+    }
+
+    #[test]
+    fn what_was_left_half_done_is_removed_and_nothing_else() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in [".a.jpg.1.part", ".b.mp4", "c.jpg"] {
+            std::fs::write(dir.path().join(name), b"-").unwrap();
+        }
+        tidy_thumbs(dir.path());
+        tidy_thumbs(&dir.path().join("none"));
+        let left = std::fs::read_dir(dir.path()).unwrap().flatten();
+        let left: Vec<_> = left.map(|e| e.file_name()).collect();
+        assert_eq!(left, ["c.jpg"]);
     }
 
     #[test]
@@ -1787,7 +1841,7 @@ mod tests {
             assert_eq!(seen.posts[0].posted, g.posts[0].posted, "{path}");
             assert_eq!(g.posts[0].at, 9);
             let at = chrono::DateTime::from_timestamp_millis(g.posts[0].posted?)?;
-            Some(at.with_timezone(&chrono::Local).date_naive().to_string())
+            Some(at.date_naive().to_string())
         };
         let day = Some("2026-12-17".to_string());
         assert_eq!(posted("/dl/A (patreon)/2026-12-17 Kit [1]/1.png"), day);
@@ -2242,7 +2296,7 @@ mod tests {
     /// Keeps every other program from reading a file until dropped, though it
     /// can still be opened.
     #[cfg(windows)]
-    fn locked(path: &Path) -> File {
+    pub fn locked(path: &Path) -> File {
         use std::os::windows::io::AsRawHandle;
         #[link(name = "kernel32")]
         extern "system" {

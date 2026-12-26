@@ -64,7 +64,7 @@ export function keepOptions(options: Options): void {
   }
 }
 
-/** The day shown for a post: when it was posted, or else saved. */
+/** The day a post is sorted by: when it was posted, or else saved. */
 export const dayOf = (post: MediaPost) => post.posted ?? post.at;
 
 /**

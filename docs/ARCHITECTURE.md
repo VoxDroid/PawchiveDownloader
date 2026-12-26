@@ -26,7 +26,7 @@ Linux, Android System WebView on Android) and talks to the core through typed co
                                              |-- words.rs         the words of saved posts
                                              |-- index.rs         words.db, for the Library's search
                                              |-- library.rs       statistics, missing-file check
-                                             |-- organize.rs      Tools: organize downloaded files, undo
+                                             |-- organize.rs      Tools: organize or remember downloaded files, undo
                                              |-- health.rs        Tools: check saved files, repair damaged ones
                                              |-- moving.rs        Tools: move creators to another site
                                              |-- pdf/             Tools: PDFs of saved pictures
@@ -124,6 +124,17 @@ aside. Settings that cannot be read are not taken for settings never made: after
 few tries the app starts without any connection (there may be a proxy) and
 refuses to save settings over them.
 
+**`store/carry.rs`** is for moving to another device. Files that are here already
+are noted where they are (by Organize's "only remember them"), and a backup
+carries the record of files, copies, downloaded posts, saved texts and read
+marks. Both keep a record whose file is there, and a post counts as downloaded
+only when none of the files recorded for it is missing. In a backup paths are relative to the
+download folder, with `/`; what is restored is not trusted (no absolute path,
+no `..`, no name a system refuses) and a file is taken only when it is there and as large as it was. Files that are gone
+are not in the backup.
+The rows are written as they are read from the database, and folders are read
+once each, so a library of 200,000 files takes seconds.
+
 **`gallery.rs`** is the Library: it groups the recorded files that are still
 on disk into posts and creators (names from the history, else from the folder
 names), and adds the images and videos a scan of the download folders finds
@@ -144,7 +155,8 @@ is remembered by its size and time, so only new ones are opened.
 day and tags of each post it plans. A search goes through them with their letters
 folded (any case, wide or narrow), which needs no word breaks and so works for
 Japanese and Chinese, too. All of this is in `words.db` (**`index.rs`**), beside
-the library and not in it: it can be made again, and the check of the library at
+the library and not in it: it can be made again (what the site gave when a post
+is planned the next time), and the check of the library at
 the start stays quick.
 Videos are served in byte ranges (at most 4 MB per answer), so they start and
 seek without being read whole. Thumbnails are made on first request with the

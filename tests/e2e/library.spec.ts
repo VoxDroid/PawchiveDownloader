@@ -602,6 +602,11 @@ test('the words and tags of the posts are searched, and shown where they are', a
   await search.fill('market concept');
   await expect(titles(page)).toHaveText(['Night Market Concept Set']);
   await expect(posts(page).getByText('Tags: concept')).toBeVisible();
+  // Looked up once: the same posts in another order need no second look.
+  const looked = (await calls(page, 'library_found_in')).length;
+  await page.getByRole('combobox', { name: 'Order' }).selectOption('oldest');
+  await expect(posts(page).getByText('Tags: concept')).toBeVisible();
+  expect((await calls(page, 'library_found_in')).length).toBe(looked);
   await search.fill('');
   await expect(posts(page)).toHaveCount(4);
   await expect(page.getByText('Tags: concept')).toHaveCount(0);
@@ -640,7 +645,7 @@ test('an answer to an earlier search is not shown', async ({ page }) => {
 });
 
 test('posts are in the order they were posted, those without a day last', async ({ page }) => {
-  const day = (d: string) => Date.parse(`${d}T12:00:00`);
+  const day = (d: string) => Date.parse(`${d}T12:00:00Z`);
   const list = [
     post(1, [media('a')], { posted: day('2026-03-01') }),
     post(2, [media('b')], { posted: null }),
@@ -678,6 +683,70 @@ test('what came since the last look is marked as new, and can be looked at alone
   await page.goto('/#library');
   await expect(posts(page)).toHaveCount(2);
   await expect(only).toHaveCount(0);
+});
+
+test('what was seen is not new when the app was closed on this page', async ({ page }) => {
+  const is = Date.parse('2026-11-05T00:00:00Z');
+  await page.addInitScript(() => {
+    if (!sessionStorage.getItem('set')) localStorage.setItem('pdl.library.seen', '5');
+    sessionStorage.setItem('set', '1');
+  });
+  const kept = () => page.evaluate(() => Number(localStorage.getItem('pdl.library.seen')));
+  await show(page, gallery([post(1, [media('a')], { at: is })]));
+  await expect(posts(page).first()).toContainText('New');
+  await expect.poll(kept).toBeGreaterThan(is);
+  // What comes while nobody looks is seen when somebody does.
+  const hide = (hidden: boolean) =>
+    page.evaluate((hidden) => {
+      Object.defineProperty(document, 'hidden', { value: hidden, configurable: true });
+      if (hidden) localStorage.setItem('pdl.library.seen', '5');
+      document.dispatchEvent(new Event('visibilitychange'));
+    }, hidden);
+  await hide(true);
+  await page.getByRole('button', { name: 'Refresh' }).click();
+  await expect.poll(async () => (await calls(page, 'library_media')).length).toBe(2);
+  expect(await kept()).toBe(5);
+  await hide(false);
+  expect(await kept()).toBeGreaterThan(is);
+  await page.reload();
+  await expect(posts(page)).toHaveCount(1);
+  await expect(posts(page).first()).not.toContainText('New');
+});
+
+test('only new ones can be turned off when none are left', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('pdl.library.seen', '5'));
+  await show(page, gallery([post(1, [media('a')], { at: 9 }), post(2, [media('b')], { at: 1 })]));
+  await page.getByRole('button', { name: 'New 1' }).click();
+  await expect(posts(page)).toHaveCount(1);
+  await answer(page, gallery([post(2, [media('b')], { at: 1 })]));
+  await page.getByRole('button', { name: 'Refresh' }).click();
+  await expect(posts(page)).toHaveCount(0);
+  await page.getByRole('button', { name: 'New 0' }).click();
+  await expect(posts(page)).toHaveCount(1);
+});
+
+test('names are found in wide letters, and a long question asks for its first words', async ({
+  page,
+}) => {
+  await show(
+    page,
+    gallery([post(1, [media('a')], { title: '\uff32\uff41\uff49\uff4e a b c d e f g h i j k' })]),
+  );
+  const search = page.getByRole('textbox', { name: 'Search names, tags and texts' });
+  await search.fill('rain a b c d e f g h i j k and no more of it');
+  await expect(posts(page)).toHaveCount(1);
+  await search.fill('rain z');
+  await expect(posts(page)).toHaveCount(0);
+});
+
+test.describe('far from the time of the site', () => {
+  test.use({ timezoneId: 'Asia/Seoul' });
+  test('a post has the day the site says', async ({ page }) => {
+    const posted = Date.parse('2026-05-01T23:30:00Z');
+    await show(page, gallery([post(1, [media('a')], { posted })]));
+    await page.getByRole('combobox', { name: 'Order' }).selectOption('posted');
+    await expect(posts(page).first()).toContainText('posted May 1, 2026');
+  });
 });
 
 test('a picture in a comic shows the comic in its folder', async ({ page }) => {

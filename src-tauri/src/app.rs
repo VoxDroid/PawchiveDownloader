@@ -803,13 +803,23 @@ pub async fn ensure_thumbnail(core: &Arc<Core>, hash: &str, media: &Media) -> bo
     }
     #[cfg(target_os = "android")]
     let made = {
-        let video = gallery::kind_of(media.name()) == Some(gallery::MediaKind::Video);
-        Ok::<_, String>(match on_disk(core, media).await {
-            Some(file) => {
-                crate::android::make_thumbnail(&file.path, &dest, gallery::THUMB_SIZE, video).await
-            }
-            None => Err("it cannot be read".into()),
-        })
+        // (A video is read where it is, also in an archive: it can be larger
+        // than the memory, and than the room left for a copy.)
+        let part = match media.piece.as_ref().map(|p| (p.at, p.size)) {
+            Some((crate::inside::At::Byte(first), size)) => (first, size),
+            _ => (0, 0),
+        };
+        let size = gallery::THUMB_SIZE;
+        Ok::<_, String>(
+            if gallery::kind_of(media.name()) == Some(gallery::MediaKind::Video) {
+                crate::android::video_thumbnail(&media.path, part, &dest, size).await
+            } else {
+                match on_disk(core, media).await {
+                    Some(file) => crate::android::make_thumbnail(&file.path, &dest, size).await,
+                    None => Err("it cannot be read".into()),
+                }
+            },
+        )
     };
     #[cfg(not(target_os = "android"))]
     let made = {
@@ -870,22 +880,35 @@ pub fn warm_thumbnails(core: Arc<Core>, files: Vec<(String, Media)>) {
 }
 
 /// Reads the texts of the Library's posts in the background, for its search,
-/// and tells the page when there were new ones. Only one reads at a time.
+/// and tells the page when there were new ones. Only one reads at a time: the
+/// newest list that comes meanwhile is read after it.
 pub fn learn_words<R: Runtime>(
     app: AppHandle<R>,
     core: Arc<Core>,
     texts: Vec<(String, crate::gallery::Found)>,
 ) {
-    static READING: AtomicBool = AtomicBool::new(false);
-    if READING.swap(true, Ordering::SeqCst) {
-        return;
+    {
+        let mut reading = core.reading.lock();
+        if reading.busy {
+            reading.next = Some(texts);
+            return;
+        }
+        reading.busy = true;
     }
     tauri::async_runtime::spawn(async move {
-        let learn = move || crate::words::learn(&core.store.index, &texts);
-        let learned = tauri::async_runtime::spawn_blocking(learn).await;
-        READING.store(false, Ordering::SeqCst);
-        if learned.unwrap_or(false) {
-            emit(&app, "library-words", &());
+        let mut next = Some(texts);
+        while let Some(texts) = next {
+            let of = Arc::clone(&core);
+            let learn = move || crate::words::learn(&of.store.index, &texts);
+            let learned = tauri::async_runtime::spawn_blocking(learn).await;
+            {
+                let mut reading = core.reading.lock();
+                next = reading.next.take();
+                reading.busy = next.is_some();
+            }
+            if learned.unwrap_or(false) {
+                emit(&app, "library-words", &());
+            }
         }
     });
 }
@@ -1660,6 +1683,33 @@ mod tests {
         assert_eq!(ok.status(), 200);
         assert_eq!(ok.body(), &png());
         assert_eq!(ask("https%3A%2F%2Fexample.com%2Ft.png").status(), 403);
+    }
+
+    #[test]
+    fn the_words_of_the_library_are_read_by_one_at_a_time() {
+        let rig = rig();
+        let told = events(&rig.app, "library-words");
+        let path = rig.dir.path().join("content.txt");
+        std::fs::write(&path, "Pines").unwrap();
+        let texts = || {
+            let look = crate::gallery::look(&[rig.dir.path().to_path_buf()]).texts;
+            look.into_iter()
+                .map(|f| ("p:1:1".to_string(), f))
+                .collect::<Vec<_>>()
+        };
+        let learn = |texts| learn_words(rig.app.handle().clone(), Arc::clone(&rig.core), texts);
+        // Another list is being read: only the last that came is read after.
+        rig.core.reading.lock().busy = true;
+        learn(vec![]);
+        learn(texts());
+        assert!(told.recv_timeout(Duration::from_millis(100)).is_err());
+        assert_eq!(rig.core.reading.lock().next.as_ref().unwrap().len(), 1);
+        rig.core.reading.lock().busy = false;
+        learn(vec![]);
+        assert!(told.recv_timeout(Duration::from_secs(20)).is_ok());
+        wait_until("the end", || !rig.core.reading.lock().busy);
+        assert_eq!(rig.core.store.index.with_word("pines").len(), 1);
+        assert!(told.try_recv().is_err());
     }
 
     #[test]

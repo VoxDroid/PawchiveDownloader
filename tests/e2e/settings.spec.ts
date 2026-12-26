@@ -538,10 +538,14 @@ test.describe('on a computer', () => {
     expect(await times(page, 'import_backup')).toBe(0);
 
     await pick(page, 'C:\\backup.json');
-    await answer(page, { export_backup: { value: null } });
     await save.click();
     await expect(toast(page, 'Backup saved')).toBeVisible();
     expect(await last(page, 'export_backup')).toEqual({ path: 'C:\\backup.json' });
+    await expect(toast(page, 'not in the backup')).toHaveCount(0);
+    await answer(page, { export_backup: { value: { outside: 2, gone: 1200 } } });
+    await save.click();
+    await expect(toast(page, '2 downloaded files are not in the backup')).toBeVisible();
+    await expect(toast(page, 'not where they were saved. If their drive')).toBeVisible();
     await answer(page, { export_backup: { fail: 'the disk is full' } });
     await save.click();
     await expect(toast(page, 'The disk is full.')).toBeVisible();
@@ -554,6 +558,35 @@ test.describe('on a computer', () => {
     await answer(page, { import_backup: { fail: 'not-a-backup' } });
     await restore.click();
     await expect(toast(page, 'That file is not a Pawchive Downloader backup')).toBeVisible();
+  });
+
+  test('restoring says how many downloaded files were found', async ({ page }) => {
+    const restore = section(page, 'data').getByRole('button', { name: 'Restore' });
+    const dialog = page.getByRole('dialog', { name: 'Backup restored' });
+    const found = (more: object) => ({
+      import_backup: { value: { watch: 0, favorites: 0, history: 0, ...more } },
+    });
+    await pick(page, 'C:\\backup.json');
+
+    await answer(page, found({ files: 1200, found: 1200, posts: 40 }));
+    await restore.click();
+    await expect(dialog).toContainText(
+      'Downloaded files found in the download folder: 1,200 of 1,200.',
+    );
+    await expect(dialog).toContainText('40 posts now count as downloaded');
+    await expect(dialog).not.toContainText('For the rest');
+    await expect(dialog.getByRole('button', { name: 'Open Tools' })).toHaveCount(0);
+    await dialog.getByRole('button', { name: 'Close' }).click();
+    await expect(dialog).toHaveCount(0);
+
+    await answer(page, found({ files: 3, found: 0, posts: 0 }));
+    await restore.click();
+    await expect(dialog).toContainText('download folder: 0 of 3.');
+    await expect(dialog).not.toContainText('now count');
+    await expect(dialog).toContainText('copy what is in your old download folder into');
+    await expect(dialog).toContainText('"Organize downloaded files" on the Tools page');
+    await dialog.getByRole('button', { name: 'Open Tools' }).click();
+    await expect(page.getByRole('heading', { level: 1, name: 'Tools' })).toBeVisible();
   });
 
   test('the app data folder opens', async ({ page }) => {

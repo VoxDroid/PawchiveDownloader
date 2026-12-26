@@ -38,10 +38,28 @@ pub struct Index {
 const SITE: &str = "site:";
 
 impl Index {
-    /// Opens the file. One that cannot be read is made anew; without a place
-    /// for it, it lasts until the app is closed.
+    /// Opens the file. One that is damaged is made anew; one that cannot be
+    /// had now is left alone, and this one lasts until the app is closed.
     pub fn open(path: &Path) -> Self {
-        let conn = Self::at(path).or_else(|_| {
+        use rusqlite::ErrorCode::*;
+        let not_now = |e: &rusqlite::Error| {
+            matches!(
+                e.sqlite_error_code(),
+                Some(
+                    DatabaseBusy
+                        | DatabaseLocked
+                        | SystemIoFailure
+                        | DiskFull
+                        | CannotOpen
+                        | ReadOnly
+                        | PermissionDenied
+                )
+            )
+        };
+        let conn = Self::at(path).or_else(|e| {
+            if not_now(&e) {
+                return Err(e);
+            }
             for end in ["", "-wal", "-shm"] {
                 let mut file = path.as_os_str().to_owned();
                 file.push(end);
@@ -64,16 +82,12 @@ impl Index {
         }
     }
 
-    fn at(path: &Path) -> Result<Connection> {
-        let conn = Connection::open(path).map_err(err)?;
-        conn.busy_timeout(std::time::Duration::from_secs(5))
-            .map_err(err)?;
-        conn.execute_batch("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;")
-            .map_err(err)?;
-        conn.execute_batch(SCHEMA).map_err(err)?;
+    fn at(path: &Path) -> rusqlite::Result<Connection> {
+        let conn = Connection::open(path)?;
+        conn.execute_batch("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;")?;
+        conn.execute_batch(SCHEMA)?;
         // (Damaged further on: found out now, not in the middle of a search.)
-        conn.query_row("SELECT count(*) FROM words", [], |r| r.get::<_, i64>(0))
-            .map_err(err)?;
+        conn.query_row("SELECT count(*) FROM words", [], |r| r.get::<_, i64>(0))?;
         Ok(conn)
     }
 
@@ -193,7 +207,8 @@ impl Index {
         let mut conn = self.conn.lock();
         let tx = conn.transaction().map_err(err)?;
         for (path, stamp, contents) in new {
-            let contents = serde_json::to_string(contents).map_err(err)?;
+            // (Nothing in it could fail to be written down.)
+            let contents = serde_json::to_string(contents).unwrap();
             let sql = "INSERT OR REPLACE INTO archives (path, stamp, contents) VALUES (?1, ?2, ?3)";
             tx.execute(sql, [path, stamp, &contents]).map_err(err)?;
         }
@@ -202,6 +217,13 @@ impl Index {
                 .map_err(err)?;
         }
         tx.commit().map_err(err)
+    }
+
+    /// For tests: nothing works any more.
+    #[cfg(test)]
+    pub fn break_it(&self) {
+        let gone = "DROP TABLE words; DROP TABLE archives";
+        self.conn.lock().execute_batch(gone).unwrap();
     }
 
     /// Forgets everything.
@@ -293,10 +315,96 @@ mod tests {
     }
 
     #[test]
+    fn a_file_damaged_further_on_or_of_another_kind_is_made_anew() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("words.db");
+        let many = |n: usize| words(&format!("p:1:{n}"), "", &[], &"rain ".repeat(200));
+        let index = Index::open(&file);
+        index.put((0..300).map(many).collect()).unwrap();
+        drop(index);
+        let mut bytes = std::fs::read(&file).unwrap();
+        bytes[4096..].fill(0xee);
+        std::fs::write(&file, bytes).unwrap();
+        assert!(Index::open(&file).with_word("rain").is_empty());
+        std::fs::remove_file(&file).unwrap();
+        let other = Connection::open(&file).unwrap();
+        other
+            .execute_batch("CREATE TABLE words (other TEXT)")
+            .unwrap();
+        drop(other);
+        let index = Index::open(&file);
+        index.put(vec![many(1)]).unwrap();
+        assert_eq!(index.with_word("rain").len(), 1);
+    }
+
+    /// Another program has it: what it holds is not thrown away.
+    #[test]
+    fn a_file_that_is_in_use_is_left_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("words.db");
+        let index = Index::open(&file);
+        index.put(vec![words("p:1:1", "", &[], "rain")]).unwrap();
+        drop(index);
+        let other = Connection::open(&file).unwrap();
+        other
+            .execute_batch("PRAGMA journal_mode = DELETE; BEGIN EXCLUSIVE")
+            .unwrap();
+        assert!(Index::open(&file).with_word("rain").is_empty());
+        other.execute_batch("ROLLBACK").unwrap();
+        drop(other);
+        assert_eq!(Index::open(&file).with_word("rain").len(), 1);
+    }
+
+    #[test]
+    fn a_row_that_cannot_be_read_is_passed_over() {
+        let index = Index::in_memory();
+        let good = "'a', '1|1', 'p:1:1', 'T', 5, 'ink', 'Rain', 'rain'";
+        let bad = |list: &str, n: usize| {
+            let mut all: Vec<&str> = list.split(", ").collect();
+            all[n] = "x'00ff'";
+            all.join(", ")
+        };
+        let run = |sql: String| index.conn.lock().execute_batch(&sql).unwrap();
+        for n in 0..8 {
+            run(format!(
+                "DELETE FROM words; INSERT INTO words VALUES ({})",
+                bad(good, n)
+            ));
+            assert_eq!(index.read_before().is_empty(), n < 3, "{n}");
+            assert_eq!(
+                index.of_post("p:1:1").is_empty(),
+                [2, 5, 6].contains(&n),
+                "{n}"
+            );
+            let site = good.replace("'a'", "'site:a'");
+            run(format!(
+                "DELETE FROM words; INSERT INTO words VALUES ({})",
+                bad(&site, n)
+            ));
+            assert_eq!(index.details().is_empty(), [0, 2, 3, 4].contains(&n), "{n}");
+        }
+        for n in 0..3 {
+            let row = bad("'/a.cbz', '1|1', '{}'", n);
+            run(format!(
+                "DELETE FROM archives; INSERT INTO archives VALUES ({row})"
+            ));
+            assert!(index.archives().is_empty());
+        }
+    }
+
+    #[test]
+    fn what_cannot_be_begun_is_an_error() {
+        let index = Index::in_memory();
+        index.conn.lock().execute_batch("BEGIN").unwrap();
+        assert!(index.put(vec![]).is_err());
+        assert!(index.drop_sources(&[]).is_err());
+        assert!(index.keep_archives(&[], &[]).is_err());
+    }
+
+    #[test]
     fn without_its_tables_it_finds_nothing_and_says_so() {
         let index = Index::in_memory();
-        let gone = "DROP TABLE words; DROP TABLE archives";
-        index.conn.lock().execute_batch(gone).unwrap();
+        index.break_it();
         assert!(index.put(vec![words("p:1:1", "", &[], "")]).is_err());
         assert!(index.drop_sources(&["a".into()]).is_err());
         assert!(index.clear().is_err());

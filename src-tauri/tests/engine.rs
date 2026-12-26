@@ -2406,6 +2406,57 @@ fn aster() -> Vec<pawchive_downloader_lib::organize::CreatorRef> {
     }]
 }
 
+/// A download folder brought from another device: once its files are
+/// remembered, they are not fetched again.
+#[tokio::test(flavor = "multi_thread")]
+async fn files_brought_along_are_not_downloaded_again() {
+    use pawchive_downloader_lib::organize::{Organizer, Phase};
+    let env = env().await;
+    let a = Fixture::new("forest.png", 900, 71);
+    let b = Fixture::new("sea.png", 950, 72);
+    env.mount_creator(vec![
+        post("401", "Forest", &[&a]),
+        post("402", "Sea", &[&b]),
+    ])
+    .await;
+    env.serve(&b).await;
+    let core = &env.core;
+    // Only one of the two was copied, under a name of its own.
+    let there = env.out().join("kept/mine.png");
+    std::fs::create_dir_all(there.parent().unwrap()).unwrap();
+    std::fs::write(&there, &a.bytes).unwrap();
+    tokio::spawn(Organizer::start_scan(core, None, aster()).unwrap());
+    organizer_at(core, Phase::Ready).await;
+    tokio::spawn(Organizer::start_remember(core).unwrap());
+    let done = organizer_at(core, Phase::Done).await;
+    let remembered = done.report.unwrap().remembered;
+    assert_eq!((remembered.files, remembered.posts), (1, 1));
+
+    let creator = || JobRequest::Creator {
+        service: "patreon".into(),
+        creator_id: "7".into(),
+        query: None,
+        tag: None,
+        post_ids: None,
+        since: None,
+        until: None,
+        options: JobOverrides::default(),
+    };
+    let job = env.wait(&env.core.engine.create(creator())).await;
+    assert_eq!(job.status, JobStatus::Done, "{job:?}");
+    // The one that was there is skipped (the site never served it here).
+    assert_eq!(job.stats.skipped, 1, "{job:?}");
+    let pictures = |root: &Path| {
+        let files = files_under(root);
+        files
+            .iter()
+            .filter(|p| p.extension().is_some_and(|e| e == "png"))
+            .count()
+    };
+    assert_eq!(pictures(&env.out()), 2);
+    assert!(there.exists());
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn undo_leaves_changed_files_and_can_be_tried_again() {
     use pawchive_downloader_lib::organize::{Organizer, Phase};

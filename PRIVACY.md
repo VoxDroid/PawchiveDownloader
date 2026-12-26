@@ -8,22 +8,22 @@ advertising. It does not send anything about you anywhere.
 The app keeps what it remembers on your device, nearly all of it in its data
 folder (Settings > Data > App data folder):
 
-| What                                | Where                                             | Why                                                  |
-| ----------------------------------- | ------------------------------------------------- | ---------------------------------------------------- |
-| Settings                            | `library.db`                                      | Your choices                                         |
-| Download queue                      | `library.db`                                      | So downloads survive a restart                       |
-| History                             | `library.db`                                      | The History page; can be turned off and cleared      |
-| Downloaded file hashes and post ids | `library.db`                                      | Skipping files you already have; can be cleared      |
-| Watchlist and favorites             | `library.db`                                      | The pages of the same name                           |
-| Activity log                        | `pawchive-downloader.log` in the app's log folder | Troubleshooting; at most about 10 MB                 |
-| Recently opened links               | the interface's local storage                     | The start page                                       |
-| How you left the window             | the interface's local storage                     | A folded menu, open options, the Library's order     |
-| Posts you opened                    | `library.db`                                      | Read markers in creator and listing views            |
-| Creator lists of each site          | `creators*.json`                                  | Creator search; fetched at most once a day           |
-| Browser extension pairings          | `library.db` (only a hash of each token)          | The browser extension bridge; can be removed         |
-| Words and titles of saved posts     | `words.db`                                        | The search of the Library; made again from the files |
-| Library thumbnails                  | `thumbs` folder                                   | The Library page; safe to delete, made again         |
-| A library that could not be read    | `library.db.damaged-<time>`                       | Kept in case it can be repaired; safe to delete      |
+| What                                                              | Where                                             | Why                                                  |
+| ----------------------------------------------------------------- | ------------------------------------------------- | ---------------------------------------------------- |
+| Settings                                                          | `library.db`                                      | Your choices                                         |
+| Download queue                                                    | `library.db`                                      | So downloads survive a restart                       |
+| History                                                           | `library.db`                                      | The History page; can be turned off and cleared      |
+| Downloaded file hashes and post ids                               | `library.db`                                      | Skipping files you already have; can be cleared      |
+| Watchlist and favorites                                           | `library.db`                                      | The pages of the same name                           |
+| Activity log                                                      | `pawchive-downloader.log` in the app's log folder | Troubleshooting; at most about 10 MB                 |
+| Recently opened links                                             | the interface's local storage                     | The start page                                       |
+| How you left the window                                           | the interface's local storage                     | A folded menu, open options, the Library's order     |
+| Posts you opened                                                  | `library.db`                                      | Read markers in creator and listing views            |
+| Creator lists of each site                                        | `creators*.json`                                  | Creator search; fetched at most once a day           |
+| Browser extension pairings                                        | `library.db` (only a hash of each token)          | The browser extension bridge; can be removed         |
+| Words of saved texts; title, day and tags of posts you downloaded | `words.db`                                        | The search and titles of the Library; can be cleared |
+| Library thumbnails                                                | `thumbs` folder                                   | The Library page; safe to delete, made again         |
+| A library that could not be read                                  | `library.db.damaged-<time>`                       | Kept in case it can be repaired; safe to delete      |
 
 The Library looks through your download folders on this device for images
 and videos, and reads the texts the app saved with posts for its search; nothing about them leaves the device.
@@ -37,7 +37,9 @@ notifications are on (Settings > Background and permissions).
 Your downloads go to the folder you choose.
 
 A backup or an exported settings file has everything in it as it is set, also
-the address of a proxy with its password. Keep it to yourself.
+the address of a proxy with its password. A backup also says what you
+downloaded and opened: post titles, file names and their folders under the
+download folder. Keep it to yourself.
 
 ## Who the app talks to
 

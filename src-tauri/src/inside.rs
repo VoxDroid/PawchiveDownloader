@@ -2,11 +2,13 @@
 //! Library. Nothing is unpacked: pictures and videos are stored in them as
 //! they are, so a piece of the archive is the file.
 
+use std::collections::HashSet;
 use std::fs::File;
-use std::io::{BufReader, Read};
+use std::io::{BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+use zip::result::ZipError;
 use zip::CompressionMethod;
 
 use crate::gallery::{kind_of, MediaKind};
@@ -17,6 +19,8 @@ const MOST_ENTRIES: usize = 20_000;
 /// The most that is unpacked in memory of one entry: a picture somebody
 /// packed, or a text.
 const MOST_UNPACKED: u64 = 256 * 1024 * 1024;
+/// A text longer than this is not read for the search: no post has one.
+pub const MOST_TEXT: u64 = 4 * 1024 * 1024;
 
 /// A file in an archive.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -62,44 +66,65 @@ pub fn is_comic(path: &Path) -> bool {
 /// Lists an archive. An error when it cannot be read (now); one that is no
 /// archive holds nothing.
 pub fn list(path: &Path) -> std::io::Result<Contents> {
-    let file = BufReader::new(File::open(path)?);
-    let mut zip = match zip::ZipArchive::new(file) {
+    let file = File::open(path)?;
+    let len = file.metadata().map_or(0, |m| m.len());
+    let mut zip = match zip::ZipArchive::new(BufReader::new(file)) {
         Ok(zip) => zip,
-        Err(zip::result::ZipError::Io(e)) if archive::of_the_disk(&e) => return Err(e),
+        Err(ZipError::Io(e)) if archive::of_the_disk(&e) => return Err(e),
         Err(_) => return Ok(Contents::default()),
     };
+    let mut names = HashSet::new();
     let mut out = Contents {
         ours: is_comic(path),
         ..Default::default()
     };
     for n in 0..zip.len().min(MOST_ENTRIES) {
-        let Ok(entry) = zip.by_index_raw(n) else {
-            continue;
+        let entry = match zip.by_index_raw(n) {
+            Ok(entry) => entry,
+            // (Not the archive's fault: what was seen so far is not all.)
+            Err(ZipError::Io(e)) if archive::of_the_disk(&e) => return Err(e),
+            Err(_) => continue,
         };
         out.ours |= archive::is_ours(entry.comment());
-        let name = String::from_utf8_lossy(entry.name_raw()).into_owned();
+        // Many packers write UTF-8 without saying so. Letters of another kind
+        // are read as the crate does, one for each byte.
+        let raw = entry.name_raw();
+        let mut name = match (std::str::from_utf8(raw), entry.name()) {
+            (Ok(name), _) => name.to_string(),
+            (_, Ok(name)) => name.into_owned(),
+            _ => String::from_utf8_lossy(raw).into_owned(),
+        };
         // (A Mac puts a hidden twin of each file in its archives.)
         let hidden = |part: &str| part.starts_with('.') || part == "__MACOSX";
         if entry.encrypted() || name.split(['/', '\\']).any(hidden) {
             continue;
         }
-        let stored = entry.compression() == CompressionMethod::Stored;
-        let at = match entry.data_start() {
-            Some(start) if stored => At::Byte(start),
-            _ if entry.size() <= MOST_UNPACKED => At::Entry(n),
+        if !names.insert(name.clone()) {
+            name = format!("{n}/{name}");
+        }
+        // What it says of its size is not believed past the archive's end.
+        let size = entry.size();
+        let within = |start: u64| start.checked_add(size).is_some_and(|end| end <= len);
+        let at = match (entry.compression(), entry.data_start()) {
+            (CompressionMethod::Stored, Some(start))
+                if size == entry.compressed_size() && within(start) =>
+            {
+                At::Byte(start)
+            }
+            (CompressionMethod::Deflated, _) if size <= MOST_UNPACKED => At::Entry(n),
+            // (Packed in a way the app cannot read, or not true.)
             _ => continue,
         };
-        let piece = Piece {
-            size: entry.size(),
-            name,
-            at,
-        };
+        let stored = matches!(at, At::Byte(_));
+        let piece = Piece { size, name, at };
         match kind_of(Path::new(&piece.name)) {
             Some(MediaKind::Image) => out.media.push(piece),
             // (A packed video cannot be played from the middle.)
             Some(MediaKind::Video) if stored => out.media.push(piece),
             Some(MediaKind::Video) => {}
-            None if crate::words::is_text(&piece.name) => out.texts.push(piece),
+            None if size <= MOST_TEXT && crate::words::is_text(&piece.name) => {
+                out.texts.push(piece)
+            }
             None => {}
         }
     }
@@ -136,16 +161,38 @@ impl Media {
     /// when the memory is not there, and when there are fewer.
     pub fn read(&self, start: u64, want: u64) -> std::io::Result<Vec<u8>> {
         let read = crate::gallery::read_exactly;
-        match self.piece.as_ref().map(|p| p.at) {
+        match self.piece.as_ref().map(|p| (p.at, p.size)) {
             None => read(&self.path, start, want),
-            Some(At::Byte(first)) => read(&self.path, first + start, want),
-            Some(At::Entry(n)) => {
-                let whole = unpack(&self.path, n)?;
-                let end = usize::try_from(start + want).unwrap_or(usize::MAX);
-                let part = whole.get(start as usize..end);
-                part.map(<[u8]>::to_vec)
-                    .ok_or_else(|| std::io::ErrorKind::UnexpectedEof.into())
+            Some((At::Byte(first), _)) => read(&self.path, first + start, want),
+            Some((At::Entry(n), size)) => {
+                let mut all = Vec::new();
+                unpack(&self.path, n, size, &mut all)?;
+                let end = start.saturating_add(want);
+                if end > size {
+                    return Err(std::io::ErrorKind::UnexpectedEof.into());
+                }
+                // (Cut down where it is: there is one of it in memory.)
+                all.truncate(end as usize);
+                all.drain(..start as usize);
+                Ok(all)
             }
+        }
+    }
+
+    /// Writes all of it out, a little at a time.
+    #[cfg(any(target_os = "android", test))]
+    pub fn copy_to(&self, out: &mut impl Write) -> std::io::Result<()> {
+        use std::io::{Seek, SeekFrom};
+        let (first, size) = match self.piece.as_ref().map(|p| (p.at, p.size)) {
+            Some((At::Entry(n), size)) => return unpack(&self.path, n, size, out),
+            Some((At::Byte(first), size)) => (first, size),
+            None => (0, self.size()?),
+        };
+        let mut file = File::open(&self.path)?;
+        file.seek(SeekFrom::Start(first))?;
+        match std::io::copy(&mut file.take(size), out)? {
+            all if all == size => Ok(()),
+            _ => Err(std::io::ErrorKind::UnexpectedEof.into()),
         }
     }
 
@@ -190,26 +237,27 @@ impl Media {
             made: true,
         };
         std::fs::create_dir_all(folder)?;
-        std::fs::write(&out.path, self.whole()?)?;
+        self.copy_to(&mut File::create(&out.path)?)?;
         Ok(out)
     }
 }
 
-/// An entry that is packed, in memory.
-fn unpack(archive: &Path, n: usize) -> std::io::Result<Vec<u8>> {
+/// Unpacks an entry that is `size` long: one that is not is an error, found
+/// out no later than one byte past it.
+fn unpack(archive: &Path, n: usize, size: u64, out: &mut impl Write) -> std::io::Result<()> {
     let file = BufReader::new(File::open(archive)?);
     let mut zip = zip::ZipArchive::new(file)?;
     let entry = zip.by_index(n)?;
-    let mut out = Vec::new();
-    // (More than it says it is: it stops there.)
-    entry.take(MOST_UNPACKED).read_to_end(&mut out)?;
-    Ok(out)
+    let copied = std::io::copy(&mut entry.take(size + 1), out)?;
+    match copied {
+        all if all == size => Ok(()),
+        _ => Err(std::io::ErrorKind::InvalidData.into()),
+    }
 }
 
 #[cfg(test)]
 pub mod tests {
     use super::*;
-    use std::io::Write;
     use zip::write::SimpleFileOptions;
 
     /// An archive with these entries: stored, or packed where the name ends
@@ -268,11 +316,127 @@ pub mod tests {
             (clip.size().unwrap(), clip.read(3, 4).unwrap()),
             (10, b"3456".to_vec())
         );
+        for media in [&first, &second, &clip, &Media::file(&path)] {
+            let mut out = Vec::new();
+            media.copy_to(&mut out).unwrap();
+            assert_eq!(out, media.whole().unwrap());
+        }
+        let mut cut = clip.clone();
+        cut.piece.as_mut().unwrap().size = 9_999;
+        assert!(cut.copy_to(&mut Vec::new()).is_err());
+        // One that is longer than it says is not read on.
+        let mut more = second.clone();
+        more.piece.as_mut().unwrap().size = 5;
+        assert!(more.whole().is_err());
         assert_eq!(second.name(), Path::new("sub/02_b.jpg"));
         assert_eq!(of(&held.texts[0]).whole().unwrap(), b"Rain");
         // The same list, after it was kept.
         let kept: Contents = serde_json::from_str(&serde_json::to_string(&held).unwrap()).unwrap();
         assert_eq!(kept, held);
+    }
+
+    /// Entries that say they are huge, or that cannot be found.
+    #[test]
+    fn odd_entries_are_passed_over() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Set [5].zip");
+        let three: [(&str, &[u8]); 3] = [("a.png", b"-"), ("b.png*", b"-"), ("c.png", b"-")];
+        pack(&path, &three);
+        let mut bytes = std::fs::read(&path).unwrap();
+        let find = |bytes: &[u8], mark: &[u8], n: usize| {
+            let at = bytes.windows(4).enumerate().filter(|(_, w)| *w == mark);
+            at.map(|(at, _)| at).nth(n).unwrap()
+        };
+        let first = find(&bytes, b"PK\x03\x04", 0);
+        bytes[first] = b'x';
+        let second = find(&bytes, b"PK\x01\x02", 1);
+        bytes[second + 24..second + 28].copy_from_slice(&u32::MAX.wrapping_sub(9).to_le_bytes());
+        std::fs::write(&path, bytes).unwrap();
+        let names: Vec<_> = list(&path)
+            .unwrap()
+            .media
+            .into_iter()
+            .map(|p| p.name)
+            .collect();
+        assert_eq!(names, ["c.png"]);
+    }
+
+    /// Sizes and ways of packing that are not true, or that the app cannot read.
+    #[test]
+    fn an_archive_is_not_believed() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.cbz");
+        let four: [(&str, &[u8]); 4] = [
+            ("a.png", b"-"),
+            ("b.png", b"-"),
+            ("c.png*", b"-"),
+            ("d.png", b"-"),
+        ];
+        pack(&path, &four);
+        let mut bytes = std::fs::read(&path).unwrap();
+        let entries: Vec<usize> = (0..bytes.len() - 4)
+            .filter(|at| bytes[*at..].starts_with(b"PK\x01\x02"))
+            .collect();
+        // Longer than it is kept, both longer than the archive, a method of
+        // another program.
+        let long = 5_000u32.to_le_bytes();
+        bytes[entries[0] + 24..][..4].copy_from_slice(&long);
+        bytes[entries[1] + 20..][..4].copy_from_slice(&long);
+        bytes[entries[1] + 24..][..4].copy_from_slice(&long);
+        bytes[entries[2] + 10] = 12;
+        std::fs::write(&path, bytes).unwrap();
+        let media = list(&path).unwrap().media;
+        let names: Vec<&str> = media.iter().map(|p| &*p.name).collect();
+        assert_eq!(names, ["d.png"]);
+        // A text nobody wrote.
+        let long = vec![b'a'; MOST_TEXT as usize + 1];
+        pack(&path, &[("content.txt*", &long), ("post.json", b"{}")]);
+        let texts = list(&path).unwrap().texts;
+        assert_eq!(texts.len(), 1);
+    }
+
+    /// Names in letters that are not UTF-8 stay apart, whether the archive
+    /// says they are UTF-8 or not.
+    #[test]
+    fn names_in_other_letters_stay_apart() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.cbz");
+        pack(&path, &[("\u{e9}.png", b"-"), ("\u{e8}.png", b"-")]);
+        let whole = std::fs::read(&path).unwrap();
+        for said in [true, false] {
+            let mut bytes = whole.clone();
+            for at in 0..bytes.len() - 6 {
+                if bytes[at] == 0xc3 && bytes[at + 2..].starts_with(b".png") {
+                    bytes[at + 1] = if bytes[at + 1] == 0xa9 { 0xff } else { 0xfe };
+                }
+                let flags = match &bytes[at..at + 4] {
+                    b"PK\x03\x04" => at + 7,
+                    b"PK\x01\x02" => at + 9,
+                    _ => continue,
+                };
+                if !said {
+                    bytes[flags] &= !8;
+                }
+            }
+            std::fs::write(&path, bytes).unwrap();
+            let media = list(&path).unwrap().media;
+            assert_eq!(media.len(), 2);
+            assert_ne!(media[0].name, media[1].name, "{said}");
+            assert!(media.iter().all(|p| p.name.ends_with(".png")));
+        }
+    }
+
+    /// Its bytes are kept by another program.
+    #[test]
+    #[cfg(windows)]
+    fn an_archive_the_disk_does_not_give_is_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.zip");
+        pack(&path, &[("a.png", b"-")]);
+        let held = crate::gallery::tests::locked(&path);
+        assert!(list(&path).is_err());
+        drop(held);
+        assert_eq!(list(&path).unwrap().media.len(), 1);
     }
 
     #[test]
@@ -293,6 +457,25 @@ pub mod tests {
             }),
         };
         assert!(lost.whole().is_err());
+        // An entry the archive does not have, and an archive that is gone.
+        let real = dir.path().join("real.zip");
+        pack(&real, &[("a.png*", b"aaaaaaaaaaaaaaaaaaaaaaaa")]);
+        let piece = |path: &Path, n| Media {
+            path: path.to_path_buf(),
+            piece: Some(Piece {
+                name: "a.png".into(),
+                size: 24,
+                at: At::Entry(n),
+            }),
+        };
+        assert!(piece(&real, 0).whole().is_ok());
+        assert!(piece(&real, 7).whole().is_err());
+        assert!(piece(&dir.path().join("gone.zip"), 0).read(0, 1).is_err());
+        // A picture whose packed bytes are damaged.
+        let mut bytes = std::fs::read(&real).unwrap();
+        bytes[36..40].fill(0xff);
+        std::fs::write(&real, bytes).unwrap();
+        assert!(piece(&real, 0).whole().is_err());
         assert!(Media::file(dir.path().join("gone.png")).whole().is_err());
     }
 }
