@@ -243,6 +243,28 @@ await page.getByRole('button', { name: 'Compare files' }).click();
 await page.getByText('To move', { exact: true }).first().waitFor({ timeout: 30_000 });
 await shot('tools');
 
+// Make a PDF: one post open, a picture left out.
+await nav('Library');
+const spring = page.getByRole('article').filter({ hasText: 'Spring Sketchbook' });
+await spring.getByRole('button', { name: 'Make a PDF' }).click();
+await page.locator('.picture').nth(2).click();
+await page.getByRole('switch', { name: 'Title pages' }).click();
+await page.locator('.make').getByText('1 PDF file').waitFor();
+await page.getByRole('heading', { level: 1, name: 'Make a PDF' }).scrollIntoViewIfNeeded();
+await shot('pdf');
+
+// Where is this from?: the posts a file was in.
+await nav('Tools');
+const source = page.getByRole('region', { name: 'Where is this from?' });
+await source.locator('input[type=file]').setInputFiles({
+  name: 'IMG_2041.png',
+  mimeType: 'image/png',
+  buffer: Buffer.alloc(3_460_000, 'png'),
+});
+await source.getByText('In 2 posts on Pawchive').waitFor();
+await source.evaluate((el) => el.scrollIntoView({ block: 'start' }));
+await shot('source');
+
 await nav('Library');
 await page.locator('article.post .grid button').first().waitFor();
 await shot('library');

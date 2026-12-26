@@ -1,5 +1,6 @@
 import { expect, test, type Page } from './test';
 import { answer, calls, pick } from './demo';
+import { contrast } from './pages';
 
 const CREATOR = 'https://pawchive.pw/patreon/user/48151623';
 const OTHER = 'https://pawchive.pw/fanbox/user/90210';
@@ -220,6 +221,17 @@ test.describe('the link field', () => {
     await expect(now(page)).toHaveText('Aster Vale');
   });
 
+  test("on Android the app reads the clipboard: a web view's pages may not", async ({ page }) => {
+    await answer(page, {
+      storage_access: { value: true },
+      link_access: { value: true },
+      copied_text: { value: ` ${CREATOR}\n` },
+    });
+    await page.goto('/?platform=android');
+    await page.getByRole('button', { name: 'Paste the link I copied', exact: true }).last().click();
+    await expect(now(page)).toHaveText('Aster Vale');
+  });
+
   test('works from other pages', async ({ page }) => {
     await page.keyboard.press('Control+2');
     await open(page, CREATOR);
@@ -375,10 +387,25 @@ test.describe('the batch', () => {
       },
     });
     await queue(page).click();
-    await expect(dialog(page)).toHaveCount(0);
+    // The one that failed stays, to be fixed or tried again.
     await expect(toast('This download is already in the queue.')).toBeVisible();
+    await expect(text(page)).toHaveValue(CREATOR);
+    await dialog(page).getByRole('button', { name: 'Cancel' }).click();
     await toast('Added 1 download to the queue').getByRole('button', { name: 'Downloads' }).click();
     await expect(page).toHaveTitle(/^Downloads/);
+  });
+
+  test('queues in the format picked, which says what it makes', async ({ page }) => {
+    await text(page).fill(CREATOR);
+    const format = (name: string) => dialog(page).getByRole('radio', { name });
+    await format('Link list').click();
+    const links = await dialog(page).locator('.mode-hint').innerText();
+    await format('Comic book').click();
+    await expect(dialog(page).locator('.mode-hint')).toContainText('CBZ');
+    await expect(dialog(page).locator('.mode-hint')).not.toHaveText(links);
+    await queue(page).click();
+    await expect(dialog(page)).toHaveCount(0);
+    expect((await calls(page, 'queue_links')).at(-1)).toMatchObject({ options: { mode: 'cbz' } });
   });
 
   test('finds no links in other text, nor when they cannot be read', async ({ page }) => {
@@ -551,4 +578,52 @@ test('the start is not opened twice: Back leaves the app there', async ({ page }
   await expect(now(page)).toHaveText('Aster Vale');
   expect(await page.evaluate(() => [window.pdlBack!(), window.pdlBack!()])).toEqual([true, false]);
   expect(await page.evaluate(() => history.length)).toBe(before);
+});
+
+test('a paste and a key with nothing in focus count too', async ({ page }) => {
+  await page.goto('/');
+  await open(page, CREATOR);
+  await expect(now(page)).toHaveText('Aster Vale');
+  const wrong: string[] = [];
+  page.on('pageerror', (e) => wrong.push(e.message));
+  // Some web views send them to the document itself.
+  await page.evaluate(() => {
+    const init = { key: 'a', ctrlKey: true, bubbles: true, cancelable: true };
+    document.dispatchEvent(new KeyboardEvent('keydown', init));
+  });
+  await expect(page.getByText(/^\d+ posts? picked/).first()).toBeVisible();
+  await page.evaluate((text) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData('text', text);
+    document.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true }));
+  }, POST);
+  await expect(now(page)).toHaveText('Spring Sketchbook: Forest Studies');
+  expect(wrong).toEqual([]);
+});
+
+test("a phone's paste and queue buttons can be seen on every page", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await answer(page, { storage_access: { value: true }, link_access: { value: true } });
+  await page.goto('/?platform=android');
+  const bar = page.locator('.linkbar');
+  const field = bar.locator('input');
+  for (const address of [
+    'https://pawchive.pw/patreon/user/48151623',
+    'https://pawchive.pw/patreon/user/48151623/post/175580208',
+    'https://pawchive.pw/posts',
+    'aster',
+  ]) {
+    await field.fill(address);
+    await field.press('Enter');
+    for (const name of ['Paste', 'Batch']) {
+      const button = bar.getByRole('button', { name, exact: true });
+      await expect(button).toBeVisible();
+      // What is drawn in it: an icon or words with a size of their own.
+      const drawn = button.locator('svg:visible, .label:visible').first();
+      await expect(drawn, `${name} on ${address}`).toBeVisible();
+      const box = (await drawn.boundingBox())!;
+      expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(12);
+      await expect.poll(() => contrast(drawn), `${name} on ${address}`).toBeGreaterThanOrEqual(3);
+    }
+  }
 });

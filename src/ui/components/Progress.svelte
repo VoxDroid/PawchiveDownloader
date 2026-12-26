@@ -51,11 +51,19 @@
   }
   .indeterminate .fill {
     width: 35%;
-    transform: none !important;
-    animation: pdl-shimmer 1.3s var(--ease) infinite;
+    animation: wait 1.6s linear infinite;
   }
   .indeterminate .fill::after {
     display: none;
+  }
+  /* From before the bar to after it. */
+  @keyframes wait {
+    from {
+      transform: translateX(-100%);
+    }
+    to {
+      transform: translateX(286%);
+    }
   }
   .accent {
     --tone: var(--second);

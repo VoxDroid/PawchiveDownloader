@@ -306,6 +306,7 @@ pub fn naming_options(settings: &Settings) -> JobOptions {
             save_metadata: Some(false),
             save_comments: Some(false),
             save_announcements: Some(false),
+            save_older: Some(false),
             download_links: Some(false),
             preview_only: Some(PreviewOnlyAction::Relay),
             skip_downloaded: Some(false),
@@ -1166,7 +1167,7 @@ fn wide(p: &Path) -> Vec<u16> {
 /// Renames `from` to `to` only if `to` is free, at once: a file that turns
 /// up there meanwhile is never replaced. Windows renames that way itself.
 #[cfg(windows)]
-fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
+pub(crate) fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
     #[link(name = "kernel32")]
     extern "system" {
         fn MoveFileExW(existing: *const u16, new: *const u16, flags: u32) -> i32;
@@ -1185,7 +1186,7 @@ fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
 /// up there meanwhile is never replaced. A hard link fails when the name is
 /// taken; drives without links (FAT, exFAT) fall back to checking first.
 #[cfg(not(windows))]
-fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
+pub(crate) fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
     match std::fs::hard_link(from, to) {
         Ok(()) => drop_original(from, to),
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(e),
@@ -1309,6 +1310,14 @@ impl Logged {
         }
     }
 
+    /// The same, when the app's record of the file is left as it is.
+    fn unless(self, copy: bool) -> Self {
+        Self {
+            recorded: self.recorded && !copy,
+            ..self
+        }
+    }
+
     /// The line of a move that was only announced, if the disk shows that it
     /// was made.
     fn happened(self) -> Option<Self> {
@@ -1382,8 +1391,10 @@ fn logs_dir(data_dir: &Path) -> PathBuf {
 }
 
 fn write_line(log: &mut std::fs::File, value: &impl Serialize) -> std::io::Result<()> {
-    let json = serde_json::to_string(value).map_err(std::io::Error::other)?;
-    writeln!(log, "{json}")?;
+    // In one go: a line whose end was not written would take the next one along.
+    let mut line = serde_json::to_string(value).map_err(std::io::Error::other)?;
+    line.push('\n');
+    log.write_all(line.as_bytes())?;
     log.sync_data()
 }
 
@@ -1421,7 +1432,12 @@ pub fn apply(
     roots: &[&Path],
     progress: impl Fn(u32),
 ) -> Result<Report, String> {
-    apply_with(core, moves, complete, roots, progress, &move_file)
+    let mover = |from: &Path, to: &Path| {
+        move_file(from, to)?;
+        let _ = core.store.move_copy(from, to);
+        Ok(())
+    };
+    apply_with(core, moves, complete, roots, progress, &mover)
 }
 
 /// How one file is moved: `move_file`.
@@ -1469,11 +1485,19 @@ fn apply_with(
         let made = missing_folders(&m.to);
         let record = m.hash.as_ref().zip(m.post.as_ref());
         let was = record.and_then(|(hash, _)| core.store.file_record(hash));
+        // Another post's copy of the file: the library goes on showing the one
+        // it has, and `mover` tells where this one went.
+        let copy = was.as_ref().is_some_and(|(post, at, _)| {
+            let at = Path::new(at);
+            let theirs = m.post.as_ref() != Some(post);
+            theirs && fold_path(at) != fold_path(&m.from) && at.exists()
+        });
+        let was = was.filter(|_| !copy);
         let done = if m.from.to_str().is_none() || m.to.to_str().is_none() {
             // The undo log is text. Only this file stays; the others go on.
             Err("its name has characters that cannot be written down".to_string())
         } else if unchanged(&m.from, m.size, m.modified) {
-            let next = Logged::of(m, &m.to, was.clone(), made.clone());
+            let next = Logged::of(m, &m.to, was.clone(), made.clone()).unless(copy);
             let _ = write_line(&mut log, &Next { next: Some(next) });
             mover(&m.from, &m.to).map_err(|e| {
                 let _ = write_line(&mut log, &Next { next: None });
@@ -1495,7 +1519,7 @@ fn apply_with(
             report.failed.push((name, reason));
             continue;
         }
-        let line = Logged::of(m, &m.to, was, made);
+        let line = Logged::of(m, &m.to, was, made).unless(copy);
         // A move the log cannot hold could not be undone: it is put back and
         // the run stops.
         if let Err(e) = write_line(&mut log, &line) {
@@ -1505,7 +1529,7 @@ fn apply_with(
                 let _ = move_near(&m.to, &m.from, 0, mover);
             } else if mover(&m.to, &m.from).is_err() {
                 // It stays in its new place, which the app should know.
-                if let Some((hash, post)) = record {
+                if let Some((hash, post)) = record.filter(|_| !copy) {
                     let _ = core
                         .store
                         .record_file(hash, post, &m.to.to_string_lossy(), m.saved);
@@ -1527,9 +1551,11 @@ fn apply_with(
             m.modified,
         ));
         if let Some((hash, post)) = record {
-            let _ = core
-                .store
-                .record_file(hash, post, &m.to.to_string_lossy(), m.saved);
+            let to = m.to.to_string_lossy();
+            let _ = match copy {
+                true => core.store.record_copy(hash, post, &to, m.saved),
+                false => core.store.record_file(hash, post, &to, m.saved),
+            };
             moved_posts.insert(post);
         }
         emptied.extend(m.from.parent().map(Path::to_path_buf));
@@ -1692,6 +1718,8 @@ struct Log {
     announced: bool,
     /// The lines an undo cut short had carried out.
     undone: HashSet<usize>,
+    /// The file that was being moved when the app was closed, and where to.
+    moving: Option<(PathBuf, PathBuf)>,
 }
 
 impl Log {
@@ -1768,6 +1796,12 @@ fn read_log(path: &Path) -> std::io::Result<Log> {
         }
     }
     log.announced = next.is_some();
+    let back = undoing.and_then(|i: usize| log.lines.get(i));
+    log.moving = match (&next, back) {
+        (_, Some(l)) => Some((l.to.clone(), l.from.clone())),
+        (Some(l), None) => Some((l.from.clone(), l.to.clone())),
+        (None, None) => None,
+    };
     log.lines.extend(next.and_then(Logged::happened));
     // Cut short in the middle of one file: the disk tells where it is.
     let there = |path: &Path| std::fs::symlink_metadata(path).is_ok();
@@ -1777,6 +1811,19 @@ fn read_log(path: &Path) -> std::io::Result<Log> {
             .is_some_and(|l| there(&l.from) && !there(&l.to))
     }));
     Ok(log)
+}
+
+/// Removes the half copy that a run or an undo left when the app was closed in
+/// the middle of a move to another drive: as large as a video, and nobody knows
+/// it. Not when it could be all there is of the file.
+pub fn clear_half(data_dir: &Path) {
+    let last = logs(data_dir).into_iter().next();
+    let log = last.and_then(|(path, _)| read_log(&path).ok());
+    if let Some((from, to)) = log.and_then(|log| log.moving) {
+        if from.is_file() {
+            let _ = std::fs::remove_file(part_of(&to));
+        }
+    }
 }
 
 pub fn undo_info(data_dir: &Path) -> Option<UndoInfo> {
@@ -1829,6 +1876,7 @@ pub fn undo(core: &Core, progress: impl Fn(u32)) -> Result<Report, String> {
     let Some((path, _)) = last_log(&core.data_dir) else {
         return Err("nothing-to-undo".into());
     };
+    clear_half(&core.data_dir);
     seam!("undo-read", path.display());
     let log = read_log(&path).map_err(|e| e.to_string())?;
     let steps = log.steps();
@@ -1841,6 +1889,7 @@ pub fn undo(core: &Core, progress: impl Fn(u32)) -> Result<Report, String> {
         marked,
         announced,
         undone: already,
+        ..
     } = log;
     if announced {
         // Settled before anything moves: a line like the others if it
@@ -1927,6 +1976,7 @@ pub fn undo(core: &Core, progress: impl Fn(u32)) -> Result<Report, String> {
             let _ = write_line(&mut marks, &Back::Undo(i));
             move_file(&line.to, &line.from)
                 .map(|()| {
+                    let _ = core.store.move_copy(&line.to, &line.from);
                     let _ = write_line(&mut marks, &Back::Undone(i));
                 })
                 .map_err(|e| e.to_string())
@@ -2389,7 +2439,7 @@ impl Organizer {
         // favorites: no site needed for those.
         let mut names: HashMap<(String, String), String> = HashMap::new();
         for h in core.store.list_history() {
-            if let Some(c) = h.creator {
+            for c in h.named().cloned() {
                 names.entry((c.service, c.id)).or_insert(c.name);
             }
         }
@@ -4291,6 +4341,44 @@ mod tests {
         assert_eq!(undo_info(&core.data_dir), Some(before));
     }
 
+    /// The app was closed while a video was copied to another drive.
+    #[test]
+    fn a_half_copy_is_removed_at_the_next_start_or_undo() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_in(dir.path());
+        let root = dir.path().join("files");
+        let (from, to) = (root.join("a.png"), root.join("new/a.png"));
+        let half = part_of(&to);
+        let back = part_of(&from);
+        let log = logs_dir(&core.data_dir).join("5.jsonl");
+        clear_half(&core.data_dir);
+        write(&from, b"whole");
+        std::fs::create_dir_all(log.parent().unwrap()).unwrap();
+        let start = |lines: &[serde_json::Value]| {
+            let lines: Vec<String> = lines.iter().map(|l| l.to_string()).collect();
+            std::fs::write(&log, lines.join("\n")).unwrap();
+        };
+        let head = serde_json::json!({ "roots": [root] });
+        let line = serde_json::json!({ "from": from, "to": to, "size": 5 });
+        let next = serde_json::json!({ "next": line });
+        write(&half, b"who");
+        start(&[head.clone(), next.clone()]);
+        clear_half(&core.data_dir);
+        assert!(!half.exists() && from.exists());
+        // It could be all there is.
+        write(&half, b"who");
+        std::fs::remove_file(&from).unwrap();
+        clear_half(&core.data_dir);
+        assert!(half.exists());
+        // On the way back.
+        write(&to, b"whole");
+        write(&back, b"who");
+        start(&[head, line, serde_json::json!({ "undo": 0 })]);
+        assert_eq!(undo(&core, |_| {}).unwrap().moved, 1);
+        assert!(!back.exists() && !to.exists());
+        assert_eq!(std::fs::read(&from).unwrap(), b"whole");
+    }
+
     /// Moved back by hand before the undo: that is what was wanted.
     #[test]
     fn a_file_the_user_moved_back_is_no_failure() {
@@ -5719,7 +5807,7 @@ mod tests {
         )
         .await;
         core.store
-            .save_watch(&[WatchEntry::new("fanbox", "21", "Watched", 1)])
+            .save_watch(&[WatchEntry::new("fanbox", "21", None, "Watched", 1)])
             .unwrap();
         core.store
             .put_favorite(&Favorite::creator("patreon", "22", "Liked", 1))
@@ -6149,5 +6237,88 @@ mod tests {
             let made = plan(root, root, &scanned, &HashMap::new(), &|_, _| false);
             assert_eq!(made.in_place, 0, "{path}");
         }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn organize_and_undo_know_both_files_two_posts_share() {
+        let server = MockServer::start().await;
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_at(dir.path(), &server.uri());
+        creator_with(
+            &server,
+            vec![
+                raw_post("1", "One", b"same", ""),
+                raw_post("2", "Two", b"same", ""),
+            ],
+        )
+        .await;
+        let out = dir.path().join("out");
+        let (first, second) = (out.join("old/a/1.png"), out.join("old/b/1.png"));
+        write(&first, b"same");
+        write(&second, b"same");
+        let h = sha(b"same");
+        core.store
+            .record_file(&h, "patreon:7:1", &text_of(&first), 1)
+            .unwrap();
+        core.store
+            .record_copy(&h, "patreon:7:2", &text_of(&second), 1)
+            .unwrap();
+        let known = |core: &Core| {
+            let mut all: Vec<String> = core
+                .store
+                .list_saved_files()
+                .into_iter()
+                .map(|(f, _)| f.path)
+                .filter(|p| Path::new(p).is_file())
+                .collect();
+            all.sort();
+            all.dedup();
+            all
+        };
+        assert_eq!(known(&core).len(), 2);
+        let status = scan(&core, &out, vec![wanted("7")]).await;
+        assert_eq!(status.phase, Phase::Ready, "{status:?}");
+        let preview = core.organizer.preview().unwrap();
+        assert_eq!(preview.moves.len(), 2, "{preview:#?}");
+        Organizer::start_apply(&core).unwrap().await;
+        let after_apply = known(&core);
+        Organizer::start_undo(&core).unwrap().await;
+        let after_undo = known(&core);
+        assert!(first.is_file() && second.is_file(), "both are back");
+        assert_eq!(
+            (after_apply.len(), after_undo.len()),
+            (2, 2),
+            "a file on disk is not known any more"
+        );
+    }
+
+    /// The library was copied to another folder (the old one still there),
+    /// and Organize puts the copy in order. The app must follow the moved
+    /// file, or deleting the old folder loses it.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_library_that_was_copied_is_followed() {
+        let server = MockServer::start().await;
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_at(dir.path(), &server.uri());
+        creator_with(&server, vec![raw_post("1", "One", b"mine", "")]).await;
+        let (before, out) = (dir.path().join("before"), dir.path().join("out"));
+        let (old, copied) = (before.join("x/1.png"), out.join("x/1.png"));
+        write(&old, b"mine");
+        write(&copied, b"mine");
+        let h = sha(b"mine");
+        core.store
+            .record_file(&h, "patreon:7:1", &text_of(&old), 1)
+            .unwrap();
+        let status = scan(&core, &out, vec![wanted("7")]).await;
+        assert_eq!(status.phase, Phase::Ready, "{status:?}");
+        Organizer::start_apply(&core).unwrap().await;
+        assert!(!copied.exists(), "it moved");
+        std::fs::remove_dir_all(&before).unwrap();
+        assert_eq!(
+            core.store.known_hashes(std::slice::from_ref(&h)).len(),
+            1,
+            "the app does not know the file it just organized; it is at {:?}",
+            core.store.path_of(&h)
+        );
     }
 }

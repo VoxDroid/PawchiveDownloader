@@ -122,7 +122,24 @@ test('a low window hides the picture, never the download button', async ({ page 
     const [below, above] = [await dock.boundingBox(), await button.boundingBox()];
     expect(above!.y + above!.height).toBeLessThanOrEqual(below!.y);
     await expect(page.locator('main aside .picture')).toBeVisible({ visible: picture });
-    await expect(page.getByText('1 post picked')).toBeInViewport({ ratio: 1 });
+    const count = page.getByText('1 post picked');
+    await expect(count).toBeInViewport({ ratio: 1 });
+    // Also with the words about a format that needs some.
+    await page.getByRole('radio', { name: 'Comic', exact: false }).click();
+    await expect(page.locator('main .mode-hint')).toBeVisible();
+    await expect(count).toBeInViewport({ ratio: 1 });
+    await expect(button).toBeInViewport({ ratio: 1 });
+    // The options scroll between the two, and lie over neither.
+    const box = async (what: ReturnType<Page['locator']>) => (await what.boundingBox())!;
+    const picked = await box(page.locator('main aside .picked'));
+    const options = await box(page.locator('main .bar .options'));
+    expect(picked.y + picked.height).toBeLessThanOrEqual(options.y + 1);
+    expect(options.y + options.height).toBeLessThanOrEqual((await box(button)).y + 1);
+    const folder = page.locator('main button.folder');
+    await folder.scrollIntoViewIfNeeded();
+    const last = await box(folder);
+    expect(last.y + last.height).toBeLessThanOrEqual(options.y + options.height + 1);
+    // (The layout keeps the format for the next round.)
   }
 });
 

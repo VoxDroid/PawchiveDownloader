@@ -68,12 +68,11 @@ test('missing files are looked for in Statistics', async ({ page }) => {
   await expect(page.getByRole('heading', { level: 1, name: 'Statistics' })).toBeVisible();
 });
 
-test('on Android the file tools are left to the desktop app', async ({ page }) => {
+test('on Android organizing is left to the desktop app', async ({ page }) => {
   await answer(page, { storage_access: { value: true } });
   await open(page, '/?platform=android#tools', 'Tools');
-  await expect(
-    page.getByRole('heading', { name: 'These tools are in the desktop app.' }),
-  ).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Where is this from?' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Missing files' })).toBeVisible();
   await expect(page.getByText('Organize downloaded files')).toHaveCount(0);
 });
 
@@ -85,7 +84,7 @@ test('the creators found in the folder can be ticked and unticked', async ({ pag
   await expect(creators(page).nth(0)).toContainText('742 files');
   await expect(creators(page).nth(0)).toContainText('patreon, Downloaded with this app');
   await expect(creators(page).nth(1)).toContainText('Found by folder name');
-  await expect(tool(page)).toContainText('Folders not recognised: 5521_Old Name');
+  await expect(tool(page)).toContainText('Folders not recognized: 5521_Old Name');
   for (const n of [0, 1, 2]) await creators(page).nth(n).getByRole('checkbox').click();
   await expect(button(page, 'Compare files')).toBeDisabled();
   await creators(page).nth(1).getByRole('checkbox').click();
@@ -132,14 +131,14 @@ test('a folder that cannot be searched says why', async ({ page }) => {
   }
 });
 
-test('a creator not recognised is added by their link', async ({ page }) => {
+test('a creator not recognized is added by their link', async ({ page }) => {
   await answer(page, {
     organize_find: { patch: { creators: [], unmatched: [] } },
   });
   await tools(page);
   await button(page, 'Find creators').click();
-  await expect(tool(page)).toContainText('No creators were recognised in this folder.');
-  await expect(tool(page)).not.toContainText('Folders not recognised');
+  await expect(tool(page)).toContainText('No creators were recognized in this folder.');
+  await expect(tool(page)).not.toContainText('Folders not recognized');
 
   await linkField(page).press('Enter');
   expect(await times(page, 'parse_links')).toBe(0);
@@ -177,15 +176,29 @@ test('a creator not recognised is added by their link', async ({ page }) => {
   await expect(toast(page, 'The disk is full.')).toBeVisible();
 });
 
+/** All a run says on its way, however short a line stays. */
+async function noted(page: Page) {
+  type Noted = { noted: string };
+  await page.evaluate(() => {
+    const w = window as unknown as Noted;
+    w.noted = '';
+    const note = () => (w.noted += `${document.querySelector('.running')?.textContent ?? ''}\n`);
+    const all = { childList: true, subtree: true, characterData: true };
+    new MutationObserver(note).observe(document.body, all);
+  });
+  return () => page.evaluate(() => (window as unknown as Noted).noted);
+}
+
 test('files are compared, moved, moved back and started over', async ({ page }) => {
   // Three runs of the demo organizer, each a few seconds long.
   test.slow();
   const done = { timeout: 15_000 };
   await tools(page);
+  const said = await noted(page);
   await button(page, 'Find creators').click();
   await clickTwice(button(page, 'Compare files'));
-  await expect(running(page)).toContainText('Reading the posts of');
-  await expect(running(page)).toContainText('Reading files');
+  await expect.poll(said).toContain('Reading the posts of');
+  await expect.poll(said).toContain('Reading files');
   await expect(tiles(page)).not.toHaveCount(0);
   expect(await times(page, 'organize_scan')).toBe(1);
   await expect(tool(page)).toContainText(`Files go to ${DOWNLOADS}`);
@@ -200,14 +213,14 @@ test('files are compared, moved, moved back and started over', async ({ page }) 
     .getByRole('button', { name: /^Move \d+ files$/ })
     .click();
   await clickTwice(confirm(page).getByRole('button', { name: /^Move/ }));
-  await expect(running(page)).toContainText('Moving files');
+  await expect.poll(said).toContain('Moving files');
   await expect(tool(page).locator('.result .ok')).toHaveText(/^\s*Moved \d+ files$/, done);
   expect(await times(page, 'organize_apply')).toBe(1);
 
   await button(page, 'Undo').click();
   await expect(confirm(page)).toContainText('back where they were?');
   await confirm(page).getByRole('button', { name: 'Undo' }).click();
-  await expect(running(page)).toContainText('Moving files back');
+  await expect.poll(said).toContain('Moving files back');
   await expect(tool(page).locator('.result .ok')).toHaveText(/^\s*Moved \d+ files back$/, done);
   await expect(button(page, 'Undo')).toHaveCount(0);
   // Starting over keeps the creators found, ready to compare again.
@@ -248,7 +261,7 @@ test('the plan lists each move, and can be filtered', async ({ page }) => {
   await filter.fill('nothing like it');
   await expect(tool(page).getByRole('heading', { name: 'No files match' })).toBeVisible();
 
-  await tool(page).getByText('Show files not recognised').click();
+  await tool(page).getByText('Show files not recognized').click();
   await expect(tool(page).getByText('notes.txt')).toBeVisible();
 
   // Back drops the plan and the filter with it.
@@ -444,4 +457,152 @@ test('leaving the page while it looks at the run ends that, too', async ({ page 
   const before = await times(page, 'organize_status');
   await page.waitForTimeout(1200);
   expect(await times(page, 'organize_status')).toBe(before);
+});
+
+test.describe('reading the saved files', () => {
+  const status = (patch: object) => ({
+    phase: 'done',
+    total: 9,
+    done: 9,
+    bytes: 1_000_000,
+    healthy: 9,
+    damaged: 0,
+    damagedFiles: [],
+    changed: 0,
+    changedFiles: [],
+    missing: 0,
+    unread: 0,
+    unreadFiles: [],
+    ...patch,
+  });
+  const tool = (page: Page) => page.getByRole('region', { name: 'Are my files still healthy?' });
+  const check = (page: Page) => tool(page).getByRole('button', { name: 'Check my files' });
+
+  test('finds damaged and changed files, and downloads the damaged ones again', async ({
+    page,
+  }) => {
+    await page.goto('/#tools');
+    await check(page).click();
+    await expect(tool(page).getByRole('progressbar')).toBeVisible();
+    await expect(tool(page).getByText('2 damaged files')).toBeVisible({ timeout: 15_000 });
+    await expect(tool(page).getByText('1 file was changed later')).toBeVisible();
+    await expect(tool(page).getByText('2,214 of 2,214 files read')).toBeVisible();
+    await tool(page).getByRole('button', { name: 'Show in folder' }).first().click();
+    await expect.poll(async () => (await calls(page, 'reveal_path')).length).toBe(1);
+
+    await tool(page).getByRole('button', { name: 'Download again' }).click();
+    await expect(tool(page).getByText('2 damaged files')).toHaveCount(0);
+    await tool(page).getByRole('button', { name: 'Open Statistics' }).click();
+    await expect(page).toHaveURL(/#stats/);
+    // What was found is still there on coming back.
+    await page.goto('/#tools');
+    await expect(tool(page).getByText('1 file was changed later')).toBeVisible();
+  });
+
+  test('can be stopped, and what failed is said', async ({ page }) => {
+    await page.goto('/#tools');
+    await check(page).click();
+    await tool(page).getByRole('button', { name: 'Stop' }).click();
+    await expect(tool(page).getByText(/Stopped after .* of 2,214 files/)).toBeVisible();
+    await answer(page, { health_check: { fail: 'broken' } });
+    await check(page).click();
+    await expect(page.locator('.toast').filter({ hasText: 'broken' })).toBeVisible();
+    await answer(page, { health_status: { fail: 'no answer' } });
+    await check(page).click();
+    await expect(page.locator('.toast').filter({ hasText: 'no answer' })).toBeVisible();
+  });
+
+  test('says that all is well, or that there is nothing yet', async ({ page }) => {
+    await answer(page, { health_status: { value: status({}) } });
+    await page.goto('/#tools');
+    await expect(tool(page).getByText('All 9 files are as they were saved.')).toBeVisible();
+    const none = { total: 0, done: 0, healthy: 0 };
+    // Just begun: how many there are is not known yet.
+    await answer(page, { health_status: { value: status({ ...none, phase: 'reading' }) } });
+    await check(page).click();
+    await expect(tool(page).getByRole('progressbar')).toHaveAttribute('aria-valuenow', '0');
+    await answer(page, { health_status: { value: status(none) } });
+    await expect(tool(page).getByText('There are no files to read yet.')).toBeVisible();
+  });
+
+  test('files that are in use are named, and stay as they are', async ({ page }) => {
+    const found = status({
+      healthy: 0,
+      damaged: 5,
+      damagedFiles: ['C:/a.png', 'C:/b.png'],
+      unread: 1,
+      unreadFiles: ['C:/c.png'],
+    });
+    await answer(page, {
+      health_status: { value: found },
+      health_repair: { value: { again: 0, left: 5 } },
+      reveal_path: { fail: 'not there' },
+    });
+    await page.goto('/#tools');
+    await expect(tool(page).getByText('and 3 more')).toBeVisible();
+    await expect(tool(page).getByText('1 file could not be read')).toBeVisible();
+    await tool(page).getByRole('button', { name: 'Show in folder' }).first().click();
+    await expect(page.locator('.toast').filter({ hasText: 'not there' })).toBeVisible();
+    await tool(page).getByRole('button', { name: 'Download again' }).click();
+    await expect(page.locator('.toast').filter({ hasText: '5 files were left' })).toBeVisible();
+    // What can be downloaded again leads to the downloads.
+    await answer(page, { health_repair: { value: { again: 2, left: 0 } } });
+    await tool(page).getByRole('button', { name: 'Download again' }).click();
+    await page.locator('.toast').getByRole('button', { name: 'Downloads' }).click();
+    await expect(page).toHaveTitle(/^Downloads/);
+  });
+});
+
+test.describe('moving to another site', () => {
+  const tool = (page: Page) => page.getByRole('region', { name: 'Move to another site' });
+  const look = (page: Page) => tool(page).getByRole('button', { name: 'See who can move' });
+  const toast = (page: Page, text: string) => page.locator('.toast').filter({ hasText: text });
+
+  test('says who can move, and moves them when told to', async ({ page }) => {
+    const found = { ready: ['Aster Vale', 'Cedar'], already: ['Birch'], missing: ['Dune', 'Elm'] };
+    await answer(page, { move_creators: { value: found } });
+    await page.goto('/#tools');
+    await look(page).click();
+    await expect(tool(page).getByText('2 creators can move')).toBeVisible();
+    await expect(tool(page).getByText('Aster Vale, Cedar')).toBeVisible();
+    await expect(tool(page).getByText('1 creator is on your lists for both sites')).toBeVisible();
+    await expect(tool(page).getByText('2 creators are not on Pawchive and stay')).toBeVisible();
+    await tool(page).getByRole('button', { name: 'Move to Pawchive' }).click();
+    await expect(toast(page, '2 creators moved to Pawchive')).toBeVisible();
+    await expect(tool(page).getByText('Aster Vale, Cedar')).toHaveCount(0);
+    const way = { from: 'kemono', to: 'pawchive' };
+    expect(await calls(page, 'move_creators')).toEqual([
+      { ...way, apply: false },
+      { ...way, apply: true },
+    ]);
+  });
+
+  test('works the other way round, and says when there is nobody', async ({ page }) => {
+    await page.goto('/#tools');
+    await look(page).click();
+    await expect(
+      tool(page).getByText(
+        'You follow no creators on Kemono and have none in your favorites there.',
+      ),
+    ).toBeVisible();
+    await tool(page).getByText('Pawchive to Kemono').click();
+    await expect(tool(page).getByText('no creators on Kemono')).toHaveCount(0);
+    await look(page).click();
+    await tool(page).getByRole('button', { name: 'Move to Kemono' }).click();
+    await expect(toast(page, 'moved to Kemono')).toBeVisible();
+    await answer(page, { move_creators: { fail: 'broken' } });
+    await look(page).click();
+    await expect(toast(page, 'broken')).toBeVisible();
+  });
+
+  test('an answer for the other direction is not shown', async ({ page }) => {
+    await page.goto('/#tools');
+    const value = { ready: ['Late'], already: [], missing: [] };
+    const come = await late(page, 'move_creators', { value });
+    await look(page).click();
+    await tool(page).getByText('Pawchive to Kemono').click();
+    await come();
+    await expect(look(page)).toBeEnabled();
+    await expect(tool(page).getByText('Late')).toHaveCount(0);
+  });
 });

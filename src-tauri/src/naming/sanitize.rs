@@ -18,9 +18,11 @@ pub const MAX_SEGMENT_BYTES: usize = 200;
 static RESERVED: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)^(con|prn|aux|nul|com[\d¹²³]|lpt[\d¹²³]|conin\$|conout\$|clock\$)$").unwrap()
 });
-// Extensions the shell treats as shortcuts or system hooks.
-static SHELL_EXT: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?i)\.(lnk|local|scf|url|desktop|sys|cpl|cfg|ini)$").unwrap());
+// Extensions the shell treats as shortcuts or system hooks, and the one of
+// files that are still being written: `a.zip.part` is where `a.zip` grows.
+static SHELL_EXT: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)\.(lnk|local|scf|url|website|desktop|library-ms|searchconnector-ms|search-ms|theme|themepack|pif|sys|cpl|cfg|ini|part)$").unwrap()
+});
 static SPACES: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\s+").unwrap());
 
 fn is_invisible(c: char) -> bool {
@@ -98,15 +100,20 @@ pub fn sanitize_segment(input: &str, fallback: &str) -> String {
     if value.is_empty() {
         value = fallback.to_string();
     }
+    // (`NUL .jpg` is the device, too, up to Windows 10.)
     let stem = value.split('.').next().unwrap_or(&value);
-    if RESERVED.is_match(stem) {
+    if RESERVED.is_match(stem.trim_end()) {
         value = format!("_{value}");
     }
-    if SHELL_EXT.is_match(&value) {
-        value.push('_');
-    }
-    value = truncate_keeping_extension(&value, MAX_SEGMENT_LENGTH);
-    let value = value.trim_end_matches(['.', ' ']).to_string();
+    let marked = |mut value: String| {
+        if SHELL_EXT.is_match(&value) {
+            value.push('_');
+        }
+        value
+    };
+    value = truncate_keeping_extension(&marked(value), MAX_SEGMENT_LENGTH);
+    // (Again: what was cut off can have hidden one.)
+    let value = marked(value.trim_end_matches(['.', ' ']).to_string());
     if value.is_empty() {
         fallback.to_string()
     } else {
@@ -129,29 +136,30 @@ pub fn sanitize_path(input: &str) -> String {
     fit_path_length(segments)
 }
 
-/// Shortens the longest folder names first until the whole path fits.
+/// So much of the path is for the file name. The folders share the rest,
+/// whatever the file is called: all files of a post are in one.
+const FILE_ROOM: usize = 60;
+
+/// Shortens the longest folder names until they fit, then the file name.
 fn fit_path_length(mut segments: Vec<String>) -> String {
-    let total = |s: &Vec<String>| s.iter().map(|x| char_len(x)).sum::<usize>() + s.len() - 1;
-    while total(&segments) > MAX_PATH_LENGTH {
-        let last = segments.len() - 1;
+    let file = segments.pop().unwrap_or_default();
+    let room = MAX_PATH_LENGTH - FILE_ROOM;
+    // (With the slash after each.)
+    let total = |s: &[String]| s.iter().map(|x| char_len(x) + 1).sum::<usize>();
+    while total(&segments) > room {
         let mut longest = 0;
-        for i in 1..last {
+        for i in 1..segments.len() {
             if char_len(&segments[i]) > char_len(&segments[longest]) {
                 longest = i;
             }
         }
         let current = segments[longest].clone();
-        let excess = total(&segments) - MAX_PATH_LENGTH;
+        let excess = total(&segments) - room;
         let target = char_len(&current).saturating_sub(excess).max(8);
         if target >= char_len(&current) {
-            // Folders are already minimal: shorten the file name itself.
-            let len = char_len(&segments[last]);
-            segments[last] =
-                truncate_keeping_extension(&segments[last], len.saturating_sub(excess).max(16));
-            while total(&segments) > MAX_PATH_LENGTH && segments.len() > 2 {
-                segments.remove(1);
-            }
-            break;
+            // All of them are that short: those in the middle go.
+            segments.remove(1);
+            continue;
         }
         // A folder: one name alone is short enough already. A cleaned name
         // starts with neither a space nor a dot, so something is left.
@@ -159,6 +167,8 @@ fn fit_path_length(mut segments: Vec<String>) -> String {
             .trim_end_matches(|c: char| c.is_whitespace() || c == '.')
             .to_string();
     }
+    let left = MAX_PATH_LENGTH - total(&segments);
+    segments.push(truncate_keeping_extension(&file, left));
     segments.join("/")
 }
 
@@ -173,6 +183,10 @@ mod tests {
         assert_eq!(sanitize_segment("CON.txt", "_"), "_CON.txt");
         assert_eq!(sanitize_segment("evil\u{202e}gpj.exe", "_"), "evilgpj.exe");
         assert_eq!(sanitize_segment("link.lnk", "_"), "link.lnk_");
+        assert_eq!(sanitize_segment("a.zip.part", "_"), "a.zip.part_");
+        // Nor when it only shows once a long name is cut.
+        let hidden = format!("{}.scf.1234567890123", "a".repeat(116));
+        assert!(sanitize_segment(&hidden, "_").ends_with(".scf_"));
         assert_eq!(sanitize_segment("tab\tand\nnew", "_"), "tab and new");
         assert_eq!(sanitize_segment("...", "x"), "x");
         // Long CJK names stay within the byte limit of Linux and macOS.
@@ -212,19 +226,35 @@ mod tests {
         // trailing one, so the folder written would not be the one asked for).
         let dotted = format!(
             "{}.{}/{}/file.png",
-            "a".repeat(109),
-            "b".repeat(10),
+            "a".repeat(57),
+            "b".repeat(62),
             "c".repeat(120)
         );
         let dotted_out = sanitize_path(&dotted);
         assert!(dotted_out.chars().count() <= MAX_PATH_LENGTH);
-        assert_eq!(dotted_out.split('/').next().unwrap(), "a".repeat(109));
+        assert_eq!(dotted_out.split('/').next().unwrap(), "a".repeat(57));
         // Deep nesting of short folders still fits: middle folders go first.
         let deep = format!("{}/file.png", vec!["abcdefgh"; 35].join("/"));
         let deep_out = sanitize_path(&deep);
         assert!(deep_out.chars().count() <= MAX_PATH_LENGTH, "{deep_out}");
         assert!(deep_out.starts_with("abcdefgh/"));
         assert!(deep_out.ends_with("/abcdefgh/file.png"));
+    }
+
+    /// Files with short and long names of one post are in one folder.
+    #[test]
+    fn the_folder_does_not_depend_on_the_file() {
+        for post in [100, 120] {
+            let folder = format!("Pawchive/{}/{}", "c".repeat(60), "p".repeat(post));
+            let folder_of = |file: &str| {
+                let path = sanitize_path(&format!("{folder}/{file}"));
+                assert!(path.chars().count() <= MAX_PATH_LENGTH);
+                path.rsplit_once('/').unwrap().0.to_string()
+            };
+            let long = format!("02_{}.png", "n".repeat(110));
+            assert_eq!(folder_of("01.png"), folder_of(&long));
+            assert_eq!(folder_of("01.png") == folder, post == 100);
+        }
     }
 
     #[test]
@@ -319,10 +349,14 @@ mod reserved_tests {
 
     #[test]
     fn windows_also_reserves_superscript_device_names() {
-        for name in ["COM¹", "lpt²", "CONIN$", "conout$.txt"] {
+        for name in ["COM¹", "lpt²", "CONIN$", "conout$.txt", "NUL .jpg"] {
             assert_ne!(sanitize_segment(name, "_"), name, "{name}");
         }
         assert_eq!(sanitize_segment("COM10", "_"), "COM10");
+        // Explorer opens these by itself, or starts what they name.
+        for name in ["a.library-ms", "a.searchconnector-ms", "a.website", "a.PIF"] {
+            assert_eq!(sanitize_segment(name, "_"), format!("{name}_"));
+        }
     }
 
     #[test]

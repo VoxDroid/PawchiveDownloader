@@ -54,6 +54,21 @@ pub enum DownloadMode {
     Zip,
     /// Only the thumbnails and post text, for when the media servers are down.
     Thumbnails,
+    /// Nothing but a list of the files' addresses, for another program.
+    Links,
+    /// The pictures of a post as a comic book file, for reader apps.
+    Cbz,
+}
+
+impl DownloadMode {
+    /// The ending of the archive each post is saved in, if it is.
+    pub fn archive(self) -> Option<&'static str> {
+        match self {
+            DownloadMode::Zip => Some(".zip"),
+            DownloadMode::Cbz => Some(".cbz"),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -121,6 +136,14 @@ pub struct Settings {
     pub save_comments: bool,
     /// Creator downloads also save the creator's announcements.
     pub save_announcements: bool,
+    /// Also save what older versions of edited posts had.
+    pub save_older: bool,
+    /// End the scan of a creator where everything is downloaded already.
+    pub stop_at_known: bool,
+    /// A post whose file another post has already gets a copy of it.
+    pub complete_folders: bool,
+    /// Give downloaded files the date of their post.
+    pub post_dates: bool,
     pub categories: BTreeMap<FileCategory, bool>,
     /// Bytes per second over all transfers; 0 is unlimited.
     pub speed_limit_kbps: u32,
@@ -136,6 +159,8 @@ pub struct Settings {
     pub watch_clipboard: bool,
     /// Download what posts link to on Mega, Google Drive, Dropbox and others.
     pub download_outside_links: bool,
+    /// Look for outside links and passwords in the comments, too.
+    pub links_in_comments: bool,
     /// Unpack downloaded ZIP archives: "off", "keep" or "delete" the ZIP.
     pub extract_archives: String,
     /// Let a paired browser extension hand downloads to the app.
@@ -265,6 +290,10 @@ impl Default for Settings {
             save_links: true,
             save_comments: false,
             save_announcements: false,
+            save_older: false,
+            stop_at_known: false,
+            complete_folders: false,
+            post_dates: false,
             categories: FileCategory::ALL.iter().map(|c| (*c, true)).collect(),
             speed_limit_kbps: 0,
             keep_awake: true,
@@ -273,6 +302,7 @@ impl Default for Settings {
             private_notifications: false,
             watch_clipboard: false,
             download_outside_links: false,
+            links_in_comments: false,
             extract_archives: "off".into(),
             bridge_enabled: false,
             min_free_space_mb: 1024,
@@ -442,6 +472,10 @@ fn coerce_or(input: &Value, d: Settings) -> Settings {
         save_links: boolean(g("saveLinks"), d.save_links),
         save_comments: boolean(g("saveComments"), d.save_comments),
         save_announcements: boolean(g("saveAnnouncements"), d.save_announcements),
+        save_older: boolean(g("saveOlder"), d.save_older),
+        stop_at_known: boolean(g("stopAtKnown"), d.stop_at_known),
+        complete_folders: boolean(g("completeFolders"), d.complete_folders),
+        post_dates: boolean(g("postDates"), d.post_dates),
         categories,
         speed_limit_kbps: int_in(g("speedLimitKbps"), 0, 1_000_000, d.speed_limit_kbps),
         keep_awake: boolean(g("keepAwake"), d.keep_awake),
@@ -454,6 +488,7 @@ fn coerce_or(input: &Value, d: Settings) -> Settings {
         private_notifications: boolean(g("privateNotifications"), d.private_notifications),
         watch_clipboard: boolean(g("watchClipboard"), d.watch_clipboard),
         download_outside_links: boolean(g("downloadOutsideLinks"), d.download_outside_links),
+        links_in_comments: boolean(g("linksInComments"), d.links_in_comments),
         bridge_enabled: boolean(g("bridgeEnabled"), d.bridge_enabled),
         extract_archives: one_of(
             g("extractArchives"),
@@ -602,6 +637,22 @@ mod tests {
         let d = Settings::default();
         assert_eq!(coerce(&serde_json::to_value(&d).unwrap()), d);
         assert_eq!(coerce(&json!(null)), d);
+    }
+
+    #[test]
+    fn what_changes_a_download_is_off_until_chosen() {
+        for fresh in [Settings::default(), coerce(&json!({}))] {
+            let off = [
+                ("copy files", fresh.complete_folders),
+                ("stop at known posts", fresh.stop_at_known),
+                ("older versions", fresh.save_older),
+                ("links in comments", fresh.links_in_comments),
+                ("post dates", fresh.post_dates),
+                ("outside links", fresh.download_outside_links),
+            ];
+            let on: Vec<_> = off.iter().filter(|(_, on)| *on).map(|o| o.0).collect();
+            assert_eq!(on, Vec::<&str>::new(), "on without being chosen");
+        }
     }
 
     #[test]

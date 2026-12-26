@@ -33,7 +33,9 @@ export function isCompact(): boolean {
 }
 
 export function hasTitleBar(): boolean {
-  return !isAndroid() && !shell.fullscreen;
+  // (Until the app has said where it runs, its web view tells.)
+  const android = app.info ? isAndroid() : /Android/.test(navigator.userAgent);
+  return !android && !shell.fullscreen;
 }
 
 export function currentPreset(): Preset | null {

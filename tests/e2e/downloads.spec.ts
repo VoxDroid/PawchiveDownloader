@@ -61,6 +61,8 @@ const file = (id: string, status: string, more: object = {}) => ({
   skipReason: null,
   fallback: false,
   building: false,
+  service: 'patreon',
+  creatorId: '48151623',
   postId: '7',
   ...more,
 });
@@ -248,6 +250,8 @@ test.describe('a download', () => {
         { speed: 1024, current: ['a.png', 'b.png'] },
       ),
       job('', 'queued', { done: 0 }),
+      job('Pages', 'done', {}, { mode: 'cbz' }),
+      job('Addresses', 'done', {}, { mode: 'links' }),
       job('Mixed', 'failed', { failed: 1, done: 3 }, { error: 'timed out' }),
       job('Broken', 'failed', { failed: 4, done: 0 }),
       job('Empty', 'done', { total: 0, done: 0 }, { error: 'nothing-found' }),
@@ -259,6 +263,8 @@ test.describe('a download', () => {
     await expect(card(page, 'First')).toContainText('Page 3, 120 posts found');
     await expect(card(page, 'Both')).toContainText('still looking up posts, 200 so far');
     await expect(card(page, 'Both')).toContainText(/Aster Vale\s*\/\s*ZIP/);
+    await expect(card(page, 'Pages')).toContainText(/\/\s*CBZ/);
+    await expect(card(page, 'Addresses')).toContainText(/\/\s*Link list/);
     await expect(card(page, 'Ends soon')).toContainText('left');
     await expect(card(page, 'Ends soon')).toContainText(/a\.png\s*\+1/);
     await expect(card(page, 'Untitled')).toContainText('Queued');
@@ -268,11 +274,32 @@ test.describe('a download', () => {
     await expect(card(page, 'Empty')).toContainText('No posts matched');
   });
 
+  test('shows that something goes on while nobody knows how much', async ({ page }) => {
+    await queue(page, [job('Waits', 'resolving', { total: 0 })]);
+    const fill = card(page, 'Waits').locator('.progress .fill');
+    const at = async () => (await fill.boundingBox())!.x;
+    const first = await at();
+    await expect.poll(at).not.toBe(first);
+  });
+
+  test('says how long ago it ended while it is looked at', async ({ page }) => {
+    await page.clock.install();
+    await queue(page, [job('Over', 'done', { done: 1 }, { finishedAt: Date.now() })]);
+    const before = await card(page, 'Over').textContent();
+    await page.clock.fastForward(5 * 60_000);
+    await expect(card(page, 'Over')).toContainText('5 minutes ago');
+    expect(before).not.toContain('5 minutes ago');
+  });
+
   test('with files that were there says so, and fetches them again if asked', async ({ page }) => {
     await queue(page, [
       job('All there', 'done', { done: 0, skipped: 4, already: 4 }),
       job('Some there', 'done', { done: 1, skipped: 3, already: 2 }),
+      job('Some gone', 'done', { done: 0, skipped: 5, already: 2 }),
     ]);
+    // What the site has no more is not in the folder.
+    await expect(card(page, 'Some gone')).not.toContainText('Nothing new');
+    await expect(card(page, 'Some gone')).toContainText('3 skipped');
     await expect(card(page, 'All there')).toContainText('Nothing new: all 4 files');
     await expect(card(page, 'Some there')).toContainText('2 already downloaded');
     await expect(card(page, 'Some there')).toContainText('1 skipped');
@@ -370,12 +397,11 @@ test('with one download live there is nothing to reorder', async ({ page }) => {
 });
 
 test('the failed files of every download are saved to one list', async ({ page }) => {
-  const creator = { service: 'patreon', id: '48151623', name: 'Aster Vale' };
   await queue(
     page,
     [
-      job('known', 'failed', { failed: 1 }, { creator }),
-      job('loose', 'failed', { failed: 1 }),
+      job('one', 'failed', { failed: 1 }),
+      job('other', 'failed', { failed: 1 }),
       job('fine', 'done'),
     ],
     [file('a', 'done'), file('b', 'failed', { error: 'HTTP 404' }), file('c', 'failed')],
@@ -383,9 +409,8 @@ test('the failed files of every download are saved to one list', async ({ page }
   const list = await saved(page, () => clickTwice(button(page, 'Export failed')));
   expect(list.name).toMatch(/^pawchive-failed-.*\.txt$/);
   const post = 'https://pawchive.pw/patreon/user/48151623/post/7';
-  expect(list.text).toBe(
-    `${post}\tb.png\tHTTP 404\n${post}\tc.png\t\n7\tb.png\tHTTP 404\n7\tc.png\t\n`,
-  );
+  const lines = `${post}\tb.png\tHTTP 404\n${post}\tc.png\t\n`;
+  expect(list.text).toBe(lines + lines);
   await expect(toast(page, 'Saved 4 failed files to the list')).toBeVisible();
   expect(await times(page, 'job_items')).toBe(2);
 });
@@ -584,6 +609,12 @@ test.describe('why files failed', () => {
   test('nothing to retry when the files cannot come back', async ({ page }) => {
     await openWith(page, ['HTTP 410', 'the key in the Mega link does not open its files']);
     await expect(why(page)).toContainText('The key in this Mega link does not open its files.');
+    await expect(why(page).getByRole('button')).toHaveCount(0);
+  });
+
+  test('a file only a browser gets says so', async ({ page }) => {
+    await openWith(page, ['the host gives this file only to a browser']);
+    await expect(why(page)).toContainText('Try the link in your browser.');
     await expect(why(page).getByRole('button')).toHaveCount(0);
   });
 

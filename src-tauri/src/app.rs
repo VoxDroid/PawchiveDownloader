@@ -126,7 +126,7 @@ fn words(lang: &str) -> Words {
             show: "Mostrar janela",
             pause: "Pausar tudo",
             resume: "Retomar tudo",
-            check: "Verificar lista",
+            check: "Verificar acompanhamento",
             folder: "Abrir pasta de downloads",
             quit: "Sair",
             finished: "Download concluído",
@@ -181,7 +181,7 @@ fn words(lang: &str) -> Words {
             failed: "Terminé avec des erreurs",
             new_posts: "Nouvelles publications : {count}",
             tray_title: "Toujours en arrière-plan",
-            tray_body: "Rouvrez-le depuis l'icône de la barre d'état.",
+            tray_body: "Rouvrez-le depuis l'icône de la zone de notification.",
             all_done: "Tous les téléchargements sont terminés",
             batch_body: "Téléchargements : {jobs}, fichiers enregistrés : {files}",
             batch_failed: "Fichiers non téléchargés : {failed}",
@@ -210,23 +210,30 @@ pub struct ServiceWords {
     pub downloading: &'static str,
     /// The notification channel, as listed in the system settings.
     pub channel: &'static str,
+    /// The channel of what tells that something is done.
+    pub messages: &'static str,
 }
 
 pub fn service_words(lang: &str) -> ServiceWords {
-    let (downloading, channel) = match lang {
-        "ja" => ("ダウンロード中", "ダウンロード"),
-        "ko" => ("다운로드 중", "다운로드"),
-        "zh_CN" => ("正在下载", "下载"),
-        "es" => ("Descargando", "Descargas"),
-        "pt_BR" => ("Baixando", "Downloads"),
-        "ru" => ("Идёт загрузка", "Загрузки"),
-        "de" => ("Wird heruntergeladen", "Downloads"),
-        "fr" => ("Téléchargement en cours", "Téléchargements"),
-        _ => ("Downloading", "Downloads"),
+    let (downloading, channel, messages) = match lang {
+        "ja" => ("ダウンロード中", "ダウンロード", "通知"),
+        "ko" => ("다운로드 중", "다운로드", "알림"),
+        "zh_CN" => ("正在下载", "下载", "通知"),
+        "es" => ("Descargando", "Descargas", "Notificaciones"),
+        "pt_BR" => ("Baixando", "Downloads", "Notificações"),
+        "ru" => ("Идёт загрузка", "Загрузки", "Уведомления"),
+        "de" => ("Wird heruntergeladen", "Downloads", "Benachrichtigungen"),
+        "fr" => (
+            "Téléchargement en cours",
+            "Téléchargements",
+            "Notifications",
+        ),
+        _ => ("Downloading", "Downloads", "Notifications"),
     };
     ServiceWords {
         downloading,
         channel,
+        messages,
     }
 }
 
@@ -281,14 +288,16 @@ fn env_locale(var: impl Fn(&str) -> Option<String>) -> Option<String> {
 
 fn os_locale() -> String {
     #[cfg(windows)]
-    return culture_of("powershell");
+    return culture_of(&crate::power::system_program(
+        r"WindowsPowerShell\v1.0\powershell.exe",
+    ));
     #[cfg(not(windows))]
     "en".into()
 }
 
 /// The system's language as `shell` (PowerShell) says it, else English.
 #[cfg(windows)]
-fn culture_of(shell: &str) -> String {
+fn culture_of(shell: &std::path::Path) -> String {
     std::process::Command::new(shell)
         .args(["-NoProfile", "-Command", "(Get-Culture).Name"])
         .creation_flags(0x08000000)
@@ -305,7 +314,17 @@ use std::os::windows::process::CommandExt;
 pub fn notify<R: Runtime>(app: &AppHandle<R>, title: &str, body: &str) {
     // Not `app.notification()`, which panics without the plugin (tests).
     if let Some(notification) = app.try_state::<Notification<R>>() {
-        let _ = notification.builder().title(title).body(body).show();
+        let message = notification.builder().title(title).body(body);
+        #[cfg(target_os = "android")]
+        let message = {
+            use tauri_plugin_notification::Channel;
+            // (Making it again only updates its name: the language may change.)
+            let lang = app.try_state::<Arc<Core>>().map(|core| language(&core));
+            let name = service_words(&lang.unwrap_or_default()).messages;
+            let _ = notification.create_channel(Channel::builder("messages", name).build());
+            message.channel_id("messages").icon("ic_stat_download")
+        };
+        let _ = message.show();
     }
 }
 
@@ -428,6 +447,25 @@ fn opens_window(event: &TrayIconEvent) -> bool {
     )
 }
 
+/// Whether tray icons are shown. Some Linux desktops (GNOME by itself) have no
+/// place for them, and a window closed into it could not be brought back.
+#[cfg(all(target_os = "linux", not(test)))]
+fn has_tray() -> bool {
+    let bus = "org.freedesktop.DBus";
+    let asked = std::process::Command::new("gdbus")
+        .args(["call", "--session", "--dest", bus, "--object-path"])
+        .args(["/org/freedesktop/DBus", "--method"])
+        .arg(format!("{bus}.NameHasOwner"))
+        .arg("org.kde.StatusNotifierWatcher")
+        .output();
+    !asked.is_ok_and(|a| String::from_utf8_lossy(&a.stdout).contains("false"))
+}
+
+#[cfg(all(desktop, any(not(target_os = "linux"), test)))]
+fn has_tray() -> bool {
+    true
+}
+
 /// Keeps the window open in the tray when the user closes it, if asked to.
 #[cfg(desktop)]
 pub fn on_window_event<R: Runtime>(window: &tauri::Window<R>, event: &WindowEvent) {
@@ -439,7 +477,7 @@ pub fn on_window_event<R: Runtime>(window: &tauri::Window<R>, event: &WindowEven
         let Some(core) = app.try_state::<Arc<Core>>() else {
             return;
         };
-        if core.settings().close_to_tray {
+        if core.settings().close_to_tray && has_tray() {
             api.prevent_close();
             let _ = window.hide();
             if !TRAY_HINT_SHOWN.swap(true, Ordering::Relaxed) && core.engine.busy_count() > 0 {
@@ -475,6 +513,11 @@ impl<R: Runtime> AppHooks<R> {
 }
 
 impl<R: Runtime> Hooks for AppHooks<R> {
+    #[cfg(target_os = "android")]
+    fn saved(&self, path: &std::path::Path) {
+        crate::android::tell_of(path.into());
+    }
+
     /// One notification per batch: while other downloads are still running,
     /// finished jobs are counted, and the summary comes when the queue is idle.
     /// Called with the engine locked, so the notification is shown from a
@@ -1173,6 +1216,7 @@ mod tests {
 
     fn one_job(core: &Arc<Core>) -> String {
         core.engine.create(JobRequest::Refs {
+            picks: Default::default(),
             title: Some("Spring".into()),
             creator: None,
             refs: vec![PostRef {
@@ -1206,7 +1250,7 @@ mod tests {
         menu_action(handle, "folder");
         assert!(rig.out().is_dir(), "the folder is there to be opened");
 
-        rig.core.watcher.add("patreon", "7", "Aster").unwrap();
+        rig.core.watcher.add("patreon", "7", None, "Aster").unwrap();
         rig.serve("/api/v1/patreon/user/7/posts", json!([]));
         menu_action(handle, "check");
         wait_until("the check", || {
@@ -1470,8 +1514,11 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn without_powershell_the_system_language_is_english() {
-        assert_eq!(culture_of("pawchive-no-such-shell"), "en");
-        assert!(!culture_of("powershell").is_empty());
+        assert_eq!(
+            culture_of(std::path::Path::new("pawchive-no-such-shell")),
+            "en"
+        );
+        assert!(!culture_of(std::path::Path::new("powershell")).is_empty());
     }
 
     /// A fault while reading answers this one request with "not found"; the

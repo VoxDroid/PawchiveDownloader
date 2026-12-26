@@ -253,6 +253,34 @@
 #app[data-look] .btn:is(.ghost, .danger):has(> .label) > .icon {
   display: none;
 }
+/* Phones: the words of these give way to their pictures. */
+@media (max-width: 760px) {
+  #app[data-look] .linkbar .btn.ghost:has(> .label) > .icon {
+    display: block;
+  }
+}
+/* The one that ends what is chosen beside the posts, in up to two lines. */
+#app[data-look] .panel .go .btn {
+  --h: 60px;
+}
+/* No button is wider than its place, however long its words or large the
+   text: they go on in a second line. */
+#app[data-look] .btn {
+  max-width: 100%;
+}
+/* Nor is a word: with large text a phone is a few letters wide. */
+#app[data-look] .phone {
+  overflow-wrap: anywhere;
+}
+#app[data-look] .phone .btn {
+  height: auto;
+  min-height: var(--h);
+  padding-block: 4px;
+}
+#app[data-look] .phone .btn > .label {
+  white-space: normal;
+  line-height: 1.15;
+}
 #app[data-look] .btn:is(.secondary, .subtle) {
   background: var(--bg-elev-3);
   color: var(--text);
@@ -339,6 +367,11 @@
   color: var(--text);
   font-size: var(--fs-sm);
 }
+#app[data-look] .phone .chip {
+  height: auto;
+  min-height: 38px;
+  white-space: normal;
+}
 #app[data-look] .chip > .icon {
   display: none;
 }
@@ -366,8 +399,9 @@
   background: var(--bg-elev-2);
 }
 #app[data-look] .segmented .indicator {
-  inset: 0 auto 0 0;
-  width: calc(100% / var(--count));
+  inset: 0 auto auto 0;
+  width: calc(100% / var(--across));
+  height: calc(100% / var(--down));
   border: 0;
   background: var(--text);
 }
@@ -609,7 +643,7 @@
     border: 1px solid;
   }
   #app[data-look] .progress .fill,
-  #app[data-look] :is(.track, .bar) > :is(span, div) {
+  #app[data-look] :is(.track, .bar:not(footer, .listing > div)) > :is(span, div) {
     background: Highlight;
   }
 }

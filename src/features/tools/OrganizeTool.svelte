@@ -111,10 +111,13 @@
   }
 
   async function find() {
-    if (finding) return;
     finding = true;
+    const asked = source;
     try {
-      found = await api.organizeFind(source);
+      const answer = await api.organizeFind(asked);
+      // Another folder was chosen meanwhile.
+      if (source !== asked) return;
+      found = answer;
       extra = [];
       // Creators whose files the app recorded are certain; the rest too, as
       // the user sees and can untick them.
@@ -161,7 +164,6 @@
   }
 
   async function start(run: () => Promise<void>) {
-    if (starting || busy) return;
     starting = true;
     try {
       await run();

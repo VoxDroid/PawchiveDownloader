@@ -25,6 +25,8 @@ pub enum FilterScope {
 pub struct PostFilter {
     /// A post needs at least one of these (none: every post).
     pub keywords: Vec<String>,
+    /// It needs all of them.
+    pub all_keywords: bool,
     /// A post with any of these is skipped.
     pub skip_words: Vec<String>,
     pub scope: FilterScope,
@@ -34,8 +36,25 @@ pub struct PostFilter {
     pub extensions: Vec<String>,
     /// Files with these extensions are skipped.
     pub skip_extensions: Vec<String>,
+    /// Files smaller than this many KB are skipped (0: none).
+    pub min_size_kb: u32,
+    /// Files larger than this many KB are skipped (0: none).
+    pub max_size_kb: u32,
     /// Stop a creator scan after this many posts (0: no limit).
     pub max_posts: u32,
+}
+
+/// The sizes a file may have, in bytes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Sizes {
+    pub min: u64,
+    pub max: u64,
+}
+
+impl Sizes {
+    pub fn allow(&self, bytes: u64) -> bool {
+        (self.min..=self.max).contains(&bytes)
+    }
 }
 
 pub const MAX_TERMS: usize = 100;
@@ -81,8 +100,16 @@ pub fn clean_extensions(list: &[String]) -> Vec<String> {
 
 impl PostFilter {
     pub fn cleaned(&self) -> Self {
+        let (mut min, mut max) = (self.min_size_kb, self.max_size_kb);
+        // The wrong way round, no file would pass.
+        if max > 0 && min > max {
+            (min, max) = (max, min);
+        }
         Self {
+            min_size_kb: min,
+            max_size_kb: max,
             keywords: clean_terms(&self.keywords),
+            all_keywords: self.all_keywords,
             skip_words: clean_terms(&self.skip_words),
             scope: self.scope,
             file_skip_words: clean_terms(&self.file_skip_words),
@@ -98,12 +125,26 @@ impl PostFilter {
             && self.file_skip_words.is_empty()
             && self.extensions.is_empty()
             && self.skip_extensions.is_empty()
+            && self.sizes().is_none()
             && self.max_posts == 0
+    }
+
+    /// The sizes files may have; None when any will do.
+    pub fn sizes(&self) -> Option<Sizes> {
+        let bytes = |kb: u32| u64::from(kb) * 1024;
+        (self.min_size_kb > 0 || self.max_size_kb > 0).then(|| Sizes {
+            min: bytes(self.min_size_kb),
+            max: match self.max_size_kb {
+                0 => u64::MAX,
+                kb => bytes(kb),
+            },
+        })
     }
 
     pub fn matcher(&self) -> Matcher {
         Matcher {
             keywords: compile(&self.keywords),
+            all_keywords: self.all_keywords,
             skip_words: compile(&self.skip_words),
             scope: self.scope,
             file_skip_words: compile(&self.file_skip_words),
@@ -153,6 +194,7 @@ fn compile(terms: &[String]) -> Vec<Term> {
 /// A compiled filter.
 pub struct Matcher {
     keywords: Vec<Term>,
+    all_keywords: bool,
     skip_words: Vec<Term>,
     scope: FilterScope,
     file_skip_words: Vec<Term>,
@@ -175,7 +217,13 @@ impl Matcher {
         if self.skip_words.iter().any(|t| t.found_in(&lower, &text)) {
             return false;
         }
-        self.keywords.is_empty() || self.keywords.iter().any(|t| t.found_in(&lower, &text))
+        let mut keywords = self.keywords.iter();
+        self.keywords.is_empty()
+            || if self.all_keywords {
+                keywords.all(|t| t.found_in(&lower, &text))
+            } else {
+                keywords.any(|t| t.found_in(&lower, &text))
+            }
     }
 
     /// Whether a file passes the extension and file-name rules.
@@ -244,6 +292,7 @@ mod tests {
             incomplete: false,
             links: vec![],
             passwords: vec![],
+            embed: None,
         }
     }
 
@@ -262,6 +311,7 @@ mod tests {
             url: None,
             thumbnail_url: None,
             preview_only: false,
+            temp_url: None,
             category: FileCategory::Other,
         }
     }
@@ -293,6 +343,16 @@ mod tests {
         assert!(PostFilter::default()
             .matcher()
             .accepts_post(&post("", &[], "")));
+
+        let every = PostFilter {
+            keywords: terms(&["comic", "colour"]),
+            all_keywords: true,
+            ..Default::default()
+        }
+        .cleaned()
+        .matcher();
+        assert!(every.accepts_post(&post("Comic", &["Colour"], "")));
+        assert!(!every.accepts_post(&post("Comic", &[], "")));
     }
 
     #[test]
@@ -358,5 +418,22 @@ mod tests {
             ..Default::default()
         }
         .is_empty());
+    }
+
+    #[test]
+    fn sizes_have_a_smallest_and_a_largest() {
+        let filter = |min_size_kb, max_size_kb| PostFilter {
+            min_size_kb,
+            max_size_kb,
+            ..Default::default()
+        };
+        let allowed = |min, max, bytes| filter(min, max).cleaned().sizes().unwrap().allow(bytes);
+        assert_eq!(filter(0, 0).sizes(), None);
+        assert!(filter(0, 0).is_empty());
+        assert!(!filter(1, 0).is_empty() && !filter(0, 1).is_empty());
+        assert!(!allowed(2, 0, 2047) && allowed(2, 0, 2048) && allowed(2, 0, u64::MAX));
+        assert!(allowed(0, 2, 0) && allowed(0, 2, 2048) && !allowed(0, 2, 2049));
+        // The wrong way round they are put right.
+        assert!(!allowed(9, 2, 1024) && allowed(9, 2, 5000) && !allowed(9, 2, 10_000));
     }
 }

@@ -19,6 +19,8 @@ use crate::net::throttle::Throttle;
 use crate::pawchive::client::{describe, PawchiveClient};
 use crate::settings::ConflictAction;
 
+use super::filter::Sizes;
+
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub enum FetchError {
     #[error("cancelled")]
@@ -53,6 +55,9 @@ pub enum FetchError {
     /// as often as allowed already.
     #[error("{reason} (missing: {names})")]
     Incomplete { names: String, reason: String },
+    /// The file is smaller or larger than the user wants: nothing was saved.
+    #[error("the file's size is not wanted")]
+    Size,
     /// A link that cannot work as it is (a Mega link with a wrong key):
     /// reported at once, never retried.
     #[error("{0}")]
@@ -70,6 +75,7 @@ impl FetchError {
             | FetchError::Disk(_)
             | FetchError::Internal(_)
             | FetchError::Unusable(_)
+            | FetchError::Size
             | FetchError::Incomplete { .. }
             | FetchError::ServerDown(_) => false,
             FetchError::Status(s) => is_transient_status(*s),
@@ -183,12 +189,33 @@ pub async fn sha256_file(path: PathBuf) -> std::io::Result<String> {
     .map_err(std::io::Error::other)?
 }
 
+/// Some drives only say here that they could not keep the bytes: then nothing
+/// is replaced by them. Others cannot do this at all, which is no fault.
+pub fn synced(result: std::io::Result<()>) -> std::io::Result<()> {
+    use std::io::ErrorKind::{InvalidInput, PermissionDenied, Unsupported};
+    // (Windows: ERROR_INVALID_FUNCTION and ERROR_NOT_SUPPORTED, which have no
+    // kind of their own.)
+    let cannot = |e: &std::io::Error| {
+        matches!(e.kind(), InvalidInput | PermissionDenied | Unsupported)
+            || cfg!(windows) && matches!(e.raw_os_error(), Some(1 | 50))
+    };
+    match result {
+        Err(e) if !cannot(&e) => Err(e),
+        _ => Ok(()),
+    }
+}
+
 fn disk(e: std::io::Error) -> FetchError {
-    FetchError::Disk(match e.kind() {
+    FetchError::Disk(disk_words(&e))
+}
+
+/// What went wrong with a file, in the words the window knows.
+pub fn disk_words(e: &std::io::Error) -> String {
+    match e.kind() {
         std::io::ErrorKind::PermissionDenied => "permission denied".into(),
         std::io::ErrorKind::StorageFull => "the disk is full".into(),
         _ => e.to_string(),
-    })
+    }
 }
 
 fn content_range_start(value: &str) -> Option<u64> {
@@ -201,6 +228,22 @@ fn content_range_start(value: &str) -> Option<u64> {
 fn content_range_total(value: &str) -> Option<u64> {
     let total = value.rsplit_once('/').map_or(value, |(_, total)| total);
     total.trim().parse().ok()
+}
+
+/// Whether the file on the server is newer than the part of it that is here:
+/// going on would join two different files. The server's own clock counts, as
+/// far back as the part was last written to. One that dates everything "just
+/// now" says nothing.
+fn changed_since(modified: Option<&str>, date: Option<&str>, idle: Duration) -> bool {
+    let read = |text: Option<&str>| {
+        let at = chrono::DateTime::parse_from_rfc2822(text?.trim()).ok()?;
+        Some(at.timestamp())
+    };
+    let (Some(modified), Some(date)) = (read(modified), read(date)) else {
+        return false;
+    };
+    let written = date.saturating_sub_unsigned(idle.as_secs());
+    modified > written + 2 && modified < date - 30
 }
 
 pub struct Fetcher {
@@ -220,29 +263,93 @@ impl Fetcher {
         progress: &Progress,
         cancel: &CancellationToken,
     ) -> Result<u64, FetchError> {
-        self.fetch_with(url, part, name, &[], progress, cancel)
+        self.fetch_sized(url, part, name, None, progress, cancel)
+            .await
+    }
+
+    /// Like `fetch`, for a file that is only wanted in certain sizes. What
+    /// the server says of the size decides before anything is transferred.
+    pub async fn fetch_sized(
+        &self,
+        url: &str,
+        part: &Path,
+        name: &str,
+        sizes: Option<Sizes>,
+        progress: &Progress,
+        cancel: &CancellationToken,
+    ) -> Result<u64, FetchError> {
+        self.fetch_any(url, part, name, None, sizes, progress, cancel)
             .await
             .map(|(bytes, _)| bytes)
     }
 
-    /// Like `fetch`, with extra request headers; also returns the file name
-    /// the server offered (Content-Disposition), if any.
+    /// Like `fetch_sized`, for a file of an outside host, with extra request
+    /// headers; also returns the file name the server offered
+    /// (Content-Disposition), if any. No checksum tells there whether the file
+    /// is another one by now, so its date does.
+    #[allow(clippy::too_many_arguments)]
     pub async fn fetch_with(
         &self,
         url: &str,
         part: &Path,
         name: &str,
         headers: &[(String, String)],
+        sizes: Option<Sizes>,
+        progress: &Progress,
+        cancel: &CancellationToken,
+    ) -> Result<(u64, Option<String>), FetchError> {
+        self.fetch_any(url, part, name, Some(headers), sizes, progress, cancel)
+            .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn fetch_any(
+        &self,
+        url: &str,
+        part: &Path,
+        name: &str,
+        // Of an outside host.
+        headers: Option<&[(String, String)]>,
+        sizes: Option<Sizes>,
+        progress: &Progress,
+        cancel: &CancellationToken,
+    ) -> Result<(u64, Option<String>), FetchError> {
+        let result = self
+            .fetch_if(url, part, name, headers, sizes, progress, cancel)
+            .await
+            // Not every server says it.
+            .and_then(|(bytes, offered)| match sizes {
+                Some(s) if bytes > 0 && !s.allow(bytes) => Err(FetchError::Size),
+                _ => Ok((bytes, offered)),
+            });
+        if matches!(result, Err(FetchError::Size)) {
+            let _ = tokio::fs::remove_file(part).await;
+            progress.total.store(0, Ordering::Relaxed);
+            progress.bytes.store(0, Ordering::Relaxed);
+        }
+        result
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn fetch_if(
+        &self,
+        url: &str,
+        part: &Path,
+        name: &str,
+        outside: Option<&[(String, String)]>,
+        sizes: Option<Sizes>,
         progress: &Progress,
         cancel: &CancellationToken,
     ) -> Result<(u64, Option<String>), FetchError> {
         if let Some(dir) = part.parent() {
             tokio::fs::create_dir_all(dir).await.map_err(disk)?;
         }
-        let mut existing = tokio::fs::metadata(part)
-            .await
-            .map(|m| m.len())
-            .unwrap_or(0);
+        let here = tokio::fs::metadata(part).await.ok();
+        let mut existing = here.as_ref().map_or(0, |m| m.len());
+        let idle = here
+            .and_then(|m| m.modified().ok())
+            .and_then(|at| at.elapsed().ok())
+            .unwrap_or_default();
         let mut request = self
             .client
             .http()
@@ -253,11 +360,18 @@ impl Fetcher {
         if existing > 0 {
             request = request.header("Range", format!("bytes={existing}-"));
         }
-        for (k, v) in headers {
+        for (k, v) in outside.unwrap_or_default() {
             request = request.header(k.as_str(), v.as_str());
         }
         if let Some(site) = self.client.media_down(url) {
             return Err(FetchError::ServerDown(site));
+        }
+        if let Some(sizes) = sizes.filter(|_| existing == 0 && outside.is_none()) {
+            match self.size_of(url, cancel).await? {
+                Some(total) if !sizes.allow(total) => return Err(FetchError::Size),
+                // (Called off meanwhile, the next step notices.)
+                _ => drop(self.client.limiter.pace(url, cancel).await),
+            }
         }
         let answer = async {
             match request.send().await {
@@ -270,6 +384,11 @@ impl Fetcher {
                     Err(FetchError::ServerDown(crate::pawchive::client::host_key(
                         url,
                     )))
+                }
+                // Nor will it when one outside host is out of reach while the
+                // sites are not.
+                Err(e) if self.client.others_answer(url).await => {
+                    Err(FetchError::Network(describe(&e)))
                 }
                 Err(_) => Err(FetchError::Offline),
             }
@@ -305,13 +424,24 @@ impl Fetcher {
             return Err(FetchError::NotAFile);
         }
         let mut append = false;
+        // Of the whole file, where the answer is a piece of it.
+        let mut whole = None;
         match status {
             206 => {
                 let start = header("content-range")
                     .as_deref()
                     .and_then(content_range_start);
-                if start == Some(existing) {
+                let changed = outside.is_some()
+                    && changed_since(
+                        header("last-modified").as_deref(),
+                        header("date").as_deref(),
+                        idle,
+                    );
+                if start == Some(existing) && !changed {
                     append = true;
+                    whole = header("content-range")
+                        .as_deref()
+                        .and_then(content_range_total);
                 } else {
                     // The server sent a different piece than asked: start over.
                     return Err(self.restart(part).await);
@@ -332,7 +462,14 @@ impl Fetcher {
             s => return Err(FetchError::Status(s)),
         }
         let length = response.content_length();
-        let total = length.map(|l| l + existing).unwrap_or(0);
+        // (A server can send less than what is left: the next try goes on.)
+        let total = whole
+            .or(length.map(|l| l.saturating_add(existing)))
+            .unwrap_or(0);
+        // (An empty answer is a fault, not a small file.)
+        if total > 0 && sizes.is_some_and(|s| !s.allow(total)) {
+            return Err(FetchError::Size);
+        }
         progress.total.store(total, Ordering::Relaxed);
         progress.bytes.store(existing, Ordering::Relaxed);
 
@@ -374,7 +511,7 @@ impl Fetcher {
             }
         }
         file.flush().await.map_err(disk)?;
-        file.sync_all().await.ok();
+        synced(file.sync_all().await).map_err(disk)?;
         drop(file);
         if total > 0 && written < total {
             // Keep the part: the next attempt resumes from here.
@@ -382,6 +519,38 @@ impl Fetcher {
         }
         progress.total.store(written, Ordering::Relaxed);
         Ok((written, offered))
+    }
+
+    /// How large a file is, asked for with its first byte. Megabytes of it would
+    /// be on their way before the answer to a request for all of it can be
+    /// refused. None where the server does not say: then the download tells.
+    async fn size_of(
+        &self,
+        url: &str,
+        cancel: &CancellationToken,
+    ) -> Result<Option<u64>, FetchError> {
+        let request = self
+            .client
+            .http()
+            .get(self.client.target(url))
+            .header("Accept", "*/*")
+            .header("Accept-Encoding", "identity")
+            .header("Range", "bytes=0-0");
+        let answer = tokio::select! {
+            r = request.send() => r,
+            _ = cancel.cancelled() => return Err(FetchError::Cancelled),
+        };
+        let Ok(answer) = answer else {
+            return Ok(None);
+        };
+        let header = |name: &str| answer.headers().get(name).and_then(|v| v.to_str().ok());
+        let status = answer.status().as_u16();
+        let limiter = &self.client.limiter;
+        if let Some(cooldown) = limiter.note(url, status, header("retry-after")) {
+            return Err(FetchError::RateLimited(cooldown));
+        }
+        let range = header("content-range").filter(|_| status == 206);
+        Ok(range.and_then(content_range_total))
     }
 
     /// Drops what is there; the error makes the next try start over.
@@ -403,6 +572,18 @@ pub async fn verify(part: &Path, expected: Option<&str>) -> Result<(), FetchErro
         let _ = tokio::fs::remove_file(part).await;
         Err(FetchError::Checksum)
     }
+}
+
+/// Sets when a file was last changed. Best effort: some drives keep no dates,
+/// and the file is as good without.
+pub fn set_date(path: &Path, at_ms: i64) -> std::io::Result<()> {
+    // (A site can send a year no system has.)
+    if at_ms > crate::store::LAST_TIME {
+        return Ok(());
+    }
+    let since = Duration::from_millis(u64::try_from(at_ms).unwrap_or(0));
+    let file = std::fs::File::options().write(true).open(path)?;
+    file.set_modified(std::time::UNIX_EPOCH + since)
 }
 
 /// Gives a finished part file its real name.
@@ -511,6 +692,19 @@ mod tests {
         assert_eq!(content_range_total("bytes */200"), Some(200));
     }
 
+    #[test]
+    fn a_date_beyond_every_calendar_is_left_out() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a");
+        std::fs::write(&path, b"x").unwrap();
+        let at = || path.metadata().unwrap().modified().unwrap();
+        let before = at();
+        set_date(&path, i64::MAX).unwrap();
+        assert_eq!(at(), before);
+        set_date(&path, 1_000).unwrap();
+        assert_eq!(at(), std::time::UNIX_EPOCH + Duration::from_secs(1));
+    }
+
     #[tokio::test]
     async fn an_unreachable_server_is_offline_not_a_failure() {
         let client = PawchiveClient::new(
@@ -603,6 +797,103 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_size_not_wanted_leaves_nothing_behind() {
+        let dir = tempfile::tempdir().unwrap();
+        let part = dir.path().join("a.part");
+        let progress = Progress::default();
+        let cancel = CancellationToken::new();
+        let f = fetcher(0);
+        let sizes = |min, max| Some(Sizes { min, max });
+        // The server says the size, or it is only known at the end.
+        let said = answering(wiremock::ResponseTemplate::new(200).set_body_bytes(vec![7; 9])).await;
+        let unsaid = "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\nninebytes";
+        let unsaid = raw_server(unsaid, false).await;
+        for url in [said.uri(), unsaid] {
+            for wrong in [sizes(10, 99), sizes(0, 8)] {
+                std::fs::write(&part, b"").unwrap();
+                let result = f
+                    .fetch_sized(&url, &part, "a.bin", wrong, &progress, &cancel)
+                    .await;
+                assert_eq!(result, Err(FetchError::Size));
+                assert!(!part.exists());
+                assert_eq!(progress.get(), (0, 0));
+            }
+            for right in [sizes(9, 9), None] {
+                let result = f
+                    .fetch_sized(&url, &part, "a.bin", right, &progress, &cancel)
+                    .await;
+                assert_eq!(result, Ok(9));
+                std::fs::remove_file(&part).unwrap();
+            }
+        }
+        // Nothing at all is a fault of the server, for the checksum to find.
+        let empty = answering(wiremock::ResponseTemplate::new(200)).await;
+        let result = f
+            .fetch_sized(
+                &empty.uri(),
+                &part,
+                "a.bin",
+                sizes(5, 0),
+                &progress,
+                &cancel,
+            )
+            .await;
+        assert_eq!(result, Ok(0));
+        assert!(!FetchError::Size.retryable() && !FetchError::Size.missing());
+    }
+
+    /// Refused after a look at one byte: nobody asks for the file itself.
+    #[tokio::test]
+    async fn a_file_of_a_size_not_wanted_is_not_asked_for() {
+        use wiremock::{matchers::header, Mock, ResponseTemplate};
+        let dir = tempfile::tempdir().unwrap();
+        let part = dir.path().join("a.part");
+        let progress = Progress::default();
+        let server = wiremock::MockServer::start().await;
+        let first = ResponseTemplate::new(206)
+            .insert_header("content-range", "bytes 0-0/9")
+            .set_body_bytes(vec![7]);
+        Mock::given(header("range", "bytes=0-0"))
+            .respond_with(first)
+            .with_priority(1)
+            .mount(&server)
+            .await;
+        Mock::given(wiremock::matchers::any())
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(vec![7; 9]))
+            .mount(&server)
+            .await;
+        let f = fetcher(0);
+        let url = server.uri();
+        let ask = |max, cancel: CancellationToken| {
+            let (f, url, part, progress) = (&f, &url, &part, &progress);
+            async move {
+                let sizes = Some(Sizes { min: 0, max });
+                f.fetch_sized(url, part, "a.bin", sizes, progress, &cancel)
+                    .await
+            }
+        };
+        let asked = || async { server.received_requests().await.unwrap().len() };
+        assert_eq!(ask(8, Default::default()).await, Err(FetchError::Size));
+        assert_eq!(asked().await, 1);
+        assert_eq!(ask(9, Default::default()).await, Ok(9));
+        assert_eq!(asked().await, 3);
+        std::fs::remove_file(&part).unwrap();
+        let cancel = CancellationToken::new();
+        cancel.cancel();
+        assert_eq!(ask(9, cancel).await, Err(FetchError::Cancelled));
+
+        // The site asks for a pause, or is not there.
+        let busy = answering(ResponseTemplate::new(429)).await.uri();
+        for (url, limited) in [(&busy[..], true), ("http://127.0.0.1:9/x", false)] {
+            let sizes = Some(Sizes { min: 0, max: 9 });
+            let cancel = CancellationToken::new();
+            let result = f.fetch_sized(url, &part, "a.bin", sizes, &progress, &cancel);
+            let told = matches!(result.await, Err(FetchError::RateLimited(_)));
+            assert_eq!(told, limited);
+        }
+    }
+
+    #[tokio::test]
     async fn a_resume_the_server_answers_wrongly_starts_over() {
         use wiremock::ResponseTemplate;
         let dir = tempfile::tempdir().unwrap();
@@ -635,6 +926,7 @@ mod tests {
                 &part,
                 "file.bin",
                 &[],
+                None,
                 &progress,
                 &CancellationToken::new(),
             )
@@ -642,6 +934,58 @@ mod tests {
         assert_eq!(done, Ok((5, Some("real.zip".into()))));
         assert_eq!(progress.get(), (5, 5));
         assert_eq!(std::fs::read(&part).unwrap(), b"12345");
+    }
+
+    /// A server may send less than was asked for: the rest comes with the next
+    /// try, and the file is not taken for whole.
+    #[tokio::test]
+    async fn a_piece_of_a_file_is_not_the_file() {
+        use wiremock::ResponseTemplate;
+        let dir = tempfile::tempdir().unwrap();
+        let part = dir.path().join("f.part");
+        std::fs::write(&part, b"12345").unwrap();
+        let piece = ResponseTemplate::new(206).insert_header("content-range", "bytes 5-7/10");
+        let server = answering(piece.set_body_bytes("678")).await;
+        let dropped = Err(FetchError::Network("connection dropped".into()));
+        assert_eq!(get(&fetcher(0), &server.uri(), &part).await, dropped);
+        assert_eq!(std::fs::read(&part).unwrap(), b"12345678");
+    }
+
+    /// Outside files have no checksum: one that was replaced since is not put
+    /// together from both.
+    #[tokio::test]
+    async fn a_file_replaced_meanwhile_starts_over() {
+        use wiremock::ResponseTemplate;
+        let day = Duration::from_secs(86_400);
+        let on = |d: u32| format!("Fri, {d} Dec 2026 12:00:00 GMT");
+        let (modified, date) = (Some(on(18)), Some(on(25)));
+        let changed = |idle| changed_since(modified.as_deref(), date.as_deref(), idle);
+        assert!(changed(day * 8));
+        assert!(!changed(day * 6));
+        // Dated "now", or not at all, or without the server's clock.
+        assert!(!changed_since(date.as_deref(), date.as_deref(), day));
+        assert!(!changed_since(None, date.as_deref(), day));
+        assert!(!changed_since(modified.as_deref(), Some("today"), day));
+
+        let dir = tempfile::tempdir().unwrap();
+        let part = dir.path().join("f.part");
+        std::fs::write(&part, b"12345").unwrap();
+        let old = std::time::SystemTime::now() - day * 8;
+        let file = std::fs::File::options().write(true).open(&part).unwrap();
+        file.set_modified(old).unwrap();
+        drop(file);
+        let rest = ResponseTemplate::new(206)
+            .insert_header("content-range", "bytes 5-9/10")
+            .insert_header("last-modified", on(18).as_str())
+            .insert_header("date", on(25).as_str());
+        let server = answering(rest.set_body_bytes("67890")).await;
+        let (progress, cancel) = (Progress::default(), CancellationToken::new());
+        let got = fetcher(0)
+            .fetch_with(&server.uri(), &part, "f", &[], None, &progress, &cancel)
+            .await;
+        let refused = Err(FetchError::Network("resume refused, starting over".into()));
+        assert_eq!(got, refused);
+        assert!(!part.exists());
     }
 
     #[tokio::test]
@@ -711,6 +1055,7 @@ mod tests {
                 &part,
                 "f.bin",
                 &headers,
+                None,
                 &progress,
                 &CancellationToken::new(),
             )

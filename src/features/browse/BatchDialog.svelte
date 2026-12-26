@@ -17,7 +17,11 @@
     'https://pawchive.pw/fanbox/user/.../post/...',
   ].join(String.fromCharCode(10));
   let parsed = $state<ParsedLink[]>([]);
+  /** Searches of a whole site are among them: these go another way. */
+  let searches = $state(false);
   let other = $state(0);
+  /** Addresses of the sites that lead to nothing to download. */
+  let useless = $state(0);
   let mode = $state<DownloadMode>(app.settings.downloadMode);
   let busy = $state(false);
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -28,6 +32,8 @@
     timer = setTimeout(() => {
       if (!text.trim()) {
         parsed = [];
+        searches = false;
+        useless = 0;
         other = 0;
         return;
       }
@@ -37,8 +43,12 @@
       ).length;
       void api
         .parseLinks(text)
-        .then((links) => (parsed = links.filter((l) => l.ref.kind !== 'other')))
-        .catch(() => (parsed = []));
+        .catch(() => [])
+        .then((links) => {
+          parsed = links.filter((l) => l.ref.kind === 'post' || l.ref.kind === 'creator');
+          searches = links.some((l) => l.ref.kind === 'listing');
+          useless = links.filter((l) => l.ref.kind === 'other').length;
+        });
     }, 180);
   });
 
@@ -64,8 +74,9 @@
 
   async function queue() {
     busy = true;
+    const asked = batch.text;
     try {
-      const results = await api.queueLinks(batch.text, { mode });
+      const results = await api.queueLinks(asked, { mode });
       const added = new Set(results.filter((r) => r.jobId && !r.duplicate).map((r) => r.jobId));
       const already = results.some((r) => r.duplicate);
       const showQueue = { label: t('nav.downloads'), run: () => go('downloads') };
@@ -80,11 +91,12 @@
           t('batch.failed', { count: failed.length, error: describeError(failed[0]?.error) }),
           'warning',
         );
-        // Nothing went in: the links stay so they can be fixed or tried again.
-        if (!added.size && !already) return;
       }
-      batch.close();
-      batch.text = '';
+      // Links typed since are for the next time.
+      if (batch.text !== asked) return;
+      // What did not go in stays, to be fixed or tried again.
+      batch.text = failed.map((r) => r.url).join('\n');
+      if (!failed.length) batch.close();
     } catch (e) {
       toast(describeError(e), 'error');
     } finally {
@@ -106,6 +118,7 @@
   <textarea
     class="links selectable"
     data-focus
+    aria-label={t('batch.title')}
     rows="8"
     spellcheck="false"
     placeholder={PLACEHOLDER}
@@ -113,30 +126,45 @@
   <div class="row">
     <span class="summary mono-num">
       {#if parsed.length}
-        <Icon name="account" />{t('batch.creators', { count: creators })}
-        <Icon name="document" />{t('batch.posts', { count: posts })}
+        <span class="count"><Icon name="account" />{t('batch.creators', { count: creators })}</span>
+        <span class="count"><Icon name="document" />{t('batch.posts', { count: posts })}</span>
       {:else}
         {t('batch.none')}
       {/if}
       {#if other}<span class="other">{t('batch.other', { count: other })}</span>{/if}
+      {#if useless}<span class="other">{t('batch.useless', { count: useless })}</span>{/if}
     </span>
     <Button size="sm" variant="ghost" icon="fileImport" onclick={importFile}>
       {t('batch.importFile')}
     </Button>
   </div>
+  {#if searches}<p class="other">{t('error.unsupported')}</p>{/if}
   <Segmented
     label={t('options.mode')}
     size="sm"
+    pairs="narrow"
     bind:value={mode}
     options={[
       { value: 'individual', label: t('options.individual'), icon: 'layers' },
       { value: 'zip', label: t('options.zip'), icon: 'folderZip' },
+      { value: 'cbz', label: t('options.comic'), icon: 'image' },
       { value: 'thumbnails', label: t('options.thumbnails'), icon: 'thumbnails' },
+      { value: 'links', label: t('options.linkList'), icon: 'link' },
     ]}
   />
+  {#if mode === 'links' || mode === 'cbz'}
+    <p class="mode-hint">
+      {t(mode === 'cbz' ? 'options.comicHint' : 'options.linkListHint')}
+    </p>
+  {/if}
 </Dialog>
 
 <style>
+  .mode-hint {
+    margin: 10px 0 0;
+    font-size: var(--fs-sm);
+    color: var(--text-dim);
+  }
   .links {
     width: 100%;
     resize: vertical;
@@ -158,23 +186,35 @@
   }
   .row {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
     gap: 12px;
   }
   .other {
-    margin-left: 10px;
     color: var(--warning);
+  }
+  .links::placeholder {
+    color: var(--text-dim);
   }
   .summary {
     display: inline-flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 6px;
+    gap: 6px 16px;
     font-size: var(--fs-sm);
     color: var(--text-dim);
   }
-  .summary :global(.icon:not(:first-child)) {
-    margin-left: 10px;
+  .count {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  /* In a low window the choices below need the room more. */
+  @media (max-height: 740px) {
+    .links {
+      height: 84px;
+      min-height: 84px;
+    }
   }
 </style>

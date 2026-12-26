@@ -1,8 +1,8 @@
 <script lang="ts">
   import { describeError } from '../../ui/state/errors';
   import { onMount } from 'svelte';
-  import { api, inTauri, pickFolder, pickFile, pickSavePath } from '../../lib/api';
-  import { openTextFile, saveTextFile, stamp } from '../../lib/files';
+  import { api, errorText, inTauri, pickFolder, pickFile, pickSavePath } from '../../lib/api';
+  import { openTextFile, stamp } from '../../lib/files';
   import { LANGUAGE_NAMES } from '../../lib/i18n';
   import {
     buildArchivePath,
@@ -41,6 +41,7 @@
   } from '../../ui/state/device.svelte';
   import { router } from '../../ui/state/router.svelte';
   import { isHandLook, LOOK_INFO } from '../../ui/looks/looks';
+  import { exportText } from '../../ui/state/save';
   import { toast } from '../../ui/state/toasts.svelte';
   import Button from '../../ui/components/Button.svelte';
   import ColorField from '../../ui/components/ColorField.svelte';
@@ -94,8 +95,7 @@
     `${s.downloadDir}${sep}${buildArchivePath(s.folderTemplate, s.archiveTemplate, withoutWords(SAMPLE, s.nameRemove)).replaceAll('/', sep)}`,
   );
 
-  const GB = (n: number) =>
-    n === 0 ? t('settings.unlimited') : `${(n / 1024).toLocaleString()} GB`;
+  const GB = (n: number) => (n === 0 ? t('settings.unlimited') : `${fmt.number(n / 1024)} GB`);
   const SPEEDS = [0, 512, 1024, 2048, 5120, 10240, 25600];
   const speedLabel = (kb: number) =>
     kb === 0 ? t('settings.unlimited') : `${fmt.bytes(kb * 1024)}/s`;
@@ -219,16 +219,22 @@
     try {
       const r = await api.importBackup(path);
       toast(t('settings.backupRestored', r), 'success');
-    } catch {
-      toast(t('settings.backupInvalid'), 'error');
+    } catch (e) {
+      const why = errorText(e);
+      const said =
+        why === 'not-a-backup'
+          ? t('settings.backupInvalid')
+          : why === 'too-large'
+            ? t('settings.backupTooLarge')
+            : describeError(e);
+      toast(said, 'error');
     }
   }
 
   async function exportFile() {
-    const path = await saveTextFile(
+    const path = await exportText(
       `pawchive-downloader-settings-${stamp()}.json`,
       `${JSON.stringify(s, null, 2)}\n`,
-      t('common.export'),
     );
     if (path) toast(t('settings.exported'), 'success');
   }
@@ -341,7 +347,7 @@
     ['Ctrl+V', 'shortcut.paste'],
     ['Ctrl+Shift+B', 'shortcut.batch'],
     ['Ctrl+B', 'shortcut.sidebar'],
-    ['Ctrl+1 ... Ctrl+9', 'shortcut.pages'],
+    ['Ctrl+1 ... 9', 'shortcut.pages'],
     ['Ctrl+,', 'shortcut.settings'],
     ['Ctrl+F', 'shortcut.search'],
     ['Alt+Left / Right', 'shortcut.history'],
@@ -448,6 +454,7 @@
             class="theme-swatch"
             data-preview={theme}
             class:active={s.theme === theme}
+            aria-pressed={s.theme === theme}
             onclick={() => set('theme', theme as Settings['theme'])}
           >
             <span class="preview">
@@ -475,6 +482,7 @@
             type="button"
             class="accent"
             class:active={s.accent === color}
+            aria-pressed={s.accent === color}
             style="--c:{color}"
             aria-label={color}
             onclick={() => set('accent', color)}
@@ -539,11 +547,13 @@
       <Segmented
         label={t('settings.mode')}
         size="sm"
+        pairs="narrow"
         value={s.downloadMode}
         onchange={(v) => set('downloadMode', v)}
         options={[
           { value: 'individual', label: t('options.individual'), icon: 'layers' },
           { value: 'zip', label: t('options.zip'), icon: 'folderZip' },
+          { value: 'cbz', label: t('options.comic'), icon: 'image' },
           { value: 'thumbnails', label: t('options.thumbnails'), icon: 'thumbnails' },
         ]}
       />
@@ -666,6 +676,25 @@
         onchange={(v) => set('skipDownloaded', v)}
       />
     </SettingRow>
+    <SettingRow
+      label={t('settings.completeFolders')}
+      description={t('settings.completeFoldersHint')}
+    >
+      <Switch
+        label={t('settings.completeFolders')}
+        checked={s.completeFolders}
+        disabled={!s.skipDownloaded}
+        onchange={(v) => set('completeFolders', v)}
+      />
+    </SettingRow>
+    <SettingRow label={t('settings.stopAtKnown')} description={t('settings.stopAtKnownHint')}>
+      <Switch
+        label={t('settings.stopAtKnown')}
+        checked={s.stopAtKnown}
+        disabled={!s.skipDownloaded}
+        onchange={(v) => set('stopAtKnown', v)}
+      />
+    </SettingRow>
     <SettingRow label={t('settings.verifyHashes')} description={t('settings.verifyHashesHint')}>
       <Switch
         label={t('settings.verifyHashes')}
@@ -690,6 +719,13 @@
         label={t('settings.outsideLinks')}
         checked={s.downloadOutsideLinks}
         onchange={(v) => set('downloadOutsideLinks', v)}
+      />
+    </SettingRow>
+    <SettingRow label={t('settings.commentLinks')} description={t('settings.commentLinksHint')}>
+      <Switch
+        label={t('settings.commentLinks')}
+        checked={s.linksInComments}
+        onchange={(v) => set('linksInComments', v)}
       />
     </SettingRow>
     <SettingRow label={t('settings.extract')} description={t('settings.extractHint')}>
@@ -753,6 +789,20 @@
         label={t('settings.announcements')}
         checked={s.saveAnnouncements}
         onchange={(v) => set('saveAnnouncements', v)}
+      />
+    </SettingRow>
+    <SettingRow label={t('settings.older')} description={t('settings.olderHint')}>
+      <Switch
+        label={t('settings.older')}
+        checked={s.saveOlder}
+        onchange={(v) => set('saveOlder', v)}
+      />
+    </SettingRow>
+    <SettingRow label={t('settings.postDates')} description={t('settings.postDatesHint')}>
+      <Switch
+        label={t('settings.postDates')}
+        checked={s.postDates}
+        onchange={(v) => set('postDates', v)}
       />
     </SettingRow>
     <SettingRow label={t('settings.categories')} description={t('settings.categoriesHint')} stacked>
@@ -888,7 +938,7 @@
       <p class="note"><Icon name="shieldLock" />{` ${t('proxy.torHint')}`}</p>
     {/if}
     <SettingRow label={t('settings.userAgent')} description={t('settings.userAgentHint')}>
-      <code class="ua selectable">{app.info?.userAgent}</code>
+      <code class="ua selectable" data-tip={app.info?.userAgent}>{app.info?.userAgent}</code>
     </SettingRow>
   </SettingSection>
 
@@ -1016,6 +1066,7 @@
       <Segmented
         label={t('settings.logLevel')}
         size="sm"
+        pairs="narrow"
         value={s.logLevel}
         onchange={(v) => set('logLevel', v)}
         options={[
@@ -1397,6 +1448,7 @@
   }
   .accents {
     display: flex;
+    flex-wrap: wrap;
     gap: 3px;
     align-items: center;
   }

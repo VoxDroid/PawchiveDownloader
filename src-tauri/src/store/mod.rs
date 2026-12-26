@@ -4,7 +4,7 @@
 
 pub mod records;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use parking_lot::Mutex;
@@ -12,15 +12,17 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::{de::DeserializeOwned, Serialize};
 
 use crate::gallery::fold_path;
-use crate::jobs::model::{Item, ItemStatus, Job};
+use crate::jobs::extract::is_there;
+use crate::jobs::model::{Item, ItemStatus, Job, PostRef};
 use records::{Favorite, HistoryEntry, WatchEntry};
 
 pub struct Store {
     conn: Mutex<Connection>,
-    /// Rows of the queue and the watchlist that could not be read (written
-    /// by a newer version, say), as `table:id`. They are left in place when
-    /// the table is saved, instead of being deleted with it.
-    unreadable: Mutex<HashSet<String>>,
+    /// Rows of the queue and the watchlist that were read or written here, as
+    /// `table:id`. Only these are deleted when they are no longer in a list that
+    /// is saved: others could not be read (written by a newer version, or
+    /// the disk failed just then) and stay.
+    read: Mutex<HashSet<String>>,
 }
 
 #[derive(Debug, Clone, Copy, Default, serde::Serialize)]
@@ -44,15 +46,46 @@ CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY, position INTEGER NOT NULL, data TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS files (hash TEXT PRIMARY KEY, post TEXT NOT NULL, path TEXT NOT NULL, at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS names (path TEXT PRIMARY KEY, post TEXT NOT NULL) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS file_copies (hash TEXT NOT NULL, post TEXT NOT NULL, path TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (hash, post, path)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS posts (key TEXT PRIMARY KEY, title TEXT NOT NULL, at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS history (id TEXT PRIMARY KEY, finished_at INTEGER NOT NULL, data TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS history_finished ON history (finished_at);
 CREATE TABLE IF NOT EXISTS watch (key TEXT PRIMARY KEY, position INTEGER NOT NULL, data TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS favorites (key TEXT PRIMARY KEY, added_at INTEGER NOT NULL, data TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS seen (key TEXT PRIMARY KEY, at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS gone (hash TEXT PRIMARY KEY, at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS texts (post TEXT PRIMARY KEY, kinds TEXT NOT NULL) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS job_items (n INTEGER PRIMARY KEY AUTOINCREMENT, job TEXT NOT NULL, item TEXT NOT NULL, data TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS job_items_job ON job_items (job);
 ";
 
+/// What can be saved with the files of a post.
+pub const TEXT_KINDS: [&str; 6] = ["text", "html", "metadata", "links", "comments", "outside"];
+
 const OWN: &str = "INSERT INTO names (path, post) VALUES (?1, ?2) ON CONFLICT(path) DO UPDATE SET post = excluded.post";
+
+/// The kinds of text saved with a post (see `Store::texts_of`).
+fn texts_in(conn: &Connection, post: &str) -> rusqlite::Result<HashSet<String>> {
+    let kinds = conn
+        .prepare_cached("SELECT kinds FROM texts WHERE post = ?1")
+        .and_then(|mut s| s.query_row([post], |r| r.get::<_, String>(0)).optional())?;
+    if let Some(kinds) = kinds {
+        return Ok(kinds.split_whitespace().map(str::to_string).collect());
+    }
+    let before = conn
+        .prepare_cached("SELECT 1 FROM posts WHERE key = ?1")
+        .and_then(|mut s| s.exists([post]))?;
+    let all = TEXT_KINDS.iter().filter(|_| before);
+    Ok(all.map(|k| k.to_string()).collect())
+}
+
+fn write_texts(conn: &Connection, post: &str, kinds: &HashSet<String>) -> rusqlite::Result<()> {
+    let mut kinds: Vec<&str> = kinds.iter().map(String::as_str).collect();
+    kinds.sort_unstable();
+    conn.prepare_cached("INSERT OR REPLACE INTO texts (post, kinds) VALUES (?1, ?2)")
+        .and_then(|mut s| s.execute([post, &kinds.join(" ")]))
+        .map(|_| ())
+}
 
 /// A downloaded file the library remembers.
 #[derive(Debug, Clone, PartialEq)]
@@ -63,8 +96,11 @@ pub struct KnownFile {
     pub path: String,
 }
 
+/// Items by their job's id.
+pub type Noted = HashMap<String, Vec<Item>>;
+
 /// The end of the year 9999, in milliseconds.
-const LAST_TIME: i64 = 253_402_300_799_999;
+pub const LAST_TIME: i64 = 253_402_300_799_999;
 
 impl Store {
     pub fn open(path: &Path) -> Result<Self> {
@@ -76,24 +112,29 @@ impl Store {
     }
 
     /// Opens the library; when the file is not a database SQLite can read
-    /// (damaged on disk), it and its journal are moved aside, renamed with
-    /// the time, and a new library is started. Returns where they went.
+    /// (damaged on disk, or a part of it), it and its journal are moved aside,
+    /// renamed with the time, and a new library is started with what can still
+    /// be read of it. Returns where they went.
     /// Anything else (a locked or unreadable file) is an error as before:
     /// only a file that cannot be read at all is set aside.
     pub fn open_or_set_aside(path: &Path) -> Result<(Self, Option<PathBuf>)> {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir).map_err(err)?;
         }
-        let e = match Connection::open(path).and_then(Self::init_raw) {
-            Ok(store) => return Ok((store, None)),
-            Err(e) => e,
-        };
-        let damaged = matches!(
-            e.sqlite_error_code(),
-            Some(rusqlite::ErrorCode::NotADatabase | rusqlite::ErrorCode::DatabaseCorrupt)
-        );
-        if !damaged {
-            return Err(err(e));
+        match Connection::open(path).and_then(Self::init_raw) {
+            Ok(store) if store.is_whole() => return Ok((store, None)),
+            // Read on, a list would seem empty, and the settings (the proxy, too)
+            // as if none had ever been made.
+            Ok(_) => {}
+            Err(e) => {
+                let damaged = matches!(
+                    e.sqlite_error_code(),
+                    Some(rusqlite::ErrorCode::NotADatabase | rusqlite::ErrorCode::DatabaseCorrupt)
+                );
+                if !damaged {
+                    return Err(err(e));
+                }
+            }
         }
         let stamp = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -102,7 +143,7 @@ impl Store {
         let name = path.file_name().unwrap_or_default().to_string_lossy();
         let aside = path.with_file_name(format!("{name}.damaged-{stamp}"));
         std::fs::rename(path, &aside).map_err(err)?;
-        for journal in ["-wal", "-shm"] {
+        for journal in ["-wal", "-shm", "-journal"] {
             let from = path.with_file_name(format!("{name}{journal}"));
             if from.exists() {
                 let _ = std::fs::rename(
@@ -112,7 +153,53 @@ impl Store {
             }
         }
         seam!("set-aside", path.display());
-        Ok((Self::open(path)?, Some(aside)))
+        let store = Self::open(path)?;
+        store.take_over(&aside);
+        Ok((store, Some(aside)))
+    }
+
+    /// Whether every page of the file can be read.
+    fn is_whole(&self) -> bool {
+        let sql = "PRAGMA quick_check(1)";
+        let said = self
+            .conn
+            .lock()
+            .query_row(sql, [], |r| r.get::<_, String>(0));
+        said.is_ok_and(|s| s == "ok")
+    }
+
+    /// Copies the tables of a damaged library that can still be read, each whole
+    /// or not at all.
+    fn take_over(&self, damaged: &Path) {
+        let conn = self.conn.lock();
+        let path = damaged.to_string_lossy();
+        if conn.execute("ATTACH ?1 AS old", [path]).is_err() {
+            return;
+        }
+        let take = |table: &str| {
+            let sql = format!("INSERT OR IGNORE INTO {table} SELECT * FROM old.{table}");
+            conn.execute(&sql, []).is_ok()
+        };
+        // Without the settings nothing goes on by itself: it could go around
+        // the proxy.
+        if take("kv") && take("jobs") {
+            take("job_items");
+        }
+        for table in [
+            "files",
+            "names",
+            "file_copies",
+            "posts",
+            "history",
+            "watch",
+            "favorites",
+            "seen",
+            "gone",
+            "texts",
+        ] {
+            take(table);
+        }
+        let _ = conn.execute("DETACH old", []);
     }
 
     pub fn in_memory() -> Self {
@@ -129,20 +216,24 @@ impl Store {
         conn.execute_batch(SCHEMA)?;
         Ok(Self {
             conn: Mutex::new(conn),
-            unreadable: Mutex::new(HashSet::new()),
+            read: Mutex::new(HashSet::new()),
         })
     }
 
     // ------------------------------------------------------------ key/value
 
     pub fn get<T: DeserializeOwned>(&self, key: &str) -> Option<T> {
+        self.read_value(key).ok().flatten()
+    }
+
+    /// Like `get`, but an error when it cannot be read now, so nobody takes
+    /// that for a value never set.
+    pub fn read_value<T: DeserializeOwned>(&self, key: &str) -> Result<Option<T>> {
+        let sql = "SELECT value FROM kv WHERE key = ?1";
         let conn = self.conn.lock();
-        let text: Option<String> = conn
-            .query_row("SELECT value FROM kv WHERE key = ?1", [key], |r| r.get(0))
-            .optional()
-            .ok()
-            .flatten();
-        text.and_then(|t| serde_json::from_str(&t).ok())
+        let text = conn.query_row(sql, [key], |r| r.get::<_, String>(0));
+        let text = text.optional().map_err(err)?;
+        Ok(text.and_then(|t| serde_json::from_str(&t).ok()))
     }
 
     pub fn get_raw(&self, key: &str) -> Option<serde_json::Value> {
@@ -161,7 +252,50 @@ impl Store {
     // ----------------------------------------------------------------- jobs
 
     pub fn load_jobs(&self) -> Vec<Job> {
-        self.list_keyed("jobs", "SELECT id, data FROM jobs ORDER BY position")
+        self.read_jobs().map(|(jobs, _)| jobs).unwrap_or_default()
+    }
+
+    /// The saved queue, with what was noted of its items since, and the items
+    /// noted that are not in their job (it was still being looked up).
+    pub fn read_jobs(&self) -> Result<(Vec<Job>, Noted)> {
+        let mut jobs: Vec<Job> =
+            self.list_keyed("jobs", "SELECT id, data FROM jobs ORDER BY position")?;
+        let mut noted: HashMap<String, HashMap<String, Item>> = HashMap::new();
+        for (job, data) in self.rows("SELECT job, data FROM job_items ORDER BY n")? {
+            if let Ok(item) = serde_json::from_str::<Item>(&data) {
+                noted.entry(job).or_default().insert(item.id.clone(), item);
+            }
+        }
+        let mut left = HashMap::new();
+        for job in &mut jobs {
+            let Some(mut noted) = noted.remove(&job.id) else {
+                continue;
+            };
+            for item in &mut job.items {
+                if let Some(now) = noted.remove(&item.id) {
+                    *item = now;
+                }
+            }
+            left.insert(job.id.clone(), noted.into_values().collect());
+        }
+        Ok((jobs, left))
+    }
+
+    /// Notes how an item of a job is now, without the rest of the job. Gives
+    /// the number of the note.
+    pub fn note_item(&self, job: &str, item: &Item) -> Result<i64> {
+        let data = serde_json::to_string(item).map_err(err)?;
+        let conn = self.conn.lock();
+        conn.prepare_cached("INSERT INTO job_items (job, item, data) VALUES (?1, ?2, ?3)")
+            .and_then(|mut s| s.insert(params![job, item.id, data]))
+            .map_err(err)
+    }
+
+    /// The number of the last note there is.
+    pub fn last_note(&self) -> i64 {
+        let sql = "SELECT COALESCE(MAX(n), 0) FROM job_items";
+        let conn = self.conn.lock();
+        conn.query_row(sql, [], |r| r.get(0)).unwrap_or_default()
     }
 
     /// Replaces the saved queue in one transaction.
@@ -176,13 +310,20 @@ impl Store {
                 params![job.id, i as i64, data],
             )
             .map_err(err)?;
+            self.read.lock().insert(format!("jobs:{}", job.id));
         }
         tx.commit().map_err(err)
     }
 
     /// Writes only the jobs that changed, keeps the order and drops the
-    /// jobs no longer in the queue, in one transaction.
-    pub fn sync_jobs(&self, order: &[String], changed: &[(String, String)]) -> Result<()> {
+    /// jobs no longer in the queue, in one transaction. The notes up to `noted`
+    /// are in the jobs written.
+    pub fn sync_jobs(
+        &self,
+        order: &[String],
+        changed: &[(String, String)],
+        noted: i64,
+    ) -> Result<()> {
         let mut conn = self.conn.lock();
         let tx = conn.transaction().map_err(err)?;
         {
@@ -191,11 +332,18 @@ impl Store {
                     "INSERT INTO jobs (id, position, data) VALUES (?1, 0, ?2) ON CONFLICT(id) DO UPDATE SET data = excluded.data",
                 )
                 .map_err(err)?;
+            let mut over = tx
+                .prepare_cached("DELETE FROM job_items WHERE job = ?1 AND n <= ?2")
+                .map_err(err)?;
+            let mut read = self.read.lock();
             for (id, json) in changed {
                 upsert.execute(params![id, json]).map_err(err)?;
+                over.execute(params![id, noted]).map_err(err)?;
+                read.insert(format!("jobs:{id}"));
             }
+            // (Where it changes: the whole job would be written with it.)
             let mut position = tx
-                .prepare_cached("UPDATE jobs SET position = ?2 WHERE id = ?1")
+                .prepare_cached("UPDATE jobs SET position = ?2 WHERE id = ?1 AND position <> ?2")
                 .map_err(err)?;
             for (i, id) in order.iter().enumerate() {
                 position.execute(params![id, i as i64]).map_err(err)?;
@@ -206,13 +354,14 @@ impl Store {
                 rows.filter_map(|r| r.ok()).collect()
             };
             let keep: HashSet<&String> = order.iter().collect();
-            let unreadable = self.unreadable.lock();
             for id in existing
                 .iter()
-                .filter(|id| !keep.contains(id) && !unreadable.contains(&format!("jobs:{id}")))
+                .filter(|id| !keep.contains(id) && read.contains(&format!("jobs:{id}")))
             {
-                tx.execute("DELETE FROM jobs WHERE id = ?1", [id])
-                    .map_err(err)?;
+                for gone in ["jobs WHERE id", "job_items WHERE job"] {
+                    tx.execute(&format!("DELETE FROM {gone} = ?1"), [id])
+                        .map_err(err)?;
+                }
             }
         }
         tx.commit().map_err(err)
@@ -241,11 +390,95 @@ impl Store {
             let path = Path::new(&path);
             // A file of another post may have the name by now.
             let owner = names.query_row([fold_path(path)], |r| r.get::<_, String>(0));
-            if path.exists() && owner.map_or(true, |o| o == post) {
+            if is_there(path) && owner.map_or(true, |o| o == post) {
                 found.insert(hash.clone());
             }
         }
         found
+    }
+
+    /// The files among these that a post has itself, not only another one.
+    pub fn known_in(&self, post: &str, hashes: &[String]) -> HashSet<String> {
+        let conn = self.conn.lock();
+        let (Ok(mut saved), Ok(mut names)) = (
+            conn.prepare_cached(
+                "SELECT path FROM files WHERE hash = ?1 AND post = ?2
+                 UNION ALL SELECT path FROM file_copies WHERE hash = ?1 AND post = ?2",
+            ),
+            conn.prepare_cached("SELECT post FROM names WHERE path = ?1"),
+        ) else {
+            return HashSet::new();
+        };
+        // (A file of another post may have the name by now.)
+        let mut here = |path: String| {
+            let path = Path::new(&path);
+            let owner = names.query_row([fold_path(path)], |r| r.get::<_, String>(0));
+            is_there(path) && owner.map_or(true, |o| o == post)
+        };
+        let mut there = |hash: &&String| {
+            let paths = saved.query_map([hash.as_str(), post], |r| r.get::<_, String>(0));
+            paths.is_ok_and(|mut paths| paths.any(|p| p.is_ok_and(&mut here)))
+        };
+        hashes.iter().filter(|h| there(h)).cloned().collect()
+    }
+
+    /// Remembers that a post has a copy of a file, by itself or in an
+    /// archive. The library goes on showing it where it was saved first.
+    pub fn record_copy(&self, hash: &str, post: &str, path: &str, at: i64) -> Result<()> {
+        let path = &native(path);
+        self.conn
+            .lock()
+            .execute(
+                "INSERT OR REPLACE INTO file_copies (hash, post, path, at) VALUES (?1, ?2, ?3, ?4)",
+                params![hash, post, path, at],
+            )
+            .map_err(err)?;
+        self.own(Path::new(path), post)
+    }
+
+    /// A copy goes by its new place once it was moved.
+    pub fn move_copy(&self, from: &Path, to: &Path) -> Result<()> {
+        self.conn
+            .lock()
+            .execute(
+                "UPDATE OR REPLACE file_copies SET path = ?2 WHERE path = ?1",
+                [from, to].map(|p| native(&p.to_string_lossy())),
+            )
+            .map(|_| ())
+            .map_err(err)
+    }
+
+    /// Remembers that a site does not have a file any more (`file` names
+    /// both). What was said before `until` counts no longer and is forgotten.
+    pub fn mark_gone(&self, file: &str, at: i64, until: i64) -> Result<()> {
+        let conn = self.conn.lock();
+        conn.execute("DELETE FROM gone WHERE at < ?1", [until])
+            .and_then(|_| {
+                conn.execute(
+                    "INSERT OR REPLACE INTO gone (hash, at) VALUES (?1, ?2)",
+                    params![file, at],
+                )
+            })
+            .map(|_| ())
+            .map_err(err)
+    }
+
+    /// Whether the site said so since then.
+    pub fn is_gone(&self, file: &str, since: i64) -> bool {
+        self.conn
+            .lock()
+            .prepare_cached("SELECT 1 FROM gone WHERE hash = ?1 AND at >= ?2")
+            .and_then(|mut s| s.exists(params![file, since]))
+            .unwrap_or(false)
+    }
+
+    /// It is asked for again.
+    pub fn forget_gone(&self, file: &str) -> Result<()> {
+        self.conn
+            .lock()
+            .execute("DELETE FROM gone WHERE hash = ?1", [file])
+            .map(|_| ())
+            .map_err(err)
     }
 
     pub fn known_posts(&self, keys: &[String]) -> HashSet<String> {
@@ -275,14 +508,25 @@ impl Store {
 
     /// Forgets what was saved at `path`: it is not there any more.
     pub fn forget_files_at(&self, path: &Path) -> Result<()> {
-        self.conn
-            .lock()
-            .execute(
-                "DELETE FROM files WHERE path = ?1",
-                [path.to_string_lossy()],
-            )
-            .map(|_| ())
-            .map_err(err)
+        let conn = self.conn.lock();
+        let path = path.to_string_lossy();
+        for table in ["files", "file_copies"] {
+            let forget = format!("DELETE FROM {table} WHERE path IN (?1, ?2)");
+            conn.execute(&forget, [&*path, &native(&path)])
+                .map_err(err)?;
+        }
+        Ok(())
+    }
+
+    /// Whether a file at `path` is remembered, by any post.
+    pub fn has_saved(&self, path: &Path) -> bool {
+        let sql = "SELECT 1 FROM files WHERE path IN (?1, ?2)
+                   UNION ALL SELECT 1 FROM file_copies WHERE path IN (?1, ?2)";
+        let path = path.to_string_lossy();
+        let conn = self.conn.lock();
+        conn.prepare_cached(sql)
+            .and_then(|mut s| s.exists([&*path, &native(&path)]))
+            .unwrap_or(false)
     }
 
     /// The post a file name belongs to: the one that took it last. Whether
@@ -391,6 +635,41 @@ impl Store {
             .map_err(err)
     }
 
+    /// The kinds of text saved with a post. Before 2.5.0 nobody wrote them down:
+    /// a post downloaded then counts as having all of them.
+    pub fn texts_of(&self, post: &str) -> HashSet<String> {
+        texts_in(&self.conn.lock(), post).unwrap_or_default()
+    }
+
+    /// Remembers that these kinds are saved with a post, with those it has.
+    pub fn record_texts(&self, post: &str, kinds: &[&str]) -> Result<()> {
+        let conn = self.conn.lock();
+        let mut all = texts_in(&conn, post).map_err(err)?;
+        all.extend(kinds.iter().map(|k| k.to_string()));
+        write_texts(&conn, post, &all).map_err(err)
+    }
+
+    /// What is known of a creator's posts, downloaded or opened, counts for
+    /// the same creator on another site as well.
+    pub fn copy_marks(&self, creator: &str, to: &str) -> Result<()> {
+        let mut conn = self.conn.lock();
+        let tx = conn.transaction().map_err(err)?;
+        // (The keys that start with `creator:` are those before `creator;`.)
+        for (table, key, more) in [
+            ("posts", "key", "title, at"),
+            ("seen", "key", "at"),
+            ("texts", "post", "kinds"),
+        ] {
+            let copy = format!(
+                "INSERT OR IGNORE INTO {table} ({key}, {more})
+                 SELECT ?2 || substr({key}, length(?1) + 1), {more} FROM {table}
+                 WHERE {key} > ?1 || ':' AND {key} < ?1 || ';'"
+            );
+            tx.execute(&copy, params![creator, to]).map_err(err)?;
+        }
+        tx.commit().map_err(err)
+    }
+
     /// Every remembered file.
     pub fn list_known_files(&self) -> Vec<KnownFile> {
         let conn = self.conn.lock();
@@ -428,6 +707,25 @@ impl Store {
         .unwrap_or_default()
     }
 
+    /// Every file that was saved and when, with the copies that are there.
+    pub fn list_saved_files(&self) -> Vec<(KnownFile, i64)> {
+        let mut all = self.list_known_files_with_time();
+        let mut copies: Vec<(KnownFile, i64)> = Vec::new();
+        if let Ok(mut stmt) =
+            (self.conn.lock()).prepare("SELECT hash, post, path, at FROM file_copies")
+        {
+            let rows = stmt.query_map([], |r| {
+                let (hash, post, path) = (r.get(0)?, r.get(1)?, r.get(2)?);
+                Ok((KnownFile { hash, post, path }, r.get(3)?))
+            });
+            copies.extend(rows.into_iter().flatten().flatten());
+        }
+        // (A disk that sleeps takes its time: nobody waits for the library.)
+        copies.retain(|(f, _)| Path::new(&f.path).exists());
+        all.append(&mut copies);
+        all
+    }
+
     /// Where a remembered file was saved.
     pub fn path_of(&self, hash: &str) -> Option<String> {
         self.conn
@@ -450,22 +748,74 @@ impl Store {
             .ok()
     }
 
-    /// Forgets some files and the "downloaded" mark of their posts.
+    /// Forgets some files and the "downloaded" mark of their posts. Nothing of
+    /// their creators counts as complete then.
     pub fn forget_files(&self, hashes: &[String], posts: &[String]) -> Result<()> {
+        let hashes = hashes.iter().map(String::as_str);
+        self.forget(&["DELETE FROM files WHERE hash = ?1"], hashes, posts, false)
+    }
+
+    /// The same for all that is saved at a path (as it was written down, maybe
+    /// in more than one way), and only there.
+    pub fn forget_saved(&self, paths: &[String], posts: &[String]) -> Result<()> {
+        let all = [
+            "DELETE FROM file_copies WHERE path = ?1",
+            "DELETE FROM files WHERE path = ?1",
+        ];
+        // (Texts are in an archive, but beside a file, where they stay.)
+        let archive = |p: &String| p.ends_with(".zip") || p.ends_with(".cbz");
+        let texts_stay = !paths.iter().any(archive);
+        self.forget(&all, paths.iter().map(String::as_str), posts, texts_stay)
+    }
+
+    /// All of it or nothing.
+    fn forget<'a>(
+        &self,
+        what: &[&str],
+        of: impl IntoIterator<Item = &'a str>,
+        posts: &[String],
+        texts_stay: bool,
+    ) -> Result<()> {
         let mut conn = self.conn.lock();
         let tx = conn.transaction().map_err(err)?;
         {
-            let mut files = tx
-                .prepare("DELETE FROM files WHERE hash = ?1")
-                .map_err(err)?;
-            for h in hashes {
-                files.execute([h]).map_err(err)?;
+            for one in of {
+                for what in what {
+                    tx.execute(what, [one]).map_err(err)?;
+                }
+            }
+            // The texts of a post are taken to be gone with the last of its files.
+            // Of one that has some left they are noted now, as nothing says any
+            // more that it was downloaded.
+            let mut having: HashSet<String> = HashSet::new();
+            if !posts.is_empty() {
+                let sql = "SELECT post FROM files UNION SELECT post FROM file_copies";
+                let mut stmt = tx.prepare(sql).map_err(err)?;
+                let rows = stmt.query_map([], |r| r.get(0));
+                having.extend(rows.into_iter().flatten().flatten());
+            }
+            for post in posts {
+                let texts = match texts_stay || having.contains(post) {
+                    true => texts_in(&tx, post).and_then(|t| write_texts(&tx, post, &t)),
+                    false => tx
+                        .execute("DELETE FROM texts WHERE post = ?1", [post])
+                        .map(|_| ()),
+                };
+                texts.map_err(err)?;
             }
             let mut marks = tx
                 .prepare("DELETE FROM posts WHERE key = ?1")
                 .map_err(err)?;
+            let mut whole = tx
+                .prepare("DELETE FROM kv WHERE substr(key, 1, length(?1)) = ?1")
+                .map_err(err)?;
             for k in posts {
                 marks.execute([k]).map_err(err)?;
+                if let Some(p) = PostRef::from_key(k) {
+                    let of = serde_json::json!([p.service, p.creator_id]).to_string();
+                    let of = format!("whole:{},", of.trim_end_matches(']'));
+                    whole.execute([of]).map_err(err)?;
+                }
             }
         }
         tx.commit().map_err(err)
@@ -474,7 +824,9 @@ impl Store {
     pub fn forget_known(&self) -> Result<()> {
         self.conn
             .lock()
-            .execute_batch("DELETE FROM files; DELETE FROM posts; DELETE FROM names;")
+            .execute_batch(
+                "DELETE FROM files; DELETE FROM file_copies; DELETE FROM posts; DELETE FROM names; DELETE FROM gone; DELETE FROM texts; DELETE FROM kv WHERE key LIKE 'whole:%';",
+            )
             .map_err(err)
     }
 
@@ -536,13 +888,19 @@ impl Store {
     // ------------------------------------------------------------ watchlist
 
     pub fn list_watch(&self) -> Vec<WatchEntry> {
+        self.read_watch().unwrap_or_default()
+    }
+
+    /// The watchlist, to be changed: an error when it cannot be read now, so
+    /// nobody takes that for an empty one.
+    pub fn read_watch(&self) -> Result<Vec<WatchEntry>> {
         self.list_keyed("watch", "SELECT key, data FROM watch ORDER BY position")
     }
 
     pub fn save_watch(&self, entries: &[WatchEntry]) -> Result<()> {
-        // Always the database first, then `unreadable` (as `sync_jobs`).
+        // Always the database first, then `read` (as `sync_jobs`).
         let mut conn = self.conn.lock();
-        let mut unreadable = self.unreadable.lock();
+        let mut read = self.read.lock();
         let tx = conn.transaction().map_err(err)?;
         let existing: Vec<String> = {
             let mut stmt = tx.prepare("SELECT key FROM watch").map_err(err)?;
@@ -551,7 +909,7 @@ impl Store {
         };
         for key in existing
             .iter()
-            .filter(|k| !unreadable.contains(&format!("watch:{k}")))
+            .filter(|k| read.contains(&format!("watch:{k}")))
         {
             tx.execute("DELETE FROM watch WHERE key = ?1", [key])
                 .map_err(err)?;
@@ -566,7 +924,7 @@ impl Store {
         }
         tx.commit().map_err(err)?;
         for e in entries {
-            unreadable.remove(&format!("watch:{}", e.key));
+            read.insert(format!("watch:{}", e.key));
         }
         Ok(())
     }
@@ -669,28 +1027,28 @@ impl Store {
         }
     }
 
-    /// Rows of `table` (`SELECT id, data`) that can be read; the others are
-    /// noted, so saving the table keeps them.
-    fn list_keyed<T: DeserializeOwned>(&self, table: &str, sql: &str) -> Vec<T> {
-        let rows: Vec<(String, String)> = {
-            let conn = self.conn.lock();
-            let Ok(mut stmt) = conn.prepare(sql) else {
-                return vec![];
-            };
-            stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
-                .map(|rows| rows.filter_map(|r| r.ok()).collect())
-                .unwrap_or_default()
-        };
-        let mut unreadable = self.unreadable.lock();
-        rows.into_iter()
-            .filter_map(|(id, data)| match serde_json::from_str(&data) {
-                Ok(value) => Some(value),
-                Err(_) => {
-                    unreadable.insert(format!("{table}:{id}"));
-                    None
-                }
+    /// The rows of `SELECT id, data`; an error when the disk fails.
+    fn rows(&self, sql: &str) -> Result<Vec<(String, String)>> {
+        let conn = self.conn.lock();
+        let mut stmt = conn.prepare(sql).map_err(err)?;
+        let text = |r: &rusqlite::Row, i| r.get::<_, String>(i).unwrap_or_default();
+        let rows = stmt.query_map([], |r| Ok((text(r, 0), text(r, 1))));
+        rows.and_then(|rows| rows.collect()).map_err(err)
+    }
+
+    /// Rows of `table` (`SELECT id, data`) that can be read. They are noted:
+    /// saving the table removes no others.
+    fn list_keyed<T: DeserializeOwned>(&self, table: &str, sql: &str) -> Result<Vec<T>> {
+        let rows = self.rows(sql)?;
+        let mut read = self.read.lock();
+        Ok(rows
+            .into_iter()
+            .filter_map(|(id, data)| {
+                let value = serde_json::from_str(&data).ok()?;
+                read.insert(format!("{table}:{id}"));
+                Some(value)
             })
-            .collect()
+            .collect())
     }
 
     fn list_json<T: DeserializeOwned>(&self, sql: &str) -> Vec<T> {
@@ -708,6 +1066,11 @@ impl Store {
     }
 }
 
+/// A path with the slashes of this system, as it is looked for later.
+fn native(path: &str) -> String {
+    path.replace('/', std::path::MAIN_SEPARATOR_STR)
+}
+
 #[cfg(test)]
 mod tests {
     use super::records::*;
@@ -717,6 +1080,27 @@ mod tests {
         /// Runs SQL on the library, to damage it for a test.
         pub(crate) fn sql(&self, sql: &str) {
             self.conn.lock().execute_batch(sql).unwrap();
+        }
+
+        /// Makes reading `table` fail, as a failing disk does, or work again.
+        pub(crate) fn break_reads(&self, table: &str, broken: bool) {
+            let away = format!("{table}_away");
+            let (from, to) = match broken {
+                true => (table, &away[..]),
+                false => (&away[..], table),
+            };
+            self.sql(&format!("ALTER TABLE {from} RENAME TO {to}"));
+        }
+
+        /// Leaves no room for more in `table`, or makes some again.
+        pub(crate) fn fill(&self, table: &str, full: bool) {
+            self.sql(&match full {
+                true => format!(
+                    "CREATE TRIGGER full_{table} BEFORE INSERT ON {table}
+                     BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END"
+                ),
+                false => format!("DROP TRIGGER full_{table}"),
+            });
         }
 
         /// Refuses every change to `table`.
@@ -751,6 +1135,141 @@ mod tests {
         assert_eq!(owner().as_deref(), Some("patreon:7:3"));
         store.forget_known().unwrap();
         assert_eq!(owner(), None);
+    }
+
+    fn kinds(store: &Store, post: &str) -> Vec<String> {
+        let mut kinds: Vec<_> = store.texts_of(post).into_iter().collect();
+        kinds.sort();
+        kinds
+    }
+
+    #[test]
+    fn the_texts_saved_with_a_post_are_remembered() {
+        let store = Store::in_memory();
+        let (old, new) = ("patreon:7:1", "patreon:7:2");
+        let mut all = TEXT_KINDS;
+        all.sort();
+        // Downloaded before it was noted: all of them count as saved.
+        store.record_post(old, "Old", 1).unwrap();
+        assert_eq!(kinds(&store, old), all);
+        assert!(kinds(&store, new).is_empty());
+        store.record_texts(new, &["text"]).unwrap();
+        store.record_texts(new, &[]).unwrap();
+        store.record_texts(new, &["links"]).unwrap();
+        store.record_post(new, "New", 1).unwrap();
+        assert_eq!(kinds(&store, new), ["links", "text"]);
+        // On another site it has what it has here.
+        store.copy_marks("patreon:7", "patreon@kemono:7").unwrap();
+        assert_eq!(kinds(&store, "patreon@kemono:7:1"), all);
+        assert_eq!(kinds(&store, "patreon@kemono:7:2"), ["links", "text"]);
+        // One file is forgotten: the texts are beside those that are left.
+        for (hash, post) in [("a", old), ("b", old), ("c", new)] {
+            store
+                .record_file(hash, post, &format!("/{hash}"), 1)
+                .unwrap();
+        }
+        store.record_copy("a", new, "/copy", 1).unwrap();
+        let posts = [old.to_string(), new.to_string()];
+        store
+            .forget_files(&["a".into(), "c".into()], &posts)
+            .unwrap();
+        assert!(store.known_posts(&posts).is_empty());
+        assert_eq!(kinds(&store, old), all);
+        assert_eq!(kinds(&store, new), ["links", "text"]);
+        // The last one: they went with it.
+        store.forget_files(&["b".into()], &posts[..1]).unwrap();
+        assert!(kinds(&store, old).is_empty());
+        // A damaged file leaves the texts beside it, an archive takes them along.
+        for (path, left) in [("/a.png", 2), ("/a.zip", 0)] {
+            store.forget_files(&["a".into(), "b".into()], &[]).unwrap();
+            store.sql("DELETE FROM file_copies");
+            store.record_file("d", new, path, 1).unwrap();
+            store.forget_saved(&[path.into()], &posts[1..]).unwrap();
+            assert_eq!(kinds(&store, new).len(), left, "{path}");
+        }
+        store.record_texts(new, &["text"]).unwrap();
+        store.forget_known().unwrap();
+        assert!(kinds(&store, new).is_empty());
+        store.sql("DROP TABLE posts");
+        assert!(store.record_texts("patreon:7:3", &[]).is_err());
+        store.sql("DROP TABLE texts");
+        assert!(kinds(&store, new).is_empty());
+        assert!(store.record_texts(new, &[]).is_err());
+        assert!(store.forget_files(&[], &posts).is_err());
+    }
+
+    #[test]
+    fn a_value_that_cannot_be_read_is_no_missing_one() {
+        let store = Store::in_memory();
+        store.set("a", &1).unwrap();
+        assert_eq!(store.read_value("a"), Ok(Some(1)));
+        assert_eq!(store.read_value::<i32>("b"), Ok(None));
+        assert_eq!(store.read_value::<String>("a"), Ok(None));
+        store.break_reads("kv", true);
+        assert!(store.read_value::<i32>("a").is_err());
+        assert_eq!(store.get::<i32>("a"), None);
+    }
+
+    #[test]
+    fn a_zip_that_was_unpacked_and_deleted_is_there() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::in_memory();
+        let zip = dir.path().join("pack.zip");
+        let path = zip.to_string_lossy();
+        store.record_file("a", "s:c:p", &path, 1).unwrap();
+        assert!(store.has_saved(&zip) && !store.has_saved(dir.path()));
+        let known = || {
+            let hashes = ["a".to_string()];
+            let known = store.known_hashes(&hashes).len();
+            assert_eq!(store.known_in("s:c:p", &hashes).len(), known);
+            known
+        };
+        assert_eq!(known(), 0);
+        std::fs::create_dir(dir.path().join("pack")).unwrap();
+        assert_eq!(known(), 1);
+    }
+
+    /// One page of the file is garbage, and the rest is fine: SQLite opens it.
+    #[test]
+    fn what_can_be_read_of_a_damaged_library_is_kept() {
+        for (table, lost) in [("history", 1), ("kv", 2)] {
+            let dir = tempfile::tempdir().unwrap();
+            let db = dir.path().join("library.db");
+            let store = Store::open(&db).unwrap();
+            store.set("settings", &"mine").unwrap();
+            store
+                .sync_jobs(&["j".into()], &[("j".into(), "{}".into())], 0)
+                .unwrap();
+            store.add_history(&HistoryEntry::sample("h", 1)).unwrap();
+            store
+                .put_favorite(&Favorite::creator("patreon", "1", "Cat", 5))
+                .unwrap();
+            store.sql("PRAGMA wal_checkpoint(TRUNCATE)");
+            let number = |sql: &str| -> usize {
+                let conn = store.conn.lock();
+                conn.query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap() as usize
+            };
+            let size = number("PRAGMA page_size");
+            let sql = format!("SELECT rootpage FROM sqlite_master WHERE name = '{table}'");
+            let at = (number(&sql) - 1) * size;
+            drop(store);
+            let mut bytes = std::fs::read(&db).unwrap();
+            bytes[at..at + size].fill(0xa5);
+            std::fs::write(&db, &bytes).unwrap();
+
+            let (store, aside) = Store::open_or_set_aside(&db).unwrap();
+            assert_eq!(std::fs::read(aside.unwrap()).unwrap().len(), bytes.len());
+            assert_eq!(store.list_favorites().len(), 1);
+            let count = |table: &str| -> usize {
+                let sql = format!("SELECT COUNT(*) FROM {table}");
+                let conn = store.conn.lock();
+                conn.query_row(&sql, [], |r| r.get::<_, i64>(0)).unwrap() as usize
+            };
+            // Without the settings no download goes on by itself.
+            let kept = [count("history"), count("kv"), count("jobs")];
+            assert_eq!(kept.iter().filter(|n| **n == 0).count(), lost, "{kept:?}");
+            assert_eq!(count(table), 0);
+        }
     }
 
     #[test]
@@ -832,7 +1351,7 @@ mod tests {
         store.clear_history(false).unwrap();
         assert!(store.list_history().is_empty());
 
-        let w = WatchEntry::new("patreon", "1", "Cat", 0);
+        let w = WatchEntry::new("patreon", "1", None, "Cat", 0);
         store.save_watch(std::slice::from_ref(&w)).unwrap();
         assert_eq!(store.list_watch(), vec![w]);
 
@@ -884,6 +1403,48 @@ mod hardening_tests {
         assert!(store.list_favorites().is_empty());
     }
 
+    /// The disk fails while the queue is read at the start: what was not seen
+    /// is not taken for removed when the queue is saved.
+    #[test]
+    fn what_could_not_be_read_is_not_deleted_later() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("library.db");
+        let watched = WatchEntry::new("patreon", "1", None, "Cat", 0);
+        let store = Store::open(&path).unwrap();
+        store
+            .sync_jobs(&["old".into()], &[("old".into(), "{}".into())], 0)
+            .unwrap();
+        store.save_watch(std::slice::from_ref(&watched)).unwrap();
+        drop(store);
+        let store = Store::open(&path).unwrap();
+        for table in ["jobs", "watch"] {
+            store.break_reads(table, true);
+        }
+        assert!(store.load_jobs().is_empty() && store.read_watch().is_err());
+        // It fails between two rows.
+        let fault = "abs(-9223372036854775807 - 1)";
+        store.sql(&format!(
+            "CREATE VIEW watch AS SELECT 'a' AS key, {fault} AS data, 0 AS position"
+        ));
+        assert!(store.read_watch().is_err());
+        store.sql("DROP VIEW watch");
+        for table in ["jobs", "watch"] {
+            store.break_reads(table, false);
+        }
+        store.sync_jobs(&[], &[], 0).unwrap();
+        store.save_watch(&[]).unwrap();
+        let counts = |table: &str| -> i64 {
+            let sql = format!("SELECT COUNT(*) FROM {table}");
+            let conn = store.conn.lock();
+            conn.query_row(&sql, [], |r| r.get(0)).unwrap()
+        };
+        assert_eq!((counts("jobs"), counts("watch")), (1, 1));
+        // Read again, it can be removed.
+        assert_eq!(store.list_watch(), [watched]);
+        store.save_watch(&[]).unwrap();
+        assert_eq!(counts("watch"), 0);
+    }
+
     #[test]
     fn a_saved_job_that_cannot_be_read_is_kept_not_deleted() {
         let store = Store::in_memory();
@@ -896,7 +1457,7 @@ mod hardening_tests {
             )
             .unwrap();
         assert!(store.load_jobs().is_empty());
-        store.sync_jobs(&[], &[]).unwrap();
+        store.sync_jobs(&[], &[], 0).unwrap();
         let left: i64 = store
             .conn
             .lock()
@@ -923,6 +1484,52 @@ mod failure_tests {
             "status": "queued", "options": options, "postCount": 0, "items": [], "refs": [],
         }))
         .unwrap()
+    }
+
+    /// Items are noted one by one while their job is not written.
+    #[test]
+    fn what_was_noted_of_a_job_counts() {
+        let store = Store::in_memory();
+        let item = |id: &str, bytes: u64| -> Item {
+            serde_json::from_value(serde_json::json!({
+                "id": id, "post": { "service": "s", "creatorId": "c", "postId": "1" },
+                "label": id, "path": id, "status": "done", "attempts": 0,
+                "bytes": bytes, "totalBytes": 0, "kind": "text", "text": "",
+            }))
+            .unwrap()
+        };
+        let mut whole = job("j");
+        whole.items = vec![item("a", 0)];
+        let text = serde_json::to_string(&whole).unwrap();
+        let order = ["j".to_string()];
+        let write = |noted| store.sync_jobs(&order, &[("j".into(), text.clone())], noted);
+        write(0).unwrap();
+        store.note_item("j", &item("a", 1)).unwrap();
+        let noted = store.note_item("j", &item("a", 2)).unwrap();
+        assert_eq!((noted, store.last_note()), (2, 2));
+        store.sql("INSERT INTO job_items (job, item, data) VALUES ('j', 'x', 'not an item')");
+        let bytes = || store.load_jobs()[0].items[0].bytes;
+        assert_eq!(bytes(), 2);
+        // Of a post that was still being looked up.
+        store.note_item("j", &item("b", 3)).unwrap();
+        let (jobs, left) = store.read_jobs().unwrap();
+        assert_eq!((jobs.len(), &left["j"]), (1, &vec![item("b", 3)]));
+        // The job is written: what came after that still counts.
+        write(noted).unwrap();
+        assert_eq!(bytes(), 0);
+        assert_eq!(store.read_jobs().unwrap().1["j"].len(), 1);
+        store.sync_jobs(&[], &[], 0).unwrap();
+        write(0).unwrap();
+        assert!(store.read_jobs().unwrap().1.is_empty());
+        // A number is never given again: it could be of one that is written.
+        assert_eq!(store.last_note(), 0);
+        assert!(store.note_item("j", &item("a", 1)).unwrap() > 2);
+        store.sql("DROP TABLE job_items");
+        assert!(store.read_jobs().is_err() && store.note_item("j", &item("a", 1)).is_err());
+        assert!(write(0).is_err());
+        let empty = Store::in_memory();
+        empty.sql("DROP TABLE job_items");
+        assert!(empty.sync_jobs(&[], &[], 0).is_err());
     }
 
     /// The files say who wrote last, the list does not: where they disagree
@@ -989,18 +1596,19 @@ mod failure_tests {
             .execute_batch(
                 "DROP TABLE kv; DROP TABLE jobs; DROP TABLE files; DROP TABLE posts;
                  DROP TABLE history; DROP TABLE watch; DROP TABLE favorites;
-                 DROP TABLE seen;",
+                 DROP TABLE seen; DROP TABLE file_copies;",
             )
             .unwrap();
         let one = ["x".to_string()];
         let entry = HistoryEntry::sample("h", 1);
-        let watched = WatchEntry::new("patreon", "1", "Cat", 0);
+        let watched = WatchEntry::new("patreon", "1", None, "Cat", 0);
         let favorite = Favorite::creator("patreon", "1", "Cat", 5);
 
         assert_eq!(store.get::<i32>("k"), None);
         assert!(store.load_jobs().is_empty());
         assert!(store.known_hashes(&one).is_empty());
         assert!(store.known_posts(&one).is_empty());
+        assert!(store.known_in("p", &one).is_empty());
         assert!(store.seen_posts(&one).is_empty());
         assert!(store.list_known_files().is_empty());
         assert!(store.list_known_files_with_time().is_empty());
@@ -1015,9 +1623,10 @@ mod failure_tests {
         let writes = [
             store.set("k", &1),
             store.save_jobs(&[job("a")]),
-            store.sync_jobs(&one, &[("x".into(), "{}".into())]),
+            store.sync_jobs(&one, &[("x".into(), "{}".into())], 0),
             store.record_file("h", "p", "f", 1),
             store.mark_seen("p", 1),
+            store.copy_marks("a:1", "b:1"),
             store.record_post("p", "t", 1),
             store.forget_files(&one, &one),
             store.forget_known(),
@@ -1058,7 +1667,7 @@ mod failure_tests {
     fn a_change_the_library_refuses_is_an_error_and_changes_nothing() {
         let store = Store::in_memory();
         let one = ["a".to_string()];
-        let watched = [WatchEntry::new("patreon", "1", "Cat", 0)];
+        let watched = [WatchEntry::new("patreon", "1", None, "Cat", 0)];
         let favorite = Favorite::creator("patreon", "1", "Cat", 5);
         store.save_jobs(&[job("a")]).unwrap();
         store.add_history(&HistoryEntry::sample("a", 1)).unwrap();
@@ -1073,9 +1682,9 @@ mod failure_tests {
 
         store.refuse("jobs");
         refused(store.save_jobs(&[job("b")]));
-        refused(store.sync_jobs(&[], &[("b".into(), "{}".into())]));
-        refused(store.sync_jobs(&one, &[]));
-        refused(store.sync_jobs(&[], &[]));
+        refused(store.sync_jobs(&[], &[("b".into(), "{}".into())], 0));
+        refused(store.sync_jobs(&["b".into(), "a".into()], &[], 0));
+        refused(store.sync_jobs(&[], &[], 0));
         assert_eq!(store.load_jobs().len(), 1);
 
         store.refuse("history");
@@ -1096,6 +1705,9 @@ mod failure_tests {
         assert_eq!(store.list_favorites(), std::slice::from_ref(&favorite));
 
         let files = ["a".to_string()];
+        store.set("whole:[\"s\",\"1\",null]", &1).unwrap();
+        store.refuse("kv");
+        refused(store.forget_files(&[], &["s:1:2".into()]));
         store.refuse("posts");
         refused(store.forget_files(&[], &files));
         store.refuse("files");
@@ -1104,8 +1716,19 @@ mod failure_tests {
         store.sql("DROP TRIGGER no_DELETE_history");
         refused(store.clear_history(true));
         store.sql("DROP TABLE posts");
-        let error = store.forget_files(&[], &files).unwrap_err();
-        assert!(error.contains("no such table"), "{error}");
+        // With files left, and with none.
+        for post in [&files[0][..], "b"] {
+            let error = store.forget_files(&[], &[post.into()]).unwrap_err();
+            assert!(error.contains("no such table"), "{error}");
+        }
+        for table in ["files", "file_copies"] {
+            let empty = Store::in_memory();
+            empty.sql(&format!("DROP TABLE {table}"));
+            assert!(empty.forget_files(&[], &files).is_err());
+        }
+        let empty = Store::in_memory();
+        empty.sql("DROP TABLE kv");
+        assert!(empty.forget_files(&[], &files).is_err());
         // With nothing to delete first, it is the writing that is refused.
         let empty = Store::in_memory();
         empty.refuse("jobs");
@@ -1116,7 +1739,7 @@ mod failure_tests {
     #[test]
     fn a_change_that_cannot_be_started_or_kept_is_an_error() {
         let store = Store::in_memory();
-        let watched = [WatchEntry::new("patreon", "1", "Cat", 0)];
+        let watched = [WatchEntry::new("patreon", "1", None, "Cat", 0)];
         let favorite = Favorite::creator("patreon", "1", "Cat", 5);
         store.put_favorite(&favorite).unwrap();
         let failed = |result: Result<()>, because: &str| {
@@ -1126,9 +1749,10 @@ mod failure_tests {
 
         store.sql("BEGIN");
         failed(store.save_jobs(&[]), "within a transaction");
-        failed(store.sync_jobs(&[], &[]), "within a transaction");
+        failed(store.sync_jobs(&[], &[], 0), "within a transaction");
         failed(store.forget_files(&[], &[]), "within a transaction");
         failed(store.save_watch(&watched), "within a transaction");
+        failed(store.copy_marks("a:1", "b:1"), "within a transaction");
         failed(
             store.edit_favorite(&favorite.key, |_| {}).map(drop),
             "within a transaction",
@@ -1256,6 +1880,69 @@ mod failure_tests {
     }
 
     #[test]
+    fn a_post_has_its_own_files_and_its_copies() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::in_memory();
+        let put = |name: &str| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, "x").unwrap();
+            path.to_string_lossy().into_owned()
+        };
+        let (first, copy) = (put("a.png"), put("b.png"));
+        store.record_file("h", "patreon:7:1", &first, 1).unwrap();
+        store.record_copy("h", "patreon:7:2", &copy, 2).unwrap();
+        let has = |post: &str| store.known_in(post, &["h".into(), "other".into()]).len();
+        let all = || ["1", "2", "3"].map(|id| has(&format!("patreon:7:{id}")));
+        assert_eq!(all(), [1, 1, 0]);
+        assert_eq!(store.path_of("h"), Some(first));
+        assert_eq!(
+            store.owner_of(Path::new(&copy)).as_deref(),
+            Some("patreon:7:2")
+        );
+        std::fs::remove_file(&copy).unwrap();
+        assert_eq!(all(), [1, 0, 0]);
+        let copy = put("b.png");
+        assert_eq!(all(), [1, 1, 0]);
+        // Another post's file took the name.
+        store.own(Path::new(&copy), "patreon:7:9").unwrap();
+        assert_eq!(all(), [1, 0, 0]);
+        store.own(Path::new(&copy), "patreon:7:2").unwrap();
+        // What cannot be forgotten whole is not forgotten in part.
+        store.sql("CREATE TRIGGER t BEFORE DELETE ON files BEGIN SELECT RAISE(ABORT, 'no'); END");
+        store.record_file("k", "patreon:7:3", &copy, 3).unwrap();
+        store.own(Path::new(&copy), "patreon:7:2").unwrap();
+        assert!(store
+            .forget_saved(std::slice::from_ref(&copy), &[])
+            .is_err());
+        assert_eq!(all(), [1, 1, 0]);
+        store.sql("DROP TRIGGER t");
+        store.forget_known().unwrap();
+        assert_eq!(all(), [0, 0, 0]);
+        // A damaged library knows nothing and says so.
+        store.sql("DROP TABLE file_copies");
+        assert_eq!(all(), [0, 0, 0]);
+        assert!(store.record_copy("h", "patreon:7:2", &copy, 2).is_err());
+        assert!(store.forget_files_at(Path::new(&copy)).is_err());
+        assert!(store
+            .forget_saved(std::slice::from_ref(&copy), &[])
+            .is_err());
+    }
+
+    #[test]
+    fn a_damaged_line_about_a_copy_is_left_out() {
+        for broken in [
+            "x'00', 'p', 'c', 1",
+            "'h', x'00', 'c', 1",
+            "'h', 'p', x'00', 1",
+            "'h', 'p', 'c', 'x'",
+        ] {
+            let store = Store::in_memory();
+            store.sql(&format!("INSERT INTO file_copies VALUES ({broken})"));
+            assert!(store.list_saved_files().is_empty(), "{broken}");
+        }
+    }
+
+    #[test]
     fn a_name_that_cannot_be_written_down_is_an_error() {
         let store = Store::in_memory();
         store.sql("DROP TABLE names");
@@ -1315,5 +2002,25 @@ mod failure_tests {
             );
             assert_eq!(store.owner_of(Path::new("/d/a.png")), None, "{damage}");
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn forgetting_a_path_forgets_its_copies_too() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("A")).unwrap();
+        // The engine spells a target like this on Windows: root.join("A/z.zip").
+        let target = dir.path().join("A/z.zip");
+        std::fs::write(&target, b"z").unwrap();
+        let spelled = target.to_string_lossy().into_owned();
+        let store = Store::in_memory();
+        store.record_copy("h", "patreon:7:2", &spelled, 1).unwrap();
+        assert_eq!(store.known_in("patreon:7:2", &["h".into()]).len(), 1);
+        // (engine.rs: a damaged archive set aside, or a name taken anew.)
+        store.forget_files_at(&target).unwrap();
+        assert!(
+            store.known_in("patreon:7:2", &["h".into()]).is_empty(),
+            "the copy is still recorded at a path that was forgotten"
+        );
     }
 }

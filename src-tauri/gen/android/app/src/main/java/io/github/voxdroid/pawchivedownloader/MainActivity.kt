@@ -3,6 +3,7 @@ package io.github.voxdroid.pawchivedownloader
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.res.Configuration
+import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -13,6 +14,7 @@ import android.view.View
 import android.webkit.WebView
 import androidx.annotation.RequiresApi
 import androidx.activity.OnBackPressedCallback
+import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AlertDialog
 import androidx.core.graphics.Insets
@@ -20,6 +22,7 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import java.lang.ref.WeakReference
 import kotlin.math.roundToInt
 
 class MainActivity : TauriActivity() {
@@ -49,7 +52,11 @@ class MainActivity : TauriActivity() {
   }
 
   override fun onCreate(savedInstanceState: Bundle?) {
-    enableEdgeToEdge()
+    current = WeakReference(this)
+    // Light icons, as the start is dark whatever the phone's mode: until the
+    // page is there and sets its own (ShellPlugin.setBars).
+    val bars = SystemBarStyle.dark(Color.TRANSPARENT)
+    enableEdgeToEdge(bars, bars)
     onBackPressedDispatcher.addCallback(pageBack)
     super.onCreate(savedInstanceState)
     // Android draws apps under the status and navigation bars (always since
@@ -159,11 +166,24 @@ class MainActivity : TauriActivity() {
     val major = version.substringBefore('.').toIntOrNull() ?: return
     if (major >= MIN_WEBVIEW) return
     val name = pkg.applicationInfo?.loadLabel(packageManager)?.toString() ?: pkg.packageName
+    // (Older ones cannot even read the app's scripts: nothing to go on to.)
+    val hopeless = major < READS_SCRIPTS
     AlertDialog.Builder(this)
+      .setCancelable(!hopeless)
       .setTitle(getString(R.string.webview_title, name))
-      .setMessage(getString(R.string.webview_body, name, MIN_WEBVIEW, version))
-      .setPositiveButton(R.string.webview_update) { _, _ -> openStore(pkg.packageName) }
-      .setNegativeButton(R.string.webview_later, null)
+      .setMessage(
+        getString(
+          if (hopeless) R.string.webview_too_old else R.string.webview_body,
+          name, MIN_WEBVIEW, version
+        )
+      )
+      .setPositiveButton(R.string.webview_update) { _, _ ->
+        openStore(pkg.packageName)
+        if (hopeless) finish()
+      }
+      .setNegativeButton(if (hopeless) android.R.string.cancel else R.string.webview_later) { _, _ ->
+        if (hopeless) finish()
+      }
       .show()
   }
 
@@ -224,6 +244,13 @@ class MainActivity : TauriActivity() {
   companion object {
     /** The oldest web view (Chrome) version the pages work with. */
     const val MIN_WEBVIEW = 111
+
+    /** The oldest one that runs the app at all. */
+    const val READS_SCRIPTS = 92
+
+    /** The screen on show, for the plugin (ShellPlugin). */
+    var current: WeakReference<MainActivity>? = null
+      private set
 
     /** The longest the splash screen waits for the page. */
     const val SPLASH_MAX_MS = 5000L

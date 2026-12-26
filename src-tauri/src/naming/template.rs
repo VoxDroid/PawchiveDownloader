@@ -68,7 +68,7 @@ pub const DEFAULT_FILE_TEMPLATE: &str = "{index:2}_{filename}";
 pub const DEFAULT_ARCHIVE_TEMPLATE: &str = "{creator} - {published:YYYY-MM-DD} {title} [{post_id}]";
 
 /// Parses the API's naive timestamps (`2026-11-17T08:59:08`) as UTC.
-fn parse_date(value: Option<&str>) -> Option<DateTime<Utc>> {
+pub fn parse_date(value: Option<&str>) -> Option<DateTime<Utc>> {
     let value = value?.trim();
     if value.is_empty() {
         return None;
@@ -273,7 +273,9 @@ pub fn build_folder_path(folder_template: &str, ctx: &NameContext) -> String {
     if folder.trim().is_empty() {
         String::new()
     } else {
-        sanitize_path(&folder)
+        // As a file in it has it: with a long name the folder is shortened.
+        let path = sanitize_path(&format!("{folder}/x"));
+        path.strip_suffix("/x").unwrap_or("_").to_string()
     }
 }
 
@@ -287,16 +289,15 @@ pub fn build_archive_path(
 ) -> String {
     static POST_LEVEL: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"(?i)\{(post_id|title|published|added)").unwrap());
-    let normalized = folder_template.replace('\\', "/");
-    let trimmed = normalized.trim_end_matches('/');
-    let segments: Vec<&str> = trimmed.split('/').collect();
-    let post_level = POST_LEVEL.is_match(segments.last().copied().unwrap_or(""));
-    let parent = if post_level {
-        segments[..segments.len() - 1].join("/")
-    } else {
-        folder_template.to_string()
-    };
-    let folder = render_template(&parent, ctx);
+    let mut levels = folder_template.split(['/', '\\']);
+    let last = levels.rfind(|s| !s.is_empty()).unwrap_or("");
+    // (Shortened as with the post's own folder: beside it, long names or not.)
+    let mut folder = build_folder_path(folder_template, ctx);
+    // (One without a date may be no level at all.)
+    if POST_LEVEL.is_match(last) && !build_folder_path(last, ctx).is_empty() {
+        let parent = folder.rsplit_once('/').map_or("", |(parent, _)| parent);
+        folder = parent.to_string();
+    }
     let template = if archive_template.is_empty() {
         DEFAULT_ARCHIVE_TEMPLATE
     } else {
@@ -368,6 +369,18 @@ mod tests {
             "Pawchive/Aster_ Vale (patreon)/Aster_ Vale - 2026-03-04 Forest _ Studies [777].zip"
         );
         assert_eq!(build_archive_path("Flat", "{post_id}", &c), "Flat/777.zip");
+        // Long names: in the same folder of the creator as single files.
+        let mut long = ctx();
+        long.creator_name = "Aster Vale ".repeat(12);
+        long.post_title = "Cat ".repeat(40);
+        let folder = build_folder_path(DEFAULT_FOLDER_TEMPLATE, &long);
+        let archive = build_archive_path(DEFAULT_FOLDER_TEMPLATE, "{post_id}", &long);
+        let parent = folder.rsplit_once('/').unwrap().0;
+        assert_eq!(archive, format!("{parent}/777.zip"));
+        // A post without a date has no folder of its own here.
+        long.published = None;
+        let archive = build_archive_path("Flat/{published}", "{post_id}", &long);
+        assert_eq!(archive, "Flat/777.zip");
         assert_eq!(
             build_archive_path("Pawchive\\{creator}\\{title}/", "{post_id}", &c),
             "Pawchive/Aster_ Vale/777.zip"

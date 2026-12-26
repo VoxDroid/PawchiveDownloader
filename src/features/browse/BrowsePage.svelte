@@ -68,7 +68,7 @@
       case 'post':
         return `post/${c.service}/${c.creatorId}/${c.postId}`;
       case 'creator':
-        return `creator/${c.service}/${c.creatorId}/${c.query ?? ''}`;
+        return JSON.stringify(['creator', c.service, c.creatorId, c.query ?? '', c.tag ?? '']);
       case 'listing':
         return `listing/${c.site ?? 'pawchive'}/${c.query ?? ''}`;
       case 'search':
@@ -83,7 +83,7 @@
       case 'creator':
         return t('browse.crumbCreator');
       case 'listing':
-        return t('browse.recentPosts');
+        return c.query ? t('listing.searchTitle', { query: c.query }) : t('browse.recentPosts');
       case 'search':
         return c.query ? `"${c.query}"` : t('browse.findCreators');
     }
@@ -171,14 +171,16 @@
   async function open(text = input) {
     const run = ++openRun;
     const value = text.trim();
-    const links = await api.parseLinks(value).catch(() => []);
+    const parsed = await api.parseLinks(value).catch(() => []);
+    // (What leads nowhere is after the others.)
+    const links = parsed.filter((l) => l.ref.kind !== 'other');
     if (run !== openRun) return;
     if (links.length > 1) {
       batch.show(value);
       return;
     }
     const link = links[0];
-    if (!link || link.ref.kind === 'other') {
+    if (!link) {
       // Plain words search creators by name; other web addresses are wrong.
       if (/^([a-z][a-z\d+.-]*:\/\/|www\.)|\.[a-z]{2,}\//i.test(value) || value.length > 120) {
         invalid = true;
@@ -191,7 +193,7 @@
     }
     invalid = false;
     input = link.url;
-    show(link.ref, input);
+    show(link.ref as Current, input);
   }
 
   // Links opened from elsewhere (history, favorites, watchlist, drops).
@@ -207,11 +209,12 @@
 
   async function paste() {
     try {
-      const text = await navigator.clipboard.readText();
+      // (Android's web views keep it from pages.)
+      const text = isAndroid() ? await api.copiedText() : await navigator.clipboard.readText();
       if (text) {
         input = text.trim();
         void open(input);
-      }
+      } else field?.focus();
     } catch {
       field?.focus();
     }
@@ -261,9 +264,10 @@
 
   // Ctrl+V anywhere on the page (outside text fields) opens the pasted link.
   function onpaste(event: ClipboardEvent) {
-    if (!active) return;
-    const target = event.target as HTMLElement | null;
-    if (target?.closest('input, textarea, [contenteditable]')) return;
+    if (!active || modalOpen()) return;
+    // (With nothing in focus it can be the document, which is no element.)
+    const { target } = event;
+    if (target instanceof Element && target.closest('input, textarea, [contenteditable]')) return;
     const text = event.clipboardData?.getData('text')?.trim() ?? '';
     if (!mentionsSite(text)) return;
     event.preventDefault();
@@ -454,6 +458,7 @@
           service={c.service}
           creatorId={c.creatorId}
           initialQuery={c.query}
+          tag={c.tag ?? null}
           ontitle={(title) => (view.title = title)}
         />
       {:else if c.kind === 'listing'}
@@ -578,8 +583,12 @@
   .fill .crumb {
     color: var(--text);
   }
+  /* What gets the keyboard's place comes out from under the download bar. */
+  .fill :global(:is(button, input, a):not(footer *)) {
+    scroll-margin-block: 76px min(190px, 30vh);
+  }
   .fill:has(:global(.view:not([hidden]) .side aside)) .trail {
-    margin-right: calc(340px - var(--pad) + 12px);
+    margin-right: calc(376px - var(--pad) + 12px);
   }
   .linkbar {
     position: sticky;

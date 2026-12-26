@@ -31,13 +31,21 @@
 </script>
 
 {#if app.queue.actionAt}
-  <div class="banner warn" role="alert" transition:slide={{ duration: 180 }}>
+  <div class="banner warn stays" role="alert" transition:slide={{ duration: 180 }}>
     <Icon name="power" />
     <span class="text">
       {t(`whenDone.countdown.${app.queue.whenDone}`, { seconds })}
     </span>
     <Button size="sm" variant="secondary" onclick={() => api.cancelWhenDone()}>
       {t('common.cancel')}
+    </Button>
+  </div>
+{:else if app.queue.offline}
+  <div class="banner warn" role="status" transition:slide={{ duration: 180 }}>
+    <Icon name="cloudOff" />
+    <span class="text">{t('error.offline')}</span>
+    <Button size="sm" variant="ghost" onclick={() => go('tools')}>
+      {t('nav.tools')}
     </Button>
   </div>
 {:else if hold}
@@ -77,17 +85,20 @@
     display: flex;
     align-items: center;
     gap: 10px;
-    max-width: var(--page-width, 1040px);
-    margin: 0 auto 22px;
-    padding: 8px 12px;
-    border-radius: var(--radius-md);
-    border: 1px solid color-mix(in srgb, var(--info) 40%, transparent);
-    background: color-mix(in srgb, var(--info) 12%, var(--bg-elev));
+    /* (The title bar below reaches 24 px up.) */
+    margin: calc(0px - var(--pad, 28px)) calc(0px - var(--pad, 28px)) 34px;
+    padding: 10px var(--pad, 28px);
+    background: color-mix(in srgb, var(--info) 18%, var(--bg-elev));
     font-size: var(--fs-sm);
   }
   .warn {
-    border-color: color-mix(in srgb, var(--warning) 50%, transparent);
     background: color-mix(in srgb, var(--warning) 14%, var(--bg-elev));
+  }
+  /* The computer is about to be shut down: in sight wherever the page is. */
+  .stays {
+    position: sticky;
+    top: 8px;
+    z-index: 30;
   }
   .text {
     flex: 1;

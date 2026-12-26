@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onDestroy } from 'svelte';
   import { TEMPLATE_TOKENS, validateTemplate } from '../../lib/naming/template';
   import { t } from '../state/app.svelte';
   import Chip from '../components/Chip.svelte';
@@ -19,10 +20,19 @@
   let showTokens = $state(false);
   const error = $derived(validateTemplate(draft, kind));
 
+  let sent: string | null = null;
+
   function commit(next = draft) {
     draft = next;
-    if (validateTemplate(next, kind) === null && next !== value) onsave(next);
+    if (validateTemplate(next, kind) !== null || next === value) return;
+    sent = next;
+    onsave(next);
   }
+
+  // A key that leaves the page leaves the field only then, or not at all.
+  onDestroy(() => {
+    if (draft !== sent) commit();
+  });
 </script>
 
 <div class="template">
@@ -32,7 +42,7 @@
     invalid={error !== null}
     bind:value={draft}
     onchange={() => commit()}
-    onkeydown={(e) => e.key === 'Enter' && commit()}
+    onkeydown={(e) => e.key === 'Enter' && !e.isComposing && commit()}
   />
   {#if error}<span class="error">{t(`template.${error}`)}</span>{/if}
   <div class="presets">
@@ -62,6 +72,7 @@
 <style>
   .template {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 8px;
   }
   .error {

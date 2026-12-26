@@ -2,29 +2,41 @@
   import { isAndroid, t } from '../../ui/state/app.svelte';
   import { go } from '../../ui/state/router.svelte';
   import Button from '../../ui/components/Button.svelte';
-  import Empty from '../../ui/components/Empty.svelte';
   import PageHeader from '../../ui/layout/PageHeader.svelte';
+  import { openPdf } from '../pdf/start';
   import ConnectionHelp from '../settings/ConnectionHelp.svelte';
+  import HealthTool from './HealthTool.svelte';
+  import MoveTool from './MoveTool.svelte';
   import OrganizeTool from './OrganizeTool.svelte';
+  import SourceTool from './SourceTool.svelte';
 </script>
 
 <PageHeader title={t('nav.tools')} />
 
+<section class="card box">
+  <div class="text">
+    <h3>{t('pdf.title')}</h3>
+    <p>{t('pdf.toolBody')}</p>
+  </div>
+  <Button icon="document" onclick={() => openPdf()}>{t('pdf.start')}</Button>
+</section>
+
+<div class="box"><SourceTool /></div>
 <div class="box"><ConnectionHelp /></div>
 
-{#if isAndroid()}
-  <Empty icon="tools" title={t('tools.desktopOnly')} />
-{:else}
-  <OrganizeTool />
+<div class="box"><HealthTool /></div>
+<div class="box"><MoveTool /></div>
 
-  <section class="card">
-    <div class="text">
-      <h3>{t('tools.missingTitle')}</h3>
-      <p>{t('tools.missingBody')}</p>
-    </div>
-    <Button icon="database" onclick={() => go('stats')}>{t('tools.openStats')}</Button>
-  </section>
-{/if}
+<!-- Moving files in Android's shared storage is not supported. -->
+{#if !isAndroid()}<OrganizeTool />{/if}
+
+<section class="card">
+  <div class="text">
+    <h3>{t('tools.missingTitle')}</h3>
+    <p>{t('tools.missingBody')}</p>
+  </div>
+  <Button icon="database" onclick={() => go('stats')}>{t('tools.openStats')}</Button>
+</section>
 
 <style>
   .box {

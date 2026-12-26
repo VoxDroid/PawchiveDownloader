@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { describeError } from '../../src/ui/state/errors';
+import { describeError, describeFailure } from '../../src/ui/state/errors';
 
 describe('describeError', () => {
   it('turns backend codes into readable text', () => {
-    expect(describeError('not-found')).toBe('Pawchive does not have this page. Check the link.');
+    expect(describeError('not-found')).toBe('The site does not have this page. Check the link.');
     expect(describeError('folder-unwritable: Access is denied. (os error 5)')).toMatch(
       /cannot be written to/,
     );
@@ -17,6 +17,7 @@ describe('describeError', () => {
     expect(describeError('the key in the Mega link does not open its files')).toMatch(
       /key in this Mega link/,
     );
+    expect(describeError('the host gives this file only to a browser')).toMatch(/in your browser/);
     expect(
       describeError(
         "Mega's free transfer quota is used up for now; the download goes on when it resets, within a few hours",
@@ -24,6 +25,10 @@ describe('describeError', () => {
     ).toMatch(/transfer limit/);
     expect(describeError('internal error (task 7 panicked)')).toMatch(/report it/);
     expect(describeError('timed out')).toMatch(/too long/);
+    expect(describeError('unsupported')).not.toBe('unsupported');
+    expect(describeError('the folder needs a password that the post does not give')).toMatch(
+      /password/,
+    );
   });
 
   it('knows every other code the Rust side sends', () => {
@@ -53,5 +58,14 @@ describe('describeError', () => {
   it('keeps unknown messages and accepts errors of any kind', () => {
     expect(describeError('something new')).toBe('something new');
     expect(describeError(new Error('HTTP 404'))).toBe('Not on the server (HTTP 404)');
+  });
+});
+
+describe('describeFailure', () => {
+  it('says the error of a file in plain words, whatever the file is called', () => {
+    expect(describeFailure('a.png: timed out')).toMatch(/^a\.png: .*too long/);
+    expect(describeFailure('Day 1: b.png: HTTP 404')).toMatch(/^Day 1: b\.png: .*HTTP 404/);
+    expect(describeFailure('Day 1: b.png: something odd')).toBe('Day 1: b.png: something odd');
+    expect(describeFailure('nothing to split')).toBe('nothing to split');
   });
 });

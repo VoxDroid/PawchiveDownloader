@@ -20,6 +20,7 @@ describe('why files failed', () => {
       ['folder-unwritable: C:\\', 'folder'],
       ["Mega's free transfer quota is used up; it resets", 'megaQuota'],
       ['the key in the Mega link does not open its files', 'megaKey'],
+      ['the host gives this file only to a browser', 'onlyBrowser'],
       ['HTTP 418', 'other'],
       ['no connection (missing: a (1).png, b.png)', 'connection'],
       ["the site's media servers are not answering (n1) (missing: a.png)", 'busy'],

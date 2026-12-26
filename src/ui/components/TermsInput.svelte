@@ -44,6 +44,8 @@
   }
 
   function onkeydown(event: KeyboardEvent) {
+    // (Enter also ends a word that an input method is putting together.)
+    if (event.isComposing) return;
     if (event.key === 'Enter' || (event.key === ',' && !draft.trimStart().startsWith('/'))) {
       event.preventDefault();
       commit();
@@ -95,16 +97,14 @@
     align-items: center;
     gap: 6px;
     min-height: 36px;
-    padding: 4px 8px;
-    border-radius: var(--radius-md);
-    border: 1px solid var(--border);
-    background: var(--bg-elev-2);
+    padding: 4px 2px;
+    border: 0;
+    border-bottom: 2px solid var(--border-strong);
     cursor: text;
     transition: border-color var(--dur-fast) var(--ease);
   }
   .terms:focus-within {
-    border-color: var(--accent);
-    box-shadow: var(--focus-ring);
+    border-color: var(--second);
   }
   .term {
     display: inline-flex;
@@ -137,8 +137,9 @@
     background: color-mix(in srgb, var(--text) 12%, transparent);
   }
   input {
-    flex: 1;
-    min-width: 120px;
+    flex: 1 1 120px;
+    width: 0;
+    min-width: min(120px, 100%);
     height: 26px;
     border: 0;
     outline: 0;

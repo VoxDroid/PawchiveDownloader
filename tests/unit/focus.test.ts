@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { keepTab, takeFocus } from '../../src/ui/actions/focus';
+import { inOtherDialog, keepTab, onButton, takeFocus } from '../../src/ui/actions/focus';
 
 const get = (id: string) => document.getElementById(id) as HTMLElement;
 
@@ -29,6 +29,32 @@ const tab = (shiftKey = false) => {
   keepTab(get('box'), event);
   return event.defaultPrevented;
 };
+
+describe('a key', () => {
+  /** What `asks` says of a key pressed on this element. */
+  const pressed = (on: EventTarget, asks: (event: KeyboardEvent) => boolean) => {
+    let said: boolean | undefined;
+    const hear = (event: KeyboardEvent) => (said = asks(event));
+    window.addEventListener('keydown', hear, { once: true });
+    on.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true }));
+    return said;
+  };
+
+  it('is for the button or link that has the focus', () => {
+    expect(pressed(get('first'), onButton)).toBe(true);
+    expect(pressed(get('last'), onButton)).toBe(true);
+    expect(pressed(get('middle'), onButton)).toBe(false);
+    expect(pressed(window, onButton)).toBe(false);
+  });
+
+  it('is not for a dialog another one is open over', () => {
+    const box = get('box');
+    box.setAttribute('role', 'dialog');
+    expect(pressed(get('first'), (e) => inOtherDialog(box, e))).toBe(false);
+    box.insertAdjacentHTML('beforeend', '<p role="dialog"><button id="over">x</button></p>');
+    expect(pressed(get('over'), (e) => inOtherDialog(box, e))).toBe(true);
+  });
+});
 
 describe('keepTab', () => {
   it('goes from the last to the first and back', () => {

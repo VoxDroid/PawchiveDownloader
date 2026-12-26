@@ -4,7 +4,7 @@
   import { fade } from 'svelte/transition';
   import { openUrl } from '../../lib/api';
   import type { PostFile } from '../../lib/types';
-  import { keepTab, takeFocus } from '../../ui/actions/focus';
+  import { inOtherDialog, keepTab, onButton, takeFocus } from '../../ui/actions/focus';
   import { t } from '../../ui/state/app.svelte';
   import { Viewing } from '../../ui/state/viewing.svelte';
   import { swipes } from '../../ui/actions/swipe';
@@ -20,9 +20,10 @@
     files: PostFile[];
     /** Index into `files` of the one shown, or null when closed. */
     index: number | null;
-    selected: Set<number>;
+    /** The files picked; without it nothing can be picked. */
+    selected?: Set<number>;
     onindex: (index: number | null) => void;
-    ontoggle: (fileIndex: number) => void;
+    ontoggle?: (fileIndex: number) => void;
   }
 
   let { files, index, selected, onindex, ontoggle }: Props = $props();
@@ -93,6 +94,7 @@
   function onkeydown(e: KeyboardEvent) {
     // Browse keeps pages loaded out of sight; a viewer there has no say.
     if (!file || !box?.checkVisibility() || e.altKey || e.ctrlKey || e.metaKey) return;
+    if (inOtherDialog(box, e)) return;
     if (e.key === 'Tab') {
       view.wake();
       keepTab(box, e);
@@ -102,9 +104,9 @@
     if (e.key === 'Escape') onindex(null);
     else if (e.key === 'ArrowRight') step(1);
     else if (e.key === 'ArrowLeft') step(-1);
-    else if (e.key === ' ') {
+    else if (e.key === ' ' && !onButton(e)) {
       e.preventDefault();
-      ontoggle(file.index);
+      ontoggle?.(file.index);
     } else return;
     e.stopPropagation();
   }
@@ -130,15 +132,13 @@
     <header>
       <span class="name truncate selectable">{file.name}</span>
       <span class="count mono-num">{index! + 1} / {files.length}</span>
-      <button
-        class="pick"
-        class:on={selected.has(file.index)}
-        aria-pressed={selected.has(file.index)}
-        onclick={() => ontoggle(file.index)}
-      >
-        <Icon name={selected.has(file.index) ? 'checkCircle' : 'plus'} />
-        {selected.has(file.index) ? t('lightbox.selected') : t('lightbox.select')}
-      </button>
+      {#if selected}
+        {@const on = selected.has(file.index)}
+        <button class="pick" class:on aria-pressed={on} onclick={() => ontoggle?.(file.index)}>
+          <Icon name={on ? 'checkCircle' : 'plus'} />
+          {on ? t('lightbox.selected') : t('lightbox.select')}
+        </button>
+      {/if}
       {#if file.url ?? file.thumbnailUrl}
         <IconButton
           icon="external"
@@ -162,7 +162,7 @@
       {/if}
       {#key file.index}
         {#if clip}
-          <!-- svelte-ignore a11y_media_has_caption -->
+          <!-- svelte-ignore a11y_media_has_caption, a11y_autoplay -->
           <video
             src={siteSrc(clip)}
             use:swipes={touch}

@@ -1,14 +1,14 @@
 # Extension bridge
 
 Status: **implemented in the app (2.0.0)**, in `src-tauri/src/bridge.rs`, and
-used by the [Pawchive Downloader browser extension](https://github.com/VoxDroid/PawchiveDownloader-BrowserExtension) (1.0.0) in its
+used by the [Pawchive Downloader browser extension](https://github.com/VoxDroid/PawchiveDownloader-BrowserExtension) in its
 `src/lib/bridge.ts`. This describes how the extension hands downloads to the
 desktop app.
 
 ## Goal
 
-On a Pawchive page, the extension's panel offers **Send to app** next to
-**Download**. The app then downloads with its own engine (resumable, no size
+With **Send downloads to the app** on in the extension's settings, its downloads
+go to the app. The app then downloads with its own engine (resumable, no size
 limits, keeps going when the browser closes). If the app is not running or not
 paired, the extension falls back to downloading itself.
 
@@ -22,10 +22,11 @@ the same everywhere.
 
 - The server is **off by default** and turned on in Settings > Browser
   extension.
-- It accepts connections only from `127.0.0.1` and only requests whose `Origin`
-  is a browser-extension origin (`chrome-extension://`, `moz-extension://`,
-  `extension://`).
-- Every request needs `Authorization: Bearer <token>`.
+- It accepts connections only from `127.0.0.1` and refuses every `Origin` that
+  is not a browser extension's (`chrome-extension://`, `moz-extension://`,
+  `safari-web-extension://`, `extension://`). A request without one does not come
+  from a web page and is let in.
+- Every request but `hello` and `pair` needs `Authorization: Bearer <token>`.
 
 ## Pairing
 
@@ -52,21 +53,48 @@ the same everywhere.
 
 All bodies are JSON. Errors use HTTP status codes with `{ "error": "<code>" }`.
 
-| Method and path               | Body                                                                               | Answer                                                                        |
-| ----------------------------- | ---------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
-| `GET /v1/hello`               |                                                                                    | `{ app, version, paired }` (no token needed; lets the extension find the app) |
-| `POST /v1/pair`               | `{ code, name }`                                                                   | `{ token }`                                                                   |
-| `POST /v1/unpair`             |                                                                                    | `{ unpaired }` (removes the pairing the token belongs to)                     |
-| `POST /v1/jobs`               | a `JobRequest` (`posts`, `refs` or `creator`, as in `src-tauri/src/jobs/model.rs`) | `{ jobId, duplicate }`                                                        |
-| `GET /v1/jobs`                |                                                                                    | `JobSummary[]`                                                                |
-| `POST /v1/jobs/{id}/{action}` |                                                                                    | `204` (`pause`, `resume`, `cancel`, `retry`, `redownload`)                    |
-| `POST /v1/watch`              | `{ service, creatorId, name }`                                                     | `{ added }`                                                                   |
+| Method and path               | Body                                                                               | Answer                                                                                |
+| ----------------------------- | ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| `GET /v1/hello`               |                                                                                    | `{ app, version, paired, proofs }` (no token needed; lets the extension find the app) |
+| `POST /v1/pair`               | `{ code, name }`                                                                   | `{ token }`                                                                           |
+| `POST /v1/unpair`             |                                                                                    | `{ unpaired }` (removes the pairing the token belongs to)                             |
+| `POST /v1/jobs`               | a `JobRequest` (`posts`, `refs` or `creator`, as in `src-tauri/src/jobs/model.rs`) | `{ jobId, duplicate }`                                                                |
+| `GET /v1/jobs`                |                                                                                    | `JobSummary[]`                                                                        |
+| `POST /v1/jobs/{id}/{action}` |                                                                                    | `204` (`pause`, `resume`, `cancel`, `retry`, `redownload`)                            |
+| `POST /v1/watch`              | `{ service, creatorId, name, tag? }`                                               | `{ added }`                                                                           |
+
+Since 2.5.0 the app proves itself. `GET /v1/hello?nonce=<32 to 128 hex
+characters>` adds `proofs` to its answer, one for each paired browser:
+`sha256("<nonce>:<port>:<sha256 of the token>")` as hex, with the port the app
+listens on. Any program can listen on these ports, so the extension asks this
+way without its token and sends the token only to the one that has its proof.
+The port keeps a program on one port from passing the app's proof on from
+another. Without a fitting nonce `proofs` is empty; older versions leave it out.
+
+Whoever gets the pairing code can have the pairing. The app that shows a code
+is running, so the extension asks all three ports first, and when more than one
+answers as the app it sends the code to none. It remembers the port and version
+only of an app it is paired with.
 
 `JobRequest` already exists on both sides with the same shape, so the
 extension can send exactly what its own engine would have run. Its
 `options.downloadDir` is ignored: files from the browser always go to the
 download folder in Settings, so a caller cannot write into another folder
 (such as Startup).
+
+Since 2.5.0 a `creator` request may carry a `tag`: only the posts with that
+tag are downloaded. Older versions of the app ignore it and would take every
+post, so check `version` in the answer of `GET /v1/hello` before sending one.
+
+Since 2.5.0 `POST /v1/watch` takes a `tag` too, to follow only the posts with
+it. Older versions ignore it and would follow every post of the creator.
+
+Since 2.5.0 a post in a `posts` request may carry the video or page embedded in
+it as `embed: { url, title }`; it is saved with the post's text and links.
+
+Since 2.5.0 the `mode` of a request's `options` can also be `cbz` (each post as
+a comic book file) or `links` (a text file with the addresses of the files, and
+no files). Older versions refuse a request with a mode they do not know.
 
 ## Implementation notes
 
@@ -83,7 +111,7 @@ download folder in Settings, so a caller cannot write into another folder
   judged as it is written, not by the address it leads to.
 - Bodies over 2 MB are refused (`413`). `POST /v1/watch` takes a `service`
   and `creatorId` of 1 to 100 characters (else `400 bad-creator`) and cuts
-  `name` at 200.
+  `name` at 200. A `tag` over 200 is refused (`400 bad-tag`).
 - The bridge is a desktop feature: the Android app never starts it, even
   with the setting on from a computer's backup.
 - Tested end to end in `src-tauri/tests/engine.rs`

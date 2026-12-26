@@ -3,11 +3,13 @@ package io.github.voxdroid.pawchivedownloader
 import android.Manifest
 import android.app.Activity
 import android.content.ActivityNotFoundException
+import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.verify.domain.DomainVerificationManager
 import android.content.pm.verify.domain.DomainVerificationUserState
 import android.graphics.Color
+import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -37,6 +39,11 @@ class PathArgs {
 }
 
 @InvokeArg
+class PathsArgs {
+  lateinit var paths: Array<String>
+}
+
+@InvokeArg
 class PictureArgs {
   lateinit var path: String
   var dest: String = ""
@@ -49,6 +56,7 @@ class PictureArgs {
 class UriArgs {
   lateinit var uri: String
   var text: String? = null
+  var most: Int = 0
 }
 
 @InvokeArg
@@ -87,7 +95,12 @@ class ServiceArgs {
     )
   ]
 )
-class ShellPlugin(private val activity: Activity) : Plugin(activity) {
+class ShellPlugin(private val first: Activity) : Plugin(first) {
+  /**
+   * The screen there is now. Android may make it anew while the app goes on
+   * (a changed system look), but a plugin is made only once.
+   */
+  private val activity: Activity get() = MainActivity.current?.get() ?: first
 
   // ------------------------------------------------------------- storage
 
@@ -282,7 +295,7 @@ class ShellPlugin(private val activity: Activity) : Plugin(activity) {
             val n = input.read(buffer)
             if (n < 0) break
             total += n
-            if (total > MAX_TEXT_FILE) throw IllegalStateException("too-large")
+            if (total > args.most) throw IllegalStateException("too-large")
             out.write(buffer, 0, n)
           }
           out.toByteArray()
@@ -333,6 +346,23 @@ class ShellPlugin(private val activity: Activity) : Plugin(activity) {
     val args = invoke.parseArgs(PictureArgs::class.java)
     work(invoke) {
       Pictures.thumbnail(File(args.path), File(args.dest), args.side, args.video)
+      invoke.resolve()
+    }
+  }
+
+  /**
+   * Tells Android of new files, also those in folders: before that no gallery
+   * and no file picker shows them.
+   */
+  @Command
+  fun scan(invoke: Invoke) {
+    val args = invoke.parseArgs(PathsArgs::class.java)
+    work(invoke) {
+      val files = args.paths.flatMap { path -> File(path).walk().filter { it.isFile }.map { it.path } }
+      // (In parts: a very long list is more than one message can hold.)
+      files.filterNot { it.endsWith(".part") }.chunked(200).forEach {
+        MediaScannerConnection.scanFile(activity.applicationContext, it.toTypedArray(), null, null)
+      }
       invoke.resolve()
     }
   }
@@ -443,6 +473,20 @@ class ShellPlugin(private val activity: Activity) : Plugin(activity) {
     }
   }
 
+  /** The text copied last, for "Paste": web views do not give it to a page. */
+  @Command
+  fun clipboard(invoke: Invoke) {
+    activity.runOnUiThread {
+      val board = activity.getSystemService(ClipboardManager::class.java)
+      val text = board?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)
+        // (Not coerceToText: that reads a whole file another app copied.)
+        ?.text
+      val ret = JSObject()
+      ret.put("text", text?.toString() ?: "")
+      invoke.resolve(ret)
+    }
+  }
+
   /** The whole screen for a picture; a swipe from the edge shows the bars. */
   @Command
   fun setImmersive(invoke: Invoke) {
@@ -454,7 +498,6 @@ class ShellPlugin(private val activity: Activity) : Plugin(activity) {
   }
 
   companion object {
-    const val MAX_TEXT_FILE = 8 * 1024 * 1024
     const val STORAGE_PROVIDER = "com.android.externalstorage.documents"
   }
 }

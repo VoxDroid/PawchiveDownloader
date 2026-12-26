@@ -42,7 +42,8 @@
   }: Props = $props();
 
   let filter = $state<PostFilter>(structuredClone($state.snapshot(app.settings.filter)));
-  let filterOpen = $state(false);
+  /** The filter as it was when its dialog opened; null while it is closed. */
+  let filterBefore = $state<PostFilter | null>(null);
   let optionsOpen = $state(false);
   /** The bar's height, kept free under the page on phones (see .space). */
   let barHeight = $state(0);
@@ -52,6 +53,7 @@
       filter.fileSkipWords.length +
       filter.extensions.length +
       filter.skipExtensions.length +
+      (filter.minSizeKb || filter.maxSizeKb ? 1 : 0) +
       (filter.maxPosts ? 1 : 0),
   );
 
@@ -124,8 +126,15 @@
   const MODES = [
     { value: 'individual', label: 'options.individual' },
     { value: 'zip', label: 'options.zip' },
+    { value: 'cbz', label: 'options.comic' },
     { value: 'thumbnails', label: 'options.thumbnails' },
+    { value: 'links', label: 'options.linkList' },
   ] as const;
+  const HINTS: Partial<Record<DownloadMode, string>> = {
+    cbz: 'options.comicHint',
+    links: 'options.linkListHint',
+  };
+  const modeHint = $derived(HINTS[mode]);
   /** What is set behind the word, said while it is folded. */
   const hiddenChoices = $derived(
     [
@@ -162,16 +171,18 @@
       <Segmented
         label={t('options.mode')}
         size="sm"
+        pairs={panel ? 'always' : 'narrow'}
         bind:value={mode}
         options={MODES.map((m) => ({ value: m.value, label: t(m.label) }))}
       />
+      {#if modeHint}<p class="mode-hint">{t(modeHint)}</p>{/if}
       <Checkbox bind:checked={outside}>{t('options.outsideLinks')}</Checkbox>
       {#if filters}
         <button
           type="button"
           class="word"
           class:on={!isFilterEmpty(filter)}
-          onclick={() => (filterOpen = true)}
+          onclick={() => (filterBefore = $state.snapshot(filter))}
         >
           <span>{t('filter.panel')}</span>
           {#if activeRules}<span class="count mono-num">{activeRules}</span>{/if}
@@ -204,12 +215,15 @@
 
 {#if filters}
   <Dialog
-    open={filterOpen}
+    open={filterBefore !== null}
     title={t('filter.title')}
     width={560}
-    confirmLabel={t('common.close')}
-    onconfirm={() => (filterOpen = false)}
-    oncancel={() => (filterOpen = false)}
+    confirmLabel={t('common.apply')}
+    onconfirm={() => (filterBefore = null)}
+    oncancel={() => {
+      filter = filterBefore!;
+      filterBefore = null;
+    }}
   >
     <p class="note">{t(filters === 'posts' ? 'filter.dialogHint' : 'filter.dialogHintFiles')}</p>
     <FilterEditor posts={filters === 'posts'} value={filter} onchange={(v) => (filter = v)} />
@@ -243,9 +257,12 @@
   /* Beside the posts: one option a line, the button at the bottom. */
   .bar.panel {
     position: static;
-    flex: none;
+    flex: 0 1 auto;
+    min-height: 0;
     display: grid;
     grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) auto;
+    align-items: stretch;
     gap: 16px;
     margin: 0;
     padding: 0;
@@ -254,8 +271,13 @@
   .panel .options {
     flex-direction: column;
     align-items: flex-start;
+    flex-wrap: nowrap;
     gap: 13px;
     padding: 0 22px;
+    overflow-y: auto;
+  }
+  .panel .options > :global(*) {
+    flex: none;
   }
   .panel .options :global(.segmented) {
     width: 100%;
@@ -268,7 +290,12 @@
   }
   .panel .go {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     margin: 0;
+  }
+  .panel .go :global(.label) {
+    white-space: normal;
+    line-height: 1.15;
   }
   .panel .summary {
     display: none;
@@ -283,6 +310,19 @@
     display: grid;
     justify-items: start;
     gap: 13px;
+  }
+  /* Low windows: less room between them. (What still does not fit scrolls.) */
+  @media (max-height: 720px) {
+    .bar.panel {
+      gap: 12px;
+    }
+    .panel .options,
+    .panel .extra {
+      gap: 8px;
+    }
+    .panel .go :global(.btn) {
+      --h: 58px;
+    }
   }
   /* Where the bar folds as a whole, everything is in it. */
   @media (max-width: 760px), (max-height: 600px) {
@@ -323,6 +363,11 @@
   }
   .extra {
     display: contents;
+  }
+  .mode-hint {
+    margin: 0;
+    font-size: var(--fs-sm);
+    color: var(--text-dim);
   }
   .word {
     display: inline-flex;
@@ -390,6 +435,13 @@
   :global(.phone) .space {
     display: block;
   }
+  /* The keyboard is up on a phone held sideways: the field first. */
+  @media (max-height: 300px) {
+    .bar,
+    :global(.phone) .bar {
+      position: static;
+    }
+  }
   /* Phones: the gear alone, so the download button keeps its words. */
   @media (max-width: 480px) {
     .bar .toggle {
@@ -432,7 +484,7 @@
       border-radius: var(--radius-md);
       background: var(--bg-elev-3);
       color: var(--text);
-      font-size: 18px;
+      font-size: var(--fs-md);
       font-weight: 600;
     }
     .open .toggle {
@@ -502,7 +554,13 @@
     align-items: stretch;
   }
   :global(.compact) .bar .go :global(.btn.primary) {
-    height: 54px;
+    height: auto;
+    min-height: 54px;
+    padding-block: 6px;
     font-size: var(--fs-lg);
+  }
+  :global(.compact) .bar .go :global(.btn.primary .label) {
+    white-space: normal;
+    line-height: 1.15;
   }
 </style>

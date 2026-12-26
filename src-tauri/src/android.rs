@@ -76,6 +76,28 @@ pub async fn view_copy(src: &std::path::Path, hash: &str) -> Option<std::path::P
     call::<Copy>(APP.get()?, "viewCopy", args).await.ok()?.path
 }
 
+/// Tells Android of saved files, so that galleries and file pickers show
+/// them. A few seconds' worth at a time.
+pub fn tell_of(path: std::path::PathBuf) {
+    static NEW: parking_lot::Mutex<Vec<std::path::PathBuf>> = parking_lot::const_mutex(Vec::new());
+    let Some(app) = APP.get() else { return };
+    let mut new = NEW.lock();
+    new.push(path);
+    if new.len() > 1 {
+        return;
+    }
+    drop(new);
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        let paths = std::mem::take(&mut *NEW.lock());
+        let told: Result<serde_json::Value, String> =
+            call(app, "scan", serde_json::json!({ "paths": paths })).await;
+        if let (Err(e), Some(core)) = (told, app.try_state::<Arc<Core>>()) {
+            core.log.warn("Android was not told of new files", Some(e));
+        }
+    });
+}
+
 fn shell(app: &AppHandle) -> Result<tauri::State<'_, Shell>, String> {
     app.try_state::<Shell>()
         .ok_or_else(|| "The Android shell is not ready".to_string())
@@ -183,11 +205,22 @@ pub async fn set_immersive(app: &AppHandle, on: bool) -> Result<(), String> {
         .map(|_| ())
 }
 
+/// The text that was copied last.
+pub async fn clipboard(app: &AppHandle) -> Result<String, String> {
+    #[derive(Deserialize)]
+    struct Copied {
+        text: String,
+    }
+    Ok(call::<Copied>(app, "clipboard", ()).await?.text)
+}
+
 #[derive(Serialize)]
 struct UriArgs<'a> {
     uri: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
     text: Option<&'a str>,
+    /// How many bytes are read at most.
+    most: u64,
 }
 
 #[derive(Deserialize)]
@@ -201,8 +234,13 @@ pub fn is_content_uri(path: &str) -> bool {
 
 /// Reads a text file the file picker handed out. Called from command
 /// threads (never the main thread).
-pub fn read_uri(app: &AppHandle, uri: &str) -> Result<String, String> {
-    call_blocking::<Text>(app, "readUri", UriArgs { uri, text: None }).map(|t| t.text)
+pub fn read_uri(app: &AppHandle, uri: &str, most: u64) -> Result<String, String> {
+    let args = UriArgs {
+        uri,
+        text: None,
+        most,
+    };
+    call_blocking::<Text>(app, "readUri", args).map(|t| t.text)
 }
 
 /// Writes a text file to where the save dialog pointed.
@@ -213,6 +251,7 @@ pub fn write_uri(app: &AppHandle, uri: &str, text: &str) -> Result<(), String> {
         UriArgs {
             uri,
             text: Some(text),
+            most: 0,
         },
     )
     .map(|_| ())

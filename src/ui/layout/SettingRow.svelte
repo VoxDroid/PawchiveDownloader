@@ -54,6 +54,7 @@
   }
   .stacked .control {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 10px;
   }
   /* A control that would squeeze its text below this goes under it (a

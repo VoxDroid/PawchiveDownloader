@@ -1,14 +1,15 @@
 <script lang="ts">
   import { browseUrlOf } from '../../lib/urls';
-  import { describeError } from '../../ui/state/errors';
+  import { describeError, describeFailure } from '../../ui/state/errors';
   import { onMount } from 'svelte';
   import { fade } from 'svelte/transition';
   import { api } from '../../lib/api';
-  import { saveTextFile, stamp } from '../../lib/files';
+  import { stamp } from '../../lib/files';
   import type { HistoryEntry } from '../../lib/types';
   import { pageUrls } from '../../lib/urls';
   import { go, openLink } from '../../ui/state/router.svelte';
   import { app, fmt, t, updateSettings } from '../../ui/state/app.svelte';
+  import { exportText } from '../../ui/state/save';
   import { toast } from '../../ui/state/toasts.svelte';
   import Button from '../../ui/components/Button.svelte';
   import Checkbox from '../../ui/components/Checkbox.svelte';
@@ -26,7 +27,8 @@
     const header =
       'finished,title,creator,service,status,mode,posts,files_done,files_failed,files_skipped,bytes,folder';
     const esc = (v: unknown) => {
-      const text = String(v);
+      // (A spreadsheet would work out a title that begins like a formula.)
+      const text = String(v).replace(/^[=+\-@\t\r]/, "'$&");
       return /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
     };
     const rows = list.map((e) =>
@@ -47,7 +49,8 @@
         .map(esc)
         .join(','),
     );
-    return `${[header, ...rows].join('\r\n')}\r\n`;
+    // (The mark in front tells Excel that it is UTF-8.)
+    return `\uFEFF${[header, ...rows].join('\r\n')}\r\n`;
   }
   let stats = $state({ files: 0, posts: 0, history: 0, watch: 0, favorites: 0 });
   let query = $state('');
@@ -101,7 +104,13 @@
   });
 
   async function requeue(entry: HistoryEntry) {
-    const result = await api.redownload(entry.id).catch(() => null);
+    let result;
+    try {
+      result = await api.redownload(entry.id);
+    } catch (e) {
+      toast(describeError(e), 'error');
+      return;
+    }
     if (result)
       toast(t('history.requeued', { title: entry.title }), 'success', {
         action: { label: t('nav.downloads'), run: () => go('downloads') },
@@ -126,13 +135,13 @@
     try {
       await api.removeHistory([entry.id]);
       entries = entries!.filter((e) => e.id !== entry.id);
+      stats = await api.counts();
     } catch (e) {
       toast(describeError(e), 'error');
     }
   }
 
   async function clearAll() {
-    if (clearing) return;
     clearing = true;
     let ok = false;
     try {
@@ -151,19 +160,11 @@
   const showError = (e: unknown) => toast(describeError(e), 'error');
 
   function exportCsv() {
-    void saveTextFile(
-      `pawchive-history-${stamp()}.csv`,
-      historyToCsv(filtered),
-      t('common.export'),
-    );
+    void exportText(`pawchive-history-${stamp()}.csv`, historyToCsv(filtered));
   }
 
   function exportJson() {
-    void saveTextFile(
-      `pawchive-history-${stamp()}.json`,
-      `${JSON.stringify(filtered, null, 2)}\n`,
-      t('common.export'),
-    );
+    void exportText(`pawchive-history-${stamp()}.json`, `${JSON.stringify(filtered, null, 2)}\n`);
   }
 
   const facts = $derived(
@@ -171,10 +172,10 @@
       ? [
           {
             value: fmt.number(stats.history),
-            label: t('history.statJobs'),
+            label: t('history.jobsOf', { count: stats.history }),
           },
-          { value: fmt.number(stats.posts), label: t('history.statPosts') },
-          { value: fmt.number(stats.files), label: t('history.statFiles') },
+          { value: fmt.number(stats.posts), label: t('history.postsOf', { count: stats.posts }) },
+          { value: fmt.number(stats.files), label: t('history.filesOf', { count: stats.files }) },
           { value: fmt.bytes(entries!.reduce((sum, e) => sum + e.bytes, 0)), label: '' },
         ]
       : undefined,
@@ -254,7 +255,9 @@
               <!-- That it went well goes without saying. -->
               {#if entry.status !== 'done' || entry.files.failed}
                 <span class="status">
-                  {entry.status === 'done' ? t('status.partial') : t(`status.${entry.status}`)}
+                  {entry.files.failed && entry.files.done && entry.status !== 'cancelled'
+                    ? t('status.partial')
+                    : t(`status.${entry.status}`)}
                 </span>
               {/if}
               {#if entry.creator}
@@ -289,9 +292,9 @@
               <details>
                 <summary>{t('history.showErrors', { count: entry.errors.length })}</summary>
                 <ul>
-                  {#each entry.errors as error, i (i)}<li class="truncate" data-tip={error}>
-                      {error}
-                    </li>{/each}
+                  {#each entry.errors.map(describeFailure) as error, i (i)}
+                    <li>{error}</li>
+                  {/each}
                 </ul>
               </details>
             {/if}
@@ -345,7 +348,7 @@
   danger
   busy={clearing}
   onconfirm={clearAll}
-  oncancel={() => (clearOpen = false)}
+  oncancel={() => (clearOpen = forgetFiles = false)}
 >
   <p>{t('history.clearBody')}</p>
   <Checkbox bind:checked={forgetFiles}>{t('history.forgetFiles')}</Checkbox>
@@ -385,6 +388,7 @@
   }
   .rows {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     margin: 0 calc(-1 * var(--pad, 0px));
   }
   .row {
@@ -409,6 +413,8 @@
     flex: 1;
     min-width: 0;
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    overflow-wrap: anywhere;
     gap: 2px;
   }
   .title {

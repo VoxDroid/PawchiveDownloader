@@ -49,7 +49,9 @@
   const already = $derived(s.already ?? 0);
   const otherSkipped = $derived(Math.max(0, s.skipped - already));
   // Nothing new came of it: say why, and offer to fetch them anyway.
-  const nothingNew = $derived(finished && already > 0 && s.done === 0 && s.failed === 0);
+  const nothingNew = $derived(
+    finished && already > 0 && otherSkipped === 0 && s.done === 0 && s.failed === 0,
+  );
 
   async function act(action: JobAction) {
     try {
@@ -70,6 +72,8 @@
         <span class="status">{statusLabel}</span>
         {#if job.subtitle}<span class="dot">/</span> {job.subtitle}{/if}
         {#if job.mode === 'zip'}<span class="dot">/</span> ZIP{/if}
+        {#if job.mode === 'cbz'}<span class="dot">/</span> CBZ{/if}
+        {#if job.mode === 'links'}<span class="dot">/</span> {t('options.linkList')}{/if}
       </span>
     </div>
     {#if !finished && s.total > 0}
@@ -120,8 +124,7 @@
 
   <Progress
     value={progress}
-    indeterminate={(job.status === 'resolving' && s.total === 0) ||
-      (job.status === 'queued' && progress === 0)}
+    indeterminate={job.status === 'resolving' && s.total === 0}
     {tone}
     height={8}
     label={job.title}
@@ -327,6 +330,18 @@
     }
     .sub {
       white-space: normal;
+    }
+  }
+  /* Where it would be squeezed, a running one's title has the whole width. */
+  @media (max-width: 560px) {
+    .job:not(.finished) .head {
+      flex-wrap: wrap;
+    }
+    .job:not(.finished) .titles {
+      flex-basis: 100%;
+    }
+    .actions {
+      margin-left: auto;
     }
   }
 </style>

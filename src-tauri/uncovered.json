@@ -52,6 +52,11 @@
   },
   {
     "file": "src/app.rs",
+    "code": "let _ = message.show();",
+    "why": "Would show a real notification."
+  },
+  {
+    "file": "src/app.rs",
     "code": "let _ = if on {",
     "why": "Would change what starts with this computer."
   },
@@ -105,7 +110,7 @@
     "why": "Needs a crash report that is removed, or has no time, in the moment it is looked at."
   },
   {
-    "file": "src/commands.rs",
+    "file": "src/jobs/model.rs",
     "code": "service: parts.next()?",
     "only": "?",
     "why": "Splitting text always gives a first part."
@@ -185,8 +190,9 @@
   },
   {
     "file": "src/jobs/transfer.rs",
-    "code": "connection dropped",
-    "why": "The HTTP library reports an answer that ends early itself; this is the second look."
+    "code": "synced(file.sync_all().await).map_err(disk)?",
+    "why": "Needs a drive that fails as the finished file is made safe; what counts as failing is tested by itself.",
+    "only": "?"
   },
   {
     "file": "src/window.rs",
@@ -234,5 +240,22 @@
     "around": 1,
     "only": "?",
     "why": "Fails only for a comment longer than an archive can hold, and this one was read from an archive."
+  },
+  {
+    "file": "src/health.rs",
+    "code": "let time = meta.modified()?",
+    "only": "?",
+    "why": "Every system the app runs on knows when a file was changed."
+  },
+  {
+    "file": "src/health.rs",
+    "code": "Err(_) => return Some(State::Unread),",
+    "why": "Needs a disk that fails in the moment after the whole file was read; that archive::contents says so is tested."
+  },
+  {
+    "file": "src/jobs/engine.rs",
+    "code": "sha256_file(to.to_path_buf()).await.ok()?",
+    "only": "?",
+    "why": "Needs a disk that fails to read the copy it has just written."
   }
 ]

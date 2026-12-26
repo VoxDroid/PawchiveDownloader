@@ -27,7 +27,9 @@
   import { fitText } from './ui/actions/fitText';
   import MediaDownDialog from './ui/components/MediaDownDialog.svelte';
   import StatsPage from './features/stats/StatsPage.svelte';
+  import PdfPage from './features/pdf/PdfPage.svelte';
   import ToolsPage from './features/tools/ToolsPage.svelte';
+  import { findSource } from './features/tools/source.svelte';
   import BrowsePage from './features/browse/BrowsePage.svelte';
   import BatchDialog from './features/browse/BatchDialog.svelte';
   import DownloadsPage from './features/downloads/DownloadsPage.svelte';
@@ -53,6 +55,13 @@
   onFullscreen((on) => (shell.fullscreen = on));
 
   const progress = $derived(overallProgress(app.jobs));
+  /** Downloads that do something, not only wait for their turn. */
+  const underWay = $derived(progress.active - progress.waiting);
+  const goingOn = $derived(
+    underWay
+      ? t('nav.activeJobs', { count: underWay })
+      : t('nav.waiting', { count: progress.waiting }),
+  );
   const FOOT = ['downloads', 'library', 'watchlist', 'settings'] as const;
   let failedToStart = $state<string | null>(null);
   let dragging = $state(false);
@@ -117,6 +126,9 @@
   let browsePage = $state<HTMLElement>();
   let browseScroll = 0;
   const onBrowse = $derived(router.route === 'browse');
+  /** A page of its own, though it is one of the tools. */
+  const onPdf = $derived(router.route === 'tools' && router.section === 'pdf');
+  const open = $derived(onPdf ? 'pdf' : router.route);
 
   function onscroll() {
     if (onBrowse && scroller) browseScroll = scroller.scrollTop;
@@ -124,7 +136,7 @@
 
   // Other pages start at the top, before they are drawn.
   $effect.pre(() => {
-    if (router.route !== 'browse' && scroller) scroller.scrollTop = 0;
+    if (open !== 'browse' && scroller) scroller.scrollTop = 0;
   });
   // Browse returns to where it was, once it is shown again.
   $effect(() => {
@@ -144,16 +156,19 @@
   function onkeydown(event: KeyboardEvent) {
     const mod = event.ctrlKey || event.metaKey;
     if (!mod || event.altKey) return;
+    // What is open over the page has the keys. (Browse keeps pages out of
+    // sight, with what was open on them, and one on its way out is inert.)
+    const dialogs = [...document.querySelectorAll('[role="dialog"]:not([inert])')];
+    if (dialogs.some((d) => d.checkVisibility())) return;
     const n = Number(event.key);
-    if (n >= 1 && n <= NAV.length) {
+    if (n >= 1 && n <= ROUTES.length) {
       event.preventDefault();
-      go((NAV[n - 1] as (typeof NAV)[number]).id);
+      go((ROUTES[n - 1] as (typeof ROUTES)[number]).id);
     } else if (event.key === ',') {
       event.preventDefault();
       go('settings');
     } else if (event.key.toLowerCase() === 'f') {
-      // The search field of the page on show, unless something is over it.
-      if (document.querySelector('[role="dialog"]')) return;
+      // The search field of the page on show.
       const fields = document.querySelectorAll<HTMLInputElement>('main .field[data-find] input');
       const field = [...fields].find((f) => f.offsetParent);
       if (!field) return;
@@ -173,9 +188,15 @@
     }
   }
 
-  // Links dragged from a browser onto the window.
+  /** Let go over an open dialog, it would take that away with all in it. */
+  const inDialog = (event: DragEvent) =>
+    (event.target as Element).closest('[aria-modal="true"], .scrim') !== null;
+
+  // Links dragged from a browser onto the window, or a file someone wants to
+  // know the post of.
   function ondragover(event: DragEvent) {
     if (
+      inDialog(event) ||
       !event.dataTransfer?.types.some(
         (t) => t === 'text/uri-list' || t === 'text/plain' || t === 'Files',
       )
@@ -186,27 +207,28 @@
   }
 
   async function ondrop(event: DragEvent) {
+    if (inDialog(event)) return;
     event.preventDefault();
     dragging = false;
     const data = event.dataTransfer;
     if (!data) return;
+    const [file] = data.files;
     let text = data.getData('text/uri-list') || data.getData('text/plain');
-    if (!text && data.files.length) {
-      const file = data.files[0] as File;
-      if (file.size < 4 * 1024 * 1024) text = await file.text();
-    }
-    if (!text) return;
+    // Pictures can have an address inside that has nothing to do with them.
+    const media = /^(image|video|audio)\//.test(file?.type ?? '');
+    if (!text && file && !media && file.size < 4 * 1024 * 1024) text = await file.text();
     const links = text.split(/\s+/).filter((l) => mentionsSite(l));
     if (links.length === 1) openLink(links[0] as string);
     else if (links.length > 1) batch.show(links.join('\n'));
+    else if (file) {
+      go('tools');
+      void findSource(file);
+    }
   }
 
-  /** The pages offered here: some are desktop only. */
-  // Known once the app info has arrived.
-  const NAV = $derived(ROUTES.filter((r) => !(r.desktopOnly && isAndroid())));
   /** A page's name with the key that opens it, if one does (Ctrl+1 to 9). */
-  function withShortcut(item: (typeof NAV)[number]): string {
-    const n = NAV.indexOf(item) + 1;
+  function withShortcut(item: (typeof ROUTES)[number]): string {
+    const n = ROUTES.indexOf(item) + 1;
     const key = n <= 9 ? `Ctrl+${n}` : item.id === 'settings' ? 'Ctrl+,' : '';
     return key ? `${label(item.id)} (${key})` : label(item.id);
   }
@@ -339,7 +361,7 @@
     };
   });
   const TABS: Route[] = ['browse', 'downloads', 'library', 'watchlist'];
-  const MORE = $derived(NAV.filter((r) => !TABS.includes(r.id)));
+  const MORE = $derived(ROUTES.filter((r) => !TABS.includes(r.id)));
   const onMore = $derived(!TABS.includes(router.route));
   // The side menu: the pages used most, the rest under More, then Settings.
   const REST = $derived(MORE.filter((r) => r.id !== 'settings'));
@@ -442,7 +464,7 @@
   ></span>
 {/snippet}
 
-{#snippet page(item: (typeof NAV)[number])}
+{#snippet page(item: (typeof ROUTES)[number])}
   <a
     href="#{item.id}"
     class:active={router.route === item.id}
@@ -544,10 +566,10 @@
               style="--p:{progress.ratio}"
               onclick={() => go('downloads')}
               aria-label={progress.active
-                ? `${t('nav.activeJobs', { count: progress.active })}, ${Math.round(progress.ratio * 100)}%`
+                ? `${goingOn}, ${Math.round(progress.ratio * 100)}%`
                 : t('nav.downloads')}
               data-tip={icons && progress.active
-                ? `${t('nav.activeJobs', { count: progress.active })}, ${Math.round(progress.ratio * 100)}%`
+                ? `${goingOn}, ${Math.round(progress.ratio * 100)}%`
                 : undefined}
             >
               <!-- The start of Browse has the cat already. -->
@@ -561,7 +583,11 @@
                   <span class="what truncate">{nowJob?.title || t('common.untitled')}</span>
                 {/if}
                 <span class="row mono-num">
-                  <span>{t('nav.running', { count: progress.active })}</span>
+                  <span>
+                    {underWay
+                      ? t('nav.running', { count: underWay })
+                      : t('nav.waiting', { count: progress.waiting })}
+                  </span>
                   <span>{Math.round(progress.ratio * 100)}%</span>
                 </span>
                 <span class="bar"><span></span></span>
@@ -586,7 +612,7 @@
       bind:clientHeight={mainHeight}
       style:--main-h="{mainHeight}px"
       {onscroll}
-      class:flush={onBrowse}
+      class:flush={onBrowse || onPdf}
       style:--page-width={onBrowse ? '1600px' : '1040px'}
     >
       <QueueBanner />
@@ -594,7 +620,7 @@
       <div class="page wide" bind:this={browsePage} hidden={!onBrowse}>
         <BrowsePage active={onBrowse} />
       </div>
-      {#key router.route}
+      {#key open}
         {#if !onBrowse}
           <div
             class="page"
@@ -617,6 +643,8 @@
               <FavoritesPage />
             {:else if router.route === 'stats'}
               <StatsPage />
+            {:else if onPdf}
+              <PdfPage />
             {:else if router.route === 'tools'}
               <ToolsPage />
             {:else if router.route === 'logs'}
@@ -641,9 +669,7 @@
           <button class="going" style={`--p:${progress.ratio}`} onclick={() => go('downloads')}>
             <span class="row mono-num">
               <span class="truncate">
-                {progress.active === 1
-                  ? nowJob?.title || t('common.untitled')
-                  : t('nav.activeJobs', { count: progress.active })}
+                {progress.active === 1 ? nowJob?.title || t('common.untitled') : goingOn}
               </span>
               <span class="pct">{Math.round(progress.ratio * 100)}%</span>
             </span>
@@ -679,7 +705,7 @@
         transition:fly={{ y: -24, duration: motion(360), easing: spring }}
       >
         <ul>
-          {#each NAV as item (item.id)}
+          {#each ROUTES as item (item.id)}
             <li>{@render page(item)}</li>
           {/each}
         </ul>
@@ -748,7 +774,7 @@
           aria-label={t('nav.more')}
           transition:fly={{ y: 24, duration: motion(320), easing: spring }}
         >
-          <ul>
+          <ul use:fitText={app.locale}>
             {#each MORE as item (item.id)}
               <li>
                 <a
@@ -761,7 +787,7 @@
                   }}
                 >
                   <Icon name={item.icon} />
-                  <span class="label">{label(item.id)}</span>
+                  <span class="label" data-fit>{label(item.id)}</span>
                   {#if item.id === 'about' && app.update?.available}
                     <span class="badge ok"><Icon name="update" /></span>
                   {/if}
@@ -1036,7 +1062,7 @@
   main {
     grid-column: 2;
     min-width: 0;
-    overflow-y: auto;
+    overflow: hidden auto;
     --pad: clamp(18px, 2.6vw, 36px);
     padding: 24px var(--pad) 48px;
     position: relative;
@@ -1162,13 +1188,15 @@
   }
   .tabs a,
   .tabs button {
-    flex: 1 1 0;
+    /* (A long word gets some of the room a short one leaves.) */
+    flex: 1 1 auto;
+    width: auto;
     min-width: 0;
     height: auto;
     display: grid;
     justify-items: center;
     gap: 4px;
-    padding: 0 1px;
+    padding: 0 4px;
     border: 0;
     border-radius: 0;
     background: none;
@@ -1260,6 +1288,9 @@
   }
   .sheet a {
     padding: 12px;
+  }
+  .sheet .label {
+    min-width: 0;
   }
   .drop {
     position: fixed;

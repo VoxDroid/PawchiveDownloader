@@ -1,14 +1,15 @@
 <script lang="ts">
   import { siteSrc } from '../../lib/media';
-  import { serviceLabel } from '../../lib/urls';
+  import { isDiscord, pageUrls, serviceLabel, watchKey, withTag } from '../../lib/urls';
   import { describeError } from '../../ui/state/errors';
-  import { onMount } from 'svelte';
+  import { onDestroy, onMount } from 'svelte';
   import { fade, slide } from 'svelte/transition';
   import { api, openUrl } from '../../lib/api';
   import type { Creator, CreatorView, JobOverrides, Post } from '../../lib/types';
   import { app, fmt, t } from '../../ui/state/app.svelte';
   import { keep, kept } from '../../lib/remember';
   import { isPhone, shell } from '../../ui/state/layout.svelte';
+  import { onReturn } from './marks.svelte';
   import { toast } from '../../ui/state/toasts.svelte';
   import { openLink } from '../../ui/state/router.svelte';
   import LoadError from '../../ui/components/LoadError.svelte';
@@ -18,6 +19,7 @@
   import DateField from '../../ui/components/DateField.svelte';
   import Icon from '../../ui/components/Icon.svelte';
   import IconButton from '../../ui/components/IconButton.svelte';
+  import Select from '../../ui/components/Select.svelte';
   import Spinner from '../../ui/components/Spinner.svelte';
   import TextInput from '../../ui/components/TextInput.svelte';
   import DownloadBar from './DownloadBar.svelte';
@@ -30,14 +32,21 @@
     service: string;
     creatorId: string;
     initialQuery: string | null;
+    /** Only the posts with this tag. */
+    tag?: string | null;
     /** Called with the creator's name once it is known. */
     ontitle?: (title: string) => void;
   }
 
-  let { service, creatorId, initialQuery, ontitle }: Props = $props();
+  let { service, creatorId, initialQuery, tag: asked = null, ontitle }: Props = $props();
   const PAGE = 50;
 
   let view = $state<CreatorView | null>(null);
+  /** Links have the id of a Discord channel, people know its name. */
+  const tag = $derived(view?.creator.channels?.find((c) => c.id === asked)?.name ?? asked);
+  const watchLabel = $derived(
+    isDiscord(service) ? 'creator.watchChannel' : tag ? 'creator.watchTag' : 'creator.watch',
+  );
   let error = $state<string | null>(null);
   let posts = $state<Post[]>([]);
   let downloaded = $state(new Set<string>());
@@ -87,7 +96,7 @@
     Boolean(from || to || onlyFiles || hideDownloaded || titleFilter.trim()),
   );
   /** Not every post of the creator, also when the site did the search. */
-  const narrowed = $derived(filtered || Boolean(appliedQuery));
+  const narrowed = $derived(filtered || Boolean(appliedQuery || tag));
   /** The filters fold behind one button, so posts start higher. */
   let filtersOpen = $state(kept('pdl.creatorFilters', false));
   const activeFilters = $derived(
@@ -102,14 +111,15 @@
     query = initialQuery ?? '';
     appliedQuery = initialQuery;
     try {
-      view = await api.getCreator(service, creatorId);
+      view = await api.getCreator(service, creatorId, asked);
+      const title = withTag(view.creator.name, tag);
       rememberRecent({
-        url: view.creator.url,
-        title: view.creator.name,
+        url: tag ? pageUrls.creator(service, creatorId, tag) : view.creator.url,
+        title,
         kind: 'creator',
         at: Date.now(),
       });
-      ontitle?.(view.creator.name);
+      ontitle?.(title);
       await loadMore();
       // Other accounts of the same creator; quietly absent when unavailable.
       void api
@@ -123,20 +133,31 @@
 
   onMount(loadCreator);
 
+  onReturn(({ watched, favorites }) => {
+    if (!view) return;
+    view.watched = watched.has(watchKey(service, creatorId, tag));
+    view.favorite = favorites.has(`c:${service}:${creatorId}`);
+  });
+
   async function loadMore(): Promise<boolean> {
     const current = generation;
     loading = true;
     try {
-      const page = await api.getCreatorPosts(service, creatorId, offset, appliedQuery);
-      if (current !== generation) return false;
-      const seen = new Set(posts.map((p) => p.id));
-      posts = [...posts, ...page.posts.filter((p) => !seen.has(p.id))];
-      downloaded = new Set([...downloaded, ...page.downloaded]);
-      opened = new Set([...opened, ...(page.seen ?? [])]);
-      offset += PAGE;
-      // `full` says the site sent a whole page even when broken entries
-      // were dropped; older backends leave it out.
-      if (!(page.full ?? page.posts.length >= PAGE)) end = true;
+      // A page can hold nothing of what is wanted (a channel full of chat):
+      // a few more are looked at.
+      for (let n = 0, found = 0; n < 5 && !end && !found; n += 1) {
+        const page = await api.getCreatorPosts(service, creatorId, offset, appliedQuery, tag);
+        if (current !== generation) return false;
+        found = page.posts.length;
+        const seen = new Set(posts.map((p) => p.id));
+        posts = [...posts, ...page.posts.filter((p) => !seen.has(p.id))];
+        downloaded = new Set([...downloaded, ...page.downloaded]);
+        opened = new Set([...opened, ...(page.seen ?? [])]);
+        offset += PAGE;
+        // `full` says the site sent a whole page even when broken entries
+        // were dropped; older backends leave it out.
+        if (!(page.full ?? page.posts.length >= PAGE)) end = true;
+      }
       return true;
     } catch (e) {
       if (current === generation) toast(describeError(e), 'error');
@@ -145,6 +166,9 @@
       if (current === generation) loading = false;
     }
   }
+
+  // (The page was left.)
+  onDestroy(() => (stopAll = true));
 
   async function loadAll() {
     loadingAll = true;
@@ -169,16 +193,18 @@
 
   const selectShown = () => (selected = new Set([...selected, ...shown.map((p) => p.id)]));
 
+  /** Follows the creator, or with a tag on show only that tag. */
   async function toggleWatch(view: CreatorView) {
+    const name = withTag(view.creator.name, tag);
     try {
       if (view.watched) {
-        await api.removeWatch([`${service}:${creatorId}`]);
+        await api.removeWatch([watchKey(service, creatorId, tag)]);
         view.watched = false;
-        toast(t('watch.removed', { name: view.creator.name }), 'info');
+        toast(t('watch.removed', { name }), 'info');
       } else {
-        await api.addWatch(service, creatorId, view.creator.name);
+        await api.addWatch(service, creatorId, view.creator.name, tag);
         view.watched = true;
-        toast(t('watch.added', { name: view.creator.name }), 'success');
+        toast(t('watch.added', { name }), 'success');
       }
     } catch (e) {
       toast(describeError(e), 'error');
@@ -219,6 +245,7 @@
         creatorId,
         // Picks from before this search are not in what it finds.
         query: picked.every((p) => posts.includes(p)) ? appliedQuery : null,
+        tag,
         postIds: ids,
         since: !ids && from ? `${from}T00:00:00` : null,
         until: !ids && to ? `${to}T23:59:59` : null,
@@ -288,14 +315,16 @@
           {/if}
         </div>
         <div class="hero-actions">
-          <Button
-            variant={view.watched ? 'subtle' : 'secondary'}
-            icon={view.watched ? 'bellRing' : 'bell'}
-            title={view.watched ? t('creator.unwatch') : undefined}
-            onclick={() => toggleWatch(loaded)}
-          >
-            {view.watched ? t('creator.watching') : t('creator.watch')}
-          </Button>
+          {#if tag || !isDiscord(service)}
+            <Button
+              variant={view.watched ? 'subtle' : 'secondary'}
+              icon={view.watched ? 'bellRing' : 'bell'}
+              title={view.watched ? t('creator.unwatch') : undefined}
+              onclick={() => toggleWatch(loaded)}
+            >
+              {view.watched ? t('creator.watching') : t(watchLabel)}
+            </Button>
+          {/if}
           <IconButton
             icon={view.favorite ? 'star' : 'starOutline'}
             active={view.favorite}
@@ -313,6 +342,24 @@
     </header>
 
     <div class="toolbar">
+      {#if creator.channels}
+        <Select
+          label={t('creator.channel')}
+          value={tag ?? ''}
+          options={[
+            { value: '', label: t('creator.allChannels') },
+            ...creator.channels.map(({ name }) => ({ value: name, label: name })),
+          ]}
+          onchange={(name) => openLink(pageUrls.creator(service, creatorId, name))}
+        />
+      {:else if tag}
+        <p class="tagged">
+          <span>{t('creator.tagged', { tag })}</span>
+          <Button size="sm" onclick={() => openLink(pageUrls.creator(service, creatorId))}>
+            {t('creator.showAll')}
+          </Button>
+        </p>
+      {/if}
       <form
         class="search"
         onsubmit={(e) => {
@@ -393,6 +440,7 @@
       {downloaded}
       seen={opened}
       loading={loading && posts.length === 0}
+      none={filtered || appliedQuery ? 'creator.noMatches' : 'posts.none'}
       onfocus={(post) => (focused = post)}
       onchange={(next) => (selected = next)}
       fixed={beside}
@@ -401,11 +449,16 @@
     <div class="more">
       {#if !end || filtered}
         <span class="mono-num count">
-          {t('creator.loaded', {
-            shown: shown.length,
-            // Without a filter the question is how many there are at all.
-            total: narrowed ? posts.length : Math.max(creator.postCount ?? 0, posts.length),
-          })}
+          {#if (narrowed || !creator.postCount) && !filtered}
+            <!-- How many there are is only known at the end. -->
+            {t('creator.loadedSoFar', { count: posts.length })}
+          {:else}
+            {t('creator.loaded', {
+              shown: shown.length,
+              // Without a filter the question is how many there are at all.
+              total: narrowed ? posts.length : Math.max(creator.postCount!, posts.length),
+            })}
+          {/if}
         </span>
       {/if}
       {#if loadingAll}
@@ -463,6 +516,7 @@
           : isPhone()
             ? undefined
             : t('details.hint')}
+        disabled={end && !posts.length}
         {busy}
         ondownload={(options) => download(loaded, options)}
       />
@@ -492,6 +546,21 @@
   }
   .link-chip:hover {
     color: var(--second);
+  }
+  .tagged {
+    flex: 1 0 100%;
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    min-width: 0;
+    margin: 0;
+    font-size: var(--fs-lg);
+    font-weight: 700;
+    /* A long tag goes on in the next line. */
+    overflow-wrap: anywhere;
+  }
+  .tagged :global(.btn) {
+    flex: none;
   }
   .loading {
     display: flex;
@@ -563,10 +632,11 @@
   }
   .banner {
     position: absolute;
-    inset: 0 0 0 auto;
+    /* Below the trail, whose words could not be read on a light picture. */
+    inset: calc((var(--lift, 24px) - 24px) * 1.4) 0 0 auto;
     display: block;
-    width: 48%;
-    height: 100%;
+    width: 42%;
+    height: calc(100% - (var(--lift, 24px) - 24px) * 1.4);
     object-fit: cover;
     clip-path: polygon(64px 0, 100% 0, 100% 100%, 0 100%);
     pointer-events: none;
@@ -611,6 +681,7 @@
   }
   .hero-actions {
     display: flex;
+    margin-left: auto;
     gap: 6px;
     align-items: center;
   }
@@ -618,9 +689,9 @@
   .hero-actions :global(.icon-btn:not(:hover)) {
     background: var(--bg) !important;
   }
-  /* The words keep off it. */
+  /* The words keep off it: they start after the avatar. */
   .who {
-    max-width: 50%;
+    max-width: calc(58cqw - 112px);
   }
   /* Too narrow for both side by side: the picture is a strip on top. */
   @container (max-width: 560px) {

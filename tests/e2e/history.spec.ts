@@ -1,6 +1,7 @@
 import { expect, test, type Page } from './test';
 import { answer, calls, emit, menu, usual } from './demo';
-import { clickTwice, last, open, saved, times, toast } from './pages';
+import { clickTwice, contrast, last, open, saved, times, toast } from './pages';
+import { LIGHT_THEMES } from '../../src/lib/types';
 
 const rows = (page: Page) => page.getByRole('article');
 const row = (page: Page, title: string) => rows(page).filter({ hasText: title });
@@ -64,7 +65,7 @@ test('each finished download says how it went', async ({ page }) => {
   await expect(broken).toContainText('3 skipped');
   await expect(broken.locator('.status')).toHaveText('Failed');
   await broken.getByText('Show 1 error').click();
-  await expect(broken.getByText('a.png: HTTP 503')).toBeVisible();
+  await expect(broken.getByText(/^a\.png: The .*HTTP 503/)).toBeVisible();
   await expect(broken.getByRole('button', { name: 'Download again' })).toBeDisabled();
   await expect(broken.getByRole('button', { name: 'Open in Browse' })).toHaveCount(0);
   await expect(row(page, 'stopped').locator('.status')).toHaveText('Cancelled');
@@ -150,9 +151,10 @@ test('a download is queued again, or says it cannot be', async ({ page }) => {
   // Messages leave by themselves: close it, so the next one is told apart.
   await cannot.getByRole('button', { name: 'Close' }).click();
   await expect(cannot).toHaveCount(0);
-  await answer(page, { redownload: { fail: 'broken' } });
+  await answer(page, { redownload: { fail: 'folder-unwritable: D:/x' } });
   await again.click();
-  await expect(cannot).toBeVisible();
+  await expect(toast(page, 'The download folder cannot be written to')).toBeVisible();
+  await expect(cannot).toHaveCount(0);
   await usual(page, 'redownload');
   await again.click();
   expect(await last(page, 'redownload')).toEqual({ id: 'partly' });
@@ -309,3 +311,21 @@ test('the list says it is loading', async ({ page }) => {
   await page.clock.runFor(200);
   await expect(rows(page)).toHaveCount(8);
 });
+
+for (const theme of LIGHT_THEMES) {
+  test(`"Clear history" can be read in the ${theme} theme`, async ({ page }) => {
+    await answer(page, { get_settings: { patch: { theme } } });
+    await open(page, '/#history', 'History');
+    await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+    const asks = clear(page);
+    await expect.poll(() => contrast(asks)).toBeGreaterThanOrEqual(4.5);
+    await asks.hover();
+    await page.waitForTimeout(400);
+    expect(await contrast(asks.locator('.label'))).toBeGreaterThanOrEqual(4.5);
+    await asks.click();
+    const does = dialog(page).getByRole('button', { name: 'Clear history' });
+    // Once the dialog has finished coming in.
+    await page.waitForTimeout(500);
+    expect(await contrast(does.locator('.label'))).toBeGreaterThanOrEqual(4.5);
+  });
+}

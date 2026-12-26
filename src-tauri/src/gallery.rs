@@ -82,6 +82,8 @@ pub struct MediaPost {
     pub folder: String,
     /// When its newest file was saved (epoch ms).
     pub at: i64,
+    /// When it was posted, as its folder or files are named (epoch ms).
+    pub posted: Option<i64>,
     pub files: Vec<MediaFile>,
 }
 
@@ -360,20 +362,36 @@ fn title_from_folder(folder: &str, post_id: &str) -> String {
     if let Some(rest) = name.strip_suffix(&format!("[{post_id}]")) {
         name = rest.trim_end();
     }
-    let bytes = name.as_bytes();
-    let dated = bytes.len() > 11
-        && bytes[..10].iter().enumerate().all(|(i, b)| {
-            if i == 4 || i == 7 {
-                *b == b'-'
-            } else {
-                b.is_ascii_digit()
-            }
-        })
-        && bytes[10] == b' ';
-    if dated {
-        name = &name[11..];
+    if let Some(day) = day_of(name) {
+        name = name[day.len()..].strip_prefix(' ').unwrap_or(name);
     }
     name.trim().to_string()
+}
+
+/// "2026-11-23 Bull" -> "2026-11-23".
+fn day_of(name: &str) -> Option<&str> {
+    let day = name.get(..10)?;
+    let is_day = day.bytes().enumerate().all(|(i, b)| match i {
+        4 | 7 => b == b'-',
+        _ => b.is_ascii_digit(),
+    });
+    is_day.then_some(day)
+}
+
+/// The day a post's folder or file is named with, at noon (epoch ms).
+fn posted_of(name: &str) -> Option<i64> {
+    let noon = format!("{}T12:00:00", day_of(name)?);
+    let noon: chrono::NaiveDateTime = noon.parse().ok()?;
+    let at = noon.and_local_timezone(chrono::Local).earliest();
+    at.map(|at| at.timestamp_millis())
+}
+
+/// The day a post was posted, from its folder or this file of it.
+fn tell_day(post: &mut MediaPost, file: impl AsRef<Path>) {
+    if post.posted.is_none() {
+        let folder = name_of(Path::new(&post.folder));
+        post.posted = posted_of(&folder).or_else(|| posted_of(&name_of(file.as_ref())));
+    }
 }
 
 /// "Aster Vale (patreon)" -> "Aster Vale", only when it ends with the service.
@@ -403,7 +421,7 @@ pub fn build(
     let mut creator_names: HashMap<String, String> = HashMap::new();
     let mut post_titles: HashMap<String, String> = HashMap::new();
     for h in history {
-        if let Some(c) = &h.creator {
+        for c in h.named() {
             creator_names
                 .entry(format!("{}:{}", c.service, c.id))
                 .or_insert_with(|| c.name.clone());
@@ -475,10 +493,12 @@ pub fn build(
                     .map(|p| p.to_string_lossy().into_owned())
                     .unwrap_or_default(),
                 at: 0,
+                posted: None,
                 files: vec![],
             }
         });
         post.at = post.at.max(*at);
+        tell_day(post, &f.path);
         post.files.push(MediaFile {
             hash: f.hash.clone(),
             name: path
@@ -599,16 +619,19 @@ pub fn build(
                 post_id: place.post_id.clone().unwrap_or_default(),
                 title: place.title.clone(),
                 creator_name: if creator_name.is_empty() {
-                    place.title.clone()
+                    let folder = place.creator_folder.as_deref().map(name_of);
+                    folder.unwrap_or_else(|| place.title.clone())
                 } else {
                     creator_name.clone()
                 },
                 folder: place.folder.to_string_lossy().into_owned(),
                 at: 0,
+                posted: None,
                 files: vec![],
             }
         });
         post.at = post.at.max(f.modified);
+        tell_day(post, &f.path);
         let id = f.id();
         post.files.push(MediaFile {
             hash: id.clone(),
@@ -798,7 +821,7 @@ fn status_of(error: std::io::ErrorKind) -> u16 {
 
 /// Reads `want` bytes at `start`, failing rather than aborting the app when
 /// the memory is not there. Stops early (and fails) if the file shrank.
-fn read_exactly(path: &Path, start: u64, want: u64) -> std::io::Result<Vec<u8>> {
+pub(crate) fn read_exactly(path: &Path, start: u64, want: u64) -> std::io::Result<Vec<u8>> {
     let size = usize::try_from(want).map_err(|_| std::io::ErrorKind::OutOfMemory)?;
     let mut buf = Vec::new();
     buf.try_reserve_exact(size)
@@ -1189,6 +1212,7 @@ mod tests {
             "Bull (Bull)"
         );
         assert_eq!(title_from_folder("Just a name", "5"), "Just a name");
+        assert_eq!(title_from_folder("2026-11-23", "5"), "2026-11-23");
         assert_eq!(
             creator_from_folder("Aster Vale (patreon)", "patreon").as_deref(),
             Some("Aster Vale")
@@ -1336,6 +1360,40 @@ mod tests {
             size,
             modified,
             post: None,
+        }
+    }
+
+    /// A folder template without the service, and no record of the files.
+    #[test]
+    fn a_creator_has_the_name_of_their_folder() {
+        let folder = Path::new("/dl/David Revoy/2020 Pepper [21]");
+        let files = [found(&folder.join("01.png"), 1, 1)];
+        let g = build(&[], &[], &[], &files, |_| Some(1));
+        assert_eq!(g.posts[0].creator_name, "David Revoy");
+        assert_eq!(g.posts[0].title, "2020 Pepper");
+    }
+
+    /// Not the day it was downloaded: a PDF goes by it.
+    #[test]
+    fn a_post_has_the_day_its_folder_or_files_are_named_with() {
+        let posted = |path: &str| {
+            let recorded = [(known("h", "patreon:7:1", Path::new(path)), 9)];
+            let g = build(&recorded, &[], &[], &[], |_| Some(1));
+            let seen = build(&[], &[], &[], &[found(Path::new(path), 1, 9)], |_| Some(1));
+            assert_eq!(seen.posts[0].posted, g.posts[0].posted, "{path}");
+            assert_eq!(g.posts[0].at, 9);
+            let at = chrono::DateTime::from_timestamp_millis(g.posts[0].posted?)?;
+            Some(at.with_timezone(&chrono::Local).date_naive().to_string())
+        };
+        let day = Some("2026-12-17".to_string());
+        assert_eq!(posted("/dl/A (patreon)/2026-12-17 Kit [1]/1.png"), day);
+        assert_eq!(posted("/dl/A (patreon)/Kit [1]/2026-12-17 a.png"), day);
+        for other in [
+            "Kit [1]/1.png",
+            "2026-13-41 Kit [1]/1.png",
+            "２０２６-12 [1]/1.png",
+        ] {
+            assert_eq!(posted(&format!("/dl/A (patreon)/{other}")), None);
         }
     }
 

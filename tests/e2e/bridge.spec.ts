@@ -213,6 +213,20 @@ test('a browser that pairs is welcomed, and its code is taken back', async ({ pa
   await expect(welcome).toHaveCount(0);
 });
 
+test('a browser that ends its pairing itself is not welcomed any longer', async ({ page }) => {
+  await answer(page, { bridge_status: { value: status() } });
+  await switchedOn(page);
+  await bridge(page).getByRole('button', { name: 'Pair a browser' }).click();
+  await answer(page, {
+    bridge_status: { value: status({ pairings: [pairing('p3', 'Opera', 500, 500)] }) },
+  });
+  await page.clock.runFor(1100);
+  await expect(bridge(page).locator('.welcome')).toContainText('Opera is paired');
+  await answer(page, { bridge_status: { value: status() } });
+  await page.clock.runFor(6000);
+  await expect(bridge(page).locator('.welcome')).toHaveCount(0);
+});
+
 test('removing the browser just welcomed takes the welcome with it', async ({ page }) => {
   await answer(page, { bridge_status: { value: status() } });
   await switchedOn(page);

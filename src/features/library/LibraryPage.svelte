@@ -24,6 +24,7 @@
   import Spinner from '../../ui/components/Spinner.svelte';
   import TextInput from '../../ui/components/TextInput.svelte';
   import PageHeader from '../../ui/layout/PageHeader.svelte';
+  import { openPdf } from '../pdf/start';
   import LibraryViewer, { type ViewerItem } from './LibraryViewer.svelte';
   import VideoThumb from './VideoThumb.svelte';
 
@@ -267,7 +268,12 @@
 
   <div class="layout">
     <aside class="creators" aria-label={t('library.creators')}>
-      <button class="creator" class:on={creator === 'all'} onclick={() => (creator = 'all')}>
+      <button
+        class="creator"
+        class:on={creator === 'all'}
+        aria-pressed={creator === 'all'}
+        onclick={() => (creator = 'all')}
+      >
         <span class="who">
           <strong>{t('library.allCreators')}</strong>
           <span class="faint">{t('library.posts', { count: gallery.posts.length })}</span>
@@ -293,16 +299,23 @@
                 .join(', ')}
             </span>
           </div>
-          {#if current.creatorId}
-            <Button
-              size="sm"
-              variant="secondary"
-              icon="compass"
-              onclick={() => openLink(pageUrls.creator(current.service, current.creatorId))}
-            >
-              {t('common.openInBrowse')}
-            </Button>
-          {/if}
+          <div class="do">
+            {#if current.images}
+              <Button size="sm" icon="document" onclick={() => openPdf(current.key)}>
+                {t('pdf.title')}
+              </Button>
+            {/if}
+            {#if current.creatorId}
+              <Button
+                size="sm"
+                variant="secondary"
+                icon="compass"
+                onclick={() => openLink(pageUrls.creator(current.service, current.creatorId))}
+              >
+                {t('common.openInBrowse')}
+              </Button>
+            {/if}
+          </div>
         </header>
       {/if}
 
@@ -326,6 +339,13 @@
                   .join(', ')}
               </span>
             </div>
+            {#if post.files.some((f) => f.kind === 'image')}
+              <IconButton
+                icon="document"
+                label={t('pdf.title')}
+                onclick={() => openPdf(post.creatorKey, post.key)}
+              />
+            {/if}
             {#if post.creatorId && post.postId}
               <IconButton
                 icon="compass"
@@ -363,7 +383,12 @@
 {/if}
 
 {#snippet creatorRow(c: MediaCreator)}
-  <button class="creator" class:on={creator === c.key} onclick={() => (creator = c.key)}>
+  <button
+    class="creator"
+    class:on={creator === c.key}
+    aria-pressed={creator === c.key}
+    onclick={() => (creator = c.key)}
+  >
     <Avatar
       src={c.creatorId ? pageUrls.icon(c.service, c.creatorId) : null}
       name={c.name}
@@ -507,6 +532,12 @@
     justify-content: space-between;
     gap: 16px;
     padding-right: var(--pad, 0px);
+  }
+  .do {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 10px;
   }
   .current h2 {
     font-size: var(--fs-xl);

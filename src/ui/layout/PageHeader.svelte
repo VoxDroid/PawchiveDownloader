@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
+  import { fitText } from '../actions/fitText';
   import Numbers from '../components/Numbers.svelte';
 
   type Fact = { value: string; label: string; hint?: string };
@@ -16,8 +17,8 @@
 </script>
 
 <header>
-  <div class="text">
-    <h1>{title}</h1>
+  <div class="text" use:fitText={title}>
+    <h1><span data-fit>{title}</span></h1>
     {#if facts?.length}<Numbers items={facts} small />{/if}
   </div>
   {#if actions}<div class="actions">{@render actions()}</div>{/if}
@@ -50,12 +51,26 @@
     font-weight: 800;
     letter-spacing: -0.03em;
     line-height: 1;
+    max-width: 100%;
+  }
+  /* Goes on in a second line; only a word too long for one shrinks it. */
+  h1 span {
+    display: block;
   }
   .actions {
     display: flex;
     align-items: center;
     gap: 8px;
     flex-wrap: wrap;
+  }
+  /* The bar is dark in the light themes, too. */
+  :global(#app[data-look]) .actions :global(.btn.danger),
+  :global(#app[data-look]) .actions :global(.btn.danger:hover:not(:disabled)) {
+    color: var(--hello-text);
+  }
+  .actions :global(.btn.danger:hover:not(:disabled) .label) {
+    text-decoration: underline;
+    text-underline-offset: 4px;
   }
   :global([data-dense='on']) header {
     min-height: 60px;

@@ -106,8 +106,9 @@ struct State {
 pub struct SiteLimiter {
     pub policy: RateLimitPolicy,
     state: Mutex<State>,
-    /// Serialises turns so they are handed out in arrival order.
-    turnstile: tokio::sync::Mutex<()>,
+    /// Serialises the turns of each site, so they are handed out in arrival
+    /// order. A site that asked for a pause holds up nobody else's.
+    turnstiles: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     slot_freed: Notify,
     random: Mutex<Box<dyn FnMut() -> f64 + Send>>,
 }
@@ -161,7 +162,7 @@ impl SiteLimiter {
                 cooldown_until: HashMap::new(),
                 strikes: HashMap::new(),
             }),
-            turnstile: tokio::sync::Mutex::new(()),
+            turnstiles: Mutex::default(),
             slot_freed: Notify::new(),
             random: Mutex::new(Box::new(rand::random::<f64>)),
         })
@@ -200,14 +201,20 @@ impl SiteLimiter {
             .unwrap_or_default()
     }
 
+    fn turnstile(&self, url: &str) -> Arc<tokio::sync::Mutex<()>> {
+        let mut all = self.turnstiles.lock();
+        Arc::clone(all.entry(site_key(url)).or_default())
+    }
+
     /// Waits for a transfer slot, the start interval and any cooldown.
     pub async fn acquire(
         self: &Arc<Self>,
         url: &str,
         cancel: &CancellationToken,
     ) -> Result<Permit, Cancelled> {
+        let turnstile = self.turnstile(url);
         let _turn = tokio::select! {
-            guard = self.turnstile.lock() => guard,
+            guard = turnstile.lock() => guard,
             _ = cancel.cancelled() => return Err(Cancelled),
         };
         self.wait_for_turn(url, cancel, true).await?;
@@ -219,8 +226,9 @@ impl SiteLimiter {
     /// Waits for the cooldown and the start interval without taking a slot,
     /// for work that already holds one and makes several requests in a row.
     pub async fn pace(&self, url: &str, cancel: &CancellationToken) -> Result<(), Cancelled> {
+        let turnstile = self.turnstile(url);
         let _turn = tokio::select! {
-            guard = self.turnstile.lock() => guard,
+            guard = turnstile.lock() => guard,
             _ = cancel.cancelled() => return Err(Cancelled),
         };
         self.wait_for_turn(url, cancel, false).await
@@ -264,32 +272,28 @@ impl SiteLimiter {
             }
             // Register interest before checking, so a release in between is not missed.
             let freed = self.slot_freed.notified();
-            let (full, wait) = {
-                let state = self.state.lock();
-                (
-                    take_slot && state.active >= state.max_active,
-                    state
-                        .next_start_at
-                        .saturating_duration_since(Instant::now()),
-                )
+            let wait = {
+                // (Looked at and taken in one go: turns of other sites come in
+                // between.)
+                let mut state = self.state.lock();
+                let now = Instant::now();
+                if take_slot && state.active >= state.max_active {
+                    None
+                } else if state.next_start_at > now {
+                    Some(state.next_start_at - now)
+                } else {
+                    state.active += usize::from(take_slot);
+                    state.next_start_at = now + state.min_interval;
+                    return Ok(());
+                }
             };
-            if full {
-                tokio::select! {
+            match wait {
+                Some(wait) => sleep_or_cancel(wait, cancel).await?,
+                None => tokio::select! {
                     _ = freed => {},
                     _ = cancel.cancelled() => return Err(Cancelled),
-                }
-                continue;
+                },
             }
-            if !wait.is_zero() {
-                sleep_or_cancel(wait, cancel).await?;
-                continue;
-            }
-            let mut state = self.state.lock();
-            if take_slot {
-                state.active += 1;
-            }
-            state.next_start_at = Instant::now() + state.min_interval;
-            return Ok(());
         }
     }
 
@@ -406,6 +410,35 @@ mod tests {
         assert!(is_rate_limited(503, Some("3")));
         assert!(!is_rate_limited(503, None));
         assert!(is_transient_status(502) && is_transient_status(408) && !is_transient_status(404));
+    }
+
+    /// Its own transfers wait, in the order they came.
+    #[tokio::test(start_paused = true)]
+    async fn a_pause_of_one_site_holds_up_no_other() {
+        let limiter = SiteLimiter::new(5, Duration::from_secs(1));
+        limiter.note(URL, 429, Some("60"));
+        let start = Instant::now();
+        let ask = |url: &'static str| {
+            let limiter = Arc::clone(&limiter);
+            tokio::spawn(async move {
+                let permit = limiter.acquire(url, &CancellationToken::new()).await;
+                drop(permit.unwrap());
+                start.elapsed().as_secs()
+            })
+        };
+        let (first, second) = (ask(URL), ask(URL));
+        sleep(Duration::from_secs(1)).await;
+        let others = [ask("https://n1.kemono.cr/a"), ask("https://mega.nz/b")];
+        let mut at = Vec::new();
+        for other in others {
+            at.push(other.await.unwrap());
+        }
+        at.sort();
+        // (The space between two starts is for all of them.)
+        assert_eq!(at, [1, 2]);
+        let first = first.await.unwrap();
+        assert!((60..=61).contains(&first), "{first}");
+        assert_eq!(second.await.unwrap(), first + 1);
     }
 
     #[tokio::test(start_paused = true)]

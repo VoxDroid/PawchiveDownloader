@@ -118,13 +118,20 @@
   /** Android may not go on without access to files (it can put it off). */
   const blocked = $derived(page === 'permissions' && !device.storage);
 
+  let screen: HTMLElement;
+
+  function go(by: number) {
+    index += by;
+    // The next step starts at its top.
+    screen.scrollTop = 0;
+  }
   function next() {
     if (last) void finishSetup();
-    else index += 1;
+    else go(1);
   }
 </script>
 
-<div class="setup">
+<div class="setup" bind:this={screen}>
   <div class="inner" class:wide={page === 'language'}>
     {#if setup.pages.length > 1}
       <div
@@ -213,7 +220,7 @@
       </ul>
     {/if}
 
-    <footer>
+    <footer class:after={blocked}>
       <Button variant="primary" size="lg" block disabled={blocked} onclick={next}>
         {last ? t('setup.continue') : t('setup.next')}
       </Button>
@@ -221,7 +228,7 @@
         <p class="hint">{t('setup.needsFiles')}</p>
         <Button variant="ghost" block onclick={() => void finishSetup()}>{t('setup.later')}</Button>
       {:else if index > 0}
-        <Button variant="ghost" block icon="chevronLeft" onclick={() => (index -= 1)}>
+        <Button variant="ghost" block icon="chevronLeft" onclick={() => go(-1)}>
           {t('setup.back')}
         </Button>
       {/if}
@@ -232,9 +239,15 @@
 <style>
   .setup {
     height: calc(100vh - var(--frame-h));
-    height: calc(100dvh - var(--frame-h));
     overflow-y: auto;
     background: var(--bg);
+  }
+  /* Not beside the line above: the build would leave out that one, and web
+     views before Chrome 108 have no such unit. */
+  @supports (height: 100dvh) {
+    .setup {
+      height: calc(100dvh - var(--frame-h));
+    }
   }
   .inner {
     max-width: 560px;
@@ -429,6 +442,13 @@
     inset: -28px 0 100%;
     background: linear-gradient(transparent, var(--bg));
     pointer-events: none;
+  }
+  /* What has to be pressed first is not under it. */
+  footer.after {
+    position: static;
+  }
+  footer.after::before {
+    display: none;
   }
   /* On a computer the page sits in the middle of the window, the button
      under the choices; phones keep it at the bottom, under the thumb. */

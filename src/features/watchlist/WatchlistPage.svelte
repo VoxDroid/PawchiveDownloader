@@ -1,15 +1,15 @@
 <script lang="ts">
-  import { serviceLabel } from '../../lib/urls';
   import { describeError } from '../../ui/state/errors';
   import { flip } from 'svelte/animate';
   import { slide } from 'svelte/transition';
   import { cubicOut } from 'svelte/easing';
   import { api } from '../../lib/api';
-  import { openTextFile, saveTextFile, stamp } from '../../lib/files';
+  import { openTextFile, stamp } from '../../lib/files';
   import type { WatchEntry } from '../../lib/types';
-  import { pageUrls } from '../../lib/urls';
+  import { pageUrls, serviceLabel, watchKey, withTag } from '../../lib/urls';
   import { openLink } from '../../ui/state/router.svelte';
   import { app, fmt, t } from '../../ui/state/app.svelte';
+  import { exportText } from '../../ui/state/save';
   import { toast } from '../../ui/state/toasts.svelte';
   import Avatar from '../../ui/components/Avatar.svelte';
   import Chip from '../../ui/components/Chip.svelte';
@@ -34,12 +34,14 @@
   let optionsFor = $state<WatchEntry | null>(null);
   /** Asked before it is removed, with its filters and settings. */
   let removing = $state<WatchEntry | null>(null);
+  const title = (e: WatchEntry) => withTag(e.name, e.tag);
+  const pageOf = (e: WatchEntry) => pageUrls.creator(e.service, e.creatorId, e.channel ?? e.tag);
   const customized = (e: WatchEntry) =>
     Boolean(e.options?.downloadDir || e.options?.mode || e.options?.filter);
 
   const sorted = $derived(
     [...entries!].sort(
-      (a, b) => b.newPosts.length - a.newPosts.length || a.name.localeCompare(b.name),
+      (a, b) => b.newPosts.length - a.newPosts.length || title(a).localeCompare(title(b)),
     ),
   );
   let query = $state('');
@@ -50,7 +52,7 @@
     return sorted.filter(
       (e) =>
         (!onlyNew || e.newPosts.length > 0) &&
-        (!word || `${e.name} ${serviceLabel(e.service)}`.toLowerCase().includes(word)),
+        (!word || `${title(e)} ${serviceLabel(e.service)}`.toLowerCase().includes(word)),
     );
   });
   const interval = $derived(app.settings.watchIntervalMinutes);
@@ -59,7 +61,7 @@
     removing = null;
     try {
       await api.removeWatch([entry.key]);
-      toast(t('watch.removed', { name: entry.name }), 'info');
+      toast(t('watch.removed', { name: title(entry) }), 'info');
       await load();
     } catch (e) {
       showError(e);
@@ -77,32 +79,47 @@
     }
   }
 
-  /** Watches every creator linked in the text (post links count for their creator). */
-  async function addLinks(text: string): Promise<number> {
-    const links = await api.parseLinks(text).catch(() => []);
-    const creators = new Map<string, { service: string; creatorId: string }>();
+  /**
+   * Watches every creator linked in the text (post links count for their
+   * creator), and of a link to a tag only that. Gives how many are new; null
+   * when none could be looked up, which it says itself. And the links that
+   * could not be.
+   */
+  async function addLinks(text: string): Promise<{ added: number | null; left: string[] }> {
+    const links = await api.parseLinks(text);
+    const creators = new Map<
+      string,
+      { service: string; creatorId: string; tag: string | null; url: string }
+    >();
     // Creators already followed are not looked up again: an import of a
     // long list would otherwise ask the site for every one of them.
     const watched = new Set((entries ?? []).map((e) => e.key));
-    for (const { ref } of links) {
-      if (
-        (ref.kind === 'creator' || ref.kind === 'post') &&
-        !watched.has(`${ref.service}:${ref.creatorId}`)
-      )
-        creators.set(`${ref.service}:${ref.creatorId}`, {
-          service: ref.service,
-          creatorId: ref.creatorId,
-        });
+    for (const { ref, url } of links) {
+      if (ref.kind !== 'creator' && ref.kind !== 'post') continue;
+      const { service, creatorId } = ref;
+      const tag = (ref.kind === 'creator' && ref.tag) || null;
+      const key = watchKey(service, creatorId, tag);
+      if (!watched.has(key)) creators.set(key, { service, creatorId, tag, url });
     }
+    const failed: unknown[] = [];
+    const left: string[] = [];
     let added = 0;
-    for (const { service, creatorId } of creators.values()) {
-      const name = await api
-        .getCreator(service, creatorId)
-        .then((v) => v.creator.name)
-        .catch(() => creatorId);
-      if (await api.addWatch(service, creatorId, name).catch(() => false)) added += 1;
+    for (const { service, creatorId, tag, url } of creators.values()) {
+      try {
+        const { creator } = await api.getCreator(service, creatorId);
+        // (A link has the id of a Discord channel, the list its name.)
+        const followed = creator.channels?.find((c) => c.id === tag)?.name ?? tag;
+        if (await api.addWatch(service, creatorId, creator.name, followed)) added += 1;
+      } catch (e) {
+        failed.push(e);
+        left.push(url);
+      }
     }
-    return added;
+    if (failed.length) {
+      const error = describeError(failed[0]);
+      toast(t('links.notAdded', { count: failed.length, error }), 'warning');
+    }
+    return { added: added || !failed.length ? added : null, left };
   }
 
   // Runs once on open, then whenever new posts are found.
@@ -112,6 +129,7 @@
   });
 
   async function check(key?: string) {
+    // (All can be asked for while one is looked at.)
     if (checking !== null) return;
     checking = key ?? 'all';
     try {
@@ -131,20 +149,23 @@
   async function add() {
     if (adding || !link.trim()) return;
     adding = true;
+    const asked = link;
     try {
-      const added = await addLinks(link);
+      const { added, left } = await addLinks(asked);
       if (added) {
         toast(t('watch.addedCount', { count: added }), 'success');
-        link = '';
+        // (What was typed since, and what did not go in, stays.)
+        if (link === asked) link = left.join(' ');
         await load();
-      } else toast(t('watch.addInvalid'), 'warning');
+      } else if (added === 0) toast(t('watch.addInvalid'), 'warning');
+    } catch (e) {
+      showError(e);
     } finally {
       adding = false;
     }
   }
 
   async function downloadNew(entry: WatchEntry) {
-    if (queueing.has(entry.key)) return;
     queueing = new Set([...queueing, entry.key]);
     try {
       const result = await api.queueWatchNew(entry.key);
@@ -158,7 +179,6 @@
   }
 
   async function importList() {
-    if (importing) return;
     importing = true;
     try {
       let text: string | null = null;
@@ -168,8 +188,10 @@
         toast(describeError(e), 'error');
       }
       if (!text) return;
-      const added = await addLinks(text);
-      toast(t('watch.addedCount', { count: added }), added ? 'success' : 'info');
+      const { added } = await addLinks(text);
+      // (None at all: what is wrong with the links was said.)
+      if (added !== null)
+        toast(t('watch.addedCount', { count: added }), added ? 'success' : 'info');
       await load();
     } finally {
       importing = false;
@@ -179,10 +201,9 @@
   const showError = (e: unknown) => toast(describeError(e), 'error');
 
   function exportList() {
-    void saveTextFile(
+    void exportText(
       `pawchive-watchlist-${stamp()}.txt`,
-      `${entries!.map((e) => pageUrls.creator(e.service, e.creatorId)).join('\n')}\n`,
-      t('common.export'),
+      `${entries!.map((e) => pageOf(e)).join('\n')}\n`,
     );
   }
 </script>
@@ -196,7 +217,7 @@
     <Button
       variant="primary"
       icon="sync"
-      loading={checking === 'all'}
+      loading={checking === 'all' || app.watchChecking}
       disabled={!entries?.length}
       onclick={() => check()}
     >
@@ -212,7 +233,7 @@
     icon="link"
     type="url"
     bind:value={link}
-    onkeydown={(e) => e.key === 'Enter' && add()}
+    onkeydown={(e) => e.key === 'Enter' && !e.isComposing && add()}
   />
   <Button icon="plus" loading={adding} disabled={!link.trim()} onclick={add}>
     {t('watch.add')}
@@ -269,13 +290,13 @@
         <div class="who">
           <a
             class="name truncate"
-            href={pageUrls.creator(entry.service, entry.creatorId)}
+            href={pageOf(entry)}
             onclick={(e) => {
               e.preventDefault();
-              openLink(pageUrls.creator(entry.service, entry.creatorId));
+              openLink(pageOf(entry));
             }}
           >
-            {entry.name}
+            {title(entry)}
           </a>
           <span class="faint checked">
             {serviceLabel(entry.service)},
@@ -309,7 +330,7 @@
             <IconButton
               icon="compass"
               label={t('common.openInBrowse')}
-              onclick={() => openLink(pageUrls.creator(entry.service, entry.creatorId))}
+              onclick={() => openLink(pageOf(entry))}
             />
             <IconButton
               icon="filter"
@@ -383,7 +404,7 @@
 
 <Dialog
   open={removing !== null}
-  title={t('watch.removeTitle', { name: removing?.name as string })}
+  title={t('watch.removeTitle', { name: withTag(String(removing?.name), removing?.tag) })}
   confirmLabel={t('common.remove')}
   danger
   onconfirm={() => remove(removing!)}
@@ -466,6 +487,7 @@
     color: var(--text-dim);
   }
   .error {
+    overflow-wrap: anywhere;
     color: var(--warning);
   }
   .expander {
@@ -518,6 +540,19 @@
     display: flex;
     gap: 2px;
   }
+  /* Something to download takes more of the line than is left. */
+  @media (max-width: 1500px) {
+    .fresh {
+      grid-template-columns: auto minmax(0, 1fr);
+      padding-bottom: 14px;
+    }
+    .fresh > .bottom {
+      grid-column: 2 / -1;
+      flex-direction: row-reverse;
+      justify-content: flex-end;
+      padding: 0;
+    }
+  }
   /* No room beside: what can be done goes under who it is. */
   @media (max-width: 1179px) {
     .card {
@@ -529,8 +564,27 @@
       flex-wrap: wrap-reverse;
       padding: 0;
     }
+    /* The switch comes first, under the name: the buttons beside it only show
+       under the mouse. */
+    .auto {
+      order: -1;
+    }
     .bottom:has(.quiet) .actions {
       margin-left: -10px;
+    }
+  }
+  @media (max-width: 480px) {
+    .card > .bottom,
+    .posts {
+      grid-column: 1 / -1;
+    }
+    .actions {
+      flex-wrap: wrap;
+    }
+    /* Two channels of one server can begin alike. */
+    .name {
+      white-space: normal;
+      overflow-wrap: anywhere;
     }
   }
 </style>

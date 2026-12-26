@@ -96,7 +96,15 @@ test('links are bookmarked, each one once', async ({ page }) => {
   await expect(rows(page)).toHaveCount(4);
 });
 
-test('a link that cannot be looked up is kept under its number', async ({ page }) => {
+test('without an answer of the site nothing is added under a number', async ({ page }) => {
+  await answer(page, { get_post: { fail: 'timed out' }, get_creator: { fail: 'HTTP 503' } });
+  await linkField(page).fill(`${SITE}/patreon/user/31337 ${SITE}/patreon/user/31337/post/999`);
+  await linkField(page).press('Enter');
+  await expect(toast(page, '2 links could not be added. First problem:')).toBeVisible();
+  expect(await times(page, 'add_favorite')).toBe(0);
+});
+
+test('what the site does not have is kept under its number', async ({ page }) => {
   await answer(page, {
     get_post: { fail: 'not-found' },
     get_creator: { fail: 'not-found' },

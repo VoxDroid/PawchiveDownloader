@@ -57,7 +57,8 @@
     display: flex;
     flex-direction: column;
     gap: 14px;
-    min-height: 0;
+    /* The count stays, whatever the options below need. */
+    min-height: 62px;
     overflow: hidden;
     container-type: size;
   }
@@ -89,6 +90,7 @@
     padding: 0 22px;
   }
   .about strong {
+    overflow-wrap: anywhere;
     font-size: var(--fs-lg);
     font-weight: 700;
     line-height: 1.3;

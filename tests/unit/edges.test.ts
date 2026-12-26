@@ -182,6 +182,8 @@ it('notices any rule of a filter', () => {
   for (const key of ['keywords', 'skipWords', 'fileSkipWords', 'extensions', 'skipExtensions'])
     expect(isFilterEmpty({ ...EMPTY_FILTER, [key]: ['x'] }), key).toBe(false);
   expect(isFilterEmpty({ ...EMPTY_FILTER, maxPosts: 1 })).toBe(false);
+  expect(isFilterEmpty({ ...EMPTY_FILTER, minSizeKb: 1 })).toBe(false);
+  expect(isFilterEmpty({ ...EMPTY_FILTER, maxSizeKb: 1 })).toBe(false);
 });
 
 it('leaves history alone when a dialog closes before it settled', async () => {

@@ -1,5 +1,6 @@
 import { expect, test, type Page } from './test';
-import { menu } from './demo';
+import { answer, calls, menu } from './demo';
+import { EMPTY_FILTER } from '../../src/lib/types';
 
 const CREATOR = 'https://pawchive.pw/patreon/user/48151623';
 
@@ -92,6 +93,18 @@ test('the batch dialog counts links', async ({ page }) => {
   await expect(dialog.getByText('1 creator')).toBeVisible();
   await expect(dialog.getByText('1 post')).toBeVisible();
   await expect(dialog.getByText('1 link from another site left out')).toBeVisible();
+  const searches = dialog.getByText('Searches cannot be queued here');
+  await expect(searches).toHaveCount(0);
+  const before = await dialog.getByRole('textbox').inputValue();
+  await dialog.getByRole('textbox').fill('https://pawchive.pw/posts?q=fog');
+  await expect(searches).toBeVisible();
+  await expect(dialog.getByRole('button', { name: /^Queue/ })).toHaveCount(0);
+  await dialog.getByRole('textbox').fill('https://pawchive.pw/patreon/user/ https://kemono.cr/x');
+  await expect(dialog.getByText('2 links lead to no post or creator')).toBeVisible();
+  await expect(searches).toHaveCount(0);
+  await dialog.getByRole('textbox').fill('');
+  await expect(dialog.getByText('lead to no post')).toHaveCount(0);
+  await dialog.getByRole('textbox').fill(before);
   // Closed without queueing, the links are still there the next time.
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
@@ -201,8 +214,18 @@ test('a creator download can carry its own filters', async ({ page }) => {
   await skip.fill('wip');
   await skip.press('Enter');
   await expect(dialog.getByRole('button', { name: 'Remove wip' })).toBeVisible();
-  await dialog.getByRole('button', { name: 'Close' }).last().click();
-  await expect(page.getByRole('button', { name: /File filters\s*1/ })).toBeVisible();
+  await dialog.getByRole('button', { name: 'Apply' }).click();
+  const filters = page.getByRole('button', { name: /File filters\s*1/ });
+  await expect(filters).toBeVisible();
+  // Cancelled, it stays as it was.
+  await filters.click();
+  await skip.fill('sketch');
+  await skip.press('Enter');
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await expect(filters).toBeVisible();
+  await filters.click();
+  await expect(dialog.getByRole('button', { name: 'Remove wip' })).toBeVisible();
+  await expect(dialog.getByRole('button', { name: 'Remove sketch' })).toHaveCount(0);
 });
 
 test('statistics list missing files and offer to fetch them again', async ({ page }) => {
@@ -375,4 +398,38 @@ test('files are organized from the Tools page and the run is undone', async ({ p
   await expect(page.getByText(/^\s*Moved \d+ files back\s*$/)).toBeVisible({ timeout: 15_000 });
   // An undone run offers no second undo.
   await expect(page.getByRole('button', { name: 'Undo', exact: true })).toHaveCount(0);
+});
+
+test('a download can leave out files that are too small or too large', async ({ page }) => {
+  // A size set by hand, or by a later version, stays among the choices.
+  await answer(page, {
+    get_settings: { patch: { filter: { ...EMPTY_FILTER, minSizeKb: 33 } } },
+  });
+  await page.goto('/');
+  await openLink(page, CREATOR);
+  await page.getByRole('button', { name: 'More options' }).click();
+  const button = page.getByRole('button', { name: /File filters/ });
+  await expect(button).toContainText('1');
+  await button.click();
+  const dialog = page.getByRole('dialog');
+  // Each rule has its room, with none over the next.
+  const boxes = await dialog.locator('.editor > *').evaluateAll((all) =>
+    all.map((el) => {
+      const inside = [...el.querySelectorAll('*')].map((e) => e.getBoundingClientRect().bottom);
+      return { top: el.getBoundingClientRect().top, bottom: Math.max(...inside, 0) };
+    }),
+  );
+  for (const [i, box] of boxes.slice(1).entries())
+    expect(box.top, `rule ${i + 1}`).toBeGreaterThanOrEqual(boxes[i]!.bottom + 8);
+  const smallest = dialog.getByRole('combobox', { name: 'Smallest file' });
+  await expect(smallest).toHaveValue('33');
+  await smallest.selectOption({ label: '100 KB' });
+  await dialog.getByRole('combobox', { name: 'Largest file' }).selectOption({ label: '500 MB' });
+  await dialog.getByRole('button', { name: 'Apply' }).click();
+  // Both are one rule.
+  await expect(button).toContainText('1');
+  await page.locator('footer.bar .go button').click();
+  await expect
+    .poll(async () => (await calls(page, 'create_job')).at(-1))
+    .toMatchObject({ request: { options: { filter: { minSizeKb: 100, maxSizeKb: 512000 } } } });
 });

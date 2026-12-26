@@ -48,6 +48,20 @@ describe('what a program does not do', () => {
     expect(stopped(at('p'), mouse('mousedown'))).toBe(false);
   });
 
+  it('opens nothing that is dropped, but lets text into a field', () => {
+    const over = (type: string, kinds?: string[]) =>
+      Object.assign(new Event(type, KEY), kinds && { dataTransfer: { types: kinds } });
+    for (const type of ['dragover', 'drop']) {
+      expect(stopped(at('p'), over(type, ['text/plain']))).toBe(true);
+      expect(stopped(at('input'), over(type, ['Files']))).toBe(true);
+      expect(stopped(at('input'), over(type, ['text/plain']))).toBe(false);
+      expect(stopped(at('input'), over(type))).toBe(false);
+      const outside = over(type);
+      window.dispatchEvent(outside);
+      expect(outside.defaultPrevented).toBe(true);
+    }
+  });
+
   it('opens no second window for a page of the app', () => {
     expect(stopped(at('b'), mouse('auxclick', { button: 1 }))).toBe(true);
     expect(stopped(at('p'), mouse('auxclick', { button: 1 }))).toBe(false);

@@ -15,7 +15,7 @@
   };
 </script>
 
-<div class="toaster" role="region" aria-live="polite" aria-label="Notifications">
+<div class="toaster" role="region" aria-live="polite" aria-label={t('settings.notifications')}>
   {#each toasts as item (item.id)}
     <div
       class="toast {item.kind}"
@@ -66,8 +66,12 @@
   .toast {
     pointer-events: auto;
     display: flex;
+    /* The button goes below where the words need the room. */
+    flex-wrap: wrap;
     align-items: center;
     gap: 10px;
+    max-height: 60vh;
+    overflow-y: auto;
     padding: 10px 10px 10px 14px;
     border-radius: var(--radius-md);
     background: var(--bg-elev-3);
@@ -89,10 +93,12 @@
     --tone: var(--danger);
   }
   .message {
-    flex: 1;
+    flex: 1 1 170px;
     min-width: 0;
+    overflow-wrap: anywhere;
   }
   .action {
+    margin-left: auto;
     border: 0;
     background: var(--accent-soft);
     color: var(--text);
@@ -100,6 +106,12 @@
     font-size: var(--fs-sm);
     padding: 4px 10px;
     border-radius: var(--radius-sm);
+  }
+  :global(.phone) :is(.action, .close) {
+    min-width: 40px;
+    min-height: 40px;
+    justify-content: center;
+    align-items: center;
   }
   .close {
     border: 0;

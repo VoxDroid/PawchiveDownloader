@@ -121,7 +121,7 @@
             <span class="sep">/</span>
             {t('search.listAge', {
               when: fmt.relative(result.fetchedAt),
-              size: result.size.toLocaleString(),
+              size: fmt.number(result.size),
             })}
           {/if}
         </p>
@@ -207,7 +207,7 @@
               </span>
             </span>
             <span class="stat mono-num" data-tip={t('search.favorited')}>
-              <Icon name="heart" />{c.favorited.toLocaleString()}
+              <Icon name="heart" />{fmt.number(c.favorited)}
             </span>
             <span class="stat updated faint">
               {c.updated ? fmt.relative(c.updated) : ''}
@@ -225,6 +225,7 @@
 <style>
   .search {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 14px;
     padding-top: 8px;
   }
@@ -239,6 +240,10 @@
     align-items: flex-end;
     justify-content: space-between;
     gap: 12px 20px;
+  }
+  .title,
+  .controls {
+    min-width: 0;
   }
   .title h2 {
     margin: 0;
@@ -268,9 +273,9 @@
   }
   .list {
     list-style: none;
-    margin: 0;
     padding: 0;
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 2px;
     margin: 0 calc(-1 * var(--pad, 0px));
     transition: opacity var(--dur) var(--ease);

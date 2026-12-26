@@ -1,6 +1,7 @@
 <script lang="ts">
   import { api, openUrl } from '../../lib/api';
   import { app, t } from '../../ui/state/app.svelte';
+  import { describeError } from '../../ui/state/errors';
   import { go } from '../../ui/state/router.svelte';
   import Button from '../../ui/components/Button.svelte';
   import SupportCard from '../../ui/components/SupportCard.svelte';
@@ -68,7 +69,9 @@
       <span>{t('about.upToDateBody', { version })}</span>
     {:else if app.update?.error}
       <strong>{t('about.updateUnknown')}</strong>
-      <span>{app.update.error === 'no-release' ? t('about.noRelease') : app.update.error}</span>
+      <span>
+        {app.update.error === 'no-release' ? t('about.noRelease') : describeError(app.update.error)}
+      </span>
     {:else}
       <strong>{t('about.updates')}</strong>
       <span>{t('about.updatesBody')}</span>

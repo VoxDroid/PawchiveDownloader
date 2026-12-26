@@ -16,7 +16,7 @@ Linux, Android System WebView on Android) and talks to the core through typed co
                                              |     |-- jobs/transfer.rs  resumable fetches
                                              |     `-- jobs/archive.rs   ZIP64 writer
                                              |-- pawchive/        API client, normalizing, relay links
-                                             |-- hosts/           Mega, Drive, Dropbox, Pixeldrain, GoFile, MediaFire
+                                             |-- hosts/           Mega, Drive, Dropbox, Pixeldrain, MediaFire
                                              |-- net/             HTTP client, limiter, speed limit, proxies,
                                              |                    pictures of the sites (pdl-site protocol)
                                              |-- naming/          templates, safe file names
@@ -24,6 +24,9 @@ Linux, Android System WebView on Android) and talks to the core through typed co
                                              |-- gallery.rs       the Library and the pdl-media protocol
                                              |-- library.rs       statistics, missing-file check
                                              |-- organize.rs      Tools: organize downloaded files, undo
+                                             |-- health.rs        Tools: check saved files, repair damaged ones
+                                             |-- moving.rs        Tools: move creators to another site
+                                             |-- pdf/             Tools: PDFs of saved pictures
                                              |-- bridge.rs        the browser extension's local server
                                              |-- window.rs        the desktop window: size, layout changes
                                              |-- power.rs         keep awake, free space, sleep, shut down
@@ -52,9 +55,11 @@ Facts this relies on, verified against the live site:
   `deferred`); the full post has them, so creator scans fetch full posts when
   the listing is incomplete or post text is wanted.
 
-**`net/limiter.rs`** is the politeness policy, shared by every request: at most
+**`net/limiter.rs`** is the politeness policy, shared by every API request and download: at most
 five transfers at once, at least one second between new requests, and a site
-cooldown when Pawchive answers 429 (or 503 with Retry-After). Turns are handed
+cooldown when Pawchive answers 429 (or 503 with Retry-After). The limits are for
+all sites together, a cooldown is for the site that asked: the scheduler passes
+over its files meanwhile. The turns of a site are handed
 out first come, first served. It runs on tokio's clock, so its tests use paused
 time instead of waiting.
 
@@ -63,9 +68,12 @@ a list of post references, or a creator with filters); _items_ are the files,
 texts and archives that make it up.
 
 - `plan.rs` turns a post into items according to the job's options (mode,
-  file types, templates, preview-only handling, duplicates).
+  file types, templates, preview-only handling, duplicates). For an edited
+  post it can plan an item that asks the site for older versions when its turn
+  comes, and then plans the files and texts only those had.
 - `engine.rs` owns the queue. A scheduler loop starts pending items in queue
-  order up to the concurrency setting; each transfer runs in its own task and
+  order up to the concurrency setting, files behind a temporary link first;
+  each transfer runs in its own task and
   reports an outcome that `settle` applies: done, skipped, retry later (with a
   growing pause), fall back to the thumbnail, or failed. Creator jobs are
   _resolved_ in the background page by page, and their items are planned as
@@ -80,19 +88,38 @@ texts and archives that make it up.
   with what it has. An archive that lacks files is a failed item, so Retry
   completes it.
 
+- Two jobs are never at the same post or file at the same time (unless they are
+  to fetch again what is there): the second waits, and then finds it saved.
+
 Progress is read from atomic counters, so transfers never lock the queue for
-every chunk. The queue is saved to SQLite every two seconds while it changes,
-and on exit; anything that was transferring when the app stopped goes back to
-pending and resumes from its part file.
+every chunk. The queue is saved to SQLite within two seconds after something
+changed, at once after a press of a button, and on exit; anything that was
+transferring when the app stopped goes back to
+pending and resumes from its part file. A running job is saved whole the less
+often the larger it is (about 1 GB an hour at most). Meanwhile each item that
+comes to an end is noted by itself in the table `job_items`, and reading the
+queue puts the two together, so a killed app forgets nothing it had saved.
+When the disk is too full to save the queue, downloads wait (`Hold::Disk`).
+
+What is saved with the files of a post (its text, web page, metadata, links,
+comments, outside links) is in the table `texts`, by post and not by path: a
+download gets what is missing there and nothing twice, wherever a template or
+Organize puts files. A post in `posts` without a row there was downloaded before
+2.5.0 and counts as having all of them. A row goes when the last file of its post
+is forgotten.
 
 **`store/`** is one SQLite database, `library.db`: settings, the queue, the
-history, the hashes of downloaded files and posts, the watchlist and
-favorites. It runs in WAL mode, so a crash or a killed process leaves it
-whole. A file SQLite cannot read at all (`NotADatabase` or `DatabaseCorrupt`
-on opening) is renamed `library.db.damaged-<time>` and a new library is
-started, with the setup screen and a notice in the window; any other error
+history, the hashes of downloaded files and posts, the texts saved with them, the
+watchlist and favorites. It runs in WAL mode, so a crash or a killed process leaves it
+whole. A file SQLite cannot read (`NotADatabase` or `DatabaseCorrupt`
+on opening), or not all of (`quick_check`), is renamed
+`library.db.damaged-<time>` and a new library is started with the tables that can
+still be read, with a notice in the window, and the setup screen when the settings
+are lost; any other error
 when opening stops the app as before, so a locked library is never set
-aside.
+aside. Settings that cannot be read are not taken for settings never made: after a
+few tries the app starts without any connection (there may be a proxy) and
+refuses to save settings over them.
 
 **`gallery.rs`** is the Library: it groups the recorded files that are still
 on disk into posts and creators (names from the history, else from the folder
@@ -106,7 +133,7 @@ time), never a path, so it can only hand out those files, and only images and
 videos.
 Videos are served in byte ranges (at most 4 MB per answer), so they start and
 seek without being read whole. Thumbnails are made on first request with the
-`image` crate, by up to half the processor's cores at a time (two to six),
+`image` crate (on Android by its own decoders, `Pictures.kt`), by up to half the processor's cores at a time (two to six),
 and cached in `thumbs/`. The content
 security policy allows `pdl-media:` and `pdl-site:` for `img-src` and
 `media-src`, and no site.
@@ -128,6 +155,14 @@ macOS.
 **`watch.rs`** checks followed creators on the interval from Settings; the
 first good check of a creator only records a baseline (also after checks that
 failed, so an outage does not turn the whole first page into new posts).
+
+**`health.rs`** reads the files saved from the sites again and compares them
+with their checksums, also inside archives. A file that differs is _changed_
+when it was written to after it was saved, else _damaged_; only damaged ones
+are set aside under another name and queued again. **`moving.rs`** matches
+followed and starred creators with those of another site. **`pdf/`** writes
+PDFs of saved pictures (`plan.ts` in the interface picks them, `picture.rs`
+reads them, `writer.rs` lays out the pages); it only reads the sources.
 
 **`bridge.rs`** is the browser extension's server on `127.0.0.1`, off until
 turned on in Settings: extension origins and a loopback Host only, a pairing
@@ -161,7 +196,7 @@ actions are desktop only.
 
 ## The interface
 
-`src/lib/api.ts` is the only place that talks to Rust. In a plain browser it
+`src/lib/api.ts` is the only place that calls the core's commands. In a plain browser it
 loads `src/lib/mock.ts` instead, a demo backend with sample data, which is how
 the Playwright tests and the README screenshots run.
 
@@ -191,8 +226,8 @@ places, keeping it on the screen.
 
 On Android, `html.android` is set and phones (narrower than 760 px) get the
 `.phone` layout: a bottom bar with a More sheet instead of the sidebar, and
-page styles in `max-width: 760px` media queries (the desktop window is never
-that narrow). `device.svelte.ts` keeps what Android allows (files,
+page styles in `max-width: 760px` media queries (a narrow desktop window gets
+those, too). `device.svelte.ts` keeps what Android allows (files,
 notifications, site links), refreshed when the app comes back to the front.
 `setup.svelte.ts` decides whether the setup screen shows first: on a fresh
 install (the core marks a new `library.db` as `setupPending`) it asks for the
@@ -238,8 +273,9 @@ pause, resume and cancel, and the watchlist.
 
 ## Builds and releases
 
-CI (`.github/workflows/ci.yml`) lints, type-checks and tests on Windows, macOS
-and Linux, and checks and builds the Android app. Installers and the Android APK are built in a separate private repository
+CI (`.github/workflows/ci.yml`) lints, checks types and translations and runs the
+Playwright tests on Linux, runs the unit and Rust tests on Windows, macOS and
+Linux, and checks and builds the Android app. Installers and the Android APK are built in a separate private repository
 that checks out a version tag of this one; those official builds are offered on Ko-fi and
 report themselves as official (`PAWCHIVE_BUILD_CHANNEL=official` at build
 time). Anyone can build the app from this repository.

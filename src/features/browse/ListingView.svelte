@@ -3,13 +3,14 @@
   import { onMount } from 'svelte';
   import { fade } from 'svelte/transition';
   import { api } from '../../lib/api';
-  import { pageUrls, SITES, type SiteId } from '../../lib/urls';
+  import { pageUrls, siteName, SITES, type SiteId } from '../../lib/urls';
   import LoadError from '../../ui/components/LoadError.svelte';
   import Segmented from '../../ui/components/Segmented.svelte';
   import type { JobOverrides, Post } from '../../lib/types';
-  import { t } from '../../ui/state/app.svelte';
+  import { fmt, t } from '../../ui/state/app.svelte';
   import { toast } from '../../ui/state/toasts.svelte';
   import Button from '../../ui/components/Button.svelte';
+  import Dialog from '../../ui/components/Dialog.svelte';
   import Spinner from '../../ui/components/Spinner.svelte';
   import TextInput from '../../ui/components/TextInput.svelte';
   import DownloadBar from './DownloadBar.svelte';
@@ -36,6 +37,9 @@
   let selected = $state(new Set<string>());
   // Recent posts mix services, and two of them can share a post id.
   const keyOf = (p: Post) => `${p.service}:${p.creatorId}:${p.id}`;
+  /** The creators' names, as far as they are known. */
+  let names = $state<Record<string, string>>({});
+  const nameOf = (p: Post) => names[`${p.service}:${p.creatorId}`] ?? p.creatorId;
   let offset = $state(0);
   let end = $state(false);
   let loading = $state(false);
@@ -43,6 +47,16 @@
   let query = $state('');
   let applied = $state<string | null>(null);
   let busy = $state(false);
+  /** How many posts the search finds in all, where the site says it. */
+  let total = $state<number | null>(null);
+  /** The first results of a search can be downloaded without picking them:
+   * how, while it is asked how many. */
+  let asked = $state<{ query: string; options: JobOverrides } | null>(null);
+  const LIMITS = [50, 100, 250, 500, 1000];
+  /** No more than it takes to have them all. */
+  const limits = $derived(LIMITS.filter((_, i) => !total || total > (LIMITS[i - 1] ?? 0)));
+  let wanted = $state(100);
+  const limit = $derived(Math.min(wanted, limits.at(-1)!));
   // Bumped when the list starts over: an answer for an earlier site or
   // query that arrives late is dropped.
   let generation = 0;
@@ -59,6 +73,8 @@
       downloaded = new Set([...downloaded, ...page.downloaded]);
       opened = new Set([...opened, ...(page.seen ?? [])]);
       offset += PAGE;
+      total = page.total ?? null;
+      names = { ...names, ...page.names };
       // `full` says the site sent a whole page even when broken entries
       // were dropped; older backends leave it out.
       if (!(page.full ?? page.posts.length >= PAGE)) end = true;
@@ -85,10 +101,21 @@
     void loadMore();
   }
 
+  /** Nothing is picked: the button is for what the search finds. */
+  const found = $derived(posts.length && !selected.size ? applied : null);
+
   onMount(() => {
     site = initialSite;
     reset(initialQuery);
   });
+
+  async function downloadFound({ query, options }: { query: string; options: JobOverrides }) {
+    asked = null;
+    busy = true;
+    const request = { kind: 'search', site, query, limit, options } as const;
+    await queueJob(request, t('toast.queuedSearch', { query }), sampleFile(posts));
+    busy = false;
+  }
 
   async function download(options: JobOverrides) {
     busy = true;
@@ -117,7 +144,11 @@
       size="sm"
       label={t('search.site')}
       bind:value={site}
-      onchange={() => reset(applied)}
+      onchange={() => {
+        const typed = query;
+        reset(applied);
+        query = typed;
+      }}
       options={SITES.map((s) => ({ value: s.id, label: s.name }))}
     />
     <form
@@ -144,12 +175,19 @@
   {:else}
     <div class="bar">
       <span class="faint mono-num">
-        {t('creator.loaded', { shown: posts.length, total: posts.length })}
+        {end || total
+          ? t('creator.loaded', {
+              shown: posts.length,
+              total: end ? posts.length : total!,
+            })
+          : t('creator.loadedSoFar', { count: posts.length })}
       </span>
       <span>
-        <Button size="sm" variant="ghost" onclick={() => (selected = new Set(posts.map(keyOf)))}>
-          {t('common.selectAll')}
-        </Button>
+        {#if posts.length}
+          <Button size="sm" variant="ghost" onclick={() => (selected = new Set(posts.map(keyOf)))}>
+            {t('common.selectAll')}
+          </Button>
+        {/if}
         {#if selected.size}
           <Button size="sm" variant="ghost" onclick={() => (selected = new Set())}>
             {t('common.selectNone')}
@@ -162,8 +200,9 @@
       {selected}
       {downloaded}
       seen={opened}
-      showCreator
+      {nameOf}
       {keyOf}
+      none={applied ? 'posts.notFound' : 'posts.none'}
       onchange={(next) => (selected = next)}
     />
     {#if !end}
@@ -172,12 +211,33 @@
       </div>
     {/if}
     <DownloadBar
-      filters="files"
-      label={t('selection.download', { count: selected.size })}
-      disabled={selected.size === 0}
+      filters={found ? 'posts' : 'files'}
+      label={found ? t('listing.downloadAll') : t('selection.download', { count: selected.size })}
+      disabled={!found && selected.size === 0}
       {busy}
-      ondownload={download}
+      ondownload={(options) => (found ? (asked = { query: found, options }) : download(options))}
     />
+  {/if}
+  {#if asked}
+    {@const what = asked}
+    <Dialog
+      open
+      title={t('listing.allTitle', { query: what.query })}
+      width={560}
+      confirmLabel={t('listing.allGo', { count: fmt.number(limit) })}
+      onconfirm={() => downloadFound(what)}
+      oncancel={() => (asked = null)}
+    >
+      <p>{t('listing.allBody', { site: siteName(site) })}</p>
+      {#if total}<p>{t('listing.allTotal', { count: total })}</p>{/if}
+      <Segmented
+        label={t('listing.allCount')}
+        value={limit}
+        onchange={(n) => (wanted = n)}
+        options={limits.map((n) => ({ value: n, label: fmt.number(n) }))}
+      />
+      <p>{t('listing.allSlow')}</p>
+    </Dialog>
   {/if}
 </section>
 

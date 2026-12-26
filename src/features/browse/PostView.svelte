@@ -14,6 +14,7 @@
   } from '../../lib/types';
   import { app, fmt, t } from '../../ui/state/app.svelte';
   import { openLink } from '../../ui/state/router.svelte';
+  import { onReturn } from './marks.svelte';
   import { toast } from '../../ui/state/toasts.svelte';
   import LoadError from '../../ui/components/LoadError.svelte';
   import Avatar from '../../ui/components/Avatar.svelte';
@@ -27,6 +28,7 @@
   import DownloadBar from './DownloadBar.svelte';
   import { queueJob } from './queue';
   import FileTile from './FileTile.svelte';
+  import OlderVersions from './OlderVersions.svelte';
   import Lightbox from './Lightbox.svelte';
   import { rememberRecent } from './batch.svelte';
 
@@ -46,9 +48,10 @@
   let view = $state<PostView | null>(null);
   let error = $state<string | null>(null);
   let selected = $state(new Set<number>());
+  let allTags = $state(false);
   let filter = $state<Set<FileCategory>>(new Set());
   let hideDownloaded = $state(false);
-  let tab = $state<'files' | 'text' | 'links'>('files');
+  let tab = $state<'files' | 'text' | 'links' | 'older'>('files');
   let busy = $state(false);
   let favorite = $state(false);
   let lastIndex: number | null = null;
@@ -84,7 +87,7 @@
       if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
       const host = parsed.hostname.replace(/^www\./, '').toLowerCase();
       return (
-        /(^|\.)(mega\.(nz|co\.nz|io)|dropbox\.com|pixeldrain\.com|gofile\.io|mediafire\.com|catbox\.moe)$/i.test(
+        /(^|\.)(mega\.(nz|co\.nz|io)|dropbox\.com|pixeldrain\.com|mediafire\.com|catbox\.moe)$/i.test(
           host,
         ) ||
         host === 'db.tt' ||
@@ -120,7 +123,14 @@
           ? { service: view.creator.service, id: view.creator.id, name: view.creator.name }
           : null,
         posts: [{ post: { ...post, links: [url] }, fileIndexes: [] }],
-        options: { downloadLinks: true, saveContent: 'none', saveMetadata: false },
+        options: {
+          downloadLinks: true,
+          saveContent: 'none',
+          saveMetadata: false,
+          saveComments: false,
+          linksInComments: false,
+          saveOlder: false,
+        },
       },
       t('toast.queuedLink'),
     );
@@ -158,6 +168,11 @@
   }
 
   onMount(load);
+
+  onReturn(({ favorites }) => {
+    if (view)
+      favorite = favorites.has(`p:${view.post.service}:${view.post.creatorId}:${view.post.id}`);
+  });
 
   function toggleFilter(category: FileCategory) {
     const next = new Set(filter);
@@ -310,9 +325,20 @@
         </p>
         {#if post.tags.length}
           <div class="tags">
-            {#each post.tags.slice(0, 12) as tag, i (`${tag}:${i}`)}<span class="tag">
+            {#each allTags ? post.tags : post.tags.slice(0, 12) as tag, i (`${tag}:${i}`)}
+              <button
+                class="tag"
+                data-tip={t('post.tagHint')}
+                onclick={() => openLink(pageUrls.creator(post.service, post.creatorId, tag))}
+              >
                 #{tag}
-              </span>{/each}
+              </button>
+            {/each}
+            {#if post.tags.length > 12 && !allTags}
+              <button class="tag" onclick={() => (allTags = true)}>
+                {t('post.moreTags', { count: post.tags.length - 12 })}
+              </button>
+            {/if}
           </div>
         {/if}
       </div>
@@ -364,6 +390,9 @@
                   icon: 'link' as const,
                 },
               ]
+            : []),
+          ...(view.mayHaveOlder
+            ? [{ value: 'older' as const, label: t('older.tab'), icon: 'history' as const }]
             : []),
         ]}
       />
@@ -477,6 +506,8 @@
           </li>
         {/each}
       </ul>
+    {:else if tab === 'older'}
+      <OlderVersions {post} {creatorName} />
     {:else if text}
       <div class="text-actions">
         <Button size="sm" variant="ghost" icon="copy" onclick={copy}>{t('common.copy')}</Button>
@@ -494,17 +525,20 @@
       ontoggle={toggleOne}
     />
 
-    <DownloadBar
-      label={selected.size
-        ? t('post.download', { count: selected.size })
-        : t('post.downloadNothing')}
-      disabled={selected.size === 0 && !text}
-      summary={post.files.length
-        ? t('post.selected', { count: selected.size, total: post.files.length })
-        : undefined}
-      {busy}
-      ondownload={(options) => download(post, options)}
-    />
+    <!-- Of an older version, what is gone is saved with a button there. -->
+    {#if tab !== 'older'}
+      <DownloadBar
+        label={selected.size
+          ? t('post.download', { count: selected.size })
+          : t('post.downloadNothing')}
+        disabled={selected.size === 0 && !text}
+        summary={post.files.length
+          ? t('post.selected', { count: selected.size, total: post.files.length })
+          : undefined}
+        {busy}
+        ondownload={(options) => download(post, options)}
+      />
+    {/if}
   </article>
 {/if}
 
@@ -563,8 +597,13 @@
   .part {
     white-space: nowrap;
   }
+  /* With large text a date alone can be as wide as the screen. */
+  :global(.phone) .part {
+    white-space: normal;
+  }
   /* A long name wraps inside its button; the slash stays after it. */
   .part.creator {
+    white-space: normal;
     display: inline-flex;
     align-items: baseline;
     min-width: 0;
@@ -624,8 +663,17 @@
     margin-top: 2px;
   }
   .tag {
+    max-width: 100%;
+    padding: 0;
+    border: 0;
+    background: none;
+    overflow-wrap: anywhere;
+    text-align: start;
     font-size: var(--fs-sm);
     color: var(--text-dim);
+  }
+  .tag:hover {
+    color: var(--second);
   }
   .head-actions {
     display: flex;
@@ -727,7 +775,7 @@
     gap: 6px;
   }
   /* Less room: the kinds go on a line of their own. */
-  @media (max-width: 1200px) {
+  @media (max-width: 1365px) {
     .filters {
       order: 1;
       flex-basis: 100%;

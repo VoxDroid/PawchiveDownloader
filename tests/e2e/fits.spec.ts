@@ -10,6 +10,7 @@ const PAGES = [
   'favorites',
   'stats',
   'tools',
+  'tools/pdf',
   'logs',
   'help',
   'about',
@@ -20,7 +21,15 @@ const WINDOWS = [
   { layout: 'simple', width: 380, height: 560 },
   { layout: 'simple', width: 420, height: 720 },
   { layout: 'standard', width: 900, height: 640 },
+  { layout: 'standard', width: 1240, height: 800 },
   { layout: 'power', width: 1240, height: 800 },
+];
+/** Phones, and how much larger their system makes every text. */
+const PHONES = [
+  { width: 360, height: 780, larger: 1 },
+  { width: 320, height: 640, larger: 1 },
+  { width: 360, height: 780, larger: 1.3 },
+  { width: 360, height: 780, larger: 2 },
 ];
 
 /** Words that end outside what shows them, without dots to tell so. */
@@ -28,6 +37,18 @@ const cut = (page: Page) =>
   page.evaluate(() => {
     const found: string[] = [];
     const root = document.getElementById('app')!;
+    // What can be pressed is in the window as a whole.
+    for (const el of root.querySelectorAll('button, a, input, textarea, [role="switch"]')) {
+      const box = el.getBoundingClientRect();
+      const by = Math.max(box.right - innerWidth, -box.left);
+      const main = document.querySelector('main');
+      let up = el.parentElement;
+      while (up && (up === main || !/auto|scroll/.test(getComputedStyle(up).overflowX)))
+        up = up.parentElement;
+      const seen = el.checkVisibility({ opacityProperty: true, visibilityProperty: true });
+      if (by > 1 && box.width > 2 && seen && !up && !el.closest('.sr-only'))
+        found.push(`outside: ${el.textContent!.trim().slice(0, 40) || el.ariaLabel} (${by | 0}px)`);
+    }
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
     const range = document.createRange();
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
@@ -72,6 +93,34 @@ async function openIn(page: Page, text: string) {
   await page.locator('.linkbar input').press('Enter');
 }
 
+/** Words of titles and menus that go on in a second line. */
+const broken = (page: Page) =>
+  page.evaluate(() => {
+    const found: string[] = [];
+    const range = document.createRange();
+    for (const el of document.querySelectorAll('h1 span, [data-fit], .tab-label')) {
+      const node = el.firstChild;
+      if (!(node instanceof Text) || !el.checkVisibility()) continue;
+      for (const word of node.data.matchAll(/[\p{Script=Latin}\p{Script=Cyrillic}]+/gu)) {
+        range.setStart(node, word.index);
+        range.setEnd(node, word.index + word[0].length);
+        const lines = new Set([...range.getClientRects()].map((r) => Math.round(r.top)));
+        if (lines.size > 1) found.push(`broken: ${word[0]}`);
+      }
+    }
+    return found;
+  });
+
+/** Until the page has come in: on a busy computer that takes its time. */
+const still = async (page: Page) => {
+  await page.waitForTimeout(400);
+  await page.waitForFunction(() =>
+    document
+      .getAnimations()
+      .every((a) => a.playState !== 'running' || a.effect?.getTiming().iterations === Infinity),
+  );
+};
+
 /** The demo's pictures, but as tall as the ones of the site can be. */
 const tall = (page: Page) =>
   page.evaluate(() => {
@@ -82,13 +131,13 @@ const tall = (page: Page) =>
 
 for (const language of ['en', 'de', 'es', 'fr', 'ja', 'ko', 'pt_BR', 'ru', 'zh_CN']) {
   test(`every word fits its window: ${language}`, async ({ page }) => {
-    test.setTimeout(120_000);
+    test.setTimeout(400_000);
     // Nothing running: then the foot of the small window has all its links.
     await answer(page, { list_jobs: { value: [] } });
     const wrong: string[] = [];
     for (const { layout, width, height } of WINDOWS) {
       const note = async (id: string) => {
-        await page.waitForTimeout(400);
+        await still(page);
         for (const words of await cut(page)) wrong.push(`${layout} ${width} ${id}: ${words}`);
       };
       await page.setViewportSize({ width, height });
@@ -98,6 +147,63 @@ for (const language of ['en', 'de', 'es', 'fr', 'ja', 'ko', 'pt_BR', 'ru', 'zh_C
         await note(id);
       }
       await tall(page);
+      await page.evaluate(() => (location.hash = 'browse'));
+      for (const link of OPENED) {
+        await openIn(page, link);
+        await note(link);
+      }
+    }
+    expect(wrong).toEqual([]);
+  });
+}
+
+/** As Android's text size does it: every text grows, and nothing else. */
+async function enlarge(page: Page, by: number) {
+  await page.evaluate((by) => {
+    const all = [...document.querySelectorAll<HTMLElement>('#app, #app *')];
+    // (What shrinks to its place follows the box it is in, and does so again.)
+    const texts = all.filter((el) => el instanceof HTMLElement && !el.matches('[data-fit]'));
+    for (const el of texts) {
+      el.style.removeProperty('font-size');
+      el.style.removeProperty('line-height');
+    }
+    const now = texts.map((el) => {
+      const { fontSize, lineHeight } = getComputedStyle(el);
+      return [parseFloat(fontSize), parseFloat(lineHeight)] as const;
+    });
+    texts.forEach((el, i) => {
+      const [size, line] = now[i]!;
+      el.style.setProperty('font-size', `${size * by}px`, 'important');
+      if (line) el.style.setProperty('line-height', `${line * by}px`, 'important');
+    });
+  }, by);
+  const { width, height } = page.viewportSize()!;
+  await page.setViewportSize({ width: width - 2, height });
+  await page.setViewportSize({ width, height });
+  await page.waitForTimeout(100);
+}
+
+for (const language of ['en', 'de', 'es', 'fr', 'ja', 'ko', 'pt_BR', 'ru', 'zh_CN']) {
+  test(`every word fits a phone: ${language}`, async ({ page }) => {
+    test.setTimeout(400_000);
+    await answer(page, { storage_access: { value: true }, link_access: { value: true } });
+    const wrong: string[] = [];
+    for (const { width, height, larger } of PHONES) {
+      const note = async (id: string) => {
+        await still(page);
+        if (larger > 1) await enlarge(page, larger);
+        for (const words of [...(await cut(page)), ...(await broken(page))])
+          wrong.push(`${width} x${larger} ${id}: ${words}`);
+      };
+      await page.setViewportSize({ width, height });
+      await page.goto(`/?platform=android&lang=${language}`);
+      for (const id of PAGES) {
+        await page.evaluate((hash) => (location.hash = hash), id);
+        await note(id);
+      }
+      await page.locator('nav.tabs button').last().click();
+      await note('more');
+      await page.keyboard.press('Escape');
       await page.evaluate(() => (location.hash = 'browse'));
       for (const link of OPENED) {
         await openIn(page, link);

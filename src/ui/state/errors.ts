@@ -2,6 +2,17 @@ import { errorText } from '../../lib/api';
 import { archiveLacks } from '../../lib/failures';
 import { t } from './app.svelte';
 
+/** A line of the history, "file: error", with the error in plain words. */
+export function describeFailure(line: string): string {
+  // (A name can have the same characters in it.)
+  for (let at = line.indexOf(': '); at >= 0; at = line.indexOf(': ', at + 1)) {
+    const error = line.slice(at + 2);
+    const words = describeError(error);
+    if (words !== error) return `${line.slice(0, at)}: ${words}`;
+  }
+  return line;
+}
+
 /**
  * Turns the short error codes and messages the Rust side sends into text for
  * people. Unknown messages are shown as they are.
@@ -10,6 +21,7 @@ export function describeError(error: unknown): string {
   const raw = errorText(error).trim();
   const lacks = archiveLacks(raw);
   if (lacks) return t('error.lacks', { ...lacks, reason: describeError(lacks.reason) });
+  if (raw === 'unsupported') return t('error.unsupported');
   if (raw === 'not-found') return t('error.notFound');
   if (raw.startsWith('folder-unwritable')) return t('error.folderUnwritable');
   // Android: no access to shared storage yet; nothing can open a file.
@@ -22,6 +34,7 @@ export function describeError(error: unknown): string {
   if (raw === 'got a web page instead of the file') return t('error.notAFile');
   if (raw === 'the file does not match its checksum') return t('error.checksum');
   if (raw === 'the key in the Mega link does not open its files') return t('error.megaKey');
+  if (raw === 'the host gives this file only to a browser') return t('error.onlyBrowser');
   if (raw.startsWith("Mega's free transfer quota is used up")) return t('error.megaQuota');
   if (raw.startsWith('internal error')) return t('error.internal');
   if (raw === 'timed out') return t('error.timeout');

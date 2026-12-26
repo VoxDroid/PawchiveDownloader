@@ -6,6 +6,7 @@
     type PostFilter,
     type WatchEntry,
   } from '../../lib/types';
+  import { withTag } from '../../lib/urls';
   import { app, isAndroid, t } from '../../ui/state/app.svelte';
   import { toast } from '../../ui/state/toasts.svelte';
   import { describeError } from '../../ui/state/errors';
@@ -68,7 +69,7 @@
 
 <Dialog
   open={entry !== null}
-  title={t('watch.optionsTitle', { name: String(entry?.name) })}
+  title={t('watch.optionsTitle', { name: withTag(String(entry?.name), entry?.tag) })}
   width={580}
   confirmLabel={t('common.save')}
   busy={saving}
@@ -107,12 +108,14 @@
     <span class="label">{t('options.mode')}</span>
     <Segmented
       size="sm"
+      pairs="narrow"
       label={t('options.mode')}
       bind:value={mode}
       options={[
         { value: 'default', label: t('watch.modeDefault') },
         { value: 'individual', label: t('options.individual') },
         { value: 'zip', label: t('options.zip') },
+        { value: 'cbz', label: t('options.comic') },
       ]}
     />
   </div>

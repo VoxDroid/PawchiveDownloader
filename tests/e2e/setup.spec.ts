@@ -121,6 +121,9 @@ test.describe('on Android', () => {
     await page.clock.pauseAt(Date.now() + 60_000);
     await allow.click();
     await expect(allow).toHaveAttribute('aria-busy', 'true');
+    // Pressed again meanwhile, it does nothing, and keeps the keyboard's place.
+    await allow.press('Enter');
+    await expect(allow).toBeFocused();
     await expect(
       step(page, 'Open site links').getByRole('button', { name: 'Open settings' }),
     ).toBeDisabled();

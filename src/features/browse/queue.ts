@@ -19,7 +19,8 @@ export async function queueJob(
   sample?: string | null,
 ): Promise<boolean> {
   const showQueue = { label: t('nav.downloads'), run: () => go('downloads') };
-  if (sample) {
+  // (For a list of addresses the media servers need not answer.)
+  if (sample && request.options?.mode !== 'links') {
     const choice = await checkMedia(sample);
     if (choice === 'cancel') return false;
     if (choice === 'thumbnails') {

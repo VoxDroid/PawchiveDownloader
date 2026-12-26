@@ -163,6 +163,9 @@ pub enum PageRef {
         creator_id: String,
         offset: u32,
         query: Option<String>,
+        /// Only the posts with this tag (`?tag=`).
+        #[serde(default)]
+        tag: Option<String>,
     },
     #[serde(rename_all = "camelCase")]
     Listing {
@@ -214,15 +217,13 @@ pub fn parse_page_url(input: &str) -> PageRef {
         })
         .unwrap_or_default();
     let mut query = None;
+    let mut tag = None;
     let mut offset = None;
     for (k, v) in url.query_pairs() {
+        let filled = || Some(v.trim().to_string()).filter(|v| !v.is_empty());
         match k.as_ref() {
-            "q" => {
-                let v = v.trim().to_string();
-                if !v.is_empty() {
-                    query = Some(v);
-                }
-            }
+            "q" => query = filled().or(query),
+            "tag" => tag = filled().or(tag),
             "o" => offset = Some(v.into_owned()),
             _ => {}
         }
@@ -249,9 +250,34 @@ pub fn parse_page_url(input: &str) -> PageRef {
                 creator_id: creator_id.clone(),
                 offset,
                 query,
+                tag,
             };
         }
         return PageRef::Other;
+    }
+    // A Discord server, one of its channels, or a message in it.
+    if matches!(parts.len(), 3 | 4) && parts[0] == "discord" && parts[1] == "server" {
+        let service = qualify(site, "discord");
+        let creator_id = parts[2].clone();
+        let channel = parts.get(3).cloned();
+        if site != Site::Kemono || !ID_RE.is_match(&creator_id) {
+            return PageRef::Other;
+        }
+        let message = url.fragment().filter(|f| ID_RE.is_match(f));
+        if let (Some(channel), Some(message)) = (&channel, message) {
+            return PageRef::Post {
+                service,
+                creator_id,
+                post_id: format!("{channel}-{message}"),
+            };
+        }
+        return PageRef::Creator {
+            service,
+            creator_id,
+            offset: 0,
+            query,
+            tag: channel.or(tag),
+        };
     }
     if parts.len() == 1 && parts[0] == "posts" {
         return PageRef::Listing {
@@ -266,6 +292,13 @@ pub fn parse_page_url(input: &str) -> PageRef {
 /// Every Pawchive link found in free text (one per line, or mixed with other
 /// text), de-duplicated in order. Used by URL import and batch queueing.
 pub fn extract_links(text: &str) -> Vec<(String, PageRef)> {
+    let mut links = all_links(text);
+    links.retain(|(_, page)| *page != PageRef::Other);
+    links
+}
+
+/// The same with the addresses that lead to nothing the app knows.
+pub fn all_links(text: &str) -> Vec<(String, PageRef)> {
     static LINK_RE: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(
             r#"(?i)(?:https?://)?(?:www\.)?(?:pawchive\.pw|kemono\.(?:cr|su|party)|coomer\.(?:st|su|party))/[^\s<>"'`]+"#,
@@ -289,11 +322,13 @@ pub fn extract_links(text: &str) -> Vec<(String, PageRef)> {
                 service,
                 creator_id,
                 query,
+                tag,
                 ..
             } => {
                 format!(
-                    "c:{service}:{creator_id}:{}",
-                    query.clone().unwrap_or_default()
+                    "c:{service}:{creator_id}:{}:{}",
+                    enc(query.as_deref().unwrap_or_default()),
+                    enc(tag.as_deref().unwrap_or_default())
                 )
             }
             PageRef::Listing {
@@ -307,7 +342,7 @@ pub fn extract_links(text: &str) -> Vec<(String, PageRef)> {
                     query.clone().unwrap_or_default()
                 )
             }
-            PageRef::Other => continue,
+            PageRef::Other => format!("o:{link}"),
         };
         if seen.insert(key) {
             out.push((link.to_string(), parsed));
@@ -322,6 +357,10 @@ pub mod page {
 
     pub fn post(service: &str, creator_id: &str, post_id: &str) -> String {
         let (site, bare) = split_service(service);
+        if let ("discord", Some((channel, message))) = (bare, post_id.split_once('-')) {
+            let server = creator(service, creator_id);
+            return format!("{server}/{}#{}", enc(channel), enc(message));
+        }
         format!(
             "{}/{}/user/{}/post/{}",
             site.origin(),
@@ -332,7 +371,8 @@ pub mod page {
     }
     pub fn creator(service: &str, creator_id: &str) -> String {
         let (site, bare) = split_service(service);
-        format!("{}/{}/user/{}", site.origin(), enc(bare), enc(creator_id))
+        let kind = if bare == "discord" { "server" } else { "user" };
+        format!("{}/{}/{kind}/{}", site.origin(), enc(bare), enc(creator_id))
     }
     pub fn icon(service: &str, creator_id: &str) -> String {
         let (site, bare) = split_service(service);
@@ -365,11 +405,12 @@ pub mod api {
         let (site, bare) = split_service(service);
         format!("{}/{}/user/{}", site.api_base(), enc(bare), enc(creator_id))
     }
-    fn paged(base: String, offset: u32, query: Option<&str>) -> String {
+    fn paged(base: String, offset: u32, query: Option<&str>, tag: Option<&str>) -> String {
         let mut url = format!("{base}?o={offset}");
-        if let Some(q) = query.filter(|q| !q.is_empty()) {
-            url.push_str("&q=");
-            url.push_str(&enc(q));
+        for (name, value) in [("q", query), ("tag", tag)] {
+            if let Some(value) = value.filter(|v| !v.is_empty()) {
+                url.push_str(&format!("&{name}={}", enc(value)));
+            }
         }
         url
     }
@@ -386,6 +427,24 @@ pub mod api {
     pub fn comments(service: &str, creator_id: &str, post_id: &str) -> String {
         format!("{}/comments", post(service, creator_id, post_id))
     }
+    /// Every earlier state of a post, with its text and files.
+    pub fn older(service: &str, creator_id: &str, post_id: &str) -> String {
+        format!("{}/revisions", post(service, creator_id, post_id))
+    }
+    /// The posts that have a file with this content.
+    pub fn with_file(site: Site, hash: &str) -> String {
+        format!("{}/search_hash/{}", site.api_base(), enc(hash))
+    }
+    /// A Discord server with its channels.
+    pub fn discord_server(service: &str, server: &str) -> String {
+        let site = split_service(service).0;
+        format!("{}/discord/server/{}", site.api_base(), enc(server))
+    }
+    pub fn discord_channel(service: &str, channel: &str, offset: u64) -> String {
+        let site = split_service(service).0;
+        let base = format!("{}/discord/channel", site.api_base());
+        format!("{base}/{}?o={offset}", enc(channel))
+    }
     pub fn creators(site: Site) -> String {
         format!("{}/creators", site.api_base())
     }
@@ -400,15 +459,17 @@ pub mod api {
         creator_id: &str,
         offset: u32,
         query: Option<&str>,
+        tag: Option<&str>,
     ) -> String {
         paged(
             format!("{}/posts", creator_base(service, creator_id)),
             offset,
             query,
+            tag,
         )
     }
     pub fn recent_posts(site: Site, offset: u32, query: Option<&str>) -> String {
-        paged(format!("{}/posts", site.api_base()), offset, query)
+        paged(format!("{}/posts", site.api_base()), offset, query, None)
     }
 }
 
@@ -483,6 +544,44 @@ mod tests {
     use super::*;
 
     #[test]
+    fn parses_links_to_discord_servers() {
+        let creator = |tag: Option<&str>| PageRef::Creator {
+            service: "discord@kemono".into(),
+            creator_id: "9".into(),
+            offset: 0,
+            query: None,
+            tag: tag.map(str::to_string),
+        };
+        let base = page::creator("discord@kemono", "9");
+        assert_eq!(base, "https://kemono.cr/discord/server/9");
+        assert_eq!(parse_page_url(&base), creator(None));
+        assert_eq!(
+            parse_page_url(&format!("{base}?tag=art")),
+            creator(Some("art"))
+        );
+        assert_eq!(parse_page_url(&format!("{base}/11")), creator(Some("11")));
+        assert_eq!(parse_page_url(&format!("{base}/11#")), creator(Some("11")));
+        let message = page::post("discord@kemono", "9", "11-1000");
+        assert_eq!(message, format!("{base}/11#1000"));
+        assert_eq!(
+            parse_page_url(&message),
+            PageRef::Post {
+                service: "discord@kemono".into(),
+                creator_id: "9".into(),
+                post_id: "11-1000".into(),
+            }
+        );
+        for other in [
+            "https://pawchive.pw/discord/server/9",
+            "https://kemono.cr/discord/server/a%2Fb",
+            "https://kemono.cr/discord/server",
+            "https://kemono.cr/discord/channel/9",
+        ] {
+            assert_eq!(parse_page_url(other), PageRef::Other, "{other}");
+        }
+    }
+
+    #[test]
     fn parses_post_creator_and_listing_links() {
         assert_eq!(
             parse_page_url("https://pawchive.pw/patreon/user/123/post/456"),
@@ -498,7 +597,8 @@ mod tests {
                 service: "fanbox".into(),
                 creator_id: "9".into(),
                 offset: 50,
-                query: Some("cat".into())
+                query: Some("cat".into()),
+                tag: None,
             }
         );
         assert_eq!(
@@ -560,7 +660,7 @@ mod tests {
     #[test]
     fn builds_api_urls_with_encoding() {
         assert_eq!(
-            api::creator_posts("patreon", "1", 50, Some("a b")),
+            api::creator_posts("patreon", "1", 50, Some("a b"), None),
             "https://pawchive.pw/api/v1/patreon/user/1/posts?o=50&q=a%20b"
         );
         assert_eq!(
@@ -610,6 +710,7 @@ mod tests {
             path: Some("/26/bb/x.png".into()),
             server: Some("https://n1.pawchive.pw".into()),
             preview_only: None,
+            temp_url: None,
         };
         let p = Site::Pawchive;
         assert_eq!(
@@ -733,5 +834,48 @@ mod hostile {
             parse_page_url("HTTPS://PAWCHIVE.PW/patreon/user/1/post/2"),
             PageRef::Post { .. }
         ));
+    }
+
+    #[test]
+    fn reads_the_tag_of_a_creator_link() {
+        let read = |link: &str| match parse_page_url(link) {
+            PageRef::Creator { query, tag, .. } => (query, tag),
+            other => panic!("{other:?}"),
+        };
+        let some = |text: &str| Some(text.to_string());
+        let base = "https://pawchive.pw/patreon/user/7";
+        assert_eq!(
+            read(&format!("{base}?tag=Fan%20Art")),
+            (None, some("Fan Art"))
+        );
+        assert_eq!(
+            read(&format!("{base}?tag=a+b&q=c")),
+            (some("c"), some("a b"))
+        );
+        // An empty one is none, and does not undo one before it.
+        assert_eq!(read(&format!("{base}?tag=%20")), (None, None));
+        assert_eq!(
+            read(&format!("{base}?tag=x&tag=&q=y&q=")),
+            (some("y"), some("x"))
+        );
+        // Links that differ in the tag alone are two.
+        let text = format!("{base}?tag=a {base}?tag=b {base} {base}?tag=a {base}?q=a");
+        assert_eq!(extract_links(&text).len(), 4);
+        // Saved by a version without tags.
+        let old =
+            r#"{"kind":"creator","service":"patreon","creatorId":"7","offset":0,"query":null}"#;
+        assert!(matches!(
+            serde_json::from_str(old).unwrap(),
+            PageRef::Creator { tag: None, .. }
+        ));
+        let api = |q, tag| api::creator_posts("patreon", "7", 0, q, tag);
+        let list = "https://pawchive.pw/api/v1/patreon/user/7/posts?o=0";
+        assert_eq!(api(None, Some("a&b")), format!("{list}&tag=a%26b"));
+        assert_eq!(api(Some("c"), Some("d")), format!("{list}&q=c&tag=d"));
+        assert_eq!(api(None, Some("")), list);
+        assert_eq!(
+            api::older("fanbox@kemono", "7", "8"),
+            "https://kemono.cr/api/v1/fanbox/user/7/post/8/revisions"
+        );
     }
 }

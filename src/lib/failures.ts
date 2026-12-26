@@ -9,6 +9,7 @@ export type FailureKind =
   | 'folder'
   | 'megaQuota'
   | 'megaKey'
+  | 'onlyBrowser'
   | 'other';
 
 export interface FailureGroup {
@@ -40,6 +41,7 @@ export function failureKind(message: string): FailureKind {
   if (error === 'permission denied' || error.startsWith('folder-unwritable')) return 'folder';
   if (error.startsWith("Mega's free transfer quota is used up")) return 'megaQuota';
   if (error === 'the key in the Mega link does not open its files') return 'megaKey';
+  if (error === 'the host gives this file only to a browser') return 'onlyBrowser';
   return 'other';
 }
 
@@ -60,4 +62,4 @@ export function failureGroups(
 }
 
 /** Trying again gives the same answer. */
-export const HOPELESS: ReadonlySet<FailureKind> = new Set(['gone', 'megaKey']);
+export const HOPELESS: ReadonlySet<FailureKind> = new Set(['gone', 'megaKey', 'onlyBrowser']);

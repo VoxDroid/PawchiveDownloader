@@ -304,6 +304,11 @@ describe('layouts', () => {
     expect(state(phone)).toEqual([false, false, false]);
     phone.shell.narrow = true;
     expect(state(phone)).toEqual([true, false, false]);
+    // Before the app has said where it runs, the web view tells.
+    phone.app.info = null;
+    expect(phone.hasTitleBar()).toBe(true);
+    vi.stubGlobal('navigator', { userAgent: 'Mozilla/5.0 (Linux; Android 16)' });
+    expect(phone.hasTitleBar()).toBe(false);
   });
 });
 
@@ -419,7 +424,7 @@ describe('small pieces', () => {
     inEffect(themeDocument);
     expect(document.documentElement.lang).toBe('en');
     expect(askedFor('set_system_bars')).toEqual([]);
-    expect(overallProgress([])).toEqual({ active: 0, ratio: 0, speed: 0 });
+    expect(overallProgress([])).toEqual({ active: 0, waiting: 0, ratio: 0, speed: 0 });
     // Jobs of an older version have no count of partly done files.
     const old = {
       status: 'running',
@@ -516,12 +521,14 @@ describe('small pieces', () => {
     const bar = document.createElement('div');
     bar.innerHTML = '<span data-fit>One</span><span data-fit>Longer</span>';
     const labels = [...bar.querySelectorAll<HTMLElement>('[data-fit]')];
-    let need = 90; // wide at full size, in a box of 60
+    let need = 70; // wide at full size, in a box of 60
     for (const l of labels) {
       Object.defineProperty(l, 'clientWidth', { value: 60 });
       l.getBoundingClientRect = () => ({ width: 60 }) as DOMRect;
     }
-    const size = () => parseFloat(labels[0]!.style.fontSize || '1');
+    let wide = 0.8; // the system's font, beside the app's own
+    const size = () =>
+      parseFloat(labels[0]!.style.fontSize || '1') * (bar.dataset.narrow === undefined ? 1 : wide);
     vi.spyOn(document, 'createRange').mockReturnValue({
       selectNodeContents: () => undefined,
       getBoundingClientRect: () => ({ width: need * size() }),
@@ -529,13 +536,23 @@ describe('small pieces', () => {
     const run = () => frames.splice(0).forEach((f) => f());
     const action = fitText(bar);
     run();
+    expect(labels.map((l) => l.style.fontSize)).toEqual(['0.85em', '0.85em']);
+    expect(bar.dataset.narrow).toBeUndefined();
+    need = 90; // too small to read well: the narrow font first
+    action.update();
+    run();
+    expect(labels.map((l) => l.style.fontSize)).toEqual(['0.8em', '0.8em']);
+    expect(bar.dataset.narrow).toBe('');
+    wide = 1.2; // of no help on this system
+    action.update();
+    run();
     expect(labels.map((l) => l.style.fontSize)).toEqual(['0.65em', '0.65em']);
     expect(bar.dataset.narrow).toBeUndefined();
     need = 50;
     action.update();
     run();
     expect(labels[0]!.style.fontSize).toBe('');
-    need = 200; // hopeless: the narrow font as well
+    need = 200; // hopeless
     action.update();
     run();
     expect(bar.dataset.narrow).toBe('');

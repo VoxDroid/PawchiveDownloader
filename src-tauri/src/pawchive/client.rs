@@ -1,6 +1,7 @@
 //! Small client for Pawchive's JSON API. The site (like Kemono) serves JSON
 //! only to requests that ask for `text/css`, which is what its front end sends.
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -11,9 +12,10 @@ use tokio_util::sync::CancellationToken;
 
 use crate::net::limiter::{is_transient_status, site_key, Cancelled, SiteLimiter};
 
+use super::discord::is_discord;
 use super::normalize::{normalize_creator_on, normalize_post_on};
 use super::relay::{parse_relay_links, RelayIndex};
-use super::types::{usable_id, Announcement, Comment, Creator, Post, RawPost, RawProfile};
+use super::types::{usable_id, Announcement, Comment, Creator, Older, Post, RawPost, RawProfile};
 use super::urls::{api, is_site_host, page, split_service, Site, PAGE_SIZE};
 
 /// One page of a post listing.
@@ -24,11 +26,38 @@ pub struct PostsPage {
     /// when the site sent fewer than a full page, not when some of its posts
     /// could not be read.
     pub sent: usize,
+    /// Whether there are more, where that is known.
+    pub more: Option<bool>,
+    /// How many posts there are in all, where the site says it.
+    pub total: Option<u64>,
+    /// The ids of what the site sent, also of posts left out here.
+    pub ids: Vec<String>,
+}
+
+/// Notices a list that has no end: a site that sends the same pages again and
+/// again, whatever page is asked for.
+#[derive(Debug, Default)]
+pub struct Repeats {
+    seen: std::collections::HashSet<String>,
+    stale: u32,
+}
+
+impl Repeats {
+    /// Whether this page and the one before brought nothing new. (Just one can
+    /// be the last page, moved on by new posts.)
+    pub fn ends(&mut self, page: &PostsPage) -> bool {
+        let mut new = page.ids.is_empty();
+        for id in &page.ids {
+            new |= self.seen.insert(id.clone());
+        }
+        self.stale = if new { 0 } else { self.stale + 1 };
+        self.stale > 1
+    }
 }
 
 impl PostsPage {
     pub fn full(&self) -> bool {
-        self.sent as u32 >= PAGE_SIZE
+        self.more.unwrap_or(self.sent as u32 >= PAGE_SIZE)
     }
 }
 
@@ -42,16 +71,23 @@ fn each<T: DeserializeOwned>(items: Vec<serde_json::Value>) -> Vec<T> {
 }
 
 /// Posts that can be read, each once (the site may list one twice).
-fn read_posts(site: Site, items: Vec<serde_json::Value>) -> PostsPage {
+pub(super) fn read_posts(site: Site, items: Vec<serde_json::Value>) -> PostsPage {
     let sent = items.len();
     let mut seen = std::collections::HashSet::new();
+    let ids = items.iter().map(|i| i["id"].to_string()).collect();
     let posts = each::<RawPost>(items)
         .into_iter()
         .filter(|p| usable_id(&p.id) && usable_id(&p.user))
         .map(|p| normalize_post_on(site, p))
         .filter(|p| seen.insert(format!("{}:{}:{}", p.service, p.creator_id, p.id)))
         .collect();
-    PostsPage { posts, sent }
+    PostsPage {
+        posts,
+        sent,
+        more: None,
+        total: None,
+        ids,
+    }
 }
 
 #[derive(Debug, Clone, thiserror::Error, PartialEq)]
@@ -107,7 +143,7 @@ const INTERACTIVE_TIMEOUT: Duration = Duration::from_secs(30);
 const INTERACTIVE_MAX_WAIT: Duration = Duration::from_secs(20);
 
 /// The answer's bytes, up to `cap` (None past it).
-async fn read_capped(
+pub(crate) async fn read_capped(
     mut response: reqwest::Response,
     cap: usize,
 ) -> Result<Option<String>, reqwest::Error> {
@@ -158,6 +194,26 @@ pub struct PawchiveClient {
     site_ok: Mutex<std::collections::HashMap<String, String>>,
     /// Sites whose media servers stopped answering, and until when to skip them.
     media_down: Mutex<std::collections::HashMap<String, Instant>>,
+    /// What was last read of Discord servers.
+    pub(super) answers: Mutex<super::discord::Answers>,
+    /// Requests that wait for the network.
+    offline: AtomicUsize,
+}
+
+/// A request that waits for the network, for as long as it does.
+pub struct Offline<'a>(&'a AtomicUsize);
+
+impl<'a> Offline<'a> {
+    fn begin(count: &'a AtomicUsize) -> Self {
+        count.fetch_add(1, Ordering::Relaxed);
+        Self(count)
+    }
+}
+
+impl Drop for Offline<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Relaxed);
+    }
 }
 
 /// `host` or `host:port` of a URL.
@@ -173,12 +229,27 @@ pub fn host_key(url: &str) -> String {
 }
 
 impl PawchiveClient {
+    /// Whether something waits for the network.
+    pub fn is_offline(&self) -> bool {
+        self.offline.load(Ordering::Relaxed) > 0
+    }
+
+    /// Says so for as long as the answer is kept.
+    pub fn waits_for_network(&self) -> Offline<'_> {
+        Offline::begin(&self.offline)
+    }
+
     /// The site answered an API request.
     pub fn note_site_ok(&self, url: &str) {
         let Ok(home) = url::Url::parse(&self.target(url)).and_then(|u| u.join("/")) else {
             return;
         };
         self.site_ok.lock().insert(site_key(url), home.into());
+    }
+
+    #[cfg(test)]
+    pub fn forget_answers(&self) {
+        self.answers.lock().clear();
     }
 
     /// Whether the site behind a media address answers right now, which tells
@@ -191,6 +262,25 @@ impl PawchiveClient {
         let request = self.http().get(asked).timeout(SITE_ANSWER_TIME);
         // (An answer of any kind will do.)
         request.send().await.is_ok()
+    }
+
+    /// Whether any of the sites answers right now, asked about the address of
+    /// an outside host.
+    pub async fn others_answer(&self, url: &str) -> bool {
+        let sites: Vec<String> = {
+            let known = self.site_ok.lock();
+            if known.contains_key(&site_key(url)) {
+                return false;
+            }
+            known.values().cloned().collect()
+        };
+        for site in sites {
+            let request = self.http().get(site).timeout(SITE_ANSWER_TIME);
+            if request.send().await.is_ok() {
+                return true;
+            }
+        }
+        false
     }
 
     /// Lets every media server be asked again.
@@ -248,6 +338,8 @@ impl PawchiveClient {
             on_retry: None,
             site_ok: Mutex::new(Default::default()),
             media_down: Mutex::new(Default::default()),
+            answers: Mutex::new(Default::default()),
+            offline: AtomicUsize::new(0),
         }
     }
 
@@ -295,6 +387,9 @@ impl PawchiveClient {
         post_id: &str,
         cancel: &CancellationToken,
     ) -> Result<Post, ApiError> {
+        if is_discord(service) {
+            return self.get_message(service, creator_id, post_id, cancel).await;
+        }
         let url = api::post(service, creator_id, post_id);
         let value: serde_json::Value = self.json(&url, cancel).await?;
         // Kemono wraps the post in { post }, Pawchive returns it bare; accept both.
@@ -315,6 +410,9 @@ impl PawchiveClient {
         creator_id: &str,
         cancel: &CancellationToken,
     ) -> Result<Creator, ApiError> {
+        if is_discord(service) {
+            return self.get_server(service, creator_id, cancel).await;
+        }
         let raw: RawProfile = self
             .json(&api::profile(service, creator_id), cancel)
             .await?;
@@ -330,6 +428,9 @@ impl PawchiveClient {
         post_id: &str,
         cancel: &CancellationToken,
     ) -> Result<Vec<Comment>, ApiError> {
+        if is_discord(service) {
+            return Ok(Vec::new());
+        }
         match self
             .json::<Vec<serde_json::Value>>(&api::comments(service, creator_id, post_id), cancel)
             .await
@@ -338,6 +439,65 @@ impl PawchiveClient {
             Err(e) if e.not_found() => Ok(Vec::new()),
             Err(e) => Err(e),
         }
+    }
+
+    /// The older versions the site has of a post, newest first. It answers
+    /// 404 for a post without any.
+    pub async fn get_older(
+        &self,
+        service: &str,
+        creator_id: &str,
+        post_id: &str,
+        cancel: &CancellationToken,
+    ) -> Result<Vec<Older>, ApiError> {
+        if is_discord(service) {
+            return Ok(Vec::new());
+        }
+        let items: Vec<serde_json::Value> = match self
+            .json(&api::older(service, creator_id, post_id), cancel)
+            .await
+        {
+            Ok(items) => items,
+            Err(e) if e.not_found() => return Ok(Vec::new()),
+            Err(e) => return Err(e),
+        };
+        let site = split_service(service).0;
+        let older = items.into_iter().filter_map(|value| {
+            let id = match value.get("revision_id")? {
+                serde_json::Value::Number(n) => n.to_string(),
+                other => other.as_str()?.to_string(),
+            };
+            let raw: RawPost = serde_json::from_value(value).ok()?;
+            let usable = usable_id(&id) && usable_id(&raw.id) && usable_id(&raw.user);
+            usable.then(|| Older {
+                id,
+                post: normalize_post_on(site, raw),
+            })
+        });
+        Ok(older.collect())
+    }
+
+    /// The posts of a site that have a file with this SHA-256, whatever the
+    /// file is called. For one it does not know Pawchive answers 404 and the
+    /// others `null`.
+    pub async fn get_posts_with_file(
+        &self,
+        site: Site,
+        hash: &str,
+        cancel: &CancellationToken,
+    ) -> Result<Vec<Post>, ApiError> {
+        let answer: serde_json::Value = match self.json(&api::with_file(site, hash), cancel).await {
+            Ok(answer) => answer,
+            Err(e) if e.not_found() => return Ok(Vec::new()),
+            Err(e) => return Err(e),
+        };
+        let posts = answer.get("posts").and_then(|p| p.as_array());
+        let posts = each::<RawPost>(posts.cloned().unwrap_or_default());
+        Ok(posts
+            .into_iter()
+            .filter(|p| usable_id(&p.id) && usable_id(&p.user))
+            .map(|p| normalize_post_on(site, p))
+            .collect())
     }
 
     /// Every creator on the site (a large list; see `directory`).
@@ -364,6 +524,9 @@ impl PawchiveClient {
         creator_id: &str,
         cancel: &CancellationToken,
     ) -> Result<Vec<Creator>, ApiError> {
+        if is_discord(service) {
+            return Ok(Vec::new());
+        }
         match self
             .json::<Vec<serde_json::Value>>(&api::linked(service, creator_id), cancel)
             .await
@@ -390,6 +553,9 @@ impl PawchiveClient {
         creator_id: &str,
         cancel: &CancellationToken,
     ) -> Result<Vec<Announcement>, ApiError> {
+        if is_discord(service) {
+            return Ok(Vec::new());
+        }
         match self
             .json::<Vec<serde_json::Value>>(&api::announcements(service, creator_id), cancel)
             .await
@@ -406,15 +572,23 @@ impl PawchiveClient {
         creator_id: &str,
         offset: u32,
         query: Option<&str>,
+        tag: Option<&str>,
         cancel: &CancellationToken,
     ) -> Result<PostsPage, ApiError> {
-        let items: Vec<serde_json::Value> = self
-            .json(
-                &api::creator_posts(service, creator_id, offset, query),
-                cancel,
-            )
-            .await?;
-        Ok(read_posts(split_service(service).0, items))
+        if is_discord(service) {
+            return self
+                .get_server_page(service, creator_id, offset, query, tag, cancel)
+                .await;
+        }
+        let url = api::creator_posts(service, creator_id, offset, query, tag);
+        let items: Vec<serde_json::Value> = self.json(&url, cancel).await?;
+        let mut page = read_posts(split_service(service).0, items);
+        // A site that does not know the tag parameter sends every post: what
+        // plainly has other tags is left out. (Not every listing has tags.)
+        if let Some(tag) = tag {
+            page.posts.retain(|p| p.tags.is_empty() || p.has_tag(tag));
+        }
+        Ok(page)
     }
 
     /// Every post of a creator, newest first, fetched page by page.
@@ -434,12 +608,13 @@ impl PawchiveClient {
         let max = max_posts.unwrap_or(usize::MAX);
         let mut offset = 0;
         let mut pages = 0;
+        let mut repeats = Repeats::default();
         loop {
             let page = self
-                .get_creator_page(service, creator_id, offset, query, cancel)
+                .get_creator_page(service, creator_id, offset, query, None, cancel)
                 .await?;
             pages += 1;
-            let full = page.full();
+            let full = page.full() && !repeats.ends(&page);
             let page = page.posts;
             for post in &page {
                 if seen.insert(post.id.clone()) {
@@ -474,6 +649,7 @@ impl PawchiveClient {
         let raw: serde_json::Value = self.json(&url, cancel).await?;
         // The listing may come bare or wrapped as { posts: [...] }. Anything
         // else is a broken answer, not an empty page: it would end the list.
+        let total = raw["count"].as_u64();
         let items = match raw {
             serde_json::Value::Array(items) => items,
             serde_json::Value::Object(mut map) => match map.remove("posts") {
@@ -482,7 +658,10 @@ impl PawchiveClient {
             },
             _ => return Err(ApiError::Format { url }),
         };
-        Ok(read_posts(site, items))
+        Ok(PostsPage {
+            total,
+            ..read_posts(site, items)
+        })
     }
 
     /// Temporary relay links for the post's preview-only files.
@@ -504,10 +683,18 @@ impl PawchiveClient {
                 cancel,
             )
             .await?;
-        Ok(parse_relay_links(&html))
+        let index = parse_relay_links(&html);
+        // The page of a post has its number in many places. Another one ("checking
+        // your browser") says nothing about the links.
+        if index.is_empty() && !html.contains(post_id) {
+            return Err(ApiError::Format {
+                url: page::post(service, creator_id, post_id),
+            });
+        }
+        Ok(index)
     }
 
-    async fn json<T: DeserializeOwned>(
+    pub(super) async fn json<T: DeserializeOwned>(
         &self,
         url: &str,
         cancel: &CancellationToken,
@@ -560,6 +747,7 @@ impl PawchiveClient {
         let mut failures = 0u32;
         let mut rate_limits = 0u32;
         let mut offline = 0u32;
+        let mut without = None;
         let waiting = is_interactive();
         let max_retries = *self.max_retries.lock();
         let max_rate_limits = if waiting {
@@ -596,12 +784,16 @@ impl PawchiveClient {
                 _ = cancel.cancelled() => return Err(ApiError::Cancelled),
             };
             let response = match response {
-                Ok(r) => r,
+                Ok(r) => {
+                    without = None;
+                    r
+                }
                 Err(error) => {
                     // No connection at all: wait for the network (up to about
                     // an hour) instead of failing the whole scan.
                     if error.is_connect() && !waiting && offline < OFFLINE_WAITS {
                         offline += 1;
+                        without.get_or_insert_with(|| self.waits_for_network());
                         let delay = self.limiter.policy.backoff_cap.min(OFFLINE_WAIT);
                         self.retried(url, offline, delay, "no connection");
                         self.backoff_sleep(delay, cancel).await?;
@@ -736,6 +928,20 @@ mod tests {
         )
         .await;
         assert!(waits.is_err());
+        // Meanwhile it is told, and no longer than that.
+        assert!(!client.is_offline());
+        let _ = tokio::join!(
+            tokio::time::timeout(
+                Duration::from_secs(3),
+                client.get_post("patreon", "1", "2", &cancel)
+            ),
+            async {
+                while !client.is_offline() {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+            }
+        );
+        assert!(!client.is_offline());
     }
 
     use crate::net::limiter::RateLimitPolicy;
@@ -998,6 +1204,20 @@ mod tests {
         assert!(gone.await.unwrap_err().not_found());
     }
 
+    #[test]
+    fn a_list_that_only_repeats_itself_has_ended() {
+        let page = |ids: &[u32]| {
+            let items = ids.iter().map(|id| serde_json::json!({ "id": id }));
+            read_posts(Site::Pawchive, items.collect())
+        };
+        let mut repeats = Repeats::default();
+        // One page moved on by new posts, one with a new post, and none at all.
+        for ids in [&[1, 2][..], &[1, 2], &[2, 3], &[3], &[]] {
+            assert!(!repeats.ends(&page(ids)), "{ids:?}");
+        }
+        assert!(!repeats.ends(&page(&[1])) && repeats.ends(&page(&[2])));
+    }
+
     #[tokio::test]
     async fn asks_for_relay_links_only_where_there_are_some() {
         let (server, client, _) = mock_site().await;
@@ -1011,6 +1231,16 @@ mod tests {
         assert_eq!(server.received_requests().await.unwrap().len(), 1);
         let gone = client.get_relay_index("patreon", "7", "2", &cancel).await;
         assert!(gone.unwrap_err().not_found());
+        // A page without links says that there are none; one that is not the
+        // post's does not.
+        for (id, html, right) in [
+            ("33", "<a href=\"/patreon/user/7/post/33\">Cat</a>", true),
+            ("44", "<title>Checking your browser</title>", false),
+        ] {
+            answers(&server, &format!("/patreon/user/7/post/{id}"), 200, html).await;
+            let index = client.get_relay_index("patreon", "7", id, &cancel).await;
+            assert_eq!(index.is_ok_and(|i| i.is_empty()), right, "{id}");
+        }
     }
 
     #[tokio::test]

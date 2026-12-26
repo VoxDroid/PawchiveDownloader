@@ -41,6 +41,24 @@ export interface Post {
   passwords?: string[];
 }
 
+/** Where a file on this computer comes from. */
+export interface FileSource {
+  /** The app downloaded this very file. */
+  saved: {
+    service: string;
+    creatorId: string;
+    postId: string;
+    path: string;
+    /** Whether it is still there. */
+    there: boolean;
+  } | null;
+  /** The site that knows it, and its posts that have it. */
+  site: SiteId | null;
+  posts: Array<{ post: Post; creatorName: string | null }>;
+  /** Sites that did not answer. */
+  silent: SiteId[];
+}
+
 /** One creator in the site-wide creator search. */
 export interface CreatorHit {
   id: string;
@@ -73,11 +91,21 @@ export interface Creator {
   bannerUrl: string;
   updated: string | null;
   postCount: number | null;
+  /** The channels of a Discord server. */
+  channels?: Array<{ id: string; name: string }>;
 }
 
 export type PageRef =
   | { kind: 'post'; service: string; creatorId: string; postId: string }
-  | { kind: 'creator'; service: string; creatorId: string; offset: number; query: string | null }
+  | {
+      kind: 'creator';
+      service: string;
+      creatorId: string;
+      offset: number;
+      query: string | null;
+      /** Only the posts with this tag. */
+      tag?: string | null;
+    }
   | { kind: 'listing'; offset: number; query: string | null; site?: SiteId }
   | { kind: 'other' };
 
@@ -91,6 +119,16 @@ export interface PostView {
   creator: Creator | null;
   known: string[];
   favorite: boolean;
+  /** Whether the site can have older versions of it. */
+  mayHaveOlder: boolean;
+}
+
+/** An earlier state of a post that was edited or taken in again. */
+export interface OlderPost {
+  /** The site's number for it. */
+  id: string;
+  post: Post;
+  known: string[];
 }
 
 export interface CreatorView {
@@ -106,6 +144,10 @@ export interface PostPage {
   seen?: string[];
   /** The site sent a full page (more may follow), even if broken entries were dropped. */
   full?: boolean;
+  /** How many posts a search finds in all, where the site says it. */
+  total?: number | null;
+  /** The names of the creators (`service:id`), as far as they are known. */
+  names?: Record<string, string>;
 }
 
 // ------------------------------------------------------------------ settings
@@ -152,7 +194,8 @@ export const FILE_CATEGORIES: readonly FileCategory[] = [
 export const WATCH_INTERVALS = [0, 60, 180, 360, 720, 1440] as const;
 export const MAX_CONCURRENCY = 5;
 
-export type DownloadMode = 'individual' | 'zip' | 'thumbnails';
+/** `links` downloads nothing: it writes a list of the files' addresses. */
+export type DownloadMode = 'individual' | 'zip' | 'cbz' | 'thumbnails' | 'links';
 export type ConflictAction = 'uniquify' | 'overwrite' | 'skip';
 export type PreviewOnlyAction = 'relay' | 'thumbnail' | 'skip';
 export type ContentFormat = 'none' | 'txt' | 'html' | 'both';
@@ -183,22 +226,30 @@ export type FilterScope = 'title' | 'all';
 /** Which posts and files a download takes; see src-tauri/src/jobs/filter.rs. */
 export interface PostFilter {
   keywords: string[];
+  /** A post needs all of the keywords, not just one. */
+  allKeywords: boolean;
   skipWords: string[];
   scope: FilterScope;
   fileSkipWords: string[];
   extensions: string[];
   skipExtensions: string[];
+  /** Files smaller or larger than this are skipped (KB); 0 is any size. */
+  minSizeKb: number;
+  maxSizeKb: number;
   /** Newest posts a creator scan takes; 0 is no limit. */
   maxPosts: number;
 }
 
 export const EMPTY_FILTER: Readonly<PostFilter> = Object.freeze({
   keywords: [],
+  allKeywords: false,
   skipWords: [],
   scope: 'title',
   fileSkipWords: [],
   extensions: [],
   skipExtensions: [],
+  minSizeKb: 0,
+  maxSizeKb: 0,
   maxPosts: 0,
 } satisfies PostFilter);
 
@@ -209,6 +260,8 @@ export function isFilterEmpty(f: PostFilter): boolean {
     !f.fileSkipWords.length &&
     !f.extensions.length &&
     !f.skipExtensions.length &&
+    !f.minSizeKb &&
+    !f.maxSizeKb &&
     !f.maxPosts
   );
 }
@@ -244,6 +297,12 @@ export interface Settings {
   saveLinks: boolean;
   saveComments: boolean;
   saveAnnouncements: boolean;
+  /** Also what older versions of edited posts had. */
+  saveOlder: boolean;
+  stopAtKnown: boolean;
+  completeFolders: boolean;
+  /** Give files the date of their post. */
+  postDates: boolean;
   categories: Record<FileCategory, boolean>;
   speedLimitKbps: number;
   keepAwake: boolean;
@@ -257,6 +316,8 @@ export interface Settings {
   watchClipboard: boolean;
   /** Download what posts link to on Mega, Google Drive and other hosts. */
   downloadOutsideLinks: boolean;
+  /** Look for such links and passwords in the comments, too. */
+  linksInComments: boolean;
   /** Unpack downloaded ZIPs: keep or delete the ZIP afterwards. */
   extractArchives: 'off' | 'keep' | 'delete';
   /** Let a paired browser extension hand downloads to the app. */
@@ -314,6 +375,10 @@ export const DEFAULT_SETTINGS: Readonly<Settings> = Object.freeze({
   saveLinks: true,
   saveComments: false,
   saveAnnouncements: false,
+  saveOlder: false,
+  stopAtKnown: false,
+  completeFolders: false,
+  postDates: false,
   categories: Object.fromEntries(FILE_CATEGORIES.map((c) => [c, true])) as Record<
     FileCategory,
     boolean
@@ -325,6 +390,7 @@ export const DEFAULT_SETTINGS: Readonly<Settings> = Object.freeze({
   privateNotifications: false,
   watchClipboard: false,
   downloadOutsideLinks: false,
+  linksInComments: false,
   extractArchives: 'off',
   bridgeEnabled: false,
   minFreeSpaceMb: 1024,
@@ -367,7 +433,8 @@ export function resolveLocale(preference: Settings['language'], uiLanguage: stri
 export type JobStatus =
   'resolving' | 'queued' | 'running' | 'paused' | 'done' | 'failed' | 'cancelled';
 export type ItemStatus = 'pending' | 'active' | 'done' | 'failed' | 'skipped' | 'cancelled';
-export type SkipReason = 'duplicate' | 'preview-only' | 'no-relay' | 'exists' | 'empty';
+export type SkipReason =
+  'duplicate' | 'preview-only' | 'no-relay' | 'exists' | 'empty' | 'size' | 'gone';
 export type JobAction =
   'pause' | 'resume' | 'cancel' | 'retry' | 'redownload' | 'remove' | 'top' | 'up' | 'down';
 
@@ -403,7 +470,10 @@ export interface MediaPost {
   /** `service:creator`, or a stand-in for creators known only by a folder. */
   creatorKey: string;
   folder: string;
+  /** When its newest file was saved. */
   at: number;
+  /** When it was posted, where its folder or files are named with the day. */
+  posted: number | null;
   files: MediaFile[];
 }
 
@@ -454,6 +524,8 @@ export interface QueueStatus {
   awake: boolean;
   /** Media hosts that are not answering (only thumbnails work). */
   downSites: string[];
+  /** Something waits for the network. */
+  offline?: boolean;
 }
 
 export interface CreatorInfo {
@@ -475,7 +547,9 @@ export interface JobOverrides {
   saveMetadata?: boolean;
   saveComments?: boolean;
   saveAnnouncements?: boolean;
+  saveOlder?: boolean;
   downloadLinks?: boolean;
+  linksInComments?: boolean;
   previewOnly?: PreviewOnlyAction;
   skipDownloaded?: boolean;
   downloadDir?: string;
@@ -484,6 +558,14 @@ export interface JobOverrides {
 }
 
 export type JobRequest =
+  | {
+      kind: 'search';
+      site: SiteId;
+      query: string;
+      /** How many of the results are looked at. */
+      limit: number;
+      options?: JobOverrides;
+    }
   | {
       kind: 'posts';
       title?: string;
@@ -503,6 +585,8 @@ export type JobRequest =
       service: string;
       creatorId: string;
       query?: string | null;
+      /** Only posts with this tag. */
+      tag?: string | null;
       postIds?: string[];
       since?: string | null;
       until?: string | null;
@@ -559,6 +643,8 @@ export interface ItemView {
   error: string | null;
   skipReason: SkipReason | null;
   fallback: boolean;
+  service: string;
+  creatorId: string;
   postId: string;
   building: boolean;
 }
@@ -602,6 +688,11 @@ export interface WatchEntry {
   key: string;
   service: string;
   creatorId: string;
+  /** Only the posts with this tag. */
+  tag?: string | null;
+  /** The id of a Discord channel, once known: names change. */
+  channel?: string | null;
+  /** The creator's name. */
   name: string;
   addedAt: number;
   lastCheckedAt: number | null;
@@ -727,6 +818,23 @@ export interface LibraryCheck {
   posts: MissingPost[];
 }
 
+/** What reading every saved file found so far. */
+export interface HealthStatus {
+  phase: 'idle' | 'reading' | 'stopped' | 'done';
+  total: number;
+  done: number;
+  bytes: number;
+  healthy: number;
+  damaged: number;
+  /** The first of them; so with the others. */
+  damagedFiles: string[];
+  changed: number;
+  changedFiles: string[];
+  missing: number;
+  unread: number;
+  unreadFiles: string[];
+}
+
 export interface Favorite {
   key: string;
   kind: 'post' | 'creator';
@@ -797,4 +905,55 @@ export interface CheckReport {
   checked: number;
   found: number;
   failed: number;
+}
+
+// ------------------------------------------------------------ make a PDF
+
+/** Each page as large as its picture, or paper to print on. */
+export type PdfPaper = 'picture' | 'a4' | 'letter';
+
+export interface PdfChapter {
+  title: string;
+  /** A title page: a picture, base64. */
+  cover?: string;
+  /** Library ids of the pictures, in the order of the pages. */
+  files: string[];
+}
+
+export interface PdfDocument {
+  /** The file's, without its ending. */
+  name: string;
+  title: string;
+  author: string;
+  chapters: PdfChapter[];
+}
+
+export interface PdfRequest {
+  documents: PdfDocument[];
+  folder: string | null;
+  paper: PdfPaper;
+  smaller: boolean;
+  /** A new file after so many pages. */
+  split: number | null;
+}
+
+export interface PdfStatus {
+  phase: 'idle' | 'making' | 'stopped' | 'failed' | 'done';
+  /** Pictures. */
+  total: number;
+  done: number;
+  folder: string;
+  made: Array<{ path: string; pages: number; bytes: number }>;
+  madeCount: number;
+  bytes: number;
+  leftOut: number;
+  leftOutFiles: string[];
+  error: string | null;
+}
+
+/** Names of followed or starred creators, by what moving them to another site does. */
+export interface MovedCreators {
+  ready: string[];
+  already: string[];
+  missing: string[];
 }

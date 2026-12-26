@@ -55,6 +55,9 @@ pub struct Core {
     /// The local server a browser extension can talk to.
     pub bridge: Arc<crate::bridge::Bridge>,
     pub data_dir: PathBuf,
+    /// The settings are there but could not be read: those in use are not the
+    /// user's, and are never saved over them.
+    settings_unread: bool,
     /// Held from reading the settings to saving the changed ones, so two
     /// changes at once (two windows, a quick toggle) cannot undo each other.
     pub settings_edit: parking_lot::Mutex<()>,
@@ -66,6 +69,9 @@ pub struct Core {
     pub media_index: parking_lot::RwLock<std::collections::HashMap<String, PathBuf>>,
     /// The Tools page's file organizer and its current run.
     pub organizer: crate::organize::Organizer,
+    /// The check of the saved files, and what it found.
+    pub health: crate::health::Health,
+    pub pdf: crate::pdf::Maker,
     pub cancel: CancellationToken,
     fast_timing: bool,
     pub awake: KeepAwake,
@@ -90,10 +96,16 @@ pub struct QueueStatus {
     pub awake: bool,
     /// Sites whose media servers are not answering (only thumbnails work).
     pub down_sites: Vec<String>,
+    /// Something waits for the network.
+    pub offline: bool,
 }
 
 /// Seconds between the queue finishing and the when-done action.
 pub const WHEN_DONE_DELAY_MS: i64 = 60_000;
+/// Tries to read the settings at the start.
+const SETTINGS_READS: u32 = 5;
+/// The room the library needs to be saved again.
+const LIBRARY_ROOM: u64 = 1024 * 1024;
 /// Set once the old default for existing files (Uniquify) moved to Skip.
 const SKIP_DEFAULT_KEY: &str = "migrated.conflictSkip";
 /// Set once it is decided which layout this install starts with.
@@ -101,39 +113,69 @@ const LAYOUT_KEY: &str = "migrated.layout";
 /// Set on a fresh install, until the first-run setup screen is finished.
 const SETUP_KEY: &str = "setupPending";
 
-/// When the download window opens next (epoch ms), or None while it is open.
-/// The window may cross midnight; equal start and end mean always open.
-pub fn closed_until(now: chrono::DateTime<chrono::Local>, start: &str, end: &str) -> Option<i64> {
-    use chrono::{Duration as Days, Timelike};
-    let (Some((sh, sm)), Some((eh, em))) =
-        (settings::parse_clock(start), settings::parse_clock(end))
-    else {
-        return None;
-    };
-    let (start, end) = (sh * 60 + sm, eh * 60 + em);
-    let minute = now.hour() * 60 + now.minute();
-    let open = if start == end {
-        true
-    } else if start < end {
-        minute >= start && minute < end
-    } else {
-        minute >= start || minute < end
-    };
-    if open {
+/// The first of the folders downloads go to whose drive has less room than is
+/// to be kept free.
+fn full_disk(s: &Settings, folders: &[String]) -> Option<Hold> {
+    if s.min_free_space_mb == 0 {
         return None;
     }
-    let today = now.date_naive().and_time(chrono::NaiveTime::MIN) + Days::minutes(start.into());
-    let opens = if minute < start {
-        today
-    } else {
-        today + Days::days(1)
+    let need = u64::from(s.min_free_space_mb) * 1024 * 1024;
+    let others = folders.iter().filter(|f| **f != s.download_dir);
+    std::iter::once(&s.download_dir)
+        .chain(others)
+        .find_map(|folder| {
+            let free = power::free_space(Path::new(folder))?;
+            (free < need).then(|| Hold::Disk {
+                free,
+                need,
+                folder: folder.clone(),
+            })
+        })
+}
+
+/// When the download window opens next (epoch ms), or None while it is open.
+/// The window may cross midnight; equal start and end mean always open.
+pub fn closed_until<Tz: chrono::TimeZone>(
+    now: chrono::DateTime<Tz>,
+    start: &str,
+    end: &str,
+) -> Option<i64> {
+    use chrono::{Duration as Time, Timelike};
+    let clock = |text: &str| settings::parse_clock(text).map(|(h, m)| h * 60 + m);
+    let (Some(start), Some(end)) = (clock(start), clock(end)) else {
+        return None;
     };
-    // A time that does not exist that day (skipped when the clocks go
-    // forward) opens an hour later, instead of not closing at all.
-    [opens, opens + Days::hours(1)]
-        .into_iter()
-        .find_map(|t| t.and_local_timezone(chrono::Local).earliest())
-        .map(|t| t.timestamp_millis())
+    let open = |at: &chrono::DateTime<Tz>| {
+        let minute = at.hour() * 60 + at.minute();
+        if start <= end {
+            start == end || (minute >= start && minute < end)
+        } else {
+            minute >= start || minute < end
+        }
+    };
+    if open(&now) {
+        return None;
+    }
+    let zone = now.timezone();
+    let today = now.date_naive().and_time(chrono::NaiveTime::MIN) + Time::minutes(start.into());
+    (0..=3).find_map(|day| {
+        // Where the clocks go forward that time may not exist: the first one after
+        // it does. Where they go back it comes twice.
+        let times = (0..=180).find_map(|late| {
+            let time = today + Time::days(day) + Time::minutes(late);
+            let found = zone.from_local_datetime(&time);
+            let found = [found.clone().earliest(), found.latest()];
+            found[0].is_some().then_some(found)
+        });
+        // (Which of the two is the first is not always right.)
+        let next = times
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|at| *at > now && open(at))
+            .min();
+        next.map(|at| at.timestamp_millis())
+    })
 }
 
 pub struct CoreOptions {
@@ -157,17 +199,27 @@ impl Core {
         } else {
             Store::open_or_set_aside(&db)?
         };
-        // Its settings went with it: the setup screen asks again.
-        fresh |= damaged_library.is_some();
+        // Where its settings went with it, the setup screen asks again.
+        fresh |= damaged_library.is_some() && store.get_raw("settings").is_none();
         let store = Arc::new(store);
         if fresh {
             let _ = store.set(SETUP_KEY, &true);
         }
-        let stored = store.get_raw("settings").unwrap_or(serde_json::Value::Null);
-        let mut settings = settings::coerce(&stored);
+        // What cannot be read is not the same as never set: nothing is written over
+        // it, and nothing connects, as there may be a proxy.
+        let mut stored = store.read_value::<serde_json::Value>("settings");
+        for _ in 1..SETTINGS_READS {
+            if stored.is_err() {
+                std::thread::sleep(Duration::from_millis(50));
+                stored = store.read_value("settings");
+            }
+        }
+        let unread = stored.as_ref().err().cloned();
+        let is_new = |key: &str| matches!(store.read_value::<bool>(key), Ok(None));
+        let mut settings = settings::coerce(&stored.ok().flatten().unwrap_or_default());
         // 2.1 made Skip the default for files that already exist; settings
         // still on the old default (Uniquify) move over once.
-        if store.get::<bool>(SKIP_DEFAULT_KEY).is_none() {
+        if unread.is_none() && is_new(SKIP_DEFAULT_KEY) {
             if settings.conflict_action == settings::ConflictAction::Uniquify {
                 settings.conflict_action = settings::ConflictAction::Skip;
                 let _ = store.set("settings", &settings);
@@ -176,7 +228,7 @@ impl Core {
         }
         // An app in use before there were layouts keeps the arrangement its
         // people know, decided once.
-        if store.get::<bool>(LAYOUT_KEY).is_none() {
+        if unread.is_none() && is_new(LAYOUT_KEY) {
             if !fresh && !options.in_memory {
                 settings.use_familiar_layout();
                 let _ = store.set("settings", &settings);
@@ -190,19 +242,27 @@ impl Core {
         log.set_level(Level::parse(&settings.log_level));
         if let Some(aside) = &damaged_library {
             log.error(
-                "The library could not be read, so a new one was started",
+                "The library was damaged, so a new one was started with what could be read",
                 Some(format!("The damaged file was kept as {}", aside.display())),
             );
         }
         // Never around the proxy: with settings that cannot be used nothing
         // connects until they are fixed.
-        let http = build_client(&settings.proxy).unwrap_or_else(|e| {
+        let http = if let Some(e) = &unread {
             log.error(
-                "The proxy settings are not usable; nothing connects until they are fixed",
-                Some(e),
+                "The settings could not be read; nothing connects until the app is started again",
+                Some(e.clone()),
             );
             blocked_client()
-        });
+        } else {
+            build_client(&settings.proxy).unwrap_or_else(|e| {
+                log.error(
+                    "The proxy settings are not usable; nothing connects until they are fixed",
+                    Some(e),
+                );
+                blocked_client()
+            })
+        };
         let interval = if options.fast_timing {
             Duration::ZERO
         } else {
@@ -270,10 +330,13 @@ impl Core {
                 .map(|s| Arc::new(Directory::for_site(options.data_dir.clone(), *s)))
                 .collect(),
             data_dir: options.data_dir,
+            settings_unread: unread.is_some(),
             settings_edit: parking_lot::Mutex::new(()),
             damaged_library,
             media_index: Default::default(),
             organizer: Default::default(),
+            health: Default::default(),
+            pdf: Default::default(),
             cancel: CancellationToken::new(),
             fast_timing: options.fast_timing,
             awake: KeepAwake::default(),
@@ -290,6 +353,14 @@ impl Core {
         self.engine
             .attach_runtime(tokio::runtime::Handle::current());
         self.engine.restore();
+        crate::organize::clear_half(&self.data_dir);
+        // Before anything starts, not once the guard has had a first look.
+        let s = self.settings();
+        let hold = self
+            .closed(&s)
+            .or_else(|| full_disk(&s, &self.engine.pending_folders()));
+        self.engine.set_hold(hold.clone());
+        self.say_hold(None, hold.as_ref());
         tokio::spawn(Arc::clone(&self.engine).run());
         tokio::spawn(Arc::clone(&self.watcher).run(self.cancel.clone()));
         tokio::spawn(Arc::clone(self).guard());
@@ -314,7 +385,13 @@ impl Core {
             action_at,
             awake: self.awake.is_held(),
             down_sites: self.client.down_sites(),
+            offline: self.client.is_offline() || self.engine.waits_for_network(),
         }
+    }
+
+    /// Whether files are being moved, checked or put in a PDF.
+    fn at_work(&self) -> bool {
+        self.organizer.moving() || self.pdf.at_work() || self.health.reading()
     }
 
     fn queue_changed(&self) {
@@ -345,7 +422,7 @@ impl Core {
     }
 
     /// Stops a running countdown but keeps the action: it starts again once
-    /// the downloads, or the files being organized, are through.
+    /// the downloads, files being organized or a PDF are through.
     fn postpone_countdown(&self) {
         let running = {
             let mut after = self.after.lock();
@@ -356,6 +433,8 @@ impl Core {
             token.cancel();
             self.log.info(if self.organizer.moving() {
                 "Files are being organized; the action after the downloads waits for that"
+            } else if self.pdf.at_work() {
+                "A PDF is being made; the action after the downloads waits for that"
             } else {
                 "New downloads started; the action after the downloads waits for them"
             });
@@ -367,7 +446,7 @@ impl Core {
     /// not counting already.
     fn start_countdown(self: &Arc<Self>) {
         let delay = if self.fast_timing {
-            300
+            1_000
         } else {
             WHEN_DONE_DELAY_MS
         };
@@ -394,7 +473,7 @@ impl Core {
             }
             // Downloads queued since the last look at the queue, and files
             // being moved, come first; the countdown starts again after them.
-            if core.engine.has_unfinished() || core.organizer.moving() {
+            if core.engine.has_unfinished() || core.at_work() {
                 core.postpone_countdown();
                 return;
             }
@@ -424,6 +503,53 @@ impl Core {
         });
     }
 
+    /// Whether nothing may be downloaded at this time.
+    fn closed(&self, s: &Settings) -> Option<Hold> {
+        // Files being moved come first: nothing may be saved among them.
+        if self.organizer.moving() {
+            return Some(Hold::Organizing);
+        }
+        let (from, to) = (&s.schedule_start, &s.schedule_end);
+        let opens_at = || closed_until(chrono::Local::now(), from, to);
+        let opens_at = s.schedule_enabled.then(opens_at).flatten()?;
+        Some(Hold::Schedule { opens_at })
+    }
+
+    /// Downloads wait while the disk has no room for the queue: they would be
+    /// forgotten when the app is closed.
+    fn library_full(&self) -> Option<Hold> {
+        self.engine.library_full().then(|| Hold::Disk {
+            free: power::free_space(&self.data_dir).unwrap_or(0),
+            need: LIBRARY_ROOM,
+            folder: self.data_dir.to_string_lossy().into_owned(),
+        })
+    }
+
+    /// Writes in the log why downloads wait now, or that they go on.
+    fn say_hold(&self, previous: Option<&Hold>, hold: Option<&Hold>) {
+        match (previous, hold) {
+            // Still full: the free space changes all the time, and each change
+            // is no news for the log.
+            (Some(Hold::Disk { folder: before, .. }), Some(Hold::Disk { folder, .. }))
+                if before == folder => {}
+            (_, Some(Hold::Disk { free, folder, .. })) => self.log.warn(
+                format!(
+                    "Downloads wait: only {} MB free in {folder}",
+                    free / 1024 / 1024
+                ),
+                None,
+            ),
+            (_, Some(Hold::Schedule { .. })) => {
+                self.log.info("Downloads wait for the download window")
+            }
+            (_, Some(Hold::Organizing)) => {
+                self.log.info("Downloads wait while files are organized")
+            }
+            (Some(_), None) => self.log.info("Downloads continue"),
+            _ => {}
+        }
+    }
+
     /// Every few seconds: holds downloads outside the download window or when
     /// the drive is nearly full, keeps the computer awake while they run, and
     /// starts the when-done countdown once the queue is empty.
@@ -438,6 +564,7 @@ impl Core {
         let mut was_busy = false;
         let mut finished_seen = self.engine.finished_total();
         let mut disk_checked: Option<(std::time::Instant, Option<Hold>)> = None;
+        let mut disk_folders = Vec::new();
         loop {
             tokio::select! {
                 _ = tick.tick() => {}
@@ -451,34 +578,17 @@ impl Core {
             let wanted = s.bridge_enabled && !cfg!(target_os = "android");
             bridge.apply(Arc::clone(&self), wanted).await;
             let folders = self.engine.pending_folders();
-            // Files being moved come first: nothing may be saved among them.
-            let mut hold = self.organizer.moving().then_some(Hold::Organizing);
-            if hold.is_none() && s.schedule_enabled {
-                if let Some(opens_at) =
-                    closed_until(chrono::Local::now(), &s.schedule_start, &s.schedule_end)
-                {
-                    hold = Some(Hold::Schedule { opens_at });
-                }
-            }
+            let mut hold = self.closed(&s).or_else(|| self.library_full());
             if hold.is_none() && s.min_free_space_mb > 0 {
                 // Checked even when idle, so a new job never starts on a full
                 // drive before the next check.
                 let stale = disk_checked
                     .as_ref()
                     .is_none_or(|(at, _)| at.elapsed() >= period * 5);
-                if stale {
-                    let need = u64::from(s.min_free_space_mb) * 1024 * 1024;
-                    let mut check = vec![s.download_dir.clone()];
-                    check.extend(folders.iter().filter(|f| **f != s.download_dir).cloned());
-                    let low = check.iter().find_map(|folder| {
-                        let free = power::free_space(Path::new(folder))?;
-                        (free < need).then(|| Hold::Disk {
-                            free,
-                            need,
-                            folder: folder.clone(),
-                        })
-                    });
-                    disk_checked = Some((std::time::Instant::now(), low));
+                // (A download into another folder: that one is looked at now.)
+                if stale || disk_folders != folders {
+                    disk_folders.clone_from(&folders);
+                    disk_checked = Some((std::time::Instant::now(), full_disk(&s, &folders)));
                 }
                 hold = disk_checked.as_ref().and_then(|(_, h)| h.clone());
             } else {
@@ -486,27 +596,7 @@ impl Core {
             }
             let previous = self.engine.hold();
             if self.engine.set_hold(hold.clone()) {
-                match (&previous, &hold) {
-                    // Still full: the free space changes all the time, and
-                    // each change is no news for the log.
-                    (Some(Hold::Disk { folder: before, .. }), Some(Hold::Disk { folder, .. }))
-                        if before == folder => {}
-                    (_, Some(Hold::Disk { free, folder, .. })) => self.log.warn(
-                        format!(
-                            "Downloads wait: only {} MB free in {folder}",
-                            free / 1024 / 1024
-                        ),
-                        None,
-                    ),
-                    (_, Some(Hold::Schedule { .. })) => {
-                        self.log.info("Downloads wait for the download window")
-                    }
-                    (_, Some(Hold::Organizing)) => {
-                        self.log.info("Downloads wait while files are organized")
-                    }
-                    (Some(_), None) => self.log.info("Downloads continue"),
-                    _ => {}
-                }
+                self.say_hold(previous.as_ref(), hold.as_ref());
             }
             if s.auto_retry_minutes > 0 {
                 let after = if self.fast_timing {
@@ -518,21 +608,23 @@ impl Core {
             }
             let busy = !folders.is_empty();
             let transferring = self.engine.active_count() > 0 || (busy && hold.is_none());
-            self.awake.set(s.keep_awake && transferring);
+            self.awake
+                .set(s.keep_awake && (transferring || self.pdf.at_work() || self.health.reading()));
             // A job finished since the last check (even one too quick to be
             // seen running) and nothing is left: the queue is done.
             let finished = self.engine.finished_total();
             let finished_any = finished != finished_seen;
             finished_seen = finished;
             // Paused jobs are not done: pausing everything never shuts down.
-            let moving = self.organizer.moving();
+            let working = self.at_work();
             let through = was_busy || finished_any || self.after.lock().postponed;
-            if busy || moving {
+            if busy || working {
                 // New downloads during the countdown (queued by hand, by the
                 // watchlist or from the browser), or files being organized:
                 // the action waits for them instead of cutting them off, and
                 // stays chosen.
                 self.postpone_countdown();
+                self.after.lock().postponed |= through && !busy;
             } else if through && !self.engine.has_unfinished() {
                 self.start_countdown();
             }
@@ -579,6 +671,9 @@ impl Core {
 
     /// Saves new settings and applies the parts that affect running services.
     pub fn apply_settings(&self, next: Settings) -> Result<Settings, String> {
+        if self.settings_unread {
+            return Err("the settings could not be read: start the app again".into());
+        }
         let previous = self.settings();
         self.store.set("settings", &next)?;
         *self.settings.write() = next.clone();
@@ -615,7 +710,7 @@ impl Core {
     /// Reads the system's proxy again, when that is what the app uses.
     pub fn refresh_connection(&self) {
         let proxy = self.settings().proxy;
-        if proxy.mode == crate::net::http::ProxyMode::System {
+        if proxy.mode == crate::net::http::ProxyMode::System && !self.settings_unread {
             self.connect_with(&proxy);
         }
     }
@@ -623,6 +718,7 @@ impl Core {
     pub fn shutdown(&self) {
         self.cancel.cancel();
         self.engine.shutdown();
+        self.pdf.stop_and_wait();
     }
 }
 
@@ -670,6 +766,81 @@ mod tests {
         assert_eq!(closed_until(at(9, 0), "25:00", "08:00"), None);
     }
 
+    /// A place where the clocks go forward from 2 to 3 on 8 March 2026, and back
+    /// from 2 to 1 on 1 November.
+    #[derive(Clone, Copy, Debug)]
+    struct Zone;
+
+    impl TimeZone for Zone {
+        type Offset = chrono::FixedOffset;
+        fn from_offset(_: &Self::Offset) -> Self {
+            Zone
+        }
+        fn offset_from_local_date(
+            &self,
+            _: &chrono::NaiveDate,
+        ) -> chrono::LocalResult<Self::Offset> {
+            unreachable!()
+        }
+        fn offset_from_local_datetime(
+            &self,
+            local: &chrono::NaiveDateTime,
+        ) -> chrono::LocalResult<Self::Offset> {
+            let fits = |hours: i32| {
+                let offset = chrono::FixedOffset::west_opt(hours * 3600).unwrap();
+                (self.offset_from_utc_datetime(&(*local - offset)) == offset).then_some(offset)
+            };
+            match (fits(4), fits(5)) {
+                // (As the zone of a system can say it.)
+                (Some(a), Some(b)) => chrono::LocalResult::Ambiguous(b, a),
+                (Some(a), None) | (None, Some(a)) => chrono::LocalResult::Single(a),
+                (None, None) => chrono::LocalResult::None,
+            }
+        }
+        fn offset_from_utc_date(&self, _: &chrono::NaiveDate) -> Self::Offset {
+            unreachable!()
+        }
+        fn offset_from_utc_datetime(&self, utc: &chrono::NaiveDateTime) -> Self::Offset {
+            let day = |month, day, hour| {
+                let day = chrono::NaiveDate::from_ymd_opt(2026, month, day).unwrap();
+                day.and_hms_opt(hour, 0, 0).unwrap()
+            };
+            let summer = (day(3, 8, 7)..day(11, 1, 6)).contains(utc);
+            chrono::FixedOffset::west_opt(if summer { 4 } else { 5 } * 3600).unwrap()
+        }
+    }
+
+    /// In the nights the clocks change, too, the window opens when it says so.
+    #[test]
+    fn the_download_window_opens_on_time_when_the_clocks_change() {
+        for (month, day) in [(3, 7), (10, 31)] {
+            let from = chrono::Utc.with_ymd_and_hms(2026, month, day, 0, 0, 0);
+            for minutes in (0..3 * 24 * 60).step_by(10) {
+                let now = from.unwrap() + chrono::Duration::minutes(minutes);
+                let now = now.with_timezone(&Zone);
+                for (start, end) in [
+                    ("01:30", "06:00"),
+                    ("02:30", "06:00"),
+                    ("22:00", "01:00"),
+                    ("01:00", "01:30"),
+                    ("02:10", "02:50"),
+                ] {
+                    let Some(opens) = closed_until(now, start, end) else {
+                        continue;
+                    };
+                    let closed = |at: i64| {
+                        let at = chrono::Utc.timestamp_millis_opt(at).unwrap();
+                        closed_until(at.with_timezone(&Zone), start, end).is_some()
+                    };
+                    let what = format!("{now} {start}-{end}");
+                    assert!(opens > now.timestamp_millis() && !closed(opens), "{what}");
+                    let before = (now.timestamp_millis()..opens).step_by(600_000);
+                    assert!(before.into_iter().all(closed), "{what}");
+                }
+            }
+        }
+    }
+
     use crate::jobs::model::{JobRequest, PostRef};
     use crate::net::http::ProxyMode;
     use crate::testing::*;
@@ -696,6 +867,7 @@ mod tests {
 
     fn queue(core: &Core, post: &str) -> String {
         core.engine.create(JobRequest::Refs {
+            picks: Default::default(),
             title: None,
             creator: None,
             refs: vec![PostRef {
@@ -742,6 +914,61 @@ mod tests {
             open(dir.path(), false).settings().conflict_action,
             settings::ConflictAction::Uniquify
         );
+    }
+
+    /// The disk fails while the app starts: the settings in use are not the
+    /// user's, who may have a proxy.
+    #[test]
+    fn settings_that_cannot_be_read_connect_nowhere_and_are_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("library.db");
+        let store = Store::open(&db).unwrap();
+        store
+            .set("settings", &json!({ "theme": "forest" }))
+            .unwrap();
+        store.break_reads("kv", true);
+        let fault = "abs(-9223372036854775807 - 1)";
+        store.sql(&format!(
+            "CREATE VIEW kv AS SELECT 'settings' AS key, {fault} AS value"
+        ));
+        drop(store);
+        let core = open(dir.path(), true);
+        assert!(logged(&core, "The settings could not be read"));
+        assert!(core.damaged_library.is_none());
+        assert!(core.apply_settings(Settings::default()).is_err());
+        core.refresh_connection();
+        let rig = rig();
+        let reaches = |core: &Core| {
+            let request = core.client.http().get(rig.server.uri());
+            block(async move { request.send().await }).is_ok()
+        };
+        assert!(reaches(&rig.core) && !reaches(&core));
+        core.store.sql("DROP VIEW kv");
+        core.store.break_reads("kv", false);
+        assert_eq!(open(dir.path(), true).settings().theme, "forest");
+    }
+
+    #[test]
+    fn downloads_wait_while_the_library_has_no_room() {
+        let rig = rig();
+        let core = &rig.core;
+        core.store.fill("jobs", true);
+        start(core);
+        core.engine.create(JobRequest::Refs {
+            picks: Default::default(),
+            title: None,
+            creator: None,
+            refs: vec![],
+            options: Default::default(),
+        });
+        let full = || match core.engine.hold() {
+            Some(Hold::Disk { need, .. }) => need == LIBRARY_ROOM,
+            _ => false,
+        };
+        wait_until("the hold", full);
+        core.store.fill("jobs", false);
+        wait_until("the queue to be saved", || !full());
+        assert_eq!(core.store.load_jobs().len(), 1);
     }
 
     #[test]
@@ -792,7 +1019,7 @@ mod tests {
         std::fs::write(dir.path().join("library.db"), "not a database ".repeat(400)).unwrap();
         let core = open(dir.path(), true);
         assert!(core.damaged_library.is_some());
-        assert!(logged(&core, "The library could not be read"));
+        assert!(logged(&core, "The library was damaged"));
     }
 
     #[test]
@@ -835,9 +1062,8 @@ mod tests {
             s.schedule_end = hour(3);
         });
         start(&core);
-        wait_until("the window", || {
-            matches!(core.engine.hold(), Some(Hold::Schedule { .. }))
-        });
+        // At once: not only when something was fetched already.
+        assert!(matches!(core.engine.hold(), Some(Hold::Schedule { .. })));
         wait_until("the log", || {
             logged(&core, "Downloads wait for the download window")
         });
@@ -913,12 +1139,18 @@ mod tests {
     }
 
     /// The action chosen for when the queue is done, on a core with one job
-    /// that ends at once. Tests have no way to sleep or shut down.
+    /// that ends at once (one for the post "slow" takes long). Tests have no way
+    /// to sleep or shut down.
     fn when_done(
         action: WhenDone,
         counting: impl Fn(&Arc<Core>) + Send + Sync + 'static,
     ) -> (Arc<Core>, tempfile::TempDir, wiremock::MockServer) {
         let server = block(wiremock::MockServer::start());
+        block(
+            Mock::given(wiremock::matchers::path("/api/v1/patreon/user/7/post/slow"))
+                .respond_with(ResponseTemplate::new(404).set_delay(Duration::from_secs(20)))
+                .mount(&server),
+        );
         let dir = tempfile::tempdir().unwrap();
         let core = core_in(dir.path(), &server.uri());
         let watched = Arc::downgrade(&core);
@@ -1001,16 +1233,30 @@ mod tests {
     /// Someone changes their mind while it counts down.
     #[test]
     fn the_action_chosen_last_is_the_one_that_happens() {
-        let (core, _dir, _server) = when_done(WhenDone::Shutdown, |core| {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (core, _dir, _server) = when_done(WhenDone::Shutdown, move |core| {
+            let tx = tx.clone();
+            core.set_on_quit(Arc::new(move || {
+                let _ = tx.send(());
+            }));
             core.set_when_done(WhenDone::Quit)
         });
-        let (tx, rx) = std::sync::mpsc::channel();
-        core.set_on_quit(Arc::new(move || {
-            let _ = tx.send(());
-        }));
         rx.recv_timeout(Duration::from_secs(20)).expect("it quits");
         assert!(!logged(&core, "Could not sleep or shut down"));
         assert_eq!(core.queue_status().when_done, WhenDone::Nothing);
+        core.shutdown();
+    }
+
+    #[test]
+    fn the_action_waits_for_a_pdf_being_made() {
+        let (core, _dir, _server) = when_done(WhenDone::Sleep, |core| {
+            assert!(core.pdf.begin(&Default::default(), &std::env::temp_dir()));
+        });
+        std::thread::sleep(Duration::from_millis(1500));
+        let off = "Could not sleep or shut down";
+        assert!(core.pdf.at_work() && !logged(&core, off));
+        core.pdf.run(&Default::default(), |_| None);
+        wait_until("the action", || logged(&core, off));
         core.shutdown();
     }
 
@@ -1070,14 +1316,9 @@ mod tests {
 
     #[test]
     fn new_downloads_during_the_countdown_do_not_lock_up_the_queue() {
-        let (core, _dir, server) = when_done(WhenDone::Sleep, |core| {
+        let (core, _dir, _server) = when_done(WhenDone::Sleep, |core| {
             queue(core, "slow");
         });
-        block(
-            Mock::given(wiremock::matchers::path("/api/v1/patreon/user/7/post/slow"))
-                .respond_with(ResponseTemplate::new(404).set_delay(Duration::from_secs(20)))
-                .mount(&server),
-        );
         wait_until("postponed", || logged(&core, "New downloads started"));
         let (tx, rx) = std::sync::mpsc::channel();
         let reader = Arc::clone(&core);
@@ -1114,5 +1355,16 @@ mod tests {
         assert!(at >= before + WHEN_DONE_DELAY_MS, "{}", at - before);
         core.cancel_when_done();
         core.shutdown();
+    }
+
+    #[test]
+    fn the_action_waits_for_files_being_checked() {
+        let (core, _dir, _server) = when_done(WhenDone::Shutdown, |core| {
+            assert!(core.health.begin());
+        });
+        std::thread::sleep(Duration::from_millis(1500));
+        let acted = logged(&core, "Could not sleep or shut down");
+        core.shutdown();
+        assert!(!acted, "it shut down while the files were being checked");
     }
 }

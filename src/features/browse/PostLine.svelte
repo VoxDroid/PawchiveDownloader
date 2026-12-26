@@ -13,20 +13,13 @@
     selected: boolean;
     downloaded: boolean;
     seen?: boolean;
-    showCreator?: boolean;
+    /** Whose post it is, where there are posts of several. */
+    by?: string;
     onselect: (event: MouseEvent | KeyboardEvent) => void;
     onopen: () => void;
   }
 
-  let {
-    post,
-    selected,
-    downloaded,
-    seen = false,
-    showCreator = false,
-    onselect,
-    onopen,
-  }: Props = $props();
+  let { post, selected, downloaded, seen = false, by, onselect, onopen }: Props = $props();
   const previews = $derived(post.files.filter((f) => f.previewOnly).length);
   const thumb = $derived(post.files.find((f) => f.thumbnailUrl)?.thumbnailUrl ?? null);
   const kinds = $derived([...new Set(post.files.map((f) => f.category))].slice(0, 3));
@@ -66,7 +59,7 @@
   </span>
   <span class="truncate" class:seen>
     {post.title || t('common.untitled')}
-    {#if showCreator}<span class="by">{post.creatorId}</span>{/if}
+    {#if by}<span class="by">{by}</span>{/if}
   </span>
   <span class="dim mono-num">{post.published ? fmt.date(post.published) : '-'}</span>
   <span class="num mono-num">{post.files.length}</span>

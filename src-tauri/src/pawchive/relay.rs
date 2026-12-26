@@ -3,7 +3,7 @@
 //! that serves the full file for a limited time. Only the HTML page carries
 //! these links, so they are scraped from it.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 
 use percent_encoding::percent_decode_str;
@@ -68,10 +68,20 @@ pub struct RelayIndex {
     pub by_path: HashMap<String, RelayLink>,
     /// Keyed by the file name the page offers.
     pub by_name: HashMap<String, RelayLink>,
+    /// The files older versions of the post have in full are in it, too.
+    pub older: bool,
+}
+
+impl RelayIndex {
+    pub fn is_empty(&self) -> bool {
+        self.by_path.is_empty() && self.by_name.is_empty()
+    }
 }
 
 pub fn parse_relay_links(html: &str) -> RelayIndex {
     let mut index = RelayIndex::default();
+    // Two files can have one name: then it tells neither.
+    let mut shared = HashSet::new();
     for caps in ANCHOR_RE.captures_iter(html) {
         let attrs = attributes(&caps[1]);
         let relay = attrs
@@ -112,9 +122,13 @@ pub fn parse_relay_links(html: &str) -> RelayIndex {
             }
         }
         if let Some(name) = name {
-            index.by_name.entry(name).or_insert(link);
+            let url = link.url.clone();
+            if index.by_name.entry(name.clone()).or_insert(link).url != url {
+                shared.insert(name);
+            }
         }
     }
+    index.by_name.retain(|name, _| !shared.contains(name));
     index
 }
 
@@ -123,11 +137,17 @@ pub fn find_relay(index: &RelayIndex, path: &str, name: &str, now_ms: i64) -> Op
     let link = canonical_path(path)
         .and_then(|c| index.by_path.get(&c))
         .or_else(|| index.by_name.get(name))?;
-    // Leave a minute of slack so a download does not start on a dying link.
-    if link.expires_at.is_some_and(|at| at - 60_000 <= now_ms) {
-        return None;
-    }
-    Some(link.clone())
+    (!dying(link.expires_at, now_ms)).then(|| link.clone())
+}
+
+/// With a minute of slack, so a download does not start on a dying link.
+fn dying(expires_at: Option<i64>, now_ms: i64) -> bool {
+    expires_at.is_some_and(|at| at - 60_000 <= now_ms)
+}
+
+/// Whether this is a temporary link that still works, as far as it tells.
+pub fn is_live_relay(url: &str, now_ms: i64) -> bool {
+    relay_url(url).is_some_and(|u| !dying(expiry_of(&u), now_ms))
 }
 
 #[cfg(test)]
@@ -157,6 +177,18 @@ mod tests {
         assert!(index.by_name.contains_key("other.zip"));
     }
 
+    /// One of the two would be saved twice, and the other never.
+    #[test]
+    fn a_name_two_files_have_tells_neither() {
+        let html = r#"<a href="https://t1.pawchive.pw/f/1/video.mp4">a</a>
+            <a href="https://t1.pawchive.pw/f/2/video.mp4">b</a>
+            <a href="https://t1.pawchive.pw/f/3/one.mp4">c</a>
+            <a href="https://t1.pawchive.pw/f/3/one.mp4">the same again</a>"#;
+        let index = parse_relay_links(html);
+        assert_eq!(find_relay(&index, "/x", "video.mp4", 0), None);
+        assert!(find_relay(&index, "/x", "one.mp4", 0).is_some());
+    }
+
     #[test]
     fn recognises_relay_hosts() {
         assert!(is_relay_url("https://t4.pawchive.pw/f/1/a"));
@@ -165,6 +197,10 @@ mod tests {
         assert!(!is_relay_url("https://n4.pawchive.pw/f/1/a"));
         assert!(!is_relay_url("https://t4.pawchive.pw/data/1"));
         assert!(!is_relay_url("https://t4.evil.com/f/1"));
+        assert!(is_live_relay("https://t4.pawchive.pw/f/1/a", 0));
+        assert!(is_live_relay("https://t4.pawchive.pw/f/1/a?e=100", 0));
+        assert!(!is_live_relay("https://t4.pawchive.pw/f/1/a?e=100", 50_000));
+        assert!(!is_live_relay("https://t4.evil.com/f/1/a?e=100", 0));
     }
 
     #[test]

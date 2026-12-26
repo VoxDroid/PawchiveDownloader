@@ -1,35 +1,36 @@
 // The comparison table on the home page: a short pick from
-// docs/COMPARISON.md, checked against each project's own pages on the date
-// below. Keep the two in step. y = yes, p = partly, n = not mentioned in the
-// project's documentation; anything else is shown as written.
-export const CHECKED = '2026-12-11';
+// docs/COMPARISON.md, checked against each project's own pages and source code
+// on the date below. Keep the two in step. y = yes, p = partly, n = neither the
+// project's documentation nor its code showed it; anything else is shown as
+// written.
+export const CHECKED = '2026-12-26';
 
 export const TOOLS = [
   { name: 'Pawchive Downloader', self: true },
   { name: 'whyamihere773', url: 'https://github.com/whyamihere773/Pawchive-Downloader' },
   { name: 'KToolBox', url: 'https://ktoolbox.readthedocs.io/' },
-  { name: 'Yuvi9587', url: 'https://github.com/Yuvi9587/Kemono-Downloader' },
+  { name: 'Yuvi9587 Pawchive', url: 'https://github.com/Yuvi9587/Pawchive-Downloader' },
+  { name: 'Yuvi9587 Kemono', url: 'https://github.com/Yuvi9587/Kemono-Downloader' },
   { name: 'gallery-dl', url: 'https://codeberg.org/mikf/gallery-dl' },
-  { name: 'kumono', url: 'https://github.com/APT37/kumono' },
 ];
 
 // Row ids are keys of compare.rows in the content files.
 export const ROWS = [
-  ['kind', ['app', 'desktop', 'cli', 'desktop', 'cli', 'cli']],
-  ['download', ['6.0 MB', '388 MB', '43 MB*', '15 + 120 MB', '22 MB', '8 MB*']],
-  ['release', ['2.4.0', '1.5.3', '1.1.0', '10.01', '1.32.22', '0.77.1']],
-  ['kemonoCoomer', ['y', 'off', 'n', 'y', 'y', 'y']],
-  ['resume', ['y', 'y', 'p', 'y', 'y', 'y']],
-  ['sha', ['y', 'n', 'n', 'n', 'n', 'y']],
-  ['outside', ['y', 'y', 'n', 'y', 'p', 'n']],
-  ['creatorSearch', ['y', 'n', 'y', 'n', 'n', 'n']],
-  ['watch', ['y', 'y', 'y', 'n', 'n', 'n']],
-  ['zip', ['y', 'n', 'n', 'n', 'p', 'n']],
-  ['polite', ['y', 'y', 'y', 'n', 'y', 'p']],
-  ['retries', ['y', 'y', 'n', 'n', 'n', 'n']],
+  ['kind', ['app', 'desktop', 'cliweb', 'desktop', 'desktop', 'cli']],
+  ['download', ['6.6 MB', '392 MB', '44 MB', '18 + 131 MB', '15 + 120 MB', '23 MB']],
+  ['release', ['2.5.0', '1.5.5', '1.1.0', '2.2.0', '10.01', '1.32.23']],
+  ['kemonoCoomer', ['y', 'off', 'n', 'n', 'y', 'y']],
+  ['resume', ['y', 'y', 'y', 'y', 'y', 'y']],
+  ['sha', ['y', 'p', 'n', 'p', 'p', 'n']],
+  ['outside', ['y', 'y', 'n', 'y', 'y', 'p']],
+  ['creatorSearch', ['y', 'y', 'y', 'y', 'y', 'y']],
+  ['watch', ['y', 'y', 'y', 'y', 'y', 'n']],
+  ['zip', ['y', 'p', 'n', 'n', 'n', 'p']],
+  ['polite', ['y', 'y', 'y', 'y', 'p', 'y']],
+  ['retries', ['y', 'y', 'n', 'y', 'y', 'n']],
   ['gallery', ['y', 'y', 'n', 'n', 'n', 'n']],
-  ['organize', ['y', 'n', 'n', 'n', 'n', 'n']],
+  ['organize', ['y', 'y', 'p', 'n', 'n', 'n']],
   ['backup', ['y', 'p', 'n', 'n', 'n', 'n']],
   ['extension', ['y', 'n', 'n', 'n', 'n', 'n']],
-  ['languages', ['9', '14', 'n', 'n', '1', '1']],
+  ['languages', ['9', '14', '7', '10', '10', '1']],
 ];

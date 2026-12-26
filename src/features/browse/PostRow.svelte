@@ -12,20 +12,13 @@
     downloaded: boolean;
     /** Opened before. */
     seen?: boolean;
-    showCreator?: boolean;
+    /** Whose post it is, where there are posts of several. */
+    by?: string;
     onselect: (event: MouseEvent | KeyboardEvent) => void;
     onopen: () => void;
   }
 
-  let {
-    post,
-    selected,
-    downloaded,
-    seen = false,
-    showCreator = false,
-    onselect,
-    onopen,
-  }: Props = $props();
+  let { post, selected, downloaded, seen = false, by, onselect, onopen }: Props = $props();
 
   const thumb = $derived(post.files.find((f) => f.thumbnailUrl)?.thumbnailUrl ?? null);
   const kinds = $derived([...new Set(post.files.map((f) => f.category))].slice(0, 4));
@@ -65,7 +58,7 @@
     {:else}
       <Icon name={post.files.length ? 'image' : 'text'} />
     {/if}
-    {#if previews}<span class="small-only truncate">{t('file.preview')}</span>{/if}
+    {#if previews}<span class="small-only">{t('file.preview')}</span>{/if}
   </div>
   <div class="main">
     <span class="title truncate" class:seen>
@@ -73,7 +66,7 @@
       {post.title || t('common.untitled')}
     </span>
     <span class="sub truncate mono-num">
-      {#if showCreator}<span class="creator">{post.creatorId}</span>{/if}
+      {#if by}<span class="creator">{by}</span>{/if}
       <span>{t('post.files', { count: post.files.length })}</span>
       {#if post.published}<span>{fmt.date(post.published)}</span>{/if}
       {#if kinds.length}<span class="kind truncate">
@@ -233,10 +226,15 @@
       left: 0;
       bottom: 0;
       max-width: 100%;
-      padding: 1px 6px;
+      padding: 1px;
+      line-height: 1.2;
+      /* (Broken only where not even the whole word fits.) */
+      word-break: keep-all;
+      overflow-wrap: anywhere;
+      text-align: center;
       background: #17120b;
       color: #ffc46b;
-      font-size: 12px;
+      font-size: 11px;
       font-weight: 700;
     }
     .sub {
@@ -249,6 +247,18 @@
       line-clamp: 2;
       line-height: 1.25;
       white-space: normal;
+    }
+  }
+  /* The date to its last digit. */
+  @media (max-width: 380px) {
+    .thumb {
+      width: 60px;
+    }
+    .sub {
+      flex-wrap: wrap;
+      gap: 0 7px;
+      font-size: 12px;
+      letter-spacing: -0.045em;
     }
   }
 </style>

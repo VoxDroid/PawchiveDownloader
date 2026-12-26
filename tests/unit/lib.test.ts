@@ -11,7 +11,7 @@ import { createMockBackend } from '../../src/lib/mock';
 import { CATEGORY_ICON, htmlToText, parseApiDate } from '../../src/lib/text';
 import { DEFAULT_SETTINGS, LOCALES, resolveLocale } from '../../src/lib/types';
 import type { PostPage, PostView, Settings } from '../../src/lib/types';
-import { pageUrls } from '../../src/lib/urls';
+import { isDiscord, pageUrls, watchKey, withTag } from '../../src/lib/urls';
 
 describe('text helpers', () => {
   it('turns post HTML into plain text', () => {
@@ -30,6 +30,14 @@ describe('text helpers', () => {
   });
 
   it('builds page links with encoding', () => {
+    expect(pageUrls.creator('fanbox@kemono', '1', 'a b')).toBe(
+      'https://kemono.cr/fanbox/user/1?tag=a%20b',
+    );
+    const server = 'https://kemono.cr/discord/server/9';
+    expect(pageUrls.creator('discord@kemono', '9')).toBe(server);
+    expect(pageUrls.creator('discord@kemono', '9', 'art')).toBe(`${server}?tag=art`);
+    expect(pageUrls.post('discord@kemono', '9', '11-1000')).toBe(`${server}/11#1000`);
+    expect(pageUrls.creator('fanbox', '1', null)).toBe('https://pawchive.pw/fanbox/user/1');
     expect(pageUrls.post('patreon', '1', '2')).toBe('https://pawchive.pw/patreon/user/1/post/2');
     expect(pageUrls.creator('fanbox', 'a b')).toBe('https://pawchive.pw/fanbox/user/a%20b');
     expect(pageUrls.icon('patreon', '1')).toBe('https://pawchive.pw/icons/patreon/1');
@@ -112,5 +120,16 @@ describe('sites', () => {
     expect(mentionsSite('see https://kemono.su/patreon/user/1')).toBe(true);
     expect(mentionsSite('https://example.com/')).toBe(false);
     expect(siteOf('n2.coomer.st')).toBe('coomer');
+  });
+});
+
+describe('a tag of a creator', () => {
+  it('has a key and a name of its own', () => {
+    expect(watchKey('patreon', '7')).toBe('patreon:7');
+    expect(watchKey('patreon', '7', 'WIP')).toBe('patreon:7?wip');
+    expect(withTag('Aster')).toBe('Aster');
+    expect(withTag('Aster', 'WIP')).toBe('Aster #WIP');
+    expect(isDiscord('discord@kemono')).toBe(true);
+    expect(isDiscord('patreon')).toBe(false);
   });
 });

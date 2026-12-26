@@ -19,7 +19,7 @@
   import { describeError } from '../../ui/state/errors';
   import { openLink } from '../../ui/state/router.svelte';
   import { toast } from '../../ui/state/toasts.svelte';
-  import { keepTab, takeFocus } from '../../ui/actions/focus';
+  import { inOtherDialog, keepTab, onButton, takeFocus } from '../../ui/actions/focus';
   import Icon from '../../ui/components/Icon.svelte';
   import IconButton from '../../ui/components/IconButton.svelte';
   import Spinner from '../../ui/components/Spinner.svelte';
@@ -105,6 +105,7 @@
 
   function onkeydown(e: KeyboardEvent) {
     if (!box?.checkVisibility() || e.altKey || e.ctrlKey || e.metaKey) return;
+    if (inOtherDialog(box, e)) return;
     if (e.key === 'Tab') {
       view.wake();
       keepTab(box, e);
@@ -114,7 +115,7 @@
     if (e.key === 'Escape') close();
     else if (e.key === 'ArrowRight') step(1);
     else if (e.key === 'ArrowLeft') step(-1);
-    else if (e.key === ' ') {
+    else if (e.key === ' ' && !onButton(e)) {
       if (file?.kind === 'video' && video) {
         if (video.paused) void video.play();
         else video.pause();
@@ -123,6 +124,13 @@
     e.preventDefault();
     e.stopPropagation();
   }
+
+  // The strip goes along with the picture on show.
+  $effect(() => {
+    void file?.path;
+    const thumb = box?.querySelector('.strip .on');
+    thumb?.scrollIntoView({ block: 'nearest', inline: 'center' });
+  });
 
   async function run(action: () => Promise<unknown>) {
     try {
@@ -213,15 +221,16 @@
             {...touch}
           />
         {:else}
-          <!-- svelte-ignore a11y_media_has_caption -->
+          <!-- svelte-ignore a11y_media_has_caption, a11y_autoplay -->
           <video
             bind:this={video}
             use:swipes={touch}
             {src}
-            controls
+            controls={!failed}
             autoplay
             playsinline
             class:hidden={loading}
+            class:broken={failed}
             onloadeddata={whileShown(() => (loading = false))}
             onended={whileShown(() => playing && step(1))}
             onerror={whileShown(() => {
@@ -254,6 +263,7 @@
             <button
               class="thumb"
               class:on={s.file.path === file.path}
+              aria-current={s.file.path === file.path}
               aria-label={s.file.name}
               onclick={() => onindex(items.indexOf(s))}
             >
@@ -363,6 +373,10 @@
   }
   .hidden {
     visibility: hidden;
+  }
+  /* Only what is said about it shows; it still takes a swipe. */
+  .broken {
+    opacity: 0;
   }
   .instant {
     position: absolute;

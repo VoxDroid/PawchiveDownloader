@@ -1,4 +1,5 @@
 import type {
+  FileSource,
   FoundProxy,
   ConnectionReport,
   AppInfo,
@@ -22,12 +23,17 @@ import type {
   LibraryStats,
   LogEntry,
   MissingPost,
+  MovedCreators,
   OrganizeCreator,
   OrganizeFound,
   OrganizePreview,
   OrganizeStatus,
   ParsedLink,
   PostPage,
+  HealthStatus,
+  PdfRequest,
+  PdfStatus,
+  OlderPost,
   PostView,
   QueueStatus,
   Settings,
@@ -115,8 +121,14 @@ export const api = {
   parseLinks: (text: string) => call<ParsedLink[]>('parse_links', { text }),
   getPost: (service: string, creatorId: string, postId: string) =>
     call<PostView>('get_post', { service, creatorId, postId }),
-  getCreator: (service: string, creatorId: string) =>
-    call<CreatorView>('get_creator', { service, creatorId }),
+  /** The older versions the site has of a post, newest first. */
+  getOlderPosts: (service: string, creatorId: string, postId: string) =>
+    call<OlderPost[]>('get_older_posts', { service, creatorId, postId }),
+  /** The posts that have a file, by its SHA-256. */
+  findFileSource: (hash: string) => call<FileSource>('find_file_source', { hash }),
+  /** `watched` is about the tag, when one is given. */
+  getCreator: (service: string, creatorId: string, tag: string | null = null) =>
+    call<CreatorView>('get_creator', { service, creatorId, tag }),
   linkedAccounts: (service: string, creatorId: string) =>
     call<Creator[]>('get_linked_accounts', { service, creatorId }),
   searchCreators: (
@@ -137,8 +149,13 @@ export const api = {
       refresh: options.refresh ?? null,
       site: options.site ?? null,
     }),
-  getCreatorPosts: (service: string, creatorId: string, offset: number, query: string | null) =>
-    call<PostPage>('get_creator_posts', { service, creatorId, offset, query }),
+  getCreatorPosts: (
+    service: string,
+    creatorId: string,
+    offset: number,
+    query: string | null,
+    tag: string | null = null,
+  ) => call<PostPage>('get_creator_posts', { service, creatorId, offset, query, tag }),
   getRecentPosts: (offset: number, query: string | null, site: SiteId = 'pawchive') =>
     call<PostPage>('get_recent_posts', { offset, query, site }),
 
@@ -164,6 +181,19 @@ export const api = {
   checkLibrary: () => call<LibraryCheck>('check_library'),
   repairLibrary: (posts: MissingPost[], redownload: boolean) =>
     call<string | null>('repair_library', { posts, redownload }),
+  /** Starts reading every saved file; `healthStatus` follows it. */
+  healthCheck: () => call<void>('health_check'),
+  healthStatus: () => call<HealthStatus>('health_status'),
+  healthStop: () => call<void>('health_stop'),
+  /** Starts making PDFs of saved pictures; `pdfStatus` follows it. */
+  pdfMake: (request: PdfRequest) => call<string>('pdf_make', { request }),
+  pdfStatus: () => call<PdfStatus>('pdf_status'),
+  pdfStop: () => call<void>('pdf_stop'),
+  /** Sets the damaged files aside and downloads them again. */
+  healthRepair: () => call<{ again: number; left: number }>('health_repair'),
+  /** Which creators another site has too; with `apply` they are moved there. */
+  moveCreators: (from: SiteId, to: SiteId, apply: boolean) =>
+    call<MovedCreators>('move_creators', { from, to, apply }),
   organizeFind: (source: string | null) => call<OrganizeFound>('organize_find', { source }),
   organizeScan: (source: string | null, creators: OrganizeCreator[]) =>
     call<void>('organize_scan', { source, creators }),
@@ -182,14 +212,14 @@ export const api = {
   listHistory: () => call<HistoryEntry[]>('list_history'),
   removeHistory: (ids: string[]) => call<void>('remove_history', { ids }),
   clearHistory: (alsoKnownFiles: boolean) => call<void>('clear_history', { alsoKnownFiles }),
-  exportHistoryCsv: (path: string) => call<void>('export_history_csv', { path }),
   redownload: (id: string) => call<string>('redownload', { id }),
   counts: () => call<Counts>('library_counts'),
   forgetKnown: () => call<void>('forget_known'),
 
   listWatch: () => call<WatchEntry[]>('list_watch'),
-  addWatch: (service: string, creatorId: string, name: string) =>
-    call<boolean>('add_watch', { service, creatorId, name }),
+  /** Follows a creator, or only their posts with a tag. */
+  addWatch: (service: string, creatorId: string, name: string, tag: string | null = null) =>
+    call<boolean>('add_watch', { service, creatorId, tag, name }),
   removeWatch: (keys: string[]) => call<void>('remove_watch', { keys }),
   setWatchAuto: (key: string, on: boolean) => call<void>('set_watch_auto', { key, on }),
   markWatchSeen: (key: string | null, ids?: string[]) =>
@@ -237,6 +267,7 @@ export const api = {
   openNotificationSettings: () => call<void>('open_notification_settings'),
   setSystemBars: (dark: boolean, color: string) => call<void>('set_system_bars', { dark, color }),
   setImmersive: (on: boolean) => call<void>('set_immersive', { on }),
+  copiedText: () => call<string>('copied_text'),
 
   checkUpdates: () => call<UpdateInfo>('check_updates'),
   ackCrash: () => call<void>('ack_crash'),

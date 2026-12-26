@@ -24,9 +24,14 @@
     { id: 'preview', group: 'features' },
     { id: 'watch', group: 'features' },
     { id: 'favorites', group: 'features' },
+    { id: 'move', group: 'features' },
     { id: 'filters', group: 'features' },
     { id: 'naming', group: 'features' },
     { id: 'organize', group: 'features' },
+    { id: 'source', group: 'features' },
+    { id: 'older', group: 'features' },
+    { id: 'health', group: 'features' },
+    { id: 'pdf', group: 'features' },
     { id: 'schedule', group: 'features' },
     { id: 'library', group: 'features' },
     { id: 'outside', group: 'features' },
@@ -40,7 +45,7 @@
     { id: 'privacy', group: 'help' },
   ];
 
-  // The portable folder, the browser extension and the Tools page are
+  // The portable folder, the browser extension and organizing files are
   // desktop features.
   const DESKTOP_ONLY = new Set(['portable', 'bridge', 'organize']);
   const topics = $derived(TOPICS.filter((topic) => !(isAndroid() && DESKTOP_ONLY.has(topic.id))));

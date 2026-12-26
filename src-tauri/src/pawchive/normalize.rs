@@ -27,7 +27,7 @@ pub fn category_of(ext: &str) -> FileCategory {
         "mp3" | "wav" | "flac" | "ogg" | "oga" | "m4a" | "aac" | "opus" | "wma" => {
             FileCategory::Audio
         }
-        "zip" | "rar" | "7z" | "tar" | "gz" | "tgz" | "bz2" | "xz" | "zst" | "lzh" => {
+        "zip" | "rar" | "7z" | "tar" | "gz" | "tgz" | "bz2" | "xz" | "zst" | "lzh" | "cbz" => {
             FileCategory::Archive
         }
         "pdf" | "doc" | "docx" | "xls" | "xlsx" | "ppt" | "pptx" | "odt" | "epub" | "rtf" => {
@@ -78,6 +78,7 @@ fn build_file(site: Site, raw: &RawFile, role: FileRole, index: u32) -> Option<P
             None
         },
         preview_only: url.is_none(),
+        temp_url: raw.temp_url.clone().filter(|_| url.is_none()),
         category: category_of(&ext),
         hash: info.map(|i| i.0),
         name,
@@ -124,6 +125,43 @@ pub fn decode_entities(value: &str) -> String {
             decoded.map_or_else(|| c[0].to_string(), String::from)
         })
         .into_owned()
+}
+
+/// The tags of a post: a list where a single post is asked for, one text in
+/// the lists of posts, as the site's database writes it: `{art,"fan art"}`.
+fn tags_of(value: Option<&serde_json::Value>) -> Vec<String> {
+    let text = match value {
+        Some(serde_json::Value::Array(items)) => {
+            let texts = items.iter().filter_map(|t| t.as_str());
+            return texts.map(str::to_string).collect();
+        }
+        Some(serde_json::Value::String(text)) => text.trim(),
+        _ => return Vec::new(),
+    };
+    let Some(inner) = text.strip_prefix('{').and_then(|t| t.strip_suffix('}')) else {
+        return Vec::from_iter((!text.is_empty()).then(|| text.to_string()));
+    };
+    let mut tags = Vec::new();
+    let (mut tag, mut quoted, mut quotes) = (String::new(), false, false);
+    let mut chars = inner.chars();
+    loop {
+        match chars.next() {
+            Some('\\') => tag.extend(chars.next()),
+            Some('"') => (quotes, quoted) = (!quotes, true),
+            Some(c) if quotes || c != ',' => tag.push(c),
+            end => {
+                // (Without quotes, NULL is no tag but the lack of one.)
+                let tag = std::mem::take(&mut tag);
+                if !tag.trim().is_empty() && (quoted || tag != "NULL") {
+                    tags.push(tag);
+                }
+                quoted = false;
+                if end.is_none() {
+                    return tags;
+                }
+            }
+        }
+    }
 }
 
 /// Removes every tag, repeating until none is left, so `<<b>i>` cannot
@@ -174,6 +212,7 @@ pub fn inline_images(content_html: &str, site: Site) -> Vec<RawFile> {
                 name,
                 server: None,
                 preview_only: (site == Site::Pawchive).then_some(true),
+                temp_url: None,
             });
             continue;
         }
@@ -194,6 +233,7 @@ pub fn inline_images(content_html: &str, site: Site) -> Vec<RawFile> {
             name,
             server: Some(url.origin().ascii_serialization()),
             preview_only: None,
+            temp_url: None,
         });
     }
     found
@@ -205,6 +245,19 @@ fn id_of(value: &Option<serde_json::Value>) -> Option<String> {
         Some(serde_json::Value::Number(n)) => Some(n.to_string()),
         _ => None,
     }
+}
+
+/// The page a post embeds, when it is a web address.
+fn embed_of(value: Option<&serde_json::Value>) -> Option<Embed> {
+    let text = |name: &str| {
+        let text = value?.get(name)?.as_str()?.trim();
+        (!text.is_empty()).then(|| text.to_string())
+    };
+    let url = Url::parse(&decode_entities(&text("url")?)).ok()?;
+    matches!(url.scheme(), "http" | "https").then(|| Embed {
+        url: url.to_string(),
+        title: text("subject").or_else(|| text("title")),
+    })
 }
 
 /// The API repeats the main file among the attachments, and the body may embed
@@ -254,14 +307,18 @@ pub fn normalize_post_on(site: Site, mut raw: RawPost) -> Post {
         .any(|a| a.path.as_deref().is_none_or(str::is_empty));
     // Each tag once: the post page lists tags by name.
     let mut tag_seen = HashSet::new();
-    let tags = match &raw.tags {
-        Some(serde_json::Value::Array(items)) => items
-            .iter()
-            .filter_map(|t| t.as_str().map(str::to_string))
-            .filter(|t| tag_seen.insert(t.clone()))
-            .collect(),
-        _ => Vec::new(),
-    };
+    let tags = tags_of(raw.tags.as_ref())
+        .into_iter()
+        .filter(|t| tag_seen.insert(t.clone()))
+        .collect();
+    let embed = embed_of(raw.embed.as_ref());
+    // The embedded page is a link of the post like those in its text. (Not one
+    // in the home network: a post must not make the app ask there.)
+    let mut links = super::links::file_host_links(&content_html);
+    let is_link = |e: &&Embed| !links.contains(&e.url) && crate::hosts::is_public_http_url(&e.url);
+    if let Some(embed) = embed.as_ref().filter(is_link) {
+        links.push(embed.url.clone());
+    }
     Post {
         url: page::post(&raw.service, &raw.user, &raw.id),
         id: raw.id,
@@ -276,8 +333,9 @@ pub fn normalize_post_on(site: Site, mut raw: RawPost) -> Post {
         next_id: id_of(&raw.next),
         prev_id: id_of(&raw.prev),
         incomplete,
-        links: super::links::file_host_links(&content_html),
+        links,
         passwords: super::links::passwords(&content_html),
+        embed,
         content_html,
     }
 }
@@ -313,6 +371,7 @@ pub fn normalize_creator_on(site: Site, mut raw: RawProfile) -> Creator {
         updated: to_iso(&raw.updated),
         public_id: raw.public_id,
         post_count: raw.post_count,
+        channels: Vec::new(),
         id: raw.id,
         service: raw.service,
     }
@@ -556,5 +615,104 @@ mod hardening_tests {
         }))
         .unwrap();
         assert_eq!(normalize_post(raw).tags, ["art", "wip"]);
+    }
+
+    #[test]
+    fn reads_tags_as_lists_of_posts_write_them() {
+        let tags = |value: &str| tags_of(Some(&serde_json::json!(value)));
+        assert_eq!(
+            tags(r#"{promo,"New Patch","a, b","say \"hi\"","back\\slash",R-18}"#),
+            [
+                "promo",
+                "New Patch",
+                "a, b",
+                "say \"hi\"",
+                "back\\slash",
+                "R-18"
+            ]
+        );
+        assert_eq!(tags(r#"{NULL,"NULL",""}"#), ["NULL"]);
+        assert_eq!(tags(r#"{"cut off}"#), ["cut off"]);
+        assert_eq!(tags("just one"), ["just one"]);
+        assert!(tags("{}").is_empty() && tags(" ").is_empty());
+        assert!(tags_of(Some(&serde_json::json!(5))).is_empty() && tags_of(None).is_empty());
+    }
+
+    fn of(json: serde_json::Value) -> RawPost {
+        serde_json::from_value(json).unwrap()
+    }
+
+    #[test]
+    fn keeps_what_a_post_embeds() {
+        let read = |embed: serde_json::Value, content: &str| {
+            normalize_post(of(serde_json::json!({
+                "id": 1, "user": 2, "service": "patreon", "content": content, "embed": embed,
+            })))
+        };
+        let video = "https://www.youtube.com/watch?v=abc&t=5";
+        let post = read(
+            serde_json::json!({ "url": "https://www.youtube.com/watch?v=abc&amp;t=5", "subject": " A film ", "description": null }),
+            "<a href='https://mega.nz/file/a#b'>x</a>",
+        );
+        let embed = post.embed.unwrap();
+        assert_eq!(
+            (embed.url.as_str(), embed.title.as_deref()),
+            (video, Some("A film"))
+        );
+        assert_eq!(post.links, ["https://mega.nz/file/a#b", video]);
+        // A file host that is linked in the text as well is one link.
+        let link = "https://mega.nz/file/a#b";
+        let twice = read(serde_json::json!({ "url": link, "title": "t" }), link);
+        assert_eq!(twice.links, [link]);
+        assert_eq!(twice.embed.unwrap().title.as_deref(), Some("t"));
+        // An address in the home network is no link to download.
+        let home = read(
+            serde_json::json!({ "url": "http://192.168.1.1/reboot/now.zip" }),
+            "",
+        );
+        assert!(home.links.is_empty());
+        for none in [
+            serde_json::json!({}),
+            serde_json::json!(null),
+            serde_json::json!("https://a.example"),
+            serde_json::json!({ "url": "" }),
+            serde_json::json!({ "url": 5 }),
+            serde_json::json!({ "url": "no address" }),
+            serde_json::json!({ "url": "javascript:alert(1)" }),
+        ] {
+            let post = read(none, "");
+            assert_eq!((post.embed, post.links.len()), (None, 0));
+        }
+    }
+
+    #[test]
+    fn a_post_never_edited_has_no_older_versions() {
+        let may = |published: Option<&str>, edited: Option<&str>| {
+            normalize_post(of(serde_json::json!({
+                "id": 1, "user": 2, "service": "x", "published": published, "edited": edited,
+            })))
+            .may_have_older()
+        };
+        let (early, late) = (Some("2026-01-01T00:00:00"), Some("2026-01-01T00:00:01"));
+        assert!(may(early, late));
+        assert!(!may(early, early));
+        // Not every service says so.
+        assert!(may(early, None) && may(None, late) && may(None, None));
+
+        // Pawchive has what it saw itself: an edit before it first took the
+        // post in left nothing there. The other sites change that time.
+        let taken = |site: Site, added: &str| {
+            normalize_post_on(
+                site,
+                of(serde_json::json!({
+                    "id": 1, "user": 2, "service": "x", "published": "2026-01-01T00:00:00",
+                    "edited": "2026-01-05T00:00:00", "added": added,
+                })),
+            )
+            .may_have_older()
+        };
+        assert!(taken(Site::Pawchive, "2026-01-04T00:00:00"));
+        assert!(!taken(Site::Pawchive, "2026-01-06T00:00:00"));
+        assert!(taken(Site::Kemono, "2026-01-06T00:00:00"));
     }
 }

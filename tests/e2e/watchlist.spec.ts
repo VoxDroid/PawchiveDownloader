@@ -1,5 +1,5 @@
 import { expect, test, type Page } from './test';
-import { answer, calls, emit, pick, usual } from './demo';
+import { answer, calls, emit, late, pick, usual } from './demo';
 import { clickTwice, last, open, saved, times, toast } from './pages';
 
 const card = (page: Page, name: string) => page.getByRole('article').filter({ hasText: name });
@@ -52,7 +52,7 @@ test('a creator never checked, one with a problem, and names in order', async ({
   await open(page, '/#watchlist', 'Watchlist');
   await expect(names(page)).toHaveText(['Mid', 'Amber', 'Zed']);
   await expect(card(page, 'Zed')).toContainText('not checked yet');
-  await expect(card(page, 'Amber')).toContainText('Pawchive does not have this page.');
+  await expect(card(page, 'Amber')).toContainText('The site does not have this page.');
   await expect(page.getByText('Automatic checks are off.')).toBeVisible();
   // A post without a title is named by its number.
   await page.getByRole('button', { name: 'Show new posts' }).click();
@@ -101,7 +101,7 @@ test('a creator is watched from a pasted link', async ({ page }) => {
   await expect(card(page, 'Lumen Studio')).toBeVisible();
   await expect(linkField(page)).toHaveValue('');
   expect(await calls(page, 'add_watch')).toEqual([
-    { service: 'patreon', creatorId: '777001', name: 'Lumen Studio' },
+    { service: 'patreon', creatorId: '777001', tag: null, name: 'Lumen Studio' },
   ]);
 
   // Followed already: it is not looked up or added again.
@@ -113,11 +113,65 @@ test('a creator is watched from a pasted link', async ({ page }) => {
   expect(await times(page, 'get_creator')).toBe(before);
 });
 
-test('a creator that cannot be looked up is watched under its number', async ({ page }) => {
+test('a link to a tag follows that tag, next to the creator', async ({ page }) => {
   await open(page, '/#watchlist', 'Watchlist');
-  await linkField(page).fill('https://pawchive.pw/patreon/user/31337/post/5');
+  await linkField(page).fill(`${LUMEN}?tag=Fan%20Art ${LUMEN} ${LUMEN}?tag=fan+art`);
   await button(page, 'Watch').click();
-  await expect(card(page, '31337')).toBeVisible();
+  await expect(toast(page, 'Added 2 creators')).toBeVisible();
+  await expect(names(page)).toHaveText([
+    'Aster Vale',
+    'Lumen Studio',
+    /^Lumen Studio #fan art$/i,
+    'Moss and Marrow',
+  ]);
+  const tagged = card(page, '#');
+  await expect(tagged.locator('.name')).toHaveAttribute('href', /777001\?tag=fan/i);
+  // The list goes out and comes back with the tag.
+  const list = await saved(page, () => button(page, 'Export').click());
+  expect(list.text).toMatch(/777001\?tag=fan%20art\n/i);
+  await tagged.getByRole('button', { name: 'Download options' }).click();
+  await expect(page.getByRole('dialog', { name: /Lumen Studio #fan art/i })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await drop(page, 'Lumen Studio #fan art');
+  await expect(tagged).toHaveCount(0);
+  await expect(card(page, 'Lumen Studio')).toHaveCount(1);
+});
+
+test('a link to a Discord channel follows it by its name', async ({ page }) => {
+  const channels = [{ id: '11', name: 'art' }];
+  const creator = { id: '9', service: 'discord@kemono', name: 'Den', channels };
+  await answer(page, { get_creator: { value: { creator, watched: false, favorite: false } } });
+  await open(page, '/#watchlist', 'Watchlist');
+  const server = 'https://kemono.cr/discord/server/9';
+  await linkField(page).fill(`${server}/11 ${server}/12`);
+  await button(page, 'Watch').click();
+  await expect(toast(page, 'Added 2 creators')).toBeVisible();
+  const tags = (await calls(page, 'add_watch')).map((c) => c.tag);
+  expect(tags).toEqual(['art', '12']);
+});
+
+test('a creator that cannot be looked up is not watched under a number', async ({ page }) => {
+  await open(page, '/#watchlist', 'Watchlist');
+  await answer(page, { get_creator: { fail: 'HTTP 503' } });
+  await linkField(page).fill(`${LUMEN} https://pawchive.pw/patreon/user/31337/post/5`);
+  await button(page, 'Watch').click();
+  await expect(toast(page, '2 links could not be added. First problem:')).toBeVisible();
+  await expect(toast(page, 'Added')).toHaveCount(0);
+  await expect(page.getByRole('article')).toHaveCount(2);
+  // The link stays, to be tried again.
+  await usual(page, 'get_creator');
+  await linkField(page).fill(LUMEN);
+  await button(page, 'Watch').click();
+  await expect(page.getByRole('article')).toHaveCount(3);
+});
+
+test('Enter that ends a word of an input method adds nothing', async ({ page }) => {
+  await open(page, '/#watchlist', 'Watchlist');
+  await linkField(page).fill(LUMEN);
+  const enter = { key: 'Enter', bubbles: true, isComposing: true };
+  await linkField(page).dispatchEvent('keydown', enter);
+  await page.waitForTimeout(200);
+  expect(await times(page, 'parse_links')).toBe(0);
 });
 
 test('a link that cannot be read or saved adds nothing', async ({ page }) => {
@@ -125,14 +179,15 @@ test('a link that cannot be read or saved adds nothing', async ({ page }) => {
   await answer(page, { add_watch: { fail: 'the disk is full' } });
   await linkField(page).fill(LUMEN);
   await button(page, 'Watch').click();
-  const invalid = toast(page, 'That is not a Pawchive creator or post link');
-  await expect(invalid).toBeVisible();
-  await invalid.getByRole('button', { name: 'Close' }).click();
-  await expect(invalid).toHaveCount(0);
+  await expect(toast(page, '1 link could not be added: The disk is full.')).toBeVisible();
   await usual(page, 'add_watch');
   await answer(page, { parse_links: { fail: 'broken' } });
   await button(page, 'Watch').click();
-  await expect(invalid).toBeVisible();
+  await expect(toast(page, 'broken')).toBeVisible();
+  await usual(page, 'parse_links');
+  await linkField(page).fill('https://example.com/');
+  await button(page, 'Watch').click();
+  await expect(toast(page, 'That is not a Pawchive creator or post link')).toBeVisible();
   await expect(page.getByRole('article')).toHaveCount(2);
 });
 
@@ -155,6 +210,22 @@ test('checking says what it found, or that it could not check', async ({ page })
   await button(page, 'Check all now').click();
   await expect(toast(page, 'The server took too long to answer')).toBeVisible();
   await expect(button(page, 'Check all now')).toBeEnabled();
+});
+
+test('a check that goes on, and waits for the network, says so', async ({ page }) => {
+  await open(page, '/#watchlist', 'Watchlist');
+  const all = button(page, 'Check all now');
+  await expect(all).toBeEnabled();
+  await emit(page, 'watch', { newCount: 2, checking: true });
+  await expect(all).toBeDisabled();
+  const queue = { hold: null, whenDone: 'nothing', actionAt: null, awake: false, downSites: [] };
+  const note = page.getByRole('status').filter({ hasText: 'No connection, waiting' });
+  await expect(note).toHaveCount(0);
+  await emit(page, 'queue', { ...queue, offline: true });
+  await note.getByRole('button', { name: 'Tools' }).click();
+  await expect(page).toHaveURL(/#tools$/);
+  await emit(page, 'queue', { ...queue, offline: false });
+  await expect(note).toHaveCount(0);
 });
 
 test('only one check runs at a time', async ({ page }) => {
@@ -254,7 +325,7 @@ test('a list of links is imported', async ({ page }) => {
 
   await answer(page, {
     read_text_file: {
-      value: `${LUMEN}\nhttps://pawchive.pw/patreon/user/48151623\nhttps://example.com`,
+      value: `${LUMEN}\nhttps://pawchive.pw/patreon/user/48151623\nhttps://pawchive.pw/posts?q=cat\nhttps://example.com`,
     },
   });
   await clickTwice(button_);
@@ -264,6 +335,26 @@ test('a list of links is imported', async ({ page }) => {
 
   await button_.click();
   await expect(toast(page, 'Added 0 creators')).toBeVisible();
+
+  // Links that cannot be looked up are named, and no "0 added" beside that.
+  await toast(page, 'Added 0 creators').getByRole('button').click();
+  await answer(page, {
+    read_text_file: { value: 'https://pawchive.pw/patreon/user/5' },
+    get_creator: { fail: 'timed out' },
+  });
+  await button_.click();
+  await expect(toast(page, 'The server took too long to answer')).toBeVisible();
+  await expect(toast(page, 'Added 0 creators')).toHaveCount(0);
+});
+
+test('all are not checked while one is', async ({ page }) => {
+  await open(page, '/#watchlist', 'Watchlist');
+  const done = await late(page, 'check_watch', { value: { checked: 1, found: 0, failed: 0 } });
+  await card(page, 'Moss and Marrow').getByRole('button', { name: 'Check now' }).click();
+  await button(page, 'Check all now').click();
+  expect(await times(page, 'check_watch')).toBe(1);
+  await done();
+  await expect(toast(page, 'No new posts')).toBeVisible();
 });
 
 test('a list that cannot be read at first offers to try again', async ({ page }) => {
@@ -426,4 +517,28 @@ test('a long list can be searched, and kept to what is new', async ({ page }) =>
   await found.fill('');
   await page.getByRole('button', { name: /Only with new posts/ }).click();
   await expect(names(page)).toHaveText(['Creator 5']);
+});
+
+test('a long channel name is whole on a narrow phone', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 780 });
+  const channel = 'work-in-progress-sketches-and-early-access-for-supporters';
+  const watched = entry("Cat's den", { service: 'discord@kemono', tag: channel });
+  await answer(page, {
+    storage_access: { value: true },
+    list_watch: { value: [watched] },
+  });
+  await open(page, '/?platform=android#watchlist', 'Watchlist');
+  const name = names(page);
+  await expect(name).toHaveText(`Cat's den #${channel}`);
+  const whole = () =>
+    name.evaluate((el) => {
+      const words = document.createRange();
+      words.selectNodeContents(el);
+      const box = el.getBoundingClientRect();
+      return {
+        cut: el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1,
+        outside: [...words.getClientRects()].some((r) => r.right > Math.min(box.right, 360) + 1),
+      };
+    });
+  await expect.poll(whole).toEqual({ cut: false, outside: false });
 });

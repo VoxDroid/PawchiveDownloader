@@ -11,14 +11,17 @@ pub mod bridge;
 pub mod commands;
 pub mod core;
 pub mod gallery;
+pub mod health;
 pub mod hosts;
 pub mod jobs;
 pub mod library;
 pub mod logs;
+pub mod moving;
 pub mod naming;
 pub mod net;
 pub mod organize;
 pub mod pawchive;
+pub mod pdf;
 pub mod power;
 pub mod settings;
 pub mod store;
@@ -39,7 +42,21 @@ use crate::core::{Core, CoreOptions};
 #[cfg(desktop)]
 pub fn portable_dir() -> Option<std::path::PathBuf> {
     let exe = std::env::current_exe().ok()?;
-    portable_in(exe.parent()?)
+    let image = std::env::var_os("APPIMAGE").zip(std::env::var_os("APPDIR"));
+    portable_in(&beside(&exe, image)?)
+}
+
+/// The folder the user sees the program in. An AppImage runs from a folder of
+/// its own making (`image`: its file, and that folder), a Mac app within itself.
+#[cfg(desktop)]
+fn beside(exe: &Path, image: Option<(std::ffi::OsString, std::ffi::OsString)>) -> Option<PathBuf> {
+    // (Another AppImage can have started this program.)
+    let image = image.filter(|(_, inside)| exe.starts_with(inside));
+    let bundle = exe.ancestors().nth(3);
+    let bundle = bundle.filter(|b| b.extension().is_some_and(|e| e == "app"));
+    let program = image.map(|(file, _)| file.into());
+    let program = program.unwrap_or_else(|| bundle.unwrap_or(exe).to_path_buf());
+    program.parent().map(Path::to_path_buf)
 }
 
 /// Phones keep an app's files where the system says.
@@ -91,7 +108,12 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_opener::init())
-        .plugin(tauri_plugin_notification::init());
+        .plugin(tauri_plugin_notification::init())
+        .plugin(
+            tauri::plugin::Builder::<_, ()>::new("stay-home")
+                .on_navigation(|_, url| is_home(url))
+                .build(),
+        );
     #[cfg(desktop)]
     let builder = builder
         .plugin(tauri_plugin_autostart::init(
@@ -223,12 +245,22 @@ fn handler<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync
         commands::find_proxies,
         commands::parse_links,
         commands::get_post,
+        commands::get_older_posts,
+        commands::find_file_source,
         commands::get_creator,
         commands::get_linked_accounts,
         commands::search_creators,
         commands::queue_status,
         commands::library_stats,
         commands::check_library,
+        commands::health_check,
+        commands::health_status,
+        commands::health_stop,
+        commands::health_repair,
+        commands::move_creators,
+        commands::pdf_make,
+        commands::pdf_status,
+        commands::pdf_stop,
         commands::organize_find,
         commands::organize_scan,
         commands::organize_status,
@@ -262,7 +294,6 @@ fn handler<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync
         commands::list_history,
         commands::remove_history,
         commands::clear_history,
-        commands::export_history_csv,
         commands::redownload,
         commands::library_counts,
         commands::forget_known,
@@ -300,6 +331,7 @@ fn handler<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync
         commands::open_notification_settings,
         commands::set_system_bars,
         commands::set_immersive,
+        commands::copied_text,
         window::fit_window,
         ui_ready,
         quit_app,
@@ -419,6 +451,18 @@ fn wire<R: Runtime>(handle: &tauri::AppHandle<R>, core: &Arc<Core>) {
     let tauri::async_runtime::RuntimeHandle::Tokio(runtime) = tauri::async_runtime::handle();
     core.engine.attach_runtime(runtime);
     handle.manage(Arc::clone(core));
+}
+
+/// Whether an address is a page of the app. Its window shows nothing else,
+/// whatever is dropped on it or a page asks for.
+fn is_home(url: &tauri::Url) -> bool {
+    let local =
+        |host: &str| host == "tauri.localhost" || cfg!(debug_assertions) && host == "localhost";
+    match url.scheme() {
+        "tauri" | "about" => true,
+        "http" | "https" => url.host_str().is_some_and(local),
+        _ => false,
+    }
 }
 
 /// Writes a report for any panic to `crash-<time>.txt` in the log folder.
@@ -783,6 +827,18 @@ mod tests {
     fn a_data_folder_or_a_marker_next_to_the_program_makes_it_portable() {
         let dir = tempfile::tempdir().unwrap();
         assert_eq!(portable_in(dir.path()), None);
+        let folder = |exe: &str, image: Option<(&str, &str)>| {
+            let image = image.map(|(file, inside)| (file.into(), inside.into()));
+            beside(Path::new(exe), image).unwrap()
+        };
+        let stick = Path::new("/stick");
+        assert_eq!(folder("/stick/pawchive", None), stick);
+        // An AppImage, and a program that another one started.
+        let image = Some(("/stick/Pawchive.AppImage", "/tmp/.mount_1"));
+        assert_eq!(folder("/tmp/.mount_1/usr/bin/pawchive", image), stick);
+        assert_eq!(folder("/usr/bin/pawchive", image), Path::new("/usr/bin"));
+        // A Mac app is a folder.
+        assert_eq!(folder("/stick/Pawchive.app/Contents/MacOS/p", None), stick);
         std::fs::write(dir.path().join("portable"), "").unwrap();
         assert_eq!(portable_in(dir.path()), Some(dir.path().join("data")));
         std::fs::remove_file(dir.path().join("portable")).unwrap();
@@ -832,6 +888,7 @@ mod tests {
             "storage_access",
             "request_storage_access",
             "link_access",
+            "copied_text",
             "ui_ready",
         ];
         assert_eq!(ran, need_nothing);
@@ -903,7 +960,7 @@ mod tests {
         assert_eq!(logs.try_recv().unwrap()["message"], "hello window");
         core.set_when_done(power::WhenDone::Quit);
         assert_eq!(queue.try_recv().unwrap()["whenDone"], "quit");
-        core.watcher.add("patreon", "7", "Aster").unwrap();
+        core.watcher.add("patreon", "7", None, "Aster").unwrap();
         assert_eq!(
             watch.try_recv().unwrap(),
             json!({ "newCount": 0, "checking": false })
@@ -945,6 +1002,7 @@ mod tests {
         core.set_when_done(power::WhenDone::Quit);
         // A post the site does not have: the job ends at once.
         core.engine.create(jobs::model::JobRequest::Refs {
+            picks: Default::default(),
             title: None,
             creator: None,
             refs: vec![jobs::model::PostRef {
@@ -955,6 +1013,27 @@ mod tests {
             options: Default::default(),
         });
         wait_until("the app to quit", || core.cancel.is_cancelled());
+    }
+
+    #[test]
+    fn the_window_shows_the_app_and_nothing_else() {
+        let home = |url: &str| is_home(&url.parse().unwrap());
+        for page in [
+            "tauri://localhost/index.html",
+            "http://tauri.localhost/#library",
+            "https://tauri.localhost/",
+            "about:blank",
+        ] {
+            assert!(home(page), "{page}");
+        }
+        for other in [
+            "https://pawchive.pw/patreon/user/1",
+            "http://tauri.localhost.example/",
+            "file:///C:/a.html",
+            "data:text/html,x",
+        ] {
+            assert!(!home(other), "{other}");
+        }
     }
 
     #[test]

@@ -7,7 +7,7 @@
     "demoTitle": "Live-Demo: Pawchive Downloader",
     "notFoundTitle": "Seite nicht gefunden",
     "compareTitle": "Pawchive Downloader im Vergleich",
-    "compareDescription": "Pawchive Downloader neben KToolBox, gallery-dl, kumono und den anderen Pawchive-Downloadern, Funktion für Funktion, mit den Quellen, anhand derer alles geprüft wurde.",
+    "compareDescription": "Pawchive Downloader neben KToolBox, gallery-dl und den anderen Pawchive-Downloadern, Funktion für Funktion, mit den Quellen, anhand derer alles geprüft wurde.",
     "developTitle": "Pawchive Downloader bauen und weiterentwickeln",
     "developDescription": "Pawchive Downloader aus dem Quellcode einrichten: was du unter Windows, macOS und Linux brauchst, wie du es startest, die Tests, Installer und die Android-APK bauen, übersetzen und mitmachen."
   },
@@ -50,7 +50,7 @@
   },
   "pitch": {
     "title": "Link einfügen oder einfach einen Namen tippen.",
-    "body": "Du wählst genau aus, was du willst, und eine rücksichtsvolle Download-Engine übernimmt den Rest: fortsetzbar, mit Prüfsummen, im Hintergrund, aus dem Infobereich. Links zu Mega, Google Drive, Dropbox, Pixeldrain, GoFile und MediaFire in einem Beitrag kommen mit, entschlüsselt und entpackt auf deinem Computer, mit den Passwörtern, die im Beitrag stehen."
+    "body": "Du wählst genau aus, was du willst, und eine rücksichtsvolle Download-Engine übernimmt den Rest: fortsetzbar, mit Prüfsummen, im Hintergrund, aus dem Infobereich. Links zu Mega, Google Drive, Dropbox, Pixeldrain und MediaFire in einem Beitrag kommen mit, entschlüsselt und entpackt auf deinem Computer, mit den Passwörtern, die im Beitrag stehen."
   },
   "glance": {
     "title": "Auf einen Blick",
@@ -60,11 +60,11 @@
         "small": "Seiten: Pawchive, Kemono und Coomer, alte Links auf kemono.su und coomer.su eingeschlossen"
       },
       {
-        "big": "7",
+        "big": "5",
         "small": "externe Hoster, Mega wird auf deinem Computer entschlüsselt"
       },
       {
-        "big": "6 MB",
+        "big": "6.6 MB",
         "small": "der Download des Windows-Installers"
       },
       {
@@ -73,7 +73,7 @@
       },
       {
         "big": "SHA-256",
-        "small": "jede Datei wird mit dem Hash der Seite selbst abgeglichen"
+        "small": "Dateien von den Seiten werden mit deren eigenem Hash abgeglichen"
       },
       {
         "big": "4",
@@ -84,8 +84,8 @@
         "small": "Sprachen, im laufenden Betrieb umschaltbar"
       },
       {
-        "big": "1200+",
-        "small": "Tests unter Windows, macOS und Linux bei jeder Änderung"
+        "big": "1500+",
+        "small": "Tests, bei jeder Änderung ausgeführt"
       }
     ]
   },
@@ -153,7 +153,7 @@
     "items": [
       {
         "title": "Einfügen oder suchen",
-        "body": "Kopiere einen Link von pawchive.pw, kemono.cr oder coomer.st und füge ihn in die App ein (drück irgendwo Ctrl+V oder zieh ihn auf das Fenster). Oder tippe den Namen eines Creators und such danach."
+        "body": "Kopiere einen Link von pawchive.pw, kemono.cr oder coomer.st und füge ihn in die App ein (drück irgendwo in Durchsuchen Ctrl+V oder zieh ihn auf das Fenster). Oder tippe den Namen eines Creators und such danach."
       },
       {
         "title": "Auswählen",
@@ -161,7 +161,7 @@
       },
       {
         "title": "Festlegen, wie gespeichert wird",
-        "body": "Einzelne Dateien, ein ZIP-Archiv oder Vorschaubilder; ob der Beitragstext gespeichert wird, vorhandene Dateien übersprungen und externe Links mitgeladen werden, und wohin alles kommt. Dann auf Herunterladen klicken."
+        "body": "Einzelne Dateien, ein ZIP-Archiv, ein Comic, Vorschaubilder oder eine Linkliste; ob der Beitragstext gespeichert wird, vorhandene Dateien übersprungen und externe Links mitgeladen werden, und wohin alles kommt. Dann auf Herunterladen klicken."
       },
       {
         "title": "Fenster schließen",
@@ -231,12 +231,12 @@
           {
             "icon": "filter",
             "title": "Filter",
-            "body": "Nur Beiträge mit bestimmten Wörtern, Beiträge oder Dateien mit anderen überspringen (als Text oder `/regex/`), die neuesten N Beiträge, welche Dateitypen behalten oder übersprungen werden."
+            "body": "Nur Beiträge mit bestimmten Wörtern, Beiträge oder Dateien mit anderen überspringen (als Text oder `/regex/`), die neuesten N Beiträge, welche Dateitypen behalten oder übersprungen werden. Auch nach Dateigröße lässt sich filtern, und ein Tag nimmt nur seine Beiträge."
           },
           {
             "icon": "external",
             "title": "Externe Hoster",
-            "body": "Dateien, die ein Beitrag auf Mega, Google Drive, Dropbox, Pixeldrain, GoFile und MediaFire teilt, werden mit dem Beitrag heruntergeladen."
+            "body": "Dateien, die ein Beitrag auf Mega, Google Drive, Dropbox, Pixeldrain und MediaFire teilt, werden mit dem Beitrag heruntergeladen."
           },
           {
             "icon": "folderZip",
@@ -250,8 +250,8 @@
           },
           {
             "icon": "folder",
-            "title": "Drei Formate",
-            "body": "Einzelne Dateien in einem Ordner pro Beitrag, ein ZIP pro Beitrag (ZIP64, ohne Größengrenze, auf Wunsch in Teilen) oder nur Vorschaubilder."
+            "title": "Fünf Formate",
+            "body": "Einzelne Dateien in einem Ordner pro Beitrag, ein ZIP pro Beitrag (ZIP64, ohne Größengrenze, auf Wunsch in Teilen), eine Comic-Datei (CBZ) pro Beitrag für Lese-Apps, nur Vorschaubilder oder eine Textdatei mit den Adressen für ein anderes Download-Programm."
           },
           {
             "icon": "retry",
@@ -261,12 +261,12 @@
           {
             "icon": "fileCheck",
             "title": "Prüfsummen",
-            "body": "Jede fertige Datei wird mit dem SHA-256 in ihrer Adresse verglichen und neu geladen, wenn er nicht passt."
+            "body": "Jede fertige Datei von den Seiten wird mit dem SHA-256 in ihrer Adresse verglichen und neu geladen, wenn er nicht passt. Dateien von externen Hostern haben keine solche Adresse; die von Mega werden mit Megas eigenem MAC geprüft."
           },
           {
             "icon": "eyeOff",
             "title": "Dateien nur mit Vorschau",
-            "body": "Wenn Pawchive nur eine Vorschau aufbewahrt, holt die App die vollständige Datei über den befristeten Link, den die Beitragsseite anbietet."
+            "body": "Wenn Pawchive nur eine Vorschau aufbewahrt, holt die App die vollständige Datei über den befristeten Link, den die Beitragsseite anbietet. Diese Dateien kommen zuerst dran, bevor der Link abläuft."
           },
           {
             "icon": "warning",
@@ -281,7 +281,7 @@
           {
             "icon": "text",
             "title": "Beitragstext und Metadaten",
-            "body": "Speichere die Beschreibung als `content.txt` oder `content.html`, dazu eine `post.json`, `links.txt` mit externen Links und Passwörtern, Kommentare und Ankündigungen."
+            "body": "Speichere die Beschreibung als `content.txt` oder `content.html`, dazu eine `post.json`, `links.txt` mit externen Links und Passwörtern, Kommentare und Ankündigungen. Auf Wunsch auch, was ältere Fassungen bearbeiteter Beiträge enthielten."
           },
           {
             "icon": "rename",
@@ -342,7 +342,7 @@
           {
             "icon": "bell",
             "title": "Beobachtungsliste",
-            "body": "Folge Creatorn auf jeder Seite. Sie werden nach Plan geprüft; neue Beiträge bekommen eine Markierung und eine Benachrichtigung und können von selbst heruntergeladen werden."
+            "body": "Folge Creatorn auf jeder Seite, oder nur einem Tag oder Discord-Kanal. Sie werden nach Plan geprüft; neue Beiträge bekommen eine Markierung und eine Benachrichtigung und können von selbst heruntergeladen werden. Auch Beiträge, die eine Seite erst spät hinzufügt, werden gefunden."
           },
           {
             "icon": "starOutline",
@@ -353,6 +353,26 @@
             "icon": "speed",
             "title": "Statistik",
             "body": "Gesamtzahlen, die letzten zwölf Monate, die meistgeladenen Creator, Dateien nach Art und eine Prüfung, die gelöschte oder verschobene Dateien findet."
+          },
+          {
+            "icon": "fileCheck",
+            "title": "Sind meine Dateien noch heil?",
+            "body": "Liest die von den Seiten gespeicherten Dateien und vergleicht sie mit der Prüfsumme vom Speichern, auch in ZIP-Archiven und Comics. Beschädigte lassen sich neu herunterladen."
+          },
+          {
+            "icon": "book",
+            "title": "PDF erstellen",
+            "body": "Macht aus gespeicherten Bildern ein PDF: ganze Creator, Beiträge oder einzelne Bilder, ein PDF pro Beitrag oder eins für alle, mit Seiten so groß wie die Bilder, A4 oder Letter."
+          },
+          {
+            "icon": "search",
+            "title": "Woher ist das?",
+            "body": "Gib der App ein Bild, ein Video oder eine andere Datei, und sie findet die Beiträge dazu, auch wenn die Datei umbenannt wurde. Nur der Fingerabdruck (SHA-256) geht an die Seiten, nie die Datei."
+          },
+          {
+            "icon": "web",
+            "title": "Auf eine andere Seite umziehen",
+            "body": "Creator, denen du auf Kemono folgst oder die du dort als Favorit hast, ziehen zu Pawchive um, oder umgekehrt, mit ihren Einstellungen und Notizen."
           },
           {
             "icon": "tools",
@@ -445,16 +465,12 @@
         "body": "Dateien und Listen."
       },
       {
-        "name": "GoFile",
-        "body": "Geteilte Ordner."
-      },
-      {
         "name": "MediaFire",
         "body": "Geteilte Dateien."
       },
       {
         "name": "Direkte Links",
-        "body": "Jede einfache Dateiadresse in einem Beitrag."
+        "body": "Direkte Links zu einer Datei bei Hostern wie catbox.moe."
       }
     ],
     "passwords": "Passwörter, die in einem Beitrag stehen, werden in `links.txt` gespeichert und beim Entpacken eines ZIP ausprobiert."
@@ -554,7 +570,7 @@
     "steps": [
       "Öffne in der App **Einstellungen > Browser-Erweiterung**, schalte sie ein und klicke auf **Browser koppeln**.",
       "Gib den sechsstelligen Code in der Erweiterung unter **Einstellungen > Desktop-App** ein und schalte **Downloads an die App senden** ein.",
-      "Ab dann gehen die Downloads und beobachteten Creator des Panels an die App, die auch nach dem Schließen des Browsers weiterläuft und außerdem die Links zu Mega, Google Drive und Dropbox holt."
+      "Ab dann gehen die Downloads und beobachteten Creator des Panels an die App, die auch nach dem Schließen des Browsers weiterläuft und, wenn in ihren Einstellungen **Externe Links herunterladen** eingeschaltet ist, außerdem die Links zu Mega, Google Drive und Dropbox holt."
     ],
     "local": "Die Verbindung verlässt deinen Computer nie: Die App lauscht auf `127.0.0.1` und nimmt nur eine gekoppelte Erweiterung an.",
     "get": "Erweiterung holen",
@@ -564,7 +580,7 @@
     "title": "Du kommst von KemonoDownloader?",
     "lead": "Pawchive Downloader ist der Nachfolger von KemonoDownloader. KemonoDownloader 5.16.0, erschienen am 20. November 2026, ist dessen letzte Version. KemonoDownloader bleibt verfügbar und Open Source, aber neue Funktionen und Anpassungen an die Seiten gibt es nur noch hier.",
     "whyTitle": "Warum eine neue App",
-    "why": "KemonoDownloader ist eine App in Python und PyQt6, die Tab für Tab gewachsen ist. Weil Python und Qt mitgeliefert werden mussten, war sie unter Windows 54 bis 82 MB groß, und Dinge wie Downloads, die einen Neustart überstehen, eine Warteschlange für alles, externe Hoster und eine Beobachtungsliste passten nicht in ihren Aufbau. Also wurde diese hier von Grund auf neu geschrieben, mit einer Download-Engine in Rust und einer Oberfläche in Svelte, in Tauri, und sie ist etwa 6 MB groß.",
+    "why": "KemonoDownloader ist eine App in Python und PyQt6, die Tab für Tab gewachsen ist. Weil Python und Qt mitgeliefert werden mussten, war sie unter Windows 54 bis 82 MB groß, und Dinge wie Downloads, die einen Neustart überstehen, eine Warteschlange für alles, externe Hoster und eine Beobachtungsliste passten nicht in ihren Aufbau. Also wurde diese hier von Grund auf neu geschrieben, mit einer Download-Engine in Rust und einer Oberfläche in Svelte, in Tauri, und sie ist 6,6 MB groß.",
     "carriesTitle": "Was bleibt",
     "carries": [
       "Dieselben drei Seiten, und alte Links auf kemono.su und coomer.su öffnen sich weiterhin.",
@@ -580,17 +596,17 @@
   },
   "compare": {
     "title": "Im Vergleich",
-    "lead": "Geprüft am {date} anhand der eigenen Seiten jedes Projekts. Ein Strich heißt, dass die Dokumentation des Projekts es nicht erwähnt; es kann trotzdem vorhanden sein.",
+    "lead": "Geprüft am {date} anhand der eigenen Seiten und des Codes jedes Projekts. Ein Strich heißt, dass es dort nirgends zu sehen war; es kann trotzdem vorhanden sein.",
     "full": "Der vollständige Vergleich, mit Quellen",
     "thisApp": "Diese App",
     "yes": "Ja",
     "partly": "Teilweise",
     "notMentioned": "Nicht erwähnt",
-    "sizesNote": "* Die Download-Größen von KToolBox und kumono wurden zuletzt am 19. November 2026 geprüft.",
     "kinds": {
       "app": "Desktop- und Android-App",
       "desktop": "Desktop-App",
-      "cli": "Kommandozeile"
+      "cli": "Kommandozeile",
+      "cliweb": "Kommandozeile und Weboberfläche"
     },
     "off": "Vorerst abgeschaltet",
     "rows": {
@@ -599,7 +615,7 @@
       "release": "Neueste Version",
       "kemonoCoomer": "Kemono und Coomer",
       "resume": "Macht nach Pause oder Neustart weiter",
-      "sha": "SHA-256-Prüfung jeder Datei",
+      "sha": "SHA-256-Prüfung der Dateien von den Seiten",
       "outside": "Downloads von Mega, Drive und anderen Hostern",
       "creatorSearch": "Creator nach Namen suchen",
       "watch": "Creatorn folgen, neue Beiträge holen",
@@ -618,7 +634,7 @@
     "title": "Privat und rücksichtsvoll gegenüber den Seiten",
     "body": [
       "Keine Konten, keine Analysen, kein Tracking. Einstellungen, Verlauf, Beobachtungsliste, Favoriten und Protokolle bleiben im Ordner der App auf deinem Gerät.",
-      "Die App verbindet sich nur mit den Seiten, die du nutzt, mit den Dateihostern der Links, die du herunterladen willst, und, wenn du die Update-Prüfung eingeschaltet lässt, mit GitHub. Mega-Schlüssel werden auf deinem Gerät verwendet und nie irgendwohin gesendet."
+      "Die App verbindet sich nur mit den Seiten, die du nutzt, mit den Dateihostern der Links, die du herunterladen willst, und, wenn du die Update-Prüfung eingeschaltet lässt, mit GitHub. Mega-Schlüssel werden auf deinem Gerät verwendet und nie irgendwohin gesendet. „Woher ist das?“ sendet den Seiten nur den Fingerabdruck der Datei, die du auswählst."
     ],
     "politeTitle": "Von Haus aus rücksichtsvoll",
     "polite": "Jede Seite bittet Programme, höchstens fünf Downloads gleichzeitig zu starten und eine neue Anfrage pro Sekunde zu senden. Die App hält sich pro Seite an beides, sagt in ihrem User-Agent, wer sie ist, und wenn eine Seite mit 429 antwortet, wartet jede Anfrage dorthin so lange, wie die Seite es verlangt.",
@@ -648,7 +664,7 @@
       }
     ],
     "buildTitle": "Selbst bauen",
-    "buildBody": "Kostenlos. Du brauchst Node.js 20 oder neuer, pnpm 10, Rust und die Tauri-Voraussetzungen für dein System.",
+    "buildBody": "Kostenlos. Du brauchst Node.js 22.12 oder neuer, pnpm 10, Rust und die Tauri-Voraussetzungen für dein System.",
     "buildAfter": "Die Installer landen in `src-tauri/target/release/bundle/`. Selbst gebaute Versionen nennen sich auf der Info-Seite **Aus dem Quellcode gebaut**.",
     "buildGuide": "Alle Hinweise zum Bauen, auch für Android",
     "firstRunTitle": "Der erste Start",
@@ -659,7 +675,7 @@
       },
       {
         "os": "macOS",
-        "body": "Gatekeeper fragt beim ersten Mal nach: Klicke mit der rechten Maustaste auf die App und wähle **Öffnen**."
+        "body": "Gatekeeper blockiert den ersten Start: Versuche, die App zu öffnen, geh dann zu **Systemeinstellungen > Datenschutz & Sicherheit** und klicke auf **Dennoch öffnen**. Unter macOS 14 und älter klicke mit der rechten Maustaste auf die App und wähle **Öffnen**."
       },
       {
         "os": "Linux",
@@ -777,13 +793,13 @@
   },
   "comparePage": {
     "title": "Im Vergleich",
-    "lead": "Jeder Pawchive-Downloader, den wir finden konnten, neben diesem hier. Jedes Projekt wurde anhand seiner eigenen Seiten und Releases geprüft, zuletzt am {date}. Ein Strich heißt, dass die Dokumentation des Projekts es nicht erwähnt, nicht, dass es das nicht kann.",
+    "lead": "Die Pawchive-Downloader, die Leute nutzen, neben diesem hier. Jedes Projekt wurde anhand seiner eigenen Seiten, Releases und seines Codes geprüft, zuletzt am {date}. Ein Strich heißt, dass es dort nirgends zu sehen war, nicht, dass es das nicht kann.",
     "jump": "Direkt zu",
     "legendTitle": "So liest du die Tabellen",
     "legend": {
       "yes": "Ja, das kann es",
       "partly": "Teilweise oder mit Einschränkungen",
-      "none": "Nicht in der Dokumentation",
+      "none": "Weder in Doku noch Code gefunden",
       "stand": "Hier sticht diese App heraus"
     },
     "toolsTitle": "Die Programme",
@@ -791,7 +807,7 @@
     "leftOutTitle": "Bewusst weggelassen",
     "leftOutLead": "Was Pawchive Downloader nicht macht, und warum.",
     "sourcesTitle": "Quellen",
-    "sourcesLead": "Jede Zeile wurde anhand dieser Seiten geprüft. Die Größen sind jeweils der Windows-Download der neuesten Version eines Projekts. Sterne zählen wir nicht mit, weil sie sich jeden Tag ändern.",
+    "sourcesLead": "Jede Zeile wurde anhand dieser Seiten und des Quellcodes dahinter geprüft. Die Größen sind jeweils der Windows-Download der neuesten Version eines Projekts. Sterne zählen wir nicht mit, weil sie sich jeden Tag ändern.",
     "readme": "README und Dokumentation",
     "releases": "Releases",
     "docs": "Dokumentationsseite",
@@ -800,40 +816,32 @@
     "wrong": "Etwas ist veraltet? {link}, dann wird es korrigiert.",
     "wrongLink": "Eröffne ein Issue",
     "t": {
+      "4": "4",
+      "7": "7",
       "9": "9",
+      "10": "10",
       "14": "14",
-      "A look at the other tools people use to download from Pawchive (and from Kemono, the site Pawchive is based on), made in November 2026 from each project's own documentation and releases, and checked again on 11 December 2026. It shows where Pawchive Downloader stands and what it deliberately leaves out.": "Ein Blick auf die anderen Programme, mit denen Leute von Pawchive herunterladen (und von Kemono, der Seite, auf der Pawchive aufbaut), erstellt im November 2026 anhand der Dokumentation und der Releases jedes Projekts und am 11. Dezember 2026 noch einmal geprüft. Er zeigt, wo Pawchive Downloader steht und was es bewusst weglässt.",
       "The tools:": "Die Programme:",
-      "Legend: **Yes**, **Partly**, a short note, or **-** when the project's documentation does not mention it (it may still exist).": "Legende: **Ja**, **Teilweise**, eine kurze Notiz oder **-**, wenn die Dokumentation des Projekts es nicht erwähnt (es kann trotzdem vorhanden sein).",
       "desktop app for Windows, macOS and Linux, and an Android app built from the same code.": "Desktop-App für Windows, macOS und Linux, dazu eine Android-App aus demselben Code.",
       "by whyamihere773: Python desktop app for Pawchive, Cum.st, Telegram and other hosts. Its README says Kemono and Coomer support is \"turned off for now\".": "von whyamihere773: Python-Desktop-App für Pawchive, Cum.st, Telegram und andere Hoster. Laut README ist die Unterstützung für Kemono und Coomer „vorerst abgeschaltet“.",
       "command line tool with a web interface, a Python API and an MCP service.": "Kommandozeilen-Tool mit Weboberfläche, Python-API und MCP-Dienst.",
-      "by Yuvi9587: Python desktop app for Kemono, Coomer, Pawchive and more, which now also downloads from Mega, Google Drive, Dropbox and GoFile. (Yuvi9587 started a separate, newer app called Pawchive-Downloader in November 2026; it is not in the tables.)": "von Yuvi9587: Python-Desktop-App für Kemono, Coomer, Pawchive und mehr, die inzwischen auch von Mega, Google Drive, Dropbox und GoFile herunterlädt. (Yuvi9587 hat im November 2026 eine separate, neuere App namens Pawchive-Downloader gestartet; sie steht nicht in den Tabellen.)",
       "general command line downloader with a Pawchive extractor. Its development moved from GitHub to Codeberg.": "allgemeiner Kommandozeilen-Downloader mit einem Extractor für Pawchive. Die Entwicklung ist von GitHub zu Codeberg umgezogen.",
-      "Rust command line tool.": "Kommandozeilen-Tool in Rust.",
       "a userscript that zips one post in the browser.": "ein Userscript, das einen Beitrag im Browser als ZIP packt.",
       "this app's little sibling, an extension that works on the page you view and hands downloads to this app.": "der kleine Bruder dieser App, eine Erweiterung, die auf der gerade geöffneten Seite arbeitet und Downloads an diese App übergibt.",
       "At a glance": "Auf einen Blick",
-      "Sizes are the Windows download of each project's latest release, checked on 2026-12-11 where the release page could be read (KToolBox's and kumono's sizes are from 2026-11-19). Star counts are left out: they change every day and could not all be checked on the same day.": "Die Größen sind jeweils der Windows-Download der neuesten Version eines Projekts, geprüft am 11.12.2026, wo sich die Release-Seite lesen ließ (die Größen von KToolBox und kumono stammen vom 19.11.2026). Sterne zählen wir nicht mit: Sie ändern sich jeden Tag und ließen sich nicht alle am selben Tag prüfen.",
       "Kind": "Was es ist",
       "Desktop and Android app": "Desktop- und Android-App",
       "Desktop app": "Desktop-App",
       "CLI and web UI": "Kommandozeile und Weboberfläche",
       "CLI": "Kommandozeile",
       "Windows download": "Download für Windows",
-      "6.0 MB zip (19 MB exe)": "6,0 MB ZIP (19 MB EXE)",
-      "388 MB zip": "388 MB ZIP",
-      "43 MB zip": "43 MB ZIP",
       "15 MB exe + 120 MB `_internal.rar`": "15 MB EXE + 120 MB `_internal.rar`",
-      "22 MB exe, or pip": "22 MB EXE oder pip",
-      "8 MB exe": "8 MB EXE",
       "Installers": "Installer",
       "Setup, MSI, portable, DMG, AppImage, deb, rpm, APK": "Setup, MSI, portabel, DMG, AppImage, deb, rpm, APK",
       "Zip, tar.gz, Flatpak, Arch package": "ZIP, tar.gz, Flatpak, Arch-Paket",
       "Zip per system, pip": "ZIP pro System, pip",
       "Exe and `_internal.rar`": "EXE und `_internal.rar`",
       "pip, exe, Linux": "pip, EXE, Linux",
-      "Binary, AUR, cargo": "Binärdatei, AUR, cargo",
       "Systems": "Systeme",
       "Windows, macOS (universal), Linux, Android": "Windows, macOS (Universal), Linux, Android",
       "Windows, Linux": "Windows, Linux",
@@ -846,30 +854,22 @@
       "Python and TypeScript": "Python und TypeScript",
       "Python (Qt)": "Python (Qt)",
       "Python": "Python",
-      "Rust": "Rust",
       "Sites": "Seiten",
       "Pawchive, Kemono, Coomer": "Pawchive, Kemono, Coomer",
       "Pawchive, Cum.st, Telegram, others": "Pawchive, Cum.st, Telegram, weitere",
       "Pawchive": "Pawchive",
       "Kemono, Coomer, Pawchive, Bunkr, others": "Kemono, Coomer, Pawchive, Bunkr, weitere",
       "Hundreds": "Hunderte",
-      "Kemono, Coomer": "Kemono, Coomer",
       "Latest release": "Neueste Version",
-      "2.4.0, 2026-12-24": "2.4.0, 24.12.2026",
-      "1.5.3, 2026-12-11": "1.5.3, 11.12.2026",
+      "2.5.0, 2026-12-26": "2.5.0, 26.12.2026",
       "1.1.0, 2026-11-30": "1.1.0, 30.11.2026",
       "10.01, 2026-10-12": "10.01, 12.10.2026",
-      "1.32.22, 2026-12-04": "1.32.22, 4.12.2026",
-      "0.77.1, 2026-09-12": "0.77.1, 12.9.2026",
       "License": "Lizenz",
       "MIT (builds on Ko-fi)": "MIT (Builds auf Ko-fi)",
-      "own license file": "eigene Lizenzdatei",
       "BSD-3-Clause": "BSD-3-Clause",
       "MIT": "MIT",
       "GPL-2.0": "GPL-2.0",
-      "MIT-0": "MIT-0",
       "Automated tests": "Automatische Tests",
-      "About 300 (Rust, unit, UI) on 3 systems": "Etwa 300 (Rust, Unit, UI) auf 3 Systemen",
       "Getting posts": "Beiträge holen",
       "Single posts, creators, site search": "Einzelne Beiträge, Creator, Suche auf der Seite",
       "Paste, drop or import many links": "Viele Links einfügen, ablegen oder importieren",
@@ -883,11 +883,10 @@
       "Comments": "Kommentare",
       "Announcements": "Ankündigungen",
       "Outside links (Mega, Drive...) and passwords": "Externe Links (Mega, Drive …) und Passwörter",
-      "Saved, listed, downloaded": "Gespeichert, aufgelistet, heruntergeladen",
       "Downloads them": "Lädt sie herunter",
       "Metadata": "Metadaten",
       "Downloads from outside hosts": "Downloads von externen Hostern",
-      "Yes: Mega (decrypted), Drive, Dropbox, Pixeldrain, GoFile, MediaFire": "Ja: Mega (entschlüsselt), Drive, Dropbox, Pixeldrain, GoFile, MediaFire",
+      "Yes: Mega (decrypted), Drive, Dropbox, Pixeldrain, MediaFire": "Ja: Mega (entschlüsselt), Drive, Dropbox, Pixeldrain, MediaFire",
       "Some": "Einige",
       "Choosing what to download": "Auswählen, was geladen wird",
       "File types by category": "Dateitypen nach Kategorie",
@@ -908,12 +907,10 @@
       "Yes, with live preview": "Ja, mit Live-Vorschau",
       "Downloading": "Herunterladen",
       "Resume after pause, network loss or restart": "Fortsetzen nach Pause, Verbindungsabbruch oder Neustart",
-      "SHA-256 check of every file": "SHA-256-Prüfung jeder Datei",
       "One ZIP per post (ZIP64, split parts)": "Ein ZIP pro Beitrag (ZIP64, in Teilen)",
       "Post-processor": "Postprozessor",
       "Polite limits and 429 cooldowns": "Rücksichtsvolle Grenzen und Wartezeiten bei 429",
       "Proxy and Tor": "Proxy und Tor",
-      "Partly (proxy)": "Teilweise (Proxy)",
       "Speed limit": "Geschwindigkeitslimit",
       "Waits for the network instead of failing": "Wartet auf das Netzwerk, statt abzubrechen",
       "Waits instead of failing when the disk is full": "Wartet bei voller Festplatte, statt abzubrechen",
@@ -941,7 +938,6 @@
       "Overview": "Übersicht",
       "Offline gallery of everything downloaded": "Offline-Galerie aller Downloads",
       "Find deleted or moved files and get them back": "Gelöschte oder verschobene Dateien finden und zurückholen",
-      "Yes, by themselves": "Ja, von selbst",
       "Sort files you already have, also from other downloaders": "Dateien sortieren, die du schon hast, auch von anderen Downloadern",
       "Crash-safe queue": "Absturzsichere Warteschlange",
       "Read markers on posts": "Gelesen-Markierungen an Beiträgen",
@@ -950,22 +946,86 @@
       "Browser extension hands downloads to the app": "Browser-Erweiterung übergibt Downloads an die App",
       "The app itself": "Die App selbst",
       "Native app for Windows, macOS and Linux": "Native App für Windows, macOS und Linux",
-      "Rust CLI": "Rust-CLI",
       "Tray, start at sign-in, taskbar progress": "Infobereich, Start bei der Anmeldung, Fortschritt in der Taskleiste",
       "Languages": "Sprachen",
-      "Docs in 7": "Doku in 7",
       "English": "Englisch",
       "Themes": "Designs",
-      "6, accents and 6 hand-drawn looks": "6, Akzentfarben und 6 handgezeichnete Stile",
       "n/a": "entfällt",
       "Searchable help inside the app": "Durchsuchbare Hilfe in der App",
       "Docs site": "Doku-Website",
       "**RAR and 7z archives, converting images, tagging audio, AI character recognition.** These change your files or need large extra components; dedicated tools do them better. ZIP archives are unpacked.": "**RAR- und 7z-Archive, Bilder umwandeln, Audio taggen, KI-Figurenerkennung.** Das verändert deine Dateien oder braucht große Zusatzkomponenten; spezialisierte Programme können das besser. ZIP-Archive werden entpackt.",
       "**Hosts that need an account or a captcha** (Bunkr and similar). Their links are still listed and saved to `links.txt`.": "**Hoster, die ein Konto oder ein Captcha verlangen** (Bunkr und ähnliche). Ihre Links werden trotzdem aufgelistet und in `links.txt` gespeichert.",
       "**Signing in.** Everything the app does works without an account, and no password or cookie ever has to be handed to it.": "**Anmelden.** Alles, was die App kann, funktioniert ohne Konto, und du musst ihr nie ein Passwort oder Cookie geben.",
-      "**Discord servers on Kemono.** They are a chat archive rather than posts; they may come later.": "**Discord-Server auf Kemono.** Das ist eher ein Chat-Archiv als Beiträge; vielleicht kommen sie später.",
-      "Over 1,000 (Rust, unit, UI) on 3 systems": "Über 1.000 (Rust, Module, Oberfläche) auf 3 Systemen",
-      "11, accents and 6 hand-drawn looks": "11, Akzentfarben und 6 handgezeichnete Stile"
+      "11, accents and 6 hand-drawn looks": "11, Akzentfarben und 6 handgezeichnete Stile",
+      "A look at the other tools people use to download from Pawchive (and from Kemono, the site Pawchive is based on), made in November 2026 from each project's own documentation and releases, and checked again on 26 December 2026, this time against their source code too. It shows where Pawchive Downloader stands, where others are ahead, and what it deliberately leaves out.": "Ein Blick auf die anderen Programme, mit denen Leute von Pawchive herunterladen (und von Kemono, der Seite, auf der Pawchive aufbaut), erstellt im November 2026 anhand der Dokumentation und der Releases jedes Projekts und am 26. Dezember 2026 noch einmal geprüft, diesmal auch anhand des Quellcodes. Er zeigt, wo Pawchive Downloader steht, wo andere weiter sind und was er bewusst weglässt.",
+      "Legend: **Yes**, **Partly**, a short note, or **-** when neither the project's documentation nor its code showed it (it may still exist).": "Legende: **Ja**, **Teilweise**, eine kurze Notiz oder **-**, wenn weder die Dokumentation noch der Code des Projekts es gezeigt hat (es kann trotzdem vorhanden sein).",
+      "by Yuvi9587: Python desktop app made only for Pawchive, started in November 2026. In the tables it is \"Yuvi9587 Pawchive\".": "von Yuvi9587: Python-Desktop-App nur für Pawchive, im November 2026 gestartet. In den Tabellen heißt sie „Yuvi9587 Pawchive“.",
+      "by Yuvi9587: Python desktop app for Kemono, Coomer, Pawchive and more, which also downloads from Mega, Google Drive, Dropbox and GoFile. In the tables it is \"Yuvi9587 Kemono\".": "von Yuvi9587: Python-Desktop-App für Kemono, Coomer, Pawchive und mehr, die auch von Mega, Google Drive, Dropbox und GoFile herunterlädt. In den Tabellen heißt sie „Yuvi9587 Kemono“.",
+      "Rust command line tool. Its repository is now archived, so it gets no more updates and has left the tables.": "Kommandozeilen-Tool in Rust. Sein Repository ist jetzt archiviert, es bekommt also keine Updates mehr und steht nicht mehr in den Tabellen.",
+      "command line bulk downloader for many sites, Pawchive among them. A broad tool like gallery-dl, so it is not in the tables.": "Kommandozeilen-Programm für Massen-Downloads von vielen Seiten, darunter Pawchive. Wie gallery-dl ein breites Werkzeug und deshalb nicht in den Tabellen.",
+      "small command line downloader that also supports Pawchive.": "kleiner Kommandozeilen-Downloader, der auch Pawchive unterstützt.",
+      "Windows app for Pawchive and several other sites, with a paid version that adds more.": "Windows-App für Pawchive und einige andere Seiten, mit einer Bezahlversion, die mehr kann.",
+      "app for Android and computers, made mainly for browsing the sites, which can also download.": "App für Android und Computer, vor allem zum Stöbern auf den Seiten gedacht, die auch herunterladen kann.",
+      "Sizes are the Windows download of each project's latest release, checked on 2026-12-26. Star counts are left out: they change every day.": "Die Größen sind jeweils der Windows-Download der neuesten Version eines Projekts, geprüft am 26.12.2026. Sterne zählen wir nicht mit, weil sie sich jeden Tag ändern.",
+      "Creator list, no notes": "Creator-Liste, ohne Notizen",
+      "By hand, in its gallery": "Von Hand, in der Galerie",
+      "Several creators only": "Nur mehrere Creator",
+      "Tries other hosts": "Versucht andere Server",
+      "by KarlcxC: C# download tool for Pawchive and Kemono. It is not in the tables.": "von KarlcxC: Download-Programm in C# für Pawchive und Kemono. Es steht nicht in den Tabellen.",
+      "Android app for Pawchive, Kemono, Coomer and cum.st, made mainly for browsing them, which can also download.": "Android-App für Pawchive, Kemono, Coomer und cum.st, vor allem zum Stöbern gemacht, die auch herunterladen kann.",
+      "Over 1,500 (Rust and unit on 3 systems, UI on Linux)": "Über 1.500 (Rust und Unit auf 3 Systemen, Oberfläche unter Linux)",
+      "Shows what changed between versions of a post": "Zeigt, was sich zwischen Versionen eines Beitrags geändert hat",
+      "Yes, by channel": "Ja, nach Kanal",
+      "Saved, listed, downloaded, also from comments": "Gespeichert, aufgelistet, heruntergeladen, auch aus Kommentaren",
+      "Yes, any or all of them": "Ja, eines oder alle davon",
+      "Comic book files (CBZ) with title, artist and date": "Comic-Dateien (CBZ) mit Titel, Künstler und Datum",
+      "CBZ, no details": "CBZ, ohne Angaben",
+      "Finds files the disk damaged, and gets them back": "Findet vom Datenträger beschädigte Dateien und holt sie zurück",
+      "Empty files": "Leere Dateien",
+      "Make a PDF of saved pictures": "PDF aus gespeicherten Bildern erstellen",
+      "Text only": "Nur Text",
+      "6.6 MB zip (21 MB exe)": "6,6 MB ZIP (21 MB EXE)",
+      "392 MB zip": "392 MB ZIP",
+      "44 MB zip": "44 MB ZIP",
+      "18 MB exe + 131 MB `_internal.rar`": "18 MB EXE + 131 MB `_internal.rar`",
+      "23 MB exe, or pip": "23 MB EXE oder pip",
+      "Windows (others from source)": "Windows (andere aus dem Quellcode)",
+      "1.5.5, 2026-12-18": "1.5.5, 18.12.2026",
+      "2.2.0, 2026-12-13": "2.2.0, 13.12.2026",
+      "1.32.23, 2026-12-22": "1.32.23, 22.12.2026",
+      "Source-available, non-commercial": "Quellcode einsehbar, nicht kommerziell",
+      "Python API only": "Nur Python-API",
+      "Kemono only": "Nur Kemono",
+      "Older versions of edited posts": "Ältere Fassungen bearbeiteter Beiträge",
+      "Discord servers": "Discord-Server",
+      "Links saved": "Links werden gespeichert",
+      "Yes: also OneDrive, Proton Drive, Bunkr": "Ja: auch OneDrive, Proton Drive, Bunkr",
+      "Pick files inside a shared folder before downloading": "Dateien in einem geteilten Ordner vor dem Download auswählen",
+      "In manga mode": "Im Manga-Modus",
+      "SHA-256 check of files from the sites": "SHA-256-Prüfung der Dateien von den Seiten",
+      "Yes, with setup help": "Ja, mit Einrichtungshilfe",
+      "At the end of a run": "Am Ende eines Durchlaufs",
+      "Auto-sync list": "Auto-Sync-Liste",
+      "Yes, when idle": "Ja, im Leerlauf",
+      "Moved files": "Verschobene Dateien",
+      "Tray only": "Nur Infobereich",
+      "10 (some screens in English)": "10 (manche Ansichten auf Englisch)",
+      "High contrast mode": "Kontrastreicher Modus",
+      "Light, dark, accents": "Hell, dunkel, Akzentfarben",
+      "Light and dark": "Hell und dunkel",
+      "Window layouts to choose from": "Fenster-Layouts zur Wahl",
+      "Blur to keep the screen private": "Unscharf stellen, damit niemand mitliest",
+      "Yes, with PIN lock": "Ja, mit PIN-Sperre",
+      "Command line, for scripts": "Kommandozeile für Skripte",
+      "Yes, plus API and MCP": "Ja, dazu API und MCP",
+      "Guide": "Anleitung",
+      "Videos from embedded players (YouTube, Vimeo...)": "Videos aus eingebetteten Playern (YouTube, Vimeo …)",
+      "Temporary files first, before they expire": "Befristete Dateien zuerst, bevor sie ablaufen",
+      "File dates set to the post's date": "Dateidatum wird auf das Datum des Beitrags gesetzt",
+      "Server's date": "Datum vom Server",
+      "Creators' direct messages": "Direktnachrichten der Creator",
+      "Skip files by size": "Dateien nach Größe überspringen",
+      "Smallest only": "Nur Mindestgröße"
     }
   },
   "develop": {
@@ -992,7 +1052,7 @@
         "id": "needs",
         "title": "Was du brauchst",
         "body": [
-          "Node.js 20 oder neuer (die CI nutzt 22), pnpm 10 und Rust stable, dazu die Tauri-Voraussetzungen für dein System. Wähle deins:"
+          "Node.js 22.22.2 oder neuer (die CI nutzt 22), pnpm 10 und Rust stable, dazu die Tauri-Voraussetzungen für dein System. Wähle deins:"
         ],
         "tabs": [
           {
@@ -1068,7 +1128,7 @@
         "id": "tests",
         "title": "Tests und Prüfungen",
         "body": [
-          "Es gibt etwa 300 automatische Tests. Die Rust-Unit-Tests liegen direkt beim Code. Engine-Tests lassen die echte Download-Engine gegen ein nachgebautes Pawchive laufen: ganze Creator, Fortsetzen, Rate-Limits, fehlgeschlagene Prüfsummen, Links mit nur Vorschau, ZIP-Ausgabe, Pause, Fortsetzen und Abbrechen und die Beobachtungsliste. Vitest deckt die Logik und die Komponenten der Oberfläche ab, und Playwright klickt sich mit dem Demo-Backend durch die Oberfläche."
+          "Es gibt über 1.500 automatische Tests. Die Rust-Unit-Tests liegen direkt beim Code. Engine-Tests lassen die echte Download-Engine gegen ein nachgebautes Pawchive laufen: ganze Creator, Fortsetzen, Rate-Limits, fehlgeschlagene Prüfsummen, Links mit nur Vorschau, ZIP-Ausgabe, Pause, Fortsetzen und Abbrechen und die Beobachtungsliste. Vitest deckt die Logik und die Komponenten der Oberfläche ab, und Playwright klickt sich mit dem Demo-Backend durch die Oberfläche."
         ],
         "code": [
           ["pnpm check", "Lint, Formatierung, Typen, Übersetzungen, Vitest"],
@@ -1095,7 +1155,7 @@
           ]
         },
         "after": [
-          "Die CI führt sie alle bei jedem Push und Pull Request unter Windows, macOS und Linux aus und baut die Android-APK.",
+          "Bei jedem Pull Request und jedem Push auf main führt die CI die Rust- und Vitest-Tests unter Windows, macOS und Linux und die Playwright-Tests unter Linux aus und baut die Android-APK.",
           "Außerdem gibt es ein paar Prüfungen gegen die echte Seite. Sie werden standardmäßig übersprungen, damit die CI Pawchive nie anfasst. Führ sie nur selten aus, und zwar aus `src-tauri`:"
         ],
         "code2": [["cargo test --test live -- --ignored --test-threads=1", ""]]
@@ -1159,7 +1219,7 @@
           ],
           [
             "src-tauri/src/hosts/",
-            "Mega (mit Entschlüsselung), Google Drive, Dropbox, Pixeldrain, GoFile und MediaFire"
+            "Mega (mit Entschlüsselung), Google Drive, Dropbox, Pixeldrain und MediaFire"
           ],
           ["src-tauri/src/net/", "Der HTTP-Client, der Rate-Limiter und das Geschwindigkeitslimit"],
           ["src-tauri/src/naming/", "Namensvorlagen und sichere Dateinamen"],

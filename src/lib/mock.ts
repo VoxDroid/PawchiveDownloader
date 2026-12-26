@@ -1,7 +1,13 @@
 import type { Backend } from './api';
 import pkg from '../../package.json';
+import { watchKey } from './urls';
 import { PRESETS, PRESET_NAMES, type Preset } from './layout';
 import {
+  type HealthStatus,
+  type PdfRequest,
+  type PdfStatus,
+  type OlderPost,
+  type PostView,
   DEFAULT_SETTINGS,
   LOCALES,
   LOOKS,
@@ -9,6 +15,7 @@ import {
   type Look,
   type Creator,
   type Favorite,
+  type FileSource,
   type Gallery,
   type MediaCreator,
   type MediaFile,
@@ -263,6 +270,7 @@ function demoGallery(): Gallery {
         creatorName,
         folder: `/downloads/${creatorName}/${title}`,
         at: now - p * 86_400_000,
+        posted: now - p * 86_400_000,
         files,
       } as MediaPost;
     },
@@ -603,6 +611,7 @@ export function createMockBackend(): Backend {
       s.partial = (s.partial + 0.18) % 3;
       if (s.bytes >= s.totalBytes * 0.98) {
         s.done = s.total;
+        s.partial = 0;
         s.active = 0;
         return { ...job, stats: s, status: 'done', finishedAt: Date.now(), speed: 0, current: [] };
       }
@@ -614,6 +623,37 @@ export function createMockBackend(): Backend {
 
   const posts = (id: string) => POSTS.get(id) ?? [];
   const findPost = (postId: string) => [...POSTS.values()].flat().find((p) => p.id === postId);
+
+  const FOLDER = 'C:/Users/you/Downloads/Pawchive/Aster Vale (patreon)';
+  const notRead: HealthStatus = {
+    phase: 'idle',
+    total: 0,
+    done: 0,
+    bytes: 0,
+    healthy: 0,
+    damaged: 0,
+    damagedFiles: [],
+    changed: 0,
+    changedFiles: [],
+    missing: 0,
+    unread: 0,
+    unreadFiles: [],
+  };
+  let health = notRead;
+  const noPdf: PdfStatus = {
+    phase: 'idle',
+    total: 0,
+    done: 0,
+    folder: '',
+    made: [],
+    madeCount: 0,
+    bytes: 0,
+    leftOut: 0,
+    leftOutFiles: [],
+    error: null,
+  };
+  let pdf = noPdf;
+  let pdfAsked: PdfRequest | null = null;
 
   // The Tools page's organizer: each step takes a moment, as with a real
   // folder, and the plan moves an older downloader's files into place.
@@ -734,7 +774,7 @@ export function createMockBackend(): Backend {
         .map((url) => {
           const site = /kemono\./i.test(url) ? 'kemono' : /coomer\./i.test(url) ? 'coomer' : null;
           const qualify = (service: string) => (site ? `${service}@${site}` : service);
-          const m = /\/([\w-]+)\/user\/([\w.-]+)(?:\/post\/([\w.-]+))?\/?$/.exec(
+          const m = /\/([\w-]+)\/(?:user|server)\/([\w.-]+)(?:\/post\/([\w.-]+)|\/(\d+))?\/?$/.exec(
             url.split(/[?#]/)[0] ?? '',
           );
           if (m?.[3])
@@ -751,6 +791,7 @@ export function createMockBackend(): Backend {
                 creatorId: m[2],
                 offset: 0,
                 query: null,
+                tag: m[4] ?? new URLSearchParams(url.split('?')[1]).get('tag'),
               },
             };
           if (/\/posts\/?(\?|$)/.test(url))
@@ -767,11 +808,12 @@ export function createMockBackend(): Backend {
           return { url, ref: { kind: 'other' } };
         })
         .filter((link) => {
-          const key = JSON.stringify(link.ref);
-          if (link.ref.kind === 'other' || seen.has(key)) return false;
+          const key = link.ref.kind === 'other' ? link.url : JSON.stringify(link.ref);
+          if (seen.has(key)) return false;
           seen.add(key);
           return true;
-        });
+        })
+        .sort((a, b) => Number(a.ref.kind === 'other') - Number(b.ref.kind === 'other'));
     },
     get_post: ({ creatorId, postId }) => {
       const post =
@@ -779,16 +821,58 @@ export function createMockBackend(): Backend {
       return {
         post,
         creator: CREATORS.find((c) => c.id === post.creatorId) ?? null,
-        known: post.files.slice(0, 2).map((f) => f.hash),
+        known: post.files.slice(0, 2).map((f) => f.hash as string),
         favorite: false,
-      };
+        mayHaveOlder: true,
+      } satisfies PostView;
     },
-    get_creator: ({ creatorId }) => {
+    get_older_posts: ({ postId }) => {
+      const post = findPost(String(postId)) ?? makePost(aster, 0);
+      const seed = Number(post.id) % 97;
+      const older = (id: string, edited: string, title: string, lost: number): OlderPost => ({
+        id,
+        known: [],
+        post: {
+          ...post,
+          title,
+          edited,
+          contentHtml: post.contentHtml.replace(
+            'Next week: a longer process video',
+            'Next month: a new brush pack',
+          ),
+          files: [
+            ...post.files.slice(0, -1),
+            ...Array.from({ length: lost }, (_, i) =>
+              file(seed + 40, 90 + i, `first-draft-${i + 1}.png`, 'image'),
+            ),
+          ],
+        },
+      });
+      return [
+        older('546086', '2026-11-02T10:00:00', post.title, 2),
+        older('512733', '2026-10-20T10:00:00', `${post.title} (draft)`, 4),
+      ];
+    },
+    find_file_source: () => {
+      const posts = [...POSTS.values()].flat().slice(1, 3);
+      return {
+        saved: null,
+        site: 'pawchive',
+        posts: posts.map((post) => ({
+          post,
+          creatorName: CREATORS.find((c) => c.id === post.creatorId)!.name,
+        })),
+        silent: [],
+      } satisfies FileSource;
+    },
+    get_creator: ({ service, creatorId, tag }) => {
       const creator = CREATORS.find((c) => c.id === creatorId);
       if (!creator) throw 'not-found';
       return {
         creator,
-        watched: watch.some((w) => w.creatorId === creatorId),
+        watched: watch.some(
+          (w) => w.key === watchKey(String(service), String(creatorId), tag as string | null),
+        ),
         favorite: favorites.some((f) => f.key === `c:${creator.service}:${creator.id}`),
       };
     },
@@ -816,9 +900,11 @@ export function createMockBackend(): Backend {
       else hits.sort((a, b) => b.favorited - a.favorited);
       return { creators: hits, total: hits.length, size: 99304, fetchedAt: Date.now() - 3_600_000 };
     },
-    get_creator_posts: ({ creatorId, offset, query }) => {
+    get_creator_posts: ({ creatorId, offset, query, tag }) => {
       const list = posts(String(creatorId)).filter(
-        (p) => !query || p.title.toLowerCase().includes(String(query).toLowerCase()),
+        (p) =>
+          (!query || p.title.toLowerCase().includes(String(query).toLowerCase())) &&
+          (!tag || p.tags.includes(String(tag).toLowerCase())),
       );
       const page = list.slice(Number(offset), Number(offset) + 50);
       return {
@@ -827,10 +913,12 @@ export function createMockBackend(): Backend {
         full: page.length === 50,
       };
     },
-    get_recent_posts: ({ offset }) => {
+    get_recent_posts: ({ offset, query }) => {
       const all = CREATORS.flatMap((c) => posts(c.id).slice(0, 20));
       const page = all.slice(Number(offset), Number(offset) + 50);
-      return { posts: page, downloaded: [], full: page.length === 50 };
+      const total = query ? all.length : null;
+      const names = Object.fromEntries(CREATORS.map((c) => [`${c.service}:${c.id}`, c.name]));
+      return { posts: page, downloaded: [], full: page.length === 50, total, names };
     },
     create_job: ({ request }) => {
       const signature = JSON.stringify(request);
@@ -848,7 +936,9 @@ export function createMockBackend(): Backend {
           ? (r.title ?? 'Post')
           : r.kind === 'refs'
             ? (r.title ?? `${r.refs.length} posts`)
-            : (CREATORS.find((c) => c.id === r.creatorId)?.name ?? r.creatorId);
+            : r.kind === 'search'
+              ? `"${r.query}"`
+              : (CREATORS.find((c) => c.id === r.creatorId)?.name ?? r.creatorId);
       jobs = [
         ...jobs,
         summary({
@@ -908,6 +998,8 @@ export function createMockBackend(): Backend {
         skipReason: null,
         fallback: false,
         building: false,
+        service: 'patreon',
+        creatorId: aster.id,
         postId: '1',
       }));
     },
@@ -1088,6 +1180,84 @@ export function createMockBackend(): Backend {
       );
       return null;
     },
+    move_creators: ({ from, to, apply }) => {
+      const at = (service: string) => service.split('@')[1] ?? 'pawchive';
+      const names = [...watch, ...favorites.filter((f) => f.kind === 'creator')]
+        .filter((c) => at(c.service) === from)
+        .map((c) => ('name' in c ? c.name : c.title));
+      if (apply) {
+        const moved = (service: string) => {
+          const bare = service.split('@')[0]!;
+          return to === 'pawchive' ? bare : `${bare}@${to}`;
+        };
+        const go = <T extends { key: string; service: string }>(c: T): T => {
+          if (at(c.service) !== from || c.key.startsWith('p:')) return c;
+          const service = moved(c.service);
+          return { ...c, service, key: c.key.replace(c.service, service) };
+        };
+        watch = watch.map(go);
+        favorites = favorites.map(go);
+      }
+      return { ready: [...new Set(names)], already: [], missing: [] };
+    },
+    health_check: () => {
+      health = { ...notRead, phase: 'reading', total: 2214 };
+      return null;
+    },
+    health_status: () => {
+      if (health.phase !== 'reading') return health;
+      const done = Math.min(health.total, health.done + 369);
+      health = { ...health, done, healthy: done, bytes: done * 2_400_000 };
+      if (done === health.total)
+        health = {
+          ...health,
+          phase: 'done',
+          healthy: done - 5,
+          damaged: 2,
+          damagedFiles: [
+            `${FOLDER}/2026-05-02 Forest/03_harbor-03.png`,
+            `${FOLDER}/2026-06-11 Fog/01_process.mp4`,
+          ],
+          changed: 1,
+          changedFiles: [`${FOLDER}/2026-07-20 Ink/02_sketch-02.png`],
+          missing: 2,
+        };
+      return health;
+    },
+    health_stop: () => {
+      health = { ...health, phase: 'stopped' };
+      return null;
+    },
+    pdf_make: (args) => {
+      const request = args.request as PdfRequest;
+      const files = request.documents.flatMap((d) => d.chapters.flatMap((c) => c.files));
+      const folder = request.folder ?? 'C:/Users/you/Downloads/Pawchive/PDF';
+      pdfAsked = request;
+      pdf = { ...noPdf, phase: 'making', total: files.length, folder };
+      return folder;
+    },
+    pdf_status: () => {
+      if (pdf.phase !== 'making') return pdf;
+      const done = Math.min(pdf.total, pdf.done + Math.ceil(pdf.total / 5));
+      pdf = { ...pdf, done };
+      if (done < pdf.total) return pdf;
+      const made = pdfAsked!.documents.map((d) => {
+        const pages = d.chapters.reduce((n, c) => n + c.files.length + (c.cover ? 1 : 0), 0);
+        return { path: `${pdf.folder}/${d.name}.pdf`, pages, bytes: pages * 1_400_000 };
+      });
+      const bytes = made.reduce((n, m) => n + m.bytes, 0);
+      pdf = { ...pdf, phase: 'done', made, madeCount: made.length, bytes };
+      return pdf;
+    },
+    pdf_stop: () => {
+      pdf = { ...pdf, phase: 'stopped' };
+      return null;
+    },
+    health_repair: () => {
+      const again = health.damaged;
+      health = { ...health, damaged: 0, damagedFiles: [] };
+      return { again, left: 0 };
+    },
     check_library: () => ({
       checked: 2214,
       missingFiles: 3,
@@ -1147,13 +1317,14 @@ export function createMockBackend(): Backend {
     }),
     forget_known: () => undefined,
     list_watch: () => watch,
-    add_watch: ({ service, creatorId, name }) => {
+    add_watch: ({ service, creatorId, tag, name }) => {
       watch = [
         ...watch,
         {
-          key: `${service}:${creatorId}`,
+          key: watchKey(String(service), String(creatorId), tag as string | null),
           service: String(service),
           creatorId: String(creatorId),
+          tag: tag as string | null,
           name: String(name),
           addedAt: Date.now(),
           lastCheckedAt: null,
@@ -1234,6 +1405,7 @@ export function createMockBackend(): Backend {
     open_notification_settings: () => undefined,
     set_system_bars: () => undefined,
     set_immersive: () => undefined,
+    copied_text: () => '',
     check_updates: () => ({
       current: VERSION,
       latest: VERSION,

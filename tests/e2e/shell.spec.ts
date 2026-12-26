@@ -75,27 +75,46 @@ test.describe('links from outside', () => {
 
   test('links and text files dropped on the window', async ({ page }) => {
     /** Drags over the window and drops: text, a file's content, or nothing. */
-    const drop = (what: { text?: string; file?: string; big?: boolean; nothing?: boolean }) =>
+    const drop = (what: {
+      text?: string;
+      file?: string;
+      type?: string;
+      big?: boolean;
+      nothing?: boolean;
+    }) =>
       page.evaluate((w) => {
         const el = document.querySelector('.layout') as HTMLElement;
         const data = new DataTransfer();
         if (w.text !== undefined) data.setData('text/plain', w.text);
         if (w.file !== undefined) {
-          const file = new File([w.file], 'links.txt');
+          const file = new File([w.file], 'links.txt', { type: w.type ?? 'text/plain' });
           if (w.big) Object.defineProperty(file, 'size', { value: 9e6 });
           data.items.add(file);
-          if (w.big) Object.defineProperty(data, 'files', { value: { 0: file, length: 1 } });
+          if (w.big) Object.defineProperty(data, 'files', { value: [file] });
         }
         const init = { bubbles: true, cancelable: true, dataTransfer: w.nothing ? null : data };
         const taken = !el.dispatchEvent(new DragEvent('dragover', init));
         el.dispatchEvent(new DragEvent('drop', init));
         return taken;
       }, what);
-    expect(await drop({ nothing: true })).toBe(false);
-    expect(await drop({})).toBe(false);
+    // (Taken either way: the web view would open what it is left with.)
+    expect(await drop({ nothing: true })).toBe(true);
+    expect(await drop({})).toBe(true);
     expect(await drop({ text: 'no links here' })).toBe(true);
-    expect(await drop({ file: CREATOR, big: true })).toBe(true);
     await expect(home(page)).toBeVisible();
+    // What has no links in it is a file to find the post of, and what a
+    // picture says about itself is no link.
+    const source = page.getByRole('region', { name: 'Where is this from?' });
+    for (const file of [
+      { file: 'nothing', type: 'application/zip' },
+      { file: CREATOR, type: 'image/png' },
+      { file: CREATOR, big: true },
+    ]) {
+      expect(await drop(file)).toBe(true);
+      await expect(source.getByText('In 2 posts on Pawchive')).toBeVisible();
+      await page.goBack();
+      await expect(home(page)).toBeVisible();
+    }
     await drop({ file: `${CREATOR}\n${OTHER}` });
     await expect(batch(page)).toHaveValue(`${CREATOR}\n${OTHER}`);
     await page.keyboard.press('Escape');
@@ -145,6 +164,11 @@ test('the keys open pages, the link field, the batch and the menu', async ({ pag
   await expect(page.locator('.linkbar input')).toBeFocused();
   await page.keyboard.press('Control+Shift+b');
   await expect(batch(page)).toHaveValue('');
+  // What is open over a page has the keys.
+  await page.keyboard.press('Control+l');
+  await expect(batch(page)).toBeFocused();
+  await page.keyboard.press('Control+2');
+  await title('Browse');
   await page.keyboard.press('Escape');
   await page.keyboard.press('Control+b');
   await expect(page.locator('.layout.collapsed')).toBeVisible();

@@ -26,9 +26,12 @@
     downloaded: Set<string>;
     /** Posts opened before. */
     seen: Set<string>;
-    showCreator?: boolean;
+    /** Whose a post is, where there are posts of several. */
+    nameOf?: (post: Post) => string;
     /** The first posts are on their way, so none does not mean none match. */
     loading?: boolean;
+    /** What an empty list says. */
+    none?: string;
     /** What selection is keyed by: the post id, or more where ids repeat. */
     keyOf?: (post: Post) => string;
     onchange: (next: Set<string>) => void;
@@ -43,8 +46,9 @@
     selected,
     downloaded,
     seen,
-    showCreator = false,
+    nameOf,
     loading = false,
+    none = 'creator.noMatches',
     keyOf = (p: Post) => p.id,
     onchange,
     onfocus,
@@ -126,7 +130,7 @@
 
   /** The keys that work without a post in focus, for the list on show. */
   function onkeydown(event: KeyboardEvent) {
-    const busy = (event.target as HTMLElement).closest(
+    const busy = (event.target instanceof Element ? event.target : document.body).closest(
       'input, textarea, select, [contenteditable], dialog, [role="dialog"], [role="listbox"]',
     );
     if (!list?.offsetParent || (busy && busy !== list)) return;
@@ -154,7 +158,7 @@
   {#if loading}
     <div class="loading"><Spinner size={22} /><span>{t('common.loading')}</span></div>
   {:else}
-    <Empty compact icon="filter" title={t('creator.noMatches')} />
+    <Empty compact icon="filter" title={t(none)} />
   {/if}
 {/snippet}
 
@@ -197,6 +201,7 @@
             flow={!fixed}
             items={tiles}
             rowHeight={side + NAME}
+            words={NAME}
             key={(row) => id(row[0]!)}
             {empty}
           >
@@ -205,7 +210,7 @@
                 {#each posts as post, i (`${id(post)}#${i}`)}
                   <PostTile
                     {post}
-                    {showCreator}
+                    by={nameOf?.(post)}
                     selected={selected.has(keyOf(post))}
                     seen={seen.has(post.id)}
                     downloaded={downloaded.has(post.id)}
@@ -221,7 +226,7 @@
             {#snippet row(post)}
               <PostLine
                 {post}
-                {showCreator}
+                by={nameOf?.(post)}
                 selected={selected.has(keyOf(post))}
                 seen={seen.has(post.id)}
                 downloaded={downloaded.has(post.id)}
@@ -235,7 +240,7 @@
             {#snippet row(post)}
               <PostRow
                 {post}
-                {showCreator}
+                by={nameOf?.(post)}
                 selected={selected.has(keyOf(post))}
                 seen={seen.has(post.id)}
                 downloaded={downloaded.has(post.id)}

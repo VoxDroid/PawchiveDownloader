@@ -63,7 +63,7 @@ const FILE_HOSTS: [&str; 46] = [
 const FILE_HOST_NAMES: [&str; 2] = ["bunkr", "bunkrr"];
 
 static HREF_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r#"(?i)href\s*=\s*["']([^"']+)["']"#).unwrap());
+    LazyLock::new(|| Regex::new(r#"(?i)href\s*=\s*(?:"([^"]+)"|'([^']+)')"#).unwrap());
 static URL_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"(?i)\bhttps?://[^\s<>"'\]\)]+"#).unwrap());
 /// "Password: abc", "pass：abc", "PW=abc", "パスワード：abc", "密码：abc". A
@@ -85,13 +85,14 @@ fn is_file_host(url: &Url) -> bool {
         .iter()
         .any(|h| host == *h || host.ends_with(&format!(".{h}")))
     {
-        // Google Docs pages are documents, not downloads, unless shared files.
-        return host != "docs.google.com" || url.path().contains("/file/");
+        // (A form or a drawing is no download.)
+        return host != "docs.google.com"
+            || url.path().contains("/file/")
+            || crate::hosts::google_doc(url.as_str()).is_some();
     }
-    host.split('.')
-        .rev()
-        .nth(1)
-        .is_some_and(|name| FILE_HOST_NAMES.contains(&name))
+    let name = host.split('.').rev().nth(1);
+    // (Not `bunkr.local`, which is somebody's home network.)
+    name.is_some_and(|name| FILE_HOST_NAMES.contains(&name)) && crate::hosts::is_public_host(url)
 }
 
 fn clean(raw: &str) -> Option<Url> {
@@ -121,12 +122,19 @@ fn is_mega(url: &Url) -> bool {
     })
 }
 
+/// What a link leads to: the same document whatever is asked about it.
+fn target(url: &Url) -> String {
+    let document = crate::hosts::google_doc(url.as_str()).map(|(address, _)| address);
+    document.unwrap_or_else(|| url.to_string())
+}
+
 /// File-host links in a post's HTML, in order, without duplicates.
 pub fn file_host_links(content_html: &str) -> Vec<String> {
-    let text = html_to_text(content_html);
+    // (A word right after a link is not part of its address.)
+    let text = html_to_text(&content_html.replace("</a>", "</a> "));
     let hrefs = HREF_RE
         .captures_iter(content_html)
-        .filter_map(|c| c.get(1).map(|m| m.as_str().to_string()));
+        .filter_map(|c| c.get(1).or(c.get(2)).map(|m| m.as_str().to_string()));
     // Links in the text, with a Mega key that follows the link attached.
     let written = URL_RE.find_iter(&text).map(|m| {
         let raw = m.as_str().to_string();
@@ -142,7 +150,14 @@ pub fn file_host_links(content_html: &str) -> Vec<String> {
         if !is_file_host(&url) {
             continue;
         }
-        if !out.contains(&url) {
+        // The words of a link can be its address, up to where one written in a
+        // text would end; and a document can be linked in more than one way.
+        let same = target(&url);
+        let there = |u: &Url| {
+            let rest = u.as_str().strip_prefix(url.as_str());
+            target(u) == same || rest.is_some_and(|r| r.starts_with([')', '\'', ']']))
+        };
+        if !out.iter().any(there) {
             out.push(url);
         }
         if out.len() >= 200 {
@@ -221,12 +236,32 @@ mod tests {
     use super::*;
 
     #[test]
+    fn reads_each_address_as_it_is_and_once() {
+        let html = r#"<a href="https://docs.google.com/document/d/1AbCdEfGhIjK/edit?usp=sharing">https://docs.google.com/document/d/1AbCdEfGhIjK/edit?usp=sharing</a>Vote now
+            <a href="https://docs.google.com/document/d/1AbCdEfGhIjK/edit?tab=t.0">again</a>
+            <a href="https://www.mediafire.com/file/x/It's+(Dark+Version).mp3/file">https://www.mediafire.com/file/x/It's+(Dark+Version).mp3/file</a>
+            <a href='https://mega.nz/folder/abc#key/file/x'>one</a> https://mega.nz/folder/abc#key
+            <a href="https://pixeldrain.com/l/D1phWtov">https://pixeldrain.com/l/D1phWtov</a>UPLOAD"#;
+        assert_eq!(
+            file_host_links(html),
+            [
+                "https://docs.google.com/document/d/1AbCdEfGhIjK/edit?usp=sharing",
+                "https://www.mediafire.com/file/x/It's+(Dark+Version).mp3/file",
+                "https://mega.nz/folder/abc#key/file/x",
+                "https://pixeldrain.com/l/D1phWtov",
+                "https://mega.nz/folder/abc#key",
+            ]
+        );
+    }
+
+    #[test]
     fn finds_file_host_links_once() {
         let html = r#"<p>Full set: <a href="https://mega.nz/folder/abc#key">mega</a></p>
             <p>Mirror https://drive.google.com/file/d/xyz/view?usp=sharing.</p>
             <p>https://mega.nz/folder/abc#key and https://www.dropbox.com/s/q/a.zip?dl=0</p>
-            <p>https://bunkr.si/a/zz https://twitter.com/me https://docs.google.com/document/d/1</p>
-            <p>https://docs.google.com/file/d/2</p>"#;
+            <p>https://bunkr.si/a/zz http://bunkr.local/a.zip https://twitter.com/me https://docs.google.com/forms/d/1AbCdEfGhIjK</p>
+            <p>https://docs.google.com/file/d/2</p>
+            <p>https://docs.google.com/document/d/1AbCdEfGhIjK/edit</p>"#;
         assert_eq!(
             file_host_links(html),
             [
@@ -235,6 +270,7 @@ mod tests {
                 "https://www.dropbox.com/s/q/a.zip?dl=0",
                 "https://bunkr.si/a/zz",
                 "https://docs.google.com/file/d/2",
+                "https://docs.google.com/document/d/1AbCdEfGhIjK/edit",
             ]
         );
     }

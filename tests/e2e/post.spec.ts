@@ -1,5 +1,5 @@
 import { expect, test, type Page } from './test';
-import { answer, calls } from './demo';
+import { answer, calls, emit } from './demo';
 
 const POST = 'https://pawchive.pw/patreon/user/48151623/post/175580008';
 const PNG = 'https://n1.pawchive.pw/data/a.svg';
@@ -538,4 +538,141 @@ test.describe('the viewer', () => {
     await expect(viewer(page)).toBeVisible();
     await expect(viewer(page).getByRole('button', { name: 'Next' })).toHaveCount(0);
   });
+});
+
+test('a post says how many tags it has, and shows them all', async ({ page }) => {
+  await show(page, post({ tags: Array.from({ length: 15 }, (_, n) => `tag${n}`) }));
+  await expect(page.getByRole('button', { name: /^#tag/ })).toHaveCount(12);
+  await page.getByRole('button', { name: '3 more tags' }).click();
+  await expect(page.getByRole('button', { name: /^#tag/ })).toHaveCount(15);
+});
+
+test('a tag of the post opens the posts of its creator with it', async ({ page }) => {
+  await show(page);
+  await page.getByRole('button', { name: '#two' }).click();
+  await expect(page.locator('.tagged')).toContainText('Posts tagged #two');
+  expect((await calls(page, 'get_creator_posts')).at(-1)).toMatchObject({ tag: 'two' });
+});
+
+const OLD_FILE = file(9, 'image', { name: 'draft.png' });
+const older = (id: string, patch: object) => ({
+  id,
+  known: ['h9'],
+  post: {
+    ...post().get_post.value.post,
+    title: 'Test post',
+    published: '2026-10-20T10:00:00',
+    ...patch,
+  },
+});
+const openOlder = (page: Page) => page.getByRole('radio', { name: 'Older versions' }).click();
+
+test('an older version shows what is gone, new and written differently', async ({ page }) => {
+  const long = (end: string) =>
+    ['a', 'b', 'c', 'd', 'e', 'f', end].map((line) => `<p>${line}</p>`).join('');
+  const gone = [
+    OLD_FILE,
+    file(10, 'document', { name: 'notes.pdf', thumbnailUrl: null, hash: null }),
+    file(11, 'image', { name: 'small.png', previewOnly: true, thumbnailUrl: 'data:,' }),
+    file(12, 'video', { name: 'clip.mp4', thumbnailUrl: null, url: 'data:video/mp4;base64,AAAA' }),
+  ];
+  await show(page, {
+    ...post({ contentHtml: long('new end') }, { mayHaveOlder: true }),
+    get_older_posts: {
+      value: [
+        older('2', { title: 'First title', contentHtml: long('old end'), files: gone }),
+        older('1', { contentHtml: long('new end'), files: FILES, published: null }),
+      ],
+    },
+  });
+  await openOlder(page);
+  const view = page.locator('article.post');
+  // What is picked of today's post is not downloaded from here.
+  await expect(page.getByRole('button', { name: 'Download 6 files' })).toHaveCount(0);
+  await expect(view.getByText('First title')).toBeVisible();
+  await expect(view.getByText('Only in the older version 4')).toBeVisible();
+  await expect(view.getByText('New since then 6')).toBeVisible();
+  await expect(view.getByText('old end')).toBeVisible();
+  await expect(view.locator('.line.new').getByText('new end')).toBeVisible();
+  // What did not change is left out, but for the lines beside it.
+  await expect(view.locator('.line.cut')).toHaveCount(1);
+  await expect(view.locator('.line.same')).toHaveText(['e', 'f']);
+
+  // The pictures open in the viewer, where nothing is picked.
+  await expect(view.getByRole('button', { name: 'View notes.pdf' })).toBeDisabled();
+  await view.getByRole('button', { name: 'View draft.png' }).click();
+  const viewer = page.getByRole('dialog', { name: 'draft.png' });
+  await expect(viewer).toContainText('1 / 8');
+  await expect(viewer.getByRole('button', { name: 'Select' })).toHaveCount(0);
+  await page.keyboard.press('Space');
+  await page.keyboard.press('Escape');
+  await expect(viewer).toHaveCount(0);
+
+  await page.getByRole('button', { name: 'Save what is gone' }).click();
+  await expect(toast(page, 'Added the post to the queue')).toBeVisible();
+  const [job] = await calls(page, 'create_job');
+  expect(job).toMatchObject({
+    request: {
+      posts: [{ post: { id: '175580008' }, fileIndexes: [] }],
+      options: { mode: 'individual', saveOlder: true },
+    },
+  });
+
+  // Another version, in which all is the same.
+  await page.getByRole('combobox', { name: "Compare today's post with" }).selectOption('1');
+  await expect(view.getByText('Nothing changed')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Save what is gone' })).toHaveCount(0);
+});
+
+test('older versions can be missing or fail to load', async ({ page }) => {
+  await show(page, {
+    ...post({}, { mayHaveOlder: true }),
+    get_older_posts: { fail: 'offline' },
+  });
+  await openOlder(page);
+  await expect(page.getByText('Could not load the older versions')).toBeVisible();
+  await answer(page, { get_older_posts: { value: [] } });
+  await page.getByRole('button', { name: 'Retry' }).click();
+  await expect(page.getByText('No older versions')).toBeVisible();
+});
+
+test('a single older version is named, also without a date', async ({ page }) => {
+  await show(page, {
+    ...post({ title: '' }, { mayHaveOlder: true }),
+    get_older_posts: { value: [older('77', { published: null, files: [] })] },
+  });
+  await openOlder(page);
+  await expect(page.getByText('What changed since 77')).toBeVisible();
+  await page.getByRole('button', { name: 'Save what is gone' }).click();
+  await expect(toast(page, 'Added the post to the queue')).toBeVisible();
+});
+
+test('an older version is only offered for what it had', async ({ page }) => {
+  await show(page, {
+    ...post({ contentHtml: 'One<br>Two' }, { mayHaveOlder: true }),
+    get_older_posts: { value: [older('5', { contentHtml: 'One<br>Zero', files: [] })] },
+  });
+  await openOlder(page);
+  await expect(page.getByRole('button', { name: 'Save what is gone' })).toBeVisible();
+});
+
+test('keys go to the dialog over a picture', async ({ page }) => {
+  await show(page);
+  await tile(page, 'image-1').dblclick();
+  const viewer = page.getByRole('dialog', { name: 'image-1.x' });
+  await expect(viewer).toBeVisible();
+  await emit(
+    page,
+    'open-links',
+    'https://pawchive.pw/patreon/user/1 https://kemono.cr/patreon/user/2',
+  );
+  const batch = page.getByRole('dialog', { name: 'Queue many links' });
+  await batch.getByRole('textbox').press('ArrowRight');
+  await expect(viewer).toBeVisible();
+});
+
+test('a post that was never edited has no older versions to look at', async ({ page }) => {
+  await show(page);
+  await picked(page, 6);
+  await expect(page.getByRole('radio', { name: 'Older versions' })).toHaveCount(0);
 });

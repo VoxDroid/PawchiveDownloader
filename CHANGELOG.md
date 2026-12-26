@@ -6,6 +6,283 @@ All notable changes to Pawchive Downloader. The format follows
 
 ## [Unreleased]
 
+## [2.5.0] - 2026-12-26
+
+### Added
+
+- **Make a PDF** (Tools, or from a post or creator in the Library): turns saved
+  pictures into a PDF to read, print or send. Pick a whole creator, some posts
+  or single pictures, change their order, and choose one PDF per post or one
+  for all, pages as large as the pictures or A4 and Letter, the original
+  quality or a smaller file, and title pages. In original quality, ordinary
+  JPEG pictures go in unchanged, long comic strips go over several pages on
+  paper, and your files are only read.
+- **Where is this from?** (Tools): drop a picture, video or any other file on
+  the window, or choose one, and the app finds the posts it was in on
+  Pawchive, Kemono or Coomer, even when it was renamed. Only the file's SHA-256
+  is sent, never the file or its name. Tools is in the Android app now, too.
+- **Follow one tag**: the watchlist takes a creator's tag, so only posts with
+  it count as new. Press a tag, then "Watch this tag", or paste a link with
+  `?tag=`. The browser extension can add one, too, from its version 1.4.0 on.
+- **What changed in a post**: a post that was edited has an "Older versions"
+  tab, which shows what an older version had beside today's: files that are
+  gone or new, and the title and text line by line. One button saves what is
+  gone.
+- **Are my files still healthy?** on the Tools page reads every file saved from
+  the sites and compares it with its checksum, also inside ZIP archives and
+  comics. Files from Mega, Google Drive and other hosts have none, so they are
+  not checked. Damaged files can be downloaded again: the damaged one
+  stays beside the new one under another name. Files you edited are only named.
+- **Comic book** (CBZ) as a format: the pictures of each post as one comic
+  file with its title, artist, date, tags and text in it, for reader apps such
+  as Komga, Kavita and Mihon. Pages you have already are taken from the disk,
+  and files that are not pictures are saved beside it.
+- **Link list**, beside Separate files, ZIP archive and Thumbnails: saves a
+  text file with the address of each file for another download program, and
+  downloads nothing. Files you have already and files with only a temporary
+  link are left out. With "Save outside links" on, what the posts share on
+  Mega, Google Drive and other hosts is in a second list, each link once, with
+  the passwords they mention.
+- **Discord servers** that Kemono keeps open like a creator: pick a channel,
+  see its messages with files or links, download them, and follow a channel in
+  the watchlist. The creator search listed them before, but could not open them.
+- **Move to another site** (Tools): creators you follow or starred on Kemono
+  move to Pawchive in one press, or the other way round, with their settings,
+  notes and what you saw already. It says first who the other site has.
+- **Download what a search finds**: search all posts of a site, press "Download
+  the results" and choose how many, from the first 50 to the first 1,000. They
+  can be by any creator, each goes into its creator's folder, and your filters
+  pick from them.
+- **Look for links in comments** (Settings > Downloads, off at first): links to
+  Mega, Google Drive and other hosts, and archive passwords, count when they
+  are in the comments of a post, too.
+- **Google Docs, Sheets and Slides** that a post links to are saved as Word,
+  Excel and PowerPoint files, with "Download outside links" on.
+- **All of the words**: a filter can ask for posts with all of its words, not
+  only with any of them.
+- **Copy files that another post has** (Settings > Downloads, off at first): a
+  file two posts share is in the folders of both. The second one is a copy on
+  your disk, not another download.
+- **Stop at posts already downloaded** (Settings > Downloads, off at first):
+  downloading a creator again looks only through the new posts, once
+  everything of the creator was downloaded without errors.
+- **Posts by tag**: a creator link with `?tag=` shows and downloads only the
+  posts with that tag. The tags on a post can be pressed, and open that
+  creator's posts with the tag.
+- **Older versions of edited posts** (Settings > Downloads, off at first):
+  saves the files and texts an edited post had before in a folder "Older
+  versions", with a list of what the site keeps in `versions.txt`. A file that
+  is only a preview now is taken in full where an older version has it.
+- **Files get the post's date** (Settings > Downloads, off at first), so they
+  sort in the order they were posted.
+- **Smallest and largest file** in the filters. Where the server says the size,
+  a file that is not wanted is not downloaded; else it is not kept.
+- The link of a video embedded in a post (YouTube, Vimeo and others) is listed
+  with the post's links and saved with its text.
+- The watchlist finds posts a site adds late, which stand further down the
+  creator's list than the newest ones. When more than 25 turn up at once, they
+  are shown but not downloaded unasked.
+
+### Changed
+
+- **GoFile** no longer lets programs read its folders, so the app does not try any
+  more. Its links stay in the post's list and in `links.txt`, to be opened in the
+  browser.
+- Files behind a temporary link go first in the queue, before the link
+  expires. The link the site sends with the post is used, which saves reading
+  the post's page.
+- When a file is only a preview now and its temporary link is gone, an older
+  version of the post is asked for it by itself.
+- A file the site does not have any more is not asked for again for a week,
+  except when you try it again yourself.
+- docs/COMPARISON.md checked again on 26 December 2026, this time against each
+  project's source code as well as its pages. whyamihere773's app now sorts
+  files you already have; Yuvi9587 has a second app made only for Pawchive;
+  kumono is archived and left the tables. New rows show where other tools are
+  ahead.
+- The README and the website say more exactly what is checked: files from the
+  sites have a SHA-256 to compare with, files from outside hosts do not. The
+  privacy page says what "Where is this from?" sends.
+
+### Fixed
+
+- **Outside links** further down in a long post were missed when a creator was
+  downloaded with neither the post text nor the links saved.
+- The filters of a download were squeezed into each other.
+- A search in a creator's posts said "50 of 50 loaded" while there were more.
+- The filters "Only posts with" and "Skip posts with" find words in the tags of
+  Pawchive posts, too: its lists write them in a form the app did not read.
+- **Phones**: the buttons to paste a link and to queue many showed nothing at
+  all on the pages of a creator, a post and a search. On narrow phones the
+  watchlist had buttons off the screen. With large system text nothing leaves
+  the screen any more.
+- **Cancelled downloads from Mega, Pixeldrain and other hosts** left what they
+  had so far on the disk, and so did failed files of a download taken off the
+  list. ZIP downloads left an empty folder ".pawchive-staging".
+- "Cancel" in the filters of a download kept the changes.
+- All files of a post go into one folder. A post with a long title and a file
+  with a long name got a second, shortened folder.
+- A creator or favorite that could not be looked up was added with its number
+  for a name, for good. Now nothing is added, and it says why.
+- A Dropbox link that does not work any more fails at once as gone, instead of
+  being tried again as if the host were busy.
+- "Download again" in the history gets what that download had: the picked files,
+  its filters and its folder, not all files of the posts.
+- Without a connection the app says that it waits for the network. Lookups, the
+  check of the watchlist and downloads under way waited without a word.
+- The history says in plain words why files failed, and why a download cannot be
+  started again.
+- The watchlist no longer takes an old post for a new one when a newer post was
+  taken down.
+- Of two files with one name that a post has only for a while, one was saved
+  twice and the other never.
+- Search results and recent posts name the creators where the app knows them,
+  instead of their numbers. Statistics and "Organize" know the creators of
+  downloads with posts by several.
+- "Queue many links" says which links it cannot use.
+- "Nothing new" is only said when all files are there, not when some are gone
+  from the site. Times like "40 seconds ago" go on, and the bar of a paused
+  download stays where it was.
+- **Android: saved files show in the gallery** and in other apps' file pickers
+  at once. Before, only a file manager listed them.
+- **Android: "Paste the link I copied"** pastes it. It only opened the keyboard.
+- Android: with a system web view too old to run the app at all (before version
+  92), it says so and closes, instead of leaving a black screen. The bars of
+  the system keep the colors of the theme when Android makes the screen anew.
+- Android: the title bar of a computer window no longer flashes at the start.
+- Android opens links to Discord servers of Kemono with the app. "Download
+  finished" has the app's icon, and its kind has a name in your language in
+  Android's settings.
+- The bar of something that takes its time moves. It stood still at a third
+  before, as if that much were done.
+- The small pictures under the viewer go along with the picture on show.
+- Channels in the watchlist are named whole on phones, a running download shows
+  its title over the whole width, and a tap on words that are cut off, as in the
+  logs, shows them in full.
+- A button pressed with the keyboard keeps the keyboard's place while it works.
+- Nothing typed is lost any more: links that could not be added stay in the
+  field, and so do those typed while others are looked up. A folder template is
+  saved when a shortcut leaves the page.
+- A link or file dropped on an open dialog, or a link pasted behind one, changes
+  nothing. Dropped anywhere else, it never takes the place of the app.
+- The countdown before the computer is shut down stays in sight, with its Cancel,
+  wherever the page is.
+- An export that cannot be written says so, and the table of the history opens
+  in a spreadsheet with every letter right and no title taken for a formula.
+- Browse shows at once when a creator or post was taken off the watchlist or the
+  favorites on another page.
+- The download list of the Power layout pauses and resumes a download that has
+  failed files, too, and the list of failed files has the link of every post.
+- A zoomed picture stays in view when the window changes its size, and a video
+  that cannot be played only says so.
+- Words in the bar at the bottom of a phone and in narrow choices are larger.
+- "Load all" stops when you leave the creator. Space presses the button that has
+  the focus in the picture viewers.
+- Numbers are written as the chosen language does, "1 Posts" and the like are
+  gone, and long words on the download button go on in a second line.
+- After a failed check of a followed creator, an old post that moved up the page
+  is not taken for a new one.
+- Putting files in order follows a library that was copied to another folder.
+- Cancelling a download never touches the unfinished file of another one that
+  has the same link or took over its name.
+- A file of an outside link that was replaced there while its download was
+  paused is fetched anew, not put together from both, and a server that sends
+  only a piece of a file is asked for the rest.
+- Unpacking: a file whose Japanese name ends in 表 or ソ is no longer taken for a
+  folder, the right password is found when the first file is empty, and names
+  cannot hide the ending of a shortcut.
+- An archive with a file that cannot be read any more can be repaired.
+- The watchlist and the queue stay whole when the disk fails just as they are
+  read, and posts a check of the watchlist found are queued at once, so none are
+  lost when the app ends in the middle of it.
+- Restoring a backup leaves a proxy or Tor that is set as it is. Without a word
+  the next request could go out directly before.
+- Android does not copy the app's history and settings to your Google account
+  any more.
+- A post cannot make the app ask an address in your home network, and an archive
+  made to be slow to unpack no longer keeps the app busy.
+- When more than 50 posts of a followed creator were new at once, only the first
+  50 were found on Kemono and Coomer. Up to 500 are now.
+- **The text, links, comments and outside links of a post** are saved when they
+  were wanted only after its files, or failed then, and also when another post
+  has all of its files. They come once, whatever your folders are called later,
+  and not beside a ZIP that has them. (For posts downloaded before this version
+  all of them count as saved.) With very long names they, older versions and ZIP
+  archives went into another folder.
+- The path and the name of a creator could not be read on a light picture. Words
+  that are cut off show themselves in full under the pointer, and a post shows
+  all of its tags.
+- Downloads that only wait are not called running, and a log that cannot be read
+  says so.
+- **Outside links**: MediaFire links that begin with `http://` failed as gone.
+  A word right after a link became part of it, an apostrophe cut it short, and a
+  Google document linked twice was saved twice. One file of a shared folder that
+  is refused no longer keeps the others from coming, and it says when a host
+  gives a file only to a browser.
+- **Phones**: with large system text, rows grow instead of lying on each other. A
+  message with a button took most of the screen, "Allow" was under the button
+  below at the first start, and with the keyboard up on a phone held sideways
+  the field was hidden.
+- Linux: on a desktop without a place for tray icons, closing the window ends the
+  app instead of hiding it where nobody finds it.
+- **A library damaged by the disk** is noticed also when only a part of it is.
+  What can still be read is kept, instead of everything being started anew.
+- "Download them again" for missing files, and for damaged ones, brings them back
+  as they were: loose, in a ZIP or as a comic, and in the folder they were in,
+  whatever the settings are by now.
+- The download window and the free space to keep count from the moment the app
+  starts. Some files were fetched before.
+- Portable mode works for the AppImage and the Mac app: the `data` folder goes
+  beside them.
+- The Library names a creator by their folder when the files are not known.
+- **A post in two downloads at once**, by itself and with its creator, was saved
+  twice. Now one waits for the other, and skips what is there by then.
+- **When one site asks to wait**, the downloads from the others go on. All of
+  them stood still before, for up to five minutes.
+- With "Unpack and delete the ZIP" the same ZIP was fetched again by every later
+  download of its creator, and counted as missing.
+- **When the app is closed in the middle**, a ZIP is still unpacked at the next
+  start, and what was half unpacked, or half moved to another drive, is cleared
+  away. With "Keep both", what was saved in the last seconds came twice.
+- **Settings that cannot be read** when the app starts are tried again. If the
+  disk still fails, nothing connects and nothing is written over them, so a proxy
+  or Tor is not left out without a word.
+- While a large creator downloads, the app writes much less to your disk: the
+  whole list went there every two seconds.
+- A creator or post that could not be looked up is tried again by itself, like
+  files that failed. A list of posts that never ends is left.
+- After the clock was set back, downloads waited for hours. In the nights the
+  clocks change, "opens at" was an hour off.
+- When the disk has no room for the list of downloads, the downloads wait and the
+  app says so. Before, the list was lost when the app was closed.
+- A page like "checking your browser" in place of a post's page counts as a
+  failure that can be tried again, not as a file without a link.
+- "Undo" of "Organize" brings every file back also when the disk refused a write
+  in the middle of the run.
+- **Large backups** can be restored. One of a long history (over 8 MB) was
+  written, but not taken back. On a computer, an export that fails leaves the
+  older file alone.
+- A ZIP or comic whose server cannot be reached waits in the queue and lets
+  others go on. It held its place for up to an hour, for each of its files.
+- An outside host that does not answer is not taken for a missing network.
+- "Organize" and its undo keep track of both files when two posts share one, so
+  the health check does not leave one out. An archive with a page that cannot
+  be read counts as damaged.
+- The watchlist no longer misses a post that came while the site could not be
+  reached.
+- "Shut down when done" waits for a check of the saved files, too.
+- A post saved as a web page (`content.html`) cannot run anything when opened,
+  nor sign in to somebody's network folder on Windows.
+- Keys do nothing on the page behind a dialog or the viewer, and Enter that ends
+  a word of a Japanese, Korean or Chinese keyboard adds nothing yet.
+- "Clear history" could not be read in the light themes. In German, French,
+  Spanish and Japanese the main download button did not fit beside the posts.
+- Help and About say what is so: that the app connects to Kemono, Coomer and the
+  file hosts, too, which files are checked, and what is different on a phone. A
+  backup can have 1 GB, not 128 MB.
+- The translations use one word for one thing, and name pages and buttons as
+  they are called. In Russian "About" was called "About the extension".
+
 ## [2.4.0] - 2026-12-24
 
 ### Added
@@ -991,7 +1268,8 @@ The first version of the desktop app, a private test build.
   and component tests, Playwright interface tests; CI on Windows, macOS and
   Linux.
 
-[Unreleased]: https://github.com/VoxDroid/PawchiveDownloader/compare/v2.4.0...HEAD
+[Unreleased]: https://github.com/VoxDroid/PawchiveDownloader/compare/v2.5.0...HEAD
+[2.5.0]: https://github.com/VoxDroid/PawchiveDownloader/compare/v2.4.0...v2.5.0
 [2.4.0]: https://github.com/VoxDroid/PawchiveDownloader/compare/v2.3.0...v2.4.0
 [2.3.0]: https://github.com/VoxDroid/PawchiveDownloader/compare/v2.2.0...v2.3.0
 [2.2.0]: https://github.com/VoxDroid/PawchiveDownloader/compare/v2.1.2...v2.2.0

@@ -1,10 +1,11 @@
 <script lang="ts">
   import { onDestroy, onMount, tick } from 'svelte';
   import { api } from '../../lib/api';
-  import { saveTextFile, stamp } from '../../lib/files';
+  import { stamp } from '../../lib/files';
   import { describeError } from '../../ui/state/errors';
   import type { LogEntry, LogLevel } from '../../lib/types';
   import { app, onLog, t, updateSettings } from '../../ui/state/app.svelte';
+  import { exportText } from '../../ui/state/save';
   import { toast } from '../../ui/state/toasts.svelte';
   import Button from '../../ui/components/Button.svelte';
   import Empty from '../../ui/components/Empty.svelte';
@@ -49,12 +50,22 @@
       entries = [...entries.slice(-1999), entry];
     }),
   );
-  onMount(async () => {
-    const before = await api.getLogs();
-    // A line written while these were read is in both.
-    const known = new Set(before.map((e) => e.id));
-    entries = [...before, ...entries.filter((e) => !known.has(e.id))];
-  });
+  let loading = $state(true);
+  let failed = $state('');
+  async function load() {
+    loading = true;
+    failed = '';
+    try {
+      const before = await api.getLogs();
+      // A line written while these were read is in both.
+      const known = new Set(before.map((e) => e.id));
+      entries = [...before, ...entries.filter((e) => !known.has(e.id))];
+    } catch (e) {
+      failed = describeError(e);
+    }
+    loading = false;
+  }
+  onMount(() => void load());
 
   $effect(() => {
     if (!follow) return;
@@ -79,8 +90,12 @@
   }
 
   async function clear() {
-    await api.clearLogs();
-    entries = [];
+    try {
+      await api.clearLogs();
+      entries = [];
+    } catch (e) {
+      toast(describeError(e), 'error');
+    }
   }
 
   // One formatter for every row: making one per row is slow.
@@ -102,12 +117,7 @@
     <Button
       icon="export"
       disabled={!shown.length}
-      onclick={() =>
-        void saveTextFile(
-          `pawchive-downloader-${stamp()}.log`,
-          `${formatLog(shown)}\n`,
-          t('common.export'),
-        )}
+      onclick={() => void exportText(`pawchive-downloader-${stamp()}.log`, `${formatLog(shown)}\n`)}
     >
       {t('common.save')}
     </Button>
@@ -165,7 +175,13 @@
       </div>
     {/snippet}
     {#snippet empty()}
-      <Empty compact icon="logs" title={t('logs.empty')} />
+      {#if failed}
+        <Empty compact icon="error" title={t('common.loadFailed')} body={failed}>
+          <Button icon="retry" onclick={load}>{t('common.retry')}</Button>
+        </Empty>
+      {:else}
+        <Empty compact icon="logs" title={loading ? t('common.loading') : t('logs.empty')} />
+      {/if}
     {/snippet}
   </VirtualList>
 </div>
@@ -236,7 +252,7 @@
   }
   .lvl {
     flex: none;
-    width: 56px;
+    min-width: 56px;
     text-transform: uppercase;
     font-weight: 700;
     color: var(--text-dim);

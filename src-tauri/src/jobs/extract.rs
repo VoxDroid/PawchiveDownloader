@@ -25,8 +25,24 @@ pub fn folder_for(archive: &Path) -> PathBuf {
     let stem = archive
         .file_stem()
         .map(|s| s.to_string_lossy().into_owned())
+        // (`...zip` would be the folder above.)
+        .filter(|s| !s.trim_matches('.').is_empty())
         .unwrap_or_else(|| "archive".into());
     archive.with_file_name(stem)
+}
+
+/// Whether a saved file is still there. A ZIP that was unpacked and deleted is,
+/// as long as its folder is.
+pub fn is_there(file: &Path) -> bool {
+    file.exists() || is_unpacked(file)
+}
+
+/// Whether only the folder of an archive is left.
+pub fn is_unpacked(file: &Path) -> bool {
+    let zip = file
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("zip"));
+    zip && !file.exists() && folder_for(file).is_dir()
 }
 
 /// An entry's path as the archive's maker meant it. Names not marked UTF-8
@@ -78,12 +94,29 @@ fn open_entry<'a>(
     }
 }
 
+/// What the names of the files begin with that this run of the app unpacks.
+fn part_mark() -> String {
+    format!(".unpacking-{}-", std::process::id())
+}
+
 /// The name of the file being unpacked, until it is whole: one of its own for
 /// each archive, should two go to one folder.
 fn part_name() -> String {
     static UNPACKED: AtomicU32 = AtomicU32::new(0);
     let n = UNPACKED.fetch_add(1, Ordering::Relaxed);
-    format!(".unpacking-{n}.part")
+    format!("{}{n}.part", part_mark())
+}
+
+/// Deletes what an app that was closed in the middle left half unpacked.
+fn clear_parts(folder: &Path) {
+    let ours = part_mark();
+    for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let part = name.starts_with(".unpacking-") && name.ends_with(".part");
+        if part && !name.starts_with(&ours) {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
 }
 
 /// Gives an unpacked file its name, or the first free numbered one: a file
@@ -91,7 +124,8 @@ fn part_name() -> String {
 /// name is the same on this system) is never replaced. The same file is not
 /// kept twice.
 fn place(part: &Path, out: &Path) -> io::Result<()> {
-    place_among(part, out, 10_000)
+    // (No real archive has so many of one name.)
+    place_among(part, out, 500)
 }
 
 /// `place`, trying `names` names.
@@ -101,7 +135,9 @@ fn place_among(part: &Path, out: &Path, names: u32) -> io::Result<()> {
         if fs::symlink_metadata(&to).is_err() {
             return fs::rename(part, &to);
         }
-        if same_content(part, &to).unwrap_or(false) {
+        // (Reads both files: an archive made to have hundreds of files of one
+        // name and size would keep it busy for hours.)
+        if n < 20 && same_content(part, &to).unwrap_or(false) {
             return fs::remove_file(part);
         }
     }
@@ -110,8 +146,8 @@ fn place_among(part: &Path, out: &Path, names: u32) -> io::Result<()> {
 
 fn same_content(a: &Path, b: &Path) -> io::Result<bool> {
     let (mut a, mut b) = (fs::File::open(a)?, fs::File::open(b)?);
-    let left = a.metadata()?.len();
-    if b.metadata()?.len() != left {
+    let (left, there) = (a.metadata()?.len(), b.metadata()?);
+    if !there.is_file() || there.len() != left {
         return Ok(false);
     }
     same_bytes(&mut a, &mut b, left)
@@ -150,15 +186,22 @@ fn extract_within(
     if zip.len() > max_entries {
         return Err(io::Error::other("too many entries"));
     }
-    // Find a password that opens the first encrypted entry.
+    // Find a password that opens the smallest encrypted entry. (An empty one
+    // seems to open with any.)
     let mut password: Option<String> = None;
-    let encrypted =
-        (0..zip.len()).find(|&i| zip.by_index_raw(i).map(|f| f.encrypted()).unwrap_or(false));
+    let encrypted = (0..zip.len())
+        .filter_map(|i| {
+            let entry = zip.by_index_raw(i).ok().filter(|f| f.encrypted())?;
+            Some((entry.size() == 0, entry.size(), i))
+        })
+        .min()
+        .map(|(_, _, i)| i);
     if let Some(i) = encrypted {
         let found = passwords.iter().find(|p| {
             open_entry(&mut zip, i, Some(p.as_str()))
-                .and_then(|mut f| {
-                    io::copy(&mut f, &mut io::sink()).map_err(zip::result::ZipError::Io)
+                .and_then(|f| {
+                    io::copy(&mut f.take(max_total), &mut io::sink())
+                        .map_err(zip::result::ZipError::Io)
                 })
                 .is_ok()
         });
@@ -169,6 +212,7 @@ fn extract_within(
     }
     let target = folder_for(archive);
     fs::create_dir_all(&target)?;
+    clear_parts(&target);
     let part = target.join(part_name());
     let mut total = 0u64;
     for i in 0..zip.len() {
@@ -177,7 +221,8 @@ fn extract_within(
         let Some(out) = entry_path(&name).and_then(|relative| inside(&target, &relative)) else {
             continue;
         };
-        if entry.is_dir() || name.ends_with('/') || name.ends_with('\\') {
+        // (By the name as it is meant: the last byte of 表 in Shift-JIS is a \.)
+        if name.ends_with(['/', '\\']) {
             fs::create_dir_all(&out)?;
             continue;
         }
@@ -385,6 +430,45 @@ mod tests {
         assert_eq!(entry_name(&raw, Some("a?")), "a?");
         assert_eq!(entry_name(&raw, None), "a\u{FFFD}");
         assert_eq!(folder_for(Path::new("..")), Path::new("..").join("archive"));
+        assert_eq!(folder_for(Path::new("a/...zip")), Path::new("a/archive"));
+    }
+
+    /// A Shift-JIS name can end in a byte that is a backslash elsewhere (表).
+    #[test]
+    fn a_file_whose_name_ends_like_a_folder_is_a_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let archive = dir.path().join("a.zip");
+        let mut w = zip::ZipWriter::new(fs::File::create(&archive).unwrap());
+        w.start_file("xy", SimpleFileOptions::default()).unwrap();
+        w.write_all(b"text").unwrap();
+        w.finish().unwrap();
+        let mut bytes = fs::read(&archive).unwrap();
+        while let Some(at) = bytes.windows(2).position(|b| b == b"xy") {
+            bytes[at..at + 2].copy_from_slice(&[0x95, 0x5C]);
+        }
+        fs::write(&archive, bytes).unwrap();
+        extract_zip(&archive, &[]).unwrap();
+        assert_eq!(fs::read(dir.path().join("a/表")).unwrap(), b"text");
+    }
+
+    /// An empty file opens with any password, so it does not tell which fits.
+    #[test]
+    fn an_empty_file_does_not_choose_the_password() {
+        let dir = tempfile::tempdir().unwrap();
+        let archive = dir.path().join("a.zip");
+        let mut w = zip::ZipWriter::new(fs::File::create(&archive).unwrap());
+        for (name, body) in [("empty", ""), ("long", "a longer text"), ("short", "text")] {
+            let options =
+                SimpleFileOptions::default().with_aes_encryption(zip::AesMode::Aes256, "right");
+            w.start_file(name, options).unwrap();
+            w.write_all(body.as_bytes()).unwrap();
+        }
+        w.finish().unwrap();
+        let passwords = ["wrong".to_string(), "right".to_string()];
+        let done = extract_zip(&archive, &passwords).unwrap();
+        assert_eq!(done, Extracted::Done(dir.path().join("a")));
+        let long = fs::read(dir.path().join("a/long")).unwrap();
+        assert_eq!(long, b"a longer text");
     }
 
     #[test]
@@ -474,6 +558,55 @@ mod tests {
         assert_eq!(fs::read(&part).unwrap(), b"new");
         place_among(&part, &out, 3).unwrap();
         assert_eq!(fs::read(dir.path().join("a (2).txt")).unwrap(), b"new");
+    }
+
+    #[test]
+    fn only_the_folder_of_an_archive_stands_for_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let [zip, picture] = ["a.ZIP", "b.png"].map(|name| dir.path().join(name));
+        for folder in ["a", "b"] {
+            fs::create_dir(dir.path().join(folder)).unwrap();
+        }
+        assert!(is_there(&zip) && is_unpacked(&zip));
+        assert!(!is_there(&picture) && !is_unpacked(&picture));
+        fs::write(&zip, "z").unwrap();
+        assert!(is_there(&zip) && !is_unpacked(&zip));
+    }
+
+    /// The app was closed while it unpacked: what is half there goes, but not
+    /// what this one is unpacking, nor files of the user.
+    #[test]
+    fn what_was_left_half_unpacked_is_deleted() {
+        let dir = tempfile::tempdir().unwrap();
+        let ours = part_name();
+        for name in [
+            ".unpacking-0-3.part",
+            ".unpacking-7.part",
+            &ours,
+            ".unpacking-0-3.txt",
+        ] {
+            fs::write(dir.path().join(name), "x").unwrap();
+        }
+        clear_parts(dir.path());
+        clear_parts(&dir.path().join("none"));
+        let left = |name: &str| dir.path().join(name).exists();
+        assert!(!left(".unpacking-0-3.part") && !left(".unpacking-7.part"));
+        assert!(left(&ours) && left(".unpacking-0-3.txt"));
+    }
+
+    #[test]
+    fn only_the_first_files_of_a_name_are_compared() {
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("a.txt");
+        for n in 0..=20 {
+            fs::write(numbered(&out, n), format!("file {n:02}")).unwrap();
+        }
+        let part = dir.path().join("x.part");
+        for (text, kept) in [("file 19", false), ("file 20", true)] {
+            fs::write(&part, text).unwrap();
+            place(&part, &out).unwrap();
+            assert_eq!(dir.path().join("a (21).txt").exists(), kept, "{text}");
+        }
     }
 
     #[test]

@@ -10,7 +10,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use axum::extract::{Path as UrlPath, State};
-use axum::http::{HeaderMap, HeaderValue, Method, StatusCode};
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -310,12 +310,33 @@ fn router(bridge: Arc<Bridge>, core: Arc<Core>) -> Router {
         .with_state(Ctx { bridge, core })
 }
 
-async fn hello(State(ctx): State<Ctx>, headers: HeaderMap) -> Response {
+/// Any program could answer on these ports. So the extension asks with a
+/// random text first, and only gives its token to whom knows (the hash of) it.
+/// A proof is for one port: a program on another one that passes the question
+/// on gets nothing it could show for itself.
+fn proofs_of(pairings: &[Pairing], nonce: &str, port: Option<u16>) -> Vec<String> {
+    if !(32..=128).contains(&nonce.len()) || !nonce.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return vec![];
+    }
+    let port = port.unwrap_or_default();
+    let proof = |p: &Pairing| hash(&format!("{nonce}:{port}:{}", p.token_hash));
+    pairings.iter().map(proof).collect()
+}
+
+async fn hello(State(ctx): State<Ctx>, uri: Uri, headers: HeaderMap) -> Response {
     let paired = Bridge::check_token(&ctx.core, &headers);
+    let nonce = uri.query().and_then(|q| q.strip_prefix("nonce="));
+    let port = ctx.bridge.inner.lock().port;
+    let proofs = proofs_of(
+        &Bridge::pairings(&ctx.core),
+        nonce.unwrap_or_default(),
+        port,
+    );
     Json(serde_json::json!({
         "app": "Pawchive Downloader",
         "version": env!("CARGO_PKG_VERSION"),
         "paired": paired,
+        "proofs": proofs,
     }))
     .into_response()
 }
@@ -415,6 +436,12 @@ fn only_public_targets(post: &mut crate::pawchive::types::Post) {
     }
     post.links
         .retain(|l| is_public_http_url(l) && detect(l).is_some());
+    // An embedded video is no part of the text. Its page counts as a link of
+    // the post, as it does for posts the app reads itself.
+    post.embed.take_if(|e| !is_public_http_url(&e.url));
+    if let Some(embed) = post.embed.as_ref().filter(|e| !post.links.contains(&e.url)) {
+        post.links.push(embed.url.clone());
+    }
     post.files
         .retain(|f| f.url.as_deref().is_none_or(is_public_http_url));
     for file in &mut post.files {
@@ -454,6 +481,8 @@ struct WatchBody {
     service: String,
     creator_id: String,
     #[serde(default)]
+    tag: Option<String>,
+    #[serde(default)]
     name: String,
 }
 
@@ -476,13 +505,18 @@ async fn watch(
     {
         return error(StatusCode::BAD_REQUEST, "bad-creator");
     }
+    // A tag cut short would be another tag.
+    let tag = body.tag.as_deref().map(str::trim).filter(|t| !t.is_empty());
+    if tag.is_some_and(|t| t.chars().count() > 200) {
+        return error(StatusCode::BAD_REQUEST, "bad-tag");
+    }
     let name: String = body.name.trim().chars().take(200).collect();
     let name = if name.is_empty() {
         creator_id.to_string()
     } else {
         name
     };
-    match ctx.core.watcher.add(service, creator_id, &name) {
+    match ctx.core.watcher.add(service, creator_id, tag, &name) {
         Ok(added) => Json(serde_json::json!({ "added": added })).into_response(),
         Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, &e),
     }
@@ -550,6 +584,7 @@ mod tests {
             url: url.map(str::to_string),
             thumbnail_url: thumb.map(str::to_string),
             preview_only: false,
+            temp_url: None,
             category: FileCategory::Image,
         }
     }
@@ -603,8 +638,27 @@ mod tests {
             // What a caller claims: replaced by what the text says.
             links: vec!["http://10.0.0.1/x.zip".into()],
             passwords: vec![],
+            embed: None,
         };
         let mut bare = post.clone();
+        // A video embedded in the post is kept, and is a link of it once.
+        let video = |url: &str| crate::pawchive::types::Embed {
+            url: url.into(),
+            title: Some("Film".into()),
+        };
+        for (url, kept) in [
+            ("https://vimeo.com/1", true),
+            ("https://files.catbox.moe/pack.zip", true),
+            ("http://127.0.0.1/x", false),
+            ("javascript:alert(1)", false),
+        ] {
+            let mut filmed = post.clone();
+            filmed.embed = Some(video(url));
+            only_public_targets(&mut filmed);
+            assert_eq!(filmed.embed.is_some(), kept, "{url}");
+            let listed = filmed.links.iter().filter(|l| *l == url).count();
+            assert_eq!(listed, usize::from(kept), "{url}");
+        }
         only_public_targets(&mut post);
         assert_eq!(
             post.links,
@@ -741,6 +795,27 @@ mod tests {
         assert_eq!(paired[1].name.len(), 60);
         assert!(!format!("{paired:?}").contains(&token[7..]), "only hashes");
 
+        // It shows that it knows them without being given one.
+        let nonce = "ab".repeat(32);
+        let port = bridge.status(&core).port.unwrap_or_default();
+        let (_, _, told) = send(get(&format!("hello?nonce={nonce}"))).await;
+        assert_eq!(
+            (&told["paired"], told["proofs"].as_array().unwrap().len()),
+            (&json!(false), 2)
+        );
+        assert_eq!(
+            told["proofs"][0],
+            hash(&format!("{nonce}:{port}:{}", hash(&token[7..])))
+        );
+        for odd in ["", "?nonce=ab", "?nonce=zz"] {
+            assert_eq!(
+                send(get(&format!("hello{odd}"))).await.2["proofs"],
+                json!([])
+            );
+        }
+        let odd = "hello?nonce=".to_string() + &"g".repeat(64);
+        assert_eq!(send(get(&odd)).await.2["proofs"], json!([]));
+
         // When it was last seen is noted, but not on every call.
         let seen = |at: Option<i64>| {
             let mut list = Bridge::pairings(&core);
@@ -819,6 +894,7 @@ mod tests {
             json!({ "service": "", "creatorId": "7" }),
             json!({ "service": "patreon", "creatorId": "7".repeat(101) }),
             json!({ "service": "patreon", "creatorId": "../7" }),
+            json!({ "service": "patreon", "creatorId": "7", "tag": "t".repeat(201) }),
         ] {
             assert_eq!(watch(bad).await.0, 400);
         }
@@ -826,8 +902,12 @@ mod tests {
         assert_eq!(watch(creator.clone()).await.2["added"], false);
         let named = json!({ "service": "patreon", "creatorId": "8", "name": " Aster " });
         watch(named).await;
-        let names: Vec<String> = core.watcher.list().into_iter().map(|w| w.name).collect();
-        assert!(names.contains(&"7".to_string()) && names.contains(&"Aster".to_string()));
+        for (tag, added) in [("Fan Art", true), (" fan art ", false), (" ", false)] {
+            let tagged = json!({ "service": "patreon", "creatorId": "8", "tag": tag });
+            assert_eq!(watch(tagged).await.2["added"], added, "{tag}");
+        }
+        let names: Vec<String> = core.watcher.list().iter().map(|w| w.title()).collect();
+        assert_eq!(names, ["7", "Aster", "8 #Fan Art"]);
 
         // Unpairing forgets this browser only.
         let leave = post("unpair").header("authorization", &second);

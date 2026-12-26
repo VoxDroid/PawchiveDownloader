@@ -363,9 +363,9 @@ test.describe('its posts', () => {
     await box.press('Enter');
     const posts = page.locator('.posts');
     await expect(posts).toContainText('Loading');
-    await expect(posts).not.toContainText('No posts match');
+    await expect(posts).not.toContainText('No posts here');
     await come();
-    await expect(posts).toContainText('No posts match');
+    await expect(posts).toContainText('No posts here');
     await expect(posts).not.toContainText('Loading');
   });
 
@@ -387,7 +387,7 @@ test.describe('its posts', () => {
     await answer(page, { get_creator_posts: page5({ full: true }) });
     await search.fill('fog');
     await search.press('Enter');
-    await expect(loaded).toHaveText('5 of 5 loaded');
+    await expect(loaded).toHaveText('5 posts loaded so far');
     await page.getByRole('button', { name: 'Load all' }).click();
     await expect(page.getByText('Loading posts, 5 so far')).toBeVisible();
     await page.getByRole('button', { name: 'Stop', exact: true }).click();
@@ -401,7 +401,7 @@ test.describe('its posts', () => {
     await answer(page, { get_creator_posts: { fail: 'timed out' } });
     await page.getByRole('button', { name: 'Load all' }).click();
     await expect(page.locator('.toast.error')).toBeVisible();
-    await expect(loaded).toHaveText('5 of 5 loaded');
+    await expect(loaded).toHaveText('5 posts loaded so far');
   });
 
   test('show even when the site sends one twice, and stay in sight when filtered', async ({
@@ -514,8 +514,14 @@ test.describe('the download bar', () => {
       await dialog.getByRole('textbox', { name }).press('Enter');
     };
     await add('Only posts with', 'fog');
-    await dialog.getByRole('button', { name: 'Close' }).last().click();
-    await expect(bar.locator('.word .count')).toHaveText('1');
+    // One word or all of them is a question for several words only.
+    const match = dialog.getByRole('radiogroup', { name: 'How many of the words' });
+    await expect(match).toHaveCount(0);
+    await add('Only posts with', 'sea');
+    await match.getByRole('radio', { name: 'All of them' }).click();
+    await expect(dialog.getByPlaceholder('All of these words')).toBeVisible();
+    await dialog.getByRole('button', { name: 'Apply' }).click();
+    await expect(bar.locator('.word .count')).toHaveText('2');
     // Folded away, what differs from usual is still said.
     await bar.getByRole('button', { name: 'More options' }).click();
     await expect(bar.locator('.set')).toContainText('ZIP archive, ');
@@ -528,13 +534,27 @@ test.describe('the download bar', () => {
     expect(options).toMatchObject({
       mode: 'zip',
       downloadDir: 'D:/a very long folder name/that does not fit/into the bar',
-      filter: { keywords: ['fog'] },
+      filter: { keywords: ['fog', 'sea'], allKeywords: true },
     });
     // Back to the rules of Settings.
     await bar.getByRole('button', { name: 'File filters' }).click();
     await dialog.getByRole('button', { name: 'Use the settings again' }).click();
-    await page.keyboard.press('Escape');
+    await dialog.getByRole('button', { name: 'Apply' }).click();
     await expect(bar.locator('.word .count')).toHaveCount(0);
+  });
+
+  test('a list of the file links is saved instead of the files', async ({ page }) => {
+    await show(page);
+    await more(page);
+    const bar = page.locator('footer.bar');
+    await expect(bar.getByText('Saves a text file with the address')).toHaveCount(0);
+    await bar.getByRole('radio', { name: 'Link list' }).click();
+    await expect(bar.getByText('Saves a text file with the address')).toBeVisible();
+    await bar.getByRole('radio', { name: 'Comic book' }).click();
+    await expect(bar.getByText('One comic book file (CBZ) for each post')).toBeVisible();
+    await bar.getByRole('radio', { name: 'Link list' }).click();
+    await go(page).click();
+    await expect.poll(() => queued(page)).toMatchObject([{ options: { mode: 'links' } }]);
   });
 
   test('follows a default changed in Settings, and keeps the choices made', async ({ page }) => {
@@ -572,7 +592,7 @@ test.describe('the recent posts', () => {
 
   test('say whose they are in the table, too', async ({ page }) => {
     await recent(page, { get_settings: { patch: { postView: 'table' } } });
-    await expect(page.getByRole('option').first().locator('.by')).toHaveText('48151623');
+    await expect(page.getByRole('option').first().locator('.by')).toHaveText('Aster Vale');
   });
 
   test('are searched, picked and downloaded together', async ({ page }) => {
@@ -582,9 +602,11 @@ test.describe('the recent posts', () => {
     await more(page);
     await page.locator('footer.bar').getByRole('button', { name: 'File filters' }).click();
     await expect(page.getByRole('dialog')).toContainText('For this download only');
-    await page.getByRole('dialog').getByRole('button', { name: 'Close' }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Apply' }).click();
+    const loaded = list(page).locator('.bar .mono-num');
+    const first = await loaded.textContent();
     await list(page).getByRole('button', { name: 'Load 50 more' }).click();
-    await expect(list(page).locator('.bar .mono-num')).not.toHaveText('50 of 50 loaded');
+    await expect(loaded).not.toHaveText(first!);
     await list(page).getByRole('button', { name: 'Select all' }).click();
     await list(page).getByRole('button', { name: 'Select none' }).click();
     await expect(go(page)).toBeDisabled();
@@ -605,6 +627,61 @@ test.describe('the recent posts', () => {
     await search.fill('');
     await search.press('Enter');
     await expect(list(page).getByRole('heading')).toHaveText('Recent posts');
+  });
+
+  test('of a creator the app does not know have the number', async ({ page }) => {
+    const unknown = { ...POSTS[0], creatorId: '999000' };
+    await recent(page, {
+      get_recent_posts: { value: { posts: [unknown], downloaded: [], names: {} } },
+    });
+    await expect(list(page)).toContainText('999000');
+  });
+
+  test('that a search finds are downloaded without picking them', async ({ page }) => {
+    await recent(page, { get_settings: { patch: { postView: 'list' } } });
+    const search = list(page).getByRole('textbox', { name: 'Search all posts' });
+    await search.fill('fog');
+    await search.press('Enter');
+    const all = page.getByRole('button', { name: 'Download the results', exact: true });
+    await all.click();
+    const ask = page.getByRole('dialog');
+    await expect(ask).toContainText('on Pawchive, by any creator');
+    await expect(ask).toContainText(/The search finds \d+ posts in all/);
+    await ask.getByRole('button', { name: 'Cancel' }).click();
+    await expect(ask).toHaveCount(0);
+    expect(await queued(page)).toEqual([]);
+
+    // Few results: no more are offered than it takes.
+    const answerWith = (more: object) =>
+      answer(page, { get_recent_posts: { value: { posts: POSTS, downloaded: [], ...more } } });
+    await answerWith({ total: 60, full: true });
+    await list(page).getByRole('radio', { name: 'Coomer' }).click();
+    const loaded = list(page).locator('.bar .mono-num');
+    await expect(loaded).toHaveText(`${POSTS.length} of 60 loaded`);
+    await all.click();
+    await expect(ask.getByRole('radio')).toHaveText(['50', '100']);
+    await ask.getByRole('button', { name: 'Cancel' }).click();
+    await answerWith({ total: 60 });
+    await list(page).getByRole('radio', { name: 'Pawchive' }).click();
+    await expect(loaded).toHaveText(`${POSTS.length} of ${POSTS.length} loaded`);
+
+    // Not every site says how many there are.
+    await answerWith({ full: true });
+    await list(page).getByRole('radio', { name: 'Kemono' }).click();
+    await expect(loaded).toHaveText(`${POSTS.length} posts loaded so far`);
+    await all.click();
+    await expect(ask).toContainText('on Kemono, by any creator');
+    await expect(ask).not.toContainText('in all');
+    await ask.getByRole('radio', { name: '250' }).click();
+    await ask.getByRole('button', { name: 'Download the first 250' }).click();
+    await expect
+      .poll(() => queued(page))
+      .toMatchObject([{ kind: 'search', site: 'kemono', query: 'fog', limit: 250 }]);
+    await expect(page.getByText('Queued the results for "fog"')).toBeVisible();
+    // With some picked, it is about those.
+    await page.getByRole('option').first().click();
+    await expect(all).toHaveCount(0);
+    await expect(go(page)).toHaveText('Download 1 post');
   });
 
   test('come from each site; a late answer of the one before is dropped', async ({ page }) => {
@@ -751,3 +828,158 @@ test.describe('the creator search', () => {
     await expect(results(page).getByRole('listitem').first()).toBeVisible();
   });
 });
+
+test('a tag shows and downloads only the posts with it', async ({ page }) => {
+  await show(page);
+  const tagged = page.locator('.tagged');
+  await expect(tagged).toHaveCount(0);
+  await answer(page, { get_creator_posts: page5({ posts: [POSTS[1]] }) });
+  const link = page.locator('.linkbar input');
+  await link.fill(`${CREATOR}?tag=Fan%20Art`);
+  await link.press('Enter');
+  await expect(tagged).toContainText('Posts tagged #Fan Art');
+  await expect(row(page, 'Bravo')).toBeVisible();
+  const last = async () => (await calls(page, 'get_creator_posts')).at(-1);
+  expect(await last()).toMatchObject({ tag: 'Fan Art', query: null });
+  // What is shown is what is downloaded.
+  const matching = go(page).filter({ hasText: 'Download matching posts' });
+  await matching.click();
+  await expect.poll(() => queued(page)).toMatchObject([{ tag: 'Fan Art', query: null }]);
+  // It can be followed without the rest.
+  await page.getByRole('button', { name: 'Watch this tag' }).click();
+  await expect(toast(page, 'Aster Vale #Fan Art')).toBeVisible();
+  expect((await calls(page, 'add_watch')).at(-1)).toMatchObject({ tag: 'Fan Art' });
+  await page.getByRole('button', { name: 'Watching' }).filter({ visible: true }).click();
+  expect((await calls(page, 'remove_watch')).at(-1)).toEqual({
+    keys: ['patreon:48151623?fan art'],
+  });
+  // All of them are one button away: the page opened before is still there.
+  await tagged.getByRole('button', { name: 'Show all posts' }).click();
+  await expect(tagged.filter({ visible: true })).toHaveCount(0);
+  await expect(row(page, 'Alpha').filter({ visible: true })).toBeVisible();
+  await expect(link).toHaveValue(CREATOR);
+  // The start remembers the tag as a place of its own.
+  await page.goto('/');
+  await expect(page.getByText('Aster Vale #Fan Art')).toBeVisible();
+});
+
+test('a Discord server opens like a creator, with its channels', async ({ page }) => {
+  const SERVER = 'https://kemono.cr/discord/server/9';
+  const message = (id: string, title: string, channel: string) =>
+    post(id, title, '05', [file(1)], {
+      service: 'discord@kemono',
+      creatorId: '9',
+      tags: [channel],
+      url: `${SERVER}/${id.replace('-', '#')}`,
+    });
+  await show(page);
+  const creator = {
+    id: '9',
+    service: 'discord@kemono',
+    name: "Cat's den",
+    publicId: null,
+    url: SERVER,
+    iconUrl: PNG,
+    bannerUrl: PNG,
+    updated: null,
+    postCount: null,
+    channels: [
+      { id: '11', name: 'art' },
+      { id: '12', name: 'sketches' },
+    ],
+  };
+  await answer(page, {
+    get_creator: { value: { creator, watched: false, favorite: false } },
+    get_creator_posts: page5({ posts: [message('11-1000', 'Finished', 'art')], downloaded: [] }),
+  });
+  const link = page.locator('.linkbar input');
+  const visit = async (url: string) => {
+    await link.fill(url);
+    await link.press('Enter');
+  };
+  const channel = page.getByRole('combobox', { name: 'Channel' }).filter({ visible: true });
+  const watch = page.getByRole('button', { name: 'Watch this channel' }).filter({ visible: true });
+  await visit(SERVER);
+  await expect(channel).toHaveValue('');
+  await expect(row(page, 'Finished')).toBeVisible();
+  // New messages turn up in any channel: only one can be followed.
+  await expect(page.getByRole('button', { name: /^Watch/ }).filter({ visible: true })).toHaveCount(
+    0,
+  );
+  await channel.selectOption('sketches');
+  await expect(link).toHaveValue(`${SERVER}?tag=sketches`);
+  await expect(channel).toHaveValue('sketches');
+  expect((await calls(page, 'get_creator_posts')).at(-1)).toMatchObject({ tag: 'sketches' });
+  await watch.click();
+  await expect(toast(page, "Cat's den #sketches")).toBeVisible();
+  expect((await calls(page, 'add_watch')).at(-1)).toMatchObject({ tag: 'sketches' });
+  // A link has the channel's id: people see its name.
+  await visit(`${SERVER}/11`);
+  await expect(channel).toHaveValue('art');
+  await go(page).filter({ visible: true }).filter({ hasText: 'Download' }).click();
+  await expect.poll(() => queued(page)).toMatchObject([{ creatorId: '9', tag: 'art' }]);
+});
+
+test('pages without a post are passed over, a few at a time', async ({ page }) => {
+  await show(page);
+  await answer(page, { get_creator_posts: page5({ posts: [], downloaded: [], full: true }) });
+  const link = page.locator('.linkbar input');
+  await link.fill(`${CREATOR}?tag=rare`);
+  await link.press('Enter');
+  const rare = async () =>
+    (await calls(page, 'get_creator_posts')).filter((c) => c.tag === 'rare').map((c) => c.offset);
+  await expect.poll(rare).toEqual([0, 50, 100, 150, 200]);
+  await answer(page, { get_creator_posts: page5({ posts: [POSTS[1]], full: true }) });
+  await page.getByRole('button', { name: 'Load 50 more' }).filter({ visible: true }).click();
+  await expect(row(page, 'Bravo').filter({ visible: true })).toBeVisible();
+  expect((await rare()).at(-1)).toBe(250);
+});
+
+/** The labels and fields of the filters that lie over each other. */
+const overlapping = (page: Page) =>
+  page.locator('.editor').evaluate((editor) => {
+    const parts = [...editor.querySelectorAll('.label, input, select, button, .hint')].filter(
+      (el) => el.checkVisibility() && !el.parentElement!.closest('button'),
+    );
+    const found: string[] = [];
+    const name = (el: Element) => el.textContent!.trim() || el.getAttribute('aria-label');
+    parts.forEach((one, i) => {
+      const a = one.getBoundingClientRect();
+      for (const other of parts.slice(i + 1)) {
+        if (one.contains(other) || other.contains(one)) continue;
+        const b = other.getBoundingClientRect();
+        if (
+          Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1 &&
+          Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1
+        )
+          found.push(`${name(one)} / ${name(other)}`);
+      }
+    });
+    return { parts: parts.length, found };
+  });
+
+for (const size of [null, { width: 900, height: 600 }]) {
+  const where = size ? `${size.width}x${size.height}` : 'the usual size';
+  test(`nothing in the filters lies over something else at ${where}`, async ({ page }) => {
+    if (size) await page.setViewportSize(size);
+    await show(page);
+    // (A small window names the button otherwise.)
+    await page
+      .locator('footer.bar')
+      .getByRole('button', { name: /(More|Download) options/ })
+      .click();
+    await page.locator('footer.bar').getByRole('button', { name: 'File filters' }).click();
+    const dialog = page.getByRole('dialog');
+    const words = dialog.getByRole('textbox', { name: 'Only posts with' });
+    for (const word of ['fog', 'sea']) {
+      await words.fill(word);
+      await words.press('Enter');
+    }
+    await expect(dialog.getByRole('radiogroup', { name: 'How many of the words' })).toBeVisible();
+    // Once it has finished coming in.
+    await page.waitForTimeout(500);
+    const { parts, found } = await overlapping(page);
+    expect(parts).toBeGreaterThan(12);
+    expect(found).toEqual([]);
+  });
+}
