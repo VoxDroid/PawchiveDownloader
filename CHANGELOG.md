@@ -6,6 +6,20 @@ All notable changes to Pawchive Downloader. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Moving to another computer or phone.** "Organize downloaded files" can now
+  only remember the files where they are, without moving or changing any: the
+  app then knows them, and posts that have all of their files count as
+  downloaded. A run of moves remembers the files that were in their places
+  already. On Android, where nothing is moved, the tool is on the Tools page as
+  "Files you brought along".
+- **A backup has the record of what you downloaded**: downloaded files and
+  their copies, downloaded posts, which texts were saved and what you opened.
+  Copy your download folder over, then restore: the app says how many of the
+  files it found. A file is taken only when it is there, a record that is right
+  is never replaced, and older versions can still read the backup.
+
 ## [2.5.0] - 2026-12-26
 
 ### Added

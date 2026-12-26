@@ -36,7 +36,9 @@ notifications are on (Settings > Background and permissions).
 Your downloads go to the folder you choose.
 
 A backup or an exported settings file has everything in it as it is set, also
-the address of a proxy with its password. Keep it to yourself.
+the address of a proxy with its password. A backup also says what you
+downloaded and opened: post titles, file names and their folders under the
+download folder. Keep it to yourself.
 
 ## Who the app talks to
 

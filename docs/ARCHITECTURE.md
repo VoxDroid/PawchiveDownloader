@@ -23,7 +23,7 @@ Linux, Android System WebView on Android) and talks to the core through typed co
                                              |-- store/           SQLite library
                                              |-- gallery.rs       the Library and the pdl-media protocol
                                              |-- library.rs       statistics, missing-file check
-                                             |-- organize.rs      Tools: organize downloaded files, undo
+                                             |-- organize.rs      Tools: organize or remember downloaded files, undo
                                              |-- health.rs        Tools: check saved files, repair damaged ones
                                              |-- moving.rs        Tools: move creators to another site
                                              |-- pdf/             Tools: PDFs of saved pictures
@@ -120,6 +120,16 @@ when opening stops the app as before, so a locked library is never set
 aside. Settings that cannot be read are not taken for settings never made: after a
 few tries the app starts without any connection (there may be a proxy) and
 refuses to save settings over them.
+
+**`store/carry.rs`** is for moving to another device. Files that are here already
+are noted where they are (by Organize's "only remember them"), and a backup
+carries the record of files, copies, downloaded posts, saved texts and read
+marks. Both keep a record whose file is there, and a post counts as downloaded
+only when none of its files is missing. In a backup paths are relative to the
+download folder, with `/`; what is restored is not trusted (no absolute path,
+no `..`, no name a system refuses) and a file is taken only when it is there.
+The rows are written as they are read from the database, and folders are read
+once each, so a library of 200,000 files takes seconds.
 
 **`gallery.rs`** is the Library: it groups the recorded files that are still
 on disk into posts and creators (names from the history, else from the folder
