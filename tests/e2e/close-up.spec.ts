@@ -259,3 +259,18 @@ test.describe('on a phone', () => {
     expect(seen).toBe(true);
   });
 });
+
+test('the pairing code is whole in the small window', async ({ page }) => {
+  await page.setViewportSize({ width: 420, height: 640 });
+  await answer(page, { get_settings: { patch: { bridgeEnabled: true } } });
+  await begin(page, '/?layout=simple#settings/bridge');
+  await page.getByRole('button', { name: /^Pair/ }).click();
+  const digits = page.locator('.digit');
+  await expect(digits).toHaveCount(6);
+  const card = (await page.locator('.pairing').boundingBox())!;
+  for (const part of [digits.last(), page.locator('.pairing button').last()]) {
+    const box = (await part.boundingBox())!;
+    expect(box.x + box.width).toBeLessThanOrEqual(card.x + card.width);
+  }
+  expect(card.x + card.width).toBeLessThanOrEqual(420);
+});

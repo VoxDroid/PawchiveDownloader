@@ -353,6 +353,7 @@
   }
   .steps {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 14px;
     margin: 0;
     padding: 0;
@@ -365,6 +366,7 @@
   }
   .steps li > div {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 4px;
     min-width: 0;
     flex: 1;
@@ -388,18 +390,24 @@
   }
   .code-row {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 10px;
     margin-top: 4px;
   }
   .digits {
     display: flex;
+    min-width: 0;
+    max-width: 100%;
     gap: 3px;
   }
   .digit {
     display: grid;
     place-items: center;
+    /* Narrower in the small window. */
+    flex: 0 1 auto;
     width: 52px;
+    min-width: 0;
     height: 64px;
     background: var(--text);
     color: var(--bg);
