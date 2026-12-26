@@ -334,6 +334,10 @@ pub mod tests {
         let mut more = second.clone();
         more.piece.as_mut().unwrap().size = 5;
         assert!(more.whole().is_err());
+        // One no memory is large enough for is an error, not the app's end.
+        more.piece.as_mut().unwrap().size = u64::MAX / 2;
+        let why = more.read(0, 1).unwrap_err();
+        assert_eq!(why.kind(), std::io::ErrorKind::OutOfMemory);
         assert_eq!(second.name(), Path::new("sub/02_b.jpg"));
         assert_eq!(of(&held.texts[0]).whole().unwrap(), b"Rain");
         // The same list, after it was kept.
