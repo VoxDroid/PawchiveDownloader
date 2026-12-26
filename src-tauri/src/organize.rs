@@ -1691,6 +1691,7 @@ fn apply_with(
                 }
             }
         }
+        report.remembered.posts = marked.len() as u32;
         if !marked.is_empty() {
             let _ = write_line(&mut log, &Marked { marked });
         }
@@ -3145,9 +3146,11 @@ impl Organizer {
                     &roots,
                     |n| worker.organizer.set(|s| s.done = n),
                 );
-                report.map(|report| Report {
-                    remembered: remembered.unwrap_or_default(),
-                    ..report
+                report.map(|mut report| {
+                    let stayed = remembered.unwrap_or_default();
+                    report.remembered.files = stayed.files;
+                    report.remembered.posts += stayed.posts;
+                    report
                 })
             })
             .await
@@ -5776,8 +5779,9 @@ mod tests {
         let report = status.report.unwrap();
         assert!(!report.remember_only);
         assert_eq!((report.moved, report.failed_count), (1, 0));
-        // (The one that moved is recorded by the move.)
-        assert_eq!(report.remembered, Remembered { files: 1, posts: 1 });
+        // (The one that moved is recorded by the move, which also marks its
+        // post: both posts are told of.)
+        assert_eq!(report.remembered, Remembered { files: 1, posts: 2 });
         assert_eq!(
             posts_known(&core, &["1", "2"]),
             ["patreon:7:1", "patreon:7:2"]
