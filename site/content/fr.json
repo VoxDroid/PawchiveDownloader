@@ -64,7 +64,7 @@
         "small": "hébergeurs externes, Mega déchiffré sur votre ordinateur"
       },
       {
-        "big": "6,6 Mo",
+        "big": "6,5 Mo",
         "small": "à télécharger pour l’installateur Windows"
       },
       {
@@ -585,7 +585,7 @@
     "title": "Vous venez de KemonoDownloader ?",
     "lead": "Pawchive Downloader est le successeur de KemonoDownloader. KemonoDownloader 5.16.0, sorti le 20 novembre 2026, en est la dernière version. Il reste disponible et open source, mais les nouvelles fonctions et les adaptations aux sites arrivent ici.",
     "whyTitle": "Pourquoi une nouvelle application",
-    "why": "KemonoDownloader est une application Python et PyQt6 qui a grandi onglet après onglet. Embarquer Python et Qt lui faisait peser de 54 à 82 Mo sous Windows, et des choses comme des téléchargements qui survivent à un redémarrage, une seule file pour tout, les hébergeurs externes ou une liste de suivi n’entraient pas dans sa conception. Celle-ci a donc été écrite de zéro, avec un moteur de téléchargement en Rust et une interface en Svelte dans Tauri, et elle pèse 6,6 Mo.",
+    "why": "KemonoDownloader est une application Python et PyQt6 qui a grandi onglet après onglet. Embarquer Python et Qt lui faisait peser de 54 à 82 Mo sous Windows, et des choses comme des téléchargements qui survivent à un redémarrage, une seule file pour tout, les hébergeurs externes ou une liste de suivi n’entraient pas dans sa conception. Celle-ci a donc été écrite de zéro, avec un moteur de téléchargement en Rust et une interface en Svelte dans Tauri, et elle pèse 6,5 Mo.",
     "carriesTitle": "Ce qui reste",
     "carries": [
       "Les trois mêmes sites, et les anciens liens kemono.su et coomer.su s’ouvrent toujours.",
@@ -989,7 +989,7 @@
       "Empty files": "Fichiers vides",
       "Make a PDF of saved pictures": "Créer un PDF à partir des images enregistrées",
       "Text only": "Texte uniquement",
-      "6.6 MB zip (21 MB exe)": "6,6 Mo en zip (21 Mo en exe)",
+      "6.5 MB zip (21 MB exe)": "6,5 Mo en zip (21 Mo en exe)",
       "392 MB zip": "392 Mo en zip",
       "44 MB zip": "44 Mo en zip",
       "18 MB exe + 131 MB `_internal.rar`": "18 Mo en exe + 131 Mo `_internal.rar`",
