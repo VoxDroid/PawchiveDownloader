@@ -5,8 +5,8 @@ advertising. It does not send anything about you anywhere.
 
 ## What stays on your device
 
-Everything the app remembers is stored in its data folder (Settings > Data >
-App data folder):
+The app keeps what it remembers on your device, nearly all of it in its data
+folder (Settings > Data > App data folder):
 
 | What                                | Where                                             | Why                                              |
 | ----------------------------------- | ------------------------------------------------- | ------------------------------------------------ |
@@ -52,21 +52,24 @@ the address of a proxy with its password. Keep it to yourself.
   your device, and its SHA-256 (a fingerprint worked out from what is in it) is
   sent to Pawchive, Kemono and Coomer to ask which posts have it. The file and
   its name are never sent.
-- **File hosts** (Mega, Google Drive, Dropbox, Pixeldrain, MediaFire), only
-  when you download a post's outside links. Mega keys stay on your computer:
+- **File hosts** (Mega, Google Drive, Dropbox, Pixeldrain, MediaFire, and the
+  servers a post links a file on directly), only when you download a post's
+  outside links. Mega keys stay on your computer:
   files are decrypted locally.
 - **Your browser extension**, only if you turn on Settings > Browser
   extension: the app then listens on `127.0.0.1` (this computer only) for a
   paired extension. Web pages cannot use it.
 - **The clipboard** is read only if you turn on copied links, and only on
   this computer.
-- **GitHub** (`api.github.com`): only if "Check for updates" is on, once at
-  start, to read the newest published release of the source repository.
+- **GitHub** (`api.github.com`): once at start if "Check for updates" is on, and
+  when you press "Check now" on the About page, to read the newest published release of the source repository.
 - **Ko-fi and GitHub pages** open in your browser only when you click a link
   to them.
 
 ## Removing your data
 
 Settings > Data lets you forget remembered files, and History lets you clear
-the history. Uninstalling the app and deleting its data folder removes
-everything it stored.
+the history. Uninstalling the app and deleting its data folder, its log
+folder and the folder of its web view (on Windows the last two are in
+`%LOCALAPPDATA%\io.github.voxdroid.pawchivedownloader`) removes everything it
+stored. On Android uninstalling is enough. Your downloads stay.

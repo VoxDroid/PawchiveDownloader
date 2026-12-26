@@ -11,8 +11,10 @@ for new languages and for improvements.
 - `scripts/i18n-src/<locale>.json` are the sources for messages added for the
   desktop app. Messages carried over from the browser extension are kept in
   the dictionaries as they are.
-- The tray menu and notifications are translated in Rust, in the `words`
-  function of `src-tauri/src/app.rs`.
+- The tray menu and notifications are translated in Rust, in the `words` and
+  `service_words` functions of `src-tauri/src/app.rs`.
+- A few texts of the Android shell are in
+  `src-tauri/gen/android/app/src/main/res/values-<locale>/strings.xml`.
 
 ## Android wording
 
@@ -58,5 +60,6 @@ The merge script expands them into the CLDR keys (`_one`, `_few`, `_many`,
    `src/lib/i18n/index.ts`.
 2. Copy `src/lib/i18n/locales/en.json` to the new locale and translate it, and
    create its source file in `scripts/i18n-src/`.
-3. Add its words to `src-tauri/src/app.rs`, its tag to `scripts/check-locales.mjs`,
+3. Add its words to `src-tauri/src/app.rs`, its `strings.xml` for Android, its
+   language to the installer's `languages` in `src-tauri/tauri.conf.json`, its tag to `scripts/check-locales.mjs`,
    and run the checks above.

@@ -6,7 +6,7 @@ All notable changes to Pawchive Downloader. The format follows
 
 ## [Unreleased]
 
-## [2.5.0] - 2026-12-31
+## [2.5.0] - 2026-12-26
 
 ### Added
 
@@ -23,7 +23,7 @@ All notable changes to Pawchive Downloader. The format follows
   is sent, never the file or its name. Tools is in the Android app now, too.
 - **Follow one tag**: the watchlist takes a creator's tag, so only posts with
   it count as new. Press a tag, then "Watch this tag", or paste a link with
-  `?tag=`. The browser extension can add one, too.
+  `?tag=`. The browser extension can add one, too, from its version 1.4.0 on.
 - **What changed in a post**: a post that was edited has an "Older versions"
   tab, which shows what an older version had beside today's: files that are
   gone or new, and the title and text line by line. One button saves what is
@@ -277,6 +277,9 @@ All notable changes to Pawchive Downloader. The format follows
   a word of a Japanese, Korean or Chinese keyboard adds nothing yet.
 - "Clear history" could not be read in the light themes. In German, French,
   Spanish and Japanese the main download button did not fit beside the posts.
+- Help and About say what is so: that the app connects to Kemono, Coomer and the
+  file hosts, too, which files are checked, and what is different on a phone. A
+  backup can have 1 GB, not 128 MB.
 - The translations use one word for one thing, and name pages and buttons as
   they are called. In Russian "About" was called "About the extension".
 

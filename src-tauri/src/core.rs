@@ -1139,12 +1139,18 @@ mod tests {
     }
 
     /// The action chosen for when the queue is done, on a core with one job
-    /// that ends at once. Tests have no way to sleep or shut down.
+    /// that ends at once (one for the post "slow" takes long). Tests have no way
+    /// to sleep or shut down.
     fn when_done(
         action: WhenDone,
         counting: impl Fn(&Arc<Core>) + Send + Sync + 'static,
     ) -> (Arc<Core>, tempfile::TempDir, wiremock::MockServer) {
         let server = block(wiremock::MockServer::start());
+        block(
+            Mock::given(wiremock::matchers::path("/api/v1/patreon/user/7/post/slow"))
+                .respond_with(ResponseTemplate::new(404).set_delay(Duration::from_secs(20)))
+                .mount(&server),
+        );
         let dir = tempfile::tempdir().unwrap();
         let core = core_in(dir.path(), &server.uri());
         let watched = Arc::downgrade(&core);
@@ -1227,13 +1233,14 @@ mod tests {
     /// Someone changes their mind while it counts down.
     #[test]
     fn the_action_chosen_last_is_the_one_that_happens() {
-        let (core, _dir, _server) = when_done(WhenDone::Shutdown, |core| {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (core, _dir, _server) = when_done(WhenDone::Shutdown, move |core| {
+            let tx = tx.clone();
+            core.set_on_quit(Arc::new(move || {
+                let _ = tx.send(());
+            }));
             core.set_when_done(WhenDone::Quit)
         });
-        let (tx, rx) = std::sync::mpsc::channel();
-        core.set_on_quit(Arc::new(move || {
-            let _ = tx.send(());
-        }));
         rx.recv_timeout(Duration::from_secs(20)).expect("it quits");
         assert!(!logged(&core, "Could not sleep or shut down"));
         assert_eq!(core.queue_status().when_done, WhenDone::Nothing);
@@ -1309,14 +1316,9 @@ mod tests {
 
     #[test]
     fn new_downloads_during_the_countdown_do_not_lock_up_the_queue() {
-        let (core, _dir, server) = when_done(WhenDone::Sleep, |core| {
+        let (core, _dir, _server) = when_done(WhenDone::Sleep, |core| {
             queue(core, "slow");
         });
-        block(
-            Mock::given(wiremock::matchers::path("/api/v1/patreon/user/7/post/slow"))
-                .respond_with(ResponseTemplate::new(404).set_delay(Duration::from_secs(20)))
-                .mount(&server),
-        );
         wait_until("postponed", || logged(&core, "New downloads started"));
         let (tx, rx) = std::sync::mpsc::channel();
         let reader = Arc::clone(&core);

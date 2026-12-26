@@ -7,8 +7,8 @@ desktop app.
 
 ## Goal
 
-On a Pawchive page, the extension's panel offers **Send to app** next to
-**Download**. The app then downloads with its own engine (resumable, no size
+With **Send downloads to the app** on in the extension's settings, its downloads
+go to the app. The app then downloads with its own engine (resumable, no size
 limits, keeps going when the browser closes). If the app is not running or not
 paired, the extension falls back to downloading itself.
 
@@ -22,10 +22,11 @@ the same everywhere.
 
 - The server is **off by default** and turned on in Settings > Browser
   extension.
-- It accepts connections only from `127.0.0.1` and only requests whose `Origin`
-  is a browser-extension origin (`chrome-extension://`, `moz-extension://`,
-  `extension://`).
-- Every request needs `Authorization: Bearer <token>`.
+- It accepts connections only from `127.0.0.1` and refuses every `Origin` that
+  is not a browser extension's (`chrome-extension://`, `moz-extension://`,
+  `safari-web-extension://`, `extension://`). A request without one does not come
+  from a web page and is let in.
+- Every request but `hello` and `pair` needs `Authorization: Bearer <token>`.
 
 ## Pairing
 
@@ -52,15 +53,15 @@ the same everywhere.
 
 All bodies are JSON. Errors use HTTP status codes with `{ "error": "<code>" }`.
 
-| Method and path               | Body                                                                               | Answer                                                                        |
-| ----------------------------- | ---------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
-| `GET /v1/hello`               |                                                                                    | `{ app, version, paired }` (no token needed; lets the extension find the app) |
-| `POST /v1/pair`               | `{ code, name }`                                                                   | `{ token }`                                                                   |
-| `POST /v1/unpair`             |                                                                                    | `{ unpaired }` (removes the pairing the token belongs to)                     |
-| `POST /v1/jobs`               | a `JobRequest` (`posts`, `refs` or `creator`, as in `src-tauri/src/jobs/model.rs`) | `{ jobId, duplicate }`                                                        |
-| `GET /v1/jobs`                |                                                                                    | `JobSummary[]`                                                                |
-| `POST /v1/jobs/{id}/{action}` |                                                                                    | `204` (`pause`, `resume`, `cancel`, `retry`, `redownload`)                    |
-| `POST /v1/watch`              | `{ service, creatorId, name, tag? }`                                               | `{ added }`                                                                   |
+| Method and path               | Body                                                                               | Answer                                                                                |
+| ----------------------------- | ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| `GET /v1/hello`               |                                                                                    | `{ app, version, paired, proofs }` (no token needed; lets the extension find the app) |
+| `POST /v1/pair`               | `{ code, name }`                                                                   | `{ token }`                                                                           |
+| `POST /v1/unpair`             |                                                                                    | `{ unpaired }` (removes the pairing the token belongs to)                             |
+| `POST /v1/jobs`               | a `JobRequest` (`posts`, `refs` or `creator`, as in `src-tauri/src/jobs/model.rs`) | `{ jobId, duplicate }`                                                                |
+| `GET /v1/jobs`                |                                                                                    | `JobSummary[]`                                                                        |
+| `POST /v1/jobs/{id}/{action}` |                                                                                    | `204` (`pause`, `resume`, `cancel`, `retry`, `redownload`)                            |
+| `POST /v1/watch`              | `{ service, creatorId, name, tag? }`                                               | `{ added }`                                                                           |
 
 Since 2.5.0 the app proves itself. `GET /v1/hello?nonce=<32 to 128 hex
 characters>` adds `proofs` to its answer, one for each paired browser:

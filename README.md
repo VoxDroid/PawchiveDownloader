@@ -42,19 +42,19 @@ It is the successor of [KemonoDownloader](#coming-from-kemonodownloader), and it
 
 ## At a glance
 
-|                        |                                                                                                                        |
-| ---------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| **3 sites**            | Pawchive, Kemono (Discord servers, too) and Coomer, with old kemono.su and coomer.su links still opening               |
-| **5 outside hosts**    | Mega (decrypted locally), Google Drive, Dropbox, Pixeldrain and MediaFire, and links straight to a file                |
-| **6.6 MB**             | the Windows installer download (8.5 MB portable); native installers for Windows, macOS (universal) and Linux           |
-| **Android too**        | the same app on phones and tablets, with a phone layout and downloads that go on in the background                     |
-| **Files verified**     | every file from the sites is SHA-256 checked against the site's own hash, and resumed after any interruption           |
-| **Never stuck**        | dead media servers detected in seconds, thumbnails as a fallback, failed files retried later                           |
-| **An offline Library** | everything in your download folders by creator and post, with zoom, full screen and videos                             |
-| **6 hand-drawn looks** | Night ink, Sketchbook, Riso print, Blueprint, Neon and Sticker pack, each [redrawing the whole app](#hand-drawn-looks) |
-| **4 layouts**          | from one small window to a sortable table with the download list always in view; [pick one in Settings](#layouts)      |
-| **9 languages**        | English, Japanese, Korean, Chinese, Spanish, Portuguese, Russian, German, French                                       |
-| **Over 1,500 tests**   | Rust engine and interface on Windows, macOS and Linux, end-to-end on Linux, for every change                           |
+|                        |                                                                                                                                     |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| **3 sites**            | Pawchive, Kemono (Discord servers, too) and Coomer, with old kemono.su and coomer.su links still opening                            |
+| **5 outside hosts**    | Mega (decrypted locally), Google Drive, Dropbox, Pixeldrain and MediaFire, and links straight to a file on hosts such as catbox.moe |
+| **6.6 MB**             | the Windows installer download (8.5 MB portable); native installers for Windows, macOS (universal) and Linux                        |
+| **Android too**        | the same app on phones and tablets, with a phone layout and downloads that go on in the background                                  |
+| **Files verified**     | every file from the sites is SHA-256 checked against the site's own hash, and resumed after any interruption                        |
+| **Never stuck**        | dead media servers detected in seconds, thumbnails as a fallback, failed files retried later                                        |
+| **An offline Library** | everything in your download folders by creator and post, with zoom, full screen and videos                                          |
+| **6 hand-drawn looks** | Night ink, Sketchbook, Riso print, Blueprint, Neon and Sticker pack, each [redrawing the whole app](#hand-drawn-looks)              |
+| **4 layouts**          | from one small window to a sortable table with the download list always in view; [pick one in Settings](#layouts)                   |
+| **9 languages**        | English, Japanese, Korean, Chinese, Spanish, Portuguese, Russian, German, French                                                    |
+| **Over 1,500 tests**   | Rust engine and interface on Windows, macOS and Linux, end-to-end on Linux, for every change                                        |
 
 How it compares with the other Pawchive, Kemono and Coomer downloaders (checked again on 26 December 2026): [docs/COMPARISON.md](docs/COMPARISON.md).
 
@@ -62,12 +62,12 @@ How it compares with the other Pawchive, Kemono and Coomer downloaders (checked 
 
 Pawchive Downloader is the successor of [KemonoDownloader](https://github.com/VoxDroid/KemonoDownloader). KemonoDownloader 5.16.0, released on 20 November 2026, is its final version: the project is now a legacy project. It stays available and open source, but new features and site updates go into Pawchive Downloader.
 
-**Why a new app.** KemonoDownloader is a Python and PyQt6 app that grew one tab at a time. Shipping Python and Qt made it 54 to 82 MB on Windows, and features such as downloads that survive a restart, one queue for everything, files on outside hosts and a watchlist did not fit its design. Pawchive Downloader was written from scratch instead, with a Rust download engine and a Svelte interface in Tauri, and is about 6 MB.
+**Why a new app.** KemonoDownloader is a Python and PyQt6 app that grew one tab at a time. Shipping Python and Qt made it 54 to 82 MB on Windows, and features such as downloads that survive a restart, one queue for everything, files on outside hosts and a watchlist did not fit its design. Pawchive Downloader was written from scratch instead, with a Rust download engine and a Svelte interface in Tauri, and is 6.6 MB.
 
 **What carries over.**
 
 - The same three sites, and old kemono.su and coomer.su links still open.
-- The polite request limits KemonoDownloader introduced: at most five downloads and one new request per second per site, a user agent that says who is asking, and a shared wait when a site answers 429.
+- The polite request limits KemonoDownloader introduced: at most five downloads at once and one new request per second, a user agent that says who is asking, and a shared wait when a site answers 429.
 - History and favorites, thumbnails when a media server is down, Tor and custom proxies, and the Midnight, Graphite, Plum, Forest and Ember themes (now joined by Light and five more).
 
 **What is new** is most of this README: resumable, checksum-verified downloads, Mega, Google Drive, Dropbox, Pixeldrain and MediaFire, ZIP unpacking, creator search, the watchlist, automatic retries, the tray and nine languages. KemonoDownloader's README has a [side-by-side comparison](https://github.com/VoxDroid/KemonoDownloader#moving-to-pawchive-downloader).
@@ -163,7 +163,7 @@ Pair the two once: in the app, open **Settings > Browser extension**, turn it on
 | Where is this from?  | On the Tools page, or by dropping a file on the window: finds the posts a picture, video or other file was in, even when it was renamed. Only the file's SHA-256 is sent to the sites, never the file or its name.                                                                                                                  |
 | Move to another site | On the Tools page: creators you follow or starred on Kemono move to Pawchive, or the other way round, with their settings, notes and what you saw already.                                                                                                                                                                          |
 | Organize files       | On the Tools page: renames and moves files you already have to the folder and file names set in Settings, also files saved by older versions or by other downloaders such as KemonoDownloader. Files are recognised by their content, every move is shown before anything happens, nothing is overwritten, and a run can be undone. |
-| Portable mode        | With a `data` folder next to the program, everything stays there, so the app runs from a USB stick.                                                                                                                                                                                                                                 |
+| Portable mode        | With a `data` folder next to the program, settings, library and logs stay there, so the app runs from a USB stick.                                                                                                                                                                                                                  |
 | Backup               | Settings, watchlist, favorites and history in one file, restored on another computer.                                                                                                                                                                                                                                               |
 | Tray and background  | Closing the window keeps the app in the tray; progress shows on the tray tooltip and the taskbar button. Optional start at sign-in.                                                                                                                                                                                                 |
 | Notifications        | Finished downloads, problems and new posts, in your language, optionally without titles or names.                                                                                                                                                                                                                                   |
@@ -197,6 +197,7 @@ Pair the two once: in the app, open **Settings > Browser extension**, turn it on
 | ![Favorites](docs/screenshots/favorites.png)                               | ![History](docs/screenshots/history.png)                               |
 | ![Settings](docs/screenshots/settings.png)                                 | ![Pairing with the browser extension](docs/screenshots/pairing.png)    |
 | ![Batch queue, light theme](docs/screenshots/batch-light.png)              | ![The welcome screen of a first start](docs/screenshots/setup.png)     |
+| ![Make a PDF](docs/screenshots/pdf.png)                                    | ![Where is this from?](docs/screenshots/source.png)                    |
 | ![Organize downloaded files on the Tools page](docs/screenshots/tools.png) | ![Picking a hand-drawn look in Settings](docs/screenshots/looks.png)   |
 
 ### Layouts
@@ -234,7 +235,7 @@ The screenshots use the app's demo data.
 - **Official build:** installers for Windows (setup, MSI and portable), macOS (universal DMG for Apple Silicon and Intel), Linux (AppImage, deb, rpm) and Android (APK for 64-bit and 32-bit ARM phones and tablets) are on [Ko-fi](https://ko-fi.com/izeno).
 - **Build it yourself:** free, see [below](#building-it-yourself) (and [Android](#android) for the APK).
 
-The desktop installers are not code-signed yet: Windows SmartScreen and macOS Gatekeeper ask for confirmation the first time. On Windows choose **More info > Run anyway**; on macOS right-click the app and choose **Open**.
+The desktop installers are not code-signed yet: Windows SmartScreen and macOS Gatekeeper ask for confirmation the first time. On Windows choose **More info > Run anyway**; on macOS try to open the app, then press **Open Anyway** in **System Settings > Privacy & Security** (macOS 14 and older: right-click the app and choose **Open**).
 
 On Android, open the APK on the phone or tablet. The first time, Android asks to allow installing apps from the browser or file app that opened it; Google Play Protect may also ask to confirm an app it has not seen before. A newer official APK installs over the old one and keeps everything. An APK built from source is signed with a different key, so Android will not install one over the other: uninstall first (that removes the app's data; export a backup in Settings before).
 
@@ -250,7 +251,7 @@ The same app runs on Android 8.0 and newer, on phones and tablets. Phones get a 
   - **All files access** (required): downloads go to `Download/Pawchive` in the device's storage, where gallery and file apps see them. The folder can be changed in Settings.
   - **Notifications** (recommended): download progress and finished downloads.
   - **Opening site links** (optional): from Android 12 on, links to the sites open in the browser until the app is allowed to open them, under _Open by default_ in its system settings. The setup screen and Settings open that page.
-- **Not on Android:** the tray, start at sign-in, the browser extension, watching copied links, sleep or shut down when done, a folder chosen per download (downloads go to the folder from Settings), full screen and keyboard shortcuts.
+- **Not on Android:** the four layouts, organizing downloaded files, portable mode, the tray, start at sign-in, the browser extension, watching copied links, quit, sleep or shut down when done, a folder chosen per download (downloads go to the folder from Settings), full screen and keyboard shortcuts.
 
 ## Using it
 
@@ -258,7 +259,7 @@ The first time it starts, the app asks for its language and the download folder 
 
 1. Copy a link from pawchive.pw, kemono.cr or coomer.st and paste it into the bar at the top of **Browse** (or press Ctrl+L, or drag the link onto the window; on Android, share it to the app). Or type a creator's name to search.
 2. A post opens with its files, a creator with their posts. Pick what you want; **Filters** narrows posts down by title or date.
-3. Press **Download**. Beside it you choose whether to save the post text, skip files you have and where to save; **More options** has **Separate files**, **ZIP archive**, **Comic book**, **Thumbnails** or **Link list**, files from outside links and file filters.
+3. Press **Download**. Beside it you choose whether to save the post text, skip files you have and where to save; **More options** (**Download options** in the Simple layout) has **Separate files**, **ZIP archive**, **Comic book**, **Thumbnails** or **Link list**, files from outside links and file filters.
 4. Follow it in **Downloads**, or close the window: the app keeps working in the tray and tells you when it is done. On Android it keeps working in the background, with its progress in a notification.
 
 To queue many links at once, open **Batch** (Ctrl+Shift+B). To follow a creator, press **Watch** on their page.
@@ -297,13 +298,13 @@ Every value is cleaned so names are valid on Windows, macOS and Linux, cannot hi
 
 ## Privacy and politeness
 
-No accounts, analytics or tracking. Settings, history, the watchlist, favorites and logs stay in the app's folder on your device (`library.db`). The app connects only to the sites you use, to the file hosts of links you choose to download, and, if you leave the update check on, to GitHub. Mega keys are used on your device and never sent anywhere. The browser bridge listens on 127.0.0.1 only and only for a paired extension. See [PRIVACY.md](PRIVACY.md).
+No accounts, analytics or tracking. Settings, history, the watchlist and favorites stay in `library.db` in the app's folder on your device, and the logs in its log folder. The app connects only to the sites you use, to the file hosts of links you choose to download, and, if you leave the update check on, to GitHub. Mega keys are used on your device and never sent anywhere. The browser bridge listens on 127.0.0.1 only and only for a paired extension. See [PRIVACY.md](PRIVACY.md).
 
-Each site asks clients for at most five downloads at once and one new request per second. The app enforces both per site, identifies itself with its own user agent and a contact address, and when a site answers 429 (or 503 with Retry-After) every request to it waits as long as the site says.
+Each site asks clients for at most five downloads at once and one new request per second. The app keeps to both across all sites together, identifies itself with its own user agent and a contact address, and when a site answers 429 (or 503 with Retry-After) every request to it waits as long as the site says.
 
 ## Building it yourself
 
-You need [Node.js](https://nodejs.org) 20 or newer, [pnpm](https://pnpm.io) 10, and [Rust](https://rustup.rs) (stable). Follow the [Tauri prerequisites](https://tauri.app/start/prerequisites/) for your system (on Linux: WebKitGTK 4.1 and a few libraries).
+You need [Node.js](https://nodejs.org) 22.12 or newer (22.22.2 to run the tests), [pnpm](https://pnpm.io) 10, and [Rust](https://rustup.rs) (stable). Follow the [Tauri prerequisites](https://tauri.app/start/prerequisites/) for your system (on Linux: WebKitGTK 4.1 and a few libraries).
 
 ```bash
 git clone https://github.com/VoxDroid/PawchiveDownloader.git
@@ -379,7 +380,7 @@ src-tauri/            Rust: the app and its download engine
   src/commands.rs     what the interface can call
   tests/              integration tests against a mock site, and live checks
 src/                  Svelte 5 interface
-  features/           Browse, Downloads, Library, History, Watchlist, Favorites, Statistics, Tools, Logs, Settings, Help, About
+  features/           Browse, Downloads, Library, History, Watchlist, Favorites, Statistics, Tools, PDF, Setup, Logs, Settings, Help, About
   ui/                 components, layout, theme, hand-drawn looks, state
   lib/                bridge to Rust, demo backend, translations, helpers
 tests/                Vitest unit and component tests, Playwright UI tests

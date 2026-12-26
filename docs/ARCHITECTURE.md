@@ -55,7 +55,7 @@ Facts this relies on, verified against the live site:
   `deferred`); the full post has them, so creator scans fetch full posts when
   the listing is incomplete or post text is wanted.
 
-**`net/limiter.rs`** is the politeness policy, shared by every request: at most
+**`net/limiter.rs`** is the politeness policy, shared by every API request and download: at most
 five transfers at once, at least one second between new requests, and a site
 cooldown when Pawchive answers 429 (or 503 with Retry-After). The limits are for
 all sites together, a cooldown is for the site that asked: the scheduler passes
@@ -133,7 +133,7 @@ time), never a path, so it can only hand out those files, and only images and
 videos.
 Videos are served in byte ranges (at most 4 MB per answer), so they start and
 seek without being read whole. Thumbnails are made on first request with the
-`image` crate, by up to half the processor's cores at a time (two to six),
+`image` crate (on Android by its own decoders, `Pictures.kt`), by up to half the processor's cores at a time (two to six),
 and cached in `thumbs/`. The content
 security policy allows `pdl-media:` and `pdl-site:` for `img-src` and
 `media-src`, and no site.
@@ -196,7 +196,7 @@ actions are desktop only.
 
 ## The interface
 
-`src/lib/api.ts` is the only place that talks to Rust. In a plain browser it
+`src/lib/api.ts` is the only place that calls the core's commands. In a plain browser it
 loads `src/lib/mock.ts` instead, a demo backend with sample data, which is how
 the Playwright tests and the README screenshots run.
 
@@ -226,8 +226,8 @@ places, keeping it on the screen.
 
 On Android, `html.android` is set and phones (narrower than 760 px) get the
 `.phone` layout: a bottom bar with a More sheet instead of the sidebar, and
-page styles in `max-width: 760px` media queries (the desktop window is never
-that narrow). `device.svelte.ts` keeps what Android allows (files,
+page styles in `max-width: 760px` media queries (a narrow desktop window gets
+those, too). `device.svelte.ts` keeps what Android allows (files,
 notifications, site links), refreshed when the app comes back to the front.
 `setup.svelte.ts` decides whether the setup screen shows first: on a fresh
 install (the core marks a new `library.db` as `setupPending`) it asks for the
@@ -273,8 +273,9 @@ pause, resume and cancel, and the watchlist.
 
 ## Builds and releases
 
-CI (`.github/workflows/ci.yml`) lints, type-checks and tests on Windows, macOS
-and Linux, and checks and builds the Android app. Installers and the Android APK are built in a separate private repository
+CI (`.github/workflows/ci.yml`) lints, checks types and translations and runs the
+Playwright tests on Linux, runs the unit and Rust tests on Windows, macOS and
+Linux, and checks and builds the Android app. Installers and the Android APK are built in a separate private repository
 that checks out a version tag of this one; those official builds are offered on Ko-fi and
 report themselves as official (`PAWCHIVE_BUILD_CHANNEL=official` at build
 time). Anyone can build the app from this repository.

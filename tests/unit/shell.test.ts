@@ -304,6 +304,11 @@ describe('layouts', () => {
     expect(state(phone)).toEqual([false, false, false]);
     phone.shell.narrow = true;
     expect(state(phone)).toEqual([true, false, false]);
+    // Before the app has said where it runs, the web view tells.
+    phone.app.info = null;
+    expect(phone.hasTitleBar()).toBe(true);
+    vi.stubGlobal('navigator', { userAgent: 'Mozilla/5.0 (Linux; Android 16)' });
+    expect(phone.hasTitleBar()).toBe(false);
   });
 });
 

@@ -45,7 +45,7 @@ week, and credit in the changelog if you want it.
   the proxy or Tor you set.
 - **Tight interface permissions.** The webview has a strict Content Security
   Policy and only the Tauri permissions it needs (dialogs, opening links and
-  folders, notifications).
+  folders, notifications, the buttons of its own title bar).
 - **Nothing installed behind your back.** The update check only reports a new
   version; it never downloads or runs anything.
 

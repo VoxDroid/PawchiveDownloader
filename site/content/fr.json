@@ -153,7 +153,7 @@
     "items": [
       {
         "title": "Coller ou chercher",
-        "body": "Copiez un lien depuis pawchive.pw, kemono.cr ou coomer.st et collez-le dans l’application (appuyez sur Ctrl+V n’importe où, ou glissez-le sur la fenêtre). Ou tapez le nom d’un créateur et lancez la recherche."
+        "body": "Copiez un lien depuis pawchive.pw, kemono.cr ou coomer.st et collez-le dans l’application (appuyez sur Ctrl+V n’importe où dans Explorer, ou glissez-le sur la fenêtre). Ou tapez le nom d’un créateur et lancez la recherche."
       },
       {
         "title": "Choisir",
@@ -161,7 +161,7 @@
       },
       {
         "title": "Décider comment enregistrer",
-        "body": "Fichiers séparés, archive ZIP ou miniatures ; enregistrer ou non le texte de la publication, ignorer les fichiers que vous avez déjà, suivre les liens externes, et où tout ranger. Puis cliquez sur Télécharger."
+        "body": "Fichiers séparés, archive ZIP, BD, miniatures ou liste de liens ; enregistrer ou non le texte de la publication, ignorer les fichiers que vous avez déjà, suivre les liens externes, et où tout ranger. Puis cliquez sur Télécharger."
       },
       {
         "title": "Fermer la fenêtre",
@@ -470,7 +470,7 @@
       },
       {
         "name": "Liens directs",
-        "body": "Toute adresse de fichier simple dans une publication."
+        "body": "Les liens directs vers un fichier sur des hébergeurs comme catbox.moe."
       }
     ],
     "passwords": "Les mots de passe indiqués dans une publication sont enregistrés dans `links.txt` et essayés quand un ZIP est décompressé."
@@ -574,8 +574,8 @@
     "lead": "Pawchive Downloader pour le navigateur ajoute un panneau de téléchargement à chaque page de publication et de créateur sur Pawchive, Kemono et Coomer, dans Chrome, Edge et Firefox. Elle fonctionne aussi seule. Associée à l’application, elle lui confie les gros travaux.",
     "steps": [
       "Dans l’application, ouvrez **Paramètres > Extension du navigateur**, activez-la et cliquez sur **Associer un navigateur**.",
-      "Saisissez le code à six chiffres dans **Réglages > Application de bureau** de l’extension et activez **Envoyer les téléchargements à l’application**.",
-      "Dès lors, les téléchargements et les créateurs suivis du panneau passent à l’application, qui continue après la fermeture du navigateur et récupère aussi les liens Mega, Google Drive et Dropbox."
+      "Saisissez le code à six chiffres dans **Paramètres > Application de bureau** de l’extension et activez **Envoyer les téléchargements à l’application**.",
+      "Dès lors, les téléchargements et les créateurs suivis du panneau passent à l’application, qui continue après la fermeture du navigateur et, si **Télécharger les liens externes** est activé dans ses paramètres, récupère aussi les liens Mega, Google Drive et Dropbox."
     ],
     "local": "La connexion ne quitte jamais votre ordinateur : l’application écoute sur `127.0.0.1` et n’accepte qu’une extension associée.",
     "get": "Obtenir l’extension",
@@ -585,7 +585,7 @@
     "title": "Vous venez de KemonoDownloader ?",
     "lead": "Pawchive Downloader est le successeur de KemonoDownloader. KemonoDownloader 5.16.0, sorti le 20 novembre 2026, en est la dernière version. Il reste disponible et open source, mais les nouvelles fonctions et les adaptations aux sites arrivent ici.",
     "whyTitle": "Pourquoi une nouvelle application",
-    "why": "KemonoDownloader est une application Python et PyQt6 qui a grandi onglet après onglet. Embarquer Python et Qt lui faisait peser de 54 à 82 Mo sous Windows, et des choses comme des téléchargements qui survivent à un redémarrage, une seule file pour tout, les hébergeurs externes ou une liste de suivi n’entraient pas dans sa conception. Celle-ci a donc été écrite de zéro, avec un moteur de téléchargement en Rust et une interface en Svelte dans Tauri, et elle pèse environ 6 Mo.",
+    "why": "KemonoDownloader est une application Python et PyQt6 qui a grandi onglet après onglet. Embarquer Python et Qt lui faisait peser de 54 à 82 Mo sous Windows, et des choses comme des téléchargements qui survivent à un redémarrage, une seule file pour tout, les hébergeurs externes ou une liste de suivi n’entraient pas dans sa conception. Celle-ci a donc été écrite de zéro, avec un moteur de téléchargement en Rust et une interface en Svelte dans Tauri, et elle pèse 6,6 Mo.",
     "carriesTitle": "Ce qui reste",
     "carries": [
       "Les trois mêmes sites, et les anciens liens kemono.su et coomer.su s’ouvrent toujours.",
@@ -669,7 +669,7 @@
       }
     ],
     "buildTitle": "La compiler vous-même",
-    "buildBody": "Gratuit. Il vous faut Node.js 20 ou plus récent, pnpm 10, Rust, et les prérequis de Tauri pour votre système.",
+    "buildBody": "Gratuit. Il vous faut Node.js 22.12 ou plus récent, pnpm 10, Rust, et les prérequis de Tauri pour votre système.",
     "buildAfter": "Les installateurs arrivent dans `src-tauri/target/release/bundle/`. Les versions compilées depuis les sources affichent **Compilé depuis les sources** sur la page À propos.",
     "buildGuide": "Toutes les notes de compilation, Android compris",
     "firstRunTitle": "Le premier lancement",
@@ -680,7 +680,7 @@
       },
       {
         "os": "macOS",
-        "body": "Gatekeeper pose la question la première fois : faites un clic droit sur l’application et choisissez **Ouvrir**."
+        "body": "Gatekeeper bloque le premier lancement : essayez d’ouvrir l’application, puis allez dans **Réglages Système > Confidentialité et sécurité** et cliquez sur **Ouvrir quand même**. Sous macOS 14 et antérieur, faites un clic droit sur l’application et choisissez **Ouvrir**."
       },
       {
         "os": "Linux",
@@ -866,7 +866,7 @@
       "Kemono, Coomer, Pawchive, Bunkr, others": "Kemono, Coomer, Pawchive, Bunkr, autres",
       "Hundreds": "Des centaines",
       "Latest release": "Dernière version",
-      "2.5.0, 2026-12-31": "2.5.0, 31/12/2026",
+      "2.5.0, 2026-12-26": "2.5.0, 26/12/2026",
       "1.1.0, 2026-11-30": "1.1.0, 30/11/2026",
       "10.01, 2026-10-12": "10.01, 12/10/2026",
       "License": "Licence",
@@ -888,7 +888,6 @@
       "Comments": "Commentaires",
       "Announcements": "Annonces",
       "Outside links (Mega, Drive...) and passwords": "Liens externes (Mega, Drive…) et mots de passe",
-      "Saved, listed, downloaded": "Enregistrés, listés, téléchargés",
       "Downloads them": "Les télécharge",
       "Metadata": "Métadonnées",
       "Downloads from outside hosts": "Téléchargements depuis des hébergeurs externes",
@@ -962,7 +961,6 @@
       "**RAR and 7z archives, converting images, tagging audio, AI character recognition.** These change your files or need large extra components; dedicated tools do them better. ZIP archives are unpacked.": "**Archives RAR et 7z, conversion d’images, étiquetage audio, reconnaissance de personnages par IA.** Ces fonctions modifient vos fichiers ou demandent de gros composants en plus ; des outils dédiés les font mieux. Les archives ZIP, elles, sont décompressées.",
       "**Hosts that need an account or a captcha** (Bunkr and similar). Their links are still listed and saved to `links.txt`.": "**Les hébergeurs qui demandent un compte ou un captcha** (Bunkr et compagnie). Leurs liens sont tout de même listés et enregistrés dans `links.txt`.",
       "**Signing in.** Everything the app does works without an account, and no password or cookie ever has to be handed to it.": "**La connexion à un compte.** Tout ce que fait l’application fonctionne sans compte, et vous n’avez jamais à lui confier un mot de passe ou un cookie.",
-      "**Discord servers on Kemono.** They are a chat archive rather than posts; they may come later.": "**Les serveurs Discord sur Kemono.** Ce sont des archives de discussion plutôt que des publications ; ils viendront peut-être plus tard.",
       "11, accents and 6 hand-drawn looks": "11, couleurs d’accent et 6 styles dessinés à la main",
       "A look at the other tools people use to download from Pawchive (and from Kemono, the site Pawchive is based on), made in November 2026 from each project's own documentation and releases, and checked again on 26 December 2026, this time against their source code too. It shows where Pawchive Downloader stands, where others are ahead, and what it deliberately leaves out.": "Un tour d’horizon des autres outils que les gens utilisent pour télécharger depuis Pawchive (et depuis Kemono, le site dont Pawchive est issu), fait en novembre 2026 à partir de la documentation et des versions de chaque projet, et revérifié le 26 décembre 2026, cette fois aussi dans leur code source. Il montre où se situe Pawchive Downloader, où d’autres font mieux et ce qu’il laisse de côté exprès.",
       "Legend: **Yes**, **Partly**, a short note, or **-** when neither the project's documentation nor its code showed it (it may still exist).": "Légende : **Oui**, **En partie**, une courte note, ou **-** quand ni la documentation ni le code du projet ne le montrent (la fonction peut tout de même exister).",
@@ -972,7 +970,6 @@
       "command line bulk downloader for many sites, Pawchive among them. A broad tool like gallery-dl, so it is not in the tables.": "téléchargeur en masse en ligne de commande pour de nombreux sites, dont Pawchive. Un outil généraliste comme gallery-dl, il n’est donc pas dans les tableaux.",
       "small command line downloader that also supports Pawchive.": "petit téléchargeur en ligne de commande qui prend aussi en charge Pawchive.",
       "Windows app for Pawchive and several other sites, with a paid version that adds more.": "application Windows pour Pawchive et plusieurs autres sites, avec une version payante qui en fait plus.",
-      "Android app for Kemono and Coomer, made mainly for browsing them, which can also download.": "application Android pour Kemono et Coomer, faite surtout pour les parcourir, qui peut aussi télécharger.",
       "app for Android and computers, made mainly for browsing the sites, which can also download.": "application pour Android et ordinateur, faite surtout pour parcourir les sites, qui peut aussi télécharger.",
       "Sizes are the Windows download of each project's latest release, checked on 2026-12-26. Star counts are left out: they change every day.": "Les tailles sont celles du téléchargement Windows de la dernière version de chaque projet, vérifiées le 26/12/2026. Le nombre d’étoiles n’y figure pas, car il change tous les jours.",
       "Creator list, no notes": "Liste de créateurs, sans notes",
@@ -1002,7 +999,6 @@
       "2.2.0, 2026-12-13": "2.2.0, 13/12/2026",
       "1.32.23, 2026-12-22": "1.32.23, 22/12/2026",
       "Source-available, non-commercial": "Code consultable, usage non commercial",
-      "Over 1,000 (Rust and unit on 3 systems, UI on Linux)": "Plus de 1 000 (Rust et unitaires sur 3 systèmes, interface sur Linux)",
       "Python API only": "API Python seulement",
       "Kemono only": "Kemono seulement",
       "Older versions of edited posts": "Anciennes versions des posts modifiés",
@@ -1061,7 +1057,7 @@
         "id": "needs",
         "title": "Ce qu’il vous faut",
         "body": [
-          "Node.js 20 ou plus récent (la CI utilise la 22), pnpm 10 et Rust stable, plus les prérequis de Tauri pour votre système. Choisissez le vôtre :"
+          "Node.js 22.22.2 ou plus récent (la CI utilise la 22), pnpm 10 et Rust stable, plus les prérequis de Tauri pour votre système. Choisissez le vôtre :"
         ],
         "tabs": [
           {
@@ -1166,7 +1162,7 @@
           ]
         },
         "after": [
-          "La CI les lance tous sous Windows, macOS et Linux à chaque push et pull request, et compile l’APK Android.",
+          "À chaque pull request et à chaque push sur main, la CI lance les tests Rust et Vitest sous Windows, macOS et Linux et les tests Playwright sous Linux, puis compile l’APK Android.",
           "Il y a aussi quelques vérifications contre le vrai site. Elles sont ignorées par défaut pour que la CI ne touche jamais à Pawchive. Lancez-les rarement, depuis `src-tauri` :"
         ],
         "code2": [["cargo test --test live -- --ignored --test-threads=1", ""]]

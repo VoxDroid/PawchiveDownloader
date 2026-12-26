@@ -153,7 +153,7 @@
     "items": [
       {
         "title": "붙여넣거나 검색하기",
-        "body": "pawchive.pw, kemono.cr, coomer.st에서 링크를 복사해 앱에 붙여넣으세요(어디서든 Ctrl+V를 누르거나 창으로 끌어다 놓으면 됩니다). 크리에이터 이름을 입력해 검색할 수도 있습니다."
+        "body": "pawchive.pw, kemono.cr, coomer.st에서 링크를 복사해 앱에 붙여넣으세요(둘러보기 어디서나 Ctrl+V를 누르거나 창으로 끌어다 놓으면 됩니다). 크리에이터 이름을 입력해 검색할 수도 있습니다."
       },
       {
         "title": "고르기",
@@ -161,7 +161,7 @@
       },
       {
         "title": "저장 방식 정하기",
-        "body": "개별 파일, ZIP 압축 파일, 썸네일 중에서 고르고, 게시물 본문을 저장할지, 이미 있는 파일을 건너뛸지, 외부 링크를 따라갈지, 어디에 저장할지 정하세요. 그런 다음 다운로드를 누르면 됩니다."
+        "body": "개별 파일, ZIP 압축 파일, 만화책, 썸네일, 링크 목록 중에서 고르고, 게시물 본문을 저장할지, 이미 있는 파일을 건너뛸지, 외부 링크를 따라갈지, 어디에 저장할지 정하세요. 그런 다음 다운로드를 누르면 됩니다."
       },
       {
         "title": "창 닫기",
@@ -470,7 +470,7 @@
       },
       {
         "name": "직접 링크",
-        "body": "게시물에 있는 일반 파일 주소라면 무엇이든."
+        "body": "catbox.moe 같은 호스트에 있는 파일 직접 링크."
       }
     ],
     "passwords": "게시물에 적힌 비밀번호는 `links.txt`에 저장되고, ZIP 압축을 풀 때 시도됩니다."
@@ -490,7 +490,7 @@
     "lead": "스타일마다 모든 아이콘을 자기만의 화풍으로 다시 그리고, 색, 종이, 버튼도 바뀝니다. 빈 페이지에서는 고양이가 손을 흔듭니다. 이 사이트에도 입힐 수 있습니다. 하나 눌러 보세요.",
     "tryIt": "입혀 보기",
     "wearing": "적용 중",
-    "reset": "표준으로 되돌리기",
+    "reset": "기본으로 되돌리기",
     "items": [
       {
         "id": "ink",
@@ -523,7 +523,7 @@
         "body": "모양대로 오려 낸 스티커."
       }
     ],
-    "standard": "표준은 지금 보고 있는 스타일입니다. 열한 가지 테마와 원하는 강조 색상으로 쓸 수 있습니다.",
+    "standard": "기본은 지금 보고 있는 스타일입니다. 열한 가지 테마와 원하는 강조 색상으로 쓸 수 있습니다.",
     "standardName": "기본"
   },
   "android": {
@@ -570,7 +570,7 @@
     "steps": [
       "앱에서 **설정 > 브라우저 확장 프로그램**을 열고, 켠 다음 **브라우저 연결**을 누르세요.",
       "확장 프로그램의 **설정 > 데스크톱 앱**에 6자리 코드를 입력하고 **다운로드를 앱으로 보내기**를 켜세요.",
-      "그 뒤로는 패널의 다운로드와 관심 크리에이터가 앱으로 넘어갑니다. 앱은 브라우저를 닫은 뒤에도 계속 작업하고, Mega, Google Drive, Dropbox 링크도 받습니다."
+      "그 뒤로는 패널의 다운로드와 관심 크리에이터가 앱으로 넘어갑니다. 앱은 브라우저를 닫은 뒤에도 계속 작업하고, 앱 설정에서 **외부 링크 다운로드**를 켜면 Mega, Google Drive, Dropbox 링크도 받습니다."
     ],
     "local": "연결은 내 컴퓨터 밖으로 나가지 않습니다. 앱은 `127.0.0.1`에서 연결된 확장 프로그램만 기다립니다.",
     "get": "확장 프로그램 받기",
@@ -580,7 +580,7 @@
     "title": "KemonoDownloader에서 넘어오셨다면",
     "lead": "Pawchive Downloader는 KemonoDownloader의 후속 앱입니다. 2026년 11월 20일에 나온 KemonoDownloader 5.16.0이 마지막 버전입니다. 앞으로도 받을 수 있고 오픈 소스로 남지만, 새 기능과 사이트 변경 대응은 이쪽에서 이어집니다.",
     "whyTitle": "왜 새 앱을 만들었나",
-    "why": "KemonoDownloader는 탭을 하나씩 늘려 가며 커진 Python과 PyQt6 앱입니다. Python과 Qt를 함께 넣어 배포하다 보니 Windows에서 54~82 MB나 됐고, 재시작해도 이어지는 다운로드, 모든 것을 담는 하나의 대기열, 외부 호스트, 관심 목록 같은 기능은 기존 설계에 맞지 않았습니다. 그래서 이 앱은 Tauri 위에 Rust 다운로드 엔진과 Svelte 인터페이스로 처음부터 새로 만들었고, 크기는 약 6 MB입니다.",
+    "why": "KemonoDownloader는 탭을 하나씩 늘려 가며 커진 Python과 PyQt6 앱입니다. Python과 Qt를 함께 넣어 배포하다 보니 Windows에서 54~82 MB나 됐고, 재시작해도 이어지는 다운로드, 모든 것을 담는 하나의 대기열, 외부 호스트, 관심 목록 같은 기능은 기존 설계에 맞지 않았습니다. 그래서 이 앱은 Tauri 위에 Rust 다운로드 엔진과 Svelte 인터페이스로 처음부터 새로 만들었고, 크기는 6.6 MB입니다.",
     "carriesTitle": "그대로 이어지는 것",
     "carries": [
       "같은 세 사이트. 예전 kemono.su, coomer.su 링크도 그대로 열립니다.",
@@ -664,7 +664,7 @@
       }
     ],
     "buildTitle": "직접 빌드하기",
-    "buildBody": "무료입니다. Node.js 20 이상, pnpm 10, Rust, 그리고 사용하는 시스템에 맞는 Tauri 사전 요구 사항이 필요합니다.",
+    "buildBody": "무료입니다. Node.js 22.12 이상, pnpm 10, Rust, 그리고 사용하는 시스템에 맞는 Tauri 사전 요구 사항이 필요합니다.",
     "buildAfter": "설치 파일은 `src-tauri/target/release/bundle/`에 생깁니다. 소스에서 빌드한 앱은 정보 페이지에 **소스에서 빌드**라고 표시됩니다.",
     "buildGuide": "Android를 포함한 전체 빌드 안내",
     "firstRunTitle": "처음 실행할 때",
@@ -675,7 +675,7 @@
       },
       {
         "os": "macOS",
-        "body": "처음 실행할 때 Gatekeeper가 확인을 요청합니다. 앱을 오른쪽 클릭하고 **열기**를 고르세요."
+        "body": "처음 실행할 때는 Gatekeeper가 막습니다. 앱을 한 번 열어 본 다음 **시스템 설정 > 개인정보 보호 및 보안**에서 **그래도 열기**를 누르세요. macOS 14 이하에서는 앱을 오른쪽 클릭하고 **열기**를 고르면 됩니다."
       },
       {
         "os": "Linux",
@@ -861,7 +861,7 @@
       "Kemono, Coomer, Pawchive, Bunkr, others": "Kemono, Coomer, Pawchive, Bunkr 외",
       "Hundreds": "수백 개",
       "Latest release": "최신 릴리스",
-      "2.5.0, 2026-12-31": "2.5.0, 2026-12-31",
+      "2.5.0, 2026-12-26": "2.5.0, 2026-12-26",
       "1.1.0, 2026-11-30": "1.1.0, 2026-11-30",
       "10.01, 2026-10-12": "10.01, 2026-10-12",
       "License": "라이선스",
@@ -883,7 +883,6 @@
       "Comments": "댓글",
       "Announcements": "공지",
       "Outside links (Mega, Drive...) and passwords": "외부 링크(Mega, Drive 등)와 비밀번호",
-      "Saved, listed, downloaded": "저장, 목록 표시, 다운로드",
       "Downloads them": "다운로드함",
       "Metadata": "메타데이터",
       "Downloads from outside hosts": "외부 호스트에서 다운로드",
@@ -957,7 +956,6 @@
       "**RAR and 7z archives, converting images, tagging audio, AI character recognition.** These change your files or need large extra components; dedicated tools do them better. ZIP archives are unpacked.": "**RAR과 7z 압축 파일, 이미지 변환, 오디오 태그 달기, AI 캐릭터 인식.** 파일을 바꾸거나 큰 추가 구성 요소가 필요한 일이라, 전용 도구가 더 잘합니다. ZIP 압축 파일은 풀어 줍니다.",
       "**Hosts that need an account or a captcha** (Bunkr and similar). Their links are still listed and saved to `links.txt`.": "**계정이나 캡차가 필요한 호스트**(Bunkr 등). 링크는 그래도 목록에 나오고 `links.txt`에 저장됩니다.",
       "**Signing in.** Everything the app does works without an account, and no password or cookie ever has to be handed to it.": "**로그인.** 앱의 모든 기능은 계정 없이 동작하고, 비밀번호나 쿠키를 넘겨줄 일도 전혀 없습니다.",
-      "**Discord servers on Kemono.** They are a chat archive rather than posts; they may come later.": "**Kemono의 Discord 서버.** 게시물이 아니라 채팅 기록이기 때문입니다. 나중에 추가될 수도 있습니다.",
       "11, accents and 6 hand-drawn looks": "11, 강조 색상과 손그림 스타일 6종",
       "A look at the other tools people use to download from Pawchive (and from Kemono, the site Pawchive is based on), made in November 2026 from each project's own documentation and releases, and checked again on 26 December 2026, this time against their source code too. It shows where Pawchive Downloader stands, where others are ahead, and what it deliberately leaves out.": "Pawchive(그리고 Pawchive의 바탕이 된 사이트 Kemono)에서 다운로드할 때 사람들이 쓰는 다른 도구들을 살펴봤습니다. 2026년 11월에 각 프로젝트의 문서와 릴리스를 보고 만들었고, 2026년 12월 26일에는 소스 코드까지 보고 다시 확인했습니다. Pawchive Downloader가 어디쯤 있는지, 다른 도구가 어디에서 앞서는지, 그리고 일부러 빼 둔 것이 무엇인지 보여 줍니다.",
       "Legend: **Yes**, **Partly**, a short note, or **-** when neither the project's documentation nor its code showed it (it may still exist).": "범례: **지원**, **일부 지원**, 짧은 설명, 또는 프로젝트의 문서와 코드 어디에서도 보이지 않으면 **-**(그래도 기능은 있을 수 있음).",
@@ -967,7 +965,6 @@
       "command line bulk downloader for many sites, Pawchive among them. A broad tool like gallery-dl, so it is not in the tables.": "Pawchive를 비롯해 여러 사이트를 지원하는 명령줄 대량 다운로더. gallery-dl처럼 범용 도구라서 표에는 넣지 않았습니다.",
       "small command line downloader that also supports Pawchive.": "Pawchive도 지원하는 작은 명령줄 다운로더.",
       "Windows app for Pawchive and several other sites, with a paid version that adds more.": "Pawchive를 비롯한 여러 사이트를 지원하는 Windows 앱. 기능이 더 많은 유료 버전도 있습니다.",
-      "Android app for Kemono and Coomer, made mainly for browsing them, which can also download.": "Kemono와 Coomer용 Android 앱. 주로 둘러보기용이며 다운로드도 됩니다.",
       "app for Android and computers, made mainly for browsing the sites, which can also download.": "Android와 컴퓨터용 앱. 주로 사이트를 둘러보는 용도이며 다운로드도 됩니다.",
       "Sizes are the Windows download of each project's latest release, checked on 2026-12-26. Star counts are left out: they change every day.": "크기는 각 프로젝트 최신 릴리스의 Windows 다운로드 기준이며, 2026-12-26에 확인했습니다. 스타 수는 매일 바뀌어서 넣지 않았습니다.",
       "Creator list, no notes": "크리에이터 목록만, 메모 없음",
@@ -997,7 +994,6 @@
       "2.2.0, 2026-12-13": "2.2.0, 2026-12-13",
       "1.32.23, 2026-12-22": "1.32.23, 2026-12-22",
       "Source-available, non-commercial": "소스 공개, 비상업용",
-      "Over 1,000 (Rust and unit on 3 systems, UI on Linux)": "1,000개 이상(Rust와 단위는 3개 시스템, UI는 Linux)",
       "Python API only": "Python API에서만",
       "Kemono only": "Kemono만",
       "Older versions of edited posts": "수정된 게시물의 이전 버전",
@@ -1056,7 +1052,7 @@
         "id": "needs",
         "title": "필요한 것",
         "body": [
-          "Node.js 20 이상(CI는 22 사용), pnpm 10, Rust stable, 그리고 사용하는 시스템에 맞는 Tauri 사전 요구 사항이 필요합니다. 시스템을 고르세요:"
+          "Node.js 22.22.2 이상(CI는 22 사용), pnpm 10, Rust stable, 그리고 사용하는 시스템에 맞는 Tauri 사전 요구 사항이 필요합니다. 시스템을 고르세요:"
         ],
         "tabs": [
           {
@@ -1155,7 +1151,7 @@
           ]
         },
         "after": [
-          "CI는 푸시와 풀 리퀘스트마다 Windows, macOS, Linux에서 이 테스트를 모두 돌리고, Android APK도 빌드합니다.",
+          "CI는 풀 리퀘스트와 main 푸시마다 Rust와 Vitest 테스트를 Windows, macOS, Linux에서, Playwright 테스트를 Linux에서 돌리고, Android APK도 빌드합니다.",
           "실제 사이트를 대상으로 하는 검사도 몇 가지 있습니다. CI가 Pawchive에 전혀 접속하지 않도록 기본으로는 건너뜁니다. 가끔만, `src-tauri`에서 실행하세요:"
         ],
         "code2": [["cargo test --test live -- --ignored --test-threads=1", ""]]

@@ -153,7 +153,7 @@
     "items": [
       {
         "title": "Вставьте или найдите",
-        "body": "Скопируйте ссылку с pawchive.pw, kemono.cr или coomer.st и вставьте её в приложение (нажмите Ctrl+V в любом месте или перетащите ссылку в окно). Можно и просто ввести имя автора и поискать."
+        "body": "Скопируйте ссылку с pawchive.pw, kemono.cr или coomer.st и вставьте её в приложение (нажмите Ctrl+V в любом месте «Обзора» или перетащите ссылку в окно). Можно и просто ввести имя автора и поискать."
       },
       {
         "title": "Выберите",
@@ -161,7 +161,7 @@
       },
       {
         "title": "Решите, как сохранить",
-        "body": "Отдельные файлы, ZIP-архив или миниатюры; сохранять ли текст поста, пропускать ли уже скачанные файлы, качать ли внешние ссылки и куда всё положить. Потом нажмите «Скачать»."
+        "body": "Отдельные файлы, ZIP-архив, комикс, миниатюры или список ссылок; сохранять ли текст поста, пропускать ли уже скачанные файлы, качать ли внешние ссылки и куда всё положить. Потом нажмите «Скачать»."
       },
       {
         "title": "Закройте окно",
@@ -470,7 +470,7 @@
       },
       {
         "name": "Прямые ссылки",
-        "body": "Любой обычный адрес файла в посте."
+        "body": "Прямые ссылки на файлы на таких сервисах, как catbox.moe."
       }
     ],
     "passwords": "Пароли, упомянутые в посте, сохраняются в `links.txt` и пробуются при распаковке ZIP."
@@ -569,8 +569,8 @@
     "lead": "Pawchive Downloader для браузера добавляет панель загрузки на каждую страницу поста и автора на Pawchive, Kemono и Coomer, в Chrome, Edge и Firefox. Оно работает и само по себе, а в паре с приложением передаёт ему крупные задачи.",
     "steps": [
       "В приложении откройте **Настройки > Расширение браузера**, включите его и нажмите **Сопрячь браузер**.",
-      "Введите шестизначный код в расширении, в разделе **Настройки > Приложение для ПК**, и включите **Отправлять загрузки в приложение**.",
-      "С этого момента загрузки с панели и отслеживаемые авторы уходят в приложение. Оно продолжает работу после закрытия браузера и заодно скачивает ссылки на Mega, Google Drive и Dropbox."
+      "Введите шестизначный код в расширении, в разделе **Настройки > Приложение для компьютера**, и включите **Отправлять загрузки в приложение**.",
+      "С этого момента загрузки с панели и отслеживаемые авторы уходят в приложение. Оно продолжает работу после закрытия браузера, а если в его настройках включено **Скачивать внешние ссылки**, заодно скачивает ссылки на Mega, Google Drive и Dropbox."
     ],
     "local": "Соединение не покидает ваш компьютер: приложение слушает только `127.0.0.1` и только сопряжённое расширение.",
     "get": "Установить расширение",
@@ -580,7 +580,7 @@
     "title": "Если вы пришли с KemonoDownloader",
     "lead": "Pawchive Downloader — преемник KemonoDownloader. KemonoDownloader 5.16.0, вышедший 20 ноября 2026 года, — его последняя версия. Он остаётся доступным и открытым, но новые возможности и поддержка изменений на сайтах теперь появляются здесь.",
     "whyTitle": "Зачем новое приложение",
-    "why": "KemonoDownloader написан на Python и PyQt6 и обрастал вкладками одна за другой. Из-за Python и Qt в комплекте он весил от 54 до 82 MB на Windows, а такие вещи, как загрузки, переживающие перезапуск, одна очередь на всё, сторонние сервисы и отслеживание, не вписывались в его устройство. Поэтому это приложение написано с нуля: движок загрузки на Rust и интерфейс на Svelte в Tauri, и весит оно около 6 MB.",
+    "why": "KemonoDownloader написан на Python и PyQt6 и обрастал вкладками одна за другой. Из-за Python и Qt в комплекте он весил от 54 до 82 MB на Windows, а такие вещи, как загрузки, переживающие перезапуск, одна очередь на всё, сторонние сервисы и отслеживание, не вписывались в его устройство. Поэтому это приложение написано с нуля: движок загрузки на Rust и интерфейс на Svelte в Tauri, и весит оно 6,6 MB.",
     "carriesTitle": "Что осталось прежним",
     "carries": [
       "Те же три сайта, и старые ссылки kemono.su и coomer.su по-прежнему открываются.",
@@ -664,7 +664,7 @@
       }
     ],
     "buildTitle": "Собрать самому",
-    "buildBody": "Бесплатно. Нужны Node.js 20 или новее, pnpm 10, Rust и всё, что требует Tauri для вашей системы.",
+    "buildBody": "Бесплатно. Нужны Node.js 22.12 или новее, pnpm 10, Rust и всё, что требует Tauri для вашей системы.",
     "buildAfter": "Установщики появятся в `src-tauri/target/release/bundle/`. На странице «О программе» сборки из исходников помечены как **Собрано из исходников**.",
     "buildGuide": "Полные заметки о сборке, включая Android",
     "firstRunTitle": "Первый запуск",
@@ -675,7 +675,7 @@
       },
       {
         "os": "macOS",
-        "body": "При первом запуске спросит Gatekeeper: щёлкните приложение правой кнопкой и выберите **Открыть**."
+        "body": "При первом запуске Gatekeeper не пустит: попробуйте открыть приложение, затем зайдите в **Системные настройки > Конфиденциальность и безопасность** и нажмите **Всё равно открыть**. В macOS 14 и старее щёлкните приложение правой кнопкой и выберите **Открыть**."
       },
       {
         "os": "Linux",
@@ -861,7 +861,7 @@
       "Kemono, Coomer, Pawchive, Bunkr, others": "Kemono, Coomer, Pawchive, Bunkr и другие",
       "Hundreds": "Сотни",
       "Latest release": "Последняя версия",
-      "2.5.0, 2026-12-31": "2.5.0, 2026-12-31",
+      "2.5.0, 2026-12-26": "2.5.0, 2026-12-26",
       "1.1.0, 2026-11-30": "1.1.0, 2026-11-30",
       "10.01, 2026-10-12": "10.01, 2026-10-12",
       "License": "Лицензия",
@@ -883,7 +883,6 @@
       "Comments": "Комментарии",
       "Announcements": "Объявления",
       "Outside links (Mega, Drive...) and passwords": "Сторонние ссылки (Mega, Drive...) и пароли",
-      "Saved, listed, downloaded": "Сохраняются, показываются, скачиваются",
       "Downloads them": "Скачивает",
       "Metadata": "Метаданные",
       "Downloads from outside hosts": "Загрузка со сторонних сервисов",
@@ -957,7 +956,6 @@
       "**RAR and 7z archives, converting images, tagging audio, AI character recognition.** These change your files or need large extra components; dedicated tools do them better. ZIP archives are unpacked.": "**Архивы RAR и 7z, конвертация изображений, теги для аудио, распознавание персонажей с помощью ИИ.** Всё это меняет ваши файлы или требует больших дополнительных компонентов; специальные инструменты справляются лучше. ZIP-архивы распаковываются.",
       "**Hosts that need an account or a captcha** (Bunkr and similar). Their links are still listed and saved to `links.txt`.": "**Сервисы, которым нужен аккаунт или капча** (Bunkr и подобные). Их ссылки всё равно показываются и сохраняются в `links.txt`.",
       "**Signing in.** Everything the app does works without an account, and no password or cookie ever has to be handed to it.": "**Вход в аккаунт.** Всё, что умеет приложение, работает без учётной записи, и передавать ему пароль или cookie никогда не нужно.",
-      "**Discord servers on Kemono.** They are a chat archive rather than posts; they may come later.": "**Серверы Discord на Kemono.** Это скорее архив чата, чем посты; возможно, они появятся позже.",
       "11, accents and 6 hand-drawn looks": "11, акцентные цвета и 6 рисованных стилей",
       "A look at the other tools people use to download from Pawchive (and from Kemono, the site Pawchive is based on), made in November 2026 from each project's own documentation and releases, and checked again on 26 December 2026, this time against their source code too. It shows where Pawchive Downloader stands, where others are ahead, and what it deliberately leaves out.": "Обзор других инструментов, которыми качают с Pawchive (и с Kemono, на котором Pawchive основан). Составлен в ноябре 2026 года по документации и релизам самих проектов и ещё раз проверен 26 декабря 2026 года, на этот раз и по их исходному коду. Здесь видно, чем выделяется Pawchive Downloader, где другие впереди и что он намеренно не делает.",
       "Legend: **Yes**, **Partly**, a short note, or **-** when neither the project's documentation nor its code showed it (it may still exist).": "Обозначения: **Да**, **Частично**, короткое пояснение или **-**, если этого не видно ни в документации, ни в коде проекта (возможность всё равно может быть).",
@@ -967,7 +965,6 @@
       "command line bulk downloader for many sites, Pawchive among them. A broad tool like gallery-dl, so it is not in the tables.": "программа командной строки для массовой загрузки со многих сайтов, включая Pawchive. Это универсальный инструмент, как gallery-dl, поэтому в таблицах его нет.",
       "small command line downloader that also supports Pawchive.": "небольшой загрузчик для командной строки, который поддерживает и Pawchive.",
       "Windows app for Pawchive and several other sites, with a paid version that adds more.": "приложение для Windows для Pawchive и ещё нескольких сайтов; есть платная версия с дополнительными возможностями.",
-      "Android app for Kemono and Coomer, made mainly for browsing them, which can also download.": "приложение для Android для Kemono и Coomer, в основном для просмотра, но умеет и качать.",
       "app for Android and computers, made mainly for browsing the sites, which can also download.": "приложение для Android и компьютеров, в основном для просмотра сайтов, но умеет и качать.",
       "Sizes are the Windows download of each project's latest release, checked on 2026-12-26. Star counts are left out: they change every day.": "Размеры указаны для загрузки под Windows из последнего релиза каждого проекта и проверены 2026-12-26. Число звёзд не приводится, потому что оно меняется каждый день.",
       "Creator list, no notes": "Список авторов, без заметок",
@@ -997,7 +994,6 @@
       "2.2.0, 2026-12-13": "2.2.0, 2026-12-13",
       "1.32.23, 2026-12-22": "1.32.23, 2026-12-22",
       "Source-available, non-commercial": "Исходники открыты, только некоммерчески",
-      "Over 1,000 (Rust and unit on 3 systems, UI on Linux)": "Более 1000 (Rust и модульные на 3 системах, интерфейс на Linux)",
       "Python API only": "Только в API на Python",
       "Kemono only": "Только Kemono",
       "Older versions of edited posts": "Прежние версии отредактированных постов",
@@ -1056,7 +1052,7 @@
         "id": "needs",
         "title": "Что понадобится",
         "body": [
-          "Node.js 20 или новее (в CI используется 22), pnpm 10 и стабильный Rust, плюс то, что Tauri требует для вашей системы. Выберите свою:"
+          "Node.js 22.22.2 или новее (в CI используется 22), pnpm 10 и стабильный Rust, плюс то, что Tauri требует для вашей системы. Выберите свою:"
         ],
         "tabs": [
           {
@@ -1155,7 +1151,7 @@
           ]
         },
         "after": [
-          "CI запускает их все на Windows, macOS и Linux при каждом push и pull request и собирает APK для Android.",
+          "При каждом pull request и push в main CI запускает тесты Rust и Vitest на Windows, macOS и Linux, а тесты Playwright на Linux, и собирает APK для Android.",
           "Есть ещё несколько проверок на настоящем сайте. По умолчанию они пропускаются, чтобы CI никогда не обращался к Pawchive. Запускайте их изредка, из `src-tauri`:"
         ],
         "code2": [["cargo test --test live -- --ignored --test-threads=1", ""]]

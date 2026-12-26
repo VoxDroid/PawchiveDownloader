@@ -153,7 +153,7 @@
     "items": [
       {
         "title": "Paste or search",
-        "body": "Copy a link from pawchive.pw, kemono.cr or coomer.st and paste it into the app (press Ctrl+V anywhere, or drag it onto the window). Or type a creator's name and search."
+        "body": "Copy a link from pawchive.pw, kemono.cr or coomer.st and paste it into the app (press Ctrl+V anywhere in Browse, or drag it onto the window). Or type a creator's name and search."
       },
       {
         "title": "Pick",
@@ -161,7 +161,7 @@
       },
       {
         "title": "Choose how it's saved",
-        "body": "Separate files, a ZIP archive or thumbnails, whether to save the post text, skip files you have and follow outside links, and where it goes. Then press Download."
+        "body": "Separate files, a ZIP archive, a comic book, thumbnails or a link list, whether to save the post text, skip files you have and follow outside links, and where it goes. Then press Download."
       },
       {
         "title": "Close the window",
@@ -470,7 +470,7 @@
       },
       {
         "name": "Direct links",
-        "body": "Any plain file address in a post."
+        "body": "Links straight to a file on hosts such as catbox.moe."
       }
     ],
     "passwords": "Passwords a post mentions are saved in `links.txt` and tried when a ZIP is unpacked."
@@ -570,7 +570,7 @@
     "steps": [
       "In the app, open **Settings > Browser extension**, turn it on and press **Pair a browser**.",
       "Enter the six-digit code in the extension's **Settings > Desktop app** and switch on **Send downloads to the app**.",
-      "From then on the panel's downloads and watched creators go to the app, which keeps going after the browser closes and also fetches the Mega, Google Drive and Dropbox links."
+      "From then on the panel's downloads and watched creators go to the app, which keeps going after the browser closes and, with **Download outside links** turned on in its settings, also fetches the Mega, Google Drive and Dropbox links."
     ],
     "local": "The connection never leaves your computer: the app listens on `127.0.0.1`, only for a paired extension.",
     "get": "Get the extension",
@@ -580,7 +580,7 @@
     "title": "Coming from KemonoDownloader",
     "lead": "Pawchive Downloader is the successor of KemonoDownloader. KemonoDownloader 5.16.0, released on 20 November 2026, is its final version. It stays available and open source, but new features and site updates go here.",
     "whyTitle": "Why a new app",
-    "why": "KemonoDownloader is a Python and PyQt6 app that grew one tab at a time. Shipping Python and Qt made it 54 to 82 MB on Windows, and things like downloads that survive a restart, one queue for everything, outside hosts and a watchlist didn't fit its design. So this one was written from scratch, with a Rust download engine and a Svelte interface in Tauri, and it's about 6 MB.",
+    "why": "KemonoDownloader is a Python and PyQt6 app that grew one tab at a time. Shipping Python and Qt made it 54 to 82 MB on Windows, and things like downloads that survive a restart, one queue for everything, outside hosts and a watchlist didn't fit its design. So this one was written from scratch, with a Rust download engine and a Svelte interface in Tauri, and it's 6.6 MB.",
     "carriesTitle": "What carries over",
     "carries": [
       "The same three sites, and old kemono.su and coomer.su links still open.",
@@ -664,7 +664,7 @@
       }
     ],
     "buildTitle": "Build it yourself",
-    "buildBody": "Free. You need Node.js 20 or newer, pnpm 10, Rust, and the Tauri prerequisites for your system.",
+    "buildBody": "Free. You need Node.js 22.12 or newer, pnpm 10, Rust, and the Tauri prerequisites for your system.",
     "buildAfter": "The installers land in `src-tauri/target/release/bundle/`. Builds from source call themselves **Built from source** on the About page.",
     "buildGuide": "Full build notes, Android included",
     "firstRunTitle": "The first start",
@@ -675,7 +675,7 @@
       },
       {
         "os": "macOS",
-        "body": "Gatekeeper asks the first time: right-click the app and choose **Open**."
+        "body": "Gatekeeper blocks the first start: try to open the app, then go to **System Settings > Privacy & Security** and press **Open Anyway**. On macOS 14 and older, right-click the app and choose **Open**."
       },
       {
         "os": "Linux",
@@ -841,7 +841,7 @@
         "id": "needs",
         "title": "What you need",
         "body": [
-          "Node.js 20 or newer (CI uses 22), pnpm 10 and Rust stable, plus the Tauri prerequisites for your system. Pick yours:"
+          "Node.js 22.22.2 or newer (CI uses 22), pnpm 10 and Rust stable, plus the Tauri prerequisites for your system. Pick yours:"
         ],
         "tabs": [
           {
@@ -940,7 +940,7 @@
           ]
         },
         "after": [
-          "CI runs all of them on Windows, macOS and Linux for every push and pull request, and builds the Android APK.",
+          "CI runs the Rust and Vitest tests on Windows, macOS and Linux and the Playwright tests on Linux, for every pull request and every push to main, and builds the Android APK.",
           "There are also a few checks against the real site. They’re skipped by default so CI never touches Pawchive. Run them rarely, from `src-tauri`:"
         ],
         "code2": [["cargo test --test live -- --ignored --test-threads=1", ""]]

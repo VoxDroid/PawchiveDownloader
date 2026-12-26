@@ -153,7 +153,7 @@
     "items": [
       {
         "title": "Pega o busca",
-        "body": "Copia un enlace de pawchive.pw, kemono.cr o coomer.st y pégalo en la aplicación (pulsa Ctrl+V en cualquier parte o arrástralo a la ventana). O escribe el nombre de un creador y búscalo."
+        "body": "Copia un enlace de pawchive.pw, kemono.cr o coomer.st y pégalo en la aplicación (pulsa Ctrl+V en cualquier parte de Explorar o arrástralo a la ventana). O escribe el nombre de un creador y búscalo."
       },
       {
         "title": "Elige",
@@ -161,7 +161,7 @@
       },
       {
         "title": "Decide cómo se guarda",
-        "body": "Archivos separados, un archivo ZIP o miniaturas; si quieres guardar el texto de la publicación, omitir los archivos que ya tienes y seguir los enlaces externos, y dónde va todo. Luego pulsa Descargar."
+        "body": "Archivos separados, un archivo ZIP, un cómic, miniaturas o una lista de enlaces; si quieres guardar el texto de la publicación, omitir los archivos que ya tienes y seguir los enlaces externos, y dónde va todo. Luego pulsa Descargar."
       },
       {
         "title": "Cierra la ventana",
@@ -470,7 +470,7 @@
       },
       {
         "name": "Enlaces directos",
-        "body": "Cualquier dirección de archivo normal que aparezca en una publicación."
+        "body": "Enlaces directos a un archivo en servicios como catbox.moe."
       }
     ],
     "passwords": "Las contraseñas que menciona una publicación se guardan en `links.txt` y se prueban al descomprimir un ZIP."
@@ -575,7 +575,7 @@
     "steps": [
       "En la aplicación, abre **Ajustes > Extensión del navegador**, actívala y pulsa **Vincular un navegador**.",
       "Escribe el código de seis cifras en **Ajustes > Aplicación de escritorio** de la extensión y activa **Enviar las descargas a la aplicación**.",
-      "A partir de ahí, las descargas del panel y los creadores que sigues van a la aplicación, que continúa aunque cierres el navegador y también descarga los enlaces de Mega, Google Drive y Dropbox."
+      "A partir de ahí, las descargas del panel y los creadores que sigues van a la aplicación, que continúa aunque cierres el navegador y, con **Descargar enlaces externos** activado en sus ajustes, también descarga los enlaces de Mega, Google Drive y Dropbox."
     ],
     "local": "La conexión nunca sale de tu equipo: la aplicación escucha en `127.0.0.1`, y solo para una extensión vinculada.",
     "get": "Conseguir la extensión",
@@ -585,7 +585,7 @@
     "title": "Si vienes de KemonoDownloader",
     "lead": "Pawchive Downloader es el sucesor de KemonoDownloader. KemonoDownloader 5.16.0, publicado el 20 de noviembre de 2026, es su última versión. Sigue disponible y es de código abierto, pero las funciones nuevas y las adaptaciones a los sitios llegan aquí.",
     "whyTitle": "Por qué una aplicación nueva",
-    "why": "KemonoDownloader es una aplicación de Python y PyQt6 que fue creciendo pestaña a pestaña. Tener que incluir Python y Qt hacía que ocupara entre 54 y 82 MB en Windows, y cosas como descargas que sobreviven a un reinicio, una sola cola para todo, los servicios externos o una lista de seguimiento no encajaban en su diseño. Así que esta se escribió desde cero, con un motor de descargas en Rust y una interfaz en Svelte sobre Tauri, y ocupa unos 6 MB.",
+    "why": "KemonoDownloader es una aplicación de Python y PyQt6 que fue creciendo pestaña a pestaña. Tener que incluir Python y Qt hacía que ocupara entre 54 y 82 MB en Windows, y cosas como descargas que sobreviven a un reinicio, una sola cola para todo, los servicios externos o una lista de seguimiento no encajaban en su diseño. Así que esta se escribió desde cero, con un motor de descargas en Rust y una interfaz en Svelte sobre Tauri, y ocupa 6,6 MB.",
     "carriesTitle": "Lo que se mantiene",
     "carries": [
       "Los mismos tres sitios, y los enlaces antiguos de kemono.su y coomer.su se siguen abriendo.",
@@ -669,7 +669,7 @@
       }
     ],
     "buildTitle": "Compílalo tú mismo",
-    "buildBody": "Gratis. Necesitas Node.js 20 o posterior, pnpm 10, Rust y los requisitos previos de Tauri para tu sistema.",
+    "buildBody": "Gratis. Necesitas Node.js 22.12 o posterior, pnpm 10, Rust y los requisitos previos de Tauri para tu sistema.",
     "buildAfter": "Los instaladores quedan en `src-tauri/target/release/bundle/`. Las versiones compiladas por tu cuenta aparecen como **Compilado desde el código** en la página Acerca de.",
     "buildGuide": "Notas de compilación completas, Android incluido",
     "firstRunTitle": "La primera vez",
@@ -680,7 +680,7 @@
       },
       {
         "os": "macOS",
-        "body": "Gatekeeper pregunta la primera vez: haz clic derecho en la aplicación y elige **Abrir**."
+        "body": "Gatekeeper bloquea el primer arranque: intenta abrir la aplicación, ve a **Ajustes del Sistema > Privacidad y seguridad** y pulsa **Abrir igualmente**. En macOS 14 y anteriores, haz clic derecho en la aplicación y elige **Abrir**."
       },
       {
         "os": "Linux",
@@ -866,7 +866,7 @@
       "Kemono, Coomer, Pawchive, Bunkr, others": "Kemono, Coomer, Pawchive, Bunkr, otros",
       "Hundreds": "Cientos",
       "Latest release": "Última versión",
-      "2.5.0, 2026-12-31": "2.5.0, 2026-12-31",
+      "2.5.0, 2026-12-26": "2.5.0, 2026-12-26",
       "1.1.0, 2026-11-30": "1.1.0, 2026-11-30",
       "10.01, 2026-10-12": "10.01, 2026-10-12",
       "License": "Licencia",
@@ -888,7 +888,6 @@
       "Comments": "Comentarios",
       "Announcements": "Anuncios",
       "Outside links (Mega, Drive...) and passwords": "Enlaces externos (Mega, Drive...) y contraseñas",
-      "Saved, listed, downloaded": "Se guardan, se listan y se descargan",
       "Downloads them": "Los descarga",
       "Metadata": "Metadatos",
       "Downloads from outside hosts": "Descargas de servicios externos",
@@ -962,7 +961,6 @@
       "**RAR and 7z archives, converting images, tagging audio, AI character recognition.** These change your files or need large extra components; dedicated tools do them better. ZIP archives are unpacked.": "**Archivos RAR y 7z, conversión de imágenes, etiquetado de audio, reconocimiento de personajes con IA.** Cambian tus archivos o necesitan componentes extra grandes, y las herramientas dedicadas lo hacen mejor. Los ZIP sí se descomprimen.",
       "**Hosts that need an account or a captcha** (Bunkr and similar). Their links are still listed and saved to `links.txt`.": "**Servicios que piden una cuenta o un captcha** (Bunkr y similares). Sus enlaces se siguen listando y se guardan en `links.txt`.",
       "**Signing in.** Everything the app does works without an account, and no password or cookie ever has to be handed to it.": "**Iniciar sesión.** Todo lo que hace la aplicación funciona sin cuenta, y nunca hay que darle una contraseña ni una cookie.",
-      "**Discord servers on Kemono.** They are a chat archive rather than posts; they may come later.": "**Servidores de Discord en Kemono.** Son un archivo de chats más que publicaciones; puede que lleguen más adelante.",
       "11, accents and 6 hand-drawn looks": "11, colores de acento y 6 estilos dibujados a mano",
       "A look at the other tools people use to download from Pawchive (and from Kemono, the site Pawchive is based on), made in November 2026 from each project's own documentation and releases, and checked again on 26 December 2026, this time against their source code too. It shows where Pawchive Downloader stands, where others are ahead, and what it deliberately leaves out.": "Un repaso a las otras herramientas que se usan para descargar de Pawchive (y de Kemono, el sitio en el que se basa Pawchive), hecho en noviembre de 2026 a partir de la documentación y las versiones de cada proyecto, y revisado de nuevo el 26 de diciembre de 2026, esta vez también en su código fuente. Muestra en qué punto está Pawchive Downloader, dónde van por delante otros y qué deja fuera a propósito.",
       "Legend: **Yes**, **Partly**, a short note, or **-** when neither the project's documentation nor its code showed it (it may still exist).": "Leyenda: **Sí**, **En parte**, una nota breve, o **-** cuando ni la documentación ni el código del proyecto lo muestran (puede que exista igualmente).",
@@ -972,7 +970,6 @@
       "command line bulk downloader for many sites, Pawchive among them. A broad tool like gallery-dl, so it is not in the tables.": "descargador masivo de línea de comandos para muchos sitios, Pawchive entre ellos. Es una herramienta general como gallery-dl, así que no está en las tablas.",
       "small command line downloader that also supports Pawchive.": "pequeño descargador de línea de comandos que también admite Pawchive.",
       "Windows app for Pawchive and several other sites, with a paid version that adds more.": "aplicación de Windows para Pawchive y varios sitios más, con una versión de pago que añade más.",
-      "Android app for Kemono and Coomer, made mainly for browsing them, which can also download.": "aplicación de Android para Kemono y Coomer, pensada sobre todo para explorarlos, que también descarga.",
       "app for Android and computers, made mainly for browsing the sites, which can also download.": "aplicación para Android y ordenador, pensada sobre todo para explorar los sitios, que también descarga.",
       "Sizes are the Windows download of each project's latest release, checked on 2026-12-26. Star counts are left out: they change every day.": "Los tamaños son los de la descarga para Windows de la última versión de cada proyecto, comprobados el 26 de diciembre de 2026. Las estrellas no se incluyen porque cambian cada día.",
       "Creator list, no notes": "Lista de creadores, sin notas",
@@ -1002,7 +999,6 @@
       "2.2.0, 2026-12-13": "2.2.0, 2026-12-13",
       "1.32.23, 2026-12-22": "1.32.23, 2026-12-22",
       "Source-available, non-commercial": "Código visible, uso no comercial",
-      "Over 1,000 (Rust and unit on 3 systems, UI on Linux)": "Más de 1000 (Rust y unidad en 3 sistemas, interfaz en Linux)",
       "Python API only": "Solo con la API de Python",
       "Kemono only": "Solo Kemono",
       "Older versions of edited posts": "Versiones anteriores de posts editados",
@@ -1061,7 +1057,7 @@
         "id": "needs",
         "title": "Lo que necesitas",
         "body": [
-          "Node.js 20 o posterior (la CI usa la 22), pnpm 10 y Rust estable, además de los requisitos previos de Tauri para tu sistema. Elige el tuyo:"
+          "Node.js 22.22.2 o posterior (la CI usa la 22), pnpm 10 y Rust estable, además de los requisitos previos de Tauri para tu sistema. Elige el tuyo:"
         ],
         "tabs": [
           {
@@ -1164,7 +1160,7 @@
           ]
         },
         "after": [
-          "La CI las ejecuta todas en Windows, macOS y Linux con cada push y pull request, y compila el APK de Android.",
+          "Con cada pull request y cada push a main, la CI ejecuta las pruebas de Rust y Vitest en Windows, macOS y Linux y las de Playwright en Linux, y compila el APK de Android.",
           "También hay unas cuantas comprobaciones contra el sitio real. Se omiten por defecto para que la CI nunca toque Pawchive. Ejecútalas de vez en cuando, desde `src-tauri`:"
         ],
         "code2": [["cargo test --test live -- --ignored --test-threads=1", ""]]
