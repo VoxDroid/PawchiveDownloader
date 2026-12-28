@@ -107,7 +107,15 @@ const QUEUE_READS: u32 = 5;
 /// macOS and Android's shared storage, where `A.png` and `a.png` are the same
 /// file.
 fn fold(path: &Path) -> String {
-    fold_as(Names::HERE, &path.to_string_lossy())
+    let key = fold_as(Names::HERE, &path.to_string_lossy());
+    #[cfg(target_os = "macos")]
+    {
+        use unicode_normalization::UnicodeNormalization;
+        if !key.is_ascii() {
+            return key.nfc().collect();
+        }
+    }
+    key
 }
 
 /// How this system tells two file names apart.
@@ -2163,6 +2171,38 @@ impl Engine {
         progress: &Arc<Progress>,
     ) -> Outcome {
         seam!("run-item", options.download_dir);
+        // Check both the plan and any previously reserved absolute name.
+        // Do SMB lookups outside the queue lock, before conflict/skip checks.
+        #[cfg(target_os = "macos")]
+        let adjusted =
+            if !item.path.is_ascii() || item.target.as_ref().is_some_and(|t| !t.is_ascii()) {
+                let root = PathBuf::from(&options.download_dir);
+                let path = item.path.clone();
+                let target = item.target.clone();
+                let lookup = tokio::task::spawn_blocking(move || {
+                    super::unicode_path::paths(&root, &path, target.as_deref())
+                })
+                .await;
+                match lookup {
+                    Ok(Ok((path, target))) if path != item.path || target != item.target => {
+                        let mut local = item.clone();
+                        local.path = path;
+                        local.target = target;
+                        self.with_item(job_id, &item.id, |stored| {
+                            stored.path.clone_from(&local.path);
+                            stored.target.clone_from(&local.target);
+                        });
+                        Some(local)
+                    }
+                    Ok(Ok(_)) => None,
+                    Ok(Err(e)) => return Outcome::Failed(FetchError::Disk(e.to_string())),
+                    Err(e) => return Outcome::Failed(FetchError::Disk(e.to_string())),
+                }
+            } else {
+                None
+            };
+        #[cfg(target_os = "macos")]
+        let item = adjusted.as_ref().unwrap_or(item);
         if self.is_there_by_now(job_id, item, options) {
             return Outcome::Skipped(SkipReason::Duplicate);
         }

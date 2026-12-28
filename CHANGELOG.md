@@ -6,6 +6,12 @@ All notable changes to Pawchive Downloader. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- On macOS, downloads to an SMB share can reuse folders whose names are
+  stored with decomposed accents or kana marks. Resuming a download no
+  longer tries to create the same folder under a different spelling.
+
 ## [2.5.0] - 2026-12-26
 
 ### Added
