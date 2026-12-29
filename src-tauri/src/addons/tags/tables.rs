@@ -592,4 +592,5 @@ pub(super) static TABLE: &[(u16, &str)] = &[
 
 /// The lists this was made from (a test compares it with those that are there).
 #[cfg(test)]
-pub(super) const MADE_FROM: &str = "0452c9e9fbd98a91a0f31a7777bbc12011164470f3634a6a807e8455a35cefda";
+pub(super) const MADE_FROM: &str =
+    "0452c9e9fbd98a91a0f31a7777bbc12011164470f3634a6a807e8455a35cefda";

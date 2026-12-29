@@ -81,7 +81,8 @@ ${allow.map((name) => `    (${index.get(name)}, "${id(name)}"),`).join('\n')}
 out += `
 /// The lists this was made from (a test compares it with those that are there).
 #[cfg(test)]
-pub(super) const MADE_FROM: &str = "${made.digest('hex')}";
+pub(super) const MADE_FROM: &str =
+    "${made.digest('hex')}";
 `;
 writeFileSync(OUT, out);
 console.log(`${allow.length} tags, ${all.size} guarded`);
