@@ -17,6 +17,7 @@
 
   const view = $derived(addonView(info, t, fmt.bytes));
   const name = $derived(t(`addons.${info.id}.name`));
+  const labelId = $derived(`addon-${info.id}`);
   const facts = $derived(
     [
       info.download > 0 ? t('addons.toDownload', { size: fmt.bytes(info.download) }) : '',
@@ -52,9 +53,9 @@
   });
 </script>
 
-<div class="addon" role="group" aria-labelledby="addon-{info.id}" bind:this={box}>
+<div class="addon" role="group" aria-labelledby={labelId} bind:this={box}>
   <div class="head">
-    <h3 id="addon-{info.id}" tabindex="-1" bind:this={heading}>{name}</h3>
+    <h3 id={labelId} tabindex="-1" bind:this={heading}>{name}</h3>
     {#if view.switches}
       <span class="switching">
         <Switch label={name} checked={info.on} onchange={onswitch} />
