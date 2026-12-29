@@ -58,6 +58,7 @@
   import PageHeader from '../../ui/layout/PageHeader.svelte';
   import SettingRow from '../../ui/layout/SettingRow.svelte';
   import SettingSection from '../../ui/layout/SettingSection.svelte';
+  import ThumbnailRow from './ThumbnailRow.svelte';
   import FilterEditor from '../../ui/layout/FilterEditor.svelte';
   import AddonSettings from './AddonSettings.svelte';
   import BridgeSettings from './BridgeSettings.svelte';
@@ -1187,6 +1188,7 @@
         {t('settings.forget')}
       </Button>
     </SettingRow>
+    <ThumbnailRow />
     <SettingRow label={t('settings.reset')} description={t('settings.resetHint')}>
       <Button size="sm" variant="danger" icon="restore" onclick={() => (resetOpen = true)}>
         {t('settings.reset')}
