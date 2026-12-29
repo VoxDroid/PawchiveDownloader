@@ -200,7 +200,7 @@ code that works once and is withdrawn after five wrong tries, hashed tokens,
 and downloads always into the folder from Settings. See [BRIDGE.md](BRIDGE.md).
 
 **`app.rs`** is the desktop shell: the tray menu, close-to-tray, notifications
-(translated into the nine languages on the Rust side), taskbar progress and a
+(translated into every language on the Rust side), taskbar progress and a
 loop that pushes job summaries to the interface about four times a second
 while anything changes.
 

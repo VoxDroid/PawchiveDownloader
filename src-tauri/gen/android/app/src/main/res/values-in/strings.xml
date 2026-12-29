@@ -1,0 +1,7 @@
+<resources>
+    <string name="webview_title">Perbarui %1$s</string>
+    <string name="webview_body">Pawchive Downloader menampilkan halamannya dengan %1$s dan membutuhkan versi %2$d atau yang lebih baru. Ponsel ini memakai versi %3$s, jadi sebagian aplikasi tidak akan berfungsi. Perbarui lewat Play Store, lalu buka aplikasi lagi.</string>
+    <string name="webview_too_old">Pawchive Downloader menampilkan halamannya dengan %1$s dan membutuhkan versi %2$d atau yang lebih baru. Ponsel ini memakai versi %3$s, yang tidak bisa menampilkannya. Perbarui lewat Play Store, lalu buka aplikasi lagi.</string>
+    <string name="webview_update">Perbarui</string>
+    <string name="webview_later">Nanti saja</string>
+</resources>

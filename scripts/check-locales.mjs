@@ -19,6 +19,12 @@ const LOCALES = {
   ru: 'ru',
   de: 'de',
   fr: 'fr',
+  it: 'it',
+  fil: 'fil',
+  id: 'id',
+  vi: 'vi',
+  th: 'th',
+  zh_TW: 'zh-TW',
 };
 const PLURAL = /_(zero|one|two|few|many|other)$/;
 const problems = [];

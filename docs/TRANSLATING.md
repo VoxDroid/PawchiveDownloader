@@ -1,8 +1,9 @@
 # Translating
 
-The app speaks English, Japanese, Korean, Simplified Chinese, Spanish,
-Brazilian Portuguese, Russian, German and French. Translations are welcome,
-for new languages and for improvements.
+The app speaks English, Filipino, Japanese, Korean, Simplified and Traditional
+Chinese, Spanish, Brazilian Portuguese, Russian, German, French, Italian,
+Indonesian, Vietnamese and Thai. Translations are welcome, for new languages and
+for improvements.
 
 ## Where the text lives
 
@@ -28,8 +29,9 @@ and need a translation in every language.
 
 In a source file, a message with a count is written once:
 
-- a string for languages with one form (Japanese, Korean, Chinese),
-- `[one, other]` for English, Spanish, Portuguese, German and French,
+- a string for languages with one form (Filipino, Japanese, Korean, Chinese,
+  Indonesian, Vietnamese, Thai),
+- `[one, other]` for English, Spanish, Portuguese, German, French and Italian,
 - `[one, few, many]` for Russian.
 
 The merge script expands them into the CLDR keys (`_one`, `_few`, `_many`,
@@ -39,7 +41,7 @@ The merge script expands them into the CLDR keys (`_one`, `_few`, `_many`,
 
 1. Edit or add messages in `scripts/i18n-src/<locale>.json`. Keep every
    `{placeholder}` from the English text.
-2. Run `node scripts/merge-locale.mjs en ja ko zh_CN es pt_BR ru de fr`.
+2. Run `node scripts/merge-locale.mjs en fil ja ko zh_CN zh_TW es pt_BR ru de fr it id vi th`.
 3. Run `pnpm lint:locales`. It checks that every language has every message,
    every plural form its language needs and every placeholder, and that every
    key the code uses exists.
@@ -61,5 +63,6 @@ The merge script expands them into the CLDR keys (`_one`, `_few`, `_many`,
 2. Copy `src/lib/i18n/locales/en.json` to the new locale and translate it, and
    create its source file in `scripts/i18n-src/`.
 3. Add its words to `src-tauri/src/app.rs`, its `strings.xml` for Android, its
-   language to the installer's `languages` in `src-tauri/tauri.conf.json`, its tag to `scripts/check-locales.mjs`,
-   and run the checks above.
+   language to the installer's `languages` in `src-tauri/tauri.conf.json` (where
+   Tauri has it: Filipino, Indonesian and Thai see the installer in English), its
+   tag to `scripts/check-locales.mjs`, and run the checks above.

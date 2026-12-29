@@ -156,7 +156,7 @@ Sizes are the Windows download of each project's latest release, checked on
 | ---------------------------------------- | ---------------------------------- | ------------------ | --------------------- | ---------------------------- | --------------- | ---------- |
 | Native app for Windows, macOS and Linux  | Yes                                | Python             | Python                | Python                       | Python          | Python     |
 | Tray, start at sign-in, taskbar progress | Yes                                | -                  | -                     | Tray only                    | Tray only       | -          |
-| Languages                                | 9                                  | 14                 | 7                     | 10 (some screens in English) | 10              | English    |
+| Languages                                | 15                                 | 14                 | 7                     | 10 (some screens in English) | 10              | English    |
 | Themes                                   | 11, accents and 6 hand-drawn looks | High contrast mode | Light, dark, accents  | Light and dark               | Light and dark  | n/a        |
 | Window layouts to choose from            | 4                                  | -                  | -                     | -                            | -               | n/a        |
 | Blur to keep the screen private          | Yes                                | Yes, with PIN lock | Partly                | -                            | -               | n/a        |

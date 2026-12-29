@@ -1,0 +1,7 @@
+<resources>
+    <string name="webview_title">Aggiorna %1$s</string>
+    <string name="webview_body">Pawchive Downloader mostra le sue pagine con %1$s e richiede la versione %2$d o più recente. Questo telefono ha la versione %3$s, quindi alcune parti dell\'app non funzioneranno. Aggiornalo dal Play Store, poi riapri l\'app.</string>
+    <string name="webview_too_old">Pawchive Downloader mostra le sue pagine con %1$s e richiede la versione %2$d o più recente. Questo telefono ha la versione %3$s, che non è in grado di mostrarle. Aggiornalo dal Play Store, poi riapri l\'app.</string>
+    <string name="webview_update">Aggiorna</string>
+    <string name="webview_later">Non ora</string>
+</resources>

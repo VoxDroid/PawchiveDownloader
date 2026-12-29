@@ -468,7 +468,7 @@ test('the tooltip of the last month stays in the window', async ({ page }) => {
   expect(tip.x + tip.width).toBeLessThanOrEqual(1240);
 });
 
-for (const lang of ['de', 'es', 'fr', 'ja', 'pt_BR', 'ru']) {
+for (const lang of ['de', 'es', 'fil', 'fr', 'id', 'it', 'ja', 'pt_BR', 'ru', 'th', 'vi']) {
   test(`phone ${lang}: the words under the tab icons can be read`, async ({ page }) => {
     await page.setViewportSize({ width: 360, height: 740 });
     await start(page, { lang, ...phone });

@@ -250,7 +250,7 @@ export function themeDocument(): void {
       el.dataset.blur = app.settings.blurPreviews ? 'on' : 'off';
       el.style.setProperty('--accent', attrs.accent);
     }
-    document.documentElement.lang = BCP47[app.locale];
+    document.documentElement.lang = BCP47[app.locale].split('-u-')[0]!;
     document.documentElement.classList.toggle('android', isAndroid());
     // Android draws the status and navigation bars over the page's color.
     if (isAndroid()) {

@@ -187,6 +187,102 @@ fn words(lang: &str) -> Words {
             batch_body: "Téléchargements : {jobs}, fichiers enregistrés : {files}",
             batch_failed: "Fichiers non téléchargés : {failed}",
         },
+        "zh_TW" => Words {
+            show: "顯示視窗",
+            pause: "全部暫停",
+            resume: "全部繼續",
+            check: "立即檢查追蹤清單",
+            folder: "開啟下載資料夾",
+            quit: "結束",
+            finished: "下載完成",
+            failed: "已完成，但有錯誤",
+            new_posts: "新貼文：{count}",
+            tray_title: "仍在背景執行",
+            tray_body: "可從系統匣圖示重新開啟。",
+            all_done: "所有下載已完成",
+            batch_body: "下載項目：{jobs}，已儲存檔案：{files}",
+            batch_failed: "無法下載的檔案：{failed}",
+        },
+        "it" => Words {
+            show: "Mostra finestra",
+            pause: "Metti tutto in pausa",
+            resume: "Riprendi tutto",
+            check: "Controlla ora i seguiti",
+            folder: "Apri la cartella dei download",
+            quit: "Esci",
+            finished: "Download terminato",
+            failed: "Terminato con errori",
+            new_posts: "Nuovi post: {count}",
+            tray_title: "L'app è ancora attiva in background",
+            tray_body: "Riaprila dall'icona nell'area di notifica.",
+            all_done: "Tutti i download sono terminati",
+            batch_body: "Download: {jobs}, file salvati: {files}",
+            batch_failed: "File che non è stato possibile scaricare: {failed}",
+        },
+        "fil" => Words {
+            show: "Ipakita ang window",
+            pause: "I-pause lahat",
+            resume: "Ituloy lahat",
+            check: "I-check ang watchlist ngayon",
+            folder: "Buksan ang download folder",
+            quit: "Isara ang app",
+            finished: "Tapos na ang download",
+            failed: "Tapos na, pero may mga error",
+            new_posts: "Mga bagong post: {count}",
+            tray_title: "Tumatakbo pa rin sa background",
+            tray_body: "Buksan ulit mula sa icon sa tray.",
+            all_done: "Tapos na lahat ng download",
+            batch_body: "Mga download: {jobs}, mga na-save na file: {files}",
+            batch_failed: "Mga file na hindi na-download: {failed}",
+        },
+        "id" => Words {
+            show: "Tampilkan jendela",
+            pause: "Jeda semua",
+            resume: "Lanjutkan semua",
+            check: "Periksa daftar pantauan sekarang",
+            folder: "Buka folder unduhan",
+            quit: "Keluar",
+            finished: "Unduhan selesai",
+            failed: "Selesai dengan kesalahan",
+            new_posts: "Postingan baru: {count}",
+            tray_title: "Masih berjalan di latar belakang",
+            tray_body: "Buka lagi lewat ikon di area notifikasi.",
+            all_done: "Semua unduhan selesai",
+            batch_body: "Unduhan: {jobs}, file tersimpan: {files}",
+            batch_failed: "File yang tidak bisa diunduh: {failed}",
+        },
+        "vi" => Words {
+            show: "Hiện cửa sổ",
+            pause: "Tạm dừng tất cả",
+            resume: "Tiếp tục tất cả",
+            check: "Kiểm tra danh sách theo dõi ngay",
+            folder: "Mở thư mục tải xuống",
+            quit: "Thoát",
+            finished: "Đã tải xong",
+            failed: "Đã xong, có lỗi",
+            new_posts: "Bài đăng mới: {count}",
+            tray_title: "Vẫn đang chạy nền",
+            tray_body: "Mở lại từ biểu tượng ở khay hệ thống.",
+            all_done: "Mọi lượt tải đã xong",
+            batch_body: "Lượt tải: {jobs}, tệp đã lưu: {files}",
+            batch_failed: "Tệp không tải được: {failed}",
+        },
+        "th" => Words {
+            show: "แสดงหน้าต่าง",
+            pause: "หยุดชั่วคราวทั้งหมด",
+            resume: "ทำต่อทั้งหมด",
+            check: "ตรวจสอบรายการติดตามเลย",
+            folder: "เปิดโฟลเดอร์ดาวน์โหลด",
+            quit: "ออกจากแอป",
+            finished: "ดาวน์โหลดเสร็จแล้ว",
+            failed: "เสร็จแบบมีข้อผิดพลาด",
+            new_posts: "โพสต์ใหม่: {count}",
+            tray_title: "ยังทำงานอยู่เบื้องหลัง",
+            tray_body: "เปิดอีกครั้งได้จากไอคอนในถาดระบบ",
+            all_done: "ดาวน์โหลดเสร็จทั้งหมดแล้ว",
+            batch_body: "ดาวน์โหลด: {jobs}, ไฟล์ที่บันทึก: {files}",
+            batch_failed: "ไฟล์ที่ดาวน์โหลดไม่ได้: {failed}",
+        },
         _ => Words {
             show: "Show window",
             pause: "Pause all",
@@ -229,6 +325,12 @@ pub fn service_words(lang: &str) -> ServiceWords {
             "Téléchargements",
             "Notifications",
         ),
+        "zh_TW" => ("下載中", "下載", "通知"),
+        "it" => ("Download in corso", "Download", "Notifiche"),
+        "fil" => ("Nagda-download", "Mga Download", "Mga Notification"),
+        "id" => ("Mengunduh", "Unduhan", "Notifikasi"),
+        "vi" => ("Đang tải", "Tải xuống", "Thông báo"),
+        "th" => ("กำลังดาวน์โหลด", "ดาวน์โหลด", "การแจ้งเตือน"),
         _ => ("Downloading", "Downloads", "Notifications"),
     };
     ServiceWords {
@@ -258,13 +360,20 @@ pub fn language(core: &Core) -> String {
 /// The language of the app closest to a system locale such as `pt-PT`.
 fn language_of(locale: &str) -> String {
     let sys = locale.to_lowercase().replace('-', "_");
-    if sys.starts_with("zh") {
-        return "zh_CN".into();
-    }
-    if sys.starts_with("pt") {
-        return "pt_BR".into();
-    }
-    let base = sys.split('_').next().unwrap_or("en").to_string();
+    let mut parts = sys.split(['_', '.', '@']);
+    let base = parts.next().unwrap_or("en").to_string();
+    let rest: Vec<&str> = parts.collect();
+    // (The script says more than the place: `zh_Hans_HK` is simplified.)
+    let traditional = rest.iter().any(|p| ["hant", "tw", "hk", "mo"].contains(p));
+    // (`tl` and `in` are older names of the same languages.)
+    let base = match base.as_str() {
+        "zh" if traditional && !rest.contains(&"hans") => "zh_TW".into(),
+        "zh" => "zh_CN".into(),
+        "pt" => "pt_BR".into(),
+        "tl" => "fil".into(),
+        "in" => "id".into(),
+        _ => base,
+    };
     if crate::settings::LOCALES.contains(&base.as_str()) {
         base
     } else {
@@ -1101,7 +1210,13 @@ mod tests {
         for (locale, language) in [
             ("ja-JP", "ja"),
             ("ko_KR.UTF-8", "ko"),
-            ("zh-TW", "zh_CN"),
+            ("zh-TW", "zh_TW"),
+            ("zh-Hant-HK", "zh_TW"),
+            ("zh_TW.UTF-8", "zh_TW"),
+            ("zh-Hans-HK", "zh_CN"),
+            ("zh-CN", "zh_CN"),
+            ("tl_PH", "fil"),
+            ("in-ID", "id"),
             ("pt-PT", "pt_BR"),
             ("de_DE", "de"),
             ("sv-SE", "en"),

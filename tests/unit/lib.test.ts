@@ -54,6 +54,13 @@ describe('locales and formatting', () => {
   it('maps system languages to locales', () => {
     expect(resolveLocale('auto', 'pt-BR')).toBe('pt_BR');
     expect(resolveLocale('auto', 'zh-Hans-CN')).toBe('zh_CN');
+    expect(resolveLocale('auto', 'zh')).toBe('zh_CN');
+    for (const tag of ['zh-TW', 'zh_HK', 'zh-Hant', 'zh-Hant-MO'])
+      expect(resolveLocale('auto', tag)).toBe('zh_TW');
+    expect(resolveLocale('auto', 'zh-Hans-HK')).toBe('zh_CN');
+    expect(resolveLocale('auto', 'tl-PH')).toBe('fil');
+    expect(resolveLocale('auto', 'fil-PH')).toBe('fil');
+    expect(resolveLocale('auto', 'in-ID')).toBe('id');
     expect(resolveLocale('auto', 'de-AT')).toBe('de');
     expect(resolveLocale('auto', 'xx')).toBe('en');
     expect(resolveLocale('ja', 'en-US')).toBe('ja');

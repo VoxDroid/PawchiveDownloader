@@ -822,8 +822,9 @@
     display: flex;
     align-items: center;
     gap: 4px;
-    min-width: 0;
-    flex: 0 1 auto;
+    /* The arrow, the padding and a letter or two; then the start gives way. */
+    min-width: calc(34px + 1.5em);
+    flex: 0 1000 auto;
   }
   .step.fold {
     display: none;
@@ -848,10 +849,10 @@
     color: var(--text);
   }
   .crumb.home {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    flex: none;
+    flex: 0 1 auto;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .crumb.now {
     color: var(--text);
@@ -922,6 +923,9 @@
   .when {
     margin-left: auto;
     flex: none;
+    /* Large letters go on in a second line. */
+    max-width: 60%;
+    text-align: right;
     color: var(--text-dim);
     font-size: var(--fs-sm);
   }

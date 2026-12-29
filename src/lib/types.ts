@@ -152,7 +152,23 @@ export interface PostPage {
 
 // ------------------------------------------------------------------ settings
 
-export const LOCALES = ['en', 'ja', 'ko', 'zh_CN', 'es', 'pt_BR', 'ru', 'de', 'fr'] as const;
+export const LOCALES = [
+  'en',
+  'ja',
+  'ko',
+  'zh_CN',
+  'zh_TW',
+  'es',
+  'pt_BR',
+  'ru',
+  'de',
+  'fr',
+  'it',
+  'fil',
+  'id',
+  'vi',
+  'th',
+] as const;
 export type Locale = (typeof LOCALES)[number];
 export const THEMES = [
   'midnight',
@@ -421,10 +437,14 @@ export function resolveLocale(preference: Settings['language'], uiLanguage: stri
     // A language from an old or edited settings file that the app lacks.
     return (LOCALES as readonly string[]).includes(preference) ? preference : 'en';
   }
-  const lang = uiLanguage.replace('-', '_').toLowerCase();
-  if (lang.startsWith('zh')) return 'zh_CN';
-  if (lang.startsWith('pt')) return 'pt_BR';
-  const base = lang.split('_')[0]!;
+  const [base = '', ...rest] = uiLanguage.toLowerCase().split(/[-_]/);
+  // (The script says more than the place: `zh-Hans-HK` is simplified.)
+  const traditional = rest.includes('hant') || rest.some((r) => ['tw', 'hk', 'mo'].includes(r));
+  if (base === 'zh') return traditional && !rest.includes('hans') ? 'zh_TW' : 'zh_CN';
+  if (base === 'pt') return 'pt_BR';
+  // Older names of the same languages.
+  if (base === 'tl') return 'fil';
+  if (base === 'in') return 'id';
   return (LOCALES as readonly string[]).includes(base) ? (base as Locale) : 'en';
 }
 

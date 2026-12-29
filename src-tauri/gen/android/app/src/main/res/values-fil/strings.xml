@@ -1,0 +1,7 @@
+<resources>
+    <string name="webview_title">I-update ang %1$s</string>
+    <string name="webview_body">Ipinapakita ng Pawchive Downloader ang mga page nito gamit ang %1$s at kailangan nito ng version %2$d o mas bago. Version %3$s ang nasa phone na ito, kaya may mga bahagi ng app na hindi gagana. I-update ito sa Play Store, tapos buksan ulit ang app.</string>
+    <string name="webview_too_old">Ipinapakita ng Pawchive Downloader ang mga page nito gamit ang %1$s at kailangan nito ng version %2$d o mas bago. Version %3$s ang nasa phone na ito, at hindi nito maipapakita ang mga iyon. I-update ito sa Play Store, tapos buksan ulit ang app.</string>
+    <string name="webview_update">I-update</string>
+    <string name="webview_later">Hindi muna</string>
+</resources>

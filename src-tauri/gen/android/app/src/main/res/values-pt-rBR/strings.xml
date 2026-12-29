@@ -3,6 +3,7 @@
     <!-- Asked when the web view is too old for the pages (MainActivity). -->
     <string name="webview_title">Atualize o %1$s</string>
     <string name="webview_body">O Pawchive Downloader mostra suas páginas com o %1$s e precisa da versão %2$d ou mais recente. Este telefone tem a versão %3$s, então partes do app não vão funcionar. Atualize pela Play Store e abra o app de novo.</string>
+    <string name="webview_too_old">O Pawchive Downloader mostra suas páginas com %1$s e precisa da versão %2$d ou mais recente. Este celular tem a versão %3$s, que não consegue mostrá-las. Atualize pela Play Store e abra o app de novo.</string>
     <string name="webview_update">Atualizar</string>
     <string name="webview_later">Agora não</string>
 </resources>

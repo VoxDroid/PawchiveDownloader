@@ -1,4 +1,5 @@
 import { expect, test, type Page } from './test';
+import { LOCALES } from '../../src/lib/types';
 import { answer } from './demo';
 
 const PAGES = [
@@ -129,7 +130,7 @@ const tall = (page: Page) =>
     document.head.append(style);
   });
 
-for (const language of ['en', 'de', 'es', 'fr', 'ja', 'ko', 'pt_BR', 'ru', 'zh_CN']) {
+for (const language of LOCALES) {
   test(`every word fits its window: ${language}`, async ({ page }) => {
     test.setTimeout(400_000);
     // Nothing running: then the foot of the small window has all its links.
@@ -183,7 +184,7 @@ async function enlarge(page: Page, by: number) {
   await page.waitForTimeout(100);
 }
 
-for (const language of ['en', 'de', 'es', 'fr', 'ja', 'ko', 'pt_BR', 'ru', 'zh_CN']) {
+for (const language of LOCALES) {
   test(`every word fits a phone: ${language}`, async ({ page }) => {
     test.setTimeout(400_000);
     await answer(page, { storage_access: { value: true }, link_access: { value: true } });

@@ -53,11 +53,14 @@
           "Japanese",
           "Korean",
           "SimpChinese",
+          "TradChinese",
           "Spanish",
           "PortugueseBR",
           "Russian",
           "German",
-          "French"
+          "French",
+          "Italian",
+          "Vietnamese"
         ],
         "displayLanguageSelector": false
       }

@@ -13,7 +13,10 @@ use crate::naming::template::{
 use crate::net::http::{ProxyMode, ProxySettings};
 use crate::pawchive::types::FileCategory;
 
-pub const LOCALES: [&str; 9] = ["en", "ja", "ko", "zh_CN", "es", "pt_BR", "ru", "de", "fr"];
+pub const LOCALES: [&str; 15] = [
+    "en", "ja", "ko", "zh_CN", "zh_TW", "es", "pt_BR", "ru", "de", "fr", "it", "fil", "id", "vi",
+    "th",
+];
 pub const THEMES: [&str; 11] = [
     "midnight", "graphite", "plum", "forest", "ember", "ocean", "cherry", "pitch", "light",
     "paper", "mint",

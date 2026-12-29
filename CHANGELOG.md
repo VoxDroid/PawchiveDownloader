@@ -6,6 +6,12 @@ All notable changes to Pawchive Downloader. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Six more languages**: Filipino, Traditional Chinese, Italian, Indonesian,
+  Vietnamese and Thai. That makes fifteen, all of them complete: the app, its tray and
+  its notifications, and the messages of the Android app.
+
 ### Fixed
 
 - **Large videos and archives on Pawchive were left out without a word.** The site
