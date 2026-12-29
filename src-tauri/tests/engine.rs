@@ -4429,6 +4429,71 @@ async fn a_gone_file_is_left_alone_for_a_week_and_no_longer() {
     assert_eq!(run().await, 1);
 }
 
+/// Large videos and archives have no place on Pawchive: a listing only names
+/// them, the post has a link for some weeks, and then they are gone.
+#[tokio::test(flavor = "multi_thread")]
+async fn files_the_site_has_for_some_weeks_are_downloaded_while_they_are_there() {
+    let env = env().await;
+    let still = Fixture::new("still.png", 60, 1);
+    env.serve(&still).await;
+    let named = |name: &str| json!({ "name": name, "deferred": true });
+    let mut listed = post("41", "Weeks", &[&still]);
+    listed["attachments"] = json!([named("clip.mp4"), named("pack.zip"), named("late.mp4")]);
+    let mut full = listed.clone();
+    let link = |path: &str| format!("https://t2.pawchive.pw{path}?e=9999999999&s=x");
+    full["attachments"][0]["temp_url"] = json!(link("/v/1/master.m3u8"));
+    full["attachments"][0]["temp_download_url"] = json!(link("/d/1/clip.mp4"));
+    full["attachments"][1]["temp_url"] = json!(link("/f/2/pack.zip"));
+    env.mount_creator(vec![listed]).await;
+    Mock::given(path("/api/v1/patreon/user/7/post/41"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(full))
+        .with_priority(1)
+        .mount(&env.server)
+        .await;
+    Mock::given(path("/patreon/user/7/post/41"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw("<html>post 41</html>", "text/html"))
+        .mount(&env.server)
+        .await;
+    let (clip, pack) = (vec![7u8; 5000], vec![8u8; 3000]);
+    let video = clip.clone();
+    Mock::given(path("/d/1/clip.mp4"))
+        .respond_with(move |r: &Request| match r.headers.contains_key("range") {
+            true => ResponseTemplate::new(416),
+            false => ResponseTemplate::new(200).set_body_bytes(video.clone()),
+        })
+        .mount(&env.server)
+        .await;
+    Mock::given(path("/f/2/pack.zip"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(pack.clone()))
+        .mount(&env.server)
+        .await;
+    let run = async || {
+        let id = env.core.engine.create(creator_request(no_text()));
+        let job = env.wait(&id).await;
+        (job.stats.done, job.stats.skipped, job.stats.failed)
+    };
+    // (The start of the video is there from a try that broke off.)
+    let folder = env
+        .out()
+        .join("Pawchive/Aster Vale (patreon)/2026-05-01 Weeks [41]");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("02_clip.mp4.part"), b"half").unwrap();
+    assert_eq!(run().await, (3, 1, 0));
+    assert_eq!(std::fs::read(folder.join("02_clip.mp4")).unwrap(), clip);
+    assert_eq!(std::fs::read(folder.join("03_pack.zip")).unwrap(), pack);
+    assert!(!folder.join("04_late.mp4").exists());
+
+    // What is there is not fetched again.
+    let asked = async || {
+        let all = env.server.received_requests().await.unwrap();
+        let of = |r: &&Request| ["/d/", "/f/"].iter().any(|p| r.url.path().starts_with(p));
+        all.iter().filter(of).count()
+    };
+    assert_eq!(asked().await, 2);
+    assert_eq!(run().await, (0, 4, 0));
+    assert_eq!(asked().await, 2);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn the_link_a_preview_comes_with_is_used_before_its_page_is_read() {
     let env = env().await;

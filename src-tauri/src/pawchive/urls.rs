@@ -711,6 +711,8 @@ mod tests {
             server: Some("https://n1.pawchive.pw".into()),
             preview_only: None,
             temp_url: None,
+            temp_download_url: None,
+            deferred: None,
         };
         let p = Site::Pawchive;
         assert_eq!(

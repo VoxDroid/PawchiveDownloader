@@ -2572,8 +2572,13 @@ impl Engine {
                 return Ok(Some(link.url));
             }
         }
+        // (An older version tells a file by its place, and one that is there for
+        // some weeks only has none.)
+        let Some(place) = canonical_path(&source.path) else {
+            return Ok(None);
+        };
         let index = self.with_older(post, cancel).await.map_err(api_to_fetch)?;
-        let kept = canonical_path(&source.path).and_then(|p| index.by_path.get(&p).cloned());
+        let kept = index.by_path.get(&place).cloned();
         Ok(kept.filter(|l| l.expires_at.is_none()).map(|link| {
             self.log.info(format!(
                 "{} is taken from an older version of the post",

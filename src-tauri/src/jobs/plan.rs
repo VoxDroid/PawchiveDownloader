@@ -447,7 +447,9 @@ fn date_of(post: &Post, options: &JobOptions) -> Option<i64> {
 /// the site has only as a preview goes by the same content as the full one an
 /// older version can still have, and does not stand for it.
 fn file_mark(file: &PostFile) -> String {
-    let mark = file.hash.as_ref().unwrap_or(&file.path);
+    // (One that is there for some weeks only has no more than a name.)
+    let place = Some(&file.path).filter(|p| !p.is_empty());
+    let mark = file.hash.as_ref().or(place).unwrap_or(&file.name);
     if file.preview_only {
         format!("preview:{mark}")
     } else {

@@ -81,6 +81,12 @@ pub struct RawFile {
     /// The full file for a while, when only its preview stays.
     #[serde(default, deserialize_with = "lenient_text")]
     pub temp_url: Option<String>,
+    /// The same for a video, whose `temp_url` is only for watching it.
+    #[serde(default, deserialize_with = "lenient_text")]
+    pub temp_download_url: Option<String>,
+    /// The site has it for some weeks only, and nothing of it afterwards.
+    #[serde(default, deserialize_with = "lenient_bool")]
+    pub deferred: Option<bool>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -188,7 +194,8 @@ pub struct PostFile {
     pub ext: String,
     /// Content hash taken from the storage path (sha256 hex) when available.
     pub hash: Option<String>,
-    /// Server path as the API sent it.
+    /// Server path as the API sent it. Empty for a file that is there for some
+    /// weeks only.
     pub path: String,
     /// Direct download URL, or None when the site only has a preview.
     pub url: Option<String>,
