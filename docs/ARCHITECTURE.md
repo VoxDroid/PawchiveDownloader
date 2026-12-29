@@ -36,6 +36,7 @@ Linux, Android System WebView on Android) and talks to the core through typed co
                                              |-- power.rs         keep awake, free space, sleep, shut down
                                              |-- watch.rs         watchlist scheduler
                                              |-- android.rs       Android shell (with Kotlin in gen/android/)
+                                             |-- addons/          optional extras the user can get: AI tags
                                              `-- updates.rs       version check
 ```
 
@@ -211,6 +212,19 @@ reads them, `writer.rs` lays out the pages); it only reads the sources.
 turned on in Settings: extension origins and a loopback Host only, a pairing
 code that works once and is withdrawn after five wrong tries, hashed tokens,
 and downloads always into the folder from Settings. See [BRIDGE.md](BRIDGE.md).
+
+**`addons/`** keeps the optional extras. The list is compiled in
+(`list.rs`): each file is pinned by address, size and SHA-256. There is one, AI
+tags, a model of 378 MB (WD ViT tagger v3, from huggingface.co), which is only
+fetched after the user presses Get, with the app's own client (proxy, Tor,
+speed limit) and the same resumable transfer as downloads (`get.rs`). A Get
+that failed stays failed until it is pressed again; one cut off by closing the
+app goes on at the next start, for the very same file. The state is not stored:
+`mod.rs` reads it from the files (`addons/<id>/`, in the local app data folder,
+or in the data folder of a portable app), from what runs and from the switches
+in the library. `tags/` looks at the pictures and keeps what it finds in
+`aitags.db`; Android has no add-ons. A build of the tests, or an app with a test
+origin, never asks the address in the list.
 
 **`app.rs`** is the desktop shell: the tray menu, close-to-tray, notifications
 (translated into every language on the Rust side), taskbar progress and a

@@ -155,7 +155,9 @@ pub fn run() {
             let (data_dir, log_dir) = folders(&handle, portable.as_deref())?;
             install_crash_reporter(log_dir.clone());
             let origin = test_origin(cfg!(debug_assertions));
-            let core = open_core(data_dir, &log_dir, origin)
+            let local = handle.path().app_local_data_dir().ok();
+            let addons = addons_folder(local, portable.as_deref(), &data_dir);
+            let core = open_core(data_dir, &log_dir, addons, origin)
                 .map_err(Box::<dyn std::error::Error>::from)?;
             wire(&handle, &core);
             {
@@ -282,6 +284,13 @@ fn handler<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync
         commands::library_found_in,
         commands::open_media,
         commands::check_media,
+        commands::addons_list,
+        commands::addon_get,
+        commands::addon_pause,
+        commands::addon_set_on,
+        commands::addon_remove,
+        commands::addon_work_pause,
+        commands::ai_tags,
         commands::bridge_pair,
         commands::bridge_cancel_pairing,
         commands::bridge_revoke,
@@ -393,6 +402,13 @@ fn folders<R: Runtime>(
     })
 }
 
+/// Where add-ons go: with the program in portable mode, else in the folder
+/// the system does not copy from computer to computer, as they are large.
+fn addons_folder(local: Option<PathBuf>, portable: Option<&Path>, data_dir: &Path) -> PathBuf {
+    let local = local.filter(|_| portable.is_none());
+    local.as_deref().unwrap_or(data_dir).join("addons")
+}
+
 /// Where the system keeps logs, else a folder next to the library.
 fn log_folder(system: Option<PathBuf>, data_dir: &Path) -> PathBuf {
     system.unwrap_or_else(|| data_dir.join("logs"))
@@ -401,8 +417,10 @@ fn log_folder(system: Option<PathBuf>, data_dir: &Path) -> PathBuf {
 fn open_core(
     data_dir: PathBuf,
     log_dir: &Path,
+    addons_dir: PathBuf,
     origin: Option<String>,
 ) -> Result<Arc<Core>, String> {
+    let real = origin.is_none();
     let core = Core::new(CoreOptions {
         data_dir,
         log_file: Some(core::log_file_in(log_dir)),
@@ -410,6 +428,8 @@ fn open_core(
         in_memory: false,
         fast_timing: false,
     })?;
+    core.addons.set_dir(addons_dir);
+    core.addons.use_real_address(real);
     core.log.info(format!(
         "Pawchive Downloader {} started",
         env!("CARGO_PKG_VERSION")
@@ -445,6 +465,12 @@ fn wire<R: Runtime>(handle: &tauri::AppHandle<R>, core: &Arc<Core>) {
     core.set_on_queue(Arc::new(move |status| {
         app::emit(&queue_handle, "queue", &status);
     }));
+    let addons_handle = handle.clone();
+    let words_handle = handle.clone();
+    core.addons.listen(
+        move |list| app::emit(&addons_handle, "addons", &list),
+        move || app::emit(&words_handle, "library-words", &()),
+    );
     let quit_handle = handle.clone();
     core.set_on_quit(Arc::new(move || app::quit(&quit_handle)));
     let notify_handle = handle.clone();
@@ -913,6 +939,16 @@ mod tests {
     }
 
     #[test]
+    fn add_ons_go_to_the_local_folder_and_with_a_portable_program() {
+        let data = Path::new("data");
+        let local = || Some(PathBuf::from("local"));
+        let at = |folder: &str| Path::new(folder).join("addons");
+        assert_eq!(addons_folder(local(), None, data), at("local"));
+        assert_eq!(addons_folder(local(), Some(data), data), at("data"));
+        assert_eq!(addons_folder(None, None, data), at("data"));
+    }
+
+    #[test]
     fn a_system_without_a_log_folder_logs_next_to_the_library() {
         let data = Path::new("data");
         assert_eq!(log_folder(None, data), data.join("logs"));
@@ -926,7 +962,8 @@ mod tests {
         // A file where the library's folder belongs.
         std::fs::write(&data, "").unwrap();
         let logs = dir.path().join("logs");
-        let error = open_core(data, &logs, Some("http://127.0.0.1:9".into()))
+        let addons = dir.path().join("addons");
+        let error = open_core(data, &logs, addons, Some("http://127.0.0.1:9".into()))
             .err()
             .expect("no library, no start");
         assert!(!error.is_empty());
@@ -942,7 +979,9 @@ mod tests {
             .set("settings", &json!({ "proxy": { "mode": "none" } }))
             .unwrap();
         let logs = dir.path().join("logs");
-        let core = open_core(data.clone(), &logs, Some("http://127.0.0.1:9".into())).unwrap();
+        let addons = dir.path().join("local/addons");
+        let origin = Some("http://127.0.0.1:9".into());
+        let core = open_core(data.clone(), &logs, addons, origin).unwrap();
         assert_eq!(core.data_dir, data);
         let text = std::fs::read_to_string(core::log_file_in(&logs)).unwrap();
         assert!(text.contains(concat!(

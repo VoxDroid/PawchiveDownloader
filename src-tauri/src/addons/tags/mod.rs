@@ -26,32 +26,9 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 
 use parking_lot::{Condvar, Mutex, RwLock};
-use serde::Serialize;
 
+use super::{Wait, Work};
 use crate::core::Core;
-
-/// How far the pictures of the Library are.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Work {
-    /// Pictures looked at, the failed ones too.
-    pub done: u64,
-    pub total: u64,
-    pub failed: u64,
-    /// Why it does not go on just now.
-    pub waiting: Option<Wait>,
-}
-
-/// What the tagging waits for, the first that holds.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Wait {
-    Paused,
-    Downloads,
-    /// Files are being moved, checked or put in a PDF.
-    Busy,
-    Battery,
-}
 
 /// What the app asks of the thread.
 #[derive(Default)]
