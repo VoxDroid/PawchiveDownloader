@@ -283,7 +283,7 @@ fn ai_tags_are_got_used_switched_off_and_removed_again() {
     assert_eq!(run.tags(), BTreeSet::new());
     assert_eq!(run.search("red_hair"), [""; 0]);
     assert!(asked().is_empty());
-    assert_eq!(of_the_add_on(&run.core.data_dir), [PathBuf::new(); 0]);
+    assert!(of_the_add_on(&run.core.data_dir).is_empty());
 
     // Get: fetched, checked, switched on, and the pictures looked at.
     run.press("addon_get");
@@ -294,7 +294,7 @@ fn ai_tags_are_got_used_switched_off_and_removed_again() {
     assert!(addon["installed"].as_u64().unwrap() > 300_000, "tags count");
     let installed = run.core.data_dir.join("addons/ai-tags/1/model.onnx");
     assert_eq!(std::fs::read(&installed).unwrap(), model);
-    assert_eq!(*run.opened.lock(), [installed.clone()]);
+    assert_eq!(*run.opened.lock(), std::slice::from_ref(&installed));
     assert!(asked().iter().all(|r| r.url.path() == FILE));
     let requests = asked().len();
     wait_until("the window to be told", || {
@@ -366,7 +366,7 @@ fn ai_tags_are_got_used_switched_off_and_removed_again() {
     );
     assert_eq!(run.tags(), BTreeSet::new());
     assert_eq!(run.search("red_hair"), [""; 0]);
-    assert_eq!(of_the_add_on(&run.core.data_dir), [PathBuf::new(); 0]);
+    assert!(of_the_add_on(&run.core.data_dir).is_empty());
 }
 
 /// The names the window has for the tags are those of the table, no more and
