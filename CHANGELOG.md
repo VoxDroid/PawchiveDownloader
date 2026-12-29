@@ -42,6 +42,9 @@ All notable changes to Pawchive Downloader. The format follows
 
 - On Android with an outdated system web view, the title and the open page's icon
   could not be seen in light themes.
+- On macOS, a download into a shared folder (SMB) that keeps accents or kana marks
+  in another spelling goes on in the folder that is there, instead of failing with
+  "File exists". Thanks to @k2rr.
 
 ## [2.5.0] - 2026-12-26
 

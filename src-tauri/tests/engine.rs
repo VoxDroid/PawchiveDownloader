@@ -5656,3 +5656,26 @@ async fn a_page_that_is_not_the_posts_is_a_failure() {
     env.core.engine.act(&id, JobAction::Retry);
     assert_eq!(env.wait(&id).await.status, JobStatus::Done);
 }
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn reuses_a_decomposed_post_folder_on_macos() {
+    let env = env().await;
+    let file = Fixture::new("photo.png", 300, 9);
+    env.mount_creator(vec![post("104", "Café", &[&file])]).await;
+    env.serve(&file).await;
+    let parent = env.out().join("Pawchive/Aster Vale (patreon)");
+    let folder = parent.join("2026-05-04 Cafe\u{301} [104]");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("existing.txt"), b"keep").unwrap();
+
+    let id = env.core.engine.create(refs_request("104", no_text()));
+    assert_eq!(env.wait(&id).await.status, JobStatus::Done);
+    assert_eq!(std::fs::read_dir(parent).unwrap().count(), 1);
+    assert_eq!(std::fs::read(folder.join("existing.txt")).unwrap(), b"keep");
+    let files = env.core.store.list_known_files_with_time();
+    assert_eq!(files.len(), 1);
+    assert!(files_under(&folder)
+        .iter()
+        .any(|p| std::fs::read(p).unwrap() == file.bytes));
+}
