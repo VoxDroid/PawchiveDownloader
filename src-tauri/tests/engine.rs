@@ -4446,6 +4446,10 @@ async fn a_post_that_cannot_be_read_now_is_asked_for_again() {
         .map(|n| post(ids[n], &format!("P{n}"), &[&files[n]]))
         .collect();
     env.mount_creator(posts.clone()).await;
+    Mock::given(path("/api/v1/posts"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(posts.clone()))
+        .mount(&env.server)
+        .await;
     let trouble = Arc::new(AtomicBool::new(true));
     let (now, whole) = (Arc::clone(&trouble), posts[1].clone());
     Mock::given(path("/api/v1/patreon/user/7/post/52"))
@@ -4471,14 +4475,20 @@ async fn a_post_that_cannot_be_read_now_is_asked_for_again() {
     let engine = &env.core.engine;
     let jobs = [
         engine.create(list),
-        engine.create(creator_request(with_text)),
+        engine.create(creator_request(with_text.clone())),
+        engine.create(JobRequest::Search {
+            site: Site::Pawchive,
+            query: "P".into(),
+            limit: 60,
+            options: with_text,
+        }),
     ];
     for id in &jobs {
         let job = env.wait(id).await;
         assert_eq!(job.status, JobStatus::Failed);
         assert!(job.error.is_some());
         assert_eq!((job.post_count, job.stats.failed), (2, 0));
-        // (One of the two jobs has a file, the other finds it there.)
+        // (One of the jobs has a file, the others find it there.)
         assert!(job.stats.done + job.stats.skipped >= 2, "{:?}", job.stats);
     }
     trouble.store(false, Ordering::SeqCst);
