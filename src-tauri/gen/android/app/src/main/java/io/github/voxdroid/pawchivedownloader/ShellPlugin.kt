@@ -17,6 +17,7 @@ import android.provider.DocumentsContract
 import android.provider.Settings
 import android.webkit.MimeTypeMap
 import androidx.activity.result.ActivityResult
+import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.core.view.WindowCompat
@@ -127,7 +128,8 @@ class ShellPlugin(private val first: Activity) : Plugin(first) {
 
   /**
    * Android 11 and later: the "All files access" page of this app, answered
-   * when the user comes back. Older versions: the storage permission.
+   * when the user comes back. Older versions: the storage permission, or the
+   * app's page in the settings once Android no longer asks.
    */
   @Command
   fun requestStorage(invoke: Invoke) {
@@ -156,8 +158,31 @@ class ShellPlugin(private val first: Activity) : Plugin(first) {
   @ActivityCallback
   fun storageResult(invoke: Invoke, result: ActivityResult) = resolveStorage(invoke)
 
+  /**
+   * After "Don't ask again" Android says no at once, without asking: then the
+   * access can only be given on the app's page in the settings. The page sees
+   * it when the app comes back to the front.
+   */
   @PermissionCallback
-  fun storagePermissionResult(invoke: Invoke) = resolveStorage(invoke)
+  fun storagePermissionResult(invoke: Invoke) {
+    val asksAgain = ActivityCompat.shouldShowRequestPermissionRationale(
+      activity, Manifest.permission.WRITE_EXTERNAL_STORAGE
+    )
+    if (!hasStorage() && !asksAgain) openAppSettings()
+    resolveStorage(invoke)
+  }
+
+  private fun openAppSettings() {
+    val intent = Intent(
+      Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+      Uri.parse("package:${activity.packageName}")
+    )
+    try {
+      activity.startActivity(intent)
+    } catch (e: ActivityNotFoundException) {
+      // The answer says no all the same.
+    }
+  }
 
   // -------------------------------------------------------- download service
 

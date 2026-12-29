@@ -813,6 +813,9 @@ test.describe('on Android', () => {
     await answer(page, { request_storage_access: { fail: 'no-app' } });
     await allow.click();
     await expect(toast(page, 'No app on this device can open this.')).toBeVisible();
+    await answer(page, { request_storage_access: { value: false } });
+    await allow.click();
+    await expect(toast(page, 'Access to files was not allowed.')).toBeVisible();
     await usual(page, 'request_storage_access');
     await allow.click();
     await expect(here.getByText('Allowed')).toBeVisible();
