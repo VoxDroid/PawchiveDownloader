@@ -241,10 +241,13 @@ test('removing the browser just welcomed takes the welcome with it', async ({ pa
   await expect(bridge(page).locator('.welcome')).toContainText('Opera is paired');
   expect(await times(page, 'bridge_cancel_pairing')).toBe(0);
 
+  // (The clock stands still until the bridge says so, too: a look at it in
+  // between would find the browser paired again.)
+  await page.clock.pauseAt(Date.now() + 5000);
   await browser(page, 'Opera').getByRole('button', { name: 'Remove this pairing' }).click();
-  await expect(bridge(page).locator('.welcome')).toHaveCount(0);
   await answer(page, { bridge_status: { value: status() } });
   await page.clock.runFor(1100);
+  await expect(bridge(page).locator('.welcome')).toHaveCount(0);
   await expect(paired(page)).toHaveCount(0);
   expect(await calls(page, 'bridge_revoke')).toEqual([{ id: 'p3' }]);
 });
