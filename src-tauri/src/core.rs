@@ -9,6 +9,7 @@ use std::time::Duration;
 use parking_lot::RwLock;
 use tokio_util::sync::CancellationToken;
 
+use crate::addons::{self, Addons};
 use crate::inside::Media;
 use crate::jobs::engine::{now_ms, Engine, Hold};
 use crate::jobs::model::{ItemStatus, JobStatus};
@@ -53,6 +54,8 @@ pub struct Core {
     pub throttle: Arc<Throttle>,
     pub engine: Arc<Engine>,
     pub watcher: Arc<Watcher>,
+    /// Optional extras, and what they found.
+    pub addons: Arc<Addons>,
     /// Creator lists for search, one per site.
     directories: Vec<Arc<Directory>>,
     /// The local server a browser extension can talk to.
@@ -329,7 +332,21 @@ impl Core {
             Arc::clone(&settings),
             Arc::clone(&log),
         );
-        Ok(Arc::new(Self {
+        let cancel = CancellationToken::new();
+        let addons = Addons::new(
+            &options.data_dir,
+            options.origin_override.clone(),
+            options.fast_timing,
+            addons::Shared {
+                store: Arc::clone(&store),
+                log: Arc::clone(&log),
+                client: Arc::clone(&client),
+                throttle: Arc::clone(&throttle),
+                settings: Arc::clone(&settings),
+                cancel: cancel.child_token(),
+            },
+        );
+        let core = Arc::new(Self {
             settings,
             store,
             log,
@@ -338,6 +355,7 @@ impl Core {
             throttle,
             engine,
             watcher,
+            addons,
             directories: crate::pawchive::urls::Site::ALL
                 .iter()
                 .map(|s| Arc::new(Directory::for_site(options.data_dir.clone(), *s)))
@@ -351,7 +369,7 @@ impl Core {
             organizer: Default::default(),
             health: Default::default(),
             pdf: Default::default(),
-            cancel: CancellationToken::new(),
+            cancel,
             fast_timing: options.fast_timing,
             awake: KeepAwake::default(),
             bridge: Arc::new(crate::bridge::Bridge::default()),
@@ -359,7 +377,13 @@ impl Core {
             storage_missing: Default::default(),
             on_queue: RwLock::new(None),
             on_quit: RwLock::new(None),
-        }))
+        });
+        // Not on phones: nothing of the add-ons runs there.
+        if !cfg!(target_os = "android") {
+            let tagger = addons::tags::Tagger::start(&core);
+            core.addons.attach(tagger);
+        }
+        Ok(core)
     }
 
     /// Restores the queue and starts the scheduler and the watchlist timer.
@@ -382,6 +406,7 @@ impl Core {
         tokio::spawn(Arc::clone(&self.engine).run());
         tokio::spawn(Arc::clone(&self.watcher).run(self.cancel.clone()));
         tokio::spawn(Arc::clone(self).guard(finished));
+        self.addons.start();
     }
 
     /// What Android answered about access to shared storage. The queue also
@@ -433,7 +458,7 @@ impl Core {
     }
 
     /// Whether files are being moved, checked or put in a PDF.
-    fn at_work(&self) -> bool {
+    pub(crate) fn at_work(&self) -> bool {
         self.organizer.moving() || self.pdf.at_work() || self.health.reading()
     }
 
@@ -659,6 +684,9 @@ impl Core {
             let finished = self.engine.finished_total();
             let finished_any = finished != finished_seen;
             finished_seen = finished;
+            if finished_any {
+                self.addons.kick();
+            }
             // Paused jobs are not done: pausing everything never shuts down.
             let working = self.at_work();
             let through = was_busy || finished_any || self.after.lock().postponed;
@@ -749,6 +777,7 @@ impl Core {
                 );
                 blocked_client()
             }));
+        self.addons.reconnect();
     }
 
     /// Reads the system's proxy again, when that is what the app uses.
@@ -763,6 +792,7 @@ impl Core {
         self.cancel.cancel();
         self.engine.shutdown();
         self.pdf.stop_and_wait();
+        self.addons.shutdown();
     }
 }
 
