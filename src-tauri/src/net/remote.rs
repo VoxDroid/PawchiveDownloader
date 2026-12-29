@@ -4,6 +4,7 @@
 //! same client as everything else, so previews use the proxy or Tor too.
 
 use std::collections::VecDeque;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use futures_util::StreamExt;
@@ -12,7 +13,7 @@ use tokio::sync::Semaphore;
 
 use crate::gallery::Served;
 use crate::pawchive::client::PawchiveClient;
-use crate::pawchive::urls::Site;
+use crate::pawchive::urls::{page, qualify, Site};
 
 /// Previews fetched at the same time, about what a browser does.
 const AT_ONCE: usize = 8;
@@ -67,6 +68,74 @@ fn wanted(query: Option<&str>) -> Option<String> {
     let url = url::Url::parse(&address).ok()?;
     let site = url.host_str().and_then(Site::from_host);
     (url.scheme() == "https" && site.is_some()).then(|| url.into())
+}
+
+// The pictures of the creators whose files are here are saved, so that the
+// Library shows them without asking any site.
+
+/// Whether the window asks only for what is saved (`&kept=1`).
+pub fn only_saved(query: Option<&str>) -> bool {
+    let mut pairs = url::form_urlencoded::parse(query.unwrap_or_default().as_bytes());
+    pairs.any(|(k, v)| k == "kept" && v == "1")
+}
+
+/// The creator whose picture is asked for: `/icons/<service>/<id>` of a site.
+/// The service names its site, as everywhere in the library.
+pub fn creator_of_icon(query: Option<&str>) -> Option<(String, String)> {
+    let url = url::Url::parse(&wanted(query)?).ok()?;
+    let mut parts = url.path_segments()?;
+    let (Some("icons"), Some(service), Some(id), None) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        return None;
+    };
+    let plain = |text: &str| {
+        percent_encoding::percent_decode_str(text)
+            .decode_utf8_lossy()
+            .into_owned()
+    };
+    let site = url.host_str().and_then(Site::from_host)?;
+    Some((qualify(site, &plain(service)), plain(id)))
+}
+
+/// What the window asks a creator's picture with.
+pub fn icon_query(service: &str, id: &str) -> String {
+    url::form_urlencoded::Serializer::new(String::new())
+        .append_pair("u", &page::icon(service, id))
+        .finish()
+}
+
+fn saved_path(dir: &Path, service: &str, id: &str) -> PathBuf {
+    use sha2::{Digest, Sha256};
+    dir.join(hex::encode(Sha256::digest(format!("{service}:{id}"))))
+}
+
+/// Whether a creator's picture is saved.
+pub fn has_saved(dir: &Path, service: &str, id: &str) -> bool {
+    saved_path(dir, service, id).is_file()
+}
+
+/// The saved picture of a creator; 404 when there is none.
+pub fn saved(dir: &Path, query: Option<&str>) -> Served {
+    let read = creator_of_icon(query)
+        .and_then(|(service, id)| std::fs::read(saved_path(dir, &service, &id)).ok());
+    let Some(body) = read else {
+        return failed(404);
+    };
+    match image::guess_format(&body) {
+        Ok(format) => picture(format.to_mime_type().into(), body),
+        Err(_) => failed(404),
+    }
+}
+
+/// Saves the picture of a creator that was just fetched.
+pub fn save(dir: &Path, service: &str, id: &str, served: &Served) {
+    if served.status != 200 {
+        return;
+    }
+    // (Not saved: the next download or look at the creator tries again.)
+    let _ = std::fs::create_dir_all(dir)
+        .and_then(|()| std::fs::write(saved_path(dir, service, id), &served.body));
 }
 
 /// The part of a video to ask for: from where the player wants it, at most
@@ -198,6 +267,51 @@ mod tests {
     use std::time::Duration;
     use wiremock::matchers::{header, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    #[test]
+    fn creators_pictures_are_saved_and_given_without_asking_a_site() {
+        let dir = tempfile::tempdir().unwrap();
+        let dir = dir.path().join("avatars");
+        for (service, id) in [("patreon", "7"), ("fanbox@kemono", "a b")] {
+            let q = icon_query(service, id);
+            assert_eq!(
+                creator_of_icon(Some(&q)),
+                Some((service.to_string(), id.to_string()))
+            );
+            assert!(!only_saved(Some(&q)));
+            let asked = format!("{q}&kept=1");
+            assert!(only_saved(Some(&asked)));
+            assert_eq!(saved(&dir, Some(&asked)).status, 404);
+            // What did not come is not saved.
+            save(&dir, service, id, &failed(502));
+            assert!(!has_saved(&dir, service, id));
+            let png = b"\x89PNG\r\n\x1a\n....".to_vec();
+            save(&dir, service, id, &picture("image/png".into(), png.clone()));
+            assert!(has_saved(&dir, service, id));
+            let served = saved(&dir, Some(&asked));
+            assert_eq!((served.status, served.body), (200, png));
+            assert_eq!(served.headers[0], ("Content-Type", "image/png".into()));
+        }
+        // Not a picture: not given.
+        save(
+            &dir,
+            "patreon",
+            "8",
+            &picture("image/png".into(), b"<html>".to_vec()),
+        );
+        assert_eq!(saved(&dir, Some(&icon_query("patreon", "8"))).status, 404);
+        // Only a creator's picture names a creator.
+        for other in [
+            "https://pawchive.pw/icons/patreon",
+            "https://pawchive.pw/banners/patreon/7",
+            "https://pawchive.pw/icons/patreon/7/more",
+            "https://example.com/icons/patreon/7",
+        ] {
+            assert_eq!(creator_of_icon(Some(&query(other))), None, "{other}");
+        }
+        assert_eq!(creator_of_icon(None), None);
+        assert!(!only_saved(None));
+    }
 
     fn query(address: &str) -> String {
         url::form_urlencoded::Serializer::new(String::new())

@@ -614,16 +614,36 @@ pub fn library_stats(core: State<'_, Core_>) -> crate::library::Stats {
     )
 }
 
+/// The Library as it was listed the last time, without looking at the disk:
+/// there at once, to be corrected by `library_media`.
+#[tauri::command(async)]
+pub fn library_kept(core: State<'_, Core_>) -> Option<crate::gallery::Gallery> {
+    let mut gallery = core.listing.kept()?;
+    let mut index = core.media_index.write();
+    for (id, media) in std::mem::take(&mut gallery.found) {
+        index.entry(id).or_insert(media);
+    }
+    Some(gallery)
+}
+
 /// The Library: downloaded images and videos that are still on disk,
-/// grouped by post and creator.
+/// grouped by post and creator. After downloads (`jobs`) only the folders
+/// they saved in are looked at again. None when it is as the page has it
+/// (`have` is the revision of that one).
 #[tauri::command]
 pub async fn library_media<Rt: Runtime>(
     app: AppHandle<Rt>,
     core: State<'_, Core_>,
-) -> R<crate::gallery::Gallery> {
+    jobs: Option<Vec<String>>,
+    have: Option<String>,
+) -> R<Option<crate::gallery::Gallery>> {
+    let saved = jobs.and_then(|jobs| saved_in(&core, &jobs));
     let store = core.inner().clone();
     let mut gallery = tauri::async_runtime::spawn_blocking(move || {
-        crate::gallery::of_library(&store.store, store.settings().download_dir)
+        let folder = store.settings().download_dir;
+        let gallery = store.listing.now(&store.store, &folder, saved);
+        crate::listing::prune_thumbnails(&store.data_dir.join("thumbs"), &gallery);
+        gallery
     })
     .await
     .map_err(|e| e.to_string())?;
@@ -646,7 +666,41 @@ pub async fn library_media<Rt: Runtime>(
         .collect();
     crate::app::warm_thumbnails(Arc::clone(&core), images);
     crate::app::learn_words(app, Arc::clone(&core), std::mem::take(&mut gallery.texts));
-    Ok(gallery)
+    Ok((have.as_ref() != Some(&gallery.revision)).then_some(gallery))
+}
+
+/// The folders these downloads saved files in; None when one of them is not
+/// in the queue any more, and all has to be looked at.
+fn saved_in(core: &Core, jobs: &[String]) -> Option<Vec<PathBuf>> {
+    let mut folders = std::collections::BTreeSet::new();
+    for job in jobs {
+        let items = core.engine.items(job);
+        if items.is_empty() {
+            return None;
+        }
+        let files = items.into_iter().filter_map(|item| item.target);
+        folders.extend(files.filter_map(|file| Path::new(&file).parent().map(Path::to_path_buf)));
+    }
+    Some(folders.into_iter().collect())
+}
+
+/// The room the Library's thumbnails take.
+#[tauri::command(async)]
+pub fn thumbnails_size(core: State<'_, Core_>) -> u64 {
+    crate::listing::thumbnails_size(&core.data_dir.join("thumbs"))
+}
+
+#[tauri::command(async)]
+pub fn clear_thumbnails(core: State<'_, Core_>) {
+    crate::listing::clear_thumbnails(&core.data_dir.join("thumbs"));
+}
+
+/// What was made from the record of downloaded files goes with it: the
+/// listing, the thumbnails and the saved pictures of creators.
+fn forget_listing(core: &Core) {
+    core.listing.forget();
+    crate::listing::clear_thumbnails(&core.data_dir.join("thumbs"));
+    let _ = std::fs::remove_dir_all(core.data_dir.join("avatars"));
 }
 
 /// The posts of the Library that have the words of a question in their texts,
@@ -818,12 +872,13 @@ pub async fn organize_undo(core: State<'_, Core_>) -> R<()> {
 #[tauri::command]
 pub async fn check_library(core: State<'_, Core_>) -> R<crate::library::LibraryCheck> {
     let known = core.store.list_known_files();
+    let ours = crate::library::download_folders(&core.store, &core.settings().download_dir);
     tauri::async_runtime::spawn_blocking(move || {
         seam!(
             "library-check",
             known.iter().map(|k| &*k.path).collect::<String>()
         );
-        crate::library::check(&known)
+        crate::library::check(&known, &ours)
     })
     .await
     .map_err(|e| e.to_string())
@@ -837,18 +892,34 @@ pub fn repair_library(
     posts: Vec<crate::library::MissingPost>,
     redownload: bool,
 ) -> R<Option<String>> {
+    // (A drive can be back since the check: what is there again is kept.)
+    let asked = !posts.is_empty();
+    let mut posts = crate::library::still_missing(&core.store, posts);
+    if asked && posts.is_empty() {
+        return Err("files-back".into());
+    }
+    if redownload {
+        // Only what can be queued is forgotten for it.
+        posts.retain(|p| PostRef::from_key(&p.post).is_some());
+    }
     let again = crate::library::again(&core.store, &posts);
+    let jobs = again.jobs("Missing files");
+    // Before anything is forgotten: with a drive away, or access taken away,
+    // nothing could be saved, and the records must stay.
+    if redownload {
+        for job in &jobs {
+            check_folder(&folder_of(&core, job.options()))?;
+        }
+    }
     crate::library::forget(&core.store, &posts)?;
     core.log.info(format!(
         "Forgot {} missing files in {} posts",
         posts.iter().map(|p| p.hashes.len()).sum::<usize>(),
         posts.len()
     ));
-    let jobs = again.jobs("Missing files");
-    if !redownload || jobs.is_empty() {
+    if !redownload {
         return Ok(None);
     }
-    check_folder(&core.settings().download_dir)?;
     let ids = jobs.into_iter().map(|job| core.engine.create(job));
     Ok(ids.collect::<Vec<_>>().into_iter().next())
 }
@@ -1581,6 +1652,7 @@ pub fn clear_history(core: State<'_, Core_>, also_known_files: bool) -> R<()> {
     let cleared = core.store.clear_history(also_known_files);
     // Only now: a round of tagging that starts here lists what is left.
     if also_known_files {
+        forget_listing(&core);
         core.addons.forget_places();
     }
     cleared
@@ -1615,6 +1687,7 @@ pub fn library_counts(core: State<'_, Core_>) -> Counts {
 #[tauri::command(async)]
 pub fn forget_known(core: State<'_, Core_>) -> R<()> {
     let forgotten = core.store.forget_known();
+    forget_listing(&core);
     core.addons.forget_places();
     forgotten
 }
@@ -4148,6 +4221,169 @@ mod tests {
         assert_eq!(info["available"], false);
         assert_eq!(info["latest"], Value::Null);
         assert!(info["error"].is_string());
+    }
+
+    /// With the folder they would go to closed (a drive not plugged in, say),
+    /// nothing is forgotten: the records are all that is left of the files.
+    #[test]
+    fn nothing_is_forgotten_when_the_files_cannot_be_downloaded_again() {
+        let rig = rig();
+        let blocker = rig.dir.path().join("a file");
+        std::fs::write(&blocker, "x").unwrap();
+        // One file went to a folder chosen for its download, one to the usual.
+        let own = blocker.join("own");
+        let mut entry = crate::store::records::HistoryEntry::sample("h", 1);
+        entry.asked.download_dir = Some(text(&own));
+        rig.core.store.add_history(&entry).unwrap();
+        let gone = rig.dir.path().join("gone.png");
+        for (hash, path) in [("h1", gone), ("h2", own.join("x.png"))] {
+            let post = format!("patreon:7:{hash}");
+            let path = text(&path);
+            rig.core.store.record_file(hash, &post, &path, 1).unwrap();
+        }
+        let posts = rig.ok("check_library", json!({}))["posts"].clone();
+        let refused = |posts: &Value| {
+            let args = json!({ "posts": posts, "redownload": true });
+            let error = rig.fail("repair_library", args);
+            assert!(error.starts_with("folder-unwritable"), "{error}");
+            assert_eq!(rig.core.store.counts().files, 2);
+            assert_eq!(len(&rig.ok("list_jobs", json!({}))), 0);
+        };
+        // The own folder cannot take files.
+        refused(&posts);
+        // Nor can the download folder.
+        let folder = rig.core.settings().download_dir;
+        rig.core.settings.write().download_dir = text(&blocker.join("in"));
+        refused(&json!([posts[0]]));
+        rig.core.settings.write().download_dir = folder;
+        // What can be queued is, and only that is forgotten.
+        let odd = json!({ "post": "no-such-shape", "hashes": ["h2"] });
+        let args = json!({ "posts": [posts[0], odd], "redownload": true });
+        assert!(rig.ok("repair_library", args).is_string());
+        assert_eq!(rig.core.store.counts().files, 1);
+        assert!(rig.core.store.path_of("h2").is_some());
+    }
+
+    /// A drive plugged in again since the check: its files are kept.
+    #[test]
+    fn what_is_there_again_is_not_forgotten() {
+        let rig = rig();
+        let (back, gone) = (rig.dir.path().join("a.png"), rig.dir.path().join("b.png"));
+        for (hash, path) in [("h1", &back), ("h2", &gone)] {
+            rig.core
+                .store
+                .record_file(hash, "patreon:7:1", &text(path), 1)
+                .unwrap();
+        }
+        let posts = rig.ok("check_library", json!({}))["posts"].clone();
+        std::fs::write(&back, "x").unwrap();
+        let forget = json!({ "posts": posts, "redownload": false });
+        assert_eq!(rig.ok("repair_library", forget.clone()), Value::Null);
+        assert!(rig.core.store.path_of("h1").is_some());
+        assert!(rig.core.store.path_of("h2").is_none());
+        std::fs::write(&gone, "x").unwrap();
+        rig.core
+            .store
+            .record_file("h2", "patreon:7:1", &text(&gone), 1)
+            .unwrap();
+        assert_eq!(rig.fail("repair_library", forget), "files-back");
+        assert_eq!(rig.core.store.counts().files, 2);
+    }
+
+    #[test]
+    fn folders_that_cannot_be_reached_are_named() {
+        let rig = rig();
+        let away = rig.dir.path().join("away");
+        let mut entry = crate::store::records::HistoryEntry::sample("h", 1);
+        entry.asked.download_dir = Some(text(&away));
+        rig.core.store.add_history(&entry).unwrap();
+        rig.core
+            .store
+            .record_file("h1", "patreon:7:1", &text(&away.join("a.png")), 1)
+            .unwrap();
+        let check = rig.ok("check_library", json!({}));
+        assert_eq!(check["unreachable"], json!([text(&away)]));
+        let gallery = rig.ok("library_media", json!({}));
+        assert_eq!(gallery["unreachable"], json!([text(&away)]));
+        assert_eq!(gallery["missing"], 1);
+        // There, and the file only deleted: nothing is out of reach.
+        std::fs::create_dir_all(&away).unwrap();
+        let check = rig.ok("check_library", json!({}));
+        assert_eq!(check["unreachable"], json!([]));
+        assert_eq!(rig.ok("library_media", json!({}))["unreachable"], json!([]));
+    }
+
+    /// The listing is there at once the next time, with its pictures, and is
+    /// sent again only when it changed. Thumbnails go with their pictures and
+    /// with what was forgotten.
+    #[test]
+    fn the_library_is_kept_and_its_thumbnails_go_with_their_pictures() {
+        let rig = rig();
+        assert_eq!(rig.ok("library_kept", json!({})), Value::Null);
+        let folder = rig
+            .out()
+            .join("Pawchive/Aster (patreon)/2026-11-02 Lake [2]");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("a.png"), "a").unwrap();
+        let gallery = rig.ok("library_media", json!({}));
+        let id = gallery["posts"][0]["files"][0]["hash"].clone();
+        let have = json!({ "have": gallery["revision"] });
+        assert_eq!(rig.ok("library_media", have.clone()), Value::Null);
+        // As at the next start: the picture is served before any look.
+        rig.core.media_index.write().clear();
+        let kept = rig.ok("library_kept", json!({}));
+        assert_eq!(kept["revision"], gallery["revision"]);
+        assert!(rig.core.media_of(id.as_str().unwrap()).is_some());
+
+        let thumbs = rig.core.data_dir.join("thumbs");
+        std::fs::create_dir_all(&thumbs).unwrap();
+        let thumb = crate::gallery::thumb_path(&thumbs, id.as_str().unwrap());
+        let other = crate::gallery::thumb_path(&thumbs, &"f".repeat(64));
+        for file in [&thumb, &other] {
+            std::fs::write(file, "1234").unwrap();
+        }
+        assert_eq!(rig.ok("thumbnails_size", json!({})), 8);
+        // Of a picture that is not there.
+        rig.ok("library_media", have);
+        assert!(thumb.exists() && !other.exists());
+        rig.ok("clear_thumbnails", json!({}));
+        assert!(!thumb.exists());
+        for (command, args) in [
+            ("forget_known", json!({})),
+            ("clear_history", json!({ "alsoKnownFiles": true })),
+        ] {
+            rig.ok("library_media", json!({}));
+            std::fs::write(&thumb, "1234").unwrap();
+            let avatars = rig.core.data_dir.join("avatars");
+            std::fs::create_dir_all(&avatars).unwrap();
+            rig.ok(command, args);
+            assert!(!avatars.exists(), "{command}");
+            assert_eq!(rig.ok("library_kept", json!({})), Value::Null, "{command}");
+            assert!(!thumb.exists(), "{command}");
+        }
+    }
+
+    #[test]
+    fn a_finished_download_is_listed_from_its_folders() {
+        let rig = rig();
+        rig.creator();
+        let (_, hash) = rig.post("1");
+        rig.start();
+        rig.ok("library_media", json!({}));
+        let id = rig.ok("create_job", refs(&["1"]))["jobId"].clone();
+        rig.wait_for_job(id.as_str().unwrap());
+        let saved = PathBuf::from(rig.core.store.path_of(&hash).unwrap());
+        // Put beside it by hand: found, as its folder is looked at again.
+        std::fs::write(saved.with_file_name("beside.png"), "x").unwrap();
+        let names = |gallery: &Value| {
+            let files = gallery["posts"][0]["files"].as_array().unwrap();
+            files.iter().map(|f| f["name"].clone()).collect::<Vec<_>>()
+        };
+        let gallery = rig.ok("library_media", json!({ "jobs": [id] }));
+        assert!(names(&gallery).contains(&json!("beside.png")), "{gallery}");
+        // One that left the queue: all is looked at.
+        let gallery = rig.ok("library_media", json!({ "jobs": ["gone"] }));
+        assert!(names(&gallery).contains(&json!("beside.png")));
     }
 
     #[test]

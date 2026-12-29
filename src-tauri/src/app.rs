@@ -27,6 +27,7 @@ use crate::core::Core;
 use crate::inside::Media;
 use crate::jobs::engine::Hooks;
 use crate::jobs::model::{Job, JobStatus};
+use crate::net::remote;
 use crate::store::records::HistoryEntry;
 
 pub const TRAY_ID: &str = "main";
@@ -636,6 +637,13 @@ impl<R: Runtime> Hooks for AppHooks<R> {
         let Some(core) = self.app.try_state::<Arc<Core>>() else {
             return;
         };
+        let creators: std::collections::BTreeSet<(String, String)> = entry
+            .refs
+            .iter()
+            .map(|r| (r.service.clone(), r.creator_id.clone()))
+            .collect();
+        let creators = creators.into_iter().collect();
+        tauri::async_runtime::spawn(save_avatars(Arc::clone(core.inner()), creators));
         let Some((title, body)) = batch_notice(&core, &self.batch, job, entry, still_running)
         else {
             return;
@@ -1064,7 +1072,33 @@ pub async fn site_response<R: Runtime>(
     };
     let range = request.headers().get("range").and_then(|v| v.to_str().ok());
     let query = request.uri().query();
-    answer(core.media.serve(&core.client, query, range).await)
+    let avatars = core.data_dir.join("avatars");
+    if remote::only_saved(query) {
+        return answer(remote::saved(&avatars, query));
+    }
+    let served = core.media.serve(&core.client, query, range).await;
+    // Looked at while their files are here: their picture is saved.
+    if let Some((service, id)) = remote::creator_of_icon(query) {
+        if core.store.has_files_of(&service, &id) {
+            remote::save(&avatars, &service, &id, &served);
+        }
+    }
+    answer(served)
+}
+
+/// Fetches and saves the pictures of these creators, where their files are
+/// here and no picture is saved yet: after a download, with the connection it
+/// used.
+async fn save_avatars(core: Arc<Core>, creators: Vec<(String, String)>) {
+    let avatars = core.data_dir.join("avatars");
+    for (service, id) in creators {
+        if remote::has_saved(&avatars, &service, &id) || !core.store.has_files_of(&service, &id) {
+            continue;
+        }
+        let query = remote::icon_query(&service, &id);
+        let served = core.media.serve(&core.client, Some(&query), None).await;
+        remote::save(&avatars, &service, &id, &served);
+    }
 }
 
 async fn serve_media(
@@ -1798,6 +1832,60 @@ mod tests {
         assert_eq!(ok.status(), 200);
         assert_eq!(ok.body(), &png());
         assert_eq!(ask("https%3A%2F%2Fexample.com%2Ft.png").status(), 403);
+    }
+
+    /// Saved when they are looked at or downloaded, for creators whose files
+    /// are here, and given without asking the site again.
+    #[test]
+    fn pictures_of_creators_are_saved_for_the_library() {
+        let rig = rig();
+        block(
+            wiremock::Mock::given(wiremock::matchers::path_regex("^/icons/"))
+                .respond_with(wiremock::ResponseTemplate::new(200).set_body_raw(png(), "image/png"))
+                .mount(&rig.server),
+        );
+        let ask = |query: String| {
+            let request = get(format!("pdl-site://localhost/?{query}"), None);
+            block(site_response(rig.app.handle(), &request)).status()
+        };
+        let icon = |id: &str| remote::icon_query("patreon", id);
+        let kept = |id: &str| format!("{}&kept=1", icon(id));
+        // Only looked at, with no files of theirs: nothing is saved.
+        assert_eq!(ask(icon("7")), 200);
+        assert_eq!(ask(kept("7")), 404);
+        record(&rig.core, rig.dir.path(), "a.png", &png());
+        assert_eq!(ask(icon("7")), 200);
+        assert_eq!(ask(kept("7")), 200);
+
+        // A download saves them itself.
+        let hash = "c".repeat(64);
+        let store = &rig.core.store;
+        store
+            .record_file(&hash, "patreon:9:1", "/x.png", 1)
+            .unwrap();
+        let mut done = entry(1, 0, 0);
+        done.refs = ["9", "11"]
+            .map(|creator| PostRef {
+                service: "patreon".into(),
+                creator_id: creator.into(),
+                post_id: "1".into(),
+            })
+            .to_vec();
+        let hooks = AppHooks::new(rig.app.handle().clone());
+        hooks.job_finished(&job(&rig.core, "Spring", "done"), &done, 0);
+        let avatars = rig.core.data_dir.join("avatars");
+        wait_until("the picture", || {
+            remote::has_saved(&avatars, "patreon", "9")
+        });
+        assert!(!remote::has_saved(&avatars, "patreon", "11"));
+        // Once saved, it is not fetched again by a later download.
+        block(save_avatars(
+            Arc::clone(&rig.core),
+            vec![("patreon".into(), "9".into())],
+        ));
+        let asked = block(rig.server.received_requests()).unwrap();
+        let of_9 = asked.iter().filter(|r| r.url.path().ends_with("/9"));
+        assert_eq!(of_9.count(), 1);
     }
 
     #[test]

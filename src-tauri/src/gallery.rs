@@ -12,15 +12,17 @@
 //! never by a path, and only images and videos: a page cannot use it to read
 //! anything else on the computer.
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::index::{Details, Index};
 use crate::inside::{self, Media, Piece};
+use crate::library::{download_folders, drive_of, unreachable};
 use crate::pawchive::urls::{qualify, split_service, Site};
 use crate::store::records::HistoryEntry;
 use crate::store::{KnownFile, Store};
@@ -38,7 +40,7 @@ const CHUNK: u64 = 4 * 1024 * 1024;
 /// Thumbnails sit on the app's dark grey where an image is transparent.
 const BACKDROP: [u8; 3] = [24, 27, 34];
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum MediaKind {
     Image,
@@ -56,7 +58,7 @@ pub fn kind_of(path: &Path) -> Option<MediaKind> {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MediaFile {
     pub hash: String,
@@ -70,7 +72,7 @@ pub struct MediaFile {
     pub archive: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MediaPost {
     /// `service:creator:post`.
@@ -92,7 +94,7 @@ pub struct MediaPost {
     pub files: Vec<MediaFile>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MediaCreator {
     /// `service:creator`.
@@ -108,7 +110,7 @@ pub struct MediaCreator {
     pub at: i64,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Gallery {
     /// Most recently added first.
@@ -120,6 +122,15 @@ pub struct Gallery {
     pub bytes: u64,
     /// Recorded images and videos that are no longer on disk.
     pub missing: u32,
+    /// Folders of files that cannot be reached: a drive that is not there.
+    pub unreachable: Vec<String>,
+    /// The folders held more than the app looks through.
+    pub cut: bool,
+    /// Changes when anything else here does.
+    pub revision: String,
+    /// Where the missing files were.
+    #[serde(skip)]
+    pub lost: Vec<String>,
     /// Files found in the folders: their ids and where they are, for serving.
     #[serde(skip)]
     pub found: Vec<(String, Media)>,
@@ -193,11 +204,13 @@ const SCAN_DEPTH: usize = 12;
 const SCAN_ENTRIES: usize = 500_000;
 
 /// What the download folders hold.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct Look {
     pub media: Vec<Found>,
     pub archives: Vec<Found>,
     pub texts: Vec<Found>,
+    /// There was more than a look goes through.
+    pub cut: bool,
 }
 
 impl Look {
@@ -245,6 +258,31 @@ impl Look {
 }
 
 impl Look {
+    /// Looks again at these folders only, in place of what was found in them
+    /// before: where a download has saved. Blocking.
+    pub fn again(&mut self, folders: Vec<PathBuf>) {
+        let inside: HashSet<String> = folders.iter().map(|f| fold_path(f)).collect();
+        let stays = |f: &Found| {
+            let path = fold_path(&f.path);
+            let mut at = path.as_str();
+            while let Some((folder, _)) = at.rsplit_once('/') {
+                if inside.contains(folder) {
+                    return false;
+                }
+                at = folder;
+            }
+            true
+        };
+        self.media.retain(stays);
+        self.archives.retain(stays);
+        self.texts.retain(stays);
+        let new = look(&roots(folders));
+        self.media.extend(new.media);
+        self.archives.extend(new.archives);
+        self.texts.extend(new.texts);
+        self.cut |= new.cut;
+    }
+
     /// Whose the files are that the library has no record of, by their names.
     pub fn own(&mut self, files: &[(KnownFile, i64)], owner: impl Fn(&Path) -> Option<String>) {
         let recorded = files.iter().map(|(f, _)| fold_path(Path::new(&f.path)));
@@ -318,6 +356,7 @@ fn look_within(roots: &[PathBuf], mut budget: usize) -> Look {
             };
             for entry in entries.flatten() {
                 if budget == 0 {
+                    out.cut = true;
                     return out;
                 }
                 budget -= 1;
@@ -637,6 +676,7 @@ pub fn build_with(
         };
         let Some(size) = size_of(path) else {
             gallery.missing += 1;
+            gallery.lost.push(f.path.clone());
             continue;
         };
         let parent = path.parent();
@@ -889,7 +929,8 @@ pub fn build_with(
     let mut creators: BTreeMap<String, MediaCreator> = BTreeMap::new();
     let mut posts: Vec<MediaPost> = posts.into_values().collect();
     for post in &mut posts {
-        post.files.sort_by(|a, b| natural(&a.name, &b.name));
+        // (One key for each file: one for every comparison took long.)
+        post.files.sort_by_cached_key(|f| natural(&f.name));
         let c = creators
             .entry(post.creator_key.clone())
             .or_insert_with(|| MediaCreator {
@@ -922,18 +963,10 @@ pub fn build_with(
     gallery
 }
 
-/// What the Library holds: what is recorded and what is in the download
-/// folders, with the pictures in archives. Blocking.
-pub fn of_library(store: &Store, download_dir: String) -> Gallery {
-    let files = store.list_known_files_with_time();
-    let history = store.list_history();
-    let known: Vec<(String, String, String)> = store
-        .list_watch()
-        .into_iter()
-        .map(|w| (w.service, w.creator_id, w.name))
-        .collect();
-    // The download folder and the folders of past downloads (an earlier
-    // download folder, say) are scanned for what the library does not know.
+/// The folders the Library looks in: the download folder, and the folders of
+/// past downloads (an earlier download folder, say), for what the library does
+/// not know.
+pub fn folders(history: &[HistoryEntry], download_dir: &str) -> Vec<PathBuf> {
     let mut candidates = vec![PathBuf::from(download_dir)];
     candidates.extend(
         history
@@ -942,13 +975,62 @@ pub fn of_library(store: &Store, download_dir: String) -> Gallery {
             .map(|h| PathBuf::from(&h.folder)),
     );
     seam!("gallery", candidates[0].display());
-    let mut look = look(&roots(candidates));
+    roots(candidates)
+}
+
+/// What the Library holds: what is recorded and what is in the download
+/// folders, with the pictures in archives. Blocking.
+pub fn of_library(store: &Store, download_dir: String) -> Gallery {
+    let history = store.list_history();
+    let look = look(&folders(&history, &download_dir));
+    of_look(store, &download_dir, &history, look)
+}
+
+/// `of_library`, of a look at the folders that was taken already. Blocking.
+pub fn of_look(
+    store: &Store,
+    download_dir: &str,
+    history: &[HistoryEntry],
+    mut look: Look,
+) -> Gallery {
+    let files = store.list_known_files_with_time();
+    let known: Vec<(String, String, String)> = store
+        .list_watch()
+        .into_iter()
+        .map(|w| (w.service, w.creator_id, w.name))
+        .collect();
     look.open_archives(&store.index);
     let sizes = Sizes::of(&look);
-    look.own(&files, |path| store.owner_of(path));
+    look.own(&files, store.owners());
     let found = (&look.media[..], &look.texts[..]);
-    let mut gallery = build_with(&files, &history, &known, found, |p| sizes.get(p));
+    // (A file on a drive that is not there is not asked for: a share that is
+    // gone can take a long while to say so, each time.)
+    let drives: RefCell<HashMap<PathBuf, bool>> = Default::default();
+    let away = |path: &Path| {
+        drive_of(path).is_some_and(|drive| {
+            let mut drives = drives.borrow_mut();
+            let known = drives.entry(drive);
+            *known.or_insert_with_key(|d| std::fs::metadata(d).is_err())
+        })
+    };
+    let size_of = |p: &Path| {
+        sizes
+            .0
+            .get(&fold_path(p))
+            .map(|(size, _)| *size)
+            .or_else(|| if away(p) { None } else { sizes.get(p) })
+    };
+    let mut gallery = build_with(&files, history, &known, found, size_of);
     name_posts(&mut gallery, &store.index.details());
+    let ours = download_folders(store, download_dir);
+    let mut lost: Vec<&Path> = gallery.lost.iter().map(Path::new).collect();
+    // (Of a drive that is not there nothing is known, so it is asked for too.)
+    let usual = Path::new(download_dir).join("any");
+    if away(&usual) {
+        lost.push(&usual);
+    }
+    gallery.unreachable = unreachable(lost, &ours);
+    gallery.cut = look.cut;
     gallery.sizes = sizes;
     gallery
 }
@@ -967,30 +1049,28 @@ pub fn name_posts(gallery: &mut Gallery, details: &HashMap<String, Details>) {
     }
 }
 
-/// "2.png" before "10.png", as people number files.
-fn natural(a: &str, b: &str) -> std::cmp::Ordering {
-    fn key(s: &str) -> Vec<(String, u64)> {
-        let mut out = vec![];
-        let mut text = String::new();
-        let mut digits = String::new();
-        for ch in s.to_lowercase().chars() {
-            if ch.is_ascii_digit() {
-                digits.push(ch);
-            } else {
-                if !digits.is_empty() {
-                    out.push((
-                        std::mem::take(&mut text),
-                        digits.parse().unwrap_or(u64::MAX),
-                    ));
-                    digits.clear();
-                }
-                text.push(ch);
+/// What names are sorted by, so that "2.png" comes before "10.png", as people
+/// number files.
+fn natural(name: &str) -> Vec<(String, u64)> {
+    let mut out = vec![];
+    let mut text = String::new();
+    let mut digits = String::new();
+    for ch in name.to_lowercase().chars() {
+        if ch.is_ascii_digit() {
+            digits.push(ch);
+        } else {
+            if !digits.is_empty() {
+                out.push((
+                    std::mem::take(&mut text),
+                    digits.parse().unwrap_or(u64::MAX),
+                ));
+                digits.clear();
             }
+            text.push(ch);
         }
-        out.push((text, digits.parse().unwrap_or(0)));
-        out
     }
-    key(a).cmp(&key(b))
+    out.push((text, digits.parse().unwrap_or(0)));
+    out
 }
 
 // ------------------------------------------------------------------ serving
@@ -2082,7 +2162,7 @@ pub mod tests {
             "99999999999999999999999.png",
             "3.png",
         ];
-        names.sort_by(|a, b| natural(a, b));
+        names.sort_by_cached_key(|name| natural(name));
         assert_eq!(
             names,
             [
@@ -2517,6 +2597,71 @@ mod timing {
                     std::fs::write(root.join("gallery.json"), text).unwrap();
                 }
             }
+        }
+    }
+
+    /// Not a test: what listing a library of 50,000 files costs, half of them
+    /// recorded. LIBRARY_AT is a folder for them, kept for the next time.
+    /// `cargo test --release --lib listing_speed -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn listing_speed() {
+        let root = PathBuf::from(std::env::var("LIBRARY_AT").unwrap());
+        let files = root.join("files");
+        let store = Store::open(&root.join("library.db")).unwrap();
+        let new = !files.exists();
+        for post in 0..2_500 {
+            let creator = post % 100;
+            let folder = files.join(format!(
+                "Pawchive/Creator {creator} (patreon)/2026-{:02}-{:02} Post number {post} [{post}]",
+                post % 12 + 1,
+                post % 28 + 1
+            ));
+            if !new {
+                continue;
+            }
+            std::fs::create_dir_all(&folder).unwrap();
+            for n in 0..20 {
+                let path = folder.join(format!("{n:02}_picture.jpg"));
+                std::fs::write(&path, b"x").unwrap();
+                if post % 2 == 0 {
+                    let hash = format!("{:064x}", post * 100 + n);
+                    let key = format!("patreon:{creator}:{post}");
+                    let at = 1_700_000_000_000;
+                    store
+                        .record_file(&hash, &key, &path.to_string_lossy(), at)
+                        .unwrap();
+                }
+            }
+        }
+        let listing = crate::listing::Listing::new(&root);
+        let folder = files.to_string_lossy().into_owned();
+        let one = files.join("Pawchive/Creator 1 (patreon)/2026-02-02 Post number 1 [1]");
+        for round in 0..3 {
+            let t = std::time::Instant::now();
+            let found = look(&roots(vec![files.clone()]));
+            println!("round {round}: look at the folders {:?}", t.elapsed());
+            drop(found);
+            let t = std::time::Instant::now();
+            let gallery = listing.now(&store, &folder, None);
+            println!(
+                "round {round}: the whole listing, and kept {:?}",
+                t.elapsed()
+            );
+            let t = std::time::Instant::now();
+            listing.now(&store, &folder, Some(vec![one.clone()]));
+            println!("round {round}: after a download {:?}", t.elapsed());
+            let t = std::time::Instant::now();
+            let kept = listing.kept().unwrap();
+            println!("round {round}: the kept one read {:?}", t.elapsed());
+            let t = std::time::Instant::now();
+            let text = serde_json::to_string(&kept).unwrap();
+            println!(
+                "round {round}: to the window {:?}, {} files, {} MB",
+                t.elapsed(),
+                gallery.images + gallery.videos,
+                text.len() / 1_000_000
+            );
         }
     }
 

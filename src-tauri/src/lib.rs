@@ -18,6 +18,7 @@ pub mod index;
 pub mod inside;
 pub mod jobs;
 pub mod library;
+pub mod listing;
 pub mod logs;
 pub mod moving;
 pub mod naming;
@@ -279,7 +280,10 @@ fn handler<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync
         commands::set_watch_options,
         commands::export_backup,
         commands::bridge_status,
+        commands::library_kept,
         commands::library_media,
+        commands::thumbnails_size,
+        commands::clear_thumbnails,
         commands::library_search,
         commands::library_found_in,
         commands::open_media,
