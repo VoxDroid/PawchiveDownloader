@@ -1,5 +1,5 @@
 import { expect, test, type Page } from './test';
-import { answer, calls, emit, late, pick, usual } from './demo';
+import { answer, calls, emit, late, pick, usual, menu } from './demo';
 import { DEFAULT_SETTINGS } from '../../src/lib/types';
 
 const CREATOR = 'https://pawchive.pw/patreon/user/48151623';
@@ -114,6 +114,90 @@ test.describe('a creator', () => {
     }
     await expect(hero.getByRole('button', { name: 'Watch', exact: true })).toBeVisible();
     await expect(hero.getByRole('button', { name: 'Add to favorites' })).toBeVisible();
+  });
+
+  test('marks its posts anew on coming back and when a download ends', async ({ page }) => {
+    const key = (id: string) => `patreon:48151623:${id}`;
+    const marks = (downloaded: string[], seen: string[] = []) => ({
+      value: { downloaded: downloaded.map(key), seen: seen.map(key), known: [] },
+    });
+    const ended = (id: string) => ({
+      id,
+      title: id,
+      status: 'done',
+      finishedAt: 1,
+      stats: { total: 1, done: 1, failed: 0, skipped: 0, cancelled: 0, active: 0 },
+      speed: 0,
+      current: [],
+    });
+    const asked = () => calls(page, 'post_marks');
+    const saved = (title: string) => row(page, title).locator('.badge.ok');
+    const read = (title: string) => row(page, title).locator('.seen-dot');
+    await show(page, { list_jobs: { value: [] }, post_marks: marks([]) });
+    await expect(saved('Bravo')).toBeVisible();
+    await expect(read('Charlie')).toHaveCount(0);
+
+    // Back from a post: it was opened, and its files were saved meanwhile.
+    await row(page, 'Charlie').dblclick();
+    await expect(page.locator('article.post')).toBeVisible();
+    await answer(page, { post_marks: marks(['503'], ['504']) });
+    await page.keyboard.press('Alt+ArrowLeft');
+    await expect(saved('Charlie')).toBeVisible();
+    await expect(read('Charlie')).toBeVisible();
+    await expect(read('Delta')).toBeVisible();
+    await expect(read('Alpha')).toBeVisible();
+    // A file that is gone takes the mark with it.
+    await expect(saved('Bravo')).toHaveCount(0);
+    expect((await asked()).at(-1)).toEqual({
+      keys: ['501', '502', '503', '504', '505'].map(key),
+      hashes: [],
+    });
+
+    // A download that ends while the list is on show.
+    await answer(page, { post_marks: marks(['503', '504']) });
+    await emit(page, 'jobs', [ended('a')]);
+    await expect(saved('Delta')).toBeVisible();
+
+    // While another page is open nothing is asked; coming back asks.
+    await menu(page, 'downloads');
+    await expect(page).toHaveTitle(/^Downloads/);
+    const before = (await asked()).length;
+    await answer(page, { post_marks: marks([]) });
+    await emit(page, 'jobs', [ended('a'), ended('b')]);
+    await menu(page, 'browse');
+    await expect(saved('Delta')).toHaveCount(0);
+    expect(await asked()).toHaveLength(before + 1);
+    // Without an answer the marks stay as they are.
+    await answer(page, { post_marks: marks(['501']) });
+    await emit(page, 'jobs', [ended('c')]);
+    await expect(saved('Alpha')).toBeVisible();
+    await answer(page, { post_marks: { fail: 'gone' } });
+    await emit(page, 'jobs', [ended('d')]);
+    await expect.poll(async () => (await asked()).length).toBe(before + 3);
+    await expect(saved('Alpha')).toBeVisible();
+
+    // What hides the saved posts stays in reach when none is saved any more.
+    await filters(page).click();
+    const hide = chip(page, 'Hide downloaded posts');
+    await hide.click();
+    await expect(row(page, 'Alpha')).toHaveCount(0);
+    await answer(page, { post_marks: marks([]) });
+    await emit(page, 'jobs', [ended('e')]);
+    await expect(row(page, 'Alpha')).toBeVisible();
+    await hide.click();
+    await expect(hide).toHaveCount(0);
+  });
+
+  test('has no marks to ask for without posts', async ({ page }) => {
+    await show(page, {
+      list_jobs: { value: [] },
+      get_creator_posts: page5({ posts: [], downloaded: [] }),
+    });
+    await expect(page.getByText('No posts here')).toBeVisible();
+    await menu(page, 'downloads');
+    await menu(page, 'browse');
+    await expect(page.getByText('No posts here')).toBeVisible();
+    expect(await calls(page, 'post_marks')).toEqual([]);
   });
 
   test('leads to the accounts it has elsewhere', async ({ page }) => {
@@ -629,6 +713,62 @@ test.describe('the recent posts', () => {
     await expect(list(page).getByRole('heading')).toHaveText('Recent posts');
   });
 
+  test('keep what was chosen for downloads through a search and another site', async ({ page }) => {
+    await recent(page, { get_settings: { patch: { postView: 'list' } } });
+    await expect(page.getByRole('option').first()).toBeVisible();
+    await more(page);
+    const bar = page.locator('footer.bar');
+    const zip = bar.getByRole('radio', { name: 'ZIP' });
+    await zip.click();
+    await pick(page, 'D:/Elsewhere');
+    await bar.locator('.folder').click();
+    await bar.getByRole('checkbox', { name: 'Save post text' }).click();
+    const search = list(page).getByRole('textbox', { name: 'Search all posts' });
+    await search.fill('fog');
+    await search.press('Enter');
+    await expect(list(page).getByRole('heading')).toHaveText('Posts matching "fog"');
+    await expect(zip).toBeChecked();
+    // Also over a list that could not be loaded.
+    await answer(page, { get_recent_posts: { fail: 'timed out' } });
+    await list(page).getByRole('radio', { name: 'Kemono' }).click();
+    await expect(page.getByText('Could not load the posts')).toBeVisible();
+    await expect(go(page)).toBeDisabled();
+    await usual(page, 'get_recent_posts');
+    await page.getByRole('button', { name: 'Retry' }).click();
+    await page.getByRole('option').first().click();
+    await go(page).click();
+    await expect
+      .poll(() => queued(page))
+      .toMatchObject([
+        { options: { mode: 'zip', downloadDir: 'D:/Elsewhere', saveContent: 'none' } },
+      ]);
+  });
+
+  test('are marked anew on coming back', async ({ page }) => {
+    await recent(page, {
+      get_settings: { patch: { postView: 'list' } },
+      list_jobs: { value: [] },
+      get_recent_posts: { value: { posts: POSTS, downloaded: [], names: {} } },
+    });
+    const alpha = row(page, 'Alpha');
+    await expect(alpha.locator('.badge.ok')).toHaveCount(0);
+    await alpha.dblclick();
+    await expect(page.locator('article.post')).toBeVisible();
+    await answer(page, {
+      post_marks: { value: { downloaded: ['patreon:48151623:501'], seen: [], known: [] } },
+    });
+    await page.keyboard.press('Alt+ArrowLeft');
+    await expect(alpha.locator('.badge.ok')).toBeVisible();
+    // Opened from the list, so it has been seen, whatever became of it.
+    await expect(alpha.locator('.seen-dot')).toBeVisible();
+    // Without an answer the marks stay as they are.
+    await answer(page, { post_marks: { fail: 'gone' } });
+    await menu(page, 'downloads');
+    await menu(page, 'browse');
+    await expect.poll(async () => (await calls(page, 'post_marks')).length).toBe(2);
+    await expect(alpha.locator('.badge.ok')).toBeVisible();
+  });
+
   test('of a creator the app does not know have the number', async ({ page }) => {
     const unknown = { ...POSTS[0], creatorId: '999000' };
     await recent(page, {
@@ -910,6 +1050,17 @@ test('a Discord server opens like a creator, with its channels', async ({ page }
   await expect(link).toHaveValue(`${SERVER}?tag=sketches`);
   await expect(channel).toHaveValue('sketches');
   expect((await calls(page, 'get_creator_posts')).at(-1)).toMatchObject({ tag: 'sketches' });
+  // Back on the server every channel is listed, the list says so, and the
+  // same one opens again: with the system's list and with the drawn one.
+  await page.keyboard.press('Alt+ArrowLeft');
+  await expect(channel).toHaveValue('');
+  await channel.selectOption('sketches');
+  await expect(link).toHaveValue(`${SERVER}?tag=sketches`);
+  await page.keyboard.press('Alt+ArrowLeft');
+  await channel.click();
+  await page.getByRole('listbox', { name: 'Channel' }).getByText('sketches').click();
+  await expect(link).toHaveValue(`${SERVER}?tag=sketches`);
+  await expect(channel).toHaveValue('sketches');
   await watch.click();
   await expect(toast(page, "Cat's den #sketches")).toBeVisible();
   expect((await calls(page, 'add_watch')).at(-1)).toMatchObject({ tag: 'sketches' });

@@ -151,7 +151,8 @@
   .tooltip {
     --from: translateY(5px);
     position: fixed;
-    z-index: 1000;
+    /* Above dialogs and the lists that open in them. */
+    z-index: 1200;
     display: flex;
     align-items: center;
     gap: 9px;

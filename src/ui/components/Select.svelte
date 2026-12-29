@@ -133,8 +133,10 @@
     }}
     onkeydown={oncontrol}
     onchange={(e) => {
-      const raw = (e.currentTarget as HTMLSelectElement).value;
+      const raw = e.currentTarget.value;
       choose(options.find((o) => String(o.value) === raw)!.value);
+      // The owner may keep its value: the control goes back to it.
+      control!.value = String(value);
     }}
   >
     {#each options as option (option.value)}
@@ -236,7 +238,8 @@
   .layer {
     position: fixed;
     inset: 0;
-    z-index: 900;
+    /* Above the dialogs: a list can be opened in one. */
+    z-index: 1100;
   }
   .beside {
     position: absolute;

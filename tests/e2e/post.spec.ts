@@ -1,5 +1,5 @@
 import { expect, test, type Page } from './test';
-import { answer, calls, emit } from './demo';
+import { answer, calls, emit, late, menu } from './demo';
 
 const POST = 'https://pawchive.pw/patreon/user/48151623/post/175580008';
 const PNG = 'https://n1.pawchive.pw/data/a.svg';
@@ -675,4 +675,62 @@ test('a post that was never edited has no older versions to look at', async ({ p
   await show(page);
   await picked(page, 6);
   await expect(page.getByRole('radio', { name: 'Older versions' })).toHaveCount(0);
+});
+
+test('marks its files anew when a download ends and on coming back', async ({ page }) => {
+  const marks = (...known: string[]) => ({ value: { downloaded: [], seen: [], known } });
+  const ended = (id: string) => ({
+    id,
+    title: id,
+    status: 'done',
+    finishedAt: 1,
+    stats: { total: 1, done: 1, failed: 0, skipped: 0, cancelled: 0, active: 0 },
+    speed: 0,
+    current: [],
+  });
+  const asked = () => calls(page, 'post_marks');
+  const saved = (name: string) => tile(page, name).locator('.tag.ok');
+  const files = [...FILES.slice(0, 2), file(3, 'image', { hash: null })];
+  await show(page, { ...post({ files }), list_jobs: { value: [] }, post_marks: marks('h2') });
+  await expect(saved('image-1')).toBeVisible();
+  await expect(saved('image-2')).toHaveCount(0);
+  await emit(page, 'jobs', [ended('a')]);
+  await expect(saved('image-2')).toBeVisible();
+  await expect(saved('image-1')).toHaveCount(0);
+  expect((await asked()).at(-1)).toEqual({ keys: [], hashes: ['h1', 'h2'] });
+
+  // Hiding the saved ones stays in reach when none is saved any more.
+  const hide = page.locator('.filters').getByRole('button', { name: 'Hide saved' });
+  await hide.click();
+  await expect(page.getByRole('option')).toHaveCount(2);
+  await answer(page, { post_marks: marks() });
+  await emit(page, 'jobs', [ended('b')]);
+  await expect(page.getByRole('option')).toHaveCount(3);
+  await hide.click();
+  await expect(hide).toHaveCount(0);
+
+  // Another page of the app and back; without an answer they stay.
+  await answer(page, { post_marks: marks('h1') });
+  await menu(page, 'downloads');
+  await menu(page, 'browse');
+  await expect(saved('image-1')).toBeVisible();
+  await answer(page, { post_marks: { fail: 'gone' } });
+  await emit(page, 'jobs', [ended('c')]);
+  await expect.poll(async () => (await asked()).length).toBe(4);
+  await expect(saved('image-1')).toBeVisible();
+});
+
+test('a post without files, or still on its way, has no marks to ask for', async ({ page }) => {
+  const ended = { id: 'a', title: 'a', status: 'done', finishedAt: 1, stats: {}, current: [] };
+  await show(page, { ...post({ files: [] }), list_jobs: { value: [] } });
+  await expect(page.getByText('This post has no files')).toBeVisible();
+  await emit(page, 'jobs', [ended]);
+  const come = await late(page, 'get_post', post().get_post);
+  await page.locator('.linkbar input').fill(POST.replace('175580008', '175580009'));
+  await page.locator('.linkbar input').press('Enter');
+  await menu(page, 'downloads');
+  await menu(page, 'browse');
+  await come();
+  await expect(page.getByRole('option')).toHaveCount(6);
+  expect(await calls(page, 'post_marks')).toEqual([]);
 });

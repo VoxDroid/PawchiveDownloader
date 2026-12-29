@@ -9,7 +9,7 @@
   import { app, fmt, t } from '../../ui/state/app.svelte';
   import { keep, kept } from '../../lib/remember';
   import { isPhone, shell } from '../../ui/state/layout.svelte';
-  import { onReturn } from './marks.svelte';
+  import { marksOf, onReturn, onStale } from './marks.svelte';
   import { toast } from '../../ui/state/toasts.svelte';
   import { openLink } from '../../ui/state/router.svelte';
   import LoadError from '../../ui/components/LoadError.svelte';
@@ -36,9 +36,18 @@
     tag?: string | null;
     /** Called with the creator's name once it is known. */
     ontitle?: (title: string) => void;
+    /** It is the page on top, not one kept for going back. */
+    active?: boolean;
   }
 
-  let { service, creatorId, initialQuery, tag: asked = null, ontitle }: Props = $props();
+  let {
+    service,
+    creatorId,
+    initialQuery,
+    tag: asked = null,
+    ontitle,
+    active = true,
+  }: Props = $props();
   const PAGE = 50;
 
   let view = $state<CreatorView | null>(null);
@@ -138,6 +147,16 @@
     view.watched = watched.has(watchKey(service, creatorId, tag));
     view.favorite = favorites.has(`c:${service}:${creatorId}`);
   });
+
+  onStale(
+    () => active,
+    async () => {
+      const marks = await marksOf(posts);
+      if (!marks) return;
+      downloaded = marks.downloaded(downloaded);
+      opened = marks.opened(opened);
+    },
+  );
 
   async function loadMore(): Promise<boolean> {
     const current = generation;
@@ -343,14 +362,17 @@
 
     <div class="toolbar">
       {#if creator.channels}
+        <!-- Another channel opens as a page of its own: this one goes on
+             saying what it lists. -->
         <Select
           label={t('creator.channel')}
-          value={tag ?? ''}
+          bind:value={
+            () => tag ?? '', (name) => openLink(pageUrls.creator(service, creatorId, name))
+          }
           options={[
             { value: '', label: t('creator.allChannels') },
             ...creator.channels.map(({ name }) => ({ value: name, label: name })),
           ]}
-          onchange={(name) => openLink(pageUrls.creator(service, creatorId, name))}
         />
       {:else if tag}
         <p class="tagged">
@@ -422,7 +444,7 @@
             active={onlyFiles}
             onclick={() => (onlyFiles = !onlyFiles)}
           />
-          {#if downloaded.size}
+          {#if downloaded.size || hideDownloaded}
             <Chip
               label={t('creator.hideDownloaded')}
               count={downloaded.size}
@@ -441,6 +463,7 @@
       seen={opened}
       loading={loading && posts.length === 0}
       none={filtered || appliedQuery ? 'creator.noMatches' : 'posts.none'}
+      onopen={(post) => (opened = new Set([...opened, post.id]))}
       onfocus={(post) => (focused = post)}
       onchange={(next) => (selected = next)}
       fixed={beside}

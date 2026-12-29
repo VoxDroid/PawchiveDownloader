@@ -16,16 +16,21 @@
   import DownloadBar from './DownloadBar.svelte';
   import { queueJob, sampleFile } from './queue';
   import PostList from './PostList.svelte';
+  import { marksOf, onStale } from './marks.svelte';
 
   let {
     initialQuery,
     initialSite = 'pawchive',
     onaddress,
+    active = true,
   }: {
     initialQuery: string | null;
     initialSite?: SiteId;
-    /** The address of what the list shows now, for the link bar. */
-    onaddress?: (url: string) => void;
+    /** What the list shows now: its address for the link bar, and the search
+        and site it takes to show it again. */
+    onaddress?: (url: string, query: string | null, site: SiteId) => void;
+    /** It is the page on top, not one kept for going back. */
+    active?: boolean;
   } = $props();
 
   let site = $state<SiteId>('pawchive');
@@ -60,6 +65,16 @@
   // Bumped when the list starts over: an answer for an earlier site or
   // query that arrives late is dropped.
   let generation = 0;
+
+  onStale(
+    () => active,
+    async () => {
+      const marks = await marksOf(posts);
+      if (!marks) return;
+      downloaded = marks.downloaded(downloaded);
+      opened = marks.opened(opened);
+    },
+  );
 
   async function loadMore() {
     const current = generation;
@@ -97,7 +112,8 @@
     offset = 0;
     end = false;
     selected = new Set();
-    onaddress?.(pageUrls.recent(site) + (q ? `?q=${encodeURIComponent(q)}` : ''));
+    const url = pageUrls.recent(site) + (q ? `?q=${encodeURIComponent(q)}` : '');
+    onaddress?.(url, q, site);
     void loadMore();
   }
 
@@ -200,6 +216,7 @@
       {selected}
       {downloaded}
       seen={opened}
+      onopen={(post) => (opened = new Set([...opened, post.id]))}
       {nameOf}
       {keyOf}
       none={applied ? 'posts.notFound' : 'posts.none'}
@@ -210,14 +227,16 @@
         <Button size="sm" icon="plus" {loading} onclick={loadMore}>{t('creator.loadMore')}</Button>
       </div>
     {/if}
-    <DownloadBar
-      filters={found ? 'posts' : 'files'}
-      label={found ? t('listing.downloadAll') : t('selection.download', { count: selected.size })}
-      disabled={!found && selected.size === 0}
-      {busy}
-      ondownload={(options) => (found ? (asked = { query: found, options }) : download(options))}
-    />
   {/if}
+  <!-- Outside of what a search replaces: the folder, the format and the
+       filters chosen in it stay. -->
+  <DownloadBar
+    filters={found ? 'posts' : 'files'}
+    label={found ? t('listing.downloadAll') : t('selection.download', { count: selected.size })}
+    disabled={!found && selected.size === 0}
+    {busy}
+    ondownload={(options) => (found ? (asked = { query: found, options }) : download(options))}
+  />
   {#if asked}
     {@const what = asked}
     <Dialog

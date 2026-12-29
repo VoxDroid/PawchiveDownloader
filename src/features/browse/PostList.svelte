@@ -35,6 +35,8 @@
     /** What selection is keyed by: the post id, or more where ids repeat. */
     keyOf?: (post: Post) => string;
     onchange: (next: Set<string>) => void;
+    /** Told which post is being opened. */
+    onopen?: (post: Post) => void;
     /** Told which post was picked or reached last, for the details beside. */
     onfocus?: (post: Post) => void;
     /** Scrolls by itself beside other things, instead of with the page. */
@@ -51,6 +53,7 @@
     none = 'creator.noMatches',
     keyOf = (p: Post) => p.id,
     onchange,
+    onopen,
     onfocus,
     fixed = false,
   }: Props = $props();
@@ -100,6 +103,11 @@
     last = key;
     onfocus?.(post);
     onchange(next);
+  }
+
+  function open(post: Post) {
+    onopen?.(post);
+    openLink(post.url);
   }
 
   /** The arrow keys move from post to post, in every way of showing them. */
@@ -215,7 +223,7 @@
                     seen={seen.has(post.id)}
                     downloaded={downloaded.has(post.id)}
                     onselect={(e) => select(post, e)}
-                    onopen={() => openLink(post.url)}
+                    onopen={() => open(post)}
                   />
                 {/each}
               </div>
@@ -231,7 +239,7 @@
                 seen={seen.has(post.id)}
                 downloaded={downloaded.has(post.id)}
                 onselect={(e) => select(post, e)}
-                onopen={() => openLink(post.url)}
+                onopen={() => open(post)}
               />
             {/snippet}
           </VirtualList>
@@ -245,7 +253,7 @@
                 seen={seen.has(post.id)}
                 downloaded={downloaded.has(post.id)}
                 onselect={(e) => select(post, e)}
-                onopen={() => openLink(post.url)}
+                onopen={() => open(post)}
               />
             {/snippet}
           </VirtualList>

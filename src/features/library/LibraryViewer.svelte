@@ -97,9 +97,10 @@
     }
   });
 
-  // Slideshow: images move on by themselves; videos play to their end.
+  // Slideshow: images move on by themselves; videos play to their end, and
+  // one that cannot be played moves on like an image.
   $effect(() => {
-    if (!playing || !file || file.kind === 'video' || loading) return;
+    if (!playing || !file || loading || (file.kind === 'video' && !failed)) return;
     const timer = setTimeout(() => step(1), SLIDE_MS);
     return () => clearTimeout(timer);
   });
@@ -123,7 +124,8 @@
     else if (e.key === 'ArrowRight') step(1);
     else if (e.key === 'ArrowLeft') step(-1);
     else if (e.key === ' ' && !onButton(e)) {
-      if (file?.kind === 'video' && video) {
+      // (One that cannot be played has only the slideshow to stop.)
+      if (file?.kind === 'video' && video && !failed) {
         if (video.paused) void video.play();
         else video.pause();
       } else playing = !playing;
@@ -172,7 +174,7 @@
         </span>
       </div>
       <span class="count mono-num">{index! + 1} / {items.length}</span>
-      {#if file.kind === 'image'}
+      {#if file.kind === 'image' || failed}
         <IconButton
           icon={playing ? 'pause' : 'play'}
           label={playing ? t('library.stopSlideshow') : t('library.slideshow')}

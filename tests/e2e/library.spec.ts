@@ -357,8 +357,39 @@ test.describe('the viewer', () => {
     await expect(viewer(page)).toHaveAccessibleName('clip');
   });
 
+  test('a video that cannot be played does not hold the slideshow up', async ({ page }) => {
+    await page.clock.install();
+    const files = [media('one'), media('clip', { kind: 'video', demo: undefined }), media('three')];
+    await show(page, gallery([post(1, files)]));
+    await page.clock.runFor(1000);
+    await open(page, 'one');
+    await page.clock.runFor(1000);
+    await page.keyboard.press('Space');
+    await page.clock.runFor(4500);
+    await expect(viewer(page)).toHaveAccessibleName('clip');
+    await viewer(page).locator('video').dispatchEvent('error');
+    await expect(viewer(page)).toContainText('This video cannot be played here');
+    await page.clock.runFor(4500);
+    await expect(viewer(page)).toHaveAccessibleName('three');
+    // It can be stopped there, with its button and with Space.
+    await page.keyboard.press('ArrowLeft');
+    await viewer(page).locator('video').dispatchEvent('error');
+    await viewer(page)
+      .getByRole('button', { name: /^Stop the slideshow/ })
+      .click();
+    await page.clock.runFor(9000);
+    await expect(viewer(page)).toHaveAccessibleName('clip');
+    await viewer(page).focus();
+    await page.keyboard.press('Space');
+    await page.clock.runFor(4500);
+    await expect(viewer(page)).toHaveAccessibleName('three');
+  });
+
   test('plays and pauses a video with Space, and says when it cannot', async ({ page }) => {
-    await show(page, gallery([post(1, [media('clip', { kind: 'video', demo: undefined })])]));
+    // A video that is still on its way: it has not failed.
+    const src = 'https://n1.pawchive.pw/data/slow.mp4';
+    await page.route(src, () => {});
+    await show(page, gallery([post(1, [media('clip', { kind: 'video', demo: { src } })])]));
     await page.evaluate(() => {
       const w = window as unknown as { plays: string[] };
       w.plays = [];
@@ -375,11 +406,14 @@ test.describe('the viewer', () => {
     });
     await page.locator('.tile.video').click();
     await expect(viewer(page).locator('.nav')).toHaveCount(0);
+    // (The tile played under the pointer: only what the keys do counts.)
+    await page.evaluate(() => ((window as unknown as { plays: string[] }).plays.length = 0));
     await page.keyboard.press('Space');
     await page.keyboard.press('Space');
-    expect(
-      (await page.evaluate(() => (window as unknown as { plays: string[] }).plays)).slice(-2),
-    ).toEqual(['play', 'pause']);
+    expect(await page.evaluate(() => (window as unknown as { plays: string[] }).plays)).toEqual([
+      'play',
+      'pause',
+    ]);
     await viewer(page).locator('video').dispatchEvent('error');
     await expect(viewer(page)).toContainText('This video cannot be played here');
   });

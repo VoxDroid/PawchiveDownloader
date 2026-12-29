@@ -26,6 +26,15 @@ All notable changes to Pawchive Downloader. The format follows
 - When looking through a creator broke off, the files found by then stayed in the
   queue for ever. They are downloaded now.
 - "Retry failed" no longer starts downloads you paused.
+- A list opened in a dialog, like the file sizes in the file filters, showed behind it
+  and could not be clicked. Tips show over dialogs, too.
+- "Downloaded" and "opened" marks are up to date on pages you return to, and when a
+  download ends.
+- Recent posts keeps its search and site when you go back and forward. A search or
+  another site no longer resets the download folder, format and filters chosen there.
+- On a Discord server, going back could show a channel in the list that was not the one
+  on screen or downloaded.
+- The slideshow of the Library no longer stops at a video that cannot be played.
 - On Android, shared text that begins with a link and has more lines or words was
   ignored, or opened the wrong creator. All its links are found now.
 - On Android, "Show in folder" and "Open folder" said the files were moved or deleted

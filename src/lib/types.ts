@@ -641,6 +641,16 @@ export interface JobStats {
   partial: number;
 }
 
+/** What the library knows now about posts and files on show. */
+export interface PostMarks {
+  /** Keys (`service:creator:post`) of the posts downloaded completely. */
+  downloaded: string[];
+  /** Keys of the posts opened before. */
+  seen: string[];
+  /** Hashes of the files downloaded and still there. */
+  known: string[];
+}
+
 export interface JobSummary {
   id: string;
   title: string;

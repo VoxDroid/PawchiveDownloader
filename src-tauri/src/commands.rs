@@ -1273,6 +1273,31 @@ fn post_page(core: &Core, page: PostsPage) -> PostPage {
     }
 }
 
+/// What the library knows about posts and files a page shows already.
+#[derive(Serialize)]
+pub struct Marks {
+    /// Keys (`service:creator:post`) of the posts downloaded completely.
+    downloaded: Vec<String>,
+    /// Keys of the posts opened before.
+    seen: Vec<String>,
+    /// Hashes of the files downloaded and still there.
+    known: Vec<String>,
+}
+
+/// The marks as they are now, without asking a site for the posts again.
+#[tauri::command]
+pub async fn post_marks(
+    core: State<'_, Core_>,
+    keys: Vec<String>,
+    hashes: Vec<String>,
+) -> R<Marks> {
+    Ok(Marks {
+        downloaded: core.store.known_posts(&keys).into_iter().collect(),
+        seen: core.store.seen_posts(&keys).into_iter().collect(),
+        known: core.store.known_hashes(&hashes).into_iter().collect(),
+    })
+}
+
 #[tauri::command]
 pub async fn get_creator_posts(
     core: State<'_, Core_>,
@@ -2678,6 +2703,33 @@ mod tests {
     }
 
     #[test]
+    fn marks_are_told_again_for_what_a_page_shows() {
+        let rig = rig();
+        let saved = rig.dir.path().join("saved.bin");
+        std::fs::write(&saved, "x").unwrap();
+        let store = &rig.core.store;
+        let args = json!({
+            "keys": ["patreon:7:1", "patreon:7:2", "patreon:7:3"],
+            "hashes": ["h1", "h2"],
+        });
+        let none = json!({ "downloaded": [], "seen": [], "known": [] });
+        assert_eq!(rig.ok("post_marks", args.clone()), none);
+
+        store.record_post("patreon:7:1", "P1", 1).unwrap();
+        store.mark_seen("patreon:7:2", 1).unwrap();
+        store
+            .record_file("h1", "patreon:7:1", &text(&saved), 1)
+            .unwrap();
+        assert_eq!(
+            rig.ok("post_marks", args.clone()),
+            json!({ "downloaded": ["patreon:7:1"], "seen": ["patreon:7:2"], "known": ["h1"] })
+        );
+        // A file that is gone from the disk is not marked any more.
+        std::fs::remove_file(&saved).unwrap();
+        assert_eq!(rig.ok("post_marks", args)["known"], json!([]));
+    }
+
+    #[test]
     fn listings_mark_what_was_downloaded_and_opened() {
         let rig = rig();
         let posts = json!([short_post("1"), short_post("2"), short_post("3")]);
@@ -3886,6 +3938,8 @@ mod tests {
                 json!({ "service": "patreon", "creatorId": "7", "postId": 5 }),
             ),
             ("get_creator", "creatorId", creator("creatorId")),
+            ("post_marks", "keys", json!({ "keys": 5, "hashes": [] })),
+            ("post_marks", "hashes", json!({ "keys": [], "hashes": 5 })),
             ("get_linked_accounts", "creatorId", creator("creatorId")),
             (
                 "move_creators",
