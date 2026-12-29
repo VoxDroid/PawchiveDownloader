@@ -76,9 +76,12 @@ impl Hooks for NoHooks {
 /// (an archive a minute apart, for up to four).
 const OFFLINE_RETRY_MS: i64 = 15_000;
 const OFFLINE_WAITS: u32 = 240;
-/// Nothing waits longer than a site may ask for. Whatever would has a clock that
-/// was set back since.
-const LONGEST_WAIT_MS: i64 = 5 * 60 * 1000;
+/// A Mega file over the free quota is asked for again after this long: the
+/// quota comes back within a few hours.
+const QUOTA_WAIT: Duration = Duration::from_secs(60 * 60);
+/// Nothing waits longer than that (a site asks for five minutes at most).
+/// Whatever would has a clock that was set back since.
+const LONGEST_WAIT_MS: i64 = QUOTA_WAIT.as_millis() as i64;
 
 /// Whether something waits until `at`.
 fn still_waits(at: Option<i64>, now: i64) -> bool {
@@ -3146,12 +3149,16 @@ impl Engine {
                 // Dropbox has a page for what is not there any more.
                 FetchError::NotAFile if dropbox => FetchError::Status(404),
                 // Mega's free transfer quota is used up (per connection,
-                // reset within hours); the part is kept and resumed.
-                FetchError::Status(509) if f.mega.is_some() => FetchError::Network(
-                    "Mega's free transfer quota is used up for now; the download goes on \
-                         when it resets, within a few hours"
-                        .into(),
-                ),
+                // reset within hours): the item waits, without using up its
+                // attempts, and the part is kept and resumed.
+                FetchError::Status(509) if f.mega.is_some() => {
+                    if let Some((job, id)) = me.split_once('/') {
+                        let why = "Mega's free transfer quota is used up for now; the download \
+                                   goes on when it resets, within a few hours";
+                        self.with_item(job, id, |i| i.error = Some(why.into()));
+                    }
+                    FetchError::RateLimited(QUOTA_WAIT)
+                }
                 // A captcha, or a file its owner has not shared.
                 FetchError::Status(401 | 403) => FetchError::Unusable(ONLY_BROWSER.into()),
                 other => other,
@@ -7616,10 +7623,30 @@ mod tests {
             "failed Disk(\"bad Mega key\")"
         );
         assert!(!at("key.txt").exists());
-        // Mega's quota says when to expect more.
+        // Over Mega's quota: a wait, not a failure.
         let over = mega("q.txt", "quota", hex::encode(key), None);
-        let failed = save(&rig, vec![over]).await;
-        assert!(failed.starts_with("failed Network(\"Mega"), "{failed}");
+        let waits = save(&rig, vec![over.clone()]).await;
+        assert_eq!(waits, "failed RateLimited(3600s)");
+        // It waits that long without using up attempts, and says why.
+        let kind = ItemKind::External {
+            url: "https://mega.nz/folder/x#k".into(),
+            host: crate::hosts::Host::Mega,
+        };
+        queue(&rig.core, "job", vec![item("links", kind)]);
+        assert_eq!(save(&rig, vec![over]).await, "failed RateLimited(3600s)");
+        let wait = Outcome::Failed(FetchError::RateLimited(QUOTA_WAIT));
+        rig.core.engine.settle("job", "links", wait);
+        let held = item_of(&rig.core, "job", "links");
+        assert_eq!((held.status, held.attempts), (ItemStatus::Pending, 0));
+        let why = held.error.unwrap();
+        assert!(
+            why.starts_with("Mega's free transfer quota is used up"),
+            "{why}"
+        );
+        let wake = rig.core.engine.next_wake().unwrap();
+        assert!((3590..=3600).contains(&wake.as_secs()), "{wake:?}");
+        rig.core.engine.pump();
+        assert!(active(&rig.core).is_empty());
         let other = hosted("q.txt", &format!("{}/quota", rig.server.uri()));
         assert_eq!(save(&rig, vec![other]).await, "failed Status(509)");
     }
