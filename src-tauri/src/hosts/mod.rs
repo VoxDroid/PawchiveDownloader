@@ -65,6 +65,10 @@ pub struct HostFile {
     /// with the file (Content-Disposition) is used when there is one.
     #[serde(default)]
     pub guessed_name: bool,
+    /// Why the host would not give this file of a folder: there is nothing to
+    /// download, and what was asked for is not complete without it.
+    #[serde(skip)]
+    pub refused: Option<HostError>,
 }
 
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
@@ -391,6 +395,7 @@ async fn resolve_at(
             headers: vec![],
             mega: None,
             guessed_name: false,
+            refused: None,
         }]),
     }
 }
@@ -428,6 +433,7 @@ fn dropbox(url: &Url) -> HostFile {
         headers: vec![],
         mega: None,
         guessed_name: is_folder,
+        refused: None,
     }
 }
 
@@ -446,6 +452,7 @@ async fn pixeldrain(
         headers: vec![],
         mega: None,
         guessed_name: false,
+        refused: None,
     };
     if is_list {
         let v = json(http.get(format!("{}/api/list/{id}", at.pixeldrain)), cancel).await?;
@@ -561,6 +568,7 @@ fn drive_file(id: &str, key: Option<String>, name: Option<String>, folder: &str)
         headers: vec![],
         mega: None,
         guessed_name: false,
+        refused: None,
     }
 }
 
@@ -646,6 +654,7 @@ async fn mediafire(
         headers: vec![],
         mega: None,
         guessed_name: true,
+        refused: None,
     }])
 }
 

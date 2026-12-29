@@ -12,6 +12,11 @@ All notable changes to Pawchive Downloader. The format follows
   accents was saved as "file-1", without an ending. It keeps its name now.
 - Google Drive links shared before 2021 failed although they open in a browser.
   The key in such a link is used now.
+- A Mega link to a folder inside a shared folder downloaded the whole share, and
+  a link to a file inside such a folder was skipped as empty.
+- One file that Mega would not give made a whole shared folder fail, or was left
+  out without a word. The other files are saved now, and the download says why it
+  is not complete.
 - One Kemono or Coomer media server that did not answer made every other file of
   the site fail for five minutes. Only the files on that server do now.
 - On macOS, a SOCKS proxy set in System Settings was ignored and the app

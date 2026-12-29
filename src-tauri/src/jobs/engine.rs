@@ -3046,6 +3046,7 @@ impl Engine {
         let skip = !replace && options.conflict_action == ConflictAction::Skip;
         let mut skipped = 0;
         let mut refused = None;
+        let mut not_given = Vec::new();
         for (i, f) in files.iter().enumerate() {
             if cancel.is_cancelled() {
                 return Err(FetchError::Cancelled);
@@ -3111,6 +3112,18 @@ impl Engine {
             used.insert(fold(&relative));
             if let Some(bytes) = there {
                 done += bytes;
+                continue;
+            }
+            // The host would not say where this one is: the others are saved,
+            // then the item says why it is not complete (a reason that is worth
+            // another try before one that is not).
+            if let Some(why) = &f.refused {
+                not_given.push(name.clone());
+                if let Err(e) = unresolved(why.clone()) {
+                    if refused.as_ref().is_none_or(|r: &FetchError| !r.retryable()) {
+                        refused = Some(e);
+                    }
+                }
                 continue;
             }
             let mut target = folder.join(&relative);
@@ -3223,6 +3236,13 @@ impl Engine {
                 .insert(fold(&target));
             self.maybe_extract(&target, item, options).await;
             done += bytes;
+        }
+        if !not_given.is_empty() {
+            let few: Vec<_> = not_given.iter().take(5).map(String::as_str).collect();
+            self.log.warn(
+                format!("{host} did not give {} files", not_given.len()),
+                Some(format!("{}: {}", item.label, few.join(", "))),
+            );
         }
         if let Some(e) = refused {
             return Err(e);
@@ -7073,6 +7093,7 @@ mod tests {
             headers: vec![],
             mega: None,
             guessed_name: false,
+            refused: None,
         }
     }
 
@@ -7142,6 +7163,40 @@ mod tests {
         assert!(said.contains(ONLY_BROWSER), "{said}");
         let saved = rig.out().join("A/Links/b.txt");
         assert_eq!(std::fs::read(saved).unwrap(), b"second");
+    }
+
+    /// A file the host would not even give an address for: the others are
+    /// saved, and the item is not done without it, unless it is here already.
+    #[tokio::test]
+    async fn a_file_the_host_keeps_back_fails_the_item_after_the_others() {
+        use crate::hosts::HostError;
+        let rig = rig().await;
+        rig.serve("/1", b"first").await;
+        let held = |name: &str, why: HostError| {
+            let mut file = hosted(name, "");
+            file.refused = Some(why);
+            file
+        };
+        let busy = HostError::Refused("Mega is busy, try later".into());
+        let gone = held("gone.txt", HostError::NotFound);
+        let first = hosted("a.txt", &format!("{}/1", rig.server.uri()));
+        let said = save(&rig, vec![gone.clone(), first.clone()]).await;
+        assert_eq!(said, "failed Status(404)");
+        assert_eq!(
+            std::fs::read(rig.out().join("A/Links/a.txt")).unwrap(),
+            b"first"
+        );
+        // What may work another time is what the item says.
+        let said = save(&rig, vec![gone, held("busy.txt", busy), first.clone()]).await;
+        assert_eq!(said, "failed Network(\"Mega is busy, try later\")");
+        put(&rig.out().join("A/Links/b.txt"), b"here");
+        rig.core
+            .store
+            .own(&rig.out().join("A/Links/b.txt"), "patreon:7:1")
+            .unwrap();
+        let mut here = held("b.txt", HostError::NotFound);
+        here.size = Some(4);
+        assert_eq!(save(&rig, vec![here, first]).await, "done 9");
     }
 
     #[tokio::test]
