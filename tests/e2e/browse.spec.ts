@@ -291,6 +291,49 @@ test('the trail and the mouse go back and forth through what was opened', async 
   await expect(now(page)).toHaveText('Moss and Marrow');
 });
 
+test('recent posts come back with their search and site, and give way to their address', async ({
+  page,
+}) => {
+  await page.goto('/?layout=standard');
+  await open(page, 'https://pawchive.pw/posts');
+  await expect(now(page)).toHaveText('Recent posts');
+  const list = page.locator('.view:not([hidden]) section.listing');
+  const search = list.getByRole('textbox', { name: 'Search all posts' });
+  const kemono = list.getByRole('radio', { name: 'Kemono' });
+  await kemono.click();
+  await search.fill('sketch');
+  await search.press('Enter');
+  await expect(now(page)).toHaveText('Posts matching "sketch"');
+  const searched = await field(page).inputValue();
+  await page.keyboard.press('Alt+ArrowLeft');
+  await expect(home(page)).toBeVisible();
+  await page.keyboard.press('Alt+ArrowRight');
+  await expect(now(page)).toHaveText('Posts matching "sketch"');
+  await expect(kemono).toBeChecked();
+  await expect(search).toHaveValue('sketch');
+  await expect(field(page)).toHaveValue(searched);
+  // The trail calls it by what it shows.
+  await openAll(page, POST);
+  await expect(page.locator('.trail button.crumb:not(.home)')).toHaveText(
+    'Posts matching "sketch"',
+  );
+  await page.keyboard.press('Alt+ArrowLeft');
+  // The plain address shows the posts without the search.
+  await open(page, 'https://pawchive.pw/posts');
+  await expect(now(page)).toHaveText('Recent posts');
+  await expect(search).toHaveValue('');
+  // With its search cleared, a page is the plain one too: the address of it
+  // stays there, though one further back shows the same.
+  await search.fill('fog');
+  await search.press('Enter');
+  await search.fill('');
+  await search.press('Enter');
+  await expect(now(page)).toHaveText('Recent posts');
+  const pages = await views(page).count();
+  await open(page, 'https://pawchive.pw/posts');
+  await expect(views(page)).toHaveCount(pages);
+});
+
 test('going back at once drops the link that was just being opened', async ({ page }) => {
   await page.goto('/?layout=standard');
   await openAll(page, CREATOR, OTHER);

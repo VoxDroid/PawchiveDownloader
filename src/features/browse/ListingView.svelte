@@ -24,8 +24,9 @@
   }: {
     initialQuery: string | null;
     initialSite?: SiteId;
-    /** The address of what the list shows now, for the link bar. */
-    onaddress?: (url: string) => void;
+    /** What the list shows now: its address for the link bar, and the search
+        and site it takes to show it again. */
+    onaddress?: (url: string, query: string | null, site: SiteId) => void;
   } = $props();
 
   let site = $state<SiteId>('pawchive');
@@ -97,7 +98,8 @@
     offset = 0;
     end = false;
     selected = new Set();
-    onaddress?.(pageUrls.recent(site) + (q ? `?q=${encodeURIComponent(q)}` : ''));
+    const url = pageUrls.recent(site) + (q ? `?q=${encodeURIComponent(q)}` : '');
+    onaddress?.(url, q, site);
     void loadMore();
   }
 

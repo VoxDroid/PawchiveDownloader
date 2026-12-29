@@ -102,7 +102,8 @@
   function show(next: Current, text: string, title = '', fresh = true) {
     const key = keyOf(next);
     const at = views.findIndex((v) => keyOf(v.current) === key);
-    if (top && at === views.length - 1) {
+    // (A page searched anew can show what one further back does.)
+    if (top && keyOf(top.current) === key) {
       top.input = text;
       return;
     }
@@ -465,7 +466,11 @@
         <ListingView
           initialQuery={c.query}
           initialSite={c.site ?? 'pawchive'}
-          onaddress={(url) => setAddress(view, url)}
+          onaddress={(url, query, site) => {
+            // Back, forward and the trail open the page by this.
+            view.current = { ...c, query, site };
+            setAddress(view, url);
+          }}
         />
       {:else}
         <CreatorSearch
