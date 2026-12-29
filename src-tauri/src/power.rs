@@ -39,7 +39,13 @@ pub fn on_battery() -> bool {
 
 /// Whether the power supplies of Linux, one folder each, say that a battery of
 /// the computer is being emptied. (A mouse's battery says it is a device's.)
-#[cfg(any(all(unix, not(target_os = "macos")), test))]
+#[cfg(any(
+    all(
+        unix,
+        not(any(target_os = "macos", target_os = "android", target_os = "ios"))
+    ),
+    test
+))]
 fn discharging(supplies: &Path) -> bool {
     let entries = std::fs::read_dir(supplies).into_iter().flatten().flatten();
     entries.map(|e| e.path()).any(|supply| {
