@@ -12,6 +12,8 @@ All notable changes to Pawchive Downloader. The format follows
   accents was saved as "file-1", without an ending. It keeps its name now.
 - Google Drive links shared before 2021 failed although they open in a browser.
   The key in such a link is used now.
+- One Kemono or Coomer media server that did not answer made every other file of
+  the site fail for five minutes. Only the files on that server do now.
 
 ## [2.6.0] - 2026-12-29
 

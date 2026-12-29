@@ -288,6 +288,25 @@ impl PawchiveClient {
         self.media_down.lock().clear();
     }
 
+    /// A connection for `url` failed although its site answers: remembers the
+    /// media server that did not, the one the site sent the request on to if
+    /// it did, and returns its host. None when that is the very host that just
+    /// answered, which is no server to skip: every file of the site has it.
+    pub fn media_server_failed(
+        &self,
+        url: &str,
+        sent_to: Option<url::Url>,
+        for_how_long: Duration,
+    ) -> Option<String> {
+        let server = sent_to.map_or_else(|| url.to_string(), String::from);
+        let asked = self.site_ok.lock().get(&site_key(url)).cloned();
+        if asked.is_some_and(|home| host_key(&home) == host_key(&self.target(&server))) {
+            return None;
+        }
+        self.mark_media_down(&server, for_how_long);
+        Some(host_key(&server))
+    }
+
     /// Remembers that the media server behind `url` is not answering, so
     /// other files skip the connection timeout for a while. Keyed by host:
     /// thumbnails come from another host of the same site and still work.

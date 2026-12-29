@@ -21,7 +21,7 @@ use crate::naming::template::{
     build_archive_path, build_file_path, validate_template, NameContext,
 };
 use crate::net::connection::{self, FoundProxy, Report};
-use crate::net::http::{user_agent, validate_proxy_url, ProxyMode, ProxySettings};
+use crate::net::http::{user_agent, validate_proxy_url, ProxyMode, ProxySettings, Route, ROUTE};
 use crate::net::system_proxy;
 use crate::pawchive::client::{interactive, ApiError, PostsPage};
 use crate::pawchive::types::{Creator, Older, Post};
@@ -1152,13 +1152,18 @@ pub async fn check_media(core: State<'_, Core_>, url: String) -> R<MediaCheck> {
         .get(core.client.target(&url))
         .header("Range", "bytes=0-0")
         .timeout(std::time::Duration::from_secs(10));
-    match request.send().await {
-        Err(e) if e.is_connect() || e.is_timeout() => {
+    // Which media server the site sends it on to, as in the download.
+    let route = Route::avoiding(core.client.down_sites());
+    match ROUTE.scope(Arc::clone(&route), request.send()).await {
+        Err(e) if e.is_connect() || e.is_timeout() || route.stopped_before().is_some() => {
             // (Not when it is the connection that is lost.)
-            if core.client.site_answers(&url).await {
+            if route.stopped_before().is_none() && core.client.site_answers(&url).await {
+                let how_long = crate::jobs::transfer::MEDIA_DOWN_FOR;
                 core.client
-                    .mark_media_down(&url, crate::jobs::transfer::MEDIA_DOWN_FOR);
+                    .media_server_failed(&url, route.sent_to(), how_long);
             }
+            let sent_to = route.sent_to();
+            let host = sent_to.map_or(host, |to| crate::pawchive::client::host_key(to.as_str()));
             Ok(MediaCheck {
                 reachable: false,
                 host,
@@ -3802,6 +3807,28 @@ mod tests {
         assert_eq!(rig.ok("check_media", json!({ "url": down })), expected);
         assert_eq!(rig.ok("check_media", json!({ "url": down })), expected);
         assert!(rig.core.client.media_down(down).is_some());
+    }
+
+    /// Kemono and Coomer send a file's request on to one of their media
+    /// servers: the dead one is that server, never the site.
+    #[test]
+    fn a_dead_server_behind_a_redirect_is_named_not_the_site() {
+        let rig = rig();
+        let away = wiremock::ResponseTemplate::new(302)
+            .insert_header("Location", "http://127.0.0.1:1/x.jpg");
+        tauri::async_runtime::block_on(
+            wiremock::Mock::given(wiremock::matchers::path("/away.jpg"))
+                .respond_with(away)
+                .mount(&rig.server),
+        );
+        let url = format!("{}/away.jpg", rig.server.uri());
+        rig.core.client.note_site_ok(&url);
+        let expected = json!({ "reachable": false, "host": "127.0.0.1:1" });
+        // Once by trying it, then by what is remembered.
+        for _ in 0..2 {
+            assert_eq!(rig.ok("check_media", json!({ "url": url })), expected);
+        }
+        assert_eq!(rig.core.client.down_sites(), ["127.0.0.1:1"]);
     }
 
     #[test]

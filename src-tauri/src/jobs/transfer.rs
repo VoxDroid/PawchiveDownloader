@@ -14,6 +14,7 @@ use sha2::{Digest, Sha256};
 use tokio::io::AsyncWriteExt;
 use tokio_util::sync::CancellationToken;
 
+use crate::net::http::{Route, ROUTE};
 use crate::net::limiter::is_transient_status;
 use crate::net::throttle::Throttle;
 use crate::pawchive::client::{describe, PawchiveClient};
@@ -384,6 +385,9 @@ impl Fetcher {
             .and_then(|m| m.modified().ok())
             .and_then(|at| at.elapsed().ok())
             .unwrap_or_default();
+        // Which media server the site sends the request on to; one that is
+        // down is not gone to at all.
+        let route = Route::avoiding(self.client.down_sites());
         let mut request = self
             .client
             .http()
@@ -401,23 +405,27 @@ impl Fetcher {
             return Err(FetchError::ServerDown(site));
         }
         if let Some(sizes) = sizes.filter(|_| existing == 0 && outside.is_none()) {
-            match self.size_of(url, cancel).await? {
+            match self.size_of(url, &route, cancel).await? {
                 Some(total) if !sizes.allow(total) => return Err(FetchError::Size),
                 // (Called off meanwhile, the next step notices.)
                 _ => drop(self.client.limiter.pace(url, cancel).await),
             }
         }
         let answer = async {
-            match request.send().await {
+            match ROUTE.scope(Arc::clone(&route), request.send()).await {
                 Ok(response) => Ok(response),
-                Err(e) if !e.is_connect() => Err(FetchError::Network(describe(&e))),
+                Err(e) if !e.is_connect() => Err(route
+                    .stopped_before()
+                    .map_or_else(|| FetchError::Network(describe(&e)), FetchError::ServerDown)),
                 // The site answers but its media server does not: that server
                 // is down, which waiting for the network will not fix.
-                Err(_) if self.client.site_answers(url).await => {
-                    self.client.mark_media_down(url, MEDIA_DOWN_FOR);
-                    Err(FetchError::ServerDown(crate::pawchive::client::host_key(
-                        url,
-                    )))
+                Err(e) if self.client.site_answers(url).await => {
+                    let failed =
+                        self.client
+                            .media_server_failed(url, route.sent_to(), MEDIA_DOWN_FOR);
+                    // (The site itself, which answers again: tried again.)
+                    Err(failed
+                        .map_or_else(|| FetchError::Network(describe(&e)), FetchError::ServerDown))
                 }
                 // Nor will it when one outside host is out of reach while the
                 // sites are not.
@@ -564,6 +572,7 @@ impl Fetcher {
     async fn size_of(
         &self,
         url: &str,
+        route: &Arc<Route>,
         cancel: &CancellationToken,
     ) -> Result<Option<u64>, FetchError> {
         let request = self
@@ -574,7 +583,7 @@ impl Fetcher {
             .header("Accept-Encoding", "identity")
             .header("Range", "bytes=0-0");
         let answer = tokio::select! {
-            r = request.send() => r,
+            r = ROUTE.scope(Arc::clone(route), request.send()) => r,
             _ = cancel.cancelled() => return Err(FetchError::Cancelled),
         };
         let Ok(answer) = answer else {
@@ -1150,6 +1159,80 @@ mod tests {
         assert_eq!(get(&f, url, &part).await, down);
         assert!(!FetchError::Unusable("x".into()).retryable());
         assert!(!FetchError::Cancelled.retryable());
+    }
+
+    /// Kemono and Coomer send a file's request on to one of their media
+    /// servers. One that is dead takes its own files with it, not the site's.
+    #[tokio::test]
+    async fn a_dead_server_behind_a_redirect_does_not_block_the_site() {
+        use wiremock::matchers::path;
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+        let (site, live, other) = (
+            MockServer::start().await,
+            MockServer::start().await,
+            MockServer::start().await,
+        );
+        // Nothing listens on the dead one.
+        let dead = "http://127.0.0.1:1";
+        for (at, to) in [
+            ("/dead", format!("{dead}/f.bin")),
+            ("/live", format!("{}/f.bin", live.uri())),
+            ("/other", format!("{}/f.bin", other.uri())),
+        ] {
+            Mock::given(path(at))
+                .respond_with(ResponseTemplate::new(302).insert_header("Location", to.as_str()))
+                .mount(&site)
+                .await;
+        }
+        Mock::given(path("/f.bin"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(b"abc".to_vec()))
+            .mount(&live)
+            .await;
+        // (The app's own client: it is the one that tells where it was sent.)
+        let proxy = crate::net::http::ProxySettings {
+            mode: crate::net::http::ProxyMode::None,
+            ..Default::default()
+        };
+        let mut f = fetcher(0);
+        f.client = Arc::new(PawchiveClient::new(
+            crate::net::http::build_client(&proxy).unwrap(),
+            crate::net::limiter::SiteLimiter::new(5, Duration::ZERO),
+        ));
+        f.client.note_site_ok(&site.uri());
+        let dir = tempfile::tempdir().unwrap();
+        let part = |name: &str| dir.path().join(name);
+        let url = |at: &str| format!("{}{at}", site.uri());
+        let down = Err(FetchError::ServerDown("127.0.0.1:1".into()));
+        assert_eq!(get(&f, &url("/dead"), &part("a")).await, down);
+        assert_eq!(f.client.down_sites(), ["127.0.0.1:1"]);
+        assert_eq!(get(&f, &url("/live"), &part("b")).await, Ok(3));
+        assert_eq!(get(&f, &url("/dead"), &part("c")).await, down);
+        // A server known to be down is not gone to at all, also when the size
+        // is asked for first.
+        f.client.mark_media_down(&other.uri(), MEDIA_DOWN_FOR);
+        let skipped = Err(FetchError::ServerDown(crate::pawchive::client::host_key(
+            &other.uri(),
+        )));
+        assert_eq!(get(&f, &url("/other"), &part("d")).await, skipped);
+        let sizes = Some(Sizes { min: 0, max: 5 });
+        let asked = f
+            .fetch_sized(
+                &url("/other"),
+                &part("e"),
+                "file.bin",
+                sizes,
+                &Progress::default(),
+                &CancellationToken::new(),
+            )
+            .await;
+        assert_eq!(asked, skipped);
+        assert!(other.received_requests().await.unwrap().is_empty());
+        // The site itself refusing once while it answers: tried again, and
+        // never skipped. (Its plain server refuses the https handshake.)
+        let secure = url("/live").replacen("http:", "https:", 1);
+        let failed = get(&f, &secure, &part("g")).await;
+        assert!(matches!(failed, Err(FetchError::Network(_))), "{failed:?}");
+        assert_eq!(f.client.media_down(&secure), None);
     }
 
     #[tokio::test]
