@@ -103,6 +103,12 @@ fn is_direct_file(url: &Url) -> bool {
         && crate::hosts::ends_like_a_file(url.path())
 }
 
+/// Whether a link is one of a host that serves downloads, whether or not the
+/// app can take them from it.
+pub(crate) fn is_on_file_host(link: &str) -> bool {
+    Url::parse(link).is_ok_and(|url| is_file_host(&url))
+}
+
 fn clean(raw: &str) -> Option<Url> {
     let raw = raw
         .trim()

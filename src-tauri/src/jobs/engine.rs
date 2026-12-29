@@ -3485,6 +3485,10 @@ impl Engine {
             let one = cancel.child_token();
             let at_work = (f.id.clone(), one.clone());
             self.state.lock().fetching.insert(me.to_string(), at_work);
+            // (Left out just before it could be stopped.)
+            if self.skipped_by_hand(me, &f.id) {
+                one.cancel();
+            }
             self.tell_file(me, i, FileState::Active, None);
             progress.base.store(done, Ordering::Relaxed);
             if total > 0 {
@@ -4669,7 +4673,12 @@ impl Engine {
             refs: job.refs.clone(),
             errors,
             creators: shares_of(job),
-            asked: job.asked.clone(),
+            // (What a locked link gave stays out of the history and its
+            // backups: asked for again, it wants the password again.)
+            asked: JobOverrides {
+                opened_link: None,
+                ..job.asked.clone()
+            },
             picks: job.picks.clone(),
         };
         let msg = format!(
@@ -8841,6 +8850,25 @@ mod tests {
         let picked = Some(vec!["h1".to_string()]);
         let one = folders(Some(second), picked.clone());
         assert_eq!(one, [(all[1].0.clone(), picked)]);
+    }
+
+    /// What a locked link gave goes with the job, not into the history.
+    #[tokio::test]
+    async fn the_opened_link_stays_out_of_the_history() {
+        let rig = rig().await;
+        let (shut, open) = crate::hosts::mega::locked_link(true, "hunter2", false);
+        let id = rig.core.engine.create(JobRequest::Link {
+            url: shut,
+            title: None,
+            options: JobOverrides {
+                opened_link: Some(open.clone()),
+                ..Default::default()
+            },
+        });
+        let job = rig.core.engine.job(&id).unwrap();
+        assert_eq!(job.items[0].shared.unlocked, Some(open));
+        rig.core.engine.act(&id, JobAction::Cancel);
+        assert_eq!(rig.core.store.list_history()[0].asked.opened_link, None);
     }
 
     /// Dropbox has a page for a link that does not work any more, and for one

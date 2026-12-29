@@ -544,7 +544,7 @@
       void unlock();
     }}
   >
-    <TextInput type="password" label={t('post.password')} bind:value={password} />
+    <TextInput type="password" label={t('post.password')} focus bind:value={password} />
   </form>
   {#if wrong}<p class="wrong" role="alert">{wrong}</p>{/if}
   <p>{t('share.passwordKept')}</p>

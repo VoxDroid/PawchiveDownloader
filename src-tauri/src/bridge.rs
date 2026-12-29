@@ -411,6 +411,13 @@ async fn create_job(
     // Files from the browser go to the folder in Settings only: a caller
     // must not be able to write into any folder (such as Startup).
     request.options_mut().download_dir = None;
+    // Nor may it say what a locked link gave: that could be any address.
+    request.options_mut().opened_link = None;
+    if let JobRequest::Link { url, .. } = &request {
+        if !crate::hosts::is_public_http_url(url) {
+            return error(StatusCode::BAD_REQUEST, "unsupported");
+        }
+    }
     if let JobRequest::Posts { posts, .. } = &mut request {
         for selected in posts.iter_mut() {
             only_public_targets(&mut selected.post);
@@ -434,8 +441,9 @@ fn only_public_targets(post: &mut crate::pawchive::types::Post) {
         post.links = crate::pawchive::links::file_host_links(&post.content_html);
         post.passwords = crate::pawchive::links::passwords(&post.content_html);
     }
-    post.links
-        .retain(|l| is_public_http_url(l) && detect(l).is_some());
+    // (One for the browser only is listed for the user, and never fetched.)
+    let shown = |l: &str| detect(l).is_some() || crate::pawchive::links::is_on_file_host(l);
+    post.links.retain(|l| is_public_http_url(l) && shown(l));
     // An embedded video is no part of the text. Its page counts as a link of
     // the post, as it does for posts the app reads itself.
     post.embed.take_if(|e| !is_public_http_url(&e.url));
@@ -680,9 +688,16 @@ mod tests {
             "file:///etc/passwd.txt".into(),
             "https://twitter.com/someone".into(),
             "https://files.example.com/pack.zip".into(),
+            "https://gofile.io/d/abc".into(),
         ];
         only_public_targets(&mut bare);
-        assert_eq!(bare.links, ["https://files.example.com/pack.zip"]);
+        assert_eq!(
+            bare.links,
+            [
+                "https://files.example.com/pack.zip",
+                "https://gofile.io/d/abc"
+            ]
+        );
     }
 
     /// The server itself, over 127.0.0.1: who may call what.
@@ -862,6 +877,10 @@ mod tests {
             } }],
         });
         assert_eq!(send(authed(post("jobs")).json(&posts)).await.0, 200);
+
+        // Nor can a shared link by itself.
+        let local = json!({ "kind": "link", "url": "http://192.168.1.1/a.zip" });
+        assert_eq!(send(authed(post("jobs")).json(&local)).await.0, 400);
 
         let status = || {
             core.engine
