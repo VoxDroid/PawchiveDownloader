@@ -17,6 +17,7 @@ import android.provider.DocumentsContract
 import android.provider.Settings
 import android.webkit.MimeTypeMap
 import androidx.activity.result.ActivityResult
+import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.core.view.WindowCompat
@@ -127,7 +128,8 @@ class ShellPlugin(private val first: Activity) : Plugin(first) {
 
   /**
    * Android 11 and later: the "All files access" page of this app, answered
-   * when the user comes back. Older versions: the storage permission.
+   * when the user comes back. Older versions: the storage permission, or the
+   * app's page in the settings once Android no longer asks.
    */
   @Command
   fun requestStorage(invoke: Invoke) {
@@ -156,8 +158,31 @@ class ShellPlugin(private val first: Activity) : Plugin(first) {
   @ActivityCallback
   fun storageResult(invoke: Invoke, result: ActivityResult) = resolveStorage(invoke)
 
+  /**
+   * After "Don't ask again" Android says no at once, without asking: then the
+   * access can only be given on the app's page in the settings. The page sees
+   * it when the app comes back to the front.
+   */
   @PermissionCallback
-  fun storagePermissionResult(invoke: Invoke) = resolveStorage(invoke)
+  fun storagePermissionResult(invoke: Invoke) {
+    val asksAgain = ActivityCompat.shouldShowRequestPermissionRationale(
+      activity, Manifest.permission.WRITE_EXTERNAL_STORAGE
+    )
+    if (!hasStorage() && !asksAgain) openAppSettings()
+    resolveStorage(invoke)
+  }
+
+  private fun openAppSettings() {
+    val intent = Intent(
+      Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+      Uri.parse("package:${activity.packageName}")
+    )
+    try {
+      activity.startActivity(intent)
+    } catch (e: ActivityNotFoundException) {
+      // The answer says no all the same.
+    }
+  }
 
   // -------------------------------------------------------- download service
 
@@ -200,16 +225,23 @@ class ShellPlugin(private val first: Activity) : Plugin(first) {
   }
 
   /**
-   * A content address another app may read. Files in shared storage are
-   * handed out as they are; others (the app's own files, such as a crash
-   * report) are copied to the cache first.
+   * A content address another app may read. Files in shared storage or on a
+   * memory card are handed out as they are; the app's own files (such as a
+   * crash report) are copied to the cache first. Nothing else is, and never
+   * one of the app's files that a link in shared storage leads to.
    */
   private fun shareableUri(file: File): Uri {
     val authority = "${activity.packageName}.fileprovider"
-    val storage = Environment.getExternalStorageDirectory().canonicalFile
     val canonical = file.canonicalFile
-    if (canonical.path.startsWith(storage.path + File.separator)) {
+    if (onStorage(canonical) != null) {
       return FileProvider.getUriForFile(activity, authority, canonical)
+    }
+    val own = File(activity.applicationInfo.dataDir).canonicalPath + File.separator
+    val asked = file.absolutePath
+    if (!canonical.path.startsWith(own) ||
+      asked.startsWith("/storage/") || asked.startsWith("/sdcard/")
+    ) {
+      throw SecurityException("not-in-storage")
     }
     val dir = File(activity.cacheDir, "open")
     dir.mkdirs()
@@ -225,10 +257,32 @@ class ShellPlugin(private val first: Activity) : Plugin(first) {
       ?: "*/*"
 
   /**
-   * Opens a folder of shared storage in the system's file manager. Android
-   * has no common way to do that; the system's documents app ("Files")
-   * opens a folder of its own storage provider, and older ones only its top.
-   * Other file managers (Samsung's My Files) may take the folder too.
+   * Which storage a canonical path is on, and the rest of it: "primary" for
+   * the device's own, the card's id for a memory card (/storage/1A2B-3C4D).
+   * The documents app knows them by these names. Null for anywhere else,
+   * such as the app's private files.
+   */
+  private fun onStorage(canonical: File): Pair<String, String>? {
+    val own = Environment.getExternalStorageDirectory().canonicalFile.path
+    if (canonical.path == own) return "primary" to ""
+    if (canonical.path.startsWith(own + File.separator)) {
+      return "primary" to canonical.path.substring(own.length + 1)
+    }
+    // "", "storage", the card, the rest.
+    val parts = canonical.path.split('/', limit = 4)
+    if (parts.size < 3 || parts[1] != "storage") return null
+    val card = parts[2]
+    // (Not other users' storage, nor the way to one's own.)
+    if (card.isEmpty() || card == "emulated" || card == "self") return null
+    return card to parts.getOrElse(3) { "" }
+  }
+
+  /**
+   * Opens a folder of shared storage or of a memory card in the system's
+   * file manager. Android has no common way to do that; the system's
+   * documents app ("Files") opens a folder of its own storage provider, and
+   * older ones only its top. Other file managers (Samsung's My Files) may
+   * take the folder too.
    *
    * No read permission is passed on: the app has none to give for the
    * provider's addresses (it reads the folder by its path), and asking for
@@ -238,23 +292,20 @@ class ShellPlugin(private val first: Activity) : Plugin(first) {
   @Command
   fun openFolder(invoke: Invoke) {
     val args = invoke.parseArgs(PathArgs::class.java)
-    val storage = Environment.getExternalStorageDirectory().canonicalFile
     val folder = File(args.path).canonicalFile
-    val relative = when {
-      folder == storage -> ""
-      folder.path.startsWith(storage.path + File.separator) ->
-        folder.path.substring(storage.path.length + 1)
-      else -> {
-        invoke.reject("not-in-storage")
-        return
-      }
+    val where = onStorage(folder)
+    if (where == null) {
+      // (All that is left of a memory card that was taken out is where it was.)
+      invoke.reject(if (folder.path == "/storage") "missing" else "not-in-storage")
+      return
     }
+    val (volume, relative) = where
     val folderIntent = Intent(Intent.ACTION_VIEW).setDataAndType(
-      DocumentsContract.buildDocumentUri(STORAGE_PROVIDER, "primary:$relative"),
+      DocumentsContract.buildDocumentUri(STORAGE_PROVIDER, "$volume:$relative"),
       DocumentsContract.Document.MIME_TYPE_DIR
     )
     val rootIntent = Intent(Intent.ACTION_VIEW).setDataAndType(
-      DocumentsContract.buildRootUri(STORAGE_PROVIDER, "primary"),
+      DocumentsContract.buildRootUri(STORAGE_PROVIDER, volume),
       DocumentsContract.Root.MIME_TYPE_ITEM
     )
     val tries = listOfNotNull(

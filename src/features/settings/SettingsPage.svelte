@@ -185,7 +185,7 @@
 
   async function askStorage() {
     try {
-      await allowStorage();
+      if (!(await allowStorage())) toast(t('android.storageDenied'), 'warning');
     } catch (e) {
       toast(describeError(e), 'error');
     }

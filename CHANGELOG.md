@@ -26,6 +26,18 @@ All notable changes to Pawchive Downloader. The format follows
 - When looking through a creator broke off, the files found by then stayed in the
   queue for ever. They are downloaded now.
 - "Retry failed" no longer starts downloads you paused.
+- On Android, shared text that begins with a link and has more lines or words was
+  ignored, or opened the wrong creator. All its links are found now.
+- On Android, "Show in folder" and "Open folder" said the files were moved or deleted
+  when the download folder was on a memory card. They open the folder now.
+- On Android, opening a file on a memory card first copied all of it into the app. It
+  opens at once now.
+- On Android, files that failed because access to files was missing go back in the
+  queue once access is allowed again.
+- On Android 8 to 10, "Allow" did nothing after storage access was refused for good. It
+  opens the app's settings now.
+- On Android, the settings and the help now say that the app has to be open for
+  downloads that wait for the download window or for disk space.
 
 ## [2.6.0] - 2026-12-29
 

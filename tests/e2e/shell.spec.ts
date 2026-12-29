@@ -47,6 +47,18 @@ test.describe('starting', () => {
       .poll(async () => (await calls(page, 'reveal_path')).map((a) => a.path))
       .toEqual(['C:\\crash.txt', 'C:\\library.db.damaged']);
   });
+
+  test('Android offers no way to a damaged library, which nothing can show', async ({ page }) => {
+    await answer(page, {
+      app_info: { patch: { damagedLibrary: '/data/library.db.damaged' } },
+      storage_access: { value: true },
+      link_access: { value: true },
+    });
+    await page.goto('/?platform=android');
+    const told = page.locator('.toast', { hasText: 'library' });
+    await expect(told).toBeVisible();
+    await expect(told.getByRole('button', { name: 'Show in folder' })).toHaveCount(0);
+  });
 });
 
 test.describe('links from outside', () => {

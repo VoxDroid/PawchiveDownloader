@@ -58,6 +58,8 @@ class MainActivity : TauriActivity() {
     val bars = SystemBarStyle.dark(Color.TRANSPARENT)
     enableEdgeToEdge(bars, bars)
     onBackPressedDispatcher.addCallback(pageBack)
+    // (Before Tauri reads it.)
+    keepSharedTextWhole(intent)
     super.onCreate(savedInstanceState)
     // Android draws apps under the status and navigation bars (always since
     // Android 15). The page keeps clear of them and of the keyboard: the
@@ -77,6 +79,29 @@ class MainActivity : TauriActivity() {
     if (savedInstanceState == null) checkWebView()
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && webViewMajor() >= MIN_WEBVIEW) {
       holdSplash()
+    }
+  }
+
+  override fun onNewIntent(intent: Intent) {
+    keepSharedTextWhole(intent)
+    super.onNewIntent(intent)
+  }
+
+  /**
+   * Tauri takes shared text that begins with a link for one address, which
+   * drops its line breaks and glues the lines together. With a dash in front
+   * no text reads as an address, so it arrives whole; only the links in it
+   * are used (OpenedLinks in android.rs). The text comes from another app:
+   * one that cannot be read is left alone.
+   */
+  private fun keepSharedTextWhole(intent: Intent?) {
+    if (intent?.action != Intent.ACTION_SEND || intent.type != "text/plain") return
+    try {
+      // (Styled text, too, which Tauri alone would not see.)
+      val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT) ?: return
+      intent.putExtra(Intent.EXTRA_TEXT, "- $text")
+    } catch (e: RuntimeException) {
+      // Extras that do not unpack.
     }
   }
 

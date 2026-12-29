@@ -1,6 +1,6 @@
 <script lang="ts">
   import FailedHelp from './FailedHelp.svelte';
-  import { describeError } from '../../ui/state/errors';
+  import { describeError, describeUnshown } from '../../ui/state/errors';
   import { onMount } from 'svelte';
   import { flip } from 'svelte/animate';
   import { slide } from 'svelte/transition';
@@ -160,13 +160,19 @@
 
   async function showFile(path: string | null) {
     if (!path) return;
-    const found = await api.revealPath(path).catch(() => false);
-    if (!found) toast(t('downloads.fileMissing'), 'warning');
+    const lost = t('downloads.fileMissing');
+    try {
+      if (!(await api.revealPath(path))) toast(lost, 'warning');
+    } catch (e) {
+      toast(describeUnshown(e, lost), 'warning');
+    }
   }
 
   async function openFolder(path: string) {
     await api.ensureDir(path).catch(() => undefined);
-    await api.openPath(path).catch(() => toast(t('history.folderMissing'), 'warning'));
+    await api
+      .openPath(path)
+      .catch((e) => toast(describeUnshown(e, t('history.folderMissing')), 'warning'));
   }
 
   // One line of thanks, below the list, after a download that was really big

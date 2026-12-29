@@ -1,6 +1,6 @@
 <script lang="ts">
   import { browseUrlOf } from '../../lib/urls';
-  import { describeError, describeFailure } from '../../ui/state/errors';
+  import { describeError, describeFailure, describeUnshown } from '../../ui/state/errors';
   import { onMount } from 'svelte';
   import { fade } from 'svelte/transition';
   import { api } from '../../lib/api';
@@ -120,15 +120,19 @@
 
   async function reveal(entry: HistoryEntry) {
     const target = entry.firstFile ?? entry.folder;
-    const exact = target ? await api.revealPath(target).catch(() => null) : null;
-    if (exact !== true) {
-      toast(t('history.folderMissing'), 'warning', {
-        action: {
-          label: t('history.openDownloads'),
-          run: () => void api.openPath(app.settings.downloadDir).catch(() => undefined),
-        },
-      });
+    const lost = t('history.folderMissing');
+    let why = lost;
+    try {
+      if (target && (await api.revealPath(target))) return;
+    } catch (e) {
+      why = describeUnshown(e, lost);
     }
+    toast(why, 'warning', {
+      action: {
+        label: t('history.openDownloads'),
+        run: () => void api.openPath(app.settings.downloadDir).catch(() => undefined),
+      },
+    });
   }
 
   async function remove(entry: HistoryEntry) {

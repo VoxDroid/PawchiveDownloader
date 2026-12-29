@@ -103,7 +103,10 @@
         if (damaged) {
           toast(t('crash.libraryDamaged'), 'warning', {
             duration: 0,
-            action: { label: t('downloads.showInFolder'), run: () => void api.revealPath(damaged) },
+            // (On Android it is in the app's own folder, which nothing can show.)
+            action: isAndroid()
+              ? undefined
+              : { label: t('downloads.showInFolder'), run: () => void api.revealPath(damaged) },
           });
         }
       })
