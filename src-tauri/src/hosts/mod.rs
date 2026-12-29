@@ -485,37 +485,43 @@ async fn drive(
     cancel: &CancellationToken,
 ) -> Result<Vec<HostFile>, HostError> {
     if let Some(id) = drive_file_id(url) {
-        return Ok(vec![drive_file(&id, None, "")]);
+        return Ok(vec![drive_file(&id, resource_key(url), None, "")]);
     }
     if let Some((export, _)) = google_doc(url.as_str()) {
-        let mut doc = drive_file("", None, "");
+        let mut doc = drive_file("", None, None, "");
         doc.url = export;
         return Ok(vec![doc]);
     }
     let folder = drive_folder_id(url).ok_or(HostError::Unsupported)?;
     let mut out = Vec::new();
-    let mut queue = vec![(folder, String::new(), 0u8)];
-    while let Some((id, path, depth)) = queue.pop() {
+    let mut queue = vec![(folder, resource_key(url), String::new(), 0u8)];
+    while let Some((id, key, path, depth)) = queue.pop() {
         let html = text(
-            http.get(format!("{}/embeddedfolderview?id={id}", at.drive)),
+            http.get(format!(
+                "{}/embeddedfolderview?id={id}{}",
+                at.drive,
+                with_key(key)
+            )),
             cancel,
         )
         .await?;
         for entry in drive_folder_entries(&html) {
             match entry {
-                DriveEntry::File { id, name } => out.push(drive_file(&id, Some(name), &path)),
+                DriveEntry::File { id, key, name } => {
+                    out.push(drive_file(&id, key, Some(name), &path))
+                }
                 DriveEntry::Doc { url, name } => {
-                    let mut doc = drive_file("", Some(name), &path);
+                    let mut doc = drive_file("", None, Some(name), &path);
                     doc.url = url;
                     out.push(doc);
                 }
-                DriveEntry::Folder { id, name } if depth < 4 => {
+                DriveEntry::Folder { id, key, name } if depth < 4 => {
                     let sub = if path.is_empty() {
                         name
                     } else {
                         format!("{path}/{name}")
                     };
-                    queue.push((id, sub, depth + 1));
+                    queue.push((id, key, sub, depth + 1));
                 }
                 DriveEntry::Folder { .. } => {}
             }
@@ -527,13 +533,28 @@ async fn drive(
     Ok(out)
 }
 
-fn drive_file(id: &str, name: Option<String>, folder: &str) -> HostFile {
+/// The key that some files and folders shared before 2021 also need: without
+/// it Google asks to sign in, though the link opens them.
+fn resource_key(url: &Url) -> Option<String> {
+    let plain = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '-';
+    url.query_pairs()
+        .find(|(k, _)| k == "resourcekey")
+        .map(|(_, v)| v.into_owned())
+        .filter(|v| !v.is_empty() && v.chars().all(plain))
+}
+
+fn with_key(key: Option<String>) -> String {
+    key.map(|k| format!("&resourcekey={k}")).unwrap_or_default()
+}
+
+fn drive_file(id: &str, key: Option<String>, name: Option<String>, folder: &str) -> HostFile {
     HostFile {
         // Named from the server's answer when the listing did not say.
         name: name.unwrap_or_default(),
         // confirm=t skips the "cannot scan for viruses" page of large files.
         url: format!(
-            "https://drive.usercontent.google.com/download?id={id}&export=download&confirm=t"
+            "https://drive.usercontent.google.com/download?id={id}&export=download&confirm=t{}",
+            with_key(key)
         ),
         size: None,
         folder: folder.to_string(),
@@ -545,9 +566,20 @@ fn drive_file(id: &str, name: Option<String>, folder: &str) -> HostFile {
 
 #[derive(Debug, PartialEq)]
 enum DriveEntry {
-    File { id: String, name: String },
-    Doc { url: String, name: String },
-    Folder { id: String, name: String },
+    File {
+        id: String,
+        key: Option<String>,
+        name: String,
+    },
+    Doc {
+        url: String,
+        name: String,
+    },
+    Folder {
+        id: String,
+        key: Option<String>,
+        name: String,
+    },
 }
 
 /// Entries of Drive's embedded folder view.
@@ -563,9 +595,12 @@ fn drive_folder_entries(html: &str) -> Vec<DriveEntry> {
         .filter_map(|c| {
             let name = html_unescape(c[4].trim());
             let id = c.get(3).map(|id| id.as_str().to_string());
+            let key = Url::parse(&html_unescape(&c[1]))
+                .ok()
+                .and_then(|link| resource_key(&link));
             match (c.get(2).map(|kind| kind.as_str()), id) {
-                (Some("file/d"), Some(id)) => Some(DriveEntry::File { id, name }),
-                (Some(_), Some(id)) => Some(DriveEntry::Folder { id, name }),
+                (Some("file/d"), Some(id)) => Some(DriveEntry::File { id, key, name }),
+                (Some(_), Some(id)) => Some(DriveEntry::Folder { id, key, name }),
                 // (A form, a drawing or a map is no file.)
                 _ => google_doc(&c[1]).map(|(url, ext)| DriveEntry::Doc {
                     url,
@@ -796,10 +831,12 @@ mod tests {
             drive_folder_entries(html),
             [
                 DriveEntry::File {
+                    key: None,
                     id: "1FileIdAAAA".into(),
                     name: "a & b.png".into()
                 },
                 DriveEntry::Folder {
+                    key: None,
                     id: "1FolderIdBB".into(),
                     name: "Sub".into()
                 },
@@ -1135,6 +1172,64 @@ mod tests {
         assert_eq!(server.received_requests().await.unwrap().len(), 1);
         let gone = "https://drive.google.com/drive/folders/folder9999";
         assert_eq!(files_of(&server, gone).await, Err(HostError::NotFound));
+    }
+
+    /// Old shares open only with the key their link carries, in the folder
+    /// listing too.
+    #[tokio::test]
+    async fn carries_the_resource_key_of_an_old_drive_link() {
+        use wiremock::matchers::{query_param, query_param_is_missing};
+        let server = MockServer::start().await;
+        let link =
+            "https://drive.google.com/file/d/1AbCdEfGhIjK/view?usp=sharing&resourcekey=0-a_B";
+        let file = files_of(&server, link).await.unwrap();
+        assert_eq!(
+            file[0].url,
+            "https://drive.usercontent.google.com/download?id=1AbCdEfGhIjK&export=download&confirm=t&resourcekey=0-a_B"
+        );
+        // Anything that is no key is not put into an address.
+        for odd in ["0-a%26id%3Dx", "a%20b", ""] {
+            let link = format!("https://drive.google.com/uc?id=1AbCdEfGhIjK&resourcekey={odd}");
+            let file = files_of(&server, &link).await.unwrap();
+            assert!(file[0].url.ends_with("&confirm=t"), "{odd}");
+        }
+        let entry = |href: &str, name: &str| {
+            format!(r#"<a href="{href}"><div class="flip-entry-title">{name}</div></a>"#)
+        };
+        let listed = [
+            entry(
+                "https://drive.google.com/file/d/2AbCdEfGhIjK/view?usp=drive_web&amp;resourcekey=0-file",
+                "a.png",
+            ),
+            entry(
+                "https://drive.google.com/drive/folders/1SubfolderId?resourcekey=0-sub",
+                "Sub",
+            ),
+        ];
+        let inner = entry("https://drive.google.com/file/d/3AbCdEfGhIjK/view", "b.png");
+        for (id, key, body) in [
+            ("folder1234", "0-top", listed.concat()),
+            ("1SubfolderId", "0-sub", inner),
+        ] {
+            Mock::given(query_param("id", id))
+                .and(query_param("resourcekey", key))
+                .respond_with(ResponseTemplate::new(200).set_body_string(body))
+                .mount(&server)
+                .await;
+        }
+        let link = "https://drive.google.com/drive/folders/folder1234?resourcekey=0-top";
+        let found = files_of(&server, link).await.unwrap();
+        assert_eq!(names(&found), ["/a.png", "Sub/b.png"]);
+        assert!(found[0].url.ends_with("&resourcekey=0-file"));
+        assert!(found[1].url.ends_with("&confirm=t"));
+        // A link without one asks as before.
+        Mock::given(query_param("id", "folder5678"))
+            .and(query_param_is_missing("resourcekey"))
+            .respond_with(ResponseTemplate::new(200))
+            .mount(&server)
+            .await;
+        let link = "https://drive.google.com/drive/folders/folder5678";
+        assert_eq!(files_of(&server, link).await, Ok(vec![]));
     }
 
     #[tokio::test]
