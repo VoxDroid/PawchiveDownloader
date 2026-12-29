@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use rusqlite::types::FromSql;
-use rusqlite::{params, params_from_iter, Connection, ErrorCode, Params};
+use rusqlite::{params, params_from_iter, Connection, ErrorCode, Params, Row};
 
 use super::filter::{self, Tags};
 
@@ -284,11 +284,21 @@ impl Store {
 
 type Pairs = Vec<(String, String)>;
 
-/// The rows of a question of two columns, the first a text.
-fn rows<T: FromSql>(conn: &Connection, sql: &str, values: impl Params) -> Result<Vec<(String, T)>> {
+/// The rows of a question, each read by `row`.
+fn read<T>(
+    conn: &Connection,
+    sql: &str,
+    values: impl Params,
+    row: impl FnMut(&Row) -> Result<T>,
+) -> Result<Vec<T>> {
     let mut statement = conn.prepare(sql)?;
-    let rows = statement.query_map(values, |r| Ok((r.get(0)?, r.get(1)?)))?;
+    let rows = statement.query_map(values, row)?;
     rows.collect()
+}
+
+/// Those of a question of two columns, the first a text.
+fn rows<T: FromSql>(conn: &Connection, sql: &str, values: impl Params) -> Result<Vec<(String, T)>> {
+    read(conn, sql, values, |r| Ok((r.get(0)?, r.get(1)?)))
 }
 
 fn grouped(pairs: Pairs) -> HashMap<String, Vec<String>> {
@@ -309,9 +319,10 @@ fn note(conn: &Connection, (id, post, mark): Place, content: &str) -> Result<()>
 
 /// The files that were noted: id, post, mark and content.
 fn noted(conn: &Connection) -> Result<Vec<[String; 4]>> {
-    let mut statement = conn.prepare("SELECT id, post, mark, content FROM pictures")?;
-    let rows = statement.query_map([], |r| Ok([r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?]))?;
-    rows.collect()
+    let sql = "SELECT id, post, mark, content FROM pictures";
+    read(conn, sql, [], |r| {
+        Ok([r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?])
+    })
 }
 
 fn at(path: &Path) -> Result<Connection> {

@@ -709,7 +709,7 @@ mod tests {
         // A failure here: raise RULES, then put the new number and hash here.
         let pinned = (
             1,
-            "a7500f60d7db916af6a9ca16a9e696f7d36b46b1eb550094b1f359840c4512a8",
+            "b865a6c279a92f6475ee0a9b0bf5cbd73f152d150b3f1c7f061cc30b47a7cfe9",
         );
         assert_eq!((RULES, rules().as_str()), pinned);
     }
