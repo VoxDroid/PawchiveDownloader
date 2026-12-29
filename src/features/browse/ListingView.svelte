@@ -16,17 +16,21 @@
   import DownloadBar from './DownloadBar.svelte';
   import { queueJob, sampleFile } from './queue';
   import PostList from './PostList.svelte';
+  import { marksOf, onStale } from './marks.svelte';
 
   let {
     initialQuery,
     initialSite = 'pawchive',
     onaddress,
+    active = true,
   }: {
     initialQuery: string | null;
     initialSite?: SiteId;
     /** What the list shows now: its address for the link bar, and the search
         and site it takes to show it again. */
     onaddress?: (url: string, query: string | null, site: SiteId) => void;
+    /** It is the page on top, not one kept for going back. */
+    active?: boolean;
   } = $props();
 
   let site = $state<SiteId>('pawchive');
@@ -61,6 +65,16 @@
   // Bumped when the list starts over: an answer for an earlier site or
   // query that arrives late is dropped.
   let generation = 0;
+
+  onStale(
+    () => active,
+    async () => {
+      const marks = await marksOf(posts);
+      if (!marks) return;
+      downloaded = marks.downloaded(downloaded);
+      opened = marks.opened(opened);
+    },
+  );
 
   async function loadMore() {
     const current = generation;
@@ -202,6 +216,7 @@
       {selected}
       {downloaded}
       seen={opened}
+      onopen={(post) => (opened = new Set([...opened, post.id]))}
       {nameOf}
       {keyOf}
       none={applied ? 'posts.notFound' : 'posts.none'}

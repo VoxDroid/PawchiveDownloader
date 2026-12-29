@@ -1,5 +1,5 @@
 import { expect, test, type Page } from './test';
-import { answer, calls, emit, late, pick, usual } from './demo';
+import { answer, calls, emit, late, pick, usual, menu } from './demo';
 import { DEFAULT_SETTINGS } from '../../src/lib/types';
 
 const CREATOR = 'https://pawchive.pw/patreon/user/48151623';
@@ -114,6 +114,90 @@ test.describe('a creator', () => {
     }
     await expect(hero.getByRole('button', { name: 'Watch', exact: true })).toBeVisible();
     await expect(hero.getByRole('button', { name: 'Add to favorites' })).toBeVisible();
+  });
+
+  test('marks its posts anew on coming back and when a download ends', async ({ page }) => {
+    const key = (id: string) => `patreon:48151623:${id}`;
+    const marks = (downloaded: string[], seen: string[] = []) => ({
+      value: { downloaded: downloaded.map(key), seen: seen.map(key), known: [] },
+    });
+    const ended = (id: string) => ({
+      id,
+      title: id,
+      status: 'done',
+      finishedAt: 1,
+      stats: { total: 1, done: 1, failed: 0, skipped: 0, cancelled: 0, active: 0 },
+      speed: 0,
+      current: [],
+    });
+    const asked = () => calls(page, 'post_marks');
+    const saved = (title: string) => row(page, title).locator('.badge.ok');
+    const read = (title: string) => row(page, title).locator('.seen-dot');
+    await show(page, { list_jobs: { value: [] }, post_marks: marks([]) });
+    await expect(saved('Bravo')).toBeVisible();
+    await expect(read('Charlie')).toHaveCount(0);
+
+    // Back from a post: it was opened, and its files were saved meanwhile.
+    await row(page, 'Charlie').dblclick();
+    await expect(page.locator('article.post')).toBeVisible();
+    await answer(page, { post_marks: marks(['503'], ['504']) });
+    await page.keyboard.press('Alt+ArrowLeft');
+    await expect(saved('Charlie')).toBeVisible();
+    await expect(read('Charlie')).toBeVisible();
+    await expect(read('Delta')).toBeVisible();
+    await expect(read('Alpha')).toBeVisible();
+    // A file that is gone takes the mark with it.
+    await expect(saved('Bravo')).toHaveCount(0);
+    expect((await asked()).at(-1)).toEqual({
+      keys: ['501', '502', '503', '504', '505'].map(key),
+      hashes: [],
+    });
+
+    // A download that ends while the list is on show.
+    await answer(page, { post_marks: marks(['503', '504']) });
+    await emit(page, 'jobs', [ended('a')]);
+    await expect(saved('Delta')).toBeVisible();
+
+    // While another page is open nothing is asked; coming back asks.
+    await menu(page, 'downloads');
+    await expect(page).toHaveTitle(/^Downloads/);
+    const before = (await asked()).length;
+    await answer(page, { post_marks: marks([]) });
+    await emit(page, 'jobs', [ended('a'), ended('b')]);
+    await menu(page, 'browse');
+    await expect(saved('Delta')).toHaveCount(0);
+    expect(await asked()).toHaveLength(before + 1);
+    // Without an answer the marks stay as they are.
+    await answer(page, { post_marks: marks(['501']) });
+    await emit(page, 'jobs', [ended('c')]);
+    await expect(saved('Alpha')).toBeVisible();
+    await answer(page, { post_marks: { fail: 'gone' } });
+    await emit(page, 'jobs', [ended('d')]);
+    await expect.poll(async () => (await asked()).length).toBe(before + 3);
+    await expect(saved('Alpha')).toBeVisible();
+
+    // What hides the saved posts stays in reach when none is saved any more.
+    await filters(page).click();
+    const hide = chip(page, 'Hide downloaded posts');
+    await hide.click();
+    await expect(row(page, 'Alpha')).toHaveCount(0);
+    await answer(page, { post_marks: marks([]) });
+    await emit(page, 'jobs', [ended('e')]);
+    await expect(row(page, 'Alpha')).toBeVisible();
+    await hide.click();
+    await expect(hide).toHaveCount(0);
+  });
+
+  test('has no marks to ask for without posts', async ({ page }) => {
+    await show(page, {
+      list_jobs: { value: [] },
+      get_creator_posts: page5({ posts: [], downloaded: [] }),
+    });
+    await expect(page.getByText('No posts here')).toBeVisible();
+    await menu(page, 'downloads');
+    await menu(page, 'browse');
+    await expect(page.getByText('No posts here')).toBeVisible();
+    expect(await calls(page, 'post_marks')).toEqual([]);
   });
 
   test('leads to the accounts it has elsewhere', async ({ page }) => {
@@ -658,6 +742,31 @@ test.describe('the recent posts', () => {
       .toMatchObject([
         { options: { mode: 'zip', downloadDir: 'D:/Elsewhere', saveContent: 'none' } },
       ]);
+  });
+
+  test('are marked anew on coming back', async ({ page }) => {
+    await recent(page, {
+      get_settings: { patch: { postView: 'list' } },
+      list_jobs: { value: [] },
+      get_recent_posts: { value: { posts: POSTS, downloaded: [], names: {} } },
+    });
+    const alpha = row(page, 'Alpha');
+    await expect(alpha.locator('.badge.ok')).toHaveCount(0);
+    await alpha.dblclick();
+    await expect(page.locator('article.post')).toBeVisible();
+    await answer(page, {
+      post_marks: { value: { downloaded: ['patreon:48151623:501'], seen: [], known: [] } },
+    });
+    await page.keyboard.press('Alt+ArrowLeft');
+    await expect(alpha.locator('.badge.ok')).toBeVisible();
+    // Opened from the list, so it has been seen, whatever became of it.
+    await expect(alpha.locator('.seen-dot')).toBeVisible();
+    // Without an answer the marks stay as they are.
+    await answer(page, { post_marks: { fail: 'gone' } });
+    await menu(page, 'downloads');
+    await menu(page, 'browse');
+    await expect.poll(async () => (await calls(page, 'post_marks')).length).toBe(2);
+    await expect(alpha.locator('.badge.ok')).toBeVisible();
   });
 
   test('of a creator the app does not know have the number', async ({ page }) => {

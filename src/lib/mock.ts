@@ -7,6 +7,8 @@ import {
   type PdfRequest,
   type PdfStatus,
   type OlderPost,
+  type PostMarks,
+  type PostPage,
   type PostView,
   DEFAULT_SETTINGS,
   LOCALES,
@@ -608,6 +610,23 @@ export function createMockBackend(): Backend {
 
   /** Queued requests, to answer a second identical request like the app does. */
   const queued = new Map<string, string>();
+  // What was answered as downloaded and opened, also by a test's own answers,
+  // for when it is asked again.
+  const marked = { downloaded: new Set(), seen: new Set(), known: new Set() };
+  const keyOf = (p: Post) => `${p.service}:${p.creatorId}:${p.id}`;
+  function remember(command: string, answer: unknown) {
+    if (command === 'get_post') {
+      const { post, known } = answer as PostView;
+      marked.seen.add(keyOf(post));
+      for (const hash of known) marked.known.add(hash);
+    } else if (command === 'get_creator_posts' || command === 'get_recent_posts') {
+      const page = answer as PostPage;
+      for (const p of page.posts) {
+        if (page.downloaded.includes(p.id)) marked.downloaded.add(keyOf(p));
+        if (page.seen?.includes(p.id)) marked.seen.add(keyOf(p));
+      }
+    }
+  }
 
   // Running jobs move along so the interface looks alive.
   setInterval(() => {
@@ -923,6 +942,12 @@ export function createMockBackend(): Backend {
         full: page.length === 50,
       };
     },
+    post_marks: ({ keys, hashes }) =>
+      ({
+        downloaded: (keys as string[]).filter((k) => marked.downloaded.has(k)),
+        seen: (keys as string[]).filter((k) => marked.seen.has(k)),
+        known: (hashes as string[]).filter((h) => marked.known.has(h)),
+      }) satisfies PostMarks,
     get_recent_posts: ({ offset, query }) => {
       const all = CREATORS.flatMap((c) => posts(c.id).slice(0, 20));
       const page = all.slice(Number(offset), Number(offset) + 50);
@@ -1501,8 +1526,14 @@ export function createMockBackend(): Backend {
       await new Promise((r) => setTimeout(r, 40));
       await own?.wait;
       if (own?.fail) throw own.fail;
-      if (own && 'value' in own) return structuredClone(own.value) as T;
-      return (own?.patch ? { ...(handler(args) as object), ...own.patch } : handler(args)) as T;
+      const answer =
+        own && 'value' in own
+          ? structuredClone(own.value)
+          : own?.patch
+            ? { ...(handler(args) as object), ...own.patch }
+            : handler(args);
+      remember(command, answer);
+      return answer as T;
     },
     async listen<T>(event: string, handler: (payload: T) => void) {
       const set = listeners.get(event) ?? new Set();

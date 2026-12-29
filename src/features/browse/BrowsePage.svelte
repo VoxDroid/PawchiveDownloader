@@ -446,12 +446,14 @@
 
   {#each views as view, i (view.id)}
     {@const c = view.current}
+    {@const onTop = active && i === views.length - 1}
     <div class="view" tabindex="-1" hidden={i !== views.length - 1}>
       {#if c.kind === 'post'}
         <PostView
           service={c.service}
           creatorId={c.creatorId}
           postId={c.postId}
+          active={onTop}
           ontitle={(title) => (view.title = title)}
         />
       {:else if c.kind === 'creator'}
@@ -460,12 +462,14 @@
           creatorId={c.creatorId}
           initialQuery={c.query}
           tag={c.tag ?? null}
+          active={onTop}
           ontitle={(title) => (view.title = title)}
         />
       {:else if c.kind === 'listing'}
         <ListingView
           initialQuery={c.query}
           initialSite={c.site ?? 'pawchive'}
+          active={onTop}
           onaddress={(url, query, site) => {
             // Back, forward and the trail open the page by this.
             view.current = { ...c, query, site };

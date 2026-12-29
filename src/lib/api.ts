@@ -31,6 +31,7 @@ import type {
   OrganizeStatus,
   RestoreReport,
   ParsedLink,
+  PostMarks,
   PostPage,
   HealthStatus,
   PdfRequest,
@@ -159,6 +160,8 @@ export const api = {
     query: string | null,
     tag: string | null = null,
   ) => call<PostPage>('get_creator_posts', { service, creatorId, offset, query, tag }),
+  /** The marks of posts and files on show as they are now; asks no site. */
+  postMarks: (keys: string[], hashes: string[]) => call<PostMarks>('post_marks', { keys, hashes }),
   getRecentPosts: (offset: number, query: string | null, site: SiteId = 'pawchive') =>
     call<PostPage>('get_recent_posts', { offset, query, site }),
 

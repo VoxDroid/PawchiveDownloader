@@ -14,7 +14,7 @@
   } from '../../lib/types';
   import { app, fmt, t } from '../../ui/state/app.svelte';
   import { openLink } from '../../ui/state/router.svelte';
-  import { onReturn } from './marks.svelte';
+  import { onReturn, onStale } from './marks.svelte';
   import { toast } from '../../ui/state/toasts.svelte';
   import LoadError from '../../ui/components/LoadError.svelte';
   import Avatar from '../../ui/components/Avatar.svelte';
@@ -37,12 +37,15 @@
     creatorId,
     postId,
     ontitle,
+    active = true,
   }: {
     service: string;
     creatorId: string;
     postId: string;
     /** Called with the post's title once it is known. */
     ontitle?: (title: string) => void;
+    /** It is the page on top, not one kept for going back. */
+    active?: boolean;
   } = $props();
 
   let view = $state<PostView | null>(null);
@@ -168,6 +171,17 @@
   }
 
   onMount(load);
+
+  // Which files are saved can have changed since the post came.
+  onStale(
+    () => active,
+    async () => {
+      const hashes = view?.post.files.flatMap((f) => (f.hash ? [f.hash] : [])) ?? [];
+      if (!hashes.length) return;
+      const marks = await api.postMarks([], hashes).catch(() => null);
+      if (marks) view!.known = marks.known;
+    },
+  );
 
   onReturn(({ favorites }) => {
     if (view)
@@ -406,7 +420,7 @@
               onclick={() => toggleFilter(category)}
             />
           {/each}
-          {#if known.size}
+          {#if known.size || hideDownloaded}
             <Chip
               icon="eyeOff"
               label={t('post.hideDownloaded')}

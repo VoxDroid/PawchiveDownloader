@@ -289,6 +289,7 @@ fn handler<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync
         commands::cancel_when_done,
         commands::get_creator_posts,
         commands::get_recent_posts,
+        commands::post_marks,
         commands::create_job,
         commands::queue_links,
         commands::list_jobs,
