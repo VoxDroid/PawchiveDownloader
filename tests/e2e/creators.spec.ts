@@ -629,6 +629,37 @@ test.describe('the recent posts', () => {
     await expect(list(page).getByRole('heading')).toHaveText('Recent posts');
   });
 
+  test('keep what was chosen for downloads through a search and another site', async ({ page }) => {
+    await recent(page, { get_settings: { patch: { postView: 'list' } } });
+    await expect(page.getByRole('option').first()).toBeVisible();
+    await more(page);
+    const bar = page.locator('footer.bar');
+    const zip = bar.getByRole('radio', { name: 'ZIP' });
+    await zip.click();
+    await pick(page, 'D:/Elsewhere');
+    await bar.locator('.folder').click();
+    await bar.getByRole('checkbox', { name: 'Save post text' }).click();
+    const search = list(page).getByRole('textbox', { name: 'Search all posts' });
+    await search.fill('fog');
+    await search.press('Enter');
+    await expect(list(page).getByRole('heading')).toHaveText('Posts matching "fog"');
+    await expect(zip).toBeChecked();
+    // Also over a list that could not be loaded.
+    await answer(page, { get_recent_posts: { fail: 'timed out' } });
+    await list(page).getByRole('radio', { name: 'Kemono' }).click();
+    await expect(page.getByText('Could not load the posts')).toBeVisible();
+    await expect(go(page)).toBeDisabled();
+    await usual(page, 'get_recent_posts');
+    await page.getByRole('button', { name: 'Retry' }).click();
+    await page.getByRole('option').first().click();
+    await go(page).click();
+    await expect
+      .poll(() => queued(page))
+      .toMatchObject([
+        { options: { mode: 'zip', downloadDir: 'D:/Elsewhere', saveContent: 'none' } },
+      ]);
+  });
+
   test('of a creator the app does not know have the number', async ({ page }) => {
     const unknown = { ...POSTS[0], creatorId: '999000' };
     await recent(page, {

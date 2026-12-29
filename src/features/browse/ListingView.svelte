@@ -212,14 +212,16 @@
         <Button size="sm" icon="plus" {loading} onclick={loadMore}>{t('creator.loadMore')}</Button>
       </div>
     {/if}
-    <DownloadBar
-      filters={found ? 'posts' : 'files'}
-      label={found ? t('listing.downloadAll') : t('selection.download', { count: selected.size })}
-      disabled={!found && selected.size === 0}
-      {busy}
-      ondownload={(options) => (found ? (asked = { query: found, options }) : download(options))}
-    />
   {/if}
+  <!-- Outside of what a search replaces: the folder, the format and the
+       filters chosen in it stay. -->
+  <DownloadBar
+    filters={found ? 'posts' : 'files'}
+    label={found ? t('listing.downloadAll') : t('selection.download', { count: selected.size })}
+    disabled={!found && selected.size === 0}
+    {busy}
+    ondownload={(options) => (found ? (asked = { query: found, options }) : download(options))}
+  />
   {#if asked}
     {@const what = asked}
     <Dialog
