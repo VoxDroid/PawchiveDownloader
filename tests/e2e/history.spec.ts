@@ -199,9 +199,15 @@ test('a folder that is gone is said to be, even if nothing opens', async ({ page
   await gone(page).getByRole('button', { name: 'Open downloads folder' }).click();
   await expect.poll(() => times(page, 'open_path')).toBe(1);
   await expect(gone(page)).toHaveCount(0);
-  await answer(page, { reveal_path: { fail: 'broken' } });
+  await answer(page, { reveal_path: { fail: 'missing' } });
   await show(page, 'partly').click();
   await expect(gone(page)).toBeVisible();
+  await gone(page).getByRole('button', { name: 'Close' }).click();
+  // Any other trouble says what it is, not that the files are gone.
+  await answer(page, { reveal_path: { fail: 'not-in-storage' } });
+  await show(page, 'partly').click();
+  await expect(toast(page, 'or on a memory card.')).toBeVisible();
+  await expect(gone(page)).toHaveCount(0);
 });
 
 test('one download is taken off the list, or kept when that fails', async ({ page }) => {

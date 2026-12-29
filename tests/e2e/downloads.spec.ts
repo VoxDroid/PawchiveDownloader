@@ -163,14 +163,20 @@ test.describe('the queue', () => {
 
   test('its folder opens, or says it is gone', async ({ page }) => {
     const folder = card(page, 'Night Market').getByRole('button', { name: 'Open folder' });
-    await answer(page, { open_path: { fail: 'gone' } });
+    await answer(page, { open_path: { fail: 'missing' } });
     await folder.click();
     await expect(toast(page, 'The files were moved or deleted.')).toBeVisible();
+    // Anything else says what it is: the files may well be there.
+    await answer(page, { open_path: { fail: 'not-in-storage' } });
+    await folder.click();
+    await expect(toast(page, 'or on a memory card.')).toBeVisible();
     await usual(page, 'open_path');
     // Not being able to create it does not stop the attempt to open it.
     await answer(page, { ensure_dir: { fail: 'permission denied' } });
     await folder.click();
-    await expect.poll(() => calls(page, 'open_path')).toEqual([{ path: DIR }, { path: DIR }]);
+    await expect
+      .poll(() => calls(page, 'open_path'))
+      .toEqual([{ path: DIR }, { path: DIR }, { path: DIR }]);
   });
 });
 
@@ -482,14 +488,20 @@ test.describe('the files of a download', () => {
     // Found: nothing to say, also not once the next answers are there.
     await reveal('saved.png').click();
     await expect.poll(() => times(page, 'reveal_path')).toBe(1);
-    for (const answered of [{ value: false }, { fail: 'broken' }]) {
+    for (const answered of [{ value: false }, { fail: 'missing' }]) {
       await answer(page, { reveal_path: answered });
       await reveal('saved.png').click();
       await expect(gone).toBeVisible();
       await gone.getByRole('button', { name: 'Close' }).click();
       await expect(gone).toHaveCount(0);
     }
-    expect(await calls(page, 'reveal_path')).toEqual(Array(3).fill({ path: 'D:\\saved.png' }));
+    // A file that cannot be shown is not said to be gone.
+    await answer(page, { reveal_path: { fail: 'no-app' } });
+    await reveal('saved.png').click();
+    await expect(toast(page, 'No app on this device can open this.')).toBeVisible();
+    await expect(gone).toHaveCount(0);
+    await toast(page, 'No app on this device').getByRole('button', { name: 'Close' }).click();
+    expect(await calls(page, 'reveal_path')).toEqual(Array(4).fill({ path: 'D:\\saved.png' }));
     await expect(page.locator('.toast')).toHaveCount(0);
   });
 

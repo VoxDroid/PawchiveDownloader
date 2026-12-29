@@ -225,10 +225,32 @@ class ShellPlugin(private val first: Activity) : Plugin(first) {
       ?: "*/*"
 
   /**
-   * Opens a folder of shared storage in the system's file manager. Android
-   * has no common way to do that; the system's documents app ("Files")
-   * opens a folder of its own storage provider, and older ones only its top.
-   * Other file managers (Samsung's My Files) may take the folder too.
+   * Which storage a canonical path is on, and the rest of it: "primary" for
+   * the device's own, the card's id for a memory card (/storage/1A2B-3C4D).
+   * The documents app knows them by these names. Null for anywhere else,
+   * such as the app's private files.
+   */
+  private fun onStorage(canonical: File): Pair<String, String>? {
+    val own = Environment.getExternalStorageDirectory().canonicalFile.path
+    if (canonical.path == own) return "primary" to ""
+    if (canonical.path.startsWith(own + File.separator)) {
+      return "primary" to canonical.path.substring(own.length + 1)
+    }
+    // "", "storage", the card, the rest.
+    val parts = canonical.path.split('/', limit = 4)
+    if (parts.size < 3 || parts[1] != "storage") return null
+    val card = parts[2]
+    // (Not other users' storage, nor the way to one's own.)
+    if (card.isEmpty() || card == "emulated" || card == "self") return null
+    return card to parts.getOrElse(3) { "" }
+  }
+
+  /**
+   * Opens a folder of shared storage or of a memory card in the system's
+   * file manager. Android has no common way to do that; the system's
+   * documents app ("Files") opens a folder of its own storage provider, and
+   * older ones only its top. Other file managers (Samsung's My Files) may
+   * take the folder too.
    *
    * No read permission is passed on: the app has none to give for the
    * provider's addresses (it reads the folder by its path), and asking for
@@ -238,23 +260,18 @@ class ShellPlugin(private val first: Activity) : Plugin(first) {
   @Command
   fun openFolder(invoke: Invoke) {
     val args = invoke.parseArgs(PathArgs::class.java)
-    val storage = Environment.getExternalStorageDirectory().canonicalFile
-    val folder = File(args.path).canonicalFile
-    val relative = when {
-      folder == storage -> ""
-      folder.path.startsWith(storage.path + File.separator) ->
-        folder.path.substring(storage.path.length + 1)
-      else -> {
-        invoke.reject("not-in-storage")
-        return
-      }
+    val where = onStorage(File(args.path).canonicalFile)
+    if (where == null) {
+      invoke.reject("not-in-storage")
+      return
     }
+    val (volume, relative) = where
     val folderIntent = Intent(Intent.ACTION_VIEW).setDataAndType(
-      DocumentsContract.buildDocumentUri(STORAGE_PROVIDER, "primary:$relative"),
+      DocumentsContract.buildDocumentUri(STORAGE_PROVIDER, "$volume:$relative"),
       DocumentsContract.Document.MIME_TYPE_DIR
     )
     val rootIntent = Intent(Intent.ACTION_VIEW).setDataAndType(
-      DocumentsContract.buildRootUri(STORAGE_PROVIDER, "primary"),
+      DocumentsContract.buildRootUri(STORAGE_PROVIDER, volume),
       DocumentsContract.Root.MIME_TYPE_ITEM
     )
     val tries = listOfNotNull(

@@ -14,6 +14,14 @@ export function describeFailure(line: string): string {
 }
 
 /**
+ * Why a file or folder could not be shown: `lost` when nothing of it is left
+ * ("missing"), else the error itself, as the files may well be there.
+ */
+export function describeUnshown(error: unknown, lost: string): string {
+  return errorText(error) === 'missing' ? lost : describeError(error);
+}
+
+/**
  * Turns the short error codes and messages the Rust side sends into text for
  * people. Unknown messages are shown as they are.
  */
@@ -27,6 +35,8 @@ export function describeError(error: unknown): string {
   // Android: no access to shared storage yet; nothing can open a file.
   if (raw === 'storage-access') return t('error.storageAccess');
   if (raw === 'no-app') return t('error.noApp');
+  // Android: the app's own folders are closed to other apps.
+  if (raw === 'not-in-storage') return t('error.notInStorage');
   if (raw === 'too-large') return t('error.tooLarge');
   if (raw === 'not-text') return t('error.notText');
   if (raw === 'file-type') return t('error.fileType');

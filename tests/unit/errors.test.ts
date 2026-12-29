@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { describeError, describeFailure } from '../../src/ui/state/errors';
+import { describeError, describeFailure, describeUnshown } from '../../src/ui/state/errors';
 
 describe('describeError', () => {
   it('turns backend codes into readable text', () => {
@@ -35,6 +35,7 @@ describe('describeError', () => {
     for (const [code, text] of [
       ['storage-access', /cannot save files yet/],
       ['no-app', /No app on this device/],
+      ['not-in-storage', /memory card/],
       ['too-large', /too big/],
       ['not-text', /not a text file/],
       ['file-type', /cannot be opened here/],
@@ -58,6 +59,13 @@ describe('describeError', () => {
   it('keeps unknown messages and accepts errors of any kind', () => {
     expect(describeError('something new')).toBe('something new');
     expect(describeError(new Error('HTTP 404'))).toBe('Not on the server (HTTP 404)');
+  });
+});
+
+describe('describeUnshown', () => {
+  it('says the given words only when nothing is left, else the error', () => {
+    expect(describeUnshown('missing', 'Gone.')).toBe('Gone.');
+    expect(describeUnshown('no-app', 'Gone.')).toMatch(/No app on this device/);
   });
 });
 
