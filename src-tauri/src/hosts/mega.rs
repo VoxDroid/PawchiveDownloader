@@ -5,6 +5,7 @@
 
 use std::io::{Read, Write};
 use std::path::Path;
+use std::time::Duration;
 
 use aes::cipher::{BlockDecrypt, BlockDecryptMut, BlockEncrypt, KeyInit, KeyIvInit, StreamCipher};
 use aes::Aes128;
@@ -27,6 +28,8 @@ pub enum MegaLink {
     Folder {
         id: String,
         key: String,
+        /// The folder inside the share the link was made in.
+        sub: Option<String>,
         file: Option<String>,
     },
 }
@@ -53,8 +56,8 @@ impl FileKey {
     }
 }
 
-/// Reads `mega.nz/file/ID#KEY`, `mega.nz/folder/ID#KEY[/file/ID]` and the
-/// old `#!ID!KEY` / `#F!ID!KEY` forms.
+/// Reads `mega.nz/file/ID#KEY`, `mega.nz/folder/ID#KEY[/folder/SUB][/file/ID]`
+/// and the old `#!ID!KEY` / `#F!ID!KEY` forms.
 pub fn parse_link(link: &str) -> Option<MegaLink> {
     let url = url::Url::parse(link).ok()?;
     let fragment = url.fragment().unwrap_or("");
@@ -67,13 +70,22 @@ pub fn parse_link(link: &str) -> Option<MegaLink> {
             })
         }
         ["folder", id] if !fragment.is_empty() => {
-            let (key, file) = match fragment.split_once("/file/") {
-                Some((k, f)) => (k.to_string(), Some(f.to_string())),
-                None => (fragment.split('/').next().unwrap_or("").to_string(), None),
-            };
+            let mut pieces = fragment.split('/');
+            let key = pieces.next().unwrap_or("").to_string();
+            // Then pairs: which folder of the share, which file.
+            let mut pieces = pieces.filter(|p| !p.is_empty());
+            let (mut sub, mut file) = (None, None);
+            while let (Some(kind), Some(handle)) = (pieces.next(), pieces.next()) {
+                match kind {
+                    "folder" => sub = Some(handle.to_string()),
+                    "file" => file = Some(handle.to_string()),
+                    _ => {}
+                }
+            }
             return Some(MegaLink::Folder {
                 id: id.to_string(),
                 key,
+                sub,
                 file,
             });
         }
@@ -89,6 +101,7 @@ pub fn parse_link(link: &str) -> Option<MegaLink> {
         (Some("F"), Some(id), Some(key)) => Some(MegaLink::Folder {
             id: id.into(),
             key: key.into(),
+            sub: None,
             file: None,
         }),
         _ => None,
@@ -274,14 +287,70 @@ async fn call(
         other => other.clone(),
     };
     if let Some(code) = first.as_i64() {
-        return Err(match code {
-            -9 | -2 => HostError::NotFound,
-            -11 | -16 | -17 => HostError::Refused("access denied".into()),
-            -3 | -4 | -6 => HostError::Refused("Mega is busy, try later".into()),
-            other => HostError::Refused(format!("Mega error {other}")),
-        });
+        return Err(refusal(code));
     }
     Ok(first)
+}
+
+/// Mega's word for "ask again in a moment".
+const BUSY: &str = "Mega is busy, try later";
+
+/// What one of Mega's error numbers means.
+fn refusal(code: i64) -> HostError {
+    match code {
+        -9 | -2 => HostError::NotFound,
+        -11 | -16 | -17 => HostError::Refused("access denied".into()),
+        -3 | -4 | -6 => HostError::Refused(BUSY.into()),
+        other => HostError::Refused(format!("Mega error {other}")),
+    }
+}
+
+/// Whether the same question may get an answer a moment later.
+fn passing(error: &HostError) -> bool {
+    match error {
+        HostError::Network(_) => true,
+        HostError::Refused(why) => why == BUSY || why.starts_with("HTTP "),
+        _ => false,
+    }
+}
+
+/// How often one file is asked about again while that lasts, the first pause
+/// (each is twice the one before), and how many files in a row may stay
+/// unanswered before the rest are not asked about at all.
+const ASK_AGAIN: u32 = 3;
+const FIRST_PAUSE: Duration = Duration::from_millis(if cfg!(test) { 1 } else { 1000 });
+const GIVE_UP_AFTER: u32 = 3;
+
+/// The download address of one file of a shared folder.
+async fn address(
+    api: &str,
+    http: &reqwest::Client,
+    folder: &str,
+    handle: &str,
+    mut pause: Duration,
+    cancel: &CancellationToken,
+) -> Result<String, HostError> {
+    let mut asked = 0;
+    loop {
+        let body = serde_json::json!({"a": "g", "g": 1, "n": handle});
+        let answer = call(api, http, Some(folder), body, cancel)
+            .await
+            .and_then(|info| match info["g"].as_str() {
+                Some(url) => Ok(url.to_string()),
+                // (An error of this one file can come inside its answer.)
+                None => Err(info["e"].as_i64().map_or(HostError::NotFound, refusal)),
+            });
+        match answer {
+            Err(e) if passing(&e) && asked < ASK_AGAIN => {}
+            other => return other,
+        }
+        tokio::select! {
+            _ = tokio::time::sleep(pause) => {}
+            _ = cancel.cancelled() => return Err(HostError::Cancelled),
+        }
+        pause *= 2;
+        asked += 1;
+    }
 }
 
 pub async fn resolve(
@@ -326,9 +395,10 @@ pub(super) async fn resolve_at(
                 headers: vec![],
                 mega: Some(FileKey::new(aes_key, iv, mac)),
                 guessed_name: false,
+                refused: None,
             }])
         }
-        MegaLink::Folder { id, key, file } => {
+        MegaLink::Folder { id, key, sub, file } => {
             let folder_key: [u8; 16] = b64(&key)
                 .and_then(|k| k.try_into().ok())
                 .ok_or(HostError::Unsupported)?;
@@ -344,6 +414,12 @@ pub(super) async fn resolve_at(
             let (names, parents, files, unreadable) = read_folder(&nodes, &folder_key);
             if files.is_empty() && unreadable > 0 {
                 return Err(HostError::WrongKey);
+            }
+            let is_folder = |n: &serde_json::Value| n["t"].as_i64() == Some(1);
+            if let Some(sub) = &sub {
+                if !nodes.iter().any(|n| n["h"] == sub.as_str() && is_folder(n)) {
+                    return Err(HostError::NotFound);
+                }
             }
             let path_of = |handle: &str| {
                 let mut parts = Vec::new();
@@ -362,7 +438,16 @@ pub(super) async fn resolve_at(
                 parts.reverse();
                 parts.join("/")
             };
-            let mut out = Vec::new();
+            // (A listing that goes round in circles ends, too.)
+            let within = |handle: &str, folder: &String| {
+                std::iter::successors(parents.get(handle), |p| parents.get(*p))
+                    .take(32)
+                    .any(|p| p == folder)
+            };
+            let mut out: Vec<HostFile> = Vec::new();
+            // The first file Mega would not give; how many in a row it did not
+            // answer about; and, once it is that many, what it last said.
+            let (mut first_refusal, mut unanswered, mut lost) = (None, 0, None);
             for FolderFile {
                 handle,
                 name,
@@ -370,34 +455,51 @@ pub(super) async fn resolve_at(
                 key,
             } in files
             {
-                if file.as_ref().is_some_and(|f| *f != handle) {
+                if file.as_ref().is_some_and(|f| *f != handle)
+                    || sub.as_ref().is_some_and(|s| !within(&handle, s))
+                {
                     continue;
                 }
-                let info = call(
-                    api,
-                    http,
-                    Some(&id),
-                    serde_json::json!({"a": "g", "g": 1, "n": handle}),
-                    cancel,
-                )
-                .await?;
-                let Some(url) = info["g"].as_str() else {
-                    continue;
+                let answer = match &lost {
+                    Some(said) => Err(HostError::clone(said)),
+                    None => address(api, http, &id, &handle, FIRST_PAUSE, cancel).await,
+                };
+                // One that cannot be had is listed all the same, with why: the
+                // others are saved, and the item is not taken for complete.
+                let (url, refused) = match answer {
+                    Ok(url) => {
+                        unanswered = 0;
+                        (url, None)
+                    }
+                    Err(HostError::Cancelled) => return Err(HostError::Cancelled),
+                    Err(e) => {
+                        unanswered = if passing(&e) { unanswered + 1 } else { 0 };
+                        if unanswered >= GIVE_UP_AFTER {
+                            lost = Some(e.clone());
+                        }
+                        first_refusal.get_or_insert_with(|| e.clone());
+                        (String::new(), Some(e))
+                    }
                 };
                 out.push(HostFile {
                     folder: path_of(&handle),
                     name,
-                    url: url.to_string(),
+                    url,
                     size,
                     headers: vec![],
                     mega: Some(key),
                     guessed_name: false,
+                    refused,
                 });
                 if out.len() >= 2000 {
                     break;
                 }
             }
-            Ok(out)
+            match first_refusal {
+                // None of them: that is all there is to say.
+                Some(e) if out.iter().all(|f| f.refused.is_some()) => Err(e),
+                _ => Ok(out),
+            }
         }
     }
 }
@@ -526,9 +628,28 @@ mod tests {
             Some(MegaLink::Folder {
                 id: "F1".into(),
                 key: "FK".into(),
+                sub: None,
                 file: Some("X9".into())
             })
         );
+        // The address Mega shows inside a folder of the share.
+        for (after, sub, file) in [
+            ("/folder/S1", Some("S1"), None),
+            ("/folder/S1/", Some("S1"), None),
+            ("/folder/S1/file/X9", Some("S1"), Some("X9")),
+            ("/folder/S0/folder/S1/more/x/file", Some("S1"), None),
+        ] {
+            assert_eq!(
+                parse_link(&format!("https://mega.nz/folder/F1#FK{after}")),
+                Some(MegaLink::Folder {
+                    id: "F1".into(),
+                    key: "FK".into(),
+                    sub: sub.map(str::to_string),
+                    file: file.map(str::to_string),
+                }),
+                "{after}"
+            );
+        }
         assert_eq!(
             parse_link("https://mega.nz/#!AbCd!KeY"),
             Some(MegaLink::File {
@@ -541,6 +662,7 @@ mod tests {
             Some(MegaLink::Folder {
                 id: "F1".into(),
                 key: "FK".into(),
+                sub: None,
                 file: None
             })
         );
@@ -934,7 +1056,10 @@ mod tests {
         ])
         .await;
         let all = files_of(&server, &folder_link()).await.unwrap();
-        assert_eq!(paths(&all), ["|a.png", "Sets/2024|b.png"]);
+        assert_eq!(paths(&all), ["|a.png", "Sets/2024|b.png", "Sets|c.png"]);
+        // No address: listed, with why, so that it is not forgotten.
+        assert_eq!(all[2].refused, Some(HostError::NotFound));
+        assert!(all[..2].iter().all(|f| f.refused.is_none()));
         assert_eq!(all[1].url, "https://gfs.mega.nz/low");
         assert_eq!(all[1].size, Some(3));
         assert!(all[1].mega.is_some());
@@ -990,6 +1115,191 @@ mod tests {
             files_of(&server, &folder_link()).await,
             Err(HostError::NotFound)
         );
+    }
+
+    #[tokio::test]
+    async fn a_link_into_a_folder_of_the_share_takes_that_folder_only() {
+        let server = shared_folder(vec![
+            folder_node("root", "outside", "Shared"),
+            folder_node("sub", "root", "Sets"),
+            folder_node("deep", "sub", "2024"),
+            folder_node("other", "root", "Other"),
+            file_node("top", "root", "a.png"),
+            file_node("mid", "sub", "b.png"),
+            file_node("low", "deep", "c.png"),
+            file_node("away", "other", "d.png"),
+        ])
+        .await;
+        let of = |after: &str| format!("{}{after}", folder_link());
+        let found = files_of(&server, &of("/folder/sub")).await.unwrap();
+        assert_eq!(paths(&found), ["Sets|b.png", "Sets/2024|c.png"]);
+        let one = files_of(&server, &of("/folder/sub/file/low")).await;
+        assert_eq!(paths(&one.unwrap()), ["Sets/2024|c.png"]);
+        // A folder that is not in the share, or is no folder.
+        for gone in ["/folder/nowhere", "/folder/top"] {
+            let found = files_of(&server, &of(gone)).await;
+            assert_eq!(found, Err(HostError::NotFound), "{gone}");
+        }
+    }
+
+    /// A shared folder of these files, all at the top. `replies` says what
+    /// Mega answers for a file's address, one after the other, the last for
+    /// good; a file without any gets its address.
+    async fn folder_answering(
+        files: &[&str],
+        replies: &[(&str, &[ResponseTemplate])],
+    ) -> MockServer {
+        let server = MockServer::start().await;
+        let asks = |handle: &str| {
+            Mock::given(body_json(
+                serde_json::json!([{"a": "g", "g": 1, "n": handle}]),
+            ))
+        };
+        for (handle, list) in replies {
+            for (i, reply) in list.iter().enumerate() {
+                let mock = asks(handle).respond_with(reply.clone());
+                let mock = match i + 1 < list.len() {
+                    true => mock.up_to_n_times(1),
+                    false => mock,
+                };
+                mock.with_priority(i as u8 + 1).mount(&server).await;
+            }
+        }
+        for handle in files {
+            let url = format!("https://gfs.mega.nz/{handle}");
+            asks(handle)
+                .respond_with(mega_says(serde_json::json!([{"g": url}])))
+                .with_priority(200)
+                .mount(&server)
+                .await;
+        }
+        let nodes: Vec<_> = files.iter().map(|f| file_node(f, "root", f)).collect();
+        answers(
+            &server,
+            serde_json::json!({"a": "f", "c": 1, "r": 1, "ca": 1}),
+            serde_json::json!([{"f": nodes}]),
+        )
+        .await;
+        server
+    }
+
+    fn mega_says(reply: serde_json::Value) -> ResponseTemplate {
+        ResponseTemplate::new(200).set_body_json(reply)
+    }
+
+    /// How often the address of this file was asked for.
+    async fn asked(server: &MockServer, handle: &str) -> usize {
+        let body = serde_json::json!([{"a": "g", "g": 1, "n": handle}]).to_string();
+        let requests = server.received_requests().await.unwrap();
+        requests
+            .iter()
+            .filter(|r| r.body == body.as_bytes())
+            .count()
+    }
+
+    fn outcomes(files: &[HostFile]) -> Vec<Option<HostError>> {
+        files.iter().map(|f| f.refused.clone()).collect()
+    }
+
+    #[tokio::test]
+    async fn one_file_mega_will_not_give_leaves_the_others() {
+        let denied = HostError::Refused("access denied".into());
+        let server = folder_answering(
+            &["a", "taken", "inside", "b", "c"],
+            &[
+                ("taken", &[mega_says(serde_json::json!([-16]))]),
+                ("inside", &[mega_says(serde_json::json!([{"e": -9}]))]),
+                // Busy for a moment.
+                (
+                    "b",
+                    &[
+                        mega_says(serde_json::json!(-3)),
+                        ResponseTemplate::new(500),
+                        mega_says(serde_json::json!([{"g": "https://gfs.mega.nz/b"}])),
+                    ],
+                ),
+            ],
+        )
+        .await;
+        let found = files_of(&server, &folder_link()).await.unwrap();
+        let none = |f: &HostFile| f.url.is_empty();
+        assert_eq!(
+            found.iter().map(none).collect::<Vec<_>>(),
+            [false, true, true, false, false]
+        );
+        assert_eq!(
+            outcomes(&found),
+            [
+                None,
+                Some(denied.clone()),
+                Some(HostError::NotFound),
+                None,
+                None
+            ]
+        );
+        assert_eq!(found[3].url, "https://gfs.mega.nz/b");
+        assert_eq!(
+            (asked(&server, "taken").await, asked(&server, "b").await),
+            (1, 3)
+        );
+        // Not one of them: that is the answer.
+        let server = folder_answering(
+            &["x", "y"],
+            &[
+                ("x", &[mega_says(serde_json::json!([-11]))]),
+                ("y", &[mega_says(serde_json::json!([{}]))]),
+            ],
+        )
+        .await;
+        assert_eq!(files_of(&server, &folder_link()).await, Err(denied));
+    }
+
+    #[tokio::test]
+    async fn a_mega_that_stays_busy_is_left_alone_for_now() {
+        let busy = &[mega_says(serde_json::json!([-3]))][..];
+        let server = folder_answering(
+            &["a", "p", "q", "r", "s"],
+            &[("p", busy), ("q", busy), ("r", busy)],
+        )
+        .await;
+        let found = files_of(&server, &folder_link()).await.unwrap();
+        let why = HostError::Refused(BUSY.into());
+        let why = || Some(why.clone());
+        assert_eq!(outcomes(&found), [None, why(), why(), why(), why()]);
+        assert_eq!(
+            (asked(&server, "p").await, asked(&server, "s").await),
+            (4, 0)
+        );
+    }
+
+    #[tokio::test]
+    async fn waiting_for_mega_ends_when_cancelled() {
+        let server =
+            folder_answering(&["p"], &[("p", &[mega_says(serde_json::json!([-3]))])]).await;
+        let soon = || {
+            let cancel = CancellationToken::new();
+            let other = cancel.clone();
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(200)).await;
+                other.cancel();
+            });
+            cancel
+        };
+        // In the pause before asking again.
+        let long = Duration::from_secs(60);
+        let answer = address(&server.uri(), &client(), "shared", "p", long, &soon()).await;
+        assert_eq!(answer, Err(HostError::Cancelled));
+        // And while a file's address is being asked for.
+        let slow = mega_says(serde_json::json!([])).set_delay(Duration::from_secs(60));
+        let server = folder_answering(&["p"], &[("p", &[slow])]).await;
+        let found = resolve_at(&server.uri(), &client(), &folder_link(), &soon()).await;
+        assert_eq!(found, Err(HostError::Cancelled));
+        for lost in [
+            HostError::Network("gone".into()),
+            HostError::Refused("HTTP 509".into()),
+        ] {
+            assert!(passing(&lost), "{lost:?}");
+        }
     }
 
     #[tokio::test]

@@ -76,9 +76,15 @@ impl Hooks for NoHooks {
 /// (an archive a minute apart, for up to four).
 const OFFLINE_RETRY_MS: i64 = 15_000;
 const OFFLINE_WAITS: u32 = 240;
-/// Nothing waits longer than a site may ask for. Whatever would has a clock that
-/// was set back since.
-const LONGEST_WAIT_MS: i64 = 5 * 60 * 1000;
+/// A Mega file over the free quota is asked for again after this long: the
+/// quota comes back within a few hours.
+const QUOTA_WAIT: Duration = Duration::from_secs(60 * 60);
+/// What an item says while it waits for that (the window knows these words).
+const MEGA_QUOTA: &str = "Mega's free transfer quota is used up for now; the download goes on \
+    when it resets, within a few hours";
+/// Nothing waits longer than that (a site asks for five minutes at most).
+/// Whatever would has a clock that was set back since.
+const LONGEST_WAIT_MS: i64 = QUOTA_WAIT.as_millis() as i64;
 
 /// Whether something waits until `at`.
 fn still_waits(at: Option<i64>, now: i64) -> bool {
@@ -3105,6 +3111,7 @@ impl Engine {
         let skip = !replace && options.conflict_action == ConflictAction::Skip;
         let mut skipped = 0;
         let mut refused = None;
+        let mut not_given = Vec::new();
         for (i, f) in files.iter().enumerate() {
             if cancel.is_cancelled() {
                 return Err(FetchError::Cancelled);
@@ -3142,6 +3149,15 @@ impl Engine {
                         return false;
                     }
                     let Ok(meta) = std::fs::symlink_metadata(&full) else {
+                        // An archive this item saved, unpacked and deleted is
+                        // here: fetched again after each wait, it would use up
+                        // the quota every time and never get further.
+                        let mine = state.hosted.get(me);
+                        if mine.is_some_and(|m| m.contains(&fold(&full)))
+                            && super::extract::is_unpacked(&full)
+                        {
+                            there = Some(f.size.unwrap_or(0));
+                        }
                         self.take(&mut state, &full, me, item);
                         return true;
                     };
@@ -3172,6 +3188,18 @@ impl Engine {
                 done += bytes;
                 continue;
             }
+            // The host would not say where this one is: the others are saved,
+            // then the item says why it is not complete (a reason that is worth
+            // another try before one that is not).
+            if let Some(why) = &f.refused {
+                not_given.push(name.clone());
+                if let Err(e) = unresolved(why.clone()) {
+                    if refused.as_ref().is_none_or(|r: &FetchError| !r.retryable()) {
+                        refused = Some(e);
+                    }
+                }
+                continue;
+            }
             let mut target = folder.join(&relative);
             let part = hosted_part_path(&target, link);
             progress.base.store(done, Ordering::Relaxed);
@@ -3192,12 +3220,14 @@ impl Engine {
                 // Dropbox has a page for what is not there any more.
                 FetchError::NotAFile if dropbox => FetchError::Status(404),
                 // Mega's free transfer quota is used up (per connection,
-                // reset within hours); the part is kept and resumed.
-                FetchError::Status(509) if f.mega.is_some() => FetchError::Network(
-                    "Mega's free transfer quota is used up for now; the download goes on \
-                         when it resets, within a few hours"
-                        .into(),
-                ),
+                // reset within hours): the item waits, without using up its
+                // attempts, and the part is kept and resumed.
+                FetchError::Status(509) if f.mega.is_some() => {
+                    if let Some((job, id)) = me.split_once('/') {
+                        self.with_item(job, id, |i| i.error = Some(MEGA_QUOTA.into()));
+                    }
+                    FetchError::RateLimited(QUOTA_WAIT)
+                }
                 // A captcha, or a file its owner has not shared.
                 FetchError::Status(401 | 403) => FetchError::Unusable(ONLY_BROWSER.into()),
                 other => other,
@@ -3282,6 +3312,13 @@ impl Engine {
                 .insert(fold(&target));
             self.maybe_extract(&target, item, options).await;
             done += bytes;
+        }
+        if !not_given.is_empty() {
+            let few: Vec<_> = not_given.iter().take(5).map(String::as_str).collect();
+            self.log.warn(
+                format!("{host} did not give {} files", not_given.len()),
+                Some(format!("{}: {}", item.label, few.join(", "))),
+            );
         }
         if let Some(e) = refused {
             return Err(e);
@@ -4175,6 +4212,9 @@ impl Engine {
                 if job.status != JobStatus::Paused {
                     return false;
                 }
+                for item in &mut job.items {
+                    lift_quota_wait(item);
+                }
                 job.status = if job.request.is_some() {
                     job.error = None;
                     JobStatus::Resolving
@@ -4220,6 +4260,12 @@ impl Engine {
             }
             JobAction::Retry => {
                 let job = &mut state.jobs[index];
+                // What waits for Mega's quota goes on at once, too. (That
+                // alone does not unpause a job.)
+                let mut lifted = false;
+                for item in &mut job.items {
+                    lifted |= lift_quota_wait(item);
+                }
                 let mut any = false;
                 for item in job
                     .items
@@ -4231,7 +4277,7 @@ impl Engine {
                 }
                 let rescan = job.request.is_some();
                 if !any && !rescan {
-                    return false;
+                    return lifted;
                 }
                 job.status = match job.status {
                     _ if rescan => JobStatus::Resolving,
@@ -4367,14 +4413,16 @@ impl Engine {
         let Some(item) = job.items.iter_mut().find(|i| i.id == item_id) else {
             return;
         };
-        if !matches!(
-            item.status,
-            ItemStatus::Failed | ItemStatus::Cancelled | ItemStatus::Skipped
-        ) {
-            return;
+        if !lift_quota_wait(item) {
+            if !matches!(
+                item.status,
+                ItemStatus::Failed | ItemStatus::Cancelled | ItemStatus::Skipped
+            ) {
+                return;
+            }
+            self.ask_again(item);
+            item.skip_reason = None;
         }
-        self.ask_again(item);
-        item.skip_reason = None;
         let lookup = job.status.finished() && reopen(job);
         state.dirty.insert(job_id.to_string());
         drop(state);
@@ -4431,6 +4479,17 @@ fn shares_of(job: &Job) -> Vec<CreatorShare> {
 /// A file as one site has it: another may have what this one lost.
 fn on_site(post: &PostRef, hash: &str) -> String {
     format!("{}:{hash}", split_service(&post.service).0.id())
+}
+
+/// Ends the long wait for Mega's quota when the user asks to go on: the
+/// connection may be another one by now. A wait a site asked for stays.
+fn lift_quota_wait(item: &mut Item) -> bool {
+    let waits = item.status == ItemStatus::Pending && item.error.as_deref() == Some(MEGA_QUOTA);
+    if waits {
+        item.error = None;
+        item.not_before = None;
+    }
+    waits
 }
 
 /// Puts an item back in the line, an archive with the files it lacks.
@@ -7173,6 +7232,7 @@ mod tests {
             headers: vec![],
             mega: None,
             guessed_name: false,
+            refused: None,
         }
     }
 
@@ -7242,6 +7302,40 @@ mod tests {
         assert!(said.contains(ONLY_BROWSER), "{said}");
         let saved = rig.out().join("A/Links/b.txt");
         assert_eq!(std::fs::read(saved).unwrap(), b"second");
+    }
+
+    /// A file the host would not even give an address for: the others are
+    /// saved, and the item is not done without it, unless it is here already.
+    #[tokio::test]
+    async fn a_file_the_host_keeps_back_fails_the_item_after_the_others() {
+        use crate::hosts::HostError;
+        let rig = rig().await;
+        rig.serve("/1", b"first").await;
+        let held = |name: &str, why: HostError| {
+            let mut file = hosted(name, "");
+            file.refused = Some(why);
+            file
+        };
+        let busy = HostError::Refused("Mega is busy, try later".into());
+        let gone = held("gone.txt", HostError::NotFound);
+        let first = hosted("a.txt", &format!("{}/1", rig.server.uri()));
+        let said = save(&rig, vec![gone.clone(), first.clone()]).await;
+        assert_eq!(said, "failed Status(404)");
+        assert_eq!(
+            std::fs::read(rig.out().join("A/Links/a.txt")).unwrap(),
+            b"first"
+        );
+        // What may work another time is what the item says.
+        let said = save(&rig, vec![gone, held("busy.txt", busy), first.clone()]).await;
+        assert_eq!(said, "failed Network(\"Mega is busy, try later\")");
+        put(&rig.out().join("A/Links/b.txt"), b"here");
+        rig.core
+            .store
+            .own(&rig.out().join("A/Links/b.txt"), "patreon:7:1")
+            .unwrap();
+        let mut here = held("b.txt", HostError::NotFound);
+        here.size = Some(4);
+        assert_eq!(save(&rig, vec![here, first]).await, "done 9");
     }
 
     #[tokio::test]
@@ -7661,12 +7755,151 @@ mod tests {
             "failed Disk(\"bad Mega key\")"
         );
         assert!(!at("key.txt").exists());
-        // Mega's quota says when to expect more.
+        // Over Mega's quota: a wait, not a failure.
         let over = mega("q.txt", "quota", hex::encode(key), None);
-        let failed = save(&rig, vec![over]).await;
-        assert!(failed.starts_with("failed Network(\"Mega"), "{failed}");
+        let waits = save(&rig, vec![over.clone()]).await;
+        assert_eq!(waits, "failed RateLimited(3600s)");
+        // It waits that long without using up attempts, and says why.
+        let kind = ItemKind::External {
+            url: "https://mega.nz/folder/x#k".into(),
+            host: crate::hosts::Host::Mega,
+        };
+        queue(&rig.core, "job", vec![item("links", kind)]);
+        assert_eq!(save(&rig, vec![over]).await, "failed RateLimited(3600s)");
+        let wait = Outcome::Failed(FetchError::RateLimited(QUOTA_WAIT));
+        rig.core.engine.settle("job", "links", wait);
+        let held = item_of(&rig.core, "job", "links");
+        assert_eq!((held.status, held.attempts), (ItemStatus::Pending, 0));
+        let why = held.error.unwrap();
+        assert!(
+            why.starts_with("Mega's free transfer quota is used up"),
+            "{why}"
+        );
+        let wake = rig.core.engine.next_wake().unwrap();
+        assert!((3590..=3600).contains(&wake.as_secs()), "{wake:?}");
+        rig.core.engine.pump();
+        assert!(active(&rig.core).is_empty());
         let other = hosted("q.txt", &format!("{}/quota", rig.server.uri()));
         assert_eq!(save(&rig, vec![other]).await, "failed Status(509)");
+    }
+
+    /// An archive that was unpacked and deleted is not fetched again while the
+    /// next one waits for Mega's quota: each try would use the quota up anew.
+    #[tokio::test]
+    async fn an_unpacked_archive_is_not_fetched_again_after_the_quota() {
+        use aes::cipher::{KeyIvInit, StreamCipher};
+        let rig = rig().await;
+        let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let options = zip::write::SimpleFileOptions::default();
+        writer.start_file("x.txt", options).unwrap();
+        std::io::Write::write_all(&mut writer, b"x").unwrap();
+        let mut secret = writer.finish().unwrap().into_inner();
+        ctr::Ctr128BE::<aes::Aes128>::new(&[7; 16].into(), &[9; 16].into())
+            .apply_keystream(&mut secret);
+        Mock::given(path("/b"))
+            .respond_with(ResponseTemplate::new(509))
+            .up_to_n_times(3)
+            .with_priority(1)
+            .mount(&rig.server)
+            .await;
+        rig.serve("/a", &secret).await;
+        rig.serve("/b", &secret).await;
+        let files = || {
+            ["a", "b"].map(|name| {
+                let mut file = hosted(
+                    &format!("{name}.zip"),
+                    &format!("{}/{name}", rig.server.uri()),
+                );
+                file.size = Some(secret.len() as u64);
+                file.mega = Some(crate::hosts::mega::FileKey {
+                    key: hex::encode([7; 16]),
+                    iv: hex::encode([9; 16]),
+                    mac: None,
+                });
+                file
+            })
+        };
+        let mut settings = rig.core.settings();
+        settings.extract_archives = "delete".into();
+        rig.core.apply_settings(settings).unwrap();
+        let first = || async {
+            let requests = rig.server.received_requests().await.unwrap();
+            requests.iter().filter(|r| r.url.path() == "/a").count()
+        };
+        let at = |name: &str| rig.out().join("A/Links").join(name);
+        for _ in 0..2 {
+            let told = save(&rig, files().to_vec()).await;
+            assert_eq!(told, "failed RateLimited(3600s)");
+            assert_eq!(first().await, 1);
+        }
+        assert!(at("a/x.txt").exists() && !at("a.zip").exists());
+        // Started again, the app no longer knows what the item placed: once
+        // more, and then never again.
+        *rig.core.engine.state.lock() = State::default();
+        for told in [
+            "failed RateLimited(3600s)",
+            &format!("done {}", 2 * secret.len()),
+        ] {
+            assert_eq!(save(&rig, files().to_vec()).await, told);
+            assert_eq!(first().await, 2);
+        }
+        // A folder of that name alone says nothing.
+        *rig.core.engine.state.lock() = State::default();
+        std::fs::create_dir_all(at("c")).unwrap();
+        let mut other = files()[0].clone();
+        other.name = "c.zip".into();
+        assert!(save(&rig, vec![other]).await.starts_with("done"));
+        assert!(at("c/x.txt").exists());
+    }
+
+    /// Someone who changed their connection need not sit the hour out.
+    #[tokio::test]
+    async fn resume_and_retry_end_the_wait_for_the_quota_and_no_other() {
+        let rig = rig().await;
+        let engine = &rig.core.engine;
+        let later = Some(now_ms() + 3_600_000);
+        let waiting = |id: &str, why: &str| {
+            let mut item = file(id, None);
+            item.not_before = later;
+            item.error = Some(why.into());
+            item
+        };
+        // One for the quota, one a site asked to wait.
+        let both = || {
+            vec![
+                waiting("quota.png", MEGA_QUOTA),
+                waiting("asked.png", "HTTP 429"),
+            ]
+        };
+        let lifted = |job: &str| {
+            let quota = item_of(&rig.core, job, "quota.png");
+            assert_eq!(item_of(&rig.core, job, "asked.png").not_before, later);
+            quota.not_before.is_none() && quota.error.is_none()
+        };
+        queue(&rig.core, "a", both());
+        engine.act("a", JobAction::Pause);
+        assert!(!lifted("a"));
+        engine.act("a", JobAction::Resume);
+        assert!(lifted("a"));
+        // Retry lifts it without anything that failed, and leaves a paused
+        // job paused.
+        for (job, pause) in [("b", false), ("c", true)] {
+            queue(&rig.core, job, both());
+            if pause {
+                engine.act(job, JobAction::Pause);
+            }
+            let before = engine.job(job).unwrap().status;
+            engine.act(job, JobAction::Retry);
+            assert!(lifted(job));
+            assert_eq!(engine.job(job).unwrap().status, before);
+        }
+        queue(&rig.core, "d", both());
+        engine.act_all(JobAction::Retry);
+        assert!(lifted("d"));
+        queue(&rig.core, "e", both());
+        engine.retry_item("e", "quota.png");
+        engine.retry_item("e", "asked.png");
+        assert!(lifted("e"));
     }
 
     #[tokio::test]

@@ -528,6 +528,26 @@ test.describe('on a computer', () => {
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'forest');
   });
 
+  test('a settings file sets a proxy, and never takes one away', async ({ page }) => {
+    const button = section(page, 'data').getByRole('button', { name: 'Import' });
+    await pick(page, 'C:\\settings.json');
+    const load = async (mode: string) => {
+      const text = JSON.stringify({ theme: 'forest', proxy: { mode, url: '' } });
+      await answer(page, { read_text_file: { value: text } });
+      await button.click();
+    };
+    // The system's proxy is one, too.
+    await load('none');
+    await sends(page, { theme: 'forest' });
+    await load('tor');
+    await sends(page, { theme: 'forest', proxy: { mode: 'tor', url: '' } });
+    // With Tor on, no file says otherwise.
+    const before = await times(page, 'update_settings');
+    await load('system');
+    await expect.poll(() => times(page, 'update_settings')).toBe(before + 1);
+    expect(await sent(page)()).toEqual({ theme: 'forest' });
+  });
+
   test('a backup is saved and restored', async ({ page }) => {
     const here = section(page, 'data');
     const save = here.getByRole('button', { name: 'Save backup' });

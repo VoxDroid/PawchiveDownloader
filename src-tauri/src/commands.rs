@@ -21,7 +21,7 @@ use crate::naming::template::{
     build_archive_path, build_file_path, validate_template, NameContext,
 };
 use crate::net::connection::{self, FoundProxy, Report};
-use crate::net::http::{user_agent, validate_proxy_url, ProxyMode, ProxySettings};
+use crate::net::http::{user_agent, validate_proxy_url, ProxyMode, ProxySettings, Route, ROUTE};
 use crate::net::system_proxy;
 use crate::pawchive::client::{interactive, ApiError, PostsPage};
 use crate::pawchive::types::{Creator, Older, Post};
@@ -209,6 +209,15 @@ pub fn export_settings<Rt: Runtime>(
     write_to(&app, &path, text.as_bytes())
 }
 
+/// Tor or a proxy set here stays when settings come from a file: without it the
+/// next request would go out directly, without a word. Nor does a file switch
+/// the system's proxy off.
+fn keep_proxy(next: &mut Settings, current: &Settings) {
+    if current.proxy != Default::default() || next.proxy.mode == ProxyMode::None {
+        next.proxy.clone_from(&current.proxy);
+    }
+}
+
 #[tauri::command(async)]
 pub fn import_settings<Rt: Runtime>(
     app: AppHandle<Rt>,
@@ -221,6 +230,7 @@ pub fn import_settings<Rt: Runtime>(
     let current = core.settings();
     let mut next = settings::merge(&current, &value);
     keep_usable_folder(&mut next, &current);
+    keep_proxy(&mut next, &current);
     let next = core.apply_settings(next)?;
     crate::app::emit(&app, "settings", &next);
     Ok(next)
@@ -1054,11 +1064,7 @@ pub fn import_backup<Rt: Runtime>(
             next.download_dir.clone_from(&current.download_dir);
         }
         keep_usable_folder(&mut next, &current);
-        // Tor or a proxy set here stays: without it the next request would
-        // go out directly, without a word.
-        if current.proxy != Default::default() {
-            next.proxy = current.proxy;
-        }
+        keep_proxy(&mut next, &current);
         core.apply_settings(next)?
     };
     crate::app::emit(&app, "settings", &next);
@@ -1152,13 +1158,18 @@ pub async fn check_media(core: State<'_, Core_>, url: String) -> R<MediaCheck> {
         .get(core.client.target(&url))
         .header("Range", "bytes=0-0")
         .timeout(std::time::Duration::from_secs(10));
-    match request.send().await {
-        Err(e) if e.is_connect() || e.is_timeout() => {
+    // Which media server the site sends it on to, as in the download.
+    let route = Route::avoiding(core.client.down_sites());
+    match ROUTE.scope(Arc::clone(&route), request.send()).await {
+        Err(e) if e.is_connect() || e.is_timeout() || route.stopped_before().is_some() => {
             // (Not when it is the connection that is lost.)
-            if core.client.site_answers(&url).await {
+            if route.stopped_before().is_none() && core.client.site_answers(&url).await {
+                let how_long = crate::jobs::transfer::MEDIA_DOWN_FOR;
                 core.client
-                    .mark_media_down(&url, crate::jobs::transfer::MEDIA_DOWN_FOR);
+                    .media_server_failed(&url, route.sent_to(), how_long);
             }
+            let sent_to = route.sent_to();
+            let host = sent_to.map_or(host, |to| crate::pawchive::client::host_key(to.as_str()));
             Ok(MediaCheck {
                 reachable: false,
                 host,
@@ -2380,6 +2391,29 @@ mod tests {
             "invalid-file"
         );
         rig.fail("import_settings", json!({ "path": "no-such.json" }));
+    }
+
+    /// A file can set a proxy where there is none, never take one away.
+    #[test]
+    fn no_file_weakens_the_proxy_or_tor() {
+        let rig = rig();
+        let file = text(&rig.dir.path().join("settings.json"));
+        let import = |proxy: Value| {
+            std::fs::write(&file, json!({ "proxy": proxy }).to_string()).unwrap();
+            rig.ok("import_settings", json!({ "path": &file }))["proxy"].clone()
+        };
+        let set = |mode: &str| {
+            let patch = json!({ "proxy": { "mode": mode, "url": "" } });
+            rig.ok("update_settings", json!({ "patch": patch }));
+        };
+        set("tor");
+        for mode in ["system", "none", "custom"] {
+            assert_eq!(import(json!({ "mode": mode }))["mode"], "tor", "{mode}");
+        }
+        // The system's proxy is one, too.
+        set("system");
+        assert_eq!(import(json!({ "mode": "none" }))["mode"], "system");
+        assert_eq!(import(json!({ "mode": "tor" }))["mode"], "tor");
     }
 
     #[test]
@@ -3860,6 +3894,28 @@ mod tests {
         assert_eq!(rig.ok("check_media", json!({ "url": down })), expected);
         assert_eq!(rig.ok("check_media", json!({ "url": down })), expected);
         assert!(rig.core.client.media_down(down).is_some());
+    }
+
+    /// Kemono and Coomer send a file's request on to one of their media
+    /// servers: the dead one is that server, never the site.
+    #[test]
+    fn a_dead_server_behind_a_redirect_is_named_not_the_site() {
+        let rig = rig();
+        let away = wiremock::ResponseTemplate::new(302)
+            .insert_header("Location", "http://127.0.0.1:1/x.jpg");
+        tauri::async_runtime::block_on(
+            wiremock::Mock::given(wiremock::matchers::path("/away.jpg"))
+                .respond_with(away)
+                .mount(&rig.server),
+        );
+        let url = format!("{}/away.jpg", rig.server.uri());
+        rig.core.client.note_site_ok(&url);
+        let expected = json!({ "reachable": false, "host": "127.0.0.1:1" });
+        // Once by trying it, then by what is remembered.
+        for _ in 0..2 {
+            assert_eq!(rig.ok("check_media", json!({ "url": url })), expected);
+        }
+        assert_eq!(rig.core.client.down_sites(), ["127.0.0.1:1"]);
     }
 
     #[test]

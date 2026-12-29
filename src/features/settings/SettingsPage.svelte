@@ -275,6 +275,11 @@
       ) {
         throw new Error('invalid');
       }
+      // Tor or a proxy set here stays, as when a backup is restored: without it
+      // the next request would go out directly, without a word. Nor does a file
+      // switch the system's proxy off.
+      const { mode, url } = app.settings.proxy;
+      if (mode !== 'system' || url || parsed.proxy?.mode === 'none') delete parsed.proxy;
       // What the backend kept after checking the file, not the file itself:
       // an unknown language or a missing filter would break the page.
       replaceSettings(await api.updateSettings(parsed));

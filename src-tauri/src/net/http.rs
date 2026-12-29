@@ -2,11 +2,14 @@
 //! from programs that are not browsers, and the site asks automated clients to
 //! identify themselves, so every request carries the app's own user agent.
 
+use std::sync::Arc;
 use std::time::Duration;
 
+use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 
 use super::system_proxy;
+use crate::pawchive::client::host_key;
 
 pub const CONTACT: &str = "izeno.contact@gmail.com";
 
@@ -84,6 +87,47 @@ fn redirect_allowed(from: &url::Url, to: &url::Url) -> bool {
     !crate::hosts::is_public_host(from) || crate::hosts::is_public_host(to)
 }
 
+/// Where one request is sent on to: a site sends a file's request on to one of
+/// its media servers, and a failed connection does not say which.
+#[derive(Debug)]
+pub struct Route {
+    /// Hosts the request is not sent on to: media servers that are down.
+    avoid: Vec<String>,
+    /// The address it was last sent on to.
+    to: Mutex<Option<url::Url>>,
+}
+
+tokio::task_local! {
+    /// The route of the request being made, for those who want to know it.
+    pub static ROUTE: Arc<Route>;
+}
+
+impl Route {
+    pub fn avoiding(hosts: Vec<String>) -> Arc<Self> {
+        Arc::new(Self {
+            avoid: hosts,
+            to: Mutex::new(None),
+        })
+    }
+
+    /// Where the request was sent on to, if it was.
+    pub fn sent_to(&self) -> Option<url::Url> {
+        self.to.lock().clone()
+    }
+
+    /// The host the request stopped before, being one to avoid.
+    pub fn stopped_before(&self) -> Option<String> {
+        let host = host_key(self.sent_to()?.as_str());
+        self.avoid.contains(&host).then_some(host)
+    }
+
+    /// Notes where the request is sent on to; false where it must not go.
+    fn goes_on(&self, to: &url::Url) -> bool {
+        *self.to.lock() = Some(to.clone());
+        !self.avoid.contains(&host_key(to.as_str()))
+    }
+}
+
 fn redirect_policy() -> reqwest::redirect::Policy {
     reqwest::redirect::Policy::custom(|attempt| {
         // The first URL is the one asked for, not a redirect.
@@ -94,10 +138,12 @@ fn redirect_policy() -> reqwest::redirect::Policy {
             .previous()
             .last()
             .is_none_or(|from| redirect_allowed(from, attempt.url()));
-        if allowed {
-            attempt.follow()
-        } else {
+        if !allowed {
             attempt.error("redirected from a public server to a local address")
+        } else if ROUTE.try_with(|route| route.goes_on(attempt.url())) == Ok(false) {
+            attempt.error("sent on to a media server that is down")
+        } else {
+            attempt.follow()
         }
     })
 }

@@ -1,8 +1,9 @@
-//! The proxy set in Windows. reqwest reads it too, but takes the common
-//! per-protocol form (`http=a:1;https=b:2`) for one broken address and then
-//! connects directly, so the app reads it itself.
+//! The proxy set in Windows or macOS. reqwest reads it too, but takes the
+//! common per-protocol form of Windows (`http=a:1;https=b:2`) for one broken
+//! address and never sees a SOCKS proxy of macOS, and then connects directly,
+//! so the app reads it itself.
 
-/// What Windows says about the proxy.
+/// What the system says about the proxy.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SystemProxy {
     pub url: String,
@@ -112,27 +113,143 @@ fn only_script(environment: bool, settings: Option<Internet>) -> bool {
     !environment && settings.is_some_and(|s| proxy_in(&s).is_none() && !s.script.trim().is_empty())
 }
 
-/// None when Windows has no proxy or the environment decides. Other systems
-/// are left to reqwest.
+/// What the Network settings of macOS hold about proxies: host and port of
+/// each kind that is switched on.
+#[cfg(any(target_os = "macos", test))]
+#[derive(Default)]
+struct Network {
+    https: Option<(String, Option<i32>)>,
+    socks: Option<(String, Option<i32>)>,
+    http: Option<(String, Option<i32>)>,
+    except: Vec<String>,
+    script: bool,
+}
+
+/// The proxy for the sites, chosen as on Windows: the https one, then SOCKS,
+/// then http. An error is an entry that cannot be used: nothing may go around
+/// it.
+#[cfg(any(target_os = "macos", test))]
+fn proxy_of(network: &Network) -> Option<Result<SystemProxy, String>> {
+    let kinds = [
+        (&network.https, "http"),
+        (&network.socks, "socks5h"),
+        (&network.http, "http"),
+    ];
+    let (scheme, host, port) = kinds.into_iter().find_map(|(entry, scheme)| {
+        let (host, port) = entry.as_ref()?;
+        let host = host.trim();
+        (!host.is_empty()).then_some((scheme, host, *port))
+    })?;
+    // (An IPv6 address is written without its brackets there.)
+    let mut url = match host {
+        h if h.contains("://") => h.to_string(),
+        h if h.matches(':').count() > 1 && !h.starts_with('[') => format!("{scheme}://[{h}]"),
+        h => format!("{scheme}://{h}"),
+    };
+    if let Some(port) = port {
+        url.push_str(&format!(":{port}"));
+    }
+    let except = parse_except(&network.except.join(";"));
+    Some(super::http::validate_proxy_url(&url).map(|()| SystemProxy { url, except }))
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn chosen_of(environment: bool, network: Option<Network>) -> Option<Result<SystemProxy, String>> {
+    if environment {
+        return None;
+    }
+    proxy_of(&network?)
+}
+
+/// Whether a setup script is all that macOS has.
+#[cfg(any(target_os = "macos", test))]
+fn only_script_of(environment: bool, network: Option<Network>) -> bool {
+    !environment && network.is_some_and(|n| proxy_of(&n).is_none() && n.script)
+}
+
+/// Reads the settings; only reads, nothing is ever changed.
+#[cfg(target_os = "macos")]
+fn network_settings() -> Option<Network> {
+    use system_configuration::core_foundation::array::CFArray;
+    use system_configuration::core_foundation::base::{CFType, TCFType};
+    use system_configuration::core_foundation::number::CFNumber;
+    use system_configuration::core_foundation::string::{CFString, CFStringRef};
+    use system_configuration::dynamic_store::SCDynamicStoreBuilder;
+    use system_configuration::sys::schema_definitions as keys;
+
+    let proxies = SCDynamicStoreBuilder::new("pawchive-downloader")
+        .build()?
+        .get_proxies()?;
+    let number = |key: CFStringRef| proxies.find(key)?.downcast::<CFNumber>()?.to_i32();
+    let text = |key: CFStringRef| Some(proxies.find(key)?.downcast::<CFString>()?.to_string());
+    let on = |key: CFStringRef| number(key) == Some(1);
+    let entry = |enabled, host, port| Some((text(host).filter(|_| on(enabled))?, number(port)));
+    // SAFETY: the names of the settings are constants of the system.
+    unsafe {
+        let except = proxies
+            .find(keys::kSCPropNetProxiesExceptionsList)
+            .and_then(|list| list.downcast::<CFArray>())
+            .map(|list| {
+                list.iter()
+                    .filter_map(|item| {
+                        let item = CFType::wrap_under_get_rule(*item);
+                        Some(item.downcast::<CFString>()?.to_string())
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        Some(Network {
+            https: entry(
+                keys::kSCPropNetProxiesHTTPSEnable,
+                keys::kSCPropNetProxiesHTTPSProxy,
+                keys::kSCPropNetProxiesHTTPSPort,
+            ),
+            socks: entry(
+                keys::kSCPropNetProxiesSOCKSEnable,
+                keys::kSCPropNetProxiesSOCKSProxy,
+                keys::kSCPropNetProxiesSOCKSPort,
+            ),
+            http: entry(
+                keys::kSCPropNetProxiesHTTPEnable,
+                keys::kSCPropNetProxiesHTTPProxy,
+                keys::kSCPropNetProxiesHTTPPort,
+            ),
+            except,
+            script: on(keys::kSCPropNetProxiesProxyAutoConfigEnable),
+        })
+    }
+}
+
+/// None when the system has no proxy or the environment decides. Systems other
+/// than Windows and macOS are left to reqwest.
 #[cfg(windows)]
 pub fn read() -> Option<Result<SystemProxy, String>> {
     chosen(environment_decides(), settings_at(INTERNET_SETTINGS))
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+pub fn read() -> Option<Result<SystemProxy, String>> {
+    chosen_of(environment_decides(), network_settings())
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn read() -> Option<Result<SystemProxy, String>> {
     let _ = environment_decides;
     None
 }
 
-/// Windows is told to run a script that picks the proxy, which the app cannot
-/// do; with no other proxy set it connects directly.
+/// The system is told to run a script that picks the proxy, which the app
+/// cannot do; with no other proxy set it connects directly.
 pub fn uses_script() -> bool {
     #[cfg(windows)]
     {
         only_script(environment_decides(), settings_at(INTERNET_SETTINGS))
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        only_script_of(environment_decides(), network_settings())
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     false
 }
 
@@ -181,6 +298,88 @@ mod tests {
         assert!(only("all_proxy", "socks5://a:1"));
         assert!(!only("HTTP_PROXY", ""));
         assert!(!only("NO_PROXY", "a"));
+    }
+
+    fn entry(host: &str, port: i32) -> Option<(String, Option<i32>)> {
+        Some((host.into(), Some(port)))
+    }
+
+    #[test]
+    fn takes_the_proxy_macos_has_switched_on() {
+        let read = |network: Network| chosen_of(false, Some(network));
+        let url = |network: Network| read(network).map(|r| r.map(|p| p.url));
+        let all = || Network {
+            https: entry("secure", 1),
+            socks: entry("tunnel", 2),
+            http: entry("plain", 3),
+            except: vec!["*.local".into(), "169.254/16".into(), "corp.example".into()],
+            script: true,
+        };
+        let expected = SystemProxy {
+            url: "http://secure:1".into(),
+            except: "local,169.254/16,corp.example".into(),
+        };
+        assert_eq!(read(all()), Some(Ok(expected)));
+        // Only a SOCKS proxy, as for Tor or `ssh -D`: it is used.
+        let socks = Network {
+            https: None,
+            ..all()
+        };
+        assert_eq!(url(socks), Some(Ok("socks5h://tunnel:2".into())));
+        let http = Network {
+            https: entry(" ", 1),
+            socks: None,
+            ..all()
+        };
+        assert_eq!(url(http), Some(Ok("http://plain:3".into())));
+        for (host, port, written) in [
+            ("::1", Some(9050), "socks5h://[::1]:9050"),
+            ("[::1]", Some(9050), "socks5h://[::1]:9050"),
+            ("socks5://near", Some(1080), "socks5://near:1080"),
+            ("near", None, "socks5h://near"),
+        ] {
+            let network = Network {
+                socks: Some((host.into(), port)),
+                ..Network::default()
+            };
+            assert_eq!(url(network), Some(Ok(written.into())), "{host}");
+        }
+        // One that cannot be used is an error, never a direct connection.
+        let odd = Network {
+            socks: entry("two words", 1),
+            ..Network::default()
+        };
+        assert!(matches!(read(odd), Some(Err(_))));
+        assert_eq!(read(Network::default()), None);
+        assert_eq!(chosen_of(false, None), None);
+        assert_eq!(chosen_of(true, Some(all())), None);
+    }
+
+    #[test]
+    fn a_setup_script_of_macos_counts_only_without_another_proxy() {
+        let script = || Network {
+            script: true,
+            ..Network::default()
+        };
+        assert!(only_script_of(false, Some(script())));
+        let proxied = Network {
+            socks: entry("tunnel", 2),
+            ..script()
+        };
+        assert!(!only_script_of(false, Some(proxied)));
+        assert!(!only_script_of(false, Some(Network::default())));
+        assert!(!only_script_of(true, Some(script())));
+        assert!(!only_script_of(false, None));
+    }
+
+    /// Only reads: the settings of this computer are never changed.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn reads_the_settings_of_this_mac() {
+        let environment = environment_decides();
+        assert_eq!(read(), chosen_of(environment, network_settings()));
+        let script = only_script_of(environment, network_settings());
+        assert_eq!(uses_script(), script);
     }
 
     #[cfg(windows)]

@@ -26,6 +26,26 @@ All notable changes to Pawchive Downloader. The format follows
 - When looking through a creator broke off, the files found by then stayed in the
   queue for ever. They are downloaded now.
 - "Retry failed" no longer starts downloads you paused.
+- A Google Drive file with a name in Japanese, Chinese, Korean, Russian or with
+  accents was saved as "file-1", without an ending. It keeps its name now.
+- Google Drive links shared before 2021 failed although they open in a browser.
+  The key in such a link is used now.
+- A Mega link to a folder inside a shared folder downloaded the whole share, and
+  a link to a file inside such a folder was skipped as empty.
+- One file that Mega would not give made a whole shared folder fail, or was left
+  out without a word. The other files are saved now, and the download says why it
+  is not complete.
+- When Mega's free transfer limit was used up, a download gave up after an hour
+  or two. It waits for the limit to reset now, without fetching the archives it
+  has unpacked again. After changing your connection, pause and resume to try
+  at once.
+- One Kemono or Coomer media server that did not answer made every other file of
+  the site fail for five minutes. Only the files on that server do now.
+- On macOS, a SOCKS proxy set in System Settings was ignored and the app
+  connected directly. It goes through it now, also when only the web (HTTP) proxy
+  is set, and the connection check says when a setup script is all there is.
+- Loading settings from a file could switch Tor or your proxy off without saying
+  so. The proxy set in the app stays now.
 - A list opened in a dialog, like the file sizes in the file filters, showed behind it
   and could not be clicked. Tips show over dialogs, too.
 - "Downloaded" and "opened" marks are up to date on pages you return to, and when a
