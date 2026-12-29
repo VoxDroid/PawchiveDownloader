@@ -1505,7 +1505,7 @@ async fn finds_and_restores_deleted_files() {
         .find(|p| p.to_string_lossy().ends_with("lost.png"))
         .unwrap();
     std::fs::remove_file(&lost).unwrap();
-    let report = library::check(&env.core.store.list_known_files());
+    let report = library::check(&env.core.store.list_known_files(), &[]);
     assert_eq!((report.checked, report.missing_files), (2, 1));
     assert_eq!(report.posts[0].post, "patreon:7:601");
     library::forget(&env.core.store, &report.posts).unwrap();
@@ -1519,7 +1519,7 @@ async fn finds_and_restores_deleted_files() {
     );
     assert!(lost.exists());
     assert_eq!(
-        library::check(&env.core.store.list_known_files()).missing_files,
+        library::check(&env.core.store.list_known_files(), &[]).missing_files,
         0
     );
 }
