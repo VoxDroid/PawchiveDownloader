@@ -26,6 +26,7 @@ Linux, Android System WebView on Android) and talks to the core through typed co
                                              |-- words.rs         the words of saved posts
                                              |-- index.rs         words.db, for the Library's search
                                              |-- library.rs       statistics, missing-file check
+                                             |-- addons/tags/     AI tags for the Library
                                              |-- organize.rs      Tools: organize or remember downloaded files, undo
                                              |-- health.rs        Tools: check saved files, repair damaged ones
                                              |-- moving.rs        Tools: move creators to another site
@@ -161,6 +162,18 @@ Japanese and Chinese, too. All of this is in `words.db` (**`index.rs`**), beside
 the library and not in it: it can be made again (what the site gave when a post
 is planned the next time), and the check of the library at
 the start stays quick.
+**`addons/tags/`** puts simple tags on saved pictures with a model the user
+fetched (WD ViT tagger v3, one ONNX file, pinned by its hash), worked out in
+the app on a low-priority thread of its own. The calculation (`model.rs`) reads
+the tensors at places compiled in by `scripts/tagger/offsets.mjs`, and
+`filter.rs` is the one way from scores to tags: only the tags of
+`scripts/tagger/allow.txt` can come out, and a picture gets none when in doubt
+(signs of a young character together with anything not clearly harmless, a
+photo, more than one frame, a very long or small picture). The lists are
+turned into output numbers by `scripts/tagger/tables.mjs`, and a test pins
+everything that decides to the rules number. The tags are kept in `aitags.db`,
+by the pictures' contents.
+
 Videos are served in byte ranges (at most 4 MB per answer), so they start and
 seek without being read whole. Thumbnails are made on first request with the
 `image` crate (on Android by its own decoders, `Pictures.kt`), by up to half the processor's cores at a time (two to six),

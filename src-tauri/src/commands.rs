@@ -620,36 +620,9 @@ pub async fn library_media<Rt: Runtime>(
     app: AppHandle<Rt>,
     core: State<'_, Core_>,
 ) -> R<crate::gallery::Gallery> {
-    let files = core.store.list_known_files_with_time();
-    let history = core.store.list_history();
-    let known: Vec<(String, String, String)> = core
-        .store
-        .list_watch()
-        .into_iter()
-        .map(|w| (w.service, w.creator_id, w.name))
-        .collect();
-    // The download folder and the folders of past downloads (an earlier
-    // download folder, say) are scanned for what the library does not know.
-    let mut candidates = vec![PathBuf::from(core.settings().download_dir)];
-    candidates.extend(
-        history
-            .iter()
-            .filter(|h| !h.folder.is_empty())
-            .map(|h| PathBuf::from(&h.folder)),
-    );
     let store = core.inner().clone();
     let mut gallery = tauri::async_runtime::spawn_blocking(move || {
-        seam!("gallery", candidates[0].display());
-        let index = &store.store.index;
-        let mut look = crate::gallery::look(&crate::gallery::roots(candidates));
-        look.open_archives(index);
-        let sizes = crate::gallery::Sizes::of(&look);
-        look.own(&files, |path| store.store.owner_of(path));
-        let found = (&look.media[..], &look.texts[..]);
-        let mut gallery =
-            crate::gallery::build_with(&files, &history, &known, found, |p| sizes.get(p));
-        crate::gallery::name_posts(&mut gallery, &index.details());
-        gallery
+        crate::gallery::of_library(&store.store, store.settings().download_dir)
     })
     .await
     .map_err(|e| e.to_string())?;

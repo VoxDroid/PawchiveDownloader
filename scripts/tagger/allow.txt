@@ -1,0 +1,34 @@
+# hair color
+blonde_hair brown_hair black_hair blue_hair white_hair pink_hair grey_hair purple_hair red_hair green_hair orange_hair aqua_hair multicolored_hair gradient_hair
+# hair style
+long_hair short_hair medium_hair curly_hair wavy_hair ponytail twintails braid
+# eye color
+blue_eyes red_eyes brown_eyes green_eyes purple_eyes yellow_eyes pink_eyes aqua_eyes grey_eyes orange_eyes black_eyes
+# fantasy
+horns wings halo pointy_ears cat_ears rabbit_ears fox_ears wolf_ears dog_ears horse_ears angel_wings demon_wings fairy_wings dragon_wings dragon robot mecha magic magic_circle monster
+# clothing
+hat baseball_cap beret witch_hat top_hat straw_hat sun_hat santa_hat cowboy_hat crown tiara helmet hood glasses sunglasses mask scarf gloves cape cloak coat raincoat jacket hoodie sweater kimono yukata armor boots spacesuit
+# accessories
+earrings necklace hair_flower headphones
+# places
+outdoors indoors city cityscape street building skyscraper house castle ruins church shrine torii bridge balcony rooftop kitchen library cafe train_station train_interior garden park field flower_field forest bamboo_forest mountain desert cave beach ocean lake river waterfall underwater space graveyard
+# sky and weather
+sky blue_sky cloud cloudy_sky night night_sky starry_sky sunset sunrise sun moon full_moon crescent_moon shooting_star rainbow rain snow snowing fog wind lightning
+# seasons and feasts
+spring_(season) summer autumn winter autumn_leaves cherry_blossoms christmas christmas_tree halloween jack-o'-lantern fireworks summer_festival
+# plants
+flower rose sunflower lily_(flower) spider_lily tree palm_tree bamboo grass leaf maple_leaf mushroom cactus petals bouquet
+# animals
+cat dog bird rabbit fox wolf horse bear fish butterfly owl crow penguin eagle deer mouse panda tiger lion snake whale dolphin octopus jellyfish goldfish seagull dinosaur unicorn eastern_dragon
+# food and drink
+food cake cupcake ice_cream cookie bread ramen pizza fruit apple strawberry orange_(fruit) lemon peach watermelon pumpkin chocolate macaron tea coffee
+# objects
+book umbrella lantern paper_lantern candle lamp lamppost clock camera computer window door bookshelf mirror gift balloon broom telescope campfire fire snowman fountain seashell crystal
+# music
+instrument guitar electric_guitar bass_guitar piano violin
+# vehicles
+car motorcycle bicycle train boat ship airplane spacecraft
+# activities
+reading cooking painting_(action) dancing singing fishing
+# drawing
+comic 4koma sketch lineart monochrome traditional_media watercolor_(medium) no_humans scenery animal_focus
