@@ -440,6 +440,8 @@ fn wire<R: Runtime>(handle: &tauri::AppHandle<R>, core: &Arc<Core>) {
             &serde_json::json!({ "newCount": count, "checking": checking }),
         );
     }));
+    let lists_handle = handle.clone();
+    core.set_on_lists(Arc::new(move || app::emit(&lists_handle, "lists", &())));
     let queue_handle = handle.clone();
     core.set_on_queue(Arc::new(move |status| {
         app::emit(&queue_handle, "queue", &status);
@@ -960,6 +962,7 @@ mod tests {
         let logs = events(&app, "log");
         let queue = events(&app, "queue");
         let watch = events(&app, "watch");
+        let lists = events(&app, "lists");
         wire(app.handle(), &core);
         assert!(app.try_state::<Arc<Core>>().is_some(), "for the commands");
 
@@ -967,6 +970,8 @@ mod tests {
         assert_eq!(logs.try_recv().unwrap()["message"], "hello window");
         core.set_when_done(power::WhenDone::Quit);
         assert_eq!(queue.try_recv().unwrap()["whenDone"], "quit");
+        core.lists_changed();
+        assert_eq!(lists.try_recv().unwrap(), serde_json::Value::Null);
         core.watcher.add("patreon", "7", None, "Aster").unwrap();
         assert_eq!(
             watch.try_recv().unwrap(),

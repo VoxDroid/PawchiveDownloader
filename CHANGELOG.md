@@ -11,6 +11,11 @@ All notable changes to Pawchive Downloader. The format follows
 - **Six more languages**: Filipino, Traditional Chinese, Italian, Indonesian,
   Vietnamese and Thai. That makes fifteen, all of them complete: the app, its tray and
   its notifications, and the messages of the Android app.
+- **Stop watching from the browser extension**: a creator or tag you unwatch there
+  is unwatched in the app, too. Downloaded files, history and favorites stay. This
+  needs an extension that can do it.
+- **Your favorites on a site** can be added to the app's favorites from the browser
+  extension. Favorites you have already are not changed.
 
 ### Fixed
 

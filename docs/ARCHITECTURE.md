@@ -197,7 +197,9 @@ reads them, `writer.rs` lays out the pages); it only reads the sources.
 **`bridge.rs`** is the browser extension's server on `127.0.0.1`, off until
 turned on in Settings: extension origins and a loopback Host only, a pairing
 code that works once and is withdrawn after five wrong tries, hashed tokens,
-and downloads always into the folder from Settings. See [BRIDGE.md](BRIDGE.md).
+and downloads always into the folder from Settings. It also adds to and takes
+from the watchlist and adds favorites; a `lists` event then makes the open pages
+read them again. See [BRIDGE.md](BRIDGE.md).
 
 **`app.rs`** is the desktop shell: the tray menu, close-to-tray, notifications
 (translated into every language on the Rust side), taskbar progress and a

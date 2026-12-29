@@ -87,6 +87,8 @@ pub struct Core {
     on_queue: RwLock<Option<OnQueue>>,
     /// Quits the app (for the when-done action).
     on_quit: RwLock<Option<OnQuit>>,
+    /// Told when the browser extension changed the watchlist or favorites.
+    on_lists: RwLock<Option<OnLists>>,
 }
 
 #[derive(Default)]
@@ -97,6 +99,7 @@ pub struct Reading {
 
 pub type OnQueue = Arc<dyn Fn(QueueStatus) + Send + Sync>;
 pub type OnQuit = Arc<dyn Fn() + Send + Sync>;
+pub type OnLists = Arc<dyn Fn() + Send + Sync>;
 
 /// What the queue is waiting for, and what happens when it is done.
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
@@ -359,6 +362,7 @@ impl Core {
             storage_missing: Default::default(),
             on_queue: RwLock::new(None),
             on_quit: RwLock::new(None),
+            on_lists: RwLock::new(None),
         }))
     }
 
@@ -415,6 +419,18 @@ impl Core {
 
     pub fn set_on_quit(&self, f: OnQuit) {
         *self.on_quit.write() = Some(f);
+    }
+
+    pub fn set_on_lists(&self, f: OnLists) {
+        *self.on_lists.write() = Some(f);
+    }
+
+    /// The watchlist or the favorites were changed from outside the window,
+    /// which may show them.
+    pub fn lists_changed(&self) {
+        if let Some(f) = self.on_lists.read().clone() {
+            f();
+        }
     }
 
     pub fn queue_status(&self) -> QueueStatus {
