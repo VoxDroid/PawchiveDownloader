@@ -2,6 +2,7 @@
 //! tests can drive the real engine against a mock server.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -10,6 +11,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::inside::Media;
 use crate::jobs::engine::{now_ms, Engine, Hold};
+use crate::jobs::model::{ItemStatus, JobStatus};
 use crate::logs::{Level, Logger};
 use crate::net::http::{blocked_client, build_client};
 use crate::net::limiter::{RateLimitPolicy, SiteLimiter};
@@ -79,6 +81,8 @@ pub struct Core {
     fast_timing: bool,
     pub awake: KeepAwake,
     after: parking_lot::Mutex<After>,
+    /// Access to shared storage was missing when last asked (Android).
+    storage_missing: AtomicBool,
     /// Told whenever the queue status changes (the app emits it).
     on_queue: RwLock<Option<OnQueue>>,
     /// Quits the app (for the when-done action).
@@ -352,6 +356,7 @@ impl Core {
             awake: KeepAwake::default(),
             bridge: Arc::new(crate::bridge::Bridge::default()),
             after: Default::default(),
+            storage_missing: Default::default(),
             on_queue: RwLock::new(None),
             on_quit: RwLock::new(None),
         }))
@@ -377,6 +382,31 @@ impl Core {
         tokio::spawn(Arc::clone(&self.engine).run());
         tokio::spawn(Arc::clone(&self.watcher).run(self.cancel.clone()));
         tokio::spawn(Arc::clone(self).guard(finished));
+    }
+
+    /// What Android answered about access to shared storage. The queue also
+    /// runs without it, and every file it writes is refused: those go back in
+    /// the queue as soon as the access is there again.
+    pub fn storage_seen(&self, granted: bool) {
+        if self.storage_missing.swap(!granted, Ordering::SeqCst) && granted {
+            self.retry_refused();
+        }
+    }
+
+    fn retry_refused(&self) {
+        for job in self.engine.summaries() {
+            // (What was cancelled stays so.)
+            if job.status == JobStatus::Cancelled || job.stats.failed == 0 {
+                continue;
+            }
+            for item in self.engine.items(&job.id) {
+                if item.status == ItemStatus::Failed
+                    && item.error.as_deref() == Some("permission denied")
+                {
+                    self.engine.retry_item(&job.id, &item.id);
+                }
+            }
+        }
     }
 
     pub fn set_on_queue(&self, f: OnQueue) {
@@ -854,7 +884,7 @@ mod tests {
         }
     }
 
-    use crate::jobs::model::{JobRequest, PostRef};
+    use crate::jobs::model::{Job, JobOptions, JobRequest, PostRef};
     use crate::net::http::ProxyMode;
     use crate::testing::*;
     use serde_json::json;
@@ -901,6 +931,50 @@ mod tests {
             fast_timing: true,
         })
         .unwrap()
+    }
+
+    #[test]
+    fn files_refused_for_want_of_access_go_back_once_it_is_there() {
+        let rig = rig();
+        let core = &rig.core;
+        let options = JobOptions::from_settings(&core.settings(), &Default::default());
+        let item = |id: &str, error: &str| {
+            json!({
+                "id": id, "label": id, "path": id, "status": "failed", "error": error,
+                "post": { "service": "patreon", "creatorId": "7", "postId": "1" },
+                "attempts": 1, "bytes": 0, "totalBytes": 0, "kind": "text", "text": "",
+            })
+        };
+        let job = |status: &str| -> Job {
+            serde_json::from_value(json!({
+                "id": status, "createdAt": 0, "finishedAt": 1, "title": status,
+                "subtitle": "", "creator": null, "status": status, "options": options,
+                "postCount": 1, "refs": [],
+                "items": [item("refused", "permission denied"), item("other", "HTTP 404")],
+            }))
+            .unwrap()
+        };
+        core.store
+            .save_jobs(&[job("failed"), job("paused"), job("cancelled")])
+            .unwrap();
+        core.engine.restore();
+        let items = |job: &str| -> Vec<ItemStatus> {
+            core.engine.items(job).iter().map(|i| i.status).collect()
+        };
+        let as_before = [ItemStatus::Failed, ItemStatus::Failed];
+        // Access that was never missing changes nothing, nor does its loss.
+        core.storage_seen(true);
+        core.storage_seen(false);
+        core.storage_seen(false);
+        assert_eq!(items("failed"), as_before);
+        core.storage_seen(true);
+        let one_back = [ItemStatus::Pending, ItemStatus::Failed];
+        assert_eq!(items("failed"), one_back);
+        assert_eq!(core.engine.job("failed").unwrap().status, JobStatus::Queued);
+        // A paused job stays paused, a cancelled one is left alone.
+        assert_eq!(items("paused"), one_back);
+        assert_eq!(core.engine.job("paused").unwrap().status, JobStatus::Paused);
+        assert_eq!(items("cancelled"), as_before);
     }
 
     #[test]

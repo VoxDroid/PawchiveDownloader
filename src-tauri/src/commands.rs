@@ -2065,23 +2065,29 @@ pub fn finish_setup(core: State<'_, Core_>) -> R<()> {
 #[tauri::command]
 pub async fn storage_access<Rt: Runtime>(app: AppHandle<Rt>) -> R<bool> {
     #[cfg(target_os = "android")]
-    return crate::android::storage_granted(shell_app(&app)?).await;
+    let granted = crate::android::storage_granted(shell_app(&app)?).await?;
     #[cfg(not(target_os = "android"))]
-    {
-        let _ = app;
-        Ok(true)
-    }
+    let granted = true;
+    storage_answered(&app, granted);
+    Ok(granted)
 }
 
 /// Asks Android for access to shared storage; true once it is granted.
 #[tauri::command]
 pub async fn request_storage_access<Rt: Runtime>(app: AppHandle<Rt>) -> R<bool> {
     #[cfg(target_os = "android")]
-    return crate::android::request_storage(shell_app(&app)?).await;
+    let granted = crate::android::request_storage(shell_app(&app)?).await?;
     #[cfg(not(target_os = "android"))]
-    {
-        let _ = app;
-        Ok(true)
+    let granted = true;
+    storage_answered(&app, granted);
+    Ok(granted)
+}
+
+/// The core keeps what it was last: files refused while access was missing go
+/// back in the queue once it is there.
+fn storage_answered<Rt: Runtime>(app: &AppHandle<Rt>, granted: bool) {
+    if let Some(core) = tauri::Manager::try_state::<Core_>(app) {
+        core.storage_seen(granted);
     }
 }
 
