@@ -6,6 +6,11 @@ All notable changes to Pawchive Downloader. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- A Google Drive file with a name in Japanese, Chinese, Korean, Russian or with
+  accents was saved as "file-1", without an ending. It keeps its name now.
+
 ## [2.6.0] - 2026-12-29
 
 ### Added

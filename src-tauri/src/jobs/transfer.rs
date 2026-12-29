@@ -448,8 +448,11 @@ impl Fetcher {
         }
         // Media servers never send HTML for a file; when one does it is an
         // error page or a login wall, which must not be saved as the file.
-        let offered =
-            header("content-disposition").and_then(|h| crate::hosts::disposition_name(&h));
+        // (Read from its bytes: Google Drive writes the name in plain UTF-8,
+        // which is no header text to `to_str`.)
+        let offered = headers
+            .get("content-disposition")
+            .and_then(|v| crate::hosts::disposition_name(&String::from_utf8_lossy(v.as_bytes())));
         let html =
             header("content-type").is_some_and(|t| t.to_ascii_lowercase().starts_with("text/html"));
         let lower = name.to_ascii_lowercase();
@@ -1097,6 +1100,32 @@ mod tests {
         assert_eq!(done, Ok((6, None)));
         assert_eq!(std::fs::read(&part).unwrap(), b"abcdef");
         assert_eq!(progress.get(), (6, 6));
+    }
+
+    #[tokio::test]
+    async fn a_name_written_in_plain_utf8_is_read() {
+        let name = "セット é.zip";
+        let value = format!("attachment; filename=\"{name}\"");
+        let value = reqwest::header::HeaderValue::from_bytes(value.as_bytes()).unwrap();
+        let server = answering(
+            wiremock::ResponseTemplate::new(200)
+                .insert_header("content-disposition", value)
+                .set_body_bytes(b"abc".to_vec()),
+        )
+        .await;
+        let dir = tempfile::tempdir().unwrap();
+        let done = fetcher(0)
+            .fetch_with(
+                &server.uri(),
+                &dir.path().join("f.part"),
+                "file-1",
+                &[],
+                None,
+                &Progress::default(),
+                &CancellationToken::new(),
+            )
+            .await;
+        assert_eq!(done, Ok((3, Some(name.to_string()))));
     }
 
     #[tokio::test]
