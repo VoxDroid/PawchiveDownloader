@@ -479,6 +479,62 @@ async fn fetches_preview_only_files_through_relay_links() {
     }
 }
 
+/// Two post-page lookups used to take both slots, delaying the direct file
+/// until at least one lookup came back. Keep the page waiting for this test.
+#[tokio::test(flavor = "multi_thread")]
+async fn fair_queue_finishes_a_file_during_a_slow_relay_lookup() {
+    let env = env().await;
+    {
+        let mut s = env.core.settings.write();
+        s.concurrency = 2;
+        s.preview_only = PreviewOnlyAction::Relay;
+        s.verify_hashes = true;
+    }
+    let a = Fixture::new("a.mp4", 512, 4);
+    let b = Fixture::new("b.mp4", 512, 5);
+    let direct = Fixture::new("ready.png", 1024, 6);
+    env.mount_creator(vec![json!({
+        "id": "105", "user": "7", "service": "patreon", "title": "Mixed",
+        "attachments": [
+            { "name": a.name, "path": a.path(), "preview_only": true },
+            { "name": b.name, "path": b.path(), "preview_only": true },
+            direct.api()
+        ]
+    })])
+    .await;
+    let page = "/patreon/user/7/post/105";
+    Mock::given(path(page))
+        .respond_with(ResponseTemplate::new(200).set_delay(Duration::from_secs(90)))
+        .mount(&env.server)
+        .await;
+    env.serve(&direct).await;
+    let engine = &env.core.engine;
+    let id = engine.create(refs_request("105", no_text()));
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let requests = env.server.received_requests().await.unwrap();
+            let looking = requests.iter().any(|r| r.url.path() == page);
+            let items = engine.items(&id);
+            // With the direct file saved, both slots now belong to the
+            // outstanding lookups. The scheduler may need a turn to refill.
+            let active = items
+                .iter()
+                .filter(|i| i.status == ItemStatus::Active)
+                .count();
+            if looking && active == 2 && items.iter().any(|i| i.status == ItemStatus::Done) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("direct transfer completed while a lookup was waiting");
+    let files = files_under(&env.out());
+    assert_eq!(files.len(), 1);
+    assert_eq!(std::fs::read(&files[0]).unwrap(), direct.bytes);
+    env.core.shutdown();
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn writes_one_zip_archive_per_post() {
     let env = env().await;

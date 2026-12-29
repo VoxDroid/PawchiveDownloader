@@ -398,18 +398,22 @@ impl Item {
     pub fn is_open(&self) -> bool {
         matches!(self.status, ItemStatus::Pending | ItemStatus::Active)
     }
-    /// Whether it needs a temporary link of the site, which is gone after a
-    /// while: such files are downloaded before all others.
+    /// Whether a file still needs a temporary link, even if none is live.
     pub fn is_temporary(&self) -> bool {
+        self.has_relay(|_| true)
+    }
+
+    pub fn has_relay(&self, matches: impl Fn(&FileSource) -> bool) -> bool {
+        let wanted = |source: &FileSource| source.relay && matches(source);
         match &self.kind {
-            ItemKind::File { source, .. } => source.relay,
-            ItemKind::Zip { entries, .. } => entries.iter().any(|e| {
-                let relay = e.source.as_ref().is_some_and(|s| s.relay);
-                relay && !e.fetched && !e.failed
-            }),
+            ItemKind::File { source, .. } => wanted(source),
+            ItemKind::Zip { entries, .. } => entries
+                .iter()
+                .any(|e| !e.fetched && !e.failed && e.source.as_ref().is_some_and(wanted)),
             _ => false,
         }
     }
+
     pub fn hash(&self) -> Option<&str> {
         match &self.kind {
             ItemKind::File { hash, .. } => hash.as_deref(),

@@ -197,17 +197,40 @@ struct Active {
     work: Work,
 }
 
+/// Only a usable relay URL is in danger of expiring. A missing or stale
+/// one needs a post lookup, which may not turn up a download at all.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Lane {
+    Regular,
+    Live,
+    Lookup,
+}
+
+impl Lane {
+    fn of(item: &Item, now: i64) -> Self {
+        if !item.is_temporary() {
+            Self::Regular
+        } else if item.has_relay(|s| s.url.as_deref().is_some_and(|u| is_live_relay(u, now))) {
+            Self::Live
+        } else {
+            Self::Lookup
+        }
+    }
+}
+
 /// What a transfer is at. No other download is at the same meanwhile: it finds
 /// it saved, once it is its turn.
 struct Work {
+    lane: Lane,
     job_id: String,
     post: PostRef,
     hashes: Vec<String>,
 }
 
 impl Work {
-    fn of(job_id: &str, item: &Item) -> Self {
+    fn of(job_id: &str, item: &Item, lane: Lane) -> Self {
         Self {
+            lane,
             job_id: job_id.to_string(),
             post: item.post.clone(),
             hashes: item.hashes().into_iter().map(str::to_string).collect(),
@@ -235,6 +258,8 @@ struct Saved {
 
 #[derive(Default)]
 struct State {
+    /// Alternate between relay and regular work when there is only one slot.
+    prefer_regular: bool,
     jobs: Vec<Job>,
     /// Keyed by `job_id/item_id`.
     active: HashMap<String, Active>,
@@ -2149,21 +2174,69 @@ impl Engine {
         // What is being fetched: another post that has it, too, copies it then.
         let mut fetching: Vec<String> =
             (state.active.values().flat_map(|a| a.work.hashes.clone())).collect();
-        // Files the site has only for a while go before all others, whichever
-        // download they are in: they may be gone by the time it is their turn.
-        'jobs: for temporary in [true, false] {
-            for job in state.jobs.iter_mut().filter(|j| runnable(j)) {
+        // Count transfers already in flight, including those from earlier
+        // calls. Reserve one place for regular work, give live links the
+        // remaining places, and let one lookup run beside regular work.
+        // When no regular work is eligible, fill even the last slot.
+        let busy = |lane| state.active.values().any(|a| a.work.lane == lane);
+        let reserve = if concurrency == 1 {
+            state.prefer_regular
+        } else {
+            !busy(Lane::Regular)
+        };
+        let mut saw_lookup = false;
+        for (lane, limit) in [
+            (Lane::Regular, usize::from(reserve)),
+            (Lane::Live, concurrency),
+            (Lane::Lookup, usize::from(!busy(Lane::Lookup))),
+            (Lane::Regular, concurrency),
+            (Lane::Lookup, concurrency),
+        ] {
+            if running >= concurrency {
+                break;
+            }
+            if limit == 0 || (lane == Lane::Lookup && !saw_lookup) {
+                continue;
+            }
+            let stop_at = (running + limit).min(concurrency);
+            'jobs: for job in state.jobs.iter_mut().filter(|j| runnable(j)) {
                 let looking = job.request.is_some() && !broke_off(job);
+                // run_older needs the results of this post's relay downloads
+                // to avoid fetching the same file again from a revision.
+                let mut unresolved = HashSet::new();
+                if lane == Lane::Regular && job.options.save_older {
+                    unresolved.extend(
+                        job.items
+                            .iter()
+                            .filter(|i| i.is_open() && i.is_temporary())
+                            .map(|i| i.post.clone()),
+                    );
+                }
                 for item in job.items.iter_mut() {
-                    if running >= concurrency {
+                    if running >= stop_at {
                         break 'jobs;
                     }
-                    if item.status != ItemStatus::Pending
-                        || still_waits(item.not_before, now)
-                        || (temporary && !item.is_temporary())
-                        // (The list is written when it is complete.)
-                        || (looking && matches!(item.kind, ItemKind::Links { .. }))
-                        || (job.options.complete_folders && item.hash().is_some_and(|h| fetching.iter().any(|f| f == h)))
+                    if item.status != ItemStatus::Pending || still_waits(item.not_before, now) {
+                        continue;
+                    }
+                    // No need to parse signed URLs on the regular pass.
+                    if lane == Lane::Regular {
+                        if item.is_temporary() {
+                            continue;
+                        }
+                    } else {
+                        let candidate = Lane::of(item, now);
+                        saw_lookup |= candidate == Lane::Lookup;
+                        if candidate != lane {
+                            continue;
+                        }
+                    }
+                    // The list is written when it is complete.
+                    if (looking && matches!(item.kind, ItemKind::Links { .. }))
+                        || (matches!(item.kind, ItemKind::Older { .. })
+                            && unresolved.contains(&item.post))
+                        || (job.options.complete_folders
+                            && item.hash().is_some_and(|h| fetching.iter().any(|f| f == h)))
                         || (asks_its_site(item) && rests(&item.post.service))
                     {
                         continue;
@@ -2175,7 +2248,8 @@ impl Engine {
                     {
                         continue;
                     }
-                    at_work.push(Work::of(&job.id, item));
+                    state.prefer_regular = lane != Lane::Regular;
+                    at_work.push(Work::of(&job.id, item, lane));
                     fetching.extend(item.hash().map(str::to_string));
                     item.status = ItemStatus::Active;
                     if job.status == JobStatus::Queued {
@@ -2190,7 +2264,7 @@ impl Engine {
         let rest = resting.into_values().filter(|left| !left.is_zero()).min();
         state.rested_at = rest.map(|left| Instant::now() + left);
         let mut unstarted = Vec::new();
-        for (job_id, item, options) in starts {
+        for ((job_id, item, options), work) in starts.into_iter().zip(at_work) {
             let progress = Progress::new();
             progress.bytes.store(item.bytes, Ordering::Relaxed);
             progress.total.store(item.total_bytes, Ordering::Relaxed);
@@ -2202,7 +2276,7 @@ impl Engine {
                     stop: None,
                     progress: Arc::clone(&progress),
                     label: item.label.clone(),
-                    work: Work::of(&job_id, &item),
+                    work,
                 },
             );
             let engine = Arc::clone(self);
@@ -4895,10 +4969,141 @@ mod tests {
         .expect("the lookup ends")
     }
 
+    fn relay_item(name: &str, url: Option<&str>) -> Item {
+        let mut f = file(name, None);
+        let ItemKind::File { source, .. } = &mut f.kind else {
+            unreachable!()
+        };
+        source.relay = true;
+        source.url = url.map(str::to_owned);
+        f
+    }
+
+    // A very large preview-only queue must not displace all direct files.
     #[tokio::test]
-    async fn files_with_temporary_links_go_first() {
+    async fn fair_queue_keeps_a_slot_for_direct_files() {
         let rig = rig().await;
-        rig.core.settings.write().concurrency = 2;
+        let core = &rig.core;
+        core.settings.write().concurrency = 2;
+        core.settings.write().skip_downloaded = false;
+        let items = (0..30_000)
+            .map(|i| relay_item(&format!("{i}.png"), None))
+            .collect();
+        queue(core, "previews", items);
+        queue(
+            core,
+            "direct",
+            vec![file("one.png", None), file("two.png", None)],
+        );
+        let engine = &core.engine;
+        engine.pump();
+        assert_eq!(active(core), ["direct/one.png", "previews/0.png"]);
+        engine.settle("previews", "0.png", Outcome::Skipped(SkipReason::NoRelay));
+        engine.pump();
+        assert_eq!(active(core), ["direct/one.png", "previews/1.png"]);
+        engine.settle("direct", "one.png", Outcome::Skipped(SkipReason::Duplicate));
+        engine.pump();
+        assert_eq!(active(core), ["direct/two.png", "previews/1.png"]);
+        engine.settle("direct", "two.png", Outcome::Skipped(SkipReason::Duplicate));
+        engine.pump();
+        assert_eq!(active(core), ["previews/1.png", "previews/2.png"]);
+    }
+
+    #[tokio::test]
+    async fn fair_queue_alternates_at_concurrency_one() {
+        let rig = rig().await;
+        let core = &rig.core;
+        core.settings.write().concurrency = 1;
+        let engine = &core.engine;
+        queue(
+            core,
+            "all",
+            vec![
+                relay_item("missing", None),
+                relay_item("expired", Some("https://t1.pawchive.pw/f/2/a?e=1")),
+                file("first", None),
+                file("second", None),
+                relay_item("live", Some("https://t1.pawchive.pw/f/2/a?e=9999999999")),
+            ],
+        );
+        for expected in ["live", "first", "missing", "second", "expired"] {
+            engine.pump();
+            assert_eq!(active(core), [format!("all/{expected}")]);
+            engine.settle("all", expected, Outcome::Skipped(SkipReason::Duplicate));
+        }
+    }
+
+    #[tokio::test]
+    async fn fair_queue_limits_lookup_work_while_direct_files_are_ready() {
+        let rig = rig().await;
+        let core = &rig.core;
+        core.settings.write().concurrency = 4;
+        queue(
+            core,
+            "both",
+            vec![
+                relay_item("missing", None),
+                relay_item("missing2", None),
+                file("direct1", None),
+                file("direct2", None),
+                file("direct3", None),
+                file("direct4", None),
+            ],
+        );
+        core.engine.pump();
+        assert_eq!(
+            active(core),
+            [
+                "both/direct1",
+                "both/direct2",
+                "both/direct3",
+                "both/missing"
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn fair_queue_uses_idle_slots_and_rechecks_regular_work() {
+        let rig = slow_rig().await;
+        let core = &rig.core;
+        core.settings.write().concurrency = 2;
+        core.settings.write().skip_downloaded = false;
+        let engine = &core.engine;
+        queue(core, "paused", vec![file("stay", None)]);
+        engine.state.lock().jobs[0].status = JobStatus::Paused;
+        let mut delayed = file("later", None);
+        delayed.not_before = Some(now_ms() + 60_000);
+        let mut blocked = relay_item("blocked", Some("https://t1.pawchive.pw/f/2/a?e=9999999999"));
+        blocked.post.service = "patreon@kemono".into();
+        let host = split_service(&blocked.post.service).0.host();
+        engine
+            .client
+            .limiter
+            .note(&format!("https://{host}/"), 429, Some("60"));
+        queue(
+            core,
+            "rest",
+            vec![
+                delayed,
+                blocked,
+                relay_item("a", None),
+                relay_item("b", None),
+                relay_item("c", None),
+            ],
+        );
+        engine.pump();
+        assert_eq!(active(core), ["rest/a", "rest/b"]);
+        engine.state.lock().jobs[1].items[0].not_before = None;
+        engine.settle("rest", "a", Outcome::Skipped(SkipReason::Duplicate));
+        engine.pump();
+        assert_eq!(active(core), ["rest/b", "rest/later"]);
+        assert_eq!(engine.state.lock().jobs[0].status, JobStatus::Paused);
+    }
+
+    #[tokio::test]
+    async fn live_links_get_the_remaining_slots_including_archives() {
+        let rig = rig().await;
+        rig.core.settings.write().concurrency = 3;
         // (They are all of one post, which would be done by one at a time.)
         rig.core.settings.write().skip_downloaded = false;
         let mut soon_gone = file("c.png", None);
@@ -4911,6 +5116,7 @@ mod tests {
             packed.source.as_mut().unwrap(),
         ] {
             source.relay = true;
+            source.url = Some("https://t1.pawchive.pw/f/1/a?e=9999999999".into());
         }
         let mut done = packed.clone();
         done.fetched = true;
@@ -4930,7 +5136,7 @@ mod tests {
             started.sort();
             started
         };
-        assert_eq!(started, ["second/c.png", "third/d.zip"]);
+        assert_eq!(started, ["first/a.png", "second/c.png", "third/d.zip"]);
     }
 
     #[test]
@@ -8793,7 +8999,7 @@ mod tests {
     /// What a transfer is at in tests that are not about it.
     fn at_nothing(job: &str) -> Work {
         let item = item("nothing", ItemKind::Text { text: "".into() });
-        Work::of(job, &item)
+        Work::of(job, &item, Lane::Regular)
     }
 
     /// Marks an item as being downloaded.

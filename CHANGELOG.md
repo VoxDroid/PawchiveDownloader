@@ -16,7 +16,7 @@ All notable changes to Pawchive Downloader. The format follows
 
 - **Large videos and archives on Pawchive were left out without a word.** The site
   has them for some weeks only, with a link instead of a place of their own. They are
-  listed and downloaded now, before all other files. (A video that breaks off starts
+  listed and downloaded now. (A video that breaks off starts
   over: the site does not let it go on in the middle.)
 - A post the site could not deliver at that moment was passed over, and a new post of
   the watchlist was never offered again. The download now says that something is
@@ -26,6 +26,10 @@ All notable changes to Pawchive Downloader. The format follows
 - When looking through a creator broke off, the files found by then stayed in the
   queue for ever. They are downloaded now.
 - "Retry failed" no longer starts downloads you paused.
+- A long queue of preview-only files waiting for temporary links could keep
+  other files from downloading. Both kinds of download now make progress,
+  even with only one transfer at a time. Thanks to
+  @k2rr.
 - A Google Drive file with a name in Japanese, Chinese, Korean, Russian or with
   accents was saved as "file-1", without an ending. It keeps its name now.
 - Google Drive links shared before 2021 failed although they open in a browser.
