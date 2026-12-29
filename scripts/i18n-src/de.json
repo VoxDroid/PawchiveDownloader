@@ -983,7 +983,7 @@
   "library.byName": "Nach Name",
   "library.byFiles": "Meiste Dateien",
   "library.inFiles": "Dateinamen: {names}",
-  "library.seconds": "{count} s",
+  "library.seconds": "{count} s",
   "library.slideSpeed": "Sekunden pro Bild",
   "library.shuffle": "Zufällig",
   "library.videoKeys": "Videos: J und L springen 10 Sekunden, Auf und Ab ändern die Lautstärke, M schaltet stumm",

@@ -962,7 +962,7 @@
   "library.byName": "By name",
   "library.byFiles": "Most files",
   "library.inFiles": "File names: {names}",
-  "library.seconds": "{count} s",
+  "library.seconds": "{count} s",
   "library.slideSpeed": "Seconds per picture",
   "library.shuffle": "Shuffle",
   "library.videoKeys": "Videos: J and L skip 10 seconds, Up and Down change the volume, M mutes",

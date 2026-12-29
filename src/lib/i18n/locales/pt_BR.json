@@ -1507,7 +1507,7 @@
   "library.byName": "Por nome",
   "library.byFiles": "Com mais arquivos",
   "library.inFiles": "Nomes de arquivo: {names}",
-  "library.seconds": "{count} s",
+  "library.seconds": "{count} s",
   "library.slideSpeed": "Segundos por imagem",
   "library.shuffle": "Aleatório",
   "library.videoKeys": "Vídeos: J e L pulam 10 segundos, Cima e Baixo mudam o volume, M silencia",

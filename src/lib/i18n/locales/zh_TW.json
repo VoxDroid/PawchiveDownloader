@@ -1390,7 +1390,7 @@
   "library.byName": "依名稱",
   "library.byFiles": "檔案最多",
   "library.inFiles": "檔案名稱：{names}",
-  "library.seconds": "{count} 秒",
+  "library.seconds": "{count} 秒",
   "library.slideSpeed": "每張圖片秒數",
   "library.shuffle": "隨機播放",
   "library.videoKeys": "影片：J 和 L 倒退或快轉 10 秒，上下鍵調整音量，M 靜音",

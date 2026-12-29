@@ -1391,7 +1391,7 @@
   "library.byName": "ตามชื่อ",
   "library.byFiles": "ไฟล์มากสุด",
   "library.inFiles": "ชื่อไฟล์: {names}",
-  "library.seconds": "{count} วิ",
+  "library.seconds": "{count} วิ",
   "library.slideSpeed": "วินาทีต่อรูป",
   "library.shuffle": "สุ่ม",
   "library.videoKeys": "วิดีโอ: J และ L ข้าม 10 วินาที ปุ่มขึ้นและลงปรับเสียง M ปิดเสียง",

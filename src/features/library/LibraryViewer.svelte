@@ -677,7 +677,9 @@
   /* A narrow window has not the height for both: the tags are about this
      picture, the keys can be read in a wider one. */
   @media (max-width: 640px) {
-    .found ~ footer {
+    .found ~ footer,
+    .slides ~ footer,
+    .resumed ~ footer {
       display: none;
     }
   }

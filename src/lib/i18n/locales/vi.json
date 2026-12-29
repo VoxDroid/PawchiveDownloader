@@ -1390,7 +1390,7 @@
   "library.byName": "Theo tên",
   "library.byFiles": "Nhiều tệp nhất",
   "library.inFiles": "Tên tệp: {names}",
-  "library.seconds": "{count} giây",
+  "library.seconds": "{count} giây",
   "library.slideSpeed": "Số giây mỗi ảnh",
   "library.shuffle": "Trộn ngẫu nhiên",
   "library.videoKeys": "Video: J và L tua 10 giây, Lên và Xuống chỉnh âm lượng, M tắt tiếng",

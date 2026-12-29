@@ -591,7 +591,9 @@
   <div class="layout">
     <aside class="creators" aria-label={t('library.creators')}>
       {#if gallery.creators.length > 1}
+        <!-- (Said in sight, too: the posts' order beside it reads the same.) -->
         <div class="order">
+          <span class="faint">{t('library.creatorOrder')}</span>
           <Select
             label={t('library.creatorOrder')}
             value={creatorOrder}
@@ -873,6 +875,8 @@
   }
   .order {
     display: grid;
+    gap: 2px;
+    font-size: var(--fs-sm);
     padding: 0 12px 6px var(--pad, 0px);
   }
   .go-on {

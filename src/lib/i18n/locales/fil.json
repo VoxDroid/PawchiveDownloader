@@ -1507,7 +1507,7 @@
   "library.byName": "Ayon sa pangalan",
   "library.byFiles": "Pinakamaraming file",
   "library.inFiles": "Mga pangalan ng file: {names}",
-  "library.seconds": "{count} s",
+  "library.seconds": "{count} s",
   "library.slideSpeed": "Segundo bawat larawan",
   "library.shuffle": "I-shuffle",
   "library.videoKeys": "Mga video: J at L para lumaktaw ng 10 segundo, Up at Down para sa lakas ng tunog, M para i-mute",

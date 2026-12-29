@@ -1391,7 +1391,7 @@
   "library.byName": "Menurut nama",
   "library.byFiles": "File terbanyak",
   "library.inFiles": "Nama file: {names}",
-  "library.seconds": "{count} dtk",
+  "library.seconds": "{count} dtk",
   "library.slideSpeed": "Detik per gambar",
   "library.shuffle": "Acak",
   "library.videoKeys": "Video: J dan L melompati 10 detik, Atas dan Bawah mengubah volume, M membisukan",

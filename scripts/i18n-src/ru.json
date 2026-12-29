@@ -1094,7 +1094,7 @@
   "library.byName": "По имени",
   "library.byFiles": "Больше всего файлов",
   "library.inFiles": "Имена файлов: {names}",
-  "library.seconds": "{count} с",
+  "library.seconds": "{count} с",
   "library.slideSpeed": "Секунд на картинку",
   "library.shuffle": "Вперемешку",
   "library.videoKeys": "Видео: J и L перематывают на 10 секунд, стрелки вверх и вниз меняют громкость, M выключает звук",

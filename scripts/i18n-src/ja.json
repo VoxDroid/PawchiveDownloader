@@ -890,7 +890,7 @@
   "library.byName": "名前順",
   "library.byFiles": "ファイルが多い順",
   "library.inFiles": "ファイル名: {names}",
-  "library.seconds": "{count} 秒",
+  "library.seconds": "{count} 秒",
   "library.slideSpeed": "画像 1 枚の表示秒数",
   "library.shuffle": "シャッフル",
   "library.videoKeys": "動画: J と L で 10 秒移動、上下キーで音量、M でミュート",

@@ -890,7 +890,7 @@
   "library.byName": "按名称",
   "library.byFiles": "文件最多",
   "library.inFiles": "文件名：{names}",
-  "library.seconds": "{count} 秒",
+  "library.seconds": "{count} 秒",
   "library.slideSpeed": "每张图片秒数",
   "library.shuffle": "随机播放",
   "library.videoKeys": "视频：J 和 L 快退快进 10 秒，上下键调节音量，M 静音",
