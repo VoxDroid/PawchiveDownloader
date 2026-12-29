@@ -379,3 +379,15 @@ test('title pages take any title', async ({ page }) => {
     .poll(async () => (await asked(page)).documents.map((d) => d.name))
     .toEqual(['Aster - Post 2']);
 });
+
+test('blur covers its pictures, too, until they are pointed at', async ({ page }) => {
+  await answer(page, { get_settings: { patch: { blurPreviews: true } } });
+  await open(page, '/#library', 'Library');
+  const post = page.getByRole('article').filter({ hasText: 'Spring Sketchbook' });
+  await post.getByRole('button', { name: 'Make a PDF' }).click();
+  const picture = pictures(page).first().locator('img');
+  await page.mouse.move(0, 0);
+  await expect(picture).toHaveCSS('filter', /blur/);
+  await pictures(page).first().hover();
+  await expect(picture).toHaveCSS('filter', 'none');
+});
