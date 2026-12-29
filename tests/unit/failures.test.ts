@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { failureGroups, failureKind } from '../../src/lib/failures';
+import { readFileSync } from 'node:fs';
+import { failureGroups, failureKind, HOST_WORDS } from '../../src/lib/failures';
 
 describe('why files failed', () => {
   it('knows every message the app reports', () => {
@@ -21,6 +22,17 @@ describe('why files failed', () => {
       ["Mega's free transfer quota is used up; it resets", 'megaQuota'],
       ['the key in the Mega link does not open its files', 'megaKey'],
       ['the host gives this file only to a browser', 'onlyBrowser'],
+      ['the link needs a password', 'password'],
+      ['Google Drive did not show the folder: it is private or empty', 'drivePrivate'],
+      [
+        'Google Drive does not give this file: it is not shared with everyone, or was downloaded too often today',
+        'driveRefused',
+      ],
+      [
+        'Dropbox sent a page instead of the file: the link is gone or asks for a password',
+        'dropboxPage',
+      ],
+      ['the shared folder has more than could be listed: not all of it was downloaded', 'cutShare'],
       ['HTTP 418', 'other'],
       ['no connection (missing: a (1).png, b.png)', 'connection'],
       ["the site's media servers are not answering (n1) (missing: a.png)", 'busy'],
@@ -44,5 +56,17 @@ describe('why files failed', () => {
     ]);
     expect(groups[0]!.error).toBe('timed out');
     expect(failureGroups([])).toEqual([]);
+  });
+});
+
+describe('the words of outside hosts', () => {
+  it('are the ones the Rust side sends', () => {
+    const dir = 'src-tauri/src';
+    // (A line that goes on in Rust is one string.)
+    const rust = ['jobs/engine.rs', 'hosts/mod.rs']
+      .map((f) => readFileSync(`${dir}/${f}`, 'utf8'))
+      .join('\n')
+      .replace(/\\\r?\n\s*/g, '');
+    for (const words of Object.keys(HOST_WORDS)) expect(rust, words).toContain(words);
   });
 });

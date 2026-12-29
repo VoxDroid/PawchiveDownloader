@@ -127,6 +127,16 @@ describe('sites', () => {
     expect(mentionsSite('see https://kemono.su/patreon/user/1')).toBe(true);
     expect(mentionsSite('https://example.com/')).toBe(false);
     expect(siteOf('n2.coomer.st')).toBe('coomer');
+    const { mentionsLink } = await import('../../src/lib/urls');
+    for (const link of [
+      'https://mega.nz/folder/a#k',
+      'see drive.google.com/drive/folders/x',
+      'https://www.dropbox.com/s/a/b.zip',
+      'https://pixeldrain.com/l/x',
+      'https://pawchive.pw/patreon/user/1',
+    ])
+      expect(mentionsLink(link), link).toBe(true);
+    expect(mentionsLink('https://example.com/pack')).toBe(false);
   });
 });
 

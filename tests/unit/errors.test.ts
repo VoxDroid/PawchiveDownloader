@@ -31,6 +31,29 @@ describe('describeError', () => {
     );
   });
 
+  it('says what an outside host would not give, in its own words', () => {
+    for (const [code, text] of [
+      ['the link needs a password', /locked with a password/],
+      ['Google Drive did not show the folder: it is private or empty', /private or empty/],
+      [
+        'Google Drive does not give this file: it is not shared with everyone, or was downloaded too often today',
+        /too often today/,
+      ],
+      [
+        'Dropbox sent a page instead of the file: the link is gone or asks for a password',
+        /asks for a password/,
+      ],
+      [
+        'the shared folder has more than could be listed: not all of it was downloaded',
+        /not all of it/,
+      ],
+      ['password-needed', /locked with a password/],
+      ['password-wrong', /does not open the link/],
+      ['link-gone', /gone or private/],
+    ] as const)
+      expect(describeError(code), code).toMatch(text);
+  });
+
   it('knows every other code the Rust side sends', () => {
     for (const [code, text] of [
       ['storage-access', /cannot save files yet/],
