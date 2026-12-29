@@ -860,5 +860,5 @@
   "settings.restoreFound": "Arquivos baixados encontrados na pasta de downloads: {found} de {count}.",
   "settings.restoreMissing": "Para o restante, copie o conteúdo da sua antiga pasta de downloads para {folder} e restaure de novo, ou use \"{tool}\" na página Ferramentas.",
   "settings.restoreOpenTools": "Abrir Ferramentas",
-  "organize.confirmRemember": "Os arquivos que já estão no lugar também são lembrados. Desfazer não muda isso."
+  "organize.confirmRemember": "Os arquivos que já estão no lugar também são registrados. Desfazer não muda isso."
 }

@@ -15,16 +15,19 @@ All notable changes to Pawchive Downloader. The format follows
   played and put in a PDF, and nothing is unpacked. Archives a creator shared stay
   files of their post.
 - **Search in texts and tags**: the search of the Library also finds words in the
-  texts and comments saved with posts and in their tags, and shows the line they are
-  in. It works in every language and without a connection.
+  texts and comments saved with its posts and in their tags, and shows the line they
+  are in. It works in every language and without a connection. Tags are found for
+  posts downloaded from now on, and for older ones that are comics or were saved
+  with their details (`post.json`).
 - The Library can be sorted by the day posts were **posted**, and marks what came
   since you last looked as **new**.
 - **Moving to another computer or phone.** "Organize downloaded files" can now
-  only remember the files where they are, without moving or changing any: the
+  also just remember the files where they are, without moving or changing any: the
   app then knows them, and posts that have all of their files count as
   downloaded. A run of moves remembers the files that were in their places
   already. On Android, where nothing is moved, the tool is on the Tools page as
-  "Files you brought along".
+  "Files you brought along". (ZIPs and comics are not recognized this way: a backup
+  has them.)
 - **A backup has the record of what you downloaded**: downloaded files and
   their copies, downloaded posts, which texts were saved and what you opened.
   Copy your download folder over, then restore: the app says how many of the

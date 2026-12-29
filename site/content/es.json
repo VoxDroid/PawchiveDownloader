@@ -387,7 +387,7 @@
           {
             "icon": "restore",
             "title": "Copia de seguridad",
-            "body": "Ajustes, lista de seguimiento, favoritos, historial y el registro de lo que has descargado en un solo archivo, que puedes restaurar en otro equipo o teléfono. Copia también tu carpeta de descargas y nada se descargará dos veces."
+            "body": "Ajustes, lista de seguimiento, favoritos, historial y el registro de lo que has descargado en un solo archivo, que puedes restaurar en otro equipo o teléfono. Copia también tu carpeta de descargas y lo que hay en ella no se descargará de nuevo."
           },
           {
             "icon": "tray",
@@ -729,7 +729,7 @@
       },
       {
         "q": "¿Puedo pasarme a un equipo o teléfono nuevo?",
-        "a": "Sí. Guarda una copia de seguridad en Ajustes, copia tu carpeta de descargas al dispositivo nuevo y restaura allí la copia. Sin copia de seguridad, la página Herramientas reconoce por su contenido los archivos que has traído. En ambos casos, lo que ya tienes no se descarga de nuevo."
+        "a": "Sí. Guarda una copia de seguridad en Ajustes, copia tu carpeta de descargas al dispositivo nuevo y restaura allí la copia. Lo que hay en la carpeta no se descarga de nuevo. Sin copia de seguridad, la página Herramientas reconoce por su contenido los archivos que has traído, aunque no los ZIP ni los cómics."
       }
     ]
   },

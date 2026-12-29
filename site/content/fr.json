@@ -387,7 +387,7 @@
           {
             "icon": "restore",
             "title": "Sauvegarde",
-            "body": "Paramètres, liste de suivi, favoris, historique et trace de ce que vous avez téléchargé dans un seul fichier, à restaurer sur un autre ordinateur ou téléphone. Copiez aussi votre dossier de téléchargement, et rien n'est téléchargé deux fois."
+            "body": "Paramètres, liste de suivi, favoris, historique et trace de ce que vous avez téléchargé dans un seul fichier, à restaurer sur un autre ordinateur ou téléphone. Copiez aussi votre dossier de téléchargement, et ce qu'il contient n'est pas téléchargé à nouveau."
           },
           {
             "icon": "tray",
@@ -729,7 +729,7 @@
       },
       {
         "q": "Puis-je passer à un nouvel ordinateur ou téléphone ?",
-        "a": "Oui. Enregistrez une sauvegarde dans les Paramètres, copiez votre dossier de téléchargement sur le nouvel appareil et restaurez-y la sauvegarde. Sans sauvegarde, la page Outils reconnaît à leur contenu les fichiers que vous avez apportés. Dans les deux cas, ce que vous avez déjà n'est pas téléchargé à nouveau."
+        "a": "Oui. Enregistrez une sauvegarde dans les Paramètres, copiez votre dossier de téléchargement sur le nouvel appareil et restaurez-y la sauvegarde. Ce que contient le dossier n'est pas téléchargé à nouveau. Sans sauvegarde, la page Outils reconnaît à leur contenu les fichiers que vous avez apportés, mais pas les ZIP ni les bandes dessinées."
       }
     ]
   },

@@ -542,11 +542,22 @@ impl Store {
     /// The post a file name belongs to: the one that took it last. Whether
     /// the file is still there is for the caller to see.
     pub fn owner_of(&self, path: &Path) -> Option<String> {
-        self.conn
-            .lock()
-            .prepare_cached("SELECT post FROM names WHERE path = ?1")
-            .and_then(|mut s| s.query_row([fold_path(path)], |r| r.get(0)))
-            .ok()
+        let conn = self.conn.lock();
+        let of = |path: &str| {
+            conn.prepare_cached("SELECT post FROM names WHERE path = ?1")
+                .and_then(|mut s| s.query_row([path], |r| r.get(0)))
+                .ok()
+        };
+        let key = fold_path(path);
+        let owner = of(&key);
+        // A share can list a name in another spelling than it was saved with
+        // (see jobs/unicode_path.rs).
+        #[cfg(target_os = "macos")]
+        if owner.is_none() && !key.is_ascii() {
+            use unicode_normalization::UnicodeNormalization;
+            return of(&key.nfc().collect::<String>());
+        }
+        owner
     }
 
     /// Remembers that a file name belongs to a post now.
@@ -1087,6 +1098,15 @@ mod tests {
     use super::records::*;
     use super::*;
 
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn a_name_in_another_spelling_is_the_same_posts() {
+        let store = Store::in_memory();
+        store.own(Path::new("/d/が.zip"), "p:1:1").unwrap();
+        let listed = Path::new("/d/か\u{3099}.zip");
+        assert_eq!(store.owner_of(listed).as_deref(), Some("p:1:1"));
+        assert_eq!(store.owner_of(Path::new("/d/き.zip")), None);
+    }
     impl Store {
         /// Runs SQL on the library, to damage it for a test.
         pub(crate) fn sql(&self, sql: &str) {

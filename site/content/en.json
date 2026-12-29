@@ -387,7 +387,7 @@
           {
             "icon": "restore",
             "title": "Backup",
-            "body": "Settings, watchlist, favorites, history and the record of what you downloaded in one file, restored on another computer or phone. Copy your download folder along, and nothing is downloaded twice."
+            "body": "Settings, watchlist, favorites, history and the record of what you downloaded in one file, restored on another computer or phone. Copy your download folder along, and what is in it isn't downloaded again."
           },
           {
             "icon": "tray",
@@ -724,7 +724,7 @@
       },
       {
         "q": "Can I move to a new computer or phone?",
-        "a": "Yes. Save a backup in Settings, copy your download folder to the new device, and restore the backup there. Without a backup, the Tools page recognizes the files you brought along by their content. Either way, what you have isn't downloaded again."
+        "a": "Yes. Save a backup in Settings, copy your download folder to the new device, and restore the backup there. What is in the folder isn't downloaded again. Without a backup, the Tools page recognizes the files you brought along by their content, though not ZIPs and comics."
       }
     ]
   },

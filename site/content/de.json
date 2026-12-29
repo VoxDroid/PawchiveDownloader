@@ -387,7 +387,7 @@
           {
             "icon": "restore",
             "title": "Sicherung",
-            "body": "Einstellungen, Beobachtungsliste, Favoriten, Verlauf und was du heruntergeladen hast in einer Datei, auf einem anderen Computer oder Handy wiederhergestellt. Kopiere deinen Download-Ordner mit, und nichts wird doppelt geladen."
+            "body": "Einstellungen, Beobachtungsliste, Favoriten, Verlauf und was du heruntergeladen hast in einer Datei, auf einem anderen Computer oder Handy wiederhergestellt. Kopiere deinen Download-Ordner mit, und was darin ist, wird nicht noch einmal geladen."
           },
           {
             "icon": "tray",
@@ -724,7 +724,7 @@
       },
       {
         "q": "Kann ich auf einen neuen Computer oder ein neues Handy umziehen?",
-        "a": "Ja. Speichere in den Einstellungen eine Sicherung, kopiere deinen Download-Ordner auf das neue Gerät und stelle die Sicherung dort wieder her. Ohne Sicherung erkennt die Seite Werkzeuge die mitgebrachten Dateien an ihrem Inhalt. So oder so wird nichts, was du schon hast, noch einmal heruntergeladen."
+        "a": "Ja. Speichere in den Einstellungen eine Sicherung, kopiere deinen Download-Ordner auf das neue Gerät und stelle die Sicherung dort wieder her. Was im Ordner ist, wird nicht noch einmal heruntergeladen. Ohne Sicherung erkennt die Seite Werkzeuge die mitgebrachten Dateien an ihrem Inhalt, ZIPs und Comics allerdings nicht."
       }
     ]
   },

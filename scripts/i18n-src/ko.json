@@ -794,5 +794,5 @@
   "settings.restoreFound": "다운로드한 파일 {count}개 중 {found}개를 다운로드 폴더에서 찾았습니다.",
   "settings.restoreMissing": "나머지는 이전 다운로드 폴더의 내용을 {folder}에 복사한 뒤 다시 복원하거나, 도구의 \"{tool}\" 기능을 사용하세요.",
   "settings.restoreOpenTools": "도구 열기",
-  "organize.confirmRemember": "이미 제자리에 있는 파일도 기억합니다. 실행 취소해도 이 기록은 남습니다."
+  "organize.confirmRemember": "이미 제자리에 있는 파일도 기억합니다. 되돌려도 이 기록은 남습니다."
 }

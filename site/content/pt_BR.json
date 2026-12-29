@@ -387,7 +387,7 @@
           {
             "icon": "restore",
             "title": "Backup",
-            "body": "Configurações, lista de acompanhamento, favoritos, histórico e o registro do que você baixou num só arquivo, que você restaura em outro computador ou celular. Copie também sua pasta de downloads, e nada é baixado duas vezes."
+            "body": "Configurações, lista de acompanhamento, favoritos, histórico e o registro do que você baixou num só arquivo, que você restaura em outro computador ou celular. Copie também sua pasta de downloads, e o que está nela não é baixado de novo."
           },
           {
             "icon": "tray",
@@ -724,7 +724,7 @@
       },
       {
         "q": "Posso mudar para um computador ou celular novo?",
-        "a": "Sim. Salve um backup nas Configurações, copie sua pasta de downloads para o novo aparelho e restaure o backup lá. Sem backup, a página Ferramentas reconhece pelo conteúdo os arquivos que você trouxe. Nos dois casos, o que você já tem não é baixado de novo."
+        "a": "Sim. Salve um backup nas Configurações, copie sua pasta de downloads para o novo aparelho e restaure o backup lá. O que está na pasta não é baixado de novo. Sem backup, a página Ferramentas reconhece pelo conteúdo os arquivos que você trouxe, mas não os ZIPs nem os quadrinhos."
       }
     ]
   },

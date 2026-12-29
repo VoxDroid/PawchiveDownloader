@@ -1296,5 +1296,5 @@
   "settings.restoreFound": "在下载文件夹中找到了 {count} 个已下载文件中的 {found} 个。",
   "settings.restoreMissing": "其余文件：请把旧下载文件夹中的内容复制到 {folder} 后再恢复一次，或使用工具页面的“{tool}”。",
   "settings.restoreOpenTools": "打开工具",
-  "organize.confirmRemember": "已在正确位置的文件也会被记住。撤销不会改变这一点。"
+  "organize.confirmRemember": "已在正确位置的文件也会被记录。撤销不会改变这一点。"
 }

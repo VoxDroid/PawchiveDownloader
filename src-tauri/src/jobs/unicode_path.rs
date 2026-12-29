@@ -58,11 +58,13 @@ fn resolve(
                 continue;
             }
             let other = out.with_file_name(alt);
-            if exists(&other)? && (exact || !other.is_symlink()) {
+            // (An error here is only about a name nobody planned: it can be too
+            // long in this spelling.)
+            if exists(&other).unwrap_or(false) && (exact || !other.is_symlink()) {
                 found = true;
                 // A warm SMB lookup can accept both spellings even when
                 // readdir lists only one. Prefer that spelling for mkdir.
-                if !exact || (out.is_dir() && listed_only_as(&out, &other)?) {
+                if !exact || (out.is_dir() && listed_only_as(&out, &other).unwrap_or(false)) {
                     out = other;
                 }
                 break;
@@ -70,7 +72,8 @@ fn resolve(
         }
         // Two workers may plan the same new post before either creates it.
         // Use its parent's spelling from the start, even before readdir sees it.
-        if !found && decomposed && parts.peek().is_some() {
+        // (Where names have at most 255 bytes, the longer spelling can be too long.)
+        if !found && decomposed && parts.peek().is_some() && nfd.len() <= 255 {
             out.set_file_name(&nfd);
         }
         if found && nfc != nfd {
@@ -138,6 +141,24 @@ mod tests {
         .is_err());
         let (_, target) = paths(root, "a", Some("/elsewhere/a")).unwrap();
         assert_eq!(target.as_deref(), Some("/elsewhere/a"));
+    }
+    /// Only the planned name has to be looked up without an error.
+    #[test]
+    fn an_error_with_the_other_spelling_changes_nothing() {
+        let root = Path::new("/share");
+        let name = Path::new("한국어/가.png");
+        let odd = |p: &Path| match p.to_str().unwrap().nfc().eq(p.to_str().unwrap().chars()) {
+            true => Ok(true),
+            false => Err(io::Error::other("File name too long")),
+        };
+        assert_eq!(resolve(root, name, odd).unwrap(), root.join(name));
+        // A new folder in one that is decomposed keeps its name when the other
+        // would be too long.
+        let parent = root.join("か\u{3099}");
+        let long = "각".repeat(40);
+        let path = format!("が/{long}/a.png");
+        let found = resolve(root, Path::new(&path), |p| Ok(p == parent)).unwrap();
+        assert_eq!(found, parent.join(long).join("a.png"));
     }
     /// A folder moved to another disk, with a link where it was.
     #[test]
