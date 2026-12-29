@@ -79,6 +79,9 @@ const OFFLINE_WAITS: u32 = 240;
 /// A Mega file over the free quota is asked for again after this long: the
 /// quota comes back within a few hours.
 const QUOTA_WAIT: Duration = Duration::from_secs(60 * 60);
+/// What an item says while it waits for that (the window knows these words).
+const MEGA_QUOTA: &str = "Mega's free transfer quota is used up for now; the download goes on \
+    when it resets, within a few hours";
 /// Nothing waits longer than that (a site asks for five minutes at most).
 /// Whatever would has a clock that was set back since.
 const LONGEST_WAIT_MS: i64 = QUOTA_WAIT.as_millis() as i64;
@@ -3162,9 +3165,7 @@ impl Engine {
                 // attempts, and the part is kept and resumed.
                 FetchError::Status(509) if f.mega.is_some() => {
                     if let Some((job, id)) = me.split_once('/') {
-                        let why = "Mega's free transfer quota is used up for now; the download \
-                                   goes on when it resets, within a few hours";
-                        self.with_item(job, id, |i| i.error = Some(why.into()));
+                        self.with_item(job, id, |i| i.error = Some(MEGA_QUOTA.into()));
                     }
                     FetchError::RateLimited(QUOTA_WAIT)
                 }
@@ -4148,6 +4149,9 @@ impl Engine {
                 if job.status != JobStatus::Paused {
                     return false;
                 }
+                for item in &mut job.items {
+                    lift_quota_wait(item);
+                }
                 job.status = if job.request.is_some() {
                     JobStatus::Resolving
                 } else {
@@ -4192,6 +4196,12 @@ impl Engine {
             }
             JobAction::Retry => {
                 let job = &mut state.jobs[index];
+                // What waits for Mega's quota goes on at once, too. (That
+                // alone does not unpause a job.)
+                let mut lifted = false;
+                for item in &mut job.items {
+                    lifted |= lift_quota_wait(item);
+                }
                 let mut any = false;
                 for item in job
                     .items
@@ -4203,7 +4213,7 @@ impl Engine {
                 }
                 let rescan = job.request.is_some();
                 if !any && !rescan {
-                    return false;
+                    return lifted;
                 }
                 job.status = match job.status {
                     _ if rescan => JobStatus::Resolving,
@@ -4337,14 +4347,16 @@ impl Engine {
         let Some(item) = job.items.iter_mut().find(|i| i.id == item_id) else {
             return;
         };
-        if !matches!(
-            item.status,
-            ItemStatus::Failed | ItemStatus::Cancelled | ItemStatus::Skipped
-        ) {
-            return;
+        if !lift_quota_wait(item) {
+            if !matches!(
+                item.status,
+                ItemStatus::Failed | ItemStatus::Cancelled | ItemStatus::Skipped
+            ) {
+                return;
+            }
+            self.ask_again(item);
+            item.skip_reason = None;
         }
-        self.ask_again(item);
-        item.skip_reason = None;
         let lookup = job.status.finished() && reopen(job);
         state.dirty.insert(job_id.to_string());
         drop(state);
@@ -4401,6 +4413,17 @@ fn shares_of(job: &Job) -> Vec<CreatorShare> {
 /// A file as one site has it: another may have what this one lost.
 fn on_site(post: &PostRef, hash: &str) -> String {
     format!("{}:{hash}", split_service(&post.service).0.id())
+}
+
+/// Ends the long wait for Mega's quota when the user asks to go on: the
+/// connection may be another one by now. A wait a site asked for stays.
+fn lift_quota_wait(item: &mut Item) -> bool {
+    let waits = item.status == ItemStatus::Pending && item.error.as_deref() == Some(MEGA_QUOTA);
+    if waits {
+        item.error = None;
+        item.not_before = None;
+    }
+    waits
 }
 
 /// Puts an item back in the line, an archive with the files it lacks.
@@ -7727,6 +7750,56 @@ mod tests {
         other.name = "c.zip".into();
         assert!(save(&rig, vec![other]).await.starts_with("done"));
         assert!(at("c/x.txt").exists());
+    }
+
+    /// Someone who changed their connection need not sit the hour out.
+    #[tokio::test]
+    async fn resume_and_retry_end_the_wait_for_the_quota_and_no_other() {
+        let rig = rig().await;
+        let engine = &rig.core.engine;
+        let later = Some(now_ms() + 3_600_000);
+        let waiting = |id: &str, why: &str| {
+            let mut item = file(id, None);
+            item.not_before = later;
+            item.error = Some(why.into());
+            item
+        };
+        // One for the quota, one a site asked to wait.
+        let both = || {
+            vec![
+                waiting("quota.png", MEGA_QUOTA),
+                waiting("asked.png", "HTTP 429"),
+            ]
+        };
+        let lifted = |job: &str| {
+            let quota = item_of(&rig.core, job, "quota.png");
+            assert_eq!(item_of(&rig.core, job, "asked.png").not_before, later);
+            quota.not_before.is_none() && quota.error.is_none()
+        };
+        queue(&rig.core, "a", both());
+        engine.act("a", JobAction::Pause);
+        assert!(!lifted("a"));
+        engine.act("a", JobAction::Resume);
+        assert!(lifted("a"));
+        // Retry lifts it without anything that failed, and leaves a paused
+        // job paused.
+        for (job, pause) in [("b", false), ("c", true)] {
+            queue(&rig.core, job, both());
+            if pause {
+                engine.act(job, JobAction::Pause);
+            }
+            let before = engine.job(job).unwrap().status;
+            engine.act(job, JobAction::Retry);
+            assert!(lifted(job));
+            assert_eq!(engine.job(job).unwrap().status, before);
+        }
+        queue(&rig.core, "d", both());
+        engine.act_all(JobAction::Retry);
+        assert!(lifted("d"));
+        queue(&rig.core, "e", both());
+        engine.retry_item("e", "quota.png");
+        engine.retry_item("e", "asked.png");
+        assert!(lifted("e"));
     }
 
     #[tokio::test]
