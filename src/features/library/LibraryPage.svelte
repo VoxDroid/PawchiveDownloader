@@ -2,7 +2,7 @@
   /** What was on show, for coming back from another page. */
   const last = { creator: 'all', kind: 'all', query: '', limit: 16, scroll: 0 };
   /** What the app found in the texts and tags of the posts, for `query`. */
-  type Hits = { query: string; words: Map<string, Set<string>> };
+  type Hits = { query: string; words: Map<string, Set<string>>; tags: string[] };
   let lastHits: Hits | null = null;
   /** What was saved after this is new: when the Library was last left. */
   let seenUntil: number | null = null;
@@ -21,7 +21,9 @@
     MediaPost,
     WordHits,
   } from '../../lib/types';
+  import { fold, tagNames, tagWords } from '../../lib/tags';
   import { pageUrls } from '../../lib/urls';
+  import { tagsShown } from '../../ui/state/addons.svelte';
   import { app, fmt, t } from '../../ui/state/app.svelte';
   import { describeError } from '../../ui/state/errors';
   import { go, openLink } from '../../ui/state/router.svelte';
@@ -166,8 +168,6 @@
     });
   });
 
-  /** As the app compares words: any case, and wide and narrow letters alike. */
-  const fold = (text: string) => text.normalize('NFKC').toLowerCase();
   /** (The app looks for as many.) */
   const MOST_WORDS = 12;
   const words = $derived(fold(query).split(/\s+/).filter(Boolean).slice(0, MOST_WORDS));
@@ -175,16 +175,24 @@
   let hits = $state.raw<Hits | null>(lastHits?.query === last.query.trim() ? lastHits : null);
   $effect(() => void (lastHits = hits));
   let found = $state<Record<string, FoundIn>>({});
+  /** Whether the tags the computer found count, too. */
+  const tagged = $derived(tagsShown());
   async function search(asked: string) {
+    // What each word stands for among the tags, in this language or English.
+    const stand = tagged ? tagWords(words, app.locale) : {};
+    const tags = [...new Set(Object.values(stand).flat())];
     let said: WordHits = { words: [], posts: [] };
     try {
-      said = await api.librarySearch(asked);
+      said = await api.librarySearch(asked, tags.length ? stand : undefined);
     } catch {
       // Then only the names are searched.
     }
-    const { words, posts } = said;
     if (asked !== query.trim()) return;
-    hits = { query: asked, words: new Map(words.map((w, i) => [w, new Set(posts[i])])) };
+    hits = {
+      query: asked,
+      words: new Map(said.words.map((w, i) => [w, new Set(said.posts[i])])),
+      tags,
+    };
     found = {};
   }
   let read = $state(0);
@@ -193,7 +201,8 @@
     return () => void off.then((stop) => stop());
   });
   $effect(() => {
-    void read;
+    // (Asked again, too, when the tags go or come, or their names change.)
+    void [read, tagged, app.locale];
     const asked = query.trim();
     if (!asked) {
       hits = null;
@@ -230,12 +239,13 @@
   $effect(() => {
     // (Those of the last time are here before the posts are.)
     if (!hits || !gallery) return;
-    const asked = hits.query;
+    const { query: asked, tags } = hits;
     const open = shown.map((p) => p.key).filter((key) => !untrack(() => found[key]));
     if (!open.length) return;
-    api.libraryFoundIn(asked, open).then(
+    const asking = hits;
+    api.libraryFoundIn(asked, open, tags.length ? tags : undefined).then(
       (more) => {
-        if (hits?.query === asked) found = { ...found, ...more };
+        if (hits === asking) found = { ...found, ...more };
       },
       () => undefined,
     );
@@ -502,8 +512,12 @@
 {/if}
 
 {#snippet where(place: FoundIn)}
+  {@const computer = tagged ? tagNames(place.seen, app.locale) : []}
   {#if place.tags.length}
     <span class="truncate details">{t('library.inTags', { tags: place.tags.join(', ') })}</span>
+  {/if}
+  {#if computer.length}
+    <span class="truncate details">{t('library.foundTags', { tags: computer.join(', ') })}</span>
   {/if}
   {#if place.text}<span class="truncate details">{place.text}</span>{/if}
 {/snippet}
