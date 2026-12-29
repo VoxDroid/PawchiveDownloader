@@ -838,9 +838,9 @@ test.describe('outside links of a download', () => {
     await ask.click();
     const field = password(page).getByLabel('Password', { exact: true });
     const unlock = password(page).getByRole('button', { name: 'Unlock' });
+    await expect(field).toBeFocused();
     await unlock.click();
     expect(await times(page, 'unlock_item')).toBe(0);
-    await expect(field).toBeFocused();
     await field.fill('wrong');
     await unlock.click();
     await expect(password(page).getByRole('alert')).toHaveText(
