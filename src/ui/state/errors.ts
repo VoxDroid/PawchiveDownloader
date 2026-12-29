@@ -32,6 +32,7 @@ export function describeError(error: unknown): string {
   if (raw === 'unsupported') return t('error.unsupported');
   if (raw === 'not-found') return t('error.notFound');
   if (raw.startsWith('folder-unwritable')) return t('error.folderUnwritable');
+  if (raw === 'files-back') return t('error.filesBack');
   // Android: no access to shared storage yet; nothing can open a file.
   if (raw === 'storage-access') return t('error.storageAccess');
   if (raw === 'no-app') return t('error.noApp');

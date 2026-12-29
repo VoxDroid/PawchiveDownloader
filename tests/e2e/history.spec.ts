@@ -213,13 +213,24 @@ test('a folder that is gone is said to be, even if nothing opens', async ({ page
 test('one download is taken off the list, or kept when that fails', async ({ page }) => {
   await answer(page, { list_history: { value: PLAIN } });
   await open(page, '/#history', 'History');
-  const remove = row(page, 'partly').getByRole('button', { name: 'Remove' });
+  const button = row(page, 'partly').getByRole('button', { name: 'Remove' });
+  // It asks first: the row counts in the Statistics, and cannot be put back.
+  const asked = page.getByRole('dialog', { name: 'Remove this download from History?' });
+  const remove = async () => {
+    await button.click();
+    await expect(asked).toContainText('taken out of the totals and charts');
+    await asked.getByRole('button', { name: 'Remove' }).click();
+  };
+  await button.click();
+  await asked.getByRole('button', { name: 'Cancel' }).click();
+  await expect(asked).toHaveCount(0);
+  expect(await calls(page, 'remove_history')).toEqual([]);
   await answer(page, { remove_history: { fail: 'the disk is full' } });
-  await remove.click();
+  await remove();
   await expect(toast(page, 'The disk is full.')).toBeVisible();
   await expect(rows(page)).toHaveCount(4);
   await usual(page, 'remove_history');
-  await remove.click();
+  await remove();
   await expect(rows(page)).toHaveCount(3);
   expect(await last(page, 'remove_history')).toEqual({ ids: ['partly'] });
 });
@@ -335,3 +346,13 @@ for (const theme of LIGHT_THEMES) {
     expect(await contrast(does.locator('.label'))).toBeGreaterThanOrEqual(4.5);
   });
 }
+
+test('a download without a name is asked about as such', async ({ page }) => {
+  await answer(page, { list_history: { value: [{ ...PLAIN[0]!, title: '' }] } });
+  await open(page, '/#history', 'History');
+  await page.getByRole('button', { name: 'Remove' }).click();
+  const asked = page.getByRole('dialog', { name: 'Remove this download from History?' });
+  await expect(asked).toContainText('Untitled');
+  await page.keyboard.press('Escape');
+  await expect(asked).toHaveCount(0);
+});
