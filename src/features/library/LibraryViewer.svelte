@@ -7,12 +7,14 @@
 </script>
 
 <script lang="ts">
-  import { untrack } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import { fade } from 'svelte/transition';
-  import { api } from '../../lib/api';
+  import { api, on } from '../../lib/api';
   import { mediaSrc, whileShown } from '../../lib/media';
+  import { tagNames } from '../../lib/tags';
   import { pageUrls } from '../../lib/urls';
-  import { fmt, isAndroid, t } from '../../ui/state/app.svelte';
+  import { tagsShown } from '../../ui/state/addons.svelte';
+  import { app, fmt, isAndroid, t } from '../../ui/state/app.svelte';
   import { Viewing } from '../../ui/state/viewing.svelte';
   import { swipes } from '../../ui/actions/swipe';
   import { closeOnBack } from '../../ui/state/back';
@@ -96,6 +98,31 @@
       if (!isAndroid()) void img.decode().catch(() => undefined);
     }
   });
+
+  // The tags the computer found in the picture on show and the ones beside it.
+  let tags = $state.raw<Record<string, string[]>>({});
+  onMount(() => {
+    // (The same event tells of new tags.)
+    const off = on('library-words', () => (tags = {}));
+    return () => void off.then((stop) => stop());
+  });
+  $effect(() => {
+    if (index === null || !tagsShown()) return;
+    const near = [index - 1, index, index + 1].map(
+      (i) => items[(i + items.length) % items.length]!.file,
+    );
+    const ids = [...new Set(near.filter((f) => f.kind === 'image').map((f) => f.hash))];
+    const asked = ids.filter((id) => !(id in tags));
+    if (!asked.length) return;
+    api.aiTags(asked).then(
+      (more) =>
+        (tags = { ...tags, ...Object.fromEntries(asked.map((id) => [id, more[id] ?? []])) }),
+      () => undefined,
+    );
+  });
+  const computer = $derived(
+    file?.kind === 'image' && tagsShown() ? tagNames(tags[file.hash] ?? [], app.locale) : [],
+  );
 
   // Slideshow: images move on by themselves; videos play to their end, and
   // one that cannot be played moves on like an image.
@@ -266,6 +293,12 @@
     </div>
 
     <div class="under">
+      {#if computer.length}
+        <div class="found" role="group" aria-labelledby="found-label">
+          <strong id="found-label">{t('library.foundByComputer')}</strong>
+          <span>{computer.join(', ')}</span>
+        </div>
+      {/if}
       {#if strip.length > 1}
         <div class="strip" role="group" aria-label={item.post.title}>
           {#each strip as s (s.file.path)}
@@ -440,6 +473,19 @@
   .next {
     right: 12px;
   }
+  /* What the computer found: to read only. Many, or large letters, scroll. */
+  .found {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 2px 10px;
+    max-height: min(4.8em, 12vh);
+    overflow-y: auto;
+    padding: 8px 14px 0;
+    font-size: var(--fs-sm);
+    text-align: center;
+    overflow-wrap: anywhere;
+  }
   .strip {
     display: flex;
     gap: 6px;
@@ -487,6 +533,13 @@
     padding: 8px 14px 12px;
     text-align: center;
     font-size: var(--fs-xs);
+  }
+  /* A narrow window has not the height for both: the tags are about this
+     picture, the keys can be read in a wider one. */
+  @media (max-width: 640px) {
+    .found ~ footer {
+      display: none;
+    }
   }
   /* The keys mean nothing on a touch screen. */
   @media (hover: none) {

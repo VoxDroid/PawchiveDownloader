@@ -34,6 +34,8 @@
     display: grid;
     gap: 6px;
     margin-bottom: 14px;
+    /* A long word in large letters goes on in a second line. */
+    overflow-wrap: anywhere;
   }
   h2 {
     font-size: 28px;

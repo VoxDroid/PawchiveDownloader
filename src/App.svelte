@@ -50,6 +50,7 @@
   import { api, on } from './lib/api';
   import { onFullscreen } from './lib/fullscreen';
   import { toast } from './ui/state/toasts.svelte';
+  import { startAddons } from './ui/state/addons.svelte';
 
   themeDocument();
   onFullscreen((on) => (shell.fullscreen = on));
@@ -76,6 +77,7 @@
   onMount(() => {
     startApp()
       .then(async () => {
+        void startAddons();
         await startSetup();
         const links = app.info!.args.filter((a) => mentionsSite(a));
         if (links.length === 1) openLink(links[0] as string);

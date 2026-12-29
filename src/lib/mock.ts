@@ -1,8 +1,10 @@
 import type { Backend } from './api';
 import pkg from '../../package.json';
 import { watchKey } from './urls';
+import { fold } from './tags';
 import { PRESETS, PRESET_NAMES, type Preset } from './layout';
 import {
+  type AddonInfo,
   type HealthStatus,
   type PdfRequest,
   type PdfStatus,
@@ -242,6 +244,25 @@ const DEMO_WORDS: Array<[string[], string]> = [
   [['concept', 'night'], 'Lanterns, food stalls and rain. The brushes come next week.'],
 ];
 const demoWords = (i: number) => (DEMO_WORDS[i] ?? []).flat().join(' ');
+/** What the computer "found" in the pictures of each post, for a test that has the add-on on. */
+const DEMO_SEEN = [
+  ['forest', 'blue_hair'],
+  ['night'],
+  ['green_eyes', 'hat'],
+  ['lantern', 'rain', 'night'],
+];
+const DEMO_ADDON: AddonInfo = {
+  id: 'ai-tags',
+  version: 1,
+  state: PLATFORM === 'android' ? 'notHere' : 'absent',
+  download: 378_536_000,
+  installed: 0,
+  license: 'Apache-2.0',
+  source: 'huggingface.co',
+  on: false,
+  kept: false,
+  work: null,
+};
 
 function demoGallery(): Gallery {
   const now = Date.now() - 60_000;
@@ -1070,26 +1091,53 @@ export function createMockBackend(): Backend {
       return bridge;
     },
     library_media: () => demoGallery(),
-    library_search: ({ query }) => {
-      const words = String(query).toLowerCase().split(/\s+/).filter(Boolean);
+    library_search: ({ query, tags }) => {
+      const words = fold(String(query)).split(/\s+/).filter(Boolean);
+      const stand = (tags ?? {}) as Record<string, string[]>;
       const has = (w: string) =>
         demoGallery()
           .posts.map((p) => p.key)
-          .filter((_, i) => demoWords(i).toLowerCase().includes(w));
+          .filter(
+            (_, i) =>
+              demoWords(i).toLowerCase().includes(w) ||
+              DEMO_SEEN[i]?.some((tag) => stand[w]?.includes(tag)),
+          );
       return { words, posts: words.map(has) };
     },
-    library_found_in: ({ query, posts }) => {
-      const words = String(query).toLowerCase().split(/\s+/).filter(Boolean);
+    library_found_in: ({ query, posts, tags: asked }) => {
+      const words = fold(String(query)).split(/\s+/).filter(Boolean);
       const has = (text: string) => words.some((w) => text.toLowerCase().includes(w));
       const all = demoGallery().posts;
       return Object.fromEntries(
         (posts as string[]).map((key) => {
-          const [tags, text] = DEMO_WORDS[all.findIndex((p) => p.key === key)] ?? [[], ''];
-          return [key, { tags: tags.filter(has), text: has(text) ? text : null }];
+          const i = all.findIndex((p) => p.key === key);
+          const [tags, text] = DEMO_WORDS[i] ?? [[], ''];
+          const seen = (DEMO_SEEN[i] ?? []).filter((tag) =>
+            (asked as string[] | undefined)?.includes(tag),
+          );
+          return [key, { tags: tags.filter(has), text: has(text) ? text : null, seen }];
         }),
       );
     },
     open_media: () => null,
+    addons_list: () => [DEMO_ADDON],
+    // Nothing is downloaded in a browser: tests answer with the states.
+    addon_get: () => {
+      throw new Error('demo-only');
+    },
+    addon_pause: () => undefined,
+    addon_set_on: () => undefined,
+    addon_remove: () => undefined,
+    addon_work_pause: () => undefined,
+    ai_tags: ({ ids }) => {
+      const posts = demoGallery().posts;
+      return Object.fromEntries(
+        (ids as string[]).map((id) => {
+          const i = posts.findIndex((p) => p.files.some((f) => f.hash === id));
+          return [id, DEMO_SEEN[i] ?? []];
+        }),
+      );
+    },
     bridge_cancel_pairing: () => {
       bridge = { ...bridge, code: null, codeExpiresAt: null };
       return bridge;

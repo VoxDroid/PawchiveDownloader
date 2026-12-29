@@ -1,6 +1,7 @@
+import { readFileSync } from 'node:fs';
 import { expect, test, type Page } from './test';
 import { LOCALES } from '../../src/lib/types';
-import { answer } from './demo';
+import { answer, emit } from './demo';
 
 const PAGES = [
   'browse',
@@ -34,10 +35,10 @@ const PHONES = [
 ];
 
 /** Words that end outside what shows them, without dots to tell so. */
-const cut = (page: Page) =>
-  page.evaluate(() => {
+const cut = (page: Page, part = '#app') =>
+  page.evaluate((part) => {
     const found: string[] = [];
-    const root = document.getElementById('app')!;
+    const root = document.querySelector<HTMLElement>(part)!;
     // What can be pressed is in the window as a whole.
     for (const el of root.querySelectorAll('button, a, input, textarea, [role="switch"]')) {
       const box = el.getBoundingClientRect();
@@ -82,7 +83,7 @@ const cut = (page: Page) =>
       }
     }
     return [...new Set(found)];
-  });
+  }, part);
 
 const CREATOR = 'https://pawchive.pw/patreon/user/48151623';
 /** What Browse opens: a creator, a post, the newest posts and a search. */
@@ -210,6 +211,89 @@ for (const language of LOCALES) {
         await openIn(page, link);
         await note(link);
       }
+    }
+    expect(wrong).toEqual([]);
+  });
+}
+
+/** The add-on in the states with the most words and buttons. */
+const ADDON = (state: object, more: object = {}) => [
+  {
+    id: 'ai-tags',
+    version: 1,
+    download: 0,
+    installed: 381_000_000,
+    license: 'Apache-2.0',
+    source: 'huggingface.co',
+    on: true,
+    kept: true,
+    work: null,
+    ...state,
+    ...more,
+  },
+];
+const WORKING = ADDON(
+  { state: 'ready' },
+  { work: { done: 12_000, total: 48_000, failed: 3, waiting: 'downloads' } },
+);
+const ADDON_STATES: Array<[string, ReturnType<typeof ADDON>]> = [
+  [
+    'absent',
+    ADDON({ state: 'absent' }, { download: 378_536_000, installed: 0, kept: false, on: false }),
+  ],
+  ['gone', ADDON({ state: 'paused', done: 1, total: 2, why: 'gone' }, { download: 1 })],
+  ['unwritable', ADDON({ state: 'paused', done: 1, total: 2, why: 'cannotWrite' })],
+  ['working', WORKING],
+  ['damaged', ADDON({ state: 'damaged', why: 'missing' })],
+  ['stuck', ADDON({ state: 'removing', stuck: true })],
+];
+/** The windows of the computer, and the narrowest with letters twice the size. */
+const WITH_ADDON = [
+  ...WINDOWS.map((w) => ({ ...w, larger: 1 })),
+  { layout: 'simple', width: 360, height: 780, larger: 1 },
+  { layout: 'simple', width: 360, height: 780, larger: 2 },
+];
+
+for (const language of LOCALES) {
+  test(`the add-on and its tags fit: ${language}`, async ({ page }) => {
+    test.setTimeout(400_000);
+    await answer(page, { list_jobs: { value: [] }, addons_list: { value: WORKING } });
+    const wrong: string[] = [];
+    for (const { layout, width, height, larger } of WITH_ADDON) {
+      const note = async (id: string, part: string) => {
+        await still(page);
+        if (larger > 1) await enlarge(page, larger);
+        for (const words of await cut(page, part))
+          wrong.push(`${layout} ${width} x${larger} ${id}: ${words}`);
+      };
+      await page.setViewportSize({ width, height });
+      await page.goto(`/?layout=${layout}&lang=${language}#settings`);
+      await expect(page.locator('#s-addons [role="group"]')).toBeVisible();
+      for (const [name, list] of ADDON_STATES) {
+        await emit(page, 'addons', list);
+        await note(name, '#s-addons');
+      }
+      // The question before removing.
+      await emit(page, 'addons', WORKING);
+      await page.locator('#s-addons .buttons button').last().click();
+      await note('remove', '[role="dialog"]');
+      await page.keyboard.press('Escape');
+      // A tag's own name, which the search knows in every language. (Loaded
+      // anew: the row of section names may still be moving.)
+      await page.goto(`/?layout=${layout}&lang=${language}&again#library`);
+      const words = readFileSync(`src/lib/i18n/locales/${language}.json`, 'utf8');
+      const tag = (JSON.parse(words) as Record<string, string>)['aiTag.blue_hair']!;
+      await page.locator('.toolbar .search input').fill(tag);
+      const post = page.locator('article.post').first();
+      await expect(post).toContainText(tag);
+      await note('library', '.posts');
+      await post
+        .locator('.tile')
+        .first()
+        .evaluate((el: HTMLElement) => el.click());
+      await expect(page.locator('.viewer .found')).toBeVisible();
+      await note('viewer', '.viewer .found');
+      await page.keyboard.press('Escape');
     }
     expect(wrong).toEqual([]);
   });
