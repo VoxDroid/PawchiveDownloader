@@ -11,7 +11,7 @@ import { createMockBackend } from '../../src/lib/mock';
 import { CATEGORY_ICON, htmlToText, parseApiDate } from '../../src/lib/text';
 import { DEFAULT_SETTINGS, LOCALES, resolveLocale } from '../../src/lib/types';
 import type { PostPage, PostView, Settings } from '../../src/lib/types';
-import { isDiscord, pageUrls, watchKey, withTag } from '../../src/lib/urls';
+import { isDiscord, pageUrls, refOfPage, watchKey, withTag } from '../../src/lib/urls';
 
 describe('text helpers', () => {
   it('turns post HTML into plain text', () => {
@@ -127,6 +127,24 @@ describe('sites', () => {
     expect(mentionsSite('see https://kemono.su/patreon/user/1')).toBe(true);
     expect(mentionsSite('https://example.com/')).toBe(false);
     expect(siteOf('n2.coomer.st')).toBe('coomer');
+  });
+});
+
+describe('a page address', () => {
+  it('tells whose it is, and of which post', () => {
+    for (const [service, creator, post] of [
+      ['patreon', '7', '9'],
+      ['fanbox@kemono', 'a b', null],
+      ['onlyfans@coomer', 'x', '1'],
+    ] as const) {
+      const url = post ? pageUrls.post(service, creator, post) : pageUrls.creator(service, creator);
+      expect(refOfPage(url)).toEqual({ service, creatorId: creator, postId: post });
+    }
+    expect(refOfPage(pageUrls.creator('discord', '5'))?.creatorId).toBe('5');
+    for (const other of [null, undefined, '', 'https://example.com/patreon/user/7']) {
+      expect(refOfPage(other)).toBeNull();
+    }
+    expect(refOfPage('https://pawchive.pw/posts')).toBeNull();
   });
 });
 

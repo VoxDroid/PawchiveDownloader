@@ -72,3 +72,17 @@ export function openLink(url: string): void {
   browse.nonce += 1;
   go('browse');
 }
+
+/** What "Show in Library" asked for; the Library takes it once. */
+export const libraryAsked = { creator: null as string | null, post: null as string | null };
+
+/** The Library with what there is of a creator, at one of their posts if given. */
+export function openLibrary(
+  service: string,
+  creatorId: string,
+  postId: string | null = null,
+): void {
+  const creator = `${service}:${creatorId}`;
+  Object.assign(libraryAsked, { creator, post: postId && `${creator}:${postId}` });
+  go('library');
+}

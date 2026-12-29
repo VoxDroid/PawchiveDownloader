@@ -85,6 +85,22 @@ export function browseUrlOf(
   return null;
 }
 
+/** Whose page an address of `pageUrls` is, and of which post; null for any other. */
+export function refOfPage(
+  url: string | null | undefined,
+): { service: string; creatorId: string; postId: string | null } | null {
+  const found =
+    /^https:\/\/([^/]+)\/([^/]+)\/(?:user|server)\/([^/?#]+)(?:\/post\/([^/?#]+))?/.exec(url ?? '');
+  const site = found && siteOf(found[1]!);
+  if (!found || !site) return null;
+  const service = decodeURIComponent(found[2]!);
+  return {
+    service: site === 'pawchive' ? service : `${service}@${site}`,
+    creatorId: decodeURIComponent(found[3]!),
+    postId: found[4] ? decodeURIComponent(found[4]) : null,
+  };
+}
+
 export const pageUrls = {
   post: (service: string, creatorId: string, postId: string) => {
     const s = splitService(service);

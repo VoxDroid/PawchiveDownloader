@@ -1,6 +1,14 @@
 <script module lang="ts">
   /** What was on show, for coming back from another page. */
-  const last = { creator: 'all', kind: 'all', query: '', limit: 16, scroll: 0 };
+  const last = {
+    creator: 'all',
+    kind: 'all',
+    query: '',
+    limit: 16,
+    scroll: 0,
+    /** The first post on show, after a jump down the list. */
+    anchor: null as string | null,
+  };
   /** What the app found in the texts and tags of the posts, for `query`. */
   type Hits = { query: string; words: Map<string, Set<string>>; tags: string[] };
   let lastHits: Hits | null = null;
@@ -13,6 +21,18 @@
   import { fade } from 'svelte/transition';
   import { api, on } from '../../lib/api';
   import { mediaSrc } from '../../lib/media';
+  import {
+    CREATOR_ORDERS,
+    SORTS,
+    creatorsBy,
+    foundFiles,
+    hasWords,
+    months,
+    sorted,
+    type CreatorOrder,
+    type Sort,
+  } from '../../lib/posts';
+  import { comicPlaces } from '../../lib/resume';
   import type {
     FoundIn,
     Gallery,
@@ -22,11 +42,11 @@
     WordHits,
   } from '../../lib/types';
   import { fold, tagNames, tagWords } from '../../lib/tags';
-  import { pageUrls } from '../../lib/urls';
+  import { pageUrls, watchKey } from '../../lib/urls';
   import { tagsShown } from '../../ui/state/addons.svelte';
   import { app, fmt, t } from '../../ui/state/app.svelte';
   import { describeError } from '../../ui/state/errors';
-  import { go, openLink } from '../../ui/state/router.svelte';
+  import { go, libraryAsked, openLink } from '../../ui/state/router.svelte';
   import { toast } from '../../ui/state/toasts.svelte';
   import Avatar from '../../ui/components/Avatar.svelte';
   import Button from '../../ui/components/Button.svelte';
@@ -40,16 +60,16 @@
   import TextInput from '../../ui/components/TextInput.svelte';
   import PageHeader from '../../ui/layout/PageHeader.svelte';
   import { openPdf } from '../pdf/start';
+  import { freshListing, keptListing } from './listing';
   import LibraryViewer, { type ViewerItem } from './LibraryViewer.svelte';
   import VideoThumb from './VideoThumb.svelte';
 
   type Kind = 'all' | 'image' | 'video';
-  type Sort = 'newest' | 'oldest' | 'posted' | 'postedOldest' | 'title';
-  const SORTS: Sort[] = ['newest', 'oldest', 'posted', 'postedOldest', 'title'];
   type Size = 's' | 'm' | 'l';
   const SIZES: Record<Size, number> = { s: 120, m: 170, l: 240 };
   const PAGE = 16;
-  const NEVER = Number.MAX_SAFE_INTEGER;
+  /** (The app looks through as many.) */
+  const MOST_ENTRIES = 500_000;
 
   const recall = (key: string) => {
     try {
@@ -70,6 +90,14 @@
     }
   };
 
+  // "Show in Library", from elsewhere: that creator, from the top.
+  const { creator: askedCreator, post: askedPost } = libraryAsked;
+  Object.assign(libraryAsked, { creator: null, post: null });
+  if (askedCreator) {
+    const fresh = { creator: askedCreator, kind: 'all', query: '', limit: PAGE, scroll: 0 };
+    Object.assign(last, fresh, { anchor: null });
+  }
+
   // (Not watched to the last file: there can be hundreds of thousands.)
   let gallery = $state.raw<Gallery | null>(null);
   let error = $state<string | null>(null);
@@ -78,8 +106,12 @@
   let kind = $state<Kind>(last.kind as Kind);
   let sort = $state<Sort>(remembered('pdl.library.sort', 'newest', SORTS));
   let size = $state<Size>(remembered('pdl.library.size', 'm', ['s', 'm', 'l']));
+  let creatorOrder = $state<CreatorOrder>(
+    remembered('pdl.library.creators', 'recent', CREATOR_ORDERS),
+  );
   let query = $state(last.query);
   let limit = $state(last.limit);
+  let anchor = $state(last.anchor);
   /** Only posts with something new. */
   let onlyNew = $state(false);
   /** The file open in the viewer, by its path: by position, it would turn
@@ -87,31 +119,36 @@
    *  the viewer is open puts new posts first). */
   let viewingPath = $state<string | null>(null);
   let sentinel = $state<HTMLElement>();
+  /** The page was left. */
+  let gone = false;
 
   /** Asked to read again while reading: done once this read ends. */
-  let again = false;
-  async function load() {
+  let again: string[] | 'all' | null = null;
+  /** Reads the library; after downloads (`jobs`) only where they saved. */
+  async function load(jobs?: string[]) {
     if (loading) {
-      again = true;
+      again = !jobs || again === 'all' ? 'all' : [...(again ?? []), ...jobs];
       return;
     }
     loading = true;
     const begun = Date.now();
     try {
-      gallery = await api.libraryMedia();
+      const next = await freshListing(jobs);
       error = null;
       loaded = begun;
-      look();
       // A new post can have the words, too.
-      if (query.trim()) read += 1;
+      if (next !== gallery && query.trim()) read += 1;
+      gallery = next;
+      look();
     } catch (e) {
       error = describeError(e);
     } finally {
       loading = false;
     }
     if (again) {
-      again = false;
-      await load();
+      const more = again;
+      again = null;
+      await load(more === 'all' ? undefined : more);
     }
   }
   // New is what came since the page was left the last time; the first time,
@@ -138,13 +175,26 @@
     const main = document.querySelector('main')!;
     const { scroll } = last;
     const keep = () => (last.scroll = main.scrollTop);
-    let gone = false;
-    void load().then(async () => {
+    let placed = false;
+    const place = async () => {
+      if (placed || !gallery) return;
+      placed = true;
       await tick();
       if (gone) return;
-      main.scrollTop = scroll;
+      if (!askedPost) main.scrollTop = scroll;
       main.addEventListener('scroll', keep, { passive: true });
-    });
+    };
+    void (async () => {
+      // The listing of the last time at once, then what is on the disk now.
+      const before = await keptListing();
+      if (gone) return;
+      if (before?.posts.length) {
+        gallery ??= before;
+        await place();
+      }
+      await load();
+      await place();
+    })();
     return () => {
       gone = true;
       main.removeEventListener('scroll', keep);
@@ -159,12 +209,13 @@
       .map((j) => `${j.id}:${j.finishedAt ?? 0}`)
       .join(','),
   );
-  let seenFinished: string | null = null;
+  let seenFinished: Set<string> | null = null;
   $effect(() => {
-    const now = finished;
+    const now = finished ? finished.split(',') : [];
     untrack(() => {
-      if (seenFinished !== null && now !== seenFinished) void load();
-      seenFinished = now;
+      const ended = seenFinished && now.filter((job) => !seenFinished!.has(job));
+      if (ended?.length) void load(ended.map((job) => job.slice(0, job.lastIndexOf(':'))));
+      seenFinished = new Set(now);
     });
   });
 
@@ -211,11 +262,8 @@
     const timer = setTimeout(() => void search(asked), 150);
     return () => clearTimeout(timer);
   });
-  const matches = (post: MediaPost) => {
-    const text = fold(`${post.title} ${post.creatorName}`);
-    const said = (w: string) => hits?.words.get(w)?.has(post.key);
-    return words.every((w) => text.includes(w) || said(w));
-  };
+  const matches = (post: MediaPost) =>
+    hasWords(post, words, (w) => !!hits?.words.get(w)?.has(post.key));
 
   /** The posts of all creators that are asked for. */
   const wanted = $derived(gallery!.posts.filter((p) => (!onlyNew || isNew(p)) && matches(p)));
@@ -225,15 +273,65 @@
       .filter((p) => creator === 'all' || p.creatorKey === creator)
       .map((p) => (kind === 'all' ? p : { ...p, files: p.files.filter((f) => f.kind === kind) }))
       .filter((p) => p.files.length > 0);
-    if (sort === 'oldest') list.reverse();
-    // (Those without a day come last.)
-    else if (sort === 'posted') list.sort((a, b) => (b.posted ?? 0) - (a.posted ?? 0));
-    else if (sort === 'postedOldest')
-      list.sort((a, b) => (a.posted ?? NEVER) - (b.posted ?? NEVER));
-    else if (sort === 'title') list.sort((a, b) => a.title.localeCompare(b.title));
-    return list;
+    return sorted(list, sort);
   });
-  const shown = $derived(posts.slice(0, limit));
+  const first = $derived(
+    anchor === null
+      ? 0
+      : Math.max(
+          0,
+          posts.findIndex((p) => p.key === anchor),
+        ),
+  );
+  const shown = $derived(posts.slice(first, first + limit));
+
+  /** Jumping down the list: what is above is not drawn until asked for. */
+  const reached = $derived(months(posts, sort));
+  let month = $state('');
+  const monthName = (key: string) => {
+    const [y, m] = key.split('-').map(Number);
+    return new Date(y!, m! - 1, 1).toLocaleDateString(app.locale.replace('_', '-'), {
+      month: 'long',
+      year: 'numeric',
+    });
+  };
+  const startAt = (index: number) => {
+    anchor = index > 0 ? posts[index]!.key : null;
+  };
+  function earlier() {
+    const from = Math.max(0, first - PAGE);
+    limit += first - from;
+    startAt(from);
+  }
+  const onPage = (what: string, is: (el: HTMLElement) => boolean) =>
+    [...document.querySelectorAll<HTMLElement>(what)].find(is);
+  /** Draws the post at `index` and gives its place on the page. */
+  async function bringUp(index: number) {
+    if (index < first || index >= first + limit + 3 * PAGE) {
+      startAt(index);
+      limit = PAGE;
+    } else if (index >= first + limit) limit = index - first + 1;
+    await tick();
+    const key = posts[index]!.key;
+    return onPage('.posts article', (el) => el.dataset.key === key);
+  }
+  async function jump(key: string) {
+    month = key;
+    const index = reached.find((m) => m.key === key)!.at;
+    startAt(index);
+    limit = PAGE;
+    const post = await bringUp(index);
+    post?.scrollIntoView({ block: 'start' });
+    month = '';
+  }
+  // The post asked for, as soon as it is listed (it can be a new one).
+  let seek = askedPost;
+  $effect(() => {
+    const index = seek === null || !gallery ? -1 : posts.findIndex((p) => p.key === seek);
+    if (index < 0) return;
+    seek = null;
+    untrack(() => void bringUp(index).then((post) => post?.scrollIntoView({ block: 'start' })));
+  });
   const fresh = $derived(gallery!.posts.filter(isNew).length);
   /** Which of the posts on show have the words elsewhere than in their names. */
   $effect(() => {
@@ -257,10 +355,46 @@
   const indexOf = $derived(new Map(items.map((item, i) => [item.file.path, i])));
   // Gone from the list (deleted, or filtered out): the viewer closes.
   const viewing = $derived(viewingPath === null ? null : (indexOf.get(viewingPath) ?? null));
+
+  /** Where the comics were left, as of the last time the viewer closed. */
+  let places = $state.raw(comicPlaces());
+  /** The picture to go on with, and its number. */
+  const goOn = (post: MediaPost) => {
+    const pictures = post.files.filter((f) => f.kind === 'image');
+    const at = pictures.findIndex((f) => f.path === places.get(post.key));
+    return at < 0 ? null : { path: pictures[at]!.path, number: at + 1 };
+  };
+
+  /** The file the viewer was opened at. */
+  let openedPath: string | null = null;
+  const view = (path: string) => (openedPath = viewingPath = path);
+  /** Closed somewhere else than it was opened: the list goes there. */
+  async function showTile(path: string) {
+    const key = items[indexOf.get(path)!]!.post.key;
+    await bringUp(posts.findIndex((p) => p.key === key));
+    // (The page can have been left meanwhile: then there is no such tile.)
+    const tile = onPage('.posts .tile', (el) => el.dataset.path === path);
+    tile?.scrollIntoView({ block: 'center' });
+    tile?.focus({ preventScroll: true });
+  }
+  function onindex(index: number | null) {
+    if (index !== null) {
+      viewingPath = items[index]!.file.path;
+      return;
+    }
+    const left = viewingPath!;
+    viewingPath = null;
+    places = comicPlaces();
+    if (left !== openedPath) void showTile(left);
+  }
+
   const creators = $derived.by(() => {
-    if (!words.length && !onlyNew) return gallery!.creators;
-    const have = new Set(wanted.map((p) => p.creatorKey));
-    return gallery!.creators.filter((c) => have.has(c.key) || creator === c.key);
+    let list = gallery!.creators;
+    if (words.length || onlyNew) {
+      const have = new Set(wanted.map((p) => p.creatorKey));
+      list = list.filter((c) => have.has(c.key) || creator === c.key);
+    }
+    return creatorsBy(list, creatorOrder);
   });
   const current = $derived(gallery?.creators.find((c) => c.key === creator) ?? null);
 
@@ -268,12 +402,16 @@
   let started = false;
   $effect(() => {
     void [creator, kind, sort, query, onlyNew];
-    if (started) limit = PAGE;
+    if (started) {
+      limit = PAGE;
+      anchor = null;
+    }
     started = true;
   });
-  $effect(() => void Object.assign(last, { creator, kind, query, limit }));
+  $effect(() => void Object.assign(last, { creator, kind, query, limit, anchor }));
   $effect(() => remember('pdl.library.sort', sort));
   $effect(() => remember('pdl.library.size', size));
+  $effect(() => remember('pdl.library.creators', creatorOrder));
 
   // More posts as the end of the list comes into view.
   $effect(() => {
@@ -281,7 +419,7 @@
     if (!el) return;
     const io = new IntersectionObserver(
       (entries) => {
-        if (entries.some((e) => e.isIntersecting) && limit < posts.length) limit += PAGE;
+        if (entries.some((e) => e.isIntersecting) && first + limit < posts.length) limit += PAGE;
       },
       { rootMargin: '600px' },
     );
@@ -290,6 +428,41 @@
   });
 
   const siteName = (site: string) => site.charAt(0).toUpperCase() + site.slice(1);
+
+  // Following the creator from here.
+  let watched = $state.raw(new Set<string>());
+  onMount(() => {
+    api.listWatch().then(
+      (entries) => (watched = new Set(entries.map((e) => e.key))),
+      () => undefined,
+    );
+  });
+  async function watch(c: MediaCreator) {
+    try {
+      await api.addWatch(c.service, c.creatorId, c.name);
+      watched = new Set([...watched, watchKey(c.service, c.creatorId)]);
+      toast(t('watch.added', { name: c.name }), 'success');
+    } catch (e) {
+      toast(describeError(e), 'error');
+    }
+  }
+  let checking = $state(false);
+  async function checkNew(c: MediaCreator) {
+    checking = true;
+    try {
+      const { found, failed } = await api.checkWatch([watchKey(c.service, c.creatorId)]);
+      const open = { label: t('nav.watchlist'), run: () => go('watchlist') };
+      if (found) toast(t('watch.foundNew', { count: found }), 'success', { action: open });
+      if (failed) toast(t('watch.checkFailed', { count: failed }), 'warning');
+      else if (!found) toast(t('watch.nothingNew'), 'info');
+    } catch (e) {
+      toast(describeError(e), 'error');
+    }
+    checking = false;
+  }
+
+  /** The folders that cannot be reached, for saying so. */
+  const away = $derived(gallery?.unreachable?.join(', ') ?? '');
 
   async function showFolder(post: MediaPost) {
     try {
@@ -312,7 +485,7 @@
 
 <PageHeader title={t('library.title')} {facts}>
   {#snippet actions()}
-    <Button variant="ghost" icon="retry" {loading} onclick={load}>
+    <Button variant="ghost" icon="retry" {loading} onclick={() => load()}>
       {t('library.refresh')}
     </Button>
   {/snippet}
@@ -320,20 +493,36 @@
 
 {#if error}
   <Empty icon="error" title={t('library.failed')} body={error}>
-    <Button icon="retry" onclick={load}>{t('common.retry')}</Button>
+    <Button icon="retry" onclick={() => load()}>{t('common.retry')}</Button>
   </Empty>
 {:else if !gallery}
   <div class="loading"><Spinner size={22} /></div>
+{:else if gallery.posts.length === 0 && away}
+  <!-- Not empty: the drive is not there. -->
+  <Empty icon="cloudOff" title={t('library.unreachableTitle')} body={t('library.unreachableHint')}>
+    <div class="folders">
+      <span class="selectable">{away}</span>
+      <Button icon="retry" {loading} onclick={() => load()}>{t('common.retry')}</Button>
+    </div>
+  </Empty>
 {:else if gallery.posts.length === 0}
+  {@render missingLine()}
   <Empty icon="thumbnails" title={t('library.emptyTitle')} body={t('library.emptyBody')}>
     <Button variant="primary" icon="compass" onclick={() => go('browse')}>{t('nav.browse')}</Button>
   </Empty>
 {:else}
-  {#if gallery.missing}
-    <button class="missing" onclick={() => go('stats')} data-tip={t('library.missingHint')}>
-      {t('library.gone', { count: gallery.missing })}
-    </button>
+  {#if away}
+    <p class="away" role="alert">
+      <strong class="selectable">{t('library.unreachable', { folders: away })}</strong>
+      <span>{t('library.unreachableHint')}</span>
+    </p>
   {/if}
+  {#if gallery.cut}
+    <p class="away" role="alert">
+      <strong>{t('library.cut', { count: fmt.number(MOST_ENTRIES) })}</strong>
+    </p>
+  {/if}
+  {@render missingLine()}
 
   <div class="toolbar">
     <div class="search">
@@ -373,8 +562,20 @@
         { value: 'posted', label: t('library.sortPosted') },
         { value: 'postedOldest', label: t('library.sortPostedOldest') },
         { value: 'title', label: t('library.sortTitle') },
+        { value: 'size', label: t('library.sortSize') },
       ]}
     />
+    {#if reached.length > 1}
+      <Select
+        label={t('library.jump')}
+        value={month}
+        onchange={(key) => jump(key)}
+        options={[
+          { value: '', label: t('library.jump') },
+          ...reached.map((m) => ({ value: m.key, label: monthName(m.key) })),
+        ]}
+      />
+    {/if}
     <Segmented
       label={t('library.size')}
       size="sm"
@@ -389,6 +590,21 @@
 
   <div class="layout">
     <aside class="creators" aria-label={t('library.creators')}>
+      {#if gallery.creators.length > 1}
+        <div class="order">
+          <Select
+            label={t('library.creatorOrder')}
+            value={creatorOrder}
+            onchange={(v) => (creatorOrder = v as CreatorOrder)}
+            options={[
+              { value: 'recent', label: t('library.byRecent') },
+              { value: 'name', label: t('library.byName') },
+              { value: 'size', label: t('library.sortSize') },
+              { value: 'files', label: t('library.byFiles') },
+            ]}
+          />
+        </div>
+      {/if}
       <button
         class="creator"
         class:on={creator === 'all'}
@@ -427,6 +643,20 @@
               </Button>
             {/if}
             {#if current.creatorId}
+              {#if watched.has(watchKey(current.service, current.creatorId))}
+                <Button size="sm" variant="subtle" icon="bellRing" onclick={() => go('watchlist')}>
+                  {t('creator.watching')}
+                </Button>
+                <Button size="sm" icon="sync" loading={checking} onclick={() => checkNew(current)}>
+                  {t('library.checkNew')}
+                </Button>
+              {:else}
+                <Button size="sm" icon="bell" onclick={() => watch(current)}>
+                  {t('creator.watch')}
+                </Button>
+              {/if}
+            {/if}
+            {#if current.creatorId}
               <Button
                 size="sm"
                 variant="secondary"
@@ -440,12 +670,28 @@
         </header>
       {/if}
 
-      {#if posts.length === 0}
+      {#if creator !== 'all' && !current && !loading}
+        <Empty
+          compact
+          icon="thumbnails"
+          title={t('library.nothingOfTitle')}
+          body={t('library.nothingOfBody')}
+        >
+          <Button onclick={() => (creator = 'all')}>{t('library.showAll')}</Button>
+        </Empty>
+      {:else if posts.length === 0}
         <Empty compact icon="search" title={t('library.noMatch')} body={t('library.noMatchBody')} />
       {/if}
 
+      {#if first > 0}
+        <div class="more">
+          <Button variant="ghost" icon="arrowUp" onclick={earlier}>{t('library.earlier')}</Button>
+        </div>
+      {/if}
       {#each shown as post (post.key)}
-        <article class="post">
+        {@const named = words.length ? foundFiles(post, words) : []}
+        {@const left = goOn(post)}
+        <article class="post" data-key={post.key}>
           <header>
             <div class="title">
               <div class="named">
@@ -466,6 +712,20 @@
               </span>
               {#if hits && found[post.key]}
                 {@render where(found[post.key]!)}
+              {/if}
+              {#if named.length}
+                <span class="truncate details">
+                  {t('library.inFiles', {
+                    names: `${named.slice(0, 3).join(', ')}${named.length > 3 ? ', …' : ''}`,
+                  })}
+                </span>
+              {/if}
+              {#if left}
+                <div class="go-on">
+                  <Button size="sm" icon="play" onclick={() => view(left.path)}>
+                    {t('library.continuePage', { number: fmt.number(left.number) })}
+                  </Button>
+                </div>
               {/if}
             </div>
             {#if post.files.some((f) => f.kind === 'image')}
@@ -496,7 +756,7 @@
           </div>
         </article>
       {/each}
-      {#if shown.length < posts.length}
+      {#if first + shown.length < posts.length}
         <div class="more" bind:this={sentinel}>
           <Button variant="ghost" onclick={() => (limit += PAGE)}>{t('library.more')}</Button>
         </div>
@@ -504,12 +764,16 @@
     </section>
   </div>
 
-  <LibraryViewer
-    {items}
-    index={viewing}
-    onindex={(i) => (viewingPath = i === null ? null : items[i]!.file.path)}
-  />
+  <LibraryViewer {items} index={viewing} {onindex} />
 {/if}
+
+{#snippet missingLine()}
+  {#if gallery!.missing}
+    <button class="missing" onclick={() => go('stats')} data-tip={t('library.missingHint')}>
+      {t('library.gone', { count: gallery!.missing })}
+    </button>
+  {/if}
+{/snippet}
 
 {#snippet where(place: FoundIn)}
   {@const computer = tagged ? tagNames(place.seen, app.locale) : []}
@@ -529,7 +793,9 @@
     aria-pressed={creator === c.key}
     onclick={() => (creator = c.key)}
   >
+    <!-- Only a picture that was saved: looking at one's files asks no site. -->
     <Avatar
+      kept
       src={c.creatorId ? pageUrls.icon(c.service, c.creatorId) : null}
       name={c.name}
       size={48}
@@ -551,7 +817,8 @@
     class="tile"
     class:video={file.kind === 'video'}
     aria-label={file.name}
-    onclick={() => (viewingPath = file.path)}
+    data-path={file.path}
+    onclick={() => view(file.path)}
   >
     {#if file.kind === 'image'}
       <img src={mediaSrc(file, true)} alt="" loading="lazy" decoding="async" />
@@ -586,6 +853,30 @@
   }
   .missing:hover {
     color: var(--text);
+  }
+  .away {
+    display: grid;
+    gap: 2px;
+    margin: -12px 0 22px;
+    color: var(--warning);
+    overflow-wrap: anywhere;
+  }
+  .away span {
+    color: var(--text-dim);
+  }
+  .folders {
+    display: grid;
+    justify-items: center;
+    gap: 12px;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .order {
+    display: grid;
+    padding: 0 12px 6px var(--pad, 0px);
+  }
+  .go-on {
+    margin-top: 6px;
   }
   .toolbar {
     display: flex;
@@ -676,6 +967,7 @@
   }
   .current {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
     gap: 16px;
