@@ -17,6 +17,8 @@ mod offsets;
 mod picture;
 mod store;
 mod tables;
+#[cfg(test)]
+mod whole;
 mod worker;
 
 use std::collections::{HashMap, HashSet};
