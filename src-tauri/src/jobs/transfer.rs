@@ -385,9 +385,6 @@ impl Fetcher {
             .and_then(|m| m.modified().ok())
             .and_then(|at| at.elapsed().ok())
             .unwrap_or_default();
-        // Which media server the site sends the request on to; one that is
-        // down is not gone to at all.
-        let route = Route::avoiding(self.client.down_sites());
         let mut request = self
             .client
             .http()
@@ -405,12 +402,16 @@ impl Fetcher {
             return Err(FetchError::ServerDown(site));
         }
         if let Some(sizes) = sizes.filter(|_| existing == 0 && outside.is_none()) {
-            match self.size_of(url, &route, cancel).await? {
+            match self.size_of(url, cancel).await? {
                 Some(total) if !sizes.allow(total) => return Err(FetchError::Size),
                 // (Called off meanwhile, the next step notices.)
                 _ => drop(self.client.limiter.pace(url, cancel).await),
             }
         }
+        // Which media server the site sends this request on to; one that is
+        // down is not gone to at all. (A route of its own: where the size was
+        // asked says nothing of where this one fails.)
+        let route = Route::avoiding(self.client.down_sites());
         let answer = async {
             match ROUTE.scope(Arc::clone(&route), request.send()).await {
                 Ok(response) => Ok(response),
@@ -572,7 +573,6 @@ impl Fetcher {
     async fn size_of(
         &self,
         url: &str,
-        route: &Arc<Route>,
         cancel: &CancellationToken,
     ) -> Result<Option<u64>, FetchError> {
         let request = self
@@ -582,8 +582,9 @@ impl Fetcher {
             .header("Accept", "*/*")
             .header("Accept-Encoding", "identity")
             .header("Range", "bytes=0-0");
+        let route = Route::avoiding(self.client.down_sites());
         let answer = tokio::select! {
-            r = ROUTE.scope(Arc::clone(route), request.send()) => r,
+            r = ROUTE.scope(route, request.send()) => r,
             _ = cancel.cancelled() => return Err(FetchError::Cancelled),
         };
         let Ok(answer) = answer else {
@@ -1233,6 +1234,64 @@ mod tests {
         let failed = get(&f, &secure, &part("g")).await;
         assert!(matches!(failed, Err(FetchError::Network(_))), "{failed:?}");
         assert_eq!(f.client.media_down(&secure), None);
+    }
+
+    /// The size is asked first and leads to a media server; the download then
+    /// cannot reach the site at all. That server did nothing wrong.
+    #[tokio::test]
+    async fn a_failed_download_is_not_blamed_on_where_the_size_was_asked() {
+        use std::io::{Read, Write};
+        let node = answering(
+            wiremock::ResponseTemplate::new(206)
+                .insert_header("content-range", "bytes 0-0/3")
+                .set_body_bytes(b"a".to_vec()),
+        )
+        .await;
+        let other = answering(wiremock::ResponseTemplate::new(200)).await;
+        // Sends one request on to the server, then takes no more.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/f.bin", listener.local_addr().unwrap());
+        let to = format!("{}/f.bin", node.uri());
+        std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            drop(listener);
+            let mut request = Vec::new();
+            let mut part = [0u8; 1024];
+            while !request.ends_with(b"\r\n\r\n") {
+                let read = socket.read(&mut part).unwrap();
+                request.extend_from_slice(&part[..read]);
+            }
+            let answer = format!(
+                "HTTP/1.1 302 Found\r\nLocation: {to}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            );
+            socket.write_all(answer.as_bytes()).unwrap();
+        });
+        let proxy = crate::net::http::ProxySettings {
+            mode: crate::net::http::ProxyMode::None,
+            ..Default::default()
+        };
+        let mut f = fetcher(0);
+        f.client = Arc::new(PawchiveClient::new(
+            crate::net::http::build_client(&proxy).unwrap(),
+            crate::net::limiter::SiteLimiter::new(5, Duration::ZERO),
+        ));
+        // The site answered before, and does again.
+        f.client.note_site_ok(&other.uri());
+        let dir = tempfile::tempdir().unwrap();
+        let failed = f
+            .fetch_sized(
+                &url,
+                &dir.path().join("f.part"),
+                "f.bin",
+                Some(Sizes { min: 0, max: 5 }),
+                &Progress::default(),
+                &CancellationToken::new(),
+            )
+            .await;
+        let asked = crate::pawchive::client::host_key(&url);
+        assert_eq!(failed, Err(FetchError::ServerDown(asked.clone())));
+        assert_eq!(f.client.down_sites(), [asked]);
+        assert_eq!(node.received_requests().await.unwrap().len(), 1);
     }
 
     #[tokio::test]
