@@ -531,7 +531,50 @@ export interface WordHits {
 export interface FoundIn {
   tags: string[];
   text: string | null;
+  /** Tags the computer found in its pictures, as ids (`aiTag.<id>`). */
+  seen: string[];
 }
+
+/** Why a download of an add-on stopped. */
+export type AddonWhy = 'full' | 'cannotWrite' | 'network' | 'checksum' | 'gone';
+export type AddonDamage = 'files' | 'missing';
+/** Why an add-on's work in the background waits. */
+export type AddonWait = 'paused' | 'downloads' | 'battery' | 'busy' | 'trouble';
+
+export type AddonState =
+  | { state: 'notHere' }
+  | { state: 'absent' }
+  | { state: 'fetching'; done: number; total: number; offline: boolean }
+  | { state: 'paused'; done: number; total: number; why: AddonWhy | null }
+  | { state: 'checking' }
+  | { state: 'ready' }
+  | { state: 'updateThere' }
+  | { state: 'damaged'; why: AddonDamage }
+  | { state: 'removing'; stuck: boolean };
+
+export interface AddonWork {
+  done: number;
+  total: number;
+  failed: number;
+  waiting: AddonWait | null;
+}
+
+/** An optional extra of the app, and where it stands. */
+export type AddonInfo = AddonState & {
+  id: string;
+  version: number;
+  /** Bytes still to fetch. */
+  download: number;
+  /** Bytes on disk now, the tags it found included. */
+  installed: number;
+  license: string;
+  /** The host it is downloaded from. */
+  source: string;
+  on: boolean;
+  /** An installed version or found tags exist. */
+  kept: boolean;
+  work: AddonWork | null;
+};
 
 export interface BridgePairing {
   id: string;

@@ -88,6 +88,11 @@ export const BCP47: Record<Locale, string> = {
   zh_TW: 'zh-TW',
 };
 
+/** The ids of the tags an add-on can find: the `aiTag.<id>` messages. */
+export const TAG_IDS: readonly string[] = Object.keys(en)
+  .filter((key) => key.startsWith('aiTag.'))
+  .map((key) => key.slice('aiTag.'.length));
+
 /** Whether English has the message (a plain one or its plural forms). */
 export function hasMessage(key: string): boolean {
   return key in en || `${key}_other` in en;

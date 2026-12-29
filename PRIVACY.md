@@ -23,10 +23,17 @@ folder (Settings > Data > App data folder):
 | Browser extension pairings                                                                                                      | `library.db` (only a hash of each token)          | The browser extension bridge; can be removed         |
 | Words of saved texts; title, day and tags of posts you downloaded; which pictures, videos and texts are in your ZIPs and comics | `words.db`                                        | The search and titles of the Library; can be cleared |
 | Library thumbnails                                                                                                              | `thumbs` folder                                   | The Library page; safe to delete, made again         |
+| Add-ons you got (computers only)                                                                                                | `addons` folder (see below)                       | Only what you pressed Get for; deleted with Remove   |
+| Tags the computer found in saved pictures                                                                                       | `aitags.db`                                       | The search of the Library; deleted with the add-on   |
 | A library that could not be read                                                                                                | `library.db.damaged-<time>`                       | Kept in case it can be repaired; safe to delete      |
 
 The Library looks through your download folders on this device for images
 and videos, and reads the texts the app saved with posts for its search; nothing about them leaves the device.
+
+The optional add-on "AI tags for the Library" looks at your saved pictures on
+your computer, and only there. No picture and no tag is sent anywhere. The
+`addons` folder is in the app's local data folder for installed copies and in
+the data folder for portable ones.
 
 On Android the app's data folder is private to the app, and downloads go to
 `Download/Pawchive` in the device's storage unless you choose another folder.
@@ -55,6 +62,10 @@ download folder. Keep it to yourself.
   your device, and its SHA-256 (a fingerprint worked out from what is in it) is
   sent to Pawchive, Kemono and Coomer to ask which posts have it. The file and
   its name are never sent.
+- **Add-on downloads** (`huggingface.co`, and the download servers it sends
+  to), only after you press Get in Settings > Add-ons, and to finish that
+  download. Through your proxy or Tor, if you set one. Nothing about you or
+  your pictures is sent.
 - **File hosts** (Mega, Google Drive, Dropbox, Pixeldrain, MediaFire, and the
   servers a post links a file on directly), only when you download a post's
   outside links. Mega keys stay on your computer:
@@ -72,7 +83,8 @@ download folder. Keep it to yourself.
 ## Removing your data
 
 Settings > Data lets you forget remembered files, and History lets you clear
-the history. Uninstalling the app and deleting its data folder, its log
+the history. Settings > Add-ons removes an add-on and the tags it found.
+Uninstalling the app and deleting its data folder, its log
 folder and the folder of its web view (on Windows the last two are in
 `%LOCALAPPDATA%\io.github.voxdroid.pawchivedownloader`) removes everything it
 stored. On Android uninstalling is enough. Your downloads stay.

@@ -12,6 +12,7 @@ use tokio_util::sync::CancellationToken;
 #[cfg(not(target_os = "android"))]
 use {tauri::Manager, tauri_plugin_opener::Opener};
 
+use crate::addons::AddonInfo;
 use crate::core::Core;
 use crate::inside::Media;
 use crate::jobs::engine::{now_ms, JobAction};
@@ -620,40 +621,14 @@ pub async fn library_media<Rt: Runtime>(
     app: AppHandle<Rt>,
     core: State<'_, Core_>,
 ) -> R<crate::gallery::Gallery> {
-    let files = core.store.list_known_files_with_time();
-    let history = core.store.list_history();
-    let known: Vec<(String, String, String)> = core
-        .store
-        .list_watch()
-        .into_iter()
-        .map(|w| (w.service, w.creator_id, w.name))
-        .collect();
-    // The download folder and the folders of past downloads (an earlier
-    // download folder, say) are scanned for what the library does not know.
-    let mut candidates = vec![PathBuf::from(core.settings().download_dir)];
-    candidates.extend(
-        history
-            .iter()
-            .filter(|h| !h.folder.is_empty())
-            .map(|h| PathBuf::from(&h.folder)),
-    );
     let store = core.inner().clone();
     let mut gallery = tauri::async_runtime::spawn_blocking(move || {
-        seam!("gallery", candidates[0].display());
-        let index = &store.store.index;
-        let mut look = crate::gallery::look(&crate::gallery::roots(candidates));
-        look.open_archives(index);
-        let sizes = crate::gallery::Sizes::of(&look);
-        look.own(&files, |path| store.store.owner_of(path));
-        let found = (&look.media[..], &look.texts[..]);
-        let mut gallery =
-            crate::gallery::build_with(&files, &history, &known, found, |p| sizes.get(p));
-        crate::gallery::name_posts(&mut gallery, &index.details());
-        gallery
+        crate::gallery::of_library(&store.store, store.settings().download_dir)
     })
     .await
     .map_err(|e| e.to_string())?;
     *core.media_index.write() = std::mem::take(&mut gallery.found).into_iter().collect();
+    core.addons.kick();
     // Thumbnails the page will ask for, made ahead in the background.
     let images = gallery
         .posts
@@ -683,10 +658,27 @@ pub struct WordHits {
     posts: Vec<std::collections::HashSet<String>>,
 }
 
+/// `tags` are, for some of the words, the computer's tags they name: a post
+/// with such a picture has the word too.
 #[tauri::command(async)]
-pub fn library_search(core: State<'_, Core_>, query: String) -> WordHits {
+pub fn library_search(
+    core: State<'_, Core_>,
+    query: String,
+    tags: Option<HashMap<String, Vec<String>>>,
+) -> WordHits {
     let words = crate::words::asked(&query);
-    let posts = words.iter().map(|w| core.store.index.with_word(w));
+    let tags: HashMap<String, Vec<String>> = tags
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(word, ids)| (crate::words::fold(&word), ids))
+        .collect();
+    let posts = words.iter().map(|w| {
+        let mut posts = core.store.index.with_word(w);
+        if let Some(ids) = tags.get(w) {
+            posts.extend(core.addons.posts_with(ids));
+        }
+        posts
+    });
     WordHits {
         posts: posts.collect(),
         words,
@@ -699,6 +691,8 @@ pub fn library_search(core: State<'_, Core_>, query: String) -> WordHits {
 pub struct FoundIn {
     tags: Vec<String>,
     text: Option<String>,
+    /// The computer's tags asked for that the post has.
+    seen: Vec<String>,
 }
 
 /// For posts that are shown: their tags and the line of their text with the
@@ -708,10 +702,16 @@ pub fn library_found_in(
     core: State<'_, Core_>,
     query: String,
     posts: Vec<String>,
+    tags: Option<Vec<String>>,
 ) -> HashMap<String, FoundIn> {
     let words = crate::words::asked(&query);
+    let posts: Vec<String> = posts.into_iter().take(200).collect();
+    let mut seen = core.addons.of_posts(&posts, &tags.unwrap_or_default());
     let look = |post: String| {
-        let mut found = FoundIn::default();
+        let mut found = FoundIn {
+            seen: seen.remove(&post).unwrap_or_default(),
+            ..Default::default()
+        };
         for (tags, body) in core.store.index.of_post(&post) {
             for tag in tags {
                 let folded = crate::words::fold(&tag);
@@ -723,7 +723,7 @@ pub fn library_found_in(
         }
         (post, found)
     };
-    posts.into_iter().take(200).map(look).collect()
+    posts.into_iter().map(look).collect()
 }
 
 /// Opens a downloaded image or video in the program the system uses for
@@ -1578,7 +1578,12 @@ pub fn remove_history(core: State<'_, Core_>, ids: Vec<String>) -> R<()> {
 
 #[tauri::command(async)]
 pub fn clear_history(core: State<'_, Core_>, also_known_files: bool) -> R<()> {
-    core.store.clear_history(also_known_files)
+    let cleared = core.store.clear_history(also_known_files);
+    // Only now: a round of tagging that starts here lists what is left.
+    if also_known_files {
+        core.addons.forget_places();
+    }
+    cleared
 }
 
 #[tauri::command(async)]
@@ -1609,7 +1614,49 @@ pub fn library_counts(core: State<'_, Core_>) -> Counts {
 
 #[tauri::command(async)]
 pub fn forget_known(core: State<'_, Core_>) -> R<()> {
-    core.store.forget_known()
+    let forgotten = core.store.forget_known();
+    core.addons.forget_places();
+    forgotten
+}
+
+// ------------------------------------------------------------------ add-ons
+
+#[tauri::command(async)]
+pub fn addons_list(core: State<'_, Core_>) -> Vec<AddonInfo> {
+    core.addons.list()
+}
+
+/// Get, and also Resume, repair and update.
+#[tauri::command(async)]
+pub fn addon_get(core: State<'_, Core_>, id: String) -> R<()> {
+    core.addons.get(&id)
+}
+
+#[tauri::command(async)]
+pub fn addon_pause(core: State<'_, Core_>, id: String) -> R<()> {
+    core.addons.pause(&id)
+}
+
+#[tauri::command(async)]
+pub fn addon_set_on(core: State<'_, Core_>, id: String, on: bool) -> R<()> {
+    core.addons.set_on(&id, on)
+}
+
+/// Remove, and also Stop.
+#[tauri::command]
+pub async fn addon_remove(core: State<'_, Core_>, id: String) -> R<()> {
+    core.addons.remove(&id).await
+}
+
+#[tauri::command(async)]
+pub fn addon_work_pause(core: State<'_, Core_>, id: String, paused: bool) -> R<()> {
+    core.addons.work_pause(&id, paused)
+}
+
+/// The computer's tags of Library files, by their ids.
+#[tauri::command(async)]
+pub fn ai_tags(core: State<'_, Core_>, ids: Vec<String>) -> HashMap<String, Vec<String>> {
+    core.addons.of_files(&ids)
 }
 
 // ---------------------------------------------------------------- watchlist
@@ -4275,10 +4322,16 @@ mod tests {
         let of = |post: &Value| found[post.as_str().unwrap()].clone();
         assert_eq!(
             of(&forest),
-            json!({ "tags": ["ink"], "text": "Pines at dawn" })
+            json!({ "tags": ["ink"], "text": "Pines at dawn", "seen": [] })
         );
-        assert_eq!(of(&lake), json!({ "tags": [], "text": "and PINES" }));
-        assert_eq!(found["none"], json!({ "tags": [], "text": null }));
+        assert_eq!(
+            of(&lake),
+            json!({ "tags": [], "text": "and PINES", "seen": [] })
+        );
+        assert_eq!(
+            found["none"],
+            json!({ "tags": [], "text": null, "seen": [] })
+        );
         // The archive is opened by the system, which tests lack.
         let hash = page["hash"].clone();
         assert_eq!(

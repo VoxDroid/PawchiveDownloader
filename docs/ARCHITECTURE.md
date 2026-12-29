@@ -35,6 +35,7 @@ Linux, Android System WebView on Android) and talks to the core through typed co
                                              |-- power.rs         keep awake, free space, sleep, shut down
                                              |-- watch.rs         watchlist scheduler
                                              |-- android.rs       Android shell (with Kotlin in gen/android/)
+                                             |-- addons/          optional extras the user can get: AI tags (tags/)
                                              `-- updates.rs       version check
 ```
 
@@ -199,6 +200,34 @@ turned on in Settings: extension origins and a loopback Host only, a pairing
 code that works once and is withdrawn after five wrong tries, hashed tokens,
 and downloads always into the folder from Settings. See [BRIDGE.md](BRIDGE.md).
 
+**`addons/`** keeps the optional extras. The list is compiled in
+(`list.rs`): each file is pinned by address, size and SHA-256. There is one, AI
+tags, a model of 378 MB (WD ViT tagger v3, from huggingface.co), which is only
+fetched after the user presses Get, with the app's own client (proxy, Tor,
+speed limit) and the same resumable transfer as downloads (`get.rs`). Without
+a connection it waits for one. A Get that failed stays failed until it is
+pressed again; one cut off by closing the app goes on at the next start, for
+the very same file. The state is not stored:
+`mod.rs` reads it from the files (`addons/<id>/`, in the local app data folder,
+or in the data folder of a portable app), from what runs and from the switches
+in the library. Android has no add-ons. A build of the tests, or an app with a
+test origin, never asks the address in the list.
+
+**`addons/tags/`** puts simple tags on saved pictures with a model the user
+fetched (WD ViT tagger v3, one ONNX file, pinned by its hash), worked out in
+the app on a low-priority thread of its own. The calculation (`model.rs`) reads
+the tensors at places compiled in by `scripts/tagger/offsets.mjs`, and
+`filter.rs` is the one way from scores to tags: only the tags of
+`scripts/tagger/allow.txt` can come out, and a picture gets none when in doubt
+(signs of a young character together with anything not clearly harmless, a
+photo, more than one frame, a very long or small picture). The lists are
+turned into output numbers by `scripts/tagger/tables.mjs`; tests see that this
+was done after a change, and pin everything that decides to the rules number.
+The tags are kept in `aitags.db`, by the pictures' contents. A file that
+changed is looked at again, and one whose drive is away keeps its tags. When
+the model does not fit in memory or the tags cannot be saved, `worker.rs` says
+so and tries again after a pause that grows up to about an hour.
+
 **`app.rs`** is the desktop shell: the tray menu, close-to-tray, notifications
 (translated into every language on the Rust side), taskbar progress and a
 loop that pushes job summaries to the interface about four times a second
@@ -265,6 +294,12 @@ notifications, site links), refreshed when the app comes back to the front.
 install (the core marks a new `library.db` as `setupPending`) it asks for the
 language and then the download folder, or on Android the permissions; on
 Android it also comes back while access to files is missing.
+
+The Add-ons part of Settings follows the core's `addons` event:
+`src/lib/addons.ts` says what each state shows. The tags an add-on finds in
+pictures are ids, named by the `aiTag.*` messages, and `src/lib/tags.ts` turns
+the words of a Library search into the ids they stand for. Android shows none
+of it.
 
 Translations are runtime dictionaries in `src/lib/i18n/locales/`, generated
 from compact sources in `scripts/i18n-src/` (see

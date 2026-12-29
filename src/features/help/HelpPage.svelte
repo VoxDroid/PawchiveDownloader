@@ -34,6 +34,7 @@
     { id: 'pdf', group: 'features' },
     { id: 'schedule', group: 'features' },
     { id: 'library', group: 'features' },
+    { id: 'addons', group: 'features' },
     { id: 'outside', group: 'features' },
     { id: 'gallery', group: 'features' },
     { id: 'portable', group: 'features' },
@@ -45,8 +46,8 @@
     { id: 'privacy', group: 'help' },
   ];
 
-  // The portable folder and the browser extension are desktop features.
-  const DESKTOP_ONLY = new Set(['portable', 'bridge']);
+  // The portable folder, the browser extension and add-ons are desktop features.
+  const DESKTOP_ONLY = new Set(['portable', 'bridge', 'addons']);
   const topics = $derived(TOPICS.filter((topic) => !(isAndroid() && DESKTOP_ONLY.has(topic.id))));
 
   let query = $state('');

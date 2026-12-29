@@ -8,6 +8,12 @@ All notable changes to Pawchive Downloader. The format follows
 
 ### Added
 
+- **Add-ons: AI tags for the Library** (computers). Settings has a new part,
+  Add-ons. After you press Get, your computer looks at saved pictures and gives
+  them simple tags, such as hair color or scenery, so the Library's search
+  finds them, and an open picture shows them. Pictures never leave the
+  computer, nothing is said about sex, body shape or age, and Remove deletes
+  the add-on and its tags.
 - **Six more languages**: Filipino, Traditional Chinese, Italian, Indonesian,
   Vietnamese and Thai. That makes fifteen, all of them complete: the app, its tray and
   its notifications, and the messages of the Android app.

@@ -23,7 +23,7 @@ use crate::index::{Details, Index};
 use crate::inside::{self, Media, Piece};
 use crate::pawchive::urls::{qualify, split_service, Site};
 use crate::store::records::HistoryEntry;
-use crate::store::KnownFile;
+use crate::store::{KnownFile, Store};
 
 const IMAGES: &[&str] = &["png", "jpg", "jpeg", "jfif", "gif", "webp", "bmp", "avif"];
 const VIDEOS: &[&str] = &["mp4", "m4v", "webm", "mov", "mkv", "ogv"];
@@ -123,6 +123,9 @@ pub struct Gallery {
     /// Files found in the folders: their ids and where they are, for serving.
     #[serde(skip)]
     pub found: Vec<(String, Media)>,
+    /// What the look at the folders gave for each file.
+    #[serde(skip)]
+    pub sizes: Sizes,
     /// The texts of its posts, by the posts' keys, for the search.
     #[serde(skip)]
     pub texts: Vec<(String, Found)>,
@@ -262,20 +265,30 @@ impl Look {
 /// Sizes of the files, as the look at the folders gave them: to ask for each
 /// again would take minutes in a large library. One from elsewhere is asked
 /// for; None when it is gone.
-pub struct Sizes(HashMap<String, u64>);
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Sizes(HashMap<String, (u64, i64)>);
 
 impl Sizes {
     pub fn of(look: &Look) -> Self {
         let files = look.media.iter().filter(|f| f.piece.is_none());
-        Self(files.map(|f| (fold_path(&f.path), f.size)).collect())
+        Self(
+            files
+                .map(|f| (fold_path(&f.path), (f.size, f.modified)))
+                .collect(),
+        )
     }
 
     pub fn get(&self, path: &Path) -> Option<u64> {
-        let known = self.0.get(&fold_path(path)).copied();
-        known.or_else(|| {
+        let known = self.0.get(&fold_path(path));
+        known.map(|(size, _)| *size).or_else(|| {
             let meta = std::fs::metadata(path).ok()?;
             meta.is_file().then_some(meta.len())
         })
+    }
+
+    /// The last change of a file in the folders, epoch ms.
+    pub fn changed(&self, path: &Path) -> Option<i64> {
+        self.0.get(&fold_path(path)).map(|(_, modified)| *modified)
     }
 }
 
@@ -909,6 +922,37 @@ pub fn build_with(
     gallery
 }
 
+/// What the Library holds: what is recorded and what is in the download
+/// folders, with the pictures in archives. Blocking.
+pub fn of_library(store: &Store, download_dir: String) -> Gallery {
+    let files = store.list_known_files_with_time();
+    let history = store.list_history();
+    let known: Vec<(String, String, String)> = store
+        .list_watch()
+        .into_iter()
+        .map(|w| (w.service, w.creator_id, w.name))
+        .collect();
+    // The download folder and the folders of past downloads (an earlier
+    // download folder, say) are scanned for what the library does not know.
+    let mut candidates = vec![PathBuf::from(download_dir)];
+    candidates.extend(
+        history
+            .iter()
+            .filter(|h| !h.folder.is_empty())
+            .map(|h| PathBuf::from(&h.folder)),
+    );
+    seam!("gallery", candidates[0].display());
+    let mut look = look(&roots(candidates));
+    look.open_archives(&store.index);
+    let sizes = Sizes::of(&look);
+    look.own(&files, |path| store.owner_of(path));
+    let found = (&look.media[..], &look.texts[..]);
+    let mut gallery = build_with(&files, &history, &known, found, |p| sizes.get(p));
+    name_posts(&mut gallery, &store.index.details());
+    gallery.sizes = sizes;
+    gallery
+}
+
 /// Gives posts the titles and days of the site, where they are known: a folder
 /// cannot be called everything a post is.
 pub fn name_posts(gallery: &mut Gallery, details: &HashMap<String, Details>) {
@@ -1230,8 +1274,11 @@ pub fn make_thumbnail(src: &Media, dest: &Path) -> Result<(), String> {
     }
 }
 
-fn shrink(src: impl std::io::BufRead + Seek, dest: &Path) -> Result<(), String> {
-    use image::{metadata::Orientation, ImageDecoder};
+/// A decoder for a picture, within the memory a picture may take.
+pub(crate) fn decoder<'a>(
+    src: impl std::io::BufRead + Seek + 'a,
+) -> Result<impl image::ImageDecoder + 'a, String> {
+    use image::ImageDecoder;
     const MOST_MEMORY: u64 = 512 * 1024 * 1024;
     let mut reader = image::ImageReader::new(src)
         .with_guessed_format()
@@ -1242,14 +1289,27 @@ fn shrink(src: impl std::io::BufRead + Seek, dest: &Path) -> Result<(), String> 
     let mut limits = image::Limits::default();
     limits.max_alloc = Some(MOST_MEMORY);
     reader.limits(limits);
-    let mut decoder = reader.into_decoder().map_err(|e| e.to_string())?;
+    let decoder = reader.into_decoder().map_err(|e| e.to_string())?;
     if decoder.total_bytes() > MOST_MEMORY {
         return Err("too large".into());
     }
+    Ok(decoder)
+}
+
+/// The picture, standing as it was taken.
+pub(crate) fn upright(
+    mut decoder: impl image::ImageDecoder,
+) -> Result<image::DynamicImage, String> {
+    use image::metadata::Orientation;
     // A camera writes how it was held beside the picture.
     let way = decoder.orientation().unwrap_or(Orientation::NoTransforms);
     let mut image = image::DynamicImage::from_decoder(decoder).map_err(|e| e.to_string())?;
     image.apply_orientation(way);
+    Ok(image)
+}
+
+fn shrink(src: impl std::io::BufRead + Seek, dest: &Path) -> Result<(), String> {
+    let image = upright(decoder(src)?)?;
     let small = image.thumbnail(THUMB_SIZE, THUMB_SIZE).to_rgba8();
     let mut rgb = image::RgbImage::new(small.width(), small.height());
     for (x, y, p) in small.enumerate_pixels() {
