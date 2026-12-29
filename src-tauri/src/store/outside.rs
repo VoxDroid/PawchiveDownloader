@@ -65,15 +65,16 @@ impl Store {
         let conn = self.conn.lock();
         let sql =
             "SELECT path, size, at FROM outside WHERE file = ?1 AND path <> '' ORDER BY at DESC";
+        let place = |r: &rusqlite::Row| {
+            Ok(Place {
+                path: r.get(0)?,
+                size: r.get::<_, i64>(1)?.max(0) as u64,
+                at: r.get(2)?,
+            })
+        };
         let found = conn.prepare_cached(sql).and_then(|mut s| {
-            let rows = s.query_map([file], |r| {
-                Ok(Place {
-                    path: r.get(0)?,
-                    size: r.get::<_, i64>(1)?.max(0) as u64,
-                    at: r.get(2)?,
-                })
-            })?;
-            Ok(rows.filter_map(|r| r.ok()).collect())
+            let rows = s.query_map([file], place);
+            rows.map(|rows| rows.filter_map(|r| r.ok()).collect())
         });
         found.unwrap_or_default()
     }
@@ -93,8 +94,8 @@ impl Store {
         let paths = conn
             .prepare_cached("SELECT path FROM outside WHERE post = ?1 AND path <> ''")
             .and_then(|mut s| {
-                let rows = s.query_map([post], |r| r.get::<_, String>(0))?;
-                Ok(rows.filter_map(|r| r.ok()).collect::<Vec<_>>())
+                let rows = s.query_map([post], |r| r.get::<_, String>(0));
+                rows.map(|rows| rows.filter_map(|r| r.ok()).collect::<Vec<_>>())
             })
             .unwrap_or_default();
         paths.iter().all(|p| is_there(Path::new(p)))
@@ -129,6 +130,25 @@ mod tests {
         // Deleted, it is not had any more.
         std::fs::remove_file(&file).unwrap();
         assert!(!store.outside_complete(post, &[&link]));
+    }
+
+    #[test]
+    fn a_record_that_cannot_be_read_or_changed_says_so() {
+        let store = Store::in_memory();
+        let (old, new) = (Path::new("/d/a.png"), Path::new("/d/b.png"));
+        store.record_outside("patreon:7:1", "f", old, 1, 1).unwrap();
+        // A row nothing can be read of is as none.
+        for column in ["path", "size", "at"] {
+            store.sql(&format!("UPDATE outside SET {column} = x'00'"));
+            assert!(store.outside_places("f").is_empty(), "{column}");
+        }
+        store.refuse("outside");
+        assert!(store.record_link("patreon:7:1", "l", 1).is_err());
+        store.sql("DROP TRIGGER no_UPDATE_outside; DROP TRIGGER no_INSERT_outside");
+        store.record_outside("patreon:7:1", "g", old, 1, 1).unwrap();
+        store.refuse_updates("outside");
+        assert!(store.move_copy(old, new).is_err());
+        assert!(store.forget_files(&[], &["patreon:7:1".into()]).is_err());
     }
 
     #[test]

@@ -782,7 +782,7 @@ async fn mediafire(
     // The address of a file has its own key: "/file/<key>/<name>/file".
     let id = url.path_segments().and_then(|mut s| s.nth(1));
     Ok(HostFile {
-        id: id.unwrap_or_else(|| url.path()).to_string(),
+        id: id.unwrap_or_default().to_string(),
         name,
         url: link,
         guessed_name: true,
@@ -1032,14 +1032,6 @@ mod tests {
             Some(Host::Mega) => mega::resolve_at(at.mega_api, http, link, cancel).await,
             _ => Ok(list_at(at, http, link, cancel).await?.files),
         }
-    }
-
-    async fn resolve(
-        http: &reqwest::Client,
-        link: &str,
-        cancel: &CancellationToken,
-    ) -> Result<Vec<HostFile>, HostError> {
-        resolve_at(&ORIGINS, http, link, cancel).await
     }
 
     async fn listed(server: &MockServer, link: &str) -> Result<Listing, HostError> {
@@ -1578,5 +1570,6 @@ mod tests {
         let key = "A".repeat(43);
         let link = format!("https://mega.nz/file/abc#{key}");
         assert_eq!(files_of(&server, &link).await, Err(HostError::NotFound));
+        assert_eq!(listed(&server, &link).await, Err(HostError::NotFound));
     }
 }

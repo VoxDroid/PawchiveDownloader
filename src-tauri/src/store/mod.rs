@@ -1140,6 +1140,17 @@ mod tests {
             });
         }
 
+        /// Refuses to change or delete the rows of `table`, not to add some.
+        pub(crate) fn refuse_updates(&self, table: &str) {
+            for what in ["UPDATE", "DELETE"] {
+                self.sql(&format!(
+                    "DROP TRIGGER IF EXISTS no_{what}_{table};
+                     CREATE TRIGGER no_{what}_{table} BEFORE {what} ON {table}
+                     BEGIN SELECT RAISE(ABORT, 'refused'); END"
+                ));
+            }
+        }
+
         /// Refuses every change to `table`.
         pub(crate) fn refuse(&self, table: &str) {
             for what in ["INSERT", "UPDATE", "DELETE"] {

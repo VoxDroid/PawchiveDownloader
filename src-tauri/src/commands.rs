@@ -1634,7 +1634,7 @@ pub async fn list_link(
             let mut tries = password.iter().chain(&passwords);
             tries.find_map(|p| crate::hosts::mega::unlock(&locked, p))
         });
-        let open = open.await.map_err(|e| e.to_string())?;
+        let open = open.await.ok().flatten();
         let why = if typed {
             "password-wrong"
         } else {
@@ -1648,15 +1648,30 @@ pub async fn list_link(
     let cancel = CancellationToken::new();
     let listing = crate::hosts::list(&http, opened.as_deref().unwrap_or(&url), &cancel)
         .await
-        .map_err(|e| match e {
-            crate::hosts::HostError::NotFound => "link-gone".into(),
-            other => other.to_string(),
-        })?;
+        .map_err(why_not_listed)?;
     let options = JobOptions::from_settings(&core.settings(), &JobOverrides::default());
+    Ok(link_listing(host, listing, &options, opened))
+}
+
+/// Why a share could not be listed, in the words the window knows.
+fn why_not_listed(error: crate::hosts::HostError) -> String {
+    match error {
+        crate::hosts::HostError::NotFound => "link-gone".into(),
+        other => other.to_string(),
+    }
+}
+
+/// What a share has, with what the file filters would take ticked.
+fn link_listing(
+    host: crate::hosts::Host,
+    listing: crate::hosts::Listing,
+    options: &JobOptions,
+    opened: Option<String>,
+) -> LinkListing {
     let matcher = options.filter.matcher();
     let sizes = options.filter.sizes();
-    let zipped =
-        host == crate::hosts::Host::Dropbox && listing.files.iter().any(|f| f.guessed_name);
+    let dropbox = host == crate::hosts::Host::Dropbox;
+    let zipped = dropbox && listing.files.iter().any(|f| f.guessed_name);
     let files = listing.files.into_iter().map(|f| {
         let named = !f.name.is_empty() && !zipped;
         let fits = sizes.zip(f.size).is_none_or(|(s, bytes)| s.allow(bytes));
@@ -1673,14 +1688,14 @@ pub async fn list_link(
             wanted,
         }
     });
-    Ok(LinkListing {
+    LinkListing {
         host: host.name(),
         title: listing.title,
         files: files.collect(),
         cut: listing.cut,
         zipped,
         opened,
-    })
+    }
 }
 
 #[tauri::command(async)]
@@ -3535,10 +3550,75 @@ mod tests {
         assert_eq!(jobs[1]["browseUrl"], url.as_str());
     }
 
+    /// What the window is told of a share: names with their folders, and
+    /// what the filters would take.
+    #[test]
+    fn a_listing_says_what_the_filters_would_take() {
+        use crate::hosts::{Host, HostError, HostFile, Listing};
+        let file = |name: &str, folder: &str, size: Option<u64>| HostFile {
+            id: name.into(),
+            name: name.into(),
+            folder: folder.into(),
+            size,
+            guessed_name: name.ends_with(".zip"),
+            ..HostFile::default()
+        };
+        let mut settings = Settings::default();
+        settings.filter.skip_extensions = vec!["psd".into(), "zip".into()];
+        settings.filter.max_size_kb = 1;
+        let options = JobOptions::from_settings(&settings, &JobOverrides::default());
+        let files = vec![
+            file("a.png", "Sets", Some(10)),
+            file("b.psd", "", Some(10)),
+            file("c.png", "", Some(5000)),
+            file("", "Sets", None),
+        ];
+        let listing = Listing {
+            title: Some("T".into()),
+            files,
+            cut: true,
+        };
+        let told = link_listing(Host::Mega, listing, &options, None);
+        let told = serde_json::to_value(told).unwrap();
+        let of = |n: usize| {
+            let f = &told["files"][n];
+            (f["name"].clone(), f["wanted"].clone())
+        };
+        assert_eq!(of(0), (json!("Sets/a.png"), json!(true)));
+        assert_eq!(of(1), (json!("b.psd"), json!(false)));
+        assert_eq!(of(2), (json!("c.png"), json!(false)));
+        assert_eq!(of(3), (json!(""), json!(true)));
+        assert_eq!(
+            (&told["host"], &told["cut"], &told["zipped"]),
+            (&json!("Mega"), &json!(true), &json!(false))
+        );
+        // A Dropbox folder is one ZIP, which the kinds say nothing of.
+        let listing = Listing {
+            files: vec![file("folder.zip", "", None)],
+            ..Listing::default()
+        };
+        let told = link_listing(Host::Dropbox, listing, &options, None);
+        assert!(told.zipped && told.files[0].wanted);
+        assert_eq!(why_not_listed(HostError::NotFound), "link-gone");
+        assert_eq!(
+            why_not_listed(HostError::Private),
+            "Google Drive did not show the folder: it is private or empty"
+        );
+    }
+
     /// Shared links pasted as text are known and queued like the sites' own.
     #[test]
     fn pasted_shared_links_are_queued() {
         let rig = rig();
+        rig.creator();
+        rig.serve(
+            "/api/v1/patreon/user/7/post/1",
+            json!({ "post": { "id": "1", "user": "7", "service": "patreon", "title": "T",
+                "content": "<a href=\"https://mega.nz/file/a#k\">m</a> https://gofile.io/d/a" } }),
+        );
+        let args = json!({ "service": "patreon", "creatorId": "7", "postId": "1" });
+        let view = rig.ok("get_post", args);
+        assert_eq!(view["downloadable"], json!(["https://mega.nz/file/a#k"]));
         // Nothing is fetched: only the queue is looked at.
         rig.core.engine.set_hold(Some(Hold::Organizing));
         let text = "see https://nothing.invalid/pack.zip and https://pawchive.pw/patreon/user/9";

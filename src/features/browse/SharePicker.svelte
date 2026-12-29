@@ -110,87 +110,95 @@
   }
 </script>
 
-{#if locked}
-  <form
-    class="locked"
-    onsubmit={(e) => {
-      e.preventDefault();
-      if (password) void load(password);
-    }}
-  >
-    <p><Icon name="lock" />{t('share.locked')}</p>
-    <TextInput type="password" label={t('post.password')} bind:value={password} />
-    {#if locked.wrong}<p class="wrong" role="alert">{locked.wrong}</p>{/if}
-    <p class="hint">{t('share.passwordKept')}</p>
-    <Button variant="primary" type="submit" {loading} disabled={!password}>
-      {t('share.unlock')}
-    </Button>
-  </form>
-{:else if error}
-  <LoadError title={t('share.failed')} {error} onretry={() => load(null)} />
-{:else if !listing}
-  <div class="loading"><Spinner size={22} /><span>{t('share.listing')}</span></div>
-{:else if !files.length}
-  <Empty compact icon="info" title={t('share.empty')} />
-{:else}
-  {#if listing.cut}<p class="note warning"><Icon name="warning" />{t('share.cut')}</p>{/if}
-  {#if listing.zipped}<p class="note"><Icon name="info" />{t('share.zipped')}</p>{/if}
-  <div class="tools">
-    <span class="mono-num">
-      {t('post.selected', { count: chosen.length, total: files.length })}
-      {#if size}<span class="faint">{fmt.bytes(size)}</span>{/if}
-    </span>
-    <span class="spacer"></span>
-    <Button
-      size="sm"
-      variant="ghost"
-      icon="selectAll"
-      onclick={() => (picked = new Set(files.map((f) => f.id)))}
+<div class="picker">
+  {#if locked}
+    <form
+      class="locked"
+      onsubmit={(e) => {
+        e.preventDefault();
+        if (password) void load(password);
+      }}
     >
-      {t('common.selectAll')}
-    </Button>
-    <Button size="sm" variant="ghost" icon="selectNone" onclick={() => (picked = new Set())}>
-      {t('common.selectNone')}
-    </Button>
-  </div>
-  <div class="files" class:boxed={!flow} style={flow ? '' : `--rows:${files.length}`}>
-    <VirtualList items={files} rowHeight={44} key={(f) => f.id} {flow}>
-      {#snippet row(file)}
-        <div class="file">
-          <Checkbox checked={picked.has(file.id)} onchange={(on) => toggle(file.id, on)}>
-            <span class="name truncate" data-tip={file.name || null}>
-              {file.name || t('share.unnamed')}
-            </span>
-          </Checkbox>
-          {#if !file.wanted}
-            <span class="filtered truncate" data-tip={t('share.filtered')}>
-              {t('share.filtered')}
-            </span>
-          {/if}
-          <span class="size mono-num">{file.size === null ? '' : fmt.bytes(file.size)}</span>
-        </div>
-      {/snippet}
-    </VirtualList>
-  </div>
-  <div class="go">
-    {#if folderChoice && !isAndroid()}
-      <Button variant="ghost" icon="folder" onclick={chooseFolder}>
-        <span class="folder truncate">{folder ?? t('browse.changeFolder')}</span>
+      <p><Icon name="lock" />{t('share.locked')}</p>
+      <TextInput type="password" label={t('post.password')} bind:value={password} />
+      {#if locked.wrong}<p class="wrong" role="alert">{locked.wrong}</p>{/if}
+      <p class="hint">{t('share.passwordKept')}</p>
+      <Button variant="primary" type="submit" {loading} disabled={!password}>
+        {t('share.unlock')}
       </Button>
-    {/if}
-    <Button
-      variant="primary"
-      icon="download"
-      loading={busy}
-      disabled={!chosen.length}
-      onclick={submit}
-    >
-      {t('post.download', { count: chosen.length })}
-    </Button>
-  </div>
-{/if}
+    </form>
+  {:else if error}
+    <LoadError title={t('share.failed')} {error} onretry={() => load(null)} />
+  {:else if !listing}
+    <div class="loading"><Spinner size={22} /><span>{t('share.listing')}</span></div>
+  {:else if !files.length}
+    <Empty compact icon="info" title={t('share.empty')} />
+  {:else}
+    {#if listing.cut}<p class="note warning"><Icon name="warning" />{t('share.cut')}</p>{/if}
+    {#if listing.zipped}<p class="note"><Icon name="info" />{t('share.zipped')}</p>{/if}
+    <div class="tools">
+      <span class="mono-num">
+        {t('post.selected', { count: chosen.length, total: files.length })}
+        {#if size}<span class="faint">{fmt.bytes(size)}</span>{/if}
+      </span>
+      <span class="spacer"></span>
+      <Button
+        size="sm"
+        variant="ghost"
+        icon="selectAll"
+        onclick={() => (picked = new Set(files.map((f) => f.id)))}
+      >
+        {t('common.selectAll')}
+      </Button>
+      <Button size="sm" variant="ghost" icon="selectNone" onclick={() => (picked = new Set())}>
+        {t('common.selectNone')}
+      </Button>
+    </div>
+    <div class="files" class:boxed={!flow} style={flow ? '' : `--rows:${files.length}`}>
+      <VirtualList items={files} rowHeight={44} key={(f) => f.id} {flow}>
+        {#snippet row(file)}
+          <div class="file">
+            <Checkbox checked={picked.has(file.id)} onchange={(on) => toggle(file.id, on)}>
+              <span class="name truncate" data-tip={file.name || null}>
+                {file.name || t('share.unnamed')}
+              </span>
+            </Checkbox>
+            {#if !file.wanted}
+              <span class="filtered truncate" data-tip={t('share.filtered')}>
+                {t('share.filtered')}
+              </span>
+            {/if}
+            <span class="size mono-num">{file.size === null ? '' : fmt.bytes(file.size)}</span>
+          </div>
+        {/snippet}
+      </VirtualList>
+    </div>
+    <div class="go">
+      {#if folderChoice && !isAndroid()}
+        <Button variant="ghost" icon="folder" onclick={chooseFolder}>
+          <span class="folder truncate">{folder ?? t('browse.changeFolder')}</span>
+        </Button>
+      {/if}
+      <Button
+        variant="primary"
+        icon="download"
+        loading={busy}
+        disabled={!chosen.length}
+        onclick={submit}
+      >
+        {t('post.download', { count: chosen.length })}
+      </Button>
+    </div>
+  {/if}
+</div>
 
 <style>
+  /* One column as wide as its place, whatever a long name or address. */
+  .picker {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    min-width: 0;
+  }
   .loading {
     display: flex;
     align-items: center;

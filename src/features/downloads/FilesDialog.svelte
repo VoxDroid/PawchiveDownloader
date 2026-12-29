@@ -77,47 +77,55 @@
   cancelLabel={t('common.close')}
   oncancel={onclose}
 >
-  <p class="of truncate selectable" data-tip={of?.label}>{of?.label}</p>
-  <div class="files" style={`--rows:${files.length}`}>
-    <VirtualList items={files} rowHeight={48} key={(f) => f.id}>
-      {#snippet row(file)}
-        <div class="file {file.state}">
-          <Icon name={ICON[file.state]} />
-          <div class="words">
-            <span class="truncate" data-tip={file.name}>{file.name}</span>
-            <span class="state truncate" data-tip={words(file)}>{words(file)}</span>
+  <div class="list">
+    <p class="of truncate selectable" data-tip={of?.label}>{of?.label}</p>
+    <div class="files" style={`--rows:${files.length}`}>
+      <VirtualList items={files} rowHeight={48} key={(f) => f.id}>
+        {#snippet row(file)}
+          <div class="file {file.state}">
+            <Icon name={ICON[file.state]} />
+            <div class="words">
+              <span class="truncate" data-tip={file.name}>{file.name}</span>
+              <span class="state truncate" data-tip={words(file)}>{words(file)}</span>
+            </div>
+            <span class="size mono-num">{file.size === null ? '' : fmt.bytes(file.size)}</span>
+            {#if file.state === 'failed' || file.skipped}
+              <IconButton
+                size="sm"
+                icon="retry"
+                label={t('common.retry')}
+                tipSide="left"
+                onclick={() => change(api.retryFile, file)}
+              />
+            {/if}
+            {#if !file.skipped && ['waiting', 'active', 'failed'].includes(file.state)}
+              <IconButton
+                size="sm"
+                icon="close"
+                label={t('downloads.skipFile')}
+                tipSide="left"
+                onclick={() => change(api.skipFile, file)}
+              />
+            {/if}
           </div>
-          <span class="size mono-num">{file.size === null ? '' : fmt.bytes(file.size)}</span>
-          {#if file.state === 'failed' || file.skipped}
-            <IconButton
-              size="sm"
-              icon="retry"
-              label={t('common.retry')}
-              tipSide="left"
-              onclick={() => change(api.retryFile, file)}
-            />
-          {/if}
-          {#if !file.skipped && ['waiting', 'active', 'failed'].includes(file.state)}
-            <IconButton
-              size="sm"
-              icon="close"
-              label={t('downloads.skipFile')}
-              tipSide="left"
-              onclick={() => change(api.skipFile, file)}
-            />
-          {/if}
-        </div>
-      {/snippet}
-      {#snippet empty()}
-        <p class="none">{t('common.loading')}</p>
-      {/snippet}
-    </VirtualList>
+        {/snippet}
+        {#snippet empty()}
+          <p class="none">{t('common.loading')}</p>
+        {/snippet}
+      </VirtualList>
+    </div>
   </div>
 </Dialog>
 
 <style>
   p {
     margin: 0;
+  }
+  .list {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+    min-width: 0;
   }
   .of {
     font-size: var(--fs-sm);

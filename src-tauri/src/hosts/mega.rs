@@ -314,6 +314,17 @@ pub struct Node {
     handle: String,
 }
 
+#[cfg(test)]
+impl Node {
+    pub(crate) fn at(api: &str, folder: &str, handle: &str) -> Self {
+        Self {
+            api: api.into(),
+            folder: folder.into(),
+            handle: handle.into(),
+        }
+    }
+}
+
 /// Asks for the addresses of a folder's files, one after the other, and stops
 /// asking when Mega does not answer several in a row.
 #[derive(Default)]

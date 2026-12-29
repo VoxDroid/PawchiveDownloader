@@ -546,8 +546,10 @@
     >
       {#if choosing}
         {@const url = choosing}
-        <p class="choosing truncate selectable" data-tip={url}>{url}</p>
-        <SharePicker {url} {passwords} ondownload={(picked) => downloadLink(post, url, picked)} />
+        <div class="chooser">
+          <p class="choosing truncate selectable" data-tip={url}>{url}</p>
+          <SharePicker {url} {passwords} ondownload={(picked) => downloadLink(post, url, picked)} />
+        </div>
       {/if}
     </Dialog>
 
@@ -672,10 +674,13 @@
     display: grid;
     gap: 6px;
   }
+  /* The signs go below the address where there is no room beside it. */
   .links li {
     display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
     align-items: center;
-    gap: 10px;
+    gap: 4px 10px;
     min-width: 0;
     padding: 8px 0;
   }
@@ -685,7 +690,7 @@
     font-size: var(--fs-sm);
   }
   .links .url {
-    flex: 1;
+    flex: 1 1 160px;
     min-width: 0;
     color: var(--text-dim);
     font-size: var(--fs-sm);
@@ -845,6 +850,12 @@
     flex: none;
     font-size: var(--fs-sm);
     color: var(--warning);
+  }
+  .chooser {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+    min-width: 0;
   }
   .choosing {
     margin: 0;
