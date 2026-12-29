@@ -1161,6 +1161,8 @@ mod tests {
         forgotten: AtomicUsize,
         removed: AtomicUsize,
         ended: AtomicUsize,
+        /// Run when the places of pictures are to be forgotten.
+        on_forget: Mutex<Option<Box<dyn Fn() + Send>>>,
         has_tags: AtomicBool,
         size: AtomicU64,
         /// Removing its data fails.
@@ -1234,6 +1236,9 @@ mod tests {
             posts.iter().map(|p| (p.clone(), tags.to_vec())).collect()
         }
         fn forget_places(&self) {
+            if let Some(look) = &*self.on_forget.lock() {
+                look();
+            }
             self.forgotten.fetch_add(1, Ordering::SeqCst);
         }
     }
@@ -2180,23 +2185,27 @@ mod tests {
         assert_eq!(rig.fail("addon_get", json!({ "id": "x" })), "unknown-addon");
         drop(server);
 
-        // The Library's files forgotten, their places are too.
+        // The Library's files forgotten, their places are too: only once the
+        // library has forgotten, or they would be listed again.
+        let store = Arc::clone(&rig.core.store);
+        let record = move || {
+            let hash = "a".repeat(64);
+            store.record_file(&hash, "patreon:7:1", "a.png", 1).unwrap();
+        };
+        let store = Arc::clone(&rig.core.store);
+        *tagger.on_forget.lock() = Some(Box::new(move || {
+            assert!(store.list_known_files_with_time().is_empty());
+        }));
+        record();
         rig.ok("clear_history", json!({ "alsoKnownFiles": false }));
         assert_eq!(tagger.forgotten.load(Ordering::SeqCst), 0);
         rig.ok("clear_history", json!({ "alsoKnownFiles": true }));
+        record();
         rig.ok("forget_known", json!({}));
         assert_eq!(tagger.forgotten.load(Ordering::SeqCst), 2);
+        // Reading the Library may show something new.
         rig.ok("library_media", json!({}));
         assert_eq!(tagger.kicks.load(Ordering::SeqCst), 1);
-        // So does a job that finished.
-        rig.start();
-        let (post, _) = rig.post("1");
-        let job = json!({
-            "kind": "refs",
-            "refs": [{ "service": "patreon", "creatorId": "7", "postId": post["id"] }],
-        });
-        rig.core.engine.create(serde_json::from_value(job).unwrap());
-        wait_until("another kick", || tagger.kicks.load(Ordering::SeqCst) > 1);
     }
 
     #[test]

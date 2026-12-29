@@ -1578,10 +1578,12 @@ pub fn remove_history(core: State<'_, Core_>, ids: Vec<String>) -> R<()> {
 
 #[tauri::command(async)]
 pub fn clear_history(core: State<'_, Core_>, also_known_files: bool) -> R<()> {
+    core.store.clear_history(also_known_files)?;
+    // Only now: a round of tagging that starts here lists what is left.
     if also_known_files {
         core.addons.forget_places();
     }
-    core.store.clear_history(also_known_files)
+    Ok(())
 }
 
 #[tauri::command(async)]
@@ -1612,8 +1614,9 @@ pub fn library_counts(core: State<'_, Core_>) -> Counts {
 
 #[tauri::command(async)]
 pub fn forget_known(core: State<'_, Core_>) -> R<()> {
+    core.store.forget_known()?;
     core.addons.forget_places();
-    core.store.forget_known()
+    Ok(())
 }
 
 // ------------------------------------------------------------------ add-ons

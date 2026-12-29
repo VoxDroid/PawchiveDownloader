@@ -684,9 +684,6 @@ impl Core {
             let finished = self.engine.finished_total();
             let finished_any = finished != finished_seen;
             finished_seen = finished;
-            if finished_any {
-                self.addons.kick();
-            }
             // Paused jobs are not done: pausing everything never shuts down.
             let working = self.at_work();
             let through = was_busy || finished_any || self.after.lock().postponed;
