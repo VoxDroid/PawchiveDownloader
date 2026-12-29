@@ -22,6 +22,7 @@ Linux, Android System WebView on Android) and talks to the core through typed co
                                              |-- naming/          templates, safe file names
                                              |-- store/           SQLite library
                                              |-- gallery.rs       the Library and the pdl-media protocol
+                                             |-- listing.rs       the Library's listing kept, and its thumbnails
                                              |-- inside.rs        pictures in ZIPs and comics
                                              |-- words.rs         the words of saved posts
                                              |-- index.rs         words.db, for the Library's search
@@ -149,6 +150,14 @@ protocol (`app.rs` registers it). The protocol takes a content hash (recorded
 files) or an id the last scan gave a found file (from its path, size and
 time), never a path, so it can only hand out those files, and only images and
 videos.
+**`listing.rs`** keeps that listing. The window gets the one of the last time
+from `listing.json` at once (`library_kept`), then asks for a new look
+(`library_media`), which answers nothing when the listing did not change. After
+downloads it names them, and only the folders they saved in are read again; the
+rest of the last look, kept in memory, is used. Thumbnails of pictures that are
+not listed any more are removed, unless a folder could not be reached. Pictures
+of creators are saved in `avatars/` when a download or a look at the site brings
+them and their files are here, so the Library asks no site.
 **`inside.rs`** adds what is in archives: those the app made (their entries are
 marked), those whose name ends with a post's id, and every CBZ. Pictures and
 videos are stored in them as they are, so an entry is served as a piece of the

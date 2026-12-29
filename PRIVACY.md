@@ -23,6 +23,9 @@ folder (Settings > Data > App data folder):
 | Browser extension pairings                                                                                                      | `library.db` (only a hash of each token)          | The browser extension bridge; can be removed         |
 | Words of saved texts; title, day and tags of posts you downloaded; which pictures, videos and texts are in your ZIPs and comics | `words.db`                                        | The search and titles of the Library; can be cleared |
 | Library thumbnails                                                                                                              | `thumbs` folder                                   | The Library page; safe to delete, made again         |
+| The Library's list of files, with their names and titles                                                                        | `listing.json`                                    | To show the Library at once; can be cleared          |
+| Pictures of creators whose files you have                                                                                       | `avatars` folder                                  | The Library shows them without asking a site         |
+| Where videos and comics were left, volume and speed                                                                             | the interface's local storage                     | To go on there                                       |
 | Add-ons you got (computers only)                                                                                                | `addons` folder (see below)                       | Only what you pressed Get for; deleted with Remove   |
 | Tags the computer found in saved pictures                                                                                       | `aitags.db`                                       | The search of the Library; deleted with the add-on   |
 | A library that could not be read                                                                                                | `library.db.damaged-<time>`                       | Kept in case it can be repaired; safe to delete      |
@@ -82,7 +85,8 @@ download folder. Keep it to yourself.
 
 ## Removing your data
 
-Settings > Data lets you forget remembered files, and History lets you clear
+Settings > Data lets you forget remembered files (the list, thumbnails and
+creator pictures made from them go too) and clear the thumbnails, and History lets you clear
 the history. Settings > Add-ons removes an add-on and the tags it found.
 Uninstalling the app and deleting its data folder, its log
 folder and the folder of its web view (on Windows the last two are in

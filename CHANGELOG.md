@@ -8,6 +8,18 @@ All notable changes to Pawchive Downloader. The format follows
 
 ### Added
 
+- **The Library keeps its list.** It is there at once when you come back, also after
+  a restart, while the app looks at your folders behind it. After a download only
+  the folders it saved in are read again.
+- In the Library: jump to a month, sort by size, order the creators, search file
+  names, watch a creator and check for new posts.
+- **Show in Library** on finished downloads, History, Statistics, Favorites and
+  creator pages.
+- The viewer remembers the volume, mute and speed of videos, and goes on where a
+  long video or a comic was left. J and L skip 10 seconds, Up and Down change the
+  volume, M mutes.
+- The slideshow can go faster or slower and shuffle.
+- Settings shows how much room the Library's thumbnails take, and can clear them.
 - **Add-ons: AI tags for the Library** (computers). Settings has a new part,
   Add-ons. After you press Get, your computer looks at saved pictures and gives
   them simple tags, such as hair color or scenery, so the Library's search
@@ -20,6 +32,17 @@ All notable changes to Pawchive Downloader. The format follows
 
 ### Fixed
 
+- "Download them again" forgot the missing files before it looked at the folder, so
+  with a drive unplugged the record of them was lost. The folders are checked first.
+- With its drive unplugged the Library said it was empty. It says now which folder
+  cannot be reached, and forgetting missing files asks first.
+- Blur did not cover the pictures on the PDF page.
+- Thumbnails of deleted pictures stayed in the app's data. They are removed now.
+- Removing or clearing History also changes Statistics; the app says so, and asks
+  before a single download is removed.
+- Closing the viewer goes to the picture you reached, not to where you opened it.
+- The Library asked the sites for creator pictures. It shows only saved ones now,
+  kept when you download or look at a creator whose files you have.
 - **Large videos and archives on Pawchive were left out without a word.** The site
   has them for some weeks only, with a link instead of a place of their own. They are
   listed and downloaded now. (A video that breaks off starts
