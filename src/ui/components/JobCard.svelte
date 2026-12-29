@@ -6,7 +6,8 @@
   import { describeError } from '../state/errors';
   import { filesDone, fmt, t } from '../state/app.svelte';
   import { toast } from '../state/toasts.svelte';
-  import { openLink } from '../state/router.svelte';
+  import { openLibrary, openLink } from '../state/router.svelte';
+  import { refOfPage } from '../../lib/urls';
   import IconButton from './IconButton.svelte';
   import Progress from './Progress.svelte';
 
@@ -53,6 +54,11 @@
     finished && already > 0 && otherSkipped === 0 && s.done === 0 && s.failed === 0,
   );
 
+  /** Whose files it saved, when they are of one creator. */
+  const saved = $derived(
+    finished && job.mode !== 'links' && s.done + already > 0 ? refOfPage(job.browseUrl) : null,
+  );
+
   async function act(action: JobAction) {
     try {
       await api.jobAction(job.id, action);
@@ -80,6 +86,14 @@
       <span class="percent mono-num">{`${Math.round(progress * 100)}%`}</span>
     {/if}
     <div class="actions">
+      {#if saved}
+        <IconButton
+          size="sm"
+          icon="thumbnails"
+          label={t('library.show')}
+          onclick={() => openLibrary(saved.service, saved.creatorId, saved.postId)}
+        />
+      {/if}
       {#if job.browseUrl}
         <IconButton
           size="sm"

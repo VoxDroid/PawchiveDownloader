@@ -11,7 +11,7 @@
   import { isPhone, shell } from '../../ui/state/layout.svelte';
   import { marksOf, onReturn, onStale } from './marks.svelte';
   import { toast } from '../../ui/state/toasts.svelte';
-  import { openLink } from '../../ui/state/router.svelte';
+  import { openLibrary, openLink } from '../../ui/state/router.svelte';
   import LoadError from '../../ui/components/LoadError.svelte';
   import Avatar from '../../ui/components/Avatar.svelte';
   import Button from '../../ui/components/Button.svelte';
@@ -334,6 +334,11 @@
           {/if}
         </div>
         <div class="hero-actions">
+          <IconButton
+            icon="thumbnails"
+            label={t('library.show')}
+            onclick={() => openLibrary(service, creatorId)}
+          />
           {#if tag || !isDiscord(service)}
             <Button
               variant={view.watched ? 'subtle' : 'secondary'}
