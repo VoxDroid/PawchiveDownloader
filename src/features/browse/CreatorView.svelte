@@ -343,14 +343,17 @@
 
     <div class="toolbar">
       {#if creator.channels}
+        <!-- Another channel opens as a page of its own: this one goes on
+             saying what it lists. -->
         <Select
           label={t('creator.channel')}
-          value={tag ?? ''}
+          bind:value={
+            () => tag ?? '', (name) => openLink(pageUrls.creator(service, creatorId, name))
+          }
           options={[
             { value: '', label: t('creator.allChannels') },
             ...creator.channels.map(({ name }) => ({ value: name, label: name })),
           ]}
-          onchange={(name) => openLink(pageUrls.creator(service, creatorId, name))}
         />
       {:else if tag}
         <p class="tagged">

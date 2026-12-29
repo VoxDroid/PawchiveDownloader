@@ -910,6 +910,17 @@ test('a Discord server opens like a creator, with its channels', async ({ page }
   await expect(link).toHaveValue(`${SERVER}?tag=sketches`);
   await expect(channel).toHaveValue('sketches');
   expect((await calls(page, 'get_creator_posts')).at(-1)).toMatchObject({ tag: 'sketches' });
+  // Back on the server every channel is listed, the list says so, and the
+  // same one opens again: with the system's list and with the drawn one.
+  await page.keyboard.press('Alt+ArrowLeft');
+  await expect(channel).toHaveValue('');
+  await channel.selectOption('sketches');
+  await expect(link).toHaveValue(`${SERVER}?tag=sketches`);
+  await page.keyboard.press('Alt+ArrowLeft');
+  await channel.click();
+  await page.getByRole('listbox', { name: 'Channel' }).getByText('sketches').click();
+  await expect(link).toHaveValue(`${SERVER}?tag=sketches`);
+  await expect(channel).toHaveValue('sketches');
   await watch.click();
   await expect(toast(page, "Cat's den #sketches")).toBeVisible();
   expect((await calls(page, 'add_watch')).at(-1)).toMatchObject({ tag: 'sketches' });

@@ -133,8 +133,10 @@
     }}
     onkeydown={oncontrol}
     onchange={(e) => {
-      const raw = (e.currentTarget as HTMLSelectElement).value;
+      const raw = e.currentTarget.value;
       choose(options.find((o) => String(o.value) === raw)!.value);
+      // The owner may keep its value: the control goes back to it.
+      control!.value = String(value);
     }}
   >
     {#each options as option (option.value)}
