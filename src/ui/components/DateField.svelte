@@ -354,7 +354,7 @@
   .layer {
     position: fixed;
     inset: 0;
-    z-index: 900;
+    z-index: 1100;
   }
   .beside {
     position: absolute;

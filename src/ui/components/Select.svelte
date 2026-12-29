@@ -236,7 +236,8 @@
   .layer {
     position: fixed;
     inset: 0;
-    z-index: 900;
+    /* Above the dialogs: a list can be opened in one. */
+    z-index: 1100;
   }
   .beside {
     position: absolute;
