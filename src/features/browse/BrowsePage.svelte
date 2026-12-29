@@ -14,8 +14,9 @@
   import CreatorView from './CreatorView.svelte';
   import ListingView from './ListingView.svelte';
   import PostView from './PostView.svelte';
+  import ShareView from './ShareView.svelte';
   import { batch, clearRecent, loadRecent, type RecentLink } from './batch.svelte';
-  import { mentionsSite } from '../../lib/urls';
+  import { mentionsLink } from '../../lib/urls';
   import { portal } from '../../ui/actions/portal';
   import { isCompact, shell } from '../../ui/state/layout.svelte';
   import Cat from '../../ui/components/Cat.svelte';
@@ -24,7 +25,10 @@
   let { active = true }: { active?: boolean } = $props();
 
   let input = $state(browse.input);
-  type Current = Exclude<PageRef, { kind: 'other' }> | { kind: 'search'; query: string };
+  type Current =
+    | Exclude<PageRef, { kind: 'other' | 'share' }>
+    | { kind: 'share'; url: string }
+    | { kind: 'search'; query: string };
   /** One page opened in Browse. Earlier ones stay loaded underneath. */
   interface View {
     id: number;
@@ -71,6 +75,8 @@
         return JSON.stringify(['creator', c.service, c.creatorId, c.query ?? '', c.tag ?? '']);
       case 'listing':
         return `listing/${c.site ?? 'pawchive'}/${c.query ?? ''}`;
+      case 'share':
+        return `share/${c.url}`;
       case 'search':
         return `search/${c.query}`;
     }
@@ -84,6 +90,8 @@
         return t('browse.crumbCreator');
       case 'listing':
         return c.query ? t('listing.searchTitle', { query: c.query }) : t('browse.recentPosts');
+      case 'share':
+        return t('share.crumb');
       case 'search':
         return c.query ? `"${c.query}"` : t('browse.findCreators');
     }
@@ -194,7 +202,8 @@
     }
     invalid = false;
     input = link.url;
-    show(link.ref as Current, input);
+    const ref = link.ref.kind === 'share' ? { kind: 'share' as const, url: link.url } : link.ref;
+    show(ref as Current, input);
   }
 
   // Links opened from elsewhere (history, favorites, watchlist, drops).
@@ -270,7 +279,7 @@
     const { target } = event;
     if (target instanceof Element && target.closest('input, textarea, [contenteditable]')) return;
     const text = event.clipboardData?.getData('text')?.trim() ?? '';
-    if (!mentionsSite(text)) return;
+    if (!mentionsLink(text)) return;
     event.preventDefault();
     input = text;
     void open(text);
@@ -368,7 +377,7 @@
       oninput={() => (invalid = false)}
       onpaste={(e) => {
         const text = e.clipboardData?.getData('text') ?? '';
-        if (mentionsSite(text)) {
+        if (mentionsLink(text)) {
           e.preventDefault();
           input = text.trim();
           void open(input);
@@ -448,7 +457,9 @@
     {@const c = view.current}
     {@const onTop = active && i === views.length - 1}
     <div class="view" tabindex="-1" hidden={i !== views.length - 1}>
-      {#if c.kind === 'post'}
+      {#if c.kind === 'share'}
+        <ShareView url={c.url} ontitle={(title) => (view.title = title)} />
+      {:else if c.kind === 'post'}
         <PostView
           service={c.service}
           creatorId={c.creatorId}

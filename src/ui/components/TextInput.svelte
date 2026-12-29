@@ -8,7 +8,7 @@
     placeholder?: string;
     label: string;
     icon?: IconName;
-    type?: 'text' | 'search' | 'date' | 'url' | 'number' | 'time';
+    type?: 'text' | 'search' | 'date' | 'url' | 'number' | 'time' | 'password';
     invalid?: boolean;
     mono?: boolean;
     clearable?: boolean;

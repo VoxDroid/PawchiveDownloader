@@ -10,6 +10,11 @@ export type FailureKind =
   | 'megaQuota'
   | 'megaKey'
   | 'onlyBrowser'
+  | 'password'
+  | 'drivePrivate'
+  | 'driveRefused'
+  | 'dropboxPage'
+  | 'cutShare'
   | 'other';
 
 export interface FailureGroup {
@@ -24,6 +29,16 @@ export function archiveLacks(message: string): { reason: string; files: string }
   const found = /^(.*?) \(missing: (.*)\)$/s.exec(message);
   return found && { reason: found[1]!, files: found[2]! };
 }
+
+/** What outside links say, by the words the Rust side uses (engine.rs). */
+export const HOST_WORDS: Readonly<Record<string, FailureKind>> = {
+  'the link needs a password': 'password',
+  'Google Drive did not show the folder: it is private or empty': 'drivePrivate',
+  'Google Drive does not give this file: it is not shared with everyone, or was downloaded too often today':
+    'driveRefused',
+  'Dropbox sent a page instead of the file: the link is gone or asks for a password': 'dropboxPage',
+  'the shared folder has more than could be listed: not all of it was downloaded': 'cutShare',
+};
 
 /** The messages come from the Rust side (FetchError in transfer.rs). */
 export function failureKind(message: string): FailureKind {
@@ -42,7 +57,7 @@ export function failureKind(message: string): FailureKind {
   if (error.startsWith("Mega's free transfer quota is used up")) return 'megaQuota';
   if (error === 'the key in the Mega link does not open its files') return 'megaKey';
   if (error === 'the host gives this file only to a browser') return 'onlyBrowser';
-  return 'other';
+  return HOST_WORDS[error] ?? 'other';
 }
 
 /** The reasons behind the failed items, the most frequent first. */
@@ -62,4 +77,10 @@ export function failureGroups(
 }
 
 /** Trying again gives the same answer. */
-export const HOPELESS: ReadonlySet<FailureKind> = new Set(['gone', 'megaKey', 'onlyBrowser']);
+export const HOPELESS: ReadonlySet<FailureKind> = new Set([
+  'gone',
+  'megaKey',
+  'onlyBrowser',
+  'password',
+  'cutShare',
+]);

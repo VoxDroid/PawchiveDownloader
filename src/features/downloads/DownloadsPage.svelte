@@ -1,12 +1,14 @@
 <script lang="ts">
   import FailedHelp from './FailedHelp.svelte';
+  import FilesDialog from './FilesDialog.svelte';
   import { describeError, describeUnshown } from '../../ui/state/errors';
   import { onMount } from 'svelte';
   import { flip } from 'svelte/animate';
   import { slide } from 'svelte/transition';
   import { cubicOut } from 'svelte/easing';
-  import { api } from '../../lib/api';
+  import { api, openUrl } from '../../lib/api';
   import { BIG_DOWNLOAD, SUPPORT_PROMPT_AFTER } from '../../lib/links';
+  import { failureKind } from '../../lib/failures';
   import type { ItemView, JobAction, WhenDone } from '../../lib/types';
   import { saveTextFile, stamp } from '../../lib/files';
   import { pageUrls } from '../../lib/urls';
@@ -15,6 +17,8 @@
   import { go } from '../../ui/state/router.svelte';
   import { toast } from '../../ui/state/toasts.svelte';
   import Button from '../../ui/components/Button.svelte';
+  import Dialog from '../../ui/components/Dialog.svelte';
+  import TextInput from '../../ui/components/TextInput.svelte';
   import Empty from '../../ui/components/Empty.svelte';
   import Icon from '../../ui/components/Icon.svelte';
   import IconButton from '../../ui/components/IconButton.svelte';
@@ -35,6 +39,13 @@
   let detailError = $state<string | null>(null);
   let exporting = $state(false);
   let clearing = $state(false);
+  /** The link whose files are on show. */
+  let filesOf = $state<{ jobId: string; itemId: string; label: string } | null>(null);
+  /** The locked link a password is typed for. */
+  let locked = $state<{ jobId: string; itemId: string } | null>(null);
+  let password = $state('');
+  let wrong = $state<string | null>(null);
+  let unlocking = $state(false);
   // Hundreds of jobs at once would make the page slow; the rest is one button away.
   let limit = $state(60);
 
@@ -124,6 +135,34 @@
     }
   }
 
+  function askPassword(jobId: string, itemId: string) {
+    [password, wrong] = ['', null];
+    locked = { jobId, itemId };
+  }
+
+  async function unlock() {
+    if (!locked || !password) return;
+    unlocking = true;
+    try {
+      await api.unlockItem(locked.jobId, locked.itemId, password);
+      locked = null;
+      password = '';
+    } catch (e) {
+      wrong = describeError(e);
+    } finally {
+      unlocking = false;
+    }
+  }
+
+  /** What an item says under its name. */
+  function note(item: ItemView): string {
+    if (item.skipReason) return t(`skip.${item.skipReason}`);
+    const files = item.files
+      ? t('downloads.filesDone', { done: item.files.done, total: item.files.total })
+      : '';
+    return item.error ? [describeError(item.error), files].filter(Boolean).join(' / ') : files;
+  }
+
   /** Writes every failed item (post link, file, error) to a text file. */
   async function exportFailed() {
     exporting = true;
@@ -132,7 +171,11 @@
       for (const job of app.jobs.filter((j) => j.stats.failed > 0)) {
         const items = await api.jobItems(job.id);
         for (const item of items.filter((i) => i.status === 'failed')) {
-          const post = pageUrls.post(item.service, item.creatorId, item.postId);
+          // (A shared link downloaded by itself is of no post.)
+          const post =
+            item.service === 'link'
+              ? item.link
+              : pageUrls.post(item.service, item.creatorId, item.postId);
           lines.push([post, item.label, item.error ?? ''].join('\t'));
         }
       }
@@ -374,11 +417,9 @@
                           <Icon name={ITEM_ICON[item.status]} />
                           <div class="item-main">
                             <span class="truncate" data-tip={item.path}>{item.label}</span>
-                            {#if item.error || item.skipReason}
-                              <span class="item-note truncate" data-tip={item.error}>
-                                {item.skipReason
-                                  ? t(`skip.${item.skipReason}`)
-                                  : describeError(item.error)}
+                            {#if note(item)}
+                              <span class="item-note truncate" data-tip={note(item)}>
+                                {note(item)}
                               </span>
                             {/if}
                           </div>
@@ -406,7 +447,34 @@
                             >
                               {t('file.preview')}
                             </span>{/if}
-                          {#if item.status === 'done'}
+                          {#if item.files}
+                            <IconButton
+                              size="sm"
+                              icon="list"
+                              label={t('downloads.files')}
+                              tipSide="left"
+                              onclick={() =>
+                                (filesOf = { jobId: job.id, itemId: item.id, label: item.label })}
+                            />
+                          {/if}
+                          {#if item.status === 'failed' && failureKind(item.error ?? '') === 'password'}
+                            <IconButton
+                              size="sm"
+                              icon="lock"
+                              label={t('downloads.enterPassword')}
+                              tipSide="left"
+                              onclick={() => askPassword(job.id, item.id)}
+                            />
+                          {/if}
+                          {#if item.kind === 'browser'}
+                            <IconButton
+                              size="sm"
+                              icon="external"
+                              label={t('link.openBrowser')}
+                              tipSide="left"
+                              onclick={() => openUrl(item.link!)}
+                            />
+                          {:else if item.status === 'done'}
                             <IconButton
                               size="sm"
                               icon="folderOpen"
@@ -459,6 +527,28 @@
     {/if}
   </div>
 {/if}
+
+<FilesDialog of={filesOf} onclose={() => (filesOf = null)} />
+
+<Dialog
+  open={locked !== null}
+  title={t('downloads.enterPassword')}
+  confirmLabel={t('share.unlock')}
+  busy={unlocking}
+  onconfirm={unlock}
+  oncancel={() => (locked = null)}
+>
+  <form
+    onsubmit={(e) => {
+      e.preventDefault();
+      void unlock();
+    }}
+  >
+    <TextInput type="password" label={t('post.password')} bind:value={password} />
+  </form>
+  {#if wrong}<p class="wrong" role="alert">{wrong}</p>{/if}
+  <p>{t('share.passwordKept')}</p>
+</Dialog>
 
 {#if showSupport && big}
   <div class="support"><SupportCard files={big} ondismiss={dismissSupport} /></div>
@@ -551,6 +641,9 @@
     color: var(--text-faint);
   }
   .failed .item-note {
+    color: var(--danger);
+  }
+  .wrong {
     color: var(--danger);
   }
   .load-error {

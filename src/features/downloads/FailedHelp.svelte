@@ -13,11 +13,21 @@
   }
 
   let { items, onretry }: Props = $props();
+  // What the message already says in full.
+  const OWN_WORDS = new Set([
+    'megaQuota',
+    'megaKey',
+    'onlyBrowser',
+    'drivePrivate',
+    'driveRefused',
+    'dropboxPage',
+    'cutShare',
+  ]);
   const groups = $derived(failureGroups(items));
 
   function words({ kind, error }: FailureGroup): { why: string; fix: string } {
-    if (kind === 'megaQuota' || kind === 'megaKey' || kind === 'onlyBrowser')
-      return { why: describeError(error), fix: '' };
+    if (kind === 'password') return { why: describeError(error), fix: t('fix.password') };
+    if (OWN_WORDS.has(kind)) return { why: describeError(error), fix: '' };
     if (kind === 'other')
       return { why: describeError(error) || t('why.unknown'), fix: t('fix.other') };
     return { why: t(`why.${kind}`), fix: t(`fix.${kind}`) };

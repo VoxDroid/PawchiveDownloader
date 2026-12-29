@@ -24,6 +24,17 @@ export function mentionsSite(text: string): boolean {
   return /(?:pawchive\.pw|kemono\.(?:cr|su|party)|coomer\.(?:st|su|party))\//i.test(text);
 }
 
+/** True when the text has a link the app opens: of a site, or of a host whose
+ *  shares it downloads (for paste and drop). */
+export function mentionsLink(text: string): boolean {
+  return (
+    mentionsSite(text) ||
+    /\b(?:mega\.nz|mega\.co\.nz|mega\.io|drive\.google\.com|docs\.google\.com|dropbox\.com|pixeldrain\.com|mediafire\.com)\//i.test(
+      text,
+    )
+  );
+}
+
 export function siteOf(host: string): SiteId | null {
   const h = host.toLowerCase().replace(/\.$/, '');
   for (const [id, domains] of Object.entries(DOMAINS) as Array<[SiteId, readonly string[]]>) {

@@ -47,7 +47,9 @@
 
   // Files skipped because they were downloaded before and are still there.
   const already = $derived(s.already ?? 0);
-  const otherSkipped = $derived(Math.max(0, s.skipped - already));
+  // Links only a web browser can open, listed in the items.
+  const browser = $derived(s.browser ?? 0);
+  const otherSkipped = $derived(Math.max(0, s.skipped - already - browser));
   // Nothing new came of it: say why, and offer to fetch them anyway.
   const nothingNew = $derived(
     finished && already > 0 && otherSkipped === 0 && s.done === 0 && s.failed === 0,
@@ -154,6 +156,7 @@
             {t('jobs.already', { count: already })}
           </span>{/if}
         {#if otherSkipped}<span>{t('jobs.skipped', { count: otherSkipped })}</span>{/if}
+        {#if browser}<span class="browser">{t('jobs.browser', { count: browser })}</span>{/if}
         {#if s.bytes > 0}<span>{fmt.bytes(s.bytes)}</span>{/if}
         {#if (job.status === 'running' || job.status === 'resolving') && job.speed > 0}<span
             class="speed"
@@ -294,6 +297,9 @@
   }
   .already {
     color: var(--success);
+  }
+  .browser {
+    color: var(--warning);
   }
   .again {
     padding: 0;
