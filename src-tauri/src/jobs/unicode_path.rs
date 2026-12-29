@@ -1,5 +1,6 @@
 //! macOS SMB mounts can expose different Unicode spellings at each level.
-//! Never rename an entry or follow a link found by a fallback lookup.
+//! Never rename an entry or follow a link found by a fallback lookup. (A
+//! folder that is a link and has the planned name is used as it always was.)
 use std::{
     io,
     path::{Component, Path, PathBuf},
@@ -8,7 +9,6 @@ use unicode_normalization::UnicodeNormalization;
 
 fn present(path: &Path) -> io::Result<bool> {
     match std::fs::symlink_metadata(path) {
-        Ok(m) if m.is_symlink() => Err(io::Error::other("Unicode path contains a symbolic link")),
         Ok(_) => Ok(true),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
         Err(e) => Err(e),
@@ -58,7 +58,7 @@ fn resolve(
                 continue;
             }
             let other = out.with_file_name(alt);
-            if exists(&other)? {
+            if exists(&other)? && (exact || !other.is_symlink()) {
                 found = true;
                 // A warm SMB lookup can accept both spellings even when
                 // readdir lists only one. Prefer that spelling for mkdir.
@@ -89,13 +89,11 @@ pub(super) fn paths(
     let full = resolve(root, relative, present)?;
     let saved = match target {
         Some(t) => {
-            let rel = Path::new(t)
-                .strip_prefix(root)
-                .map_err(|_| io::Error::other("Saved file outside download folder"))?;
-            let actual = if rel == relative {
-                full.clone()
-            } else {
-                resolve(root, rel, present)?
+            // (One elsewhere is not looked for under this folder.)
+            let actual = match Path::new(t).strip_prefix(root) {
+                Ok(rel) if rel == relative => full.clone(),
+                Ok(rel) => resolve(root, rel, present)?,
+                Err(_) => PathBuf::from(t),
             };
             Some(actual.to_string_lossy().into_owned())
         }
@@ -138,7 +136,26 @@ mod tests {
             "offline"
         )))
         .is_err());
-        assert!(paths(root, "a", Some("/elsewhere/a")).is_err());
+        let (_, target) = paths(root, "a", Some("/elsewhere/a")).unwrap();
+        assert_eq!(target.as_deref(), Some("/elsewhere/a"));
+    }
+    /// A folder moved to another disk, with a link where it was.
+    #[test]
+    fn a_linked_folder_of_the_planned_name_is_used_and_no_other_link() {
+        let t = tempfile::tempdir().unwrap();
+        let (root, disk) = (t.path().join("root"), t.path().join("disk"));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(&disk).unwrap();
+        std::os::unix::fs::symlink(&disk, root.join("かばん")).unwrap();
+        let (path, _) = paths(&root, "かばん/a.png", None).unwrap();
+        std::fs::write(root.join(path), b"new").unwrap();
+        assert!(disk.join("a.png").is_file());
+        // A link with only the other spelling, where the two are two names.
+        let (planned, linked) = ("が", "か\u{3099}");
+        std::os::unix::fs::symlink(&disk, root.join(linked)).unwrap();
+        let apart = |p: &Path| Ok(p.file_name() == Some(linked.as_ref()));
+        let found = resolve(&root, Path::new(planned), apart).unwrap();
+        assert_eq!(found, root.join(planned));
     }
     #[test]
     fn two_lookups_can_alias_a_single_directory_entry() {
