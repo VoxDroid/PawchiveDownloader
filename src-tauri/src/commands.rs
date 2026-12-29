@@ -3511,6 +3511,9 @@ mod tests {
         rig.ok("update_settings", json!({ "patch": { "filter": {} } }));
         let none = json!({ "url": "https://gofile.io/d/x", "passwords": [] });
         assert_eq!(rig.fail("list_link", none), "unsupported");
+        // A key that opens nothing: said before anything is asked for.
+        let broken = json!({ "url": "https://mega.nz/file/a#AAAA", "passwords": [] });
+        assert_eq!(rig.fail("list_link", broken), "the link is not supported");
 
         // A locked link asks for its password before anything is asked for.
         let (shut, _) = crate::hosts::mega::locked_link(false, "hunter2", false);

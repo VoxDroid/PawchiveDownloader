@@ -136,9 +136,9 @@ mod tests {
     fn a_record_that_cannot_be_read_or_changed_says_so() {
         let store = Store::in_memory();
         let (old, new) = (Path::new("/d/a.png"), Path::new("/d/b.png"));
-        store.record_outside("patreon:7:1", "f", old, 1, 1).unwrap();
         // A row nothing can be read of is as none.
         for column in ["path", "size", "at"] {
+            store.record_outside("patreon:7:1", "f", old, 1, 1).unwrap();
             store.sql(&format!("UPDATE outside SET {column} = x'00'"));
             assert!(store.outside_places("f").is_empty(), "{column}");
         }
