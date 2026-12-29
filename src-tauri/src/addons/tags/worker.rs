@@ -24,11 +24,28 @@ use crate::inside::Media;
 pub(super) struct Picture {
     pub id: String,
     pub post: String,
+    /// Another one when the file changed.
+    pub mark: String,
     pub media: Media,
 }
 
-/// Lists the pictures, newest post first. Blocking, and may take long.
-pub(super) type Listing = Box<dyn FnOnce() -> Vec<Picture> + Send>;
+impl Picture {
+    fn place(&self) -> store::Place<'_> {
+        (&self.id, &self.post, &self.mark)
+    }
+}
+
+/// What the Library has now.
+#[derive(Default)]
+pub(super) struct Listed {
+    /// Of the newest post first.
+    pub pictures: Vec<Picture>,
+    /// All posts, those without a picture too.
+    pub posts: HashSet<String>,
+}
+
+/// Lists what is there. Blocking, and may take long.
+pub(super) type Listing = Box<dyn FnOnce() -> Listed + Send>;
 
 /// The app around the thread.
 pub(super) trait Surroundings: Send {
@@ -78,6 +95,8 @@ pub(super) struct Timing {
     pub idle: Duration,
     /// How often it looks whether it may go on.
     pub poll: Duration,
+    /// After a round that could not go on; longer each time it happens again.
+    pub retry: Duration,
 }
 
 impl Default for Timing {
@@ -87,9 +106,13 @@ impl Default for Timing {
             between: Duration::from_secs(60),
             idle: Duration::from_secs(60),
             poll: Duration::from_secs(2),
+            retry: Duration::from_secs(60),
         }
     }
 }
+
+/// The longest pause after trouble, in times of the first one.
+const MOST_RETRY: u32 = 64;
 
 /// How often the power supply is asked about.
 const BATTERY_EVERY: Duration = Duration::from_secs(10);
@@ -157,7 +180,8 @@ impl Surroundings for Library {
 }
 
 /// The pictures of the Library that can be looked at.
-fn pictures(gallery: Gallery) -> Vec<Picture> {
+fn pictures(gallery: Gallery) -> Listed {
+    let posts = gallery.posts.iter().map(|p| p.key.clone()).collect();
     let found: HashMap<String, Media> = gallery.found.into_iter().collect();
     let mut seen = HashSet::new();
     let mut out = Vec::new();
@@ -168,15 +192,21 @@ fn pictures(gallery: Gallery) -> Vec<Picture> {
                 && file.size <= picture::MOST_BYTES;
             if looks && seen.insert((file.hash.clone(), post.key.clone())) {
                 let media = found.get(&file.hash).cloned();
+                let changed = gallery.sizes.changed(Path::new(&file.path));
                 out.push(Picture {
                     media: media.unwrap_or_else(|| Media::file(file.path)),
+                    // (A recorded file keeps its id when it changes.)
+                    mark: format!("{}|{}|{changed:?}", file.size, file.at),
                     id: file.hash,
                     post: post.key.clone(),
                 });
             }
         }
     }
-    out
+    Listed {
+        pictures: out,
+        posts,
+    }
 }
 
 /// Half the processor's cores, three at most.
@@ -241,6 +271,9 @@ pub(super) struct Worker {
     generation: u64,
     finished: u64,
     round_at: Instant,
+    /// Rounds in a row that could not go on, and until when it rests.
+    fails: u32,
+    rest: Instant,
 }
 
 impl Worker {
@@ -259,6 +292,8 @@ impl Worker {
             generation: 0,
             finished: 0,
             round_at: Instant::now(),
+            fails: 0,
+            rest: Instant::now(),
         }
     }
 
@@ -271,7 +306,7 @@ impl Worker {
     }
 
     /// Waits for the next round: at once for a new model, a while after the
-    /// last for new downloads. None when the app is going.
+    /// last for new downloads or to try again. None when the app is going.
     fn next(&mut self, first: Instant) -> Option<(u64, PathBuf)> {
         let shared = Arc::clone(&self.shared);
         loop {
@@ -285,15 +320,21 @@ impl Worker {
             let mut wait = self.timing.poll;
             if let Some(model) = &control.model {
                 let fresh = control.generation != self.generation;
-                if fresh || control.kick || finished != self.finished {
+                let again = control.trouble && !control.paused;
+                if fresh || control.kick || again || finished != self.finished {
                     let spaced = match fresh {
                         true => first,
-                        false => first.max(self.round_at + self.timing.between),
+                        false => first
+                            .max(self.round_at + self.timing.between)
+                            .max(self.rest),
                     };
                     let now = Instant::now();
                     if now >= spaced {
                         let round = (control.generation, model.clone());
                         control.kick = false;
+                        if fresh {
+                            (self.fails, self.rest) = (0, now);
+                        }
                         self.generation = control.generation;
                         self.finished = finished;
                         self.round_at = now;
@@ -333,8 +374,14 @@ impl Worker {
                 let paused = control.paused.then_some(Wait::Paused);
                 let wait = paused.or(around).filter(|w| counts(*w));
                 let before = control.work.and_then(|w| w.waiting);
+                // (What it waits for says more than what was wrong before.)
+                control.trouble &= wait.is_none();
                 if wait.is_some() || control.work.is_some() {
                     control.work.get_or_insert_default().waiting = wait;
+                }
+                if wait.is_none() && control.work.is_some_and(|w| w.total == 0) {
+                    // Nothing was counted yet.
+                    control.work = None;
                 }
                 (wait, before != wait)
             };
@@ -360,9 +407,35 @@ impl Worker {
         }
     }
 
+    /// This round cannot go on: says so, and rests before the next.
+    fn trouble(&mut self, generation: u64) {
+        {
+            let mut control = self.shared.control.lock();
+            if control.quit || control.generation != generation {
+                return;
+            }
+            control.trouble = true;
+        }
+        let times = 1 << self.fails.min(MOST_RETRY.ilog2());
+        self.fails += 1;
+        self.rest = Instant::now() + self.timing.retry * times;
+        self.shared.changed();
+    }
+
+    /// It goes on after trouble.
+    fn fine(&self, generation: u64) {
+        let was = {
+            let mut control = self.shared.control.lock();
+            control.generation == generation && std::mem::take(&mut control.trouble)
+        };
+        if was {
+            self.shared.changed();
+        }
+    }
+
     /// Makes the listing on a thread of its own, so the app can end while a
     /// slow drive is being read.
-    fn list(&self, generation: u64) -> Option<Vec<Picture>> {
+    fn list(&self, generation: u64) -> Option<Listed> {
         let listing = self.around.list()?;
         let (send, receive) = channel();
         std::thread::spawn(move || {
@@ -379,9 +452,9 @@ impl Worker {
     }
 
     /// Asks or changes the store, while the round is still wanted. A file
-    /// that cannot be used now is tried again with the next round.
+    /// that cannot be used now is tried again after a rest.
     fn with_store<T>(
-        &self,
+        &mut self,
         generation: u64,
         ask: impl FnOnce(&mut store::Store) -> store::Result<T>,
     ) -> Option<T> {
@@ -390,14 +463,19 @@ impl Worker {
             if self.over(generation) {
                 return None;
             }
-            ask(&mut store)
+            let answer = ask(&mut store);
+            if answer.is_err() {
+                // (Opened anew the next time: it may be damaged or was away.)
+                store.close();
+            }
+            answer
         };
         match answer {
             Ok(answer) => Some(answer),
             Err(e) => {
                 self.around
                     .warn("AI tags cannot be saved now", e.to_string());
-                self.shared.control.lock().kick = true;
+                self.trouble(generation);
                 None
             }
         }
@@ -421,28 +499,31 @@ impl Worker {
         if !self.clear(generation, |wait| wait == Wait::Busy) {
             return;
         }
-        let Some(pictures) = self.list(generation) else {
+        // The store first: without it there is nothing to list for.
+        let kept = self.with_store(generation, |store| Ok((store.known()?, store.looked()?)));
+        let Some((mut known, mut looked)) = kept else {
             return;
         };
-        let plan = self.with_store(generation, |store| {
-            let known = store.known()?;
-            let listed = pictures.iter().map(|p| (p.id.as_str(), p.post.as_str()));
-            store.prune(&listed.collect())?;
-            Ok((known, store.looked()?))
-        });
-        let Some((mut known, mut looked)) = plan else {
+        let Some(Listed { pictures, posts }) = self.list(generation) else {
+            // (Nothing when the round is over.)
+            self.trouble(generation);
             return;
         };
+        let listed = pictures.iter().map(Picture::place).collect();
+        let pruned = self.with_store(generation, |store| store.prune(&listed, &posts));
+        if pruned.is_none() {
+            return;
+        }
         let mut work = Work {
             total: pictures.len() as u64,
             ..Default::default()
         };
         let (mut before, mut left) = (Vec::new(), Vec::new());
         for p in &pictures {
-            let content = known.get(&p.id);
+            let content = content_of(&known, p);
             match content.and_then(|c| Some((c, *looked.get(c)?))) {
                 Some((content, failed)) => {
-                    before.push((p.id.as_str(), p.post.as_str(), content.as_str()));
+                    before.push((p.place(), content.as_str()));
                     work.done += 1;
                     work.failed += u64::from(failed);
                 }
@@ -460,10 +541,10 @@ impl Worker {
             if !self.clear(generation, |_| true) {
                 return;
             }
-            let place = (p.id.as_str(), p.post.as_str());
+            let place = p.place();
             let (content, failed) = match self.look(generation, model, p, &known, &looked) {
                 Looked::Known(content) => {
-                    let file = [(place.0, place.1, content.as_str())];
+                    let file = [(place, content.as_str())];
                     if self
                         .with_store(generation, |store| store.note(&file))
                         .is_none()
@@ -474,8 +555,8 @@ impl Worker {
                     (content, failed)
                 }
                 Looked::New(content, tags, failed) => {
-                    let file = (place.0, place.1, content.as_str());
-                    let record = |store: &mut store::Store| store.record(file, &tags, failed);
+                    let record =
+                        |store: &mut store::Store| store.record(place, &content, &tags, failed);
                     if self.with_store(generation, record).is_none() {
                         return;
                     }
@@ -489,12 +570,14 @@ impl Worker {
                 Looked::Stopped => return,
             };
             // (Another picture of this round may have the same file.)
-            known.insert(p.id.clone(), content.clone());
+            known.insert(p.id.clone(), (p.mark.clone(), content.clone()));
             looked.insert(content, failed);
             work.done += 1;
             work.failed += u64::from(failed);
             self.report(generation, work);
         }
+        self.fails = 0;
+        self.fine(generation);
         self.report(generation, work);
     }
 
@@ -503,10 +586,10 @@ impl Worker {
         generation: u64,
         model: &Path,
         p: &Picture,
-        known: &HashMap<String, String>,
+        known: &Known,
         looked: &HashMap<String, bool>,
     ) -> Looked {
-        if let Some(content) = known.get(&p.id).filter(|c| looked.contains_key(*c)) {
+        if let Some(content) = content_of(known, p).filter(|c| looked.contains_key(*c)) {
             return Looked::Known(content.clone());
         }
         let Some(bytes) = read(&p.media) else {
@@ -555,6 +638,7 @@ impl Worker {
     /// stopped or cannot be done.
     fn load(&mut self, generation: u64, model: &Path) -> bool {
         if self.loaded.as_ref().is_some_and(|l| l.path == model) {
+            self.fine(generation);
             return true;
         }
         {
@@ -582,18 +666,32 @@ impl Worker {
                     pool,
                     used: Instant::now(),
                 });
+                self.fine(generation);
                 true
             }
             Some(Err(e)) => {
                 if e.kind() != ErrorKind::Interrupted {
                     self.around
                         .warn("AI tags: the model cannot be read", e.to_string());
+                    self.trouble(generation);
                 }
                 false
             }
-            None => false,
+            None => {
+                self.trouble(generation);
+                false
+            }
         }
     }
+}
+
+/// The files noted before, by their ids: their marks and contents.
+type Known = HashMap<String, (String, String)>;
+
+/// The content of a picture that was noted and did not change since.
+fn content_of<'a>(known: &'a Known, p: &Picture) -> Option<&'a String> {
+    let (mark, content) = known.get(&p.id)?;
+    (*mark == p.mark).then_some(content)
 }
 
 /// What a file holds, when it can be read now and is not too big.
@@ -691,6 +789,10 @@ mod tests {
     #[derive(Default)]
     struct World {
         pictures: Vec<(String, String, Media)>,
+        /// Posts besides those of the pictures.
+        posts: Vec<String>,
+        /// Goes up when the files changed on the disk.
+        changed: u32,
         waiting: Option<Wait>,
         finished: u64,
         gone: bool,
@@ -718,9 +820,14 @@ mod tests {
                 let picture = |(id, post, media): &(String, String, Media)| Picture {
                     id: id.clone(),
                     post: post.clone(),
+                    mark: world.changed.to_string(),
                     media: media.clone(),
                 };
-                world.pictures.iter().map(picture).collect()
+                let of_pictures = world.pictures.iter().map(|p| &p.1);
+                Listed {
+                    pictures: world.pictures.iter().map(picture).collect(),
+                    posts: of_pictures.chain(&world.posts).cloned().collect(),
+                }
             }))
         }
 
@@ -743,6 +850,7 @@ mod tests {
             between: Duration::from_millis(30),
             idle: Duration::from_secs(60),
             poll: Duration::from_millis(5),
+            retry: Duration::from_millis(20),
         }
     }
 
@@ -929,6 +1037,12 @@ mod tests {
         rig.on();
         wait_until("busy", || rig.work().waiting == Some(Wait::Busy));
         assert_eq!(rig.world.lock().listings, 0);
+        // While it lists it does not say that there are none.
+        rig.world.lock().slow = true;
+        rig.world.lock().waiting = None;
+        wait_until("listing", || rig.world.lock().listings == 1);
+        assert_eq!(rig.tagger.work(), None);
+        rig.world.lock().slow = false;
         for wait in [Wait::Downloads, Wait::Battery] {
             rig.world.lock().waiting = Some(wait);
             wait_until("waiting", || rig.work().waiting == Some(wait));
@@ -1009,6 +1123,7 @@ mod tests {
         assert_eq!(rig.scored(), 1);
         assert_eq!(rig.posts(0), ["p1", "p2"]);
         // The same file under another post: nothing is read or worked out.
+        rig.world.lock().posts.push("p2".into());
         rig.world.lock().pictures[1].1 = "p3".into();
         rig.tagger.kick();
         wait_until("moved", || rig.posts(0) == ["p1", "p3"]);
@@ -1101,18 +1216,163 @@ mod tests {
         rig.on();
         wait_until("warned", || !rig.world.lock().warnings.is_empty());
         assert_eq!((rig.work().done, rig.work().total), (0, 1));
+        // It is said, unless the user paused it, and it tries again.
+        let trouble = || rig.work().waiting == Some(Wait::Trouble);
+        wait_until("said", trouble);
+        wait_until("tried again", || rig.world.lock().warnings.len() >= 3);
+        // Not while it is paused; to go on is to try again.
+        rig.tagger.pause(true);
+        assert_eq!(rig.work().waiting, Some(Wait::Paused));
+        std::thread::sleep(Duration::from_millis(100));
+        let warned = rig.world.lock().warnings.len();
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(rig.world.lock().warnings.len(), warned);
+        rig.tagger.pause(false);
+        wait_until("tried at once", || rig.world.lock().warnings.len() > warned);
+        *rig.seen.refuse.lock() = None;
+        rig.done(1, 1);
+
         // Stopped while it was read: no word of it.
+        rig.picture("b.png", "p", GREEN);
+        rig.tagger.set_model(None);
+        // (Long enough to let go of the model.)
+        std::thread::sleep(Duration::from_millis(100));
         *rig.seen.refuse.lock() = Some(ErrorKind::Interrupted);
-        rig.tagger.kick();
-        wait_until("tried", || rig.seen.opened.load(Ordering::SeqCst) == 2);
+        let (warnings, opened) = (
+            rig.world.lock().warnings.len(),
+            rig.seen.opened.load(Ordering::SeqCst),
+        );
+        rig.on();
+        wait_until("tried", || {
+            rig.seen.opened.load(Ordering::SeqCst) == opened + 1
+        });
         *rig.seen.refuse.lock() = None;
         std::thread::sleep(Duration::from_millis(50));
-        assert_eq!(rig.world.lock().warnings.len(), 1);
+        assert_eq!(rig.world.lock().warnings.len(), warnings);
+        assert!(!trouble());
         // One that panics does no harm either.
         rig.tagger.set_model(Some(rig.dir.path().join("panic")));
-        wait_until("tried", || rig.seen.opened.load(Ordering::SeqCst) == 3);
+        wait_until("said", trouble);
+        rig.on();
+        rig.done(2, 2);
+    }
+
+    #[test]
+    fn a_rest_ends_when_it_is_asked_to_try_again() {
+        let mut timing = fast();
+        timing.retry = Duration::from_secs(3600);
+        let rig = Rig::with(timing);
+        rig.picture("a.png", "p", RED);
+        *rig.seen.refuse.lock() = Some(ErrorKind::OutOfMemory);
+        rig.on();
+        wait_until("said", || rig.work().waiting == Some(Wait::Trouble));
+        *rig.seen.refuse.lock() = None;
+        // Asked again: at once, and what is new later does not wait either.
+        rig.tagger.set_model(None);
         rig.on();
         rig.done(1, 1);
+        rig.picture("b.png", "p", GREEN);
+        rig.tagger.kick();
+        rig.done(2, 2);
+    }
+
+    #[test]
+    fn a_store_that_went_bad_while_open_is_begun_anew() {
+        let rig = Rig::new();
+        rig.picture("a.png", "p", RED);
+        rig.on();
+        rig.done(1, 1);
+        // As if its file were damaged under the open connection.
+        let db = rig.dir.path().join("aitags.db");
+        let shared = &rig.tagger.shared;
+        {
+            let mut store = shared.store.lock();
+            store.conn().unwrap().execute_batch("BEGIN").unwrap();
+        }
+        rig.tagger.kick();
+        wait_until("warned", || !rig.world.lock().warnings.is_empty());
+        rig.picture("b.png", "p", GREEN);
+        rig.tagger.kick();
+        rig.done(2, 2);
+        assert!(db.exists());
+    }
+
+    #[test]
+    fn it_rests_longer_each_time_it_cannot_go_on() {
+        let mut timing = fast();
+        timing.retry = Duration::from_secs(100);
+        let rig = Rig::new();
+        let shared = Arc::clone(&rig.tagger.shared);
+        let around = Box::new(Around(Arc::clone(&rig.world)));
+        let mut worker = Worker::new(shared, around, opener(&rig.seen), timing);
+        let mut rests = Vec::new();
+        for _ in 0..9 {
+            let now = Instant::now();
+            worker.trouble(0);
+            rests.push((worker.rest - now).as_secs() / 100);
+        }
+        assert_eq!(rests, [1, 2, 4, 8, 16, 32, 64, 64, 64]);
+        // Of a round that is over nothing is said.
+        worker.fine(0);
+        worker.trouble(9);
+        assert!(!rig.tagger.shared.control.lock().trouble);
+    }
+
+    #[test]
+    fn a_file_that_changed_is_looked_at_again() {
+        let rig = Rig::new();
+        rig.picture("a.png", "p", RED);
+        rig.file("b.png", "p", b"half of it");
+        rig.on();
+        rig.done(2, 2);
+        assert_eq!((rig.tags("a.png"), rig.work().failed), (vec![tag(0)], 1));
+        // Another picture was saved in its place, and the other was mended.
+        rig.world.lock().pictures.clear();
+        rig.picture("a.png", "p", GREEN);
+        rig.picture("b.png", "p", BLUE);
+        rig.world.lock().changed += 1;
+        rig.tagger.kick();
+        wait_until("looked at", || {
+            rig.tags("a.png") == [tag(1)] && rig.tags("b.png") == [tag(2)]
+        });
+        rig.done(2, 2);
+        assert_eq!(rig.work().failed, 0);
+    }
+
+    #[test]
+    fn a_drive_that_is_away_costs_nothing() {
+        let rig = Rig::new();
+        rig.picture("a.png", "away", RED);
+        rig.picture("b.png", "here", GREEN);
+        rig.on();
+        rig.done(2, 2);
+        let away = rig.world.lock().pictures.remove(0);
+        rig.tagger.kick();
+        rig.done(1, 1);
+        assert_eq!(rig.tags("a.png"), [tag(0)]);
+        rig.world.lock().pictures.push(away);
+        rig.tagger.kick();
+        rig.done(2, 2);
+        assert_eq!(rig.scored(), 2, "none is worked out again");
+        // The last picture of a post that is still there is forgotten.
+        let post = rig.world.lock().pictures.remove(0).1;
+        rig.world.lock().posts.push(post);
+        rig.tagger.kick();
+        rig.done(1, 1);
+        assert!(rig.tags("b.png").is_empty());
+    }
+
+    #[test]
+    fn a_pause_is_said_before_anything_was_listed() {
+        let mut timing = fast();
+        timing.first = Duration::from_secs(3600);
+        let rig = Rig::with(timing);
+        rig.on();
+        assert_eq!(rig.tagger.work(), None);
+        rig.tagger.pause(true);
+        assert_eq!(rig.work().waiting, Some(Wait::Paused));
+        rig.tagger.pause(false);
+        assert_eq!(rig.tagger.work(), None);
     }
 
     #[test]
@@ -1296,7 +1556,7 @@ mod tests {
         rig.world.lock().slow = true;
         assert!(worker.list(9).is_none());
         rig.world.lock().slow = false;
-        assert_eq!(worker.list(0).map(|l| l.len()), Some(0));
+        assert_eq!(worker.list(0).map(|l| l.pictures.len()), Some(0));
         // Gone between the listing and the writes.
         worker.round(0, Path::new("model"));
         rig.tagger.shared.control.lock().quit = true;
@@ -1402,7 +1662,11 @@ mod tests {
         zip.finish().unwrap();
 
         let mut around = Library::new(&core);
-        let mut listed = around.list().unwrap()();
+        let Listed {
+            pictures: mut listed,
+            posts,
+        } = around.list().unwrap()();
+        assert_eq!(posts.len(), 1);
         listed.sort_by_key(|p| p.media.name().file_name().map(|n| n.to_os_string()));
         let names: Vec<_> = listed
             .iter()
@@ -1416,6 +1680,16 @@ mod tests {
             .iter()
             .all(|p| p.post.ends_with("55") && p.id.len() == 64));
         assert_eq!(read(&listed[1].media), Some(png.clone()), "from the comic");
+        // One the library has a record of tells when it was changed.
+        let mark = |around: &Library| {
+            let listed = around.list().unwrap()().pictures;
+            listed.into_iter().find(|p| p.id == hash).unwrap().mark
+        };
+        let before = mark(&around);
+        let file = std::fs::File::options().write(true).open(&recorded);
+        let earlier = std::time::SystemTime::now() - Duration::from_secs(3600);
+        file.unwrap().set_modified(earlier).unwrap();
+        assert_ne!(mark(&around), before);
 
         // The whole of it, with a made-up model.
         let seen: Arc<Seen> = Default::default();

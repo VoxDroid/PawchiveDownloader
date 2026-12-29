@@ -878,7 +878,7 @@
   "addons.notHere": "No disponible en este sistema.",
   "addons.notThereYet": "El complemento aún no está en este ordenador. Las etiquetas encontradas hasta ahora se conservan.",
   "addons.downloading": "Descargando: {done} de {total}",
-  "addons.offline": "Esperando la red. La descarga sigue sola.",
+  "addons.offline": "Esperando la red. La descarga sigue sola. Si no avanza, revisa tu conexión, proxy o Tor.",
   "addons.paused": "En pausa: {done} de {total}",
   "addons.checking": "Comprobando los archivos descargados.",
   "addons.removing": "Quitando.",
@@ -922,6 +922,7 @@
   "addons.ai-tags.wait.downloads": "Esperando a que terminen tus descargas.",
   "addons.ai-tags.wait.battery": "Esperando a que el ordenador esté enchufado.",
   "addons.ai-tags.wait.busy": "Esperando a que termine otra tarea.",
+  "addons.ai-tags.trouble": "Ahora mismo no se pueden mirar las imágenes. Puede ayudar liberar memoria o espacio en el disco. La aplicación lo intenta de nuevo sola.",
   "addons.ai-tags.all": [
     "Se ha mirado {count} imagen. Las nuevas se miran solas.",
     "Se han mirado las {count} imágenes. Las nuevas se miran solas."

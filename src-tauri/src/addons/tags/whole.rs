@@ -119,6 +119,7 @@ mod tests {
                 between: Duration::from_millis(30),
                 idle: Duration::from_secs(60),
                 poll: Duration::from_millis(5),
+                retry: Duration::from_millis(20),
             };
             let around = Box::new(Plugged(worker::Library::new(&core)));
             let tagger = Tagger::with(&core.data_dir, around, open, timing);

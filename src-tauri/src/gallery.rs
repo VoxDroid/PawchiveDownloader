@@ -123,6 +123,9 @@ pub struct Gallery {
     /// Files found in the folders: their ids and where they are, for serving.
     #[serde(skip)]
     pub found: Vec<(String, Media)>,
+    /// What the look at the folders gave for each file.
+    #[serde(skip)]
+    pub sizes: Sizes,
     /// The texts of its posts, by the posts' keys, for the search.
     #[serde(skip)]
     pub texts: Vec<(String, Found)>,
@@ -262,20 +265,30 @@ impl Look {
 /// Sizes of the files, as the look at the folders gave them: to ask for each
 /// again would take minutes in a large library. One from elsewhere is asked
 /// for; None when it is gone.
-pub struct Sizes(HashMap<String, u64>);
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Sizes(HashMap<String, (u64, i64)>);
 
 impl Sizes {
     pub fn of(look: &Look) -> Self {
         let files = look.media.iter().filter(|f| f.piece.is_none());
-        Self(files.map(|f| (fold_path(&f.path), f.size)).collect())
+        Self(
+            files
+                .map(|f| (fold_path(&f.path), (f.size, f.modified)))
+                .collect(),
+        )
     }
 
     pub fn get(&self, path: &Path) -> Option<u64> {
-        let known = self.0.get(&fold_path(path)).copied();
-        known.or_else(|| {
+        let known = self.0.get(&fold_path(path));
+        known.map(|(size, _)| *size).or_else(|| {
             let meta = std::fs::metadata(path).ok()?;
             meta.is_file().then_some(meta.len())
         })
+    }
+
+    /// The last change of a file in the folders, epoch ms.
+    pub fn changed(&self, path: &Path) -> Option<i64> {
+        self.0.get(&fold_path(path)).map(|(_, modified)| *modified)
     }
 }
 
@@ -936,6 +949,7 @@ pub fn of_library(store: &Store, download_dir: String) -> Gallery {
     let found = (&look.media[..], &look.texts[..]);
     let mut gallery = build_with(&files, &history, &known, found, |p| sizes.get(p));
     name_posts(&mut gallery, &store.index.details());
+    gallery.sizes = sizes;
     gallery
 }
 

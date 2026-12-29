@@ -34,6 +34,7 @@
     resume: 'common.resume',
     workPause: 'common.pause',
     workResume: 'common.resume',
+    workRetry: 'addons.tryAgain',
     retry: 'addons.tryAgain',
     newer: 'addons.newer',
     stop: 'common.stop',

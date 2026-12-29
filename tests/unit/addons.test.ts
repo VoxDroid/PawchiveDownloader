@@ -156,6 +156,28 @@ describe('what an add-on says and offers', () => {
       main: 'workResume',
       bar: { muted: true },
     });
+    // Paused before anything was counted, and in trouble at any time.
+    expect(view(ready({ waiting: 'paused' }))).toMatchObject({
+      lines: ['spoken.paused'],
+      spoken: 'spoken.paused',
+      main: 'workResume',
+      bar: null,
+    });
+    expect(view(ready({ waiting: 'busy' }))).toMatchObject({
+      lines: ['ai-tags.wait.busy'],
+      main: 'workPause',
+      bar: null,
+    });
+    for (const done of [0, 1]) {
+      expect(view(ready({ done, total: done * 4, waiting: 'trouble' }))).toMatchObject({
+        lines: ['ai-tags.trouble'],
+        spoken: 'ai-tags.trouble',
+        warn: true,
+        main: 'workRetry',
+        others: ['remove'],
+        bar: null,
+      });
+    }
     for (const waiting of ['downloads', 'battery', 'busy'] as const) {
       expect(view(ready({ done: 1, total: 4, waiting }))).toMatchObject({
         lines: [`ai-tags.wait.${waiting}`, 'ai-tags.progress 1 4'],

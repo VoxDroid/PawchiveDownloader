@@ -5,8 +5,9 @@
 //!
 //! Tags hang on a picture's content (its SHA-256), so a picture that is moved
 //! or saved twice is looked at once. `pictures` says which file of which post
-//! has that content. Rows of other rules than today's are not shown; they are
-//! replaced when the picture is looked at again.
+//! has that content, with a mark that changes when the file does. Rows of
+//! other rules than today's are not shown; they are replaced when the picture
+//! is looked at again.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -20,7 +21,7 @@ use super::filter::{self, Tags};
 const NAME: &str = "aitags.db";
 
 const SCHEMA: &str = "
-CREATE TABLE IF NOT EXISTS pictures (id TEXT, post TEXT, content TEXT NOT NULL, PRIMARY KEY (id, post)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS pictures (id TEXT, post TEXT, mark TEXT NOT NULL, content TEXT NOT NULL, PRIMARY KEY (id, post)) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS pictures_post ON pictures (post);
 CREATE INDEX IF NOT EXISTS pictures_content ON pictures (content);
 CREATE TABLE IF NOT EXISTS looked (content TEXT, model TEXT, failed INTEGER NOT NULL, PRIMARY KEY (content, model)) WITHOUT ROWID;
@@ -34,6 +35,9 @@ pub(super) fn model_key() -> String {
 }
 
 pub(super) type Result<T> = rusqlite::Result<T>;
+
+/// A file of a post: its id, its post and its mark.
+pub(super) type Place<'a> = (&'a str, &'a str, &'a str);
 
 pub(super) struct Store {
     dir: PathBuf,
@@ -88,6 +92,11 @@ impl Store {
         }
     }
 
+    /// Lets go of the file; it is opened again when it is needed.
+    pub fn close(&mut self) {
+        self.conn = None;
+    }
+
     /// The open file, when there is one: reading never makes it.
     fn existing(&mut self) -> Option<&mut Connection> {
         if self.conn.is_none() && !self.path().exists() {
@@ -96,10 +105,12 @@ impl Store {
         self.conn().ok()
     }
 
-    /// Every file that was noted: its id and its content.
-    pub fn known(&mut self) -> Result<HashMap<String, String>> {
-        let found = rows(self.conn()?, "SELECT id, content FROM pictures", [])?;
-        Ok(found.into_iter().collect())
+    /// Every file that was noted, by its id: its mark and its content.
+    pub fn known(&mut self) -> Result<HashMap<String, (String, String)>> {
+        let found = noted(self.conn()?)?.into_iter();
+        Ok(found
+            .map(|[id, _, mark, content]| (id, (mark, content)))
+            .collect())
     }
 
     /// The contents these rules have looked at, and whether that failed.
@@ -110,12 +121,16 @@ impl Store {
             .collect())
     }
 
-    /// Forgets the files that are not listed any more. Their tags stay by
-    /// content.
-    pub fn prune(&mut self, listed: &HashSet<(&str, &str)>) -> Result<()> {
+    /// Forgets the files that `posts` do not have any more, that changed or
+    /// that are in another post now.
+    /// Those of other posts stay: their drive may only be away, and what is
+    /// not in the Library is not shown. The tags stay by content.
+    pub fn prune(&mut self, listed: &HashSet<Place>, posts: &HashSet<String>) -> Result<()> {
+        let ids: HashSet<&str> = listed.iter().map(|(id, _, _)| *id).collect();
         let tx = self.conn()?.transaction()?;
-        for (id, post) in rows::<String>(&tx, "SELECT id, post FROM pictures", [])? {
-            if !listed.contains(&(id.as_str(), post.as_str())) {
+        for [id, post, mark, _] in noted(&tx)? {
+            let there = listed.contains(&(id.as_str(), post.as_str(), mark.as_str()));
+            if !there && (posts.contains(&post) || ids.contains(id.as_str())) {
                 tx.execute(
                     "DELETE FROM pictures WHERE id = ?1 AND post = ?2",
                     [id, post],
@@ -125,26 +140,21 @@ impl Store {
         tx.commit()
     }
 
-    /// Notes files that were looked at before: (id, post, content).
-    pub fn note(&mut self, files: &[(&str, &str, &str)]) -> Result<()> {
+    /// Notes files that were looked at before, with their contents.
+    pub fn note(&mut self, files: &[(Place, &str)]) -> Result<()> {
         let tx = self.conn()?.transaction()?;
-        for (id, post, content) in files {
-            note(&tx, id, post, content)?;
+        for (place, content) in files {
+            note(&tx, *place, content)?;
         }
         tx.commit()
     }
 
     /// Keeps what was found in a content, in place of what any rules found
     /// before, and notes the file it was read from.
-    pub fn record(
-        &mut self,
-        (id, post, content): (&str, &str, &str),
-        tags: &Tags,
-        failed: bool,
-    ) -> Result<()> {
+    pub fn record(&mut self, place: Place, content: &str, tags: &Tags, failed: bool) -> Result<()> {
         let model = model_key();
         let tx = self.conn()?.transaction()?;
-        note(&tx, id, post, content)?;
+        note(&tx, place, content)?;
         tx.execute("DELETE FROM tags WHERE content = ?1", [content])?;
         tx.execute("DELETE FROM looked WHERE content = ?1", [content])?;
         tx.execute(
@@ -292,9 +302,16 @@ fn grouped(pairs: Pairs) -> HashMap<String, Vec<String>> {
     out
 }
 
-fn note(conn: &Connection, id: &str, post: &str, content: &str) -> Result<()> {
-    let sql = "INSERT OR REPLACE INTO pictures (id, post, content) VALUES (?1, ?2, ?3)";
-    conn.execute(sql, [id, post, content]).map(drop)
+fn note(conn: &Connection, (id, post, mark): Place, content: &str) -> Result<()> {
+    let sql = "INSERT OR REPLACE INTO pictures (id, post, mark, content) VALUES (?1, ?2, ?3, ?4)";
+    conn.execute(sql, [id, post, mark, content]).map(drop)
+}
+
+/// The files that were noted: id, post, mark and content.
+fn noted(conn: &Connection) -> Result<Vec<[String; 4]>> {
+    let mut statement = conn.prepare("SELECT id, post, mark, content FROM pictures")?;
+    let rows = statement.query_map([], |r| Ok([r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?]))?;
+    rows.collect()
 }
 
 fn at(path: &Path) -> Result<Connection> {
@@ -344,9 +361,13 @@ mod tests {
         assert_eq!(store.size(), 0);
         assert!(!dir.path().join(NAME).exists());
 
-        store.record(("a", "p1", "c1"), &tags(2), false).unwrap();
-        store.record(("b", "p2", "c2"), &tags(0), true).unwrap();
-        store.note(&[("a2", "p2", "c1")]).unwrap();
+        store
+            .record(("a", "p1", "m"), "c1", &tags(2), false)
+            .unwrap();
+        store
+            .record(("b", "p2", "m"), "c2", &tags(0), true)
+            .unwrap();
+        store.note(&[(("a2", "p2", "m"), "c1")]).unwrap();
         assert!(store.has_tags() && store.size() > 0);
         assert_eq!(store.known().unwrap().len(), 3);
         assert!(!store.looked().unwrap()["c1"]);
@@ -372,9 +393,27 @@ mod tests {
         assert_eq!(store.of_files(&many).len(), 1);
 
         // Gone files are forgotten; what was found stays with the content.
-        store.prune(&HashSet::from([("a2", "p2")])).unwrap();
-        assert_eq!(store.known().unwrap().len(), 1);
+        // Those of a post that is not there stay.
+        let listed = HashSet::from([("a2", "p2", "m")]);
+        store.prune(&listed, &HashSet::from(["p2".into()])).unwrap();
+        assert_eq!(store.known().unwrap().len(), 2);
+        assert_eq!(store.of_files(&["a", "b"]).len(), 1);
+        store.prune(&listed, &both).unwrap();
+        let left = ("m".to_string(), "c1".to_string());
+        assert_eq!(
+            store.known().unwrap(),
+            HashMap::from([("a2".to_string(), left)])
+        );
         assert!(store.of_files(&["a"]).is_empty());
+        // One that is in another post now is not in this one, listed or not.
+        store.note(&[(("a2", "p9", "l"), "c2")]).unwrap();
+        store.prune(&listed, &both).unwrap();
+        assert_eq!(store.known().unwrap()["a2"].1, "c1");
+        // One that changed is no longer the one that was looked at.
+        store
+            .prune(&HashSet::from([("a2", "p2", "n")]), &both)
+            .unwrap();
+        assert!(store.of_files(&["a2"]).is_empty());
         store.forget_places();
         assert!(store.known().unwrap().is_empty());
         assert!(store.has_tags());
@@ -385,7 +424,7 @@ mod tests {
     fn tags_of_other_rules_are_hidden_until_the_picture_is_looked_at_again() {
         let dir = tempfile::tempdir().unwrap();
         let mut store = Store::new(dir.path());
-        store.record(("a", "p", "c"), &tags(1), false).unwrap();
+        store.record(("a", "p", "m"), "c", &tags(1), false).unwrap();
         let conn = store.conn().unwrap();
         conn.execute_batch(
             "UPDATE tags SET model = 'older'; UPDATE looked SET model = 'older';
@@ -396,7 +435,7 @@ mod tests {
         assert!(store.posts_with(&[id(0)]).is_empty());
         assert!(store.looked().unwrap().is_empty());
         assert!(store.has_tags(), "still there to be removed");
-        store.record(("a", "p", "c"), &tags(2), false).unwrap();
+        store.record(("a", "p", "m"), "c", &tags(2), false).unwrap();
         assert_eq!(store.of_files(&["a"])["a"].len(), 2);
         let conn = store.conn().unwrap();
         let older = "SELECT count(*) FROM tags WHERE model = 'older'";
@@ -424,7 +463,7 @@ mod tests {
         .unwrap();
         let mut store = Store::new(dir.path());
         assert!(!store.has_tags());
-        store.record(("a", "p", "c"), &tags(1), false).unwrap();
+        store.record(("a", "p", "m"), "c", &tags(1), false).unwrap();
         let aside = |name: &str| name.starts_with("aitags.db.damaged-");
         let names = || {
             let files = std::fs::read_dir(dir.path()).unwrap();
@@ -455,9 +494,9 @@ mod tests {
         assert!(store.conn().is_err());
         assert!(store.known().is_err());
         assert!(store.looked().is_err());
-        assert!(store.prune(&HashSet::new()).is_err());
-        assert!(store.note(&[("a", "p", "c")]).is_err());
-        assert!(store.record(("a", "p", "c"), &tags(1), false).is_err());
+        assert!(store.prune(&HashSet::new(), &HashSet::new()).is_err());
+        assert!(store.note(&[(("a", "p", "m"), "c")]).is_err());
+        assert!(store.record(("a", "p", "m"), "c", &tags(1), false).is_err());
         assert!(path.is_dir());
         assert!(!store.has_tags());
         assert!(store.of_files(&["a"]).is_empty());
@@ -488,9 +527,9 @@ mod tests {
     fn every_write_and_read_that_fails_is_told() {
         let dir = tempfile::tempdir().unwrap();
         let mut store = Store::new(dir.path());
-        store.record(("a", "p", "c"), &tags(1), false).unwrap();
-        let none = HashSet::new();
-        let file = ("b", "p", "d");
+        store.record(("a", "p", "m"), "c", &tags(1), false).unwrap();
+        let (none, posts) = (HashSet::new(), HashSet::from(["p".to_string()]));
+        let file = ("b", "p", "m");
         let break_with = |store: &mut Store, sql: &str| store.conn().unwrap().execute_batch(sql);
         for (table, what) in [
             ("tags", "DELETE"),
@@ -505,21 +544,21 @@ mod tests {
                  BEGIN SELECT RAISE(ABORT, 'refused'); END"
             );
             break_with(&mut store, &refuse).unwrap();
-            let record = store.record(("a", "p", "c"), &tags(1), false);
-            let note = store.note(&[file]);
-            let prune = store.prune(&none);
+            let record = store.record(("a", "p", "m"), "c", &tags(1), false);
+            let note = store.note(&[(file, "d")]);
+            let prune = store.prune(&none, &posts);
             assert!(
                 record.is_err() || note.is_err() || prune.is_err(),
                 "{what} {table}"
             );
             break_with(&mut store, "DROP TRIGGER refuse").unwrap();
-            store.record(("a", "p", "c"), &tags(1), false).unwrap();
+            store.record(("a", "p", "m"), "c", &tags(1), false).unwrap();
         }
         // While something else is being written, nothing more can begin.
         break_with(&mut store, "BEGIN").unwrap();
-        assert!(store.record(file, &tags(1), false).is_err());
-        assert!(store.note(&[file]).is_err());
-        assert!(store.prune(&none).is_err());
+        assert!(store.record(file, "d", &tags(1), false).is_err());
+        assert!(store.note(&[(file, "d")]).is_err());
+        assert!(store.prune(&none, &posts).is_err());
         break_with(&mut store, "ROLLBACK").unwrap();
         // A question that is not as the tables are.
         let conn = store.conn().unwrap();
@@ -530,13 +569,13 @@ mod tests {
         break_with(&mut store, "DROP TABLE pictures; DROP TABLE looked;").unwrap();
         assert!(store.known().is_err());
         assert!(store.looked().is_err());
-        assert!(store.prune(&none).is_err());
+        assert!(store.prune(&none, &posts).is_err());
         // A file that opens and is not as written is left alone.
         store.conn = None;
         store.remove().unwrap();
         let other = Connection::open(dir.path().join(NAME)).unwrap();
         other
-            .execute_batch("CREATE VIEW pictures AS SELECT 1 AS post, 2 AS content")
+            .execute_batch("CREATE VIEW pictures AS SELECT 1 AS post, 2 AS content, 3 AS mark")
             .unwrap();
         drop(other);
         assert!(store.conn().is_err());
@@ -553,6 +592,6 @@ mod tests {
         assert!(store.posts_with(&[id(0)]).is_empty());
         assert!(store.of_posts(&["p"], &[id(0)]).is_empty());
         assert!(!store.has_tags());
-        assert!(store.record(("a", "p", "c"), &tags(1), false).is_err());
+        assert!(store.record(("a", "p", "m"), "c", &tags(1), false).is_err());
     }
 }

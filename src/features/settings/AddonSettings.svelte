@@ -35,7 +35,8 @@
     else if (what === 'pause') run(api.addonPause(id));
     else if (what === 'workPause') run(api.addonWorkPause(id, true));
     else if (what === 'workResume') run(api.addonWorkPause(id, false));
-    else if (what === 'get' || what === 'again' || what === 'resume') run(api.addonGet(id));
+    // (A Get of one that is here checks it and lets it try again.)
+    else if (['get', 'again', 'resume', 'workRetry'].includes(what)) run(api.addonGet(id));
     else if (confirmFor(info, what)) asked = { id, act: what };
     else run(api.addonRemove(id));
   }

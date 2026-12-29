@@ -204,9 +204,10 @@ and downloads always into the folder from Settings. See [BRIDGE.md](BRIDGE.md).
 (`list.rs`): each file is pinned by address, size and SHA-256. There is one, AI
 tags, a model of 378 MB (WD ViT tagger v3, from huggingface.co), which is only
 fetched after the user presses Get, with the app's own client (proxy, Tor,
-speed limit) and the same resumable transfer as downloads (`get.rs`). A Get
-that failed stays failed until it is pressed again; one cut off by closing the
-app goes on at the next start, for the very same file. The state is not stored:
+speed limit) and the same resumable transfer as downloads (`get.rs`). Without
+a connection it waits for one. A Get that failed stays failed until it is
+pressed again; one cut off by closing the app goes on at the next start, for
+the very same file. The state is not stored:
 `mod.rs` reads it from the files (`addons/<id>/`, in the local app data folder,
 or in the data folder of a portable app), from what runs and from the switches
 in the library. Android has no add-ons. A build of the tests, or an app with a
@@ -220,9 +221,12 @@ the tensors at places compiled in by `scripts/tagger/offsets.mjs`, and
 `scripts/tagger/allow.txt` can come out, and a picture gets none when in doubt
 (signs of a young character together with anything not clearly harmless, a
 photo, more than one frame, a very long or small picture). The lists are
-turned into output numbers by `scripts/tagger/tables.mjs`, and a test pins
-everything that decides to the rules number. The tags are kept in `aitags.db`,
-by the pictures' contents.
+turned into output numbers by `scripts/tagger/tables.mjs`; tests see that this
+was done after a change, and pin everything that decides to the rules number.
+The tags are kept in `aitags.db`, by the pictures' contents. A file that
+changed is looked at again, and one whose drive is away keeps its tags. When
+the model does not fit in memory or the tags cannot be saved, `worker.rs` says
+so and tries again after a pause that grows up to about an hour.
 
 **`app.rs`** is the desktop shell: the tray menu, close-to-tray, notifications
 (translated into every language on the Rust side), taskbar progress and a

@@ -890,7 +890,7 @@
   "addons.notHere": "Auf diesem System nicht verfügbar.",
   "addons.notThereYet": "Das Add-on ist noch nicht auf diesem Computer. Die bisher gefundenen Tags bleiben erhalten.",
   "addons.downloading": "Wird heruntergeladen: {done} von {total}",
-  "addons.offline": "Warten auf das Netzwerk. Der Download geht von selbst weiter.",
+  "addons.offline": "Warten auf das Netzwerk. Der Download geht von selbst weiter. Bleibt es dabei, prüfe Verbindung, Proxy oder Tor.",
   "addons.paused": "Pausiert: {done} von {total}",
   "addons.checking": "Die heruntergeladenen Dateien werden geprüft.",
   "addons.removing": "Wird entfernt.",
@@ -934,6 +934,7 @@
   "addons.ai-tags.wait.downloads": "Warten, bis deine Downloads fertig sind.",
   "addons.ai-tags.wait.battery": "Warten, bis der Computer am Strom hängt.",
   "addons.ai-tags.wait.busy": "Warten, bis eine andere Aufgabe fertig ist.",
+  "addons.ai-tags.trouble": "Die Bilder können gerade nicht angesehen werden. Es kann helfen, Arbeitsspeicher oder Speicherplatz frei zu machen. Die App versucht es von selbst wieder.",
   "addons.ai-tags.all": [
     "{count} Bild wurde angesehen. Neue folgen von selbst.",
     "Alle {count} Bilder wurden angesehen. Neue folgen von selbst."

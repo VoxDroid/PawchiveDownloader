@@ -539,7 +539,7 @@ export interface FoundIn {
 export type AddonWhy = 'full' | 'cannotWrite' | 'network' | 'checksum' | 'gone';
 export type AddonDamage = 'files' | 'missing';
 /** Why an add-on's work in the background waits. */
-export type AddonWait = 'paused' | 'downloads' | 'battery' | 'busy';
+export type AddonWait = 'paused' | 'downloads' | 'battery' | 'busy' | 'trouble';
 
 export type AddonState =
   | { state: 'notHere' }

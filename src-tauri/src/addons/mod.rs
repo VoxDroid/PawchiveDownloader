@@ -97,6 +97,9 @@ pub enum Wait {
     /// Files are being moved, checked or put in a PDF.
     Busy,
     Battery,
+    /// It cannot work now, and tries again after a while: no memory for the
+    /// model, or no place to keep what it finds.
+    Trouble,
 }
 
 /// How far the looking at pictures is.
@@ -545,9 +548,9 @@ impl Addons {
     fn note(&self, inner: &Inner) {
         let path = self.home().join(PRESSED);
         match &inner.pressed {
-            // (Where it cannot be written, it holds for this run.)
-            Some(pressed) => drop(write_json(&path, pressed)),
-            None => drop(std::fs::remove_file(path)),
+            Some(pressed) if write_json(&path, pressed).is_ok() => {}
+            // (An older note would start at the next start what was stopped.)
+            _ => drop(std::fs::remove_file(path)),
         }
     }
 
@@ -663,7 +666,13 @@ impl Addons {
             }
             inner.phase = Phase::Idle;
             match hash {
-                Ok(hash) if hash == addon.sha256 => inner.verified = true,
+                Ok(hash) if hash == addon.sha256 => {
+                    inner.verified = true;
+                    // (Of a Get that ended without being noted.)
+                    if inner.pressed.take().is_some() {
+                        self.note(&inner);
+                    }
+                }
                 // (It reads as missing.)
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
                 _ => {
@@ -690,18 +699,20 @@ impl Addons {
     }
 
     async fn fetching(self: Arc<Self>, run: Arc<Run>, addon: Addon) {
-        let result = {
+        {
+            // (Held until the end is noted: Remove comes before or after both.)
             let _disk = self.disk.lock().await;
-            if run.cancel.is_cancelled() {
+            let result = if run.cancel.is_cancelled() {
                 Err(Stop::Cancelled)
             } else {
                 get::fetch(&self, &addon, &run).await
-            }
-        };
-        {
+            };
             let mut inner = self.inner.lock();
-            // (Paused, removed or pressed again meanwhile.)
-            if !matches!(&inner.phase, Phase::Fetching(now) if Arc::ptr_eq(now, &run)) {
+            let ours = matches!(&inner.phase, Phase::Fetching(now) if Arc::ptr_eq(now, &run));
+            // Paused while the whole file was checked: it is in place now.
+            let paused = matches!(inner.phase, Phase::Idle) && inner.pressed.is_some();
+            // (Else removed or pressed again meanwhile.)
+            if !ours && !(paused && result.is_ok()) {
                 return;
             }
             inner.phase = Phase::Idle;
@@ -730,10 +741,12 @@ impl Addons {
         self.apply();
     }
 
-    /// Get, and also Resume, repair and update.
+    /// Get, and also Resume, repair and update. Of one that is ready but
+    /// cannot work it checks the file and lets it try again.
     pub(crate) fn get(self: &Arc<Self>, id: &str) -> Result<(), String> {
         let addon = self.known(id)?;
         let holds = self.holds_something();
+        let troubled = self.work().and_then(|w| w.waiting) == Some(Wait::Trouble);
         {
             let mut inner = self.inner.lock();
             if inner.kept.removing {
@@ -742,17 +755,23 @@ impl Addons {
             if !addon.here {
                 return Err("not-supported".into());
             }
-            let busy = !matches!(inner.phase, Phase::Idle);
-            if busy || inner.state(&self.home(), &addon) == State::Ready {
+            if !matches!(inner.phase, Phase::Idle) {
                 return Ok(());
             }
-            // A first Get switches it on; a repair or an update leaves the
-            // switch as it was.
-            if !holds {
-                inner.kept.on = true;
-                self.keep(&inner);
+            if inner.state(&self.home(), &addon) == State::Ready {
+                if !troubled {
+                    return Ok(());
+                }
+                inner.verified = false;
+            } else {
+                // A first Get switches it on; a repair or an update leaves
+                // the switch as it was.
+                if !holds {
+                    inner.kept.on = true;
+                    self.keep(&inner);
+                }
+                self.begin(&mut inner, addon);
             }
-            self.begin(&mut inner, addon);
         }
         self.apply();
         self.changed();
@@ -801,6 +820,8 @@ impl Addons {
     }
 
     pub(crate) fn work_pause(&self, id: &str, paused: bool) -> Result<(), String> {
+        // (One after the other, so the last word counts for both.)
+        let _given = self.given.lock();
         self.switch(id, |kept| kept.work_paused = paused)?;
         if let Some(worker) = self.worker() {
             worker.pause(paused);
@@ -843,6 +864,9 @@ impl Addons {
             };
             tokio::task::spawn_blocking(work).await.unwrap_or(false)
         };
+        if let Some(worker) = self.worker().filter(|_| gone) {
+            worker.pause(false);
+        }
         {
             let mut inner = self.inner.lock();
             inner.phase = Phase::Idle;
@@ -851,11 +875,7 @@ impl Addons {
                 self.keep(&inner);
             }
         }
-        if gone {
-            if let Some(worker) = self.worker() {
-                worker.pause(false);
-            }
-        } else {
+        if !gone {
             self.log
                 .warn("Some of the add-on's files could not be deleted", None);
         }
@@ -1525,7 +1545,7 @@ mod tests {
     }
 
     #[test]
-    fn with_no_connection_it_gives_up_after_a_few_tries() {
+    fn with_no_connection_it_waits_for_one() {
         let dir = tempfile::tempdir().unwrap();
         // (Nothing can answer at port 0.)
         let app = Bench::new(dir.path(), "http://127.0.0.1:0");
@@ -1535,8 +1555,9 @@ mod tests {
             count.fetch_add(1, Ordering::SeqCst);
         });
         app.get().unwrap();
-        app.wait_why(Why::Network);
-        assert_eq!(tries.load(Ordering::SeqCst), 7, "the eighth gives up");
+        wait_until("many tries", || tries.load(Ordering::SeqCst) > 20);
+        let waits = |state| matches!(state, State::Fetching { offline: true, .. });
+        wait_until("it waits", || waits(app.state()));
     }
 
     #[test]
@@ -1584,6 +1605,94 @@ mod tests {
             why: None,
         };
         app.wait(paused);
+    }
+
+    /// Pause comes while the file that arrived is checked and put in place.
+    #[test]
+    fn a_pause_at_the_very_end_does_not_keep_it_from_working() {
+        let dir = tempfile::tempdir().unwrap();
+        let server = Server::serving(&model(0));
+        let app = Bench::new(dir.path(), &server.url);
+        let (core, addon) = (app.core.clone(), app.core.addons.addon());
+        app.get().unwrap();
+        app.wait(State::Ready);
+        // The state a pause leaves behind, and the run it comes too late for.
+        let run = Run::new(CancellationToken::new());
+        {
+            let mut inner = core.addons.inner.lock();
+            inner.verified = false;
+            inner.pressed = Some(Pressed {
+                of: Of::from(&addon),
+                paused: true,
+                why: None,
+            });
+        }
+        block(Arc::clone(&core.addons).fetching(run.clone(), addon.clone()));
+        assert!(core.addons.inner.lock().pressed.is_none());
+        assert!(core.addons.inner.lock().verified);
+        assert_eq!(app.tagger.model(), Some(app.file()));
+        // The same of one that is only noticed at the next check.
+        {
+            let mut inner = core.addons.inner.lock();
+            inner.phase = Phase::Checking;
+            inner.pressed = Some(Pressed {
+                of: Of::from(&addon),
+                paused: true,
+                why: None,
+            });
+        }
+        block(Arc::clone(&core.addons).check(app.file(), addon.clone()));
+        assert!(core.addons.inner.lock().pressed.is_none());
+        assert!(!app.home().join(PRESSED).exists());
+        // Removed meanwhile: it stays so.
+        core.addons.inner.lock().verified = false;
+        block(Arc::clone(&core.addons).fetching(run, addon));
+        assert!(!core.addons.inner.lock().verified);
+    }
+
+    #[test]
+    fn a_note_that_cannot_be_written_is_not_left_as_it_was() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = Bench::new(dir.path(), "http://127.0.0.1:0");
+        let addons = &app.core.addons;
+        let note = app.home().join(PRESSED);
+        let mut inner = addons.inner.lock();
+        inner.pressed = Some(Pressed {
+            of: Of::from(&addons.addon()),
+            paused: false,
+            why: None,
+        });
+        addons.note(&inner);
+        assert!(note.exists());
+        // Nothing can be written beside it.
+        std::fs::create_dir(part_path(&note)).unwrap();
+        addons.note(&inner);
+        assert!(!note.exists());
+    }
+
+    #[test]
+    fn one_that_cannot_work_is_checked_and_tried_again_when_asked() {
+        let dir = tempfile::tempdir().unwrap();
+        let server = Server::serving(&model(0));
+        let app = Bench::new(dir.path(), &server.url);
+        app.install();
+        wait_until("the model", || app.tagger.model().is_some());
+        let given = app.tagger.models.lock().len();
+        // One that works is left alone.
+        app.get().unwrap();
+        assert_eq!(app.tagger.models.lock().len(), given);
+        *app.tagger.work.lock() = Some(Work {
+            waiting: Some(Wait::Trouble),
+            ..Default::default()
+        });
+        app.get().unwrap();
+        wait_until("given anew", || app.tagger.models.lock().len() == given + 2);
+        assert_eq!(app.tagger.model(), Some(app.file()));
+        // A file that went bad is found out.
+        std::fs::write(app.file(), vec![0; model(0).len()]).unwrap();
+        app.get().unwrap();
+        app.wait(State::Damaged { why: Damage::Files });
+        assert_eq!(app.tagger.model(), None);
     }
 
     #[test]

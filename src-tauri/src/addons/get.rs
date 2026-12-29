@@ -1,6 +1,6 @@
 //! Get: fetches an add-on's file, going on where a part of it is here already,
-//! checks it against the list and puts it in place. A Get that fails stays
-//! failed until it is pressed again.
+//! checks it against the list and puts it in place. With no connection it waits
+//! for one; a Get that fails stays failed until it is pressed again.
 
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -19,9 +19,8 @@ use crate::pawchive::client::PawchiveClient;
 
 /// Room left free on the drive on top of the file, at least.
 const RESERVE: u64 = 200 * 1024 * 1024;
-/// Tries in a row that brought nothing before it gives up: with no connection
-/// (about two minutes of them), with one that fails, and when told to wait.
-const OFFLINE_TRIES: u32 = 8;
+/// Tries in a row that brought nothing before it gives up: with a connection
+/// that fails, and when told to wait.
 const NETWORK_TRIES: u32 = 5;
 const RATE_TRIES: u32 = 8;
 /// How often a running transfer is reported.
@@ -232,9 +231,6 @@ async fn download(addons: &Addons, addon: &Addon, run: &Run, target: &Path) -> R
             }
             Err(FetchError::Offline) => {
                 offline += 1;
-                if offline >= OFFLINE_TRIES {
-                    return Err(network);
-                }
                 seam!("offline", part.display());
                 pause(offline, addons.fast)
             }

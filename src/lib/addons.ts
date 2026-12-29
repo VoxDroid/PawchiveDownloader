@@ -12,6 +12,7 @@ export type AddonAct =
   | 'resume'
   | 'workPause'
   | 'workResume'
+  | 'workRetry'
   | 'retry'
   | 'newer'
   | 'stop'
@@ -130,6 +131,14 @@ export function addonView(
         line(own('looking'));
         busy(label);
         view.main = 'workPause';
+      } else if (work.waiting === 'trouble') {
+        line(own('trouble'), true);
+        view.main = 'workRetry';
+      } else if (work.total === 0 && work.waiting) {
+        // Before the pictures were counted.
+        const paused = work.waiting === 'paused';
+        line(paused ? say('addons.spoken.paused') : own(`wait.${work.waiting}`));
+        view.main = paused ? 'workResume' : 'workPause';
       } else if (work.total === 0) line(own('none'));
       else {
         const { done, total, waiting } = work;

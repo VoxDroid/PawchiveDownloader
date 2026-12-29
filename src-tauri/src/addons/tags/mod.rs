@@ -42,6 +42,9 @@ struct Control {
     paused: bool,
     /// There may be something new in the Library.
     kick: bool,
+    /// The last round could not go on: no memory for the model, or no place
+    /// for the tags.
+    trouble: bool,
     quit: bool,
     work: Option<Work>,
 }
@@ -125,6 +128,7 @@ impl Tagger {
     fn restart(&self, control: &mut Control) {
         control.generation += 1;
         control.work = None;
+        control.trouble = false;
         self.shared.stop.store(true, Ordering::Relaxed);
         self.shared.wake.notify_all();
     }
@@ -137,6 +141,10 @@ impl Tagger {
                 return;
             }
             control.paused = paused;
+            if !paused && control.trouble {
+                // Going on is trying again.
+                self.restart(&mut control);
+            }
             if let Some(work) = &mut control.work {
                 match paused {
                     true => work.waiting = Some(Wait::Paused),
@@ -148,11 +156,21 @@ impl Tagger {
         self.shared.changed();
     }
 
-    /// How far it is. None while it has no model, or has not looked yet.
+    /// How far it is. None while it has no model, or has not looked yet and
+    /// nothing keeps it from that.
     pub fn work(&self) -> Option<Work> {
         let control = self.shared.control.lock();
         control.model.as_ref()?;
-        control.work
+        let over_all = match (control.paused, control.trouble) {
+            (true, _) => Some(Wait::Paused),
+            (_, true) => Some(Wait::Trouble),
+            _ => return control.work,
+        };
+        let work = control.work.unwrap_or_default();
+        Some(Work {
+            waiting: over_all,
+            ..work
+        })
     }
 
     /// There is something new in the Library.

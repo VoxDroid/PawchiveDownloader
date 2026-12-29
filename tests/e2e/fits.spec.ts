@@ -243,7 +243,15 @@ const ADDON_STATES: Array<[string, ReturnType<typeof ADDON>]> = [
   ],
   ['gone', ADDON({ state: 'paused', done: 1, total: 2, why: 'gone' }, { download: 1 })],
   ['unwritable', ADDON({ state: 'paused', done: 1, total: 2, why: 'cannotWrite' })],
+  [
+    'offline',
+    ADDON({ state: 'fetching', done: 1, total: 2, offline: true }, { download: 1, kept: false }),
+  ],
   ['working', WORKING],
+  [
+    'trouble',
+    ADDON({ state: 'ready' }, { work: { done: 1, total: 2, failed: 0, waiting: 'trouble' } }),
+  ],
   ['damaged', ADDON({ state: 'damaged', why: 'missing' })],
   ['stuck', ADDON({ state: 'removing', stuck: true })],
 ];

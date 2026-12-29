@@ -120,7 +120,9 @@ test('every state says where it stands and offers what fits it', async ({ page }
   await expect(block(page)).toContainText('100 MB to download, 100 MB on disk');
   await is(
     fetching(true),
-    ['Waiting for the network. The download goes on by itself.'],
+    [
+      'Waiting for the network. The download goes on by itself. If it stays like this, check your connection, proxy or Tor.',
+    ],
     ['Pause', 'Stop'],
     false,
     true,
@@ -213,6 +215,15 @@ test('it tells how far the pictures are, and why it waits', async ({ page }) => 
     ['Paused: 1 of 4 pictures looked at.'],
     ['Resume', 'Remove'],
   );
+  await says(ready({ work: work(0, 0, 'paused') }), ['Paused.'], ['Resume', 'Remove']);
+  await says(
+    ready({ work: work(1, 4, 'trouble') }),
+    [
+      'The pictures cannot be looked at right now. It may help to free some memory or disk space. The app tries again by itself.',
+    ],
+    ['Try again', 'Remove'],
+  );
+  await expect(status(page)).toHaveClass(/warn/);
   for (const [waiting, words] of [
     ['downloads', 'Waiting until your downloads are done.'],
     ['battery', 'Waiting until the computer is plugged in.'],
@@ -251,6 +262,7 @@ test('each button asks the core for its own thing', async ({ page }) => {
   await press(ready({ work: work(1, 4, 'paused') }), 'Resume', 'addon_work_pause', {
     paused: false,
   });
+  await press(ready({ work: work(1, 4, 'trouble') }), 'Try again', 'addon_get');
   await press(addon({ state: 'removing', stuck: true }, HERE), 'Try again', 'addon_remove');
   await send(page, ready());
   await toggle(page).click();
