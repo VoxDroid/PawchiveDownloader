@@ -81,6 +81,9 @@ texts and archives that make it up.
   growing pause), fall back to the thumbnail, or failed. Creator jobs are
   _resolved_ in the background page by page, and their items are planned as
   each page arrives, so downloads start before the scan ends.
+- `unicode_path.rs` (macOS only) finds the spelling a folder has on a share: over
+  SMB, "が" can be listed as "か" and a mark, and a folder made with the other
+  spelling fails. Links are followed only under the planned name.
 - `transfer.rs` downloads into `<target>.part`, sends `Range` when a part file
   exists, verifies the checksum and renames the file into place. The target
   name is decided once and stored with the item, so a resumed download writes

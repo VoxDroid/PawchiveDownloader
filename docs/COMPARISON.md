@@ -8,7 +8,7 @@ Downloader stands, where others are ahead, and what it deliberately leaves out.
 
 The tools:
 
-- **Pawchive Downloader** (this app, 2.5.0): desktop app for Windows, macOS
+- **Pawchive Downloader** (this app, 2.6.0): desktop app for Windows, macOS
   and Linux, and an Android app built from the same code.
 - **[Pawchive-Downloader](https://github.com/whyamihere773/Pawchive-Downloader)**
   by whyamihere773: Python desktop app for Pawchive, Cum.st, Telegram and
@@ -64,7 +64,7 @@ Sizes are the Windows download of each project's latest release, checked on
 | Systems          | Windows, macOS (universal), Linux, Android           | Windows, Linux                     | Windows, macOS, Linux | Windows (others from source)       | Windows                                 | Any with Python     |
 | Built with       | Rust and Svelte (Tauri)                              | Python, PySide6 and QML            | Python and TypeScript | Python (Qt)                        | Python (Qt)                             | Python              |
 | Sites            | Pawchive, Kemono, Coomer                             | Pawchive, Cum.st, Telegram, others | Pawchive              | Pawchive                           | Kemono, Coomer, Pawchive, Bunkr, others | Hundreds            |
-| Latest release   | 2.5.0, 2026-12-26                                    | 1.5.5, 2026-12-18                  | 1.1.0, 2026-11-30     | 2.2.0, 2026-12-13                  | 10.01, 2026-10-12                       | 1.32.23, 2026-12-22 |
+| Latest release   | 2.6.0, 2026-12-29                                    | 1.5.5, 2026-12-18                  | 1.1.0, 2026-11-30     | 2.2.0, 2026-12-13                  | 10.01, 2026-10-12                       | 1.32.23, 2026-12-22 |
 | License          | MIT (builds on Ko-fi)                                | Source-available, non-commercial   | BSD-3-Clause          | MIT                                | MIT                                     | GPL-2.0             |
 | Automated tests  | Over 1,500 (Rust and unit on 3 systems, UI on Linux) | Yes                                | Yes                   | -                                  | -                                       | Yes                 |
 

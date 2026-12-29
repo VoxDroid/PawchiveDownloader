@@ -6,6 +6,8 @@ All notable changes to Pawchive Downloader. The format follows
 
 ## [Unreleased]
 
+## [2.6.0] - 2026-12-29
+
 ### Added
 
 - **Comics and ZIPs in the Library**: the pictures and videos in the archives the
@@ -1310,7 +1312,8 @@ The first version of the desktop app, a private test build.
   and component tests, Playwright interface tests; CI on Windows, macOS and
   Linux.
 
-[Unreleased]: https://github.com/VoxDroid/PawchiveDownloader/compare/v2.5.0...HEAD
+[Unreleased]: https://github.com/VoxDroid/PawchiveDownloader/compare/v2.6.0...HEAD
+[2.6.0]: https://github.com/VoxDroid/PawchiveDownloader/compare/v2.5.0...v2.6.0
 [2.5.0]: https://github.com/VoxDroid/PawchiveDownloader/compare/v2.4.0...v2.5.0
 [2.4.0]: https://github.com/VoxDroid/PawchiveDownloader/compare/v2.3.0...v2.4.0
 [2.3.0]: https://github.com/VoxDroid/PawchiveDownloader/compare/v2.2.0...v2.3.0
