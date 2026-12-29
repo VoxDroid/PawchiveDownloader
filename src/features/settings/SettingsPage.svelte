@@ -59,6 +59,7 @@
   import SettingRow from '../../ui/layout/SettingRow.svelte';
   import SettingSection from '../../ui/layout/SettingSection.svelte';
   import FilterEditor from '../../ui/layout/FilterEditor.svelte';
+  import AddonSettings from './AddonSettings.svelte';
   import BridgeSettings from './BridgeSettings.svelte';
   import ConnectionHelp from './ConnectionHelp.svelte';
   import LayoutSettings from './LayoutSettings.svelte';
@@ -316,12 +317,12 @@
     'background',
     'shortcuts',
     'bridge',
+    'addons',
     'data',
   ] as const;
-  // No browser extension or keyboard shortcuts on Android.
-  const sections = $derived(
-    ALL_SECTIONS.filter((id) => !(android && (id === 'bridge' || id === 'shortcuts'))),
-  );
+  // No browser extension, keyboard shortcuts or add-ons on Android.
+  const DESKTOP = new Set(['bridge', 'shortcuts', 'addons']);
+  const sections = $derived(ALL_SECTIONS.filter((id) => !(android && DESKTOP.has(id))));
 
   // The list on the left marks the part being read.
   let here = $state<string>('layout');
@@ -1127,6 +1128,8 @@
     >
       <BridgeSettings />
     </SettingSection>
+
+    <AddonSettings />
   {/if}
 
   <SettingSection id="s-data" title={t('settings.data')} words={t('settings.words.data')}>
