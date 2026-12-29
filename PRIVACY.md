@@ -14,6 +14,7 @@ folder (Settings > Data > App data folder):
 | Download queue                                                                                                                  | `library.db`                                      | So downloads survive a restart                       |
 | History                                                                                                                         | `library.db`                                      | The History page; can be turned off and cleared      |
 | Downloaded file hashes and post ids                                                                                             | `library.db`                                      | Skipping files you already have; can be cleared      |
+| Which files of shared links were saved, and where                                                                               | `library.db`                                      | Fetching a shared folder once; can be cleared        |
 | Watchlist and favorites                                                                                                         | `library.db`                                      | The pages of the same name                           |
 | Activity log                                                                                                                    | `pawchive-downloader.log` in the app's log folder | Troubleshooting; at most about 10 MB                 |
 | Recently opened links                                                                                                           | the interface's local storage                     | The start page                                       |
@@ -68,8 +69,8 @@ download folder. Keep it to yourself.
   your pictures is sent.
 - **File hosts** (Mega, Google Drive, Dropbox, Pixeldrain, MediaFire, and the
   servers a post links a file on directly), only when you download a post's
-  outside links. Mega keys stay on your computer:
-  files are decrypted locally.
+  outside links or look at or download a shared link you paste. Mega keys stay on
+  your computer: files are decrypted locally.
 - **Your browser extension**, only if you turn on Settings > Browser
   extension: the app then listens on `127.0.0.1` (this computer only) for a
   paired extension. Web pages cannot use it.

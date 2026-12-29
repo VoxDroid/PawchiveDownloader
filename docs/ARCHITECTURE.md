@@ -108,6 +108,12 @@ comes to an end is noted by itself in the table `job_items`, and reading the
 queue puts the two together, so a killed app forgets nothing it had saved.
 When the disk is too full to save the queue, downloads wait (`Hold::Disk`).
 
+Outside links are listed first (`hosts::list`) and their files fetched one by
+one; a Mega folder is asked for a file's address only when its turn comes.
+Every file saved is noted in the table `outside` by what its host calls it, so a
+share under many posts is fetched once. The record never stands for a file that
+is not there: it is looked for first, and a deleted one is fetched again.
+
 What is saved with the files of a post (its text, web page, metadata, links,
 comments, outside links) is in the table `texts`, by post and not by path: a
 download gets what is missing there and nothing twice, wherever a template or

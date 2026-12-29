@@ -8,6 +8,13 @@ All notable changes to Pawchive Downloader. The format follows
 
 ### Added
 
+- **Choose the files of a shared folder.** Before a Mega, Google Drive or Pixeldrain
+  folder is downloaded you can see its files with their sizes and tick the ones you
+  want. In Downloads each file of a link can be followed, skipped or tried again.
+- **Paste a shared link by itself.** A Mega, Google Drive, Dropbox, Pixeldrain,
+  MediaFire or direct file link opens in Browse, and can be queued among many links.
+- Mega links locked with a password are downloaded, with a password the post gives or
+  one you type. The password is not saved.
 - **Add-ons: AI tags for the Library** (computers). Settings has a new part,
   Add-ons. After you press Get, your computer looks at saved pictures and gives
   them simple tags, such as hair color or scenery, so the Library's search
@@ -20,6 +27,21 @@ All notable changes to Pawchive Downloader. The format follows
 
 ### Fixed
 
+- Your file filters (kinds, endings and names) did nothing for files from Mega, Google
+  Drive and other hosts. They apply to them now.
+- A folder linked under many posts was downloaded once for each. It is fetched once
+  now, and a file you deleted is fetched again.
+- Links only a web browser can open (GoFile, MediaFire folders and others) were left
+  out without a word. A download lists them now, and the post page no longer offers to
+  download them.
+- A shared folder with more than 2,000 files or deeply nested folders lost files and
+  still said it was done. Up to 10,000 are listed now, and a folder that is still cut
+  short says so.
+- A private Google Drive folder ended as "Nothing to save", and a file over its
+  download limit blamed the site. Both are failures that say why now.
+- A link straight to a file on a server of its own was neither downloaded nor listed.
+- One link downloaded from the Links tab was fetched again with the whole post, into
+  another folder.
 - **Large videos and archives on Pawchive were left out without a word.** The site
   has them for some weeks only, with a link instead of a place of their own. They are
   listed and downloaded now. (A video that breaks off starts
