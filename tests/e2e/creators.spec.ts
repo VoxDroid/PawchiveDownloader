@@ -1056,7 +1056,10 @@ test('a Discord server opens like a creator, with its channels', async ({ page }
   await expect(channel).toHaveValue('');
   await channel.selectOption('sketches');
   await expect(link).toHaveValue(`${SERVER}?tag=sketches`);
+  // (The address is there before the page: Back would leave the server.)
+  await expect(channel).toHaveValue('sketches');
   await page.keyboard.press('Alt+ArrowLeft');
+  await expect(channel).toHaveValue('');
   await channel.click();
   await page.getByRole('listbox', { name: 'Channel' }).getByText('sketches').click();
   await expect(link).toHaveValue(`${SERVER}?tag=sketches`);

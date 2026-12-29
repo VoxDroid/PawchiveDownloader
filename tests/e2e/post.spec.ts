@@ -718,6 +718,11 @@ test('marks its files anew when a download ends and on coming back', async ({ pa
   await emit(page, 'jobs', [ended('c')]);
   await expect.poll(async () => (await asked()).length).toBe(4);
   await expect(saved('image-1')).toBeVisible();
+  // And the next answer counts again.
+  await answer(page, { post_marks: marks('h1', 'h2') });
+  await emit(page, 'jobs', [ended('d')]);
+  await expect(saved('image-2')).toBeVisible();
+  await expect(saved('image-1')).toBeVisible();
 });
 
 test('a post without files, or still on its way, has no marks to ask for', async ({ page }) => {
