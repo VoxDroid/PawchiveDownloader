@@ -433,7 +433,7 @@ impl Core {
     }
 
     /// Whether files are being moved, checked or put in a PDF.
-    fn at_work(&self) -> bool {
+    pub(crate) fn at_work(&self) -> bool {
         self.organizer.moving() || self.pdf.at_work() || self.health.reading()
     }
 
