@@ -200,16 +200,23 @@ class ShellPlugin(private val first: Activity) : Plugin(first) {
   }
 
   /**
-   * A content address another app may read. Files in shared storage are
-   * handed out as they are; others (the app's own files, such as a crash
-   * report) are copied to the cache first.
+   * A content address another app may read. Files in shared storage or on a
+   * memory card are handed out as they are; the app's own files (such as a
+   * crash report) are copied to the cache first. Nothing else is, and never
+   * one of the app's files that a link in shared storage leads to.
    */
   private fun shareableUri(file: File): Uri {
     val authority = "${activity.packageName}.fileprovider"
-    val storage = Environment.getExternalStorageDirectory().canonicalFile
     val canonical = file.canonicalFile
-    if (canonical.path.startsWith(storage.path + File.separator)) {
+    if (onStorage(canonical) != null) {
       return FileProvider.getUriForFile(activity, authority, canonical)
+    }
+    val own = File(activity.applicationInfo.dataDir).canonicalPath + File.separator
+    val asked = file.absolutePath
+    if (!canonical.path.startsWith(own) ||
+      asked.startsWith("/storage/") || asked.startsWith("/sdcard/")
+    ) {
+      throw SecurityException("not-in-storage")
     }
     val dir = File(activity.cacheDir, "open")
     dir.mkdirs()
