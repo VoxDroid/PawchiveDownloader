@@ -14,9 +14,13 @@ use {tauri::Manager, tauri_plugin_opener::Opener};
 
 use crate::addons::AddonInfo;
 use crate::core::Core;
+use crate::hosts::share_links;
 use crate::inside::Media;
 use crate::jobs::engine::{now_ms, JobAction};
-use crate::jobs::model::{CreatorInfo, ItemView, JobOverrides, JobRequest, JobSummary, PostRef};
+use crate::jobs::model::{
+    CreatorInfo, ItemView, JobOptions, JobOverrides, JobRequest, JobSummary, PostRef,
+    SharedFileView,
+};
 use crate::logs::LogEntry;
 use crate::naming::template::{
     build_archive_path, build_file_path, validate_template, NameContext,
@@ -333,9 +337,14 @@ pub struct ParsedLink {
 
 #[tauri::command(async)]
 pub fn parse_links(text: String) -> Vec<ParsedLink> {
+    let shares = share_links(&text).into_iter();
     let mut links: Vec<ParsedLink> = all_links(&text)
         .into_iter()
         .map(|(url, page)| ParsedLink { url, page })
+        .chain(shares.map(|url| ParsedLink {
+            url,
+            page: PageRef::Share,
+        }))
         .collect();
     // (What leads nowhere comes last: it is only told.)
     links.sort_by_key(|l| l.page == PageRef::Other);
@@ -361,6 +370,8 @@ pub struct PostView {
     favorite: bool,
     /// Whether the site can have older versions of it.
     may_have_older: bool,
+    /// The outside links the app can download from.
+    downloadable: Vec<String>,
 }
 
 #[tauri::command]
@@ -396,7 +407,10 @@ pub async fn get_post(
         &format!("{}:{}:{}", post.service, post.creator_id, post.id),
         now_ms(),
     );
+    let links = post.links.iter();
+    let downloadable = links.filter(|l| crate::hosts::detect(l).is_some());
     Ok(PostView {
+        downloadable: downloadable.cloned().collect(),
         may_have_older: post.may_have_older(),
         post,
         creator,
@@ -1521,6 +1535,15 @@ pub fn queue_links(
         };
         wanted.push((urls, request));
     }
+    // A share on an outside host is a download of its own.
+    for url in share_links(&text) {
+        let request = JobRequest::Link {
+            url: url.clone(),
+            title: None,
+            options: options.clone(),
+        };
+        wanted.push((vec![url], request));
+    }
     let (urls, requests): (Vec<_>, Vec<_>) = wanted.into_iter().unzip();
     let made = core.engine.create_all(requests);
     for (urls, (id, duplicate)) in urls.into_iter().zip(made) {
@@ -1564,6 +1587,127 @@ pub fn retry_item(core: State<'_, Core_>, job_id: String, item_id: String) {
     core.engine.retry_item(&job_id, &item_id);
 }
 
+// ------------------------------------------------------------- shared links
+
+/// A file behind a shared link, to pick from.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LinkFile {
+    id: String,
+    /// With its folders; empty when the host only says it with the file.
+    name: String,
+    size: Option<u64>,
+    /// Whether the file filters of the settings let it through.
+    wanted: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LinkListing {
+    host: &'static str,
+    title: Option<String>,
+    files: Vec<LinkFile>,
+    /// It has more than could be listed.
+    cut: bool,
+    /// A Dropbox folder comes as one ZIP: its files cannot be listed.
+    zipped: bool,
+    /// What a locked link gave when it was opened: the link with its key.
+    opened: Option<String>,
+}
+
+/// What is behind a shared link, without downloading any of it. A locked
+/// link is opened with the typed password, or one of the post's; the password
+/// is used here and not kept.
+#[tauri::command]
+pub async fn list_link(
+    core: State<'_, Core_>,
+    url: String,
+    password: Option<String>,
+    passwords: Vec<String>,
+) -> R<LinkListing> {
+    let host = crate::hosts::detect(&url).ok_or("unsupported")?;
+    let opened = if crate::hosts::mega::is_locked(&url) {
+        let typed = password.is_some();
+        let locked = url.clone();
+        // (Deliberately slow to work out.)
+        let open = tokio::task::spawn_blocking(move || {
+            let mut tries = password.iter().chain(&passwords);
+            tries.find_map(|p| crate::hosts::mega::unlock(&locked, p))
+        });
+        let open = open.await.map_err(|e| e.to_string())?;
+        let why = if typed {
+            "password-wrong"
+        } else {
+            "password-needed"
+        };
+        Some(open.ok_or(why)?)
+    } else {
+        None
+    };
+    let http = core.client.http();
+    let cancel = CancellationToken::new();
+    let listing = crate::hosts::list(&http, opened.as_deref().unwrap_or(&url), &cancel)
+        .await
+        .map_err(|e| match e {
+            crate::hosts::HostError::NotFound => "link-gone".into(),
+            other => other.to_string(),
+        })?;
+    let options = JobOptions::from_settings(&core.settings(), &JobOverrides::default());
+    let matcher = options.filter.matcher();
+    let sizes = options.filter.sizes();
+    let zipped =
+        host == crate::hosts::Host::Dropbox && listing.files.iter().any(|f| f.guessed_name);
+    let files = listing.files.into_iter().map(|f| {
+        let named = !f.name.is_empty() && !zipped;
+        let fits = sizes.zip(f.size).is_none_or(|(s, bytes)| s.allow(bytes));
+        let wanted = fits && (!named || matcher.accepts_name(&f.name, &options.categories));
+        let name = if f.folder.is_empty() || f.name.is_empty() {
+            f.name
+        } else {
+            format!("{}/{}", f.folder, f.name)
+        };
+        LinkFile {
+            id: f.id,
+            name,
+            size: f.size,
+            wanted,
+        }
+    });
+    Ok(LinkListing {
+        host: host.name(),
+        title: listing.title,
+        files: files.collect(),
+        cut: listing.cut,
+        zipped,
+        opened,
+    })
+}
+
+#[tauri::command(async)]
+pub fn item_files(core: State<'_, Core_>, job_id: String, item_id: String) -> Vec<SharedFileView> {
+    core.engine.item_files(&job_id, &item_id)
+}
+
+#[tauri::command(async)]
+pub fn skip_file(core: State<'_, Core_>, job_id: String, item_id: String, file_id: String) {
+    core.engine.skip_file(&job_id, &item_id, &file_id);
+}
+
+#[tauri::command(async)]
+pub fn retry_file(core: State<'_, Core_>, job_id: String, item_id: String, file_id: String) {
+    core.engine.retry_file(&job_id, &item_id, &file_id);
+}
+
+#[tauri::command(async)]
+pub fn unlock_item(
+    core: State<'_, Core_>,
+    job_id: String,
+    item_id: String,
+    password: String,
+) -> R<()> {
+    core.engine.unlock_item(&job_id, &item_id, &password)
+}
+
 // ------------------------------------------------------------------ history
 
 #[tauri::command(async)]
@@ -1591,7 +1735,17 @@ pub fn redownload(core: State<'_, Core_>, id: String) -> R<String> {
     let entry = core.store.get_history(&id).ok_or("not-found")?;
     check_folder(&folder_of(&core, &entry.asked))?;
     if entry.refs.is_empty() {
-        return Err("nothing-to-download".into());
+        // A shared link downloaded by itself is asked for as one again.
+        let link = entry.asked.only_links.as_ref().and_then(|l| l.first());
+        let url = link.ok_or("nothing-to-download")?.clone();
+        return Ok(core.engine.create(JobRequest::Link {
+            url,
+            title: Some(entry.title),
+            options: JobOverrides {
+                skip_downloaded: Some(false),
+                ..entry.asked
+            },
+        }));
     }
     Ok(core.engine.create(JobRequest::Refs {
         title: Some(entry.title),
@@ -2275,6 +2429,7 @@ mod tests {
     use wiremock::{Mock, ResponseTemplate};
 
     use super::*;
+    use crate::jobs::engine::Hold;
     use crate::testing::*;
 
     fn text(path: &Path) -> String {
@@ -3312,6 +3467,93 @@ mod tests {
             json!({ "text": text_of_links, "options": { "downloadDir": blocked_folder(&rig) } }),
         );
         assert!(error.starts_with("folder-unwritable: "));
+    }
+
+    /// A shared link: seen as one, listed, queued, its files read and changed,
+    /// and asked for again from the history.
+    #[test]
+    fn a_shared_link_is_listed_downloaded_and_asked_for_again() {
+        let rig = rig();
+        rig.start();
+        block(
+            Mock::given(path("/pack.zip"))
+                .respond_with(ResponseTemplate::new(200).set_body_bytes(b"zipped".to_vec()))
+                .mount(&rig.server),
+        );
+        let url = format!("{}/pack.zip", rig.server.uri());
+        let listed = rig.ok("list_link", json!({ "url": url, "passwords": [] }));
+        assert_eq!(listed["host"], "Direct");
+        assert_eq!(listed["files"][0]["name"], "pack.zip");
+        assert_eq!(listed["files"][0]["wanted"], true);
+        assert_eq!(listed["opened"], Value::Null);
+        // The filters of the settings say what is ticked.
+        rig.ok(
+            "update_settings",
+            json!({ "patch": { "filter": { "skipExtensions": ["zip"] } } }),
+        );
+        let listed = rig.ok("list_link", json!({ "url": url, "passwords": [] }));
+        assert_eq!(listed["files"][0]["wanted"], false);
+        rig.ok("update_settings", json!({ "patch": { "filter": {} } }));
+        let none = json!({ "url": "https://gofile.io/d/x", "passwords": [] });
+        assert_eq!(rig.fail("list_link", none), "unsupported");
+
+        // A locked link asks for its password before anything is asked for.
+        let (shut, _) = crate::hosts::mega::locked_link(false, "hunter2", false);
+        let asked = json!({ "url": shut, "passwords": ["nope"] });
+        assert_eq!(rig.fail("list_link", asked), "password-needed");
+        let typed = json!({ "url": shut, "password": "nope", "passwords": [] });
+        assert_eq!(rig.fail("list_link", typed), "password-wrong");
+
+        let made = rig.ok(
+            "create_job",
+            json!({ "request": { "kind": "link", "url": url, "title": "Set" } }),
+        );
+        let id = made["jobId"].as_str().unwrap().to_string();
+        rig.wait_for_job(&id);
+        let items = rig.ok("job_items", json!({ "jobId": id }));
+        assert_eq!(items[0]["kind"], "link");
+        assert_eq!(items[0]["link"], url.as_str());
+        assert_eq!(items[0]["files"]["done"], 1);
+        let args = json!({ "jobId": id, "itemId": "link" });
+        let files = rig.ok("item_files", args.clone());
+        assert_eq!(files[0]["state"], "done");
+        assert_eq!(files[0]["skipped"], false);
+        let one = json!({ "jobId": id, "itemId": "link", "fileId": url });
+        rig.ok("skip_file", one.clone());
+        assert_eq!(rig.ok("item_files", args.clone())[0]["skipped"], true);
+        rig.ok("retry_file", one);
+        rig.wait_for_job(&id);
+        assert_eq!(rig.ok("item_files", args)[0]["skipped"], false);
+        let unlock = json!({ "jobId": id, "itemId": "link", "password": "x" });
+        assert_eq!(rig.fail("unlock_item", unlock), "password-wrong");
+
+        wait_until("the history", || !rig.core.store.list_history().is_empty());
+        let entry = rig.core.store.list_history()[0].id.clone();
+        let again = rig.ok("redownload", json!({ "id": entry }));
+        rig.wait_for_job(again.as_str().unwrap());
+        let jobs = rig.ok("list_jobs", json!({}));
+        assert_eq!(jobs[1]["browseUrl"], url.as_str());
+    }
+
+    /// Shared links pasted as text are known and queued like the sites' own.
+    #[test]
+    fn pasted_shared_links_are_queued() {
+        let rig = rig();
+        // Nothing is fetched: only the queue is looked at.
+        rig.core.engine.set_hold(Some(Hold::Organizing));
+        let text = "see https://nothing.invalid/pack.zip and https://pawchive.pw/patreon/user/9";
+        let links = rig.ok("parse_links", json!({ "text": text }));
+        assert_eq!(links[0]["ref"]["kind"], "creator");
+        assert_eq!(links[1]["ref"]["kind"], "share");
+        assert_eq!(links[1]["url"], "https://nothing.invalid/pack.zip");
+        let results = rig.ok(
+            "queue_links",
+            json!({ "text": "https://nothing.invalid/pack.zip" }),
+        );
+        assert_eq!(len(&results), 1);
+        assert_eq!(results[0]["error"], Value::Null);
+        let jobs = rig.ok("list_jobs", json!({}));
+        assert_eq!(jobs[0]["subtitle"], "Direct");
     }
 
     #[test]

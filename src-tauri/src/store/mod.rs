@@ -3,6 +3,7 @@
 //! skip duplicates), the watchlist and favorites.
 
 pub mod carry;
+pub mod outside;
 pub mod records;
 
 use std::collections::{HashMap, HashSet};
@@ -60,6 +61,8 @@ CREATE TABLE IF NOT EXISTS gone (hash TEXT PRIMARY KEY, at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS texts (post TEXT PRIMARY KEY, kinds TEXT NOT NULL) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS job_items (n INTEGER PRIMARY KEY AUTOINCREMENT, job TEXT NOT NULL, item TEXT NOT NULL, data TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS job_items_job ON job_items (job);
+CREATE TABLE IF NOT EXISTS outside (post TEXT NOT NULL, file TEXT NOT NULL, path TEXT NOT NULL, size INTEGER NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (post, file)) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS outside_file ON outside (file);
 ";
 
 /// What can be saved with the files of a post.
@@ -205,6 +208,7 @@ impl Store {
             "seen",
             "gone",
             "texts",
+            "outside",
         ] {
             take(table);
         }
@@ -448,14 +452,13 @@ impl Store {
 
     /// A copy goes by its new place once it was moved.
     pub fn move_copy(&self, from: &Path, to: &Path) -> Result<()> {
-        self.conn
-            .lock()
-            .execute(
-                "UPDATE OR REPLACE file_copies SET path = ?2 WHERE path = ?1",
-                [from, to].map(|p| native(&p.to_string_lossy())),
-            )
-            .map(|_| ())
-            .map_err(err)
+        let conn = self.conn.lock();
+        let paths = [from, to].map(|p| native(&p.to_string_lossy()));
+        for table in ["file_copies", "outside"] {
+            let update = format!("UPDATE OR REPLACE {table} SET path = ?2 WHERE path = ?1");
+            conn.execute(&update, paths.clone()).map_err(err)?;
+        }
+        Ok(())
     }
 
     /// Remembers that a site does not have a file any more (`file` names
@@ -520,7 +523,7 @@ impl Store {
     pub fn forget_files_at(&self, path: &Path) -> Result<()> {
         let conn = self.conn.lock();
         let path = path.to_string_lossy();
-        for table in ["files", "file_copies"] {
+        for table in ["files", "file_copies", "outside"] {
             let forget = format!("DELETE FROM {table} WHERE path IN (?1, ?2)");
             conn.execute(&forget, [&*path, &native(&path)])
                 .map_err(err)?;
@@ -680,6 +683,7 @@ impl Store {
             ("posts", "key", "title, at"),
             ("seen", "key", "at"),
             ("texts", "post", "kinds"),
+            ("outside", "post", "file, path, size, at"),
         ] {
             let copy = format!(
                 "INSERT OR IGNORE INTO {table} ({key}, {more})
@@ -832,6 +836,8 @@ impl Store {
                 .map_err(err)?;
             for k in posts {
                 marks.execute([k]).map_err(err)?;
+                tx.execute("DELETE FROM outside WHERE post = ?1", [k])
+                    .map_err(err)?;
                 if let Some(p) = PostRef::from_key(k) {
                     let of = serde_json::json!([p.service, p.creator_id]).to_string();
                     let of = format!("whole:{},", of.trim_end_matches(']'));
@@ -846,7 +852,7 @@ impl Store {
         self.conn
             .lock()
             .execute_batch(
-                "DELETE FROM files; DELETE FROM file_copies; DELETE FROM posts; DELETE FROM names; DELETE FROM gone; DELETE FROM texts; DELETE FROM kv WHERE key LIKE 'whole:%';",
+                "DELETE FROM files; DELETE FROM file_copies; DELETE FROM posts; DELETE FROM names; DELETE FROM gone; DELETE FROM texts; DELETE FROM outside; DELETE FROM kv WHERE key LIKE 'whole:%';",
             )
             .map_err(err)?;
         self.index.clear()

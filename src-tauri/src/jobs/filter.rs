@@ -7,8 +7,8 @@
 use regex::{Regex, RegexBuilder};
 use serde::{Deserialize, Serialize};
 
-use crate::pawchive::normalize::html_to_text;
-use crate::pawchive::types::{Post, PostFile};
+use crate::pawchive::normalize::{category_of, html_to_text};
+use crate::pawchive::types::{FileCategory, Post, PostFile};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -228,18 +228,29 @@ impl Matcher {
 
     /// Whether a file passes the extension and file-name rules.
     pub fn accepts_file(&self, file: &PostFile) -> bool {
-        let ext = file.ext.to_lowercase();
+        self.accepts(&file.name, &file.ext)
+    }
+
+    fn accepts(&self, name: &str, ext: &str) -> bool {
+        let ext = ext.to_lowercase();
         if !self.extensions.is_empty() && !self.extensions.contains(&ext) {
             return false;
         }
         if self.skip_extensions.contains(&ext) {
             return false;
         }
-        let lower = file.name.to_lowercase();
+        let lower = name.to_lowercase();
         !self
             .file_skip_words
             .iter()
-            .any(|t| t.found_in(&lower, &file.name))
+            .any(|t| t.found_in(&lower, name))
+    }
+
+    /// The same for a file behind an outside link, which only its name tells
+    /// of: also whether its kind is one of those wanted.
+    pub fn accepts_name(&self, name: &str, categories: &[FileCategory]) -> bool {
+        let ext = name.rsplit_once('.').map_or("", |(_, ext)| ext);
+        categories.contains(&category_of(&ext.to_lowercase())) && self.accepts(name, ext)
     }
 }
 
@@ -272,7 +283,7 @@ pub fn remove_words(name: &str, words: &[String]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::pawchive::types::{FileCategory, FileRole};
+    use crate::pawchive::types::FileRole;
 
     fn post(title: &str, tags: &[&str], content: &str) -> Post {
         Post {
@@ -376,6 +387,25 @@ mod tests {
         .matcher();
         assert!(skip.accepts_file(&file("a.png")));
         assert!(!skip.accepts_file(&file("a.PSD")));
+    }
+
+    #[test]
+    fn files_of_an_outside_link_by_name_and_kind() {
+        let m = PostFilter {
+            skip_extensions: terms(&["psd"]),
+            file_skip_words: terms(&["wip"]),
+            ..Default::default()
+        }
+        .cleaned()
+        .matcher();
+        let images = [FileCategory::Image, FileCategory::Other];
+        assert!(m.accepts_name("a.PNG", &images));
+        assert!(!m.accepts_name("layers.PSD", &FileCategory::ALL));
+        assert!(!m.accepts_name("WIP 2.png", &images));
+        assert!(!m.accepts_name("movie.mp4", &images));
+        // Without an ending it is of the other kind.
+        assert!(m.accepts_name("readme", &images));
+        assert!(!m.accepts_name("readme", &[FileCategory::Image]));
     }
 
     #[test]

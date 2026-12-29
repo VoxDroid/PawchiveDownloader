@@ -12,9 +12,10 @@ use aes::Aes128;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256, Sha512};
 use tokio_util::sync::CancellationToken;
 
-use super::{HostError, HostFile};
+use super::{HostError, HostFile, Listing, MOST_FILES};
 
 pub(super) const API: &str = "https://g.api.mega.co.nz/cs";
 
@@ -31,6 +32,10 @@ pub enum MegaLink {
         /// The folder inside the share the link was made in.
         sub: Option<String>,
         file: Option<String>,
+    },
+    /// `#P!...`: the link and its key, locked with a password.
+    Locked {
+        data: String,
     },
 }
 
@@ -62,6 +67,9 @@ pub fn parse_link(link: &str) -> Option<MegaLink> {
     let url = url::Url::parse(link).ok()?;
     let fragment = url.fragment().unwrap_or("");
     let parts: Vec<&str> = url.path().split('/').filter(|p| !p.is_empty()).collect();
+    if let Some(data) = fragment.strip_prefix("P!").filter(|d| !d.is_empty()) {
+        return Some(MegaLink::Locked { data: data.into() });
+    }
     match parts.as_slice() {
         ["file", id] if !fragment.is_empty() => {
             return Some(MegaLink::File {
@@ -106,6 +114,11 @@ pub fn parse_link(link: &str) -> Option<MegaLink> {
         }),
         _ => None,
     }
+}
+
+/// Whether the link opens with a password only.
+pub fn is_locked(link: &str) -> bool {
+    matches!(parse_link(link), Some(MegaLink::Locked { .. }))
 }
 
 fn b64(s: &str) -> Option<Vec<u8>> {
@@ -186,6 +199,156 @@ fn decrypt_name(attributes: &str, key: &[u8; 16]) -> Option<String> {
     let json = text.strip_prefix("MEGA")?;
     let value: serde_json::Value = serde_json::from_str(json).ok()?;
     value["n"].as_str().map(str::to_string)
+}
+
+/// How often the password of a locked link is hashed (Mega's own number).
+const ROUNDS: u32 = 100_000;
+
+/// HMAC with its key taken in once, for hashing many times over.
+#[derive(Clone)]
+struct Hmac<D> {
+    inner: D,
+    outer: D,
+}
+
+impl<D: Digest + Clone> Hmac<D> {
+    fn new(key: &[u8], block: usize) -> Self {
+        let mut pad = if key.len() > block {
+            D::digest(key).to_vec()
+        } else {
+            key.to_vec()
+        };
+        pad.resize(block, 0);
+        let with =
+            |byte: u8| D::new().chain_update(pad.iter().map(|k| k ^ byte).collect::<Vec<_>>());
+        Self {
+            inner: with(0x36),
+            outer: with(0x5c),
+        }
+    }
+
+    fn of(&self, data: &[u8]) -> Vec<u8> {
+        let inner = self.inner.clone().chain_update(data).finalize();
+        self.outer.clone().chain_update(inner).finalize().to_vec()
+    }
+}
+
+/// The 64 bytes PBKDF2-HMAC-SHA512 makes of a password: one block of it.
+fn stretch(password: &[u8], salt: &[u8], rounds: u32) -> Vec<u8> {
+    let hmac = Hmac::<Sha512>::new(password, 128);
+    let mut last = hmac.of(&[salt, &1u32.to_be_bytes()].concat());
+    let mut out = last.clone();
+    for _ in 1..rounds {
+        last = hmac.of(&last);
+        for (o, l) in out.iter_mut().zip(&last) {
+            *o ^= l;
+        }
+    }
+    out
+}
+
+/// The ordinary link behind a locked one, when the password is right. It is
+/// all worked out here: Mega is asked nothing, and the password goes nowhere.
+///
+/// The data is the version (1 byte), what it is (1 byte), its handle (6), a
+/// salt (32), the locked key (16 for a folder, 32 for a file) and a MAC (32).
+pub fn unlock(link: &str, password: &str) -> Option<String> {
+    let MegaLink::Locked { data } = parse_link(link)? else {
+        return None;
+    };
+    let bytes = b64(&data)?;
+    let kind = match bytes.len() {
+        88 => "folder",
+        104 => "file",
+        _ => return None,
+    };
+    let (body, mac) = bytes.split_at(bytes.len() - 32);
+    let (handle, salt, locked) = (&body[2..8], &body[8..40], &body[40..]);
+    let derived = stretch(password.as_bytes(), salt, ROUNDS);
+    let (xor, mac_key) = derived.split_at(32);
+    // (Links of Mega's first version have the two the other way round.)
+    let made = |key: &[u8], data: &[u8]| Hmac::<Sha256>::new(key, 64).of(data);
+    if made(mac_key, body) != mac && made(body, mac_key) != mac {
+        return None;
+    }
+    let key: Vec<u8> = locked.iter().zip(xor).map(|(a, b)| a ^ b).collect();
+    Some(format!(
+        "https://mega.nz/{kind}/{}#{}",
+        URL_SAFE_NO_PAD.encode(handle),
+        URL_SAFE_NO_PAD.encode(key)
+    ))
+}
+
+/// A locked link as Mega's own page makes it, in either version.
+#[cfg(test)]
+pub(crate) fn locked_link(folder: bool, password: &str, swapped: bool) -> (String, String) {
+    let handle = [1u8, 2, 3, 4, 5, 6];
+    let key: Vec<u8> = (0..if folder { 16 } else { 32 }).collect();
+    let salt = [9u8; 32];
+    let derived = stretch(password.as_bytes(), &salt, ROUNDS);
+    let mut body = vec![if swapped { 1 } else { 2 }, u8::from(!folder)];
+    body.extend(handle);
+    body.extend(salt);
+    body.extend(key.iter().zip(&derived).map(|(k, d)| k ^ d));
+    let mac_key = &derived[32..];
+    let mac = match swapped {
+        true => Hmac::<Sha256>::new(&body, 64).of(mac_key),
+        false => Hmac::<Sha256>::new(mac_key, 64).of(&body),
+    };
+    body.extend(mac);
+    let kind = if folder { "folder" } else { "file" };
+    let open = format!(
+        "https://mega.nz/{kind}/{}#{}",
+        URL_SAFE_NO_PAD.encode(handle),
+        URL_SAFE_NO_PAD.encode(key)
+    );
+    let shut = format!("https://mega.nz/#P!{}", URL_SAFE_NO_PAD.encode(body));
+    (shut, open)
+}
+
+/// A file of a shared folder whose download address is still to be asked for.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Node {
+    api: String,
+    folder: String,
+    handle: String,
+}
+
+/// Asks for the addresses of a folder's files, one after the other, and stops
+/// asking when Mega does not answer several in a row.
+#[derive(Default)]
+pub struct Asker {
+    unanswered: u32,
+    lost: Option<HostError>,
+}
+
+impl Asker {
+    pub async fn address(
+        &mut self,
+        http: &reqwest::Client,
+        node: &Node,
+        cancel: &CancellationToken,
+    ) -> Result<String, HostError> {
+        if let Some(said) = &self.lost {
+            return Err(said.clone());
+        }
+        let Node {
+            api,
+            folder,
+            handle,
+        } = node;
+        let answer = address(api, http, folder, handle, FIRST_PAUSE, cancel).await;
+        match &answer {
+            Ok(_) => self.unanswered = 0,
+            Err(e) => {
+                self.unanswered = if passing(e) { self.unanswered + 1 } else { 0 };
+                if self.unanswered >= GIVE_UP_AFTER {
+                    self.lost = Some(e.clone());
+                }
+            }
+        }
+        answer
+    }
 }
 
 struct FolderFile {
@@ -353,22 +516,55 @@ async fn address(
     }
 }
 
-pub async fn resolve(
-    http: &reqwest::Client,
-    link: &str,
-    cancel: &CancellationToken,
-) -> Result<Vec<HostFile>, HostError> {
-    resolve_at(API, http, link, cancel).await
-}
-
-/// `resolve` with the address of Mega's API given (tests use a local server).
+/// The listing with the address of every file, as tests look at it.
+#[cfg(test)]
 pub(super) async fn resolve_at(
     api: &str,
     http: &reqwest::Client,
     link: &str,
     cancel: &CancellationToken,
 ) -> Result<Vec<HostFile>, HostError> {
+    let files = list_at(api, http, link, cancel).await?.files;
+    addresses(http, files, cancel).await
+}
+
+/// Asks for the address of every file that needs one. One that cannot be had
+/// is listed all the same, with why; when none can, that is the answer.
+pub(super) async fn addresses(
+    http: &reqwest::Client,
+    mut files: Vec<HostFile>,
+    cancel: &CancellationToken,
+) -> Result<Vec<HostFile>, HostError> {
+    let mut asker = Asker::default();
+    let mut first_refusal = None;
+    for file in &mut files {
+        let Some(node) = &file.ask else { continue };
+        match asker.address(http, node, cancel).await {
+            Ok(url) => file.url = url,
+            Err(HostError::Cancelled) => return Err(HostError::Cancelled),
+            Err(e) => {
+                first_refusal.get_or_insert_with(|| e.clone());
+                file.refused = Some(e);
+            }
+        }
+    }
+    match first_refusal {
+        Some(e) if files.iter().all(|f| f.refused.is_some()) => Err(e),
+        _ => Ok(files),
+    }
+}
+
+/// What a Mega link has, with the address of Mega's API given (tests use a
+/// local server). A file of a shared folder comes without its address, which
+/// is asked for when its turn comes (see `Asker`).
+pub(super) async fn list_at(
+    api: &str,
+    http: &reqwest::Client,
+    link: &str,
+    cancel: &CancellationToken,
+) -> Result<Listing, HostError> {
     match parse_link(link).ok_or(HostError::Unsupported)? {
+        MegaLink::Locked { .. } => Err(HostError::Password),
         MegaLink::File { id, key } => {
             let raw = b64(&key).ok_or(HostError::Unsupported)?;
             let (aes_key, iv, mac) = file_key(&raw).ok_or(HostError::Unsupported)?;
@@ -387,16 +583,18 @@ pub(super) async fn resolve_at(
                 .as_str()
                 .and_then(|at| decrypt_name(at, &aes_key))
                 .ok_or(HostError::WrongKey)?;
-            Ok(vec![HostFile {
-                name,
-                url,
-                size: info["s"].as_u64(),
-                folder: String::new(),
-                headers: vec![],
-                mega: Some(FileKey::new(aes_key, iv, mac)),
-                guessed_name: false,
-                refused: None,
-            }])
+            Ok(Listing {
+                title: None,
+                files: vec![HostFile {
+                    id,
+                    name,
+                    url,
+                    size: info["s"].as_u64(),
+                    mega: Some(FileKey::new(aes_key, iv, mac)),
+                    ..HostFile::default()
+                }],
+                cut: false,
+            })
         }
         MegaLink::Folder { id, key, sub, file } => {
             let folder_key: [u8; 16] = b64(&key)
@@ -421,6 +619,11 @@ pub(super) async fn resolve_at(
                     return Err(HostError::NotFound);
                 }
             }
+            // The shared folder's own name: that of a folder under no other.
+            let title = names
+                .iter()
+                .find(|(handle, _)| !parents.get(*handle).is_some_and(|p| names.contains_key(p)))
+                .map(|(_, name)| name.clone());
             let path_of = |handle: &str| {
                 let mut parts = Vec::new();
                 let mut current = parents.get(handle).cloned().unwrap_or_default();
@@ -444,62 +647,32 @@ pub(super) async fn resolve_at(
                     .take(32)
                     .any(|p| p == folder)
             };
-            let mut out: Vec<HostFile> = Vec::new();
-            // The first file Mega would not give; how many in a row it did not
-            // answer about; and, once it is that many, what it last said.
-            let (mut first_refusal, mut unanswered, mut lost) = (None, 0, None);
-            for FolderFile {
-                handle,
-                name,
-                size,
-                key,
-            } in files
-            {
-                if file.as_ref().is_some_and(|f| *f != handle)
-                    || sub.as_ref().is_some_and(|s| !within(&handle, s))
-                {
-                    continue;
-                }
-                let answer = match &lost {
-                    Some(said) => Err(HostError::clone(said)),
-                    None => address(api, http, &id, &handle, FIRST_PAUSE, cancel).await,
-                };
-                // One that cannot be had is listed all the same, with why: the
-                // others are saved, and the item is not taken for complete.
-                let (url, refused) = match answer {
-                    Ok(url) => {
-                        unanswered = 0;
-                        (url, None)
-                    }
-                    Err(HostError::Cancelled) => return Err(HostError::Cancelled),
-                    Err(e) => {
-                        unanswered = if passing(&e) { unanswered + 1 } else { 0 };
-                        if unanswered >= GIVE_UP_AFTER {
-                            lost = Some(e.clone());
-                        }
-                        first_refusal.get_or_insert_with(|| e.clone());
-                        (String::new(), Some(e))
-                    }
-                };
-                out.push(HostFile {
-                    folder: path_of(&handle),
-                    name,
-                    url,
-                    size,
-                    headers: vec![],
-                    mega: Some(key),
-                    guessed_name: false,
-                    refused,
-                });
-                if out.len() >= 2000 {
-                    break;
-                }
-            }
-            match first_refusal {
-                // None of them: that is all there is to say.
-                Some(e) if out.iter().all(|f| f.refused.is_some()) => Err(e),
-                _ => Ok(out),
-            }
+            let mut asked = files.into_iter().filter(|f| {
+                file.as_ref().is_none_or(|only| *only == f.handle)
+                    && sub.as_ref().is_none_or(|s| within(&f.handle, s))
+            });
+            let files: Vec<HostFile> = asked
+                .by_ref()
+                .take(MOST_FILES)
+                .map(|f| HostFile {
+                    folder: path_of(&f.handle),
+                    id: f.handle.clone(),
+                    name: f.name,
+                    size: f.size,
+                    mega: Some(f.key),
+                    ask: Some(Node {
+                        api: api.to_string(),
+                        folder: id.clone(),
+                        handle: f.handle,
+                    }),
+                    ..HostFile::default()
+                })
+                .collect();
+            Ok(Listing {
+                title,
+                cut: asked.next().is_some(),
+                files,
+            })
         }
     }
 }
@@ -958,7 +1131,7 @@ mod tests {
             "https://mega.nz/folder/a#!!!",
         ] {
             assert_eq!(
-                resolve(&http, link, &cancel).await,
+                list_at(API, &http, link, &cancel).await,
                 Err(HostError::Unsupported),
                 "{link}"
             );
@@ -1302,28 +1475,79 @@ mod tests {
         }
     }
 
+    /// A listing is all that is asked for until a file's turn comes, and a
+    /// folder with more files than can be listed says so.
     #[tokio::test]
-    async fn a_huge_folder_stops_at_two_thousand_files() {
+    async fn a_huge_folder_is_listed_up_to_the_most_and_says_it_was_cut() {
         let server = MockServer::start().await;
-        let nodes: Vec<_> = (0..2001)
-            .map(|i| file_node(&format!("f{i}"), "root", "a.png"))
-            .collect();
-        answers(
-            &server,
-            serde_json::json!({"a": "f", "c": 1, "r": 1, "ca": 1}),
-            serde_json::json!([{"f": nodes}]),
-        )
-        .await;
-        Mock::given(query_param("n", "shared"))
-            .respond_with(
-                ResponseTemplate::new(200)
-                    .set_body_json(serde_json::json!([{"g": "https://gfs.mega.nz/x"}])),
+        let cancel = CancellationToken::new();
+        for count in [MOST_FILES, MOST_FILES + 1] {
+            server.reset().await;
+            let mut nodes = vec![folder_node("root", "outside", "Big set")];
+            nodes.extend((0..count).map(|i| file_node(&format!("f{i}"), "root", "a.png")));
+            answers(
+                &server,
+                serde_json::json!({"a": "f", "c": 1, "r": 1, "ca": 1}),
+                serde_json::json!([{"f": nodes}]),
             )
-            .with_priority(10)
-            .mount(&server)
             .await;
-        let found = files_of(&server, &folder_link()).await.unwrap();
-        assert_eq!(found.len(), 2000);
+            let found = list_at(&server.uri(), &client(), &folder_link(), &cancel)
+                .await
+                .unwrap();
+            assert_eq!(found.files.len(), MOST_FILES);
+            assert_eq!(found.cut, count > MOST_FILES);
+            assert_eq!(found.title.as_deref(), Some("Big set"));
+            assert_eq!(found.files[0].id, "f0");
+            assert!(found.files[0].url.is_empty() && found.files[0].ask.is_some());
+            assert_eq!(server.received_requests().await.unwrap().len(), 1);
+        }
+    }
+
+    /// HMAC and PBKDF2 against numbers other programs give (RFC 4231 and the
+    /// PBKDF2-HMAC-SHA512 of "password" and "salt").
+    #[test]
+    fn hashes_as_the_standards_say() {
+        let mac = Hmac::<Sha256>::new(b"Jefe", 64).of(b"what do ya want for nothing?");
+        assert_eq!(
+            hex::encode(mac),
+            "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
+        );
+        // A key longer than a block is hashed first.
+        let mac = Hmac::<Sha256>::new(&[0xaa; 131], 64)
+            .of(b"Test Using Larger Than Block-Size Key - Hash Key First");
+        assert_eq!(
+            hex::encode(mac),
+            "60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54"
+        );
+        assert_eq!(
+            hex::encode(stretch(b"password", b"salt", 2)),
+            "e1d9c16aa681708a45f5c7c4e215ceb66e011a2e9f0040713f18aefdb866d53c\
+             f76cab2868a39b9f7840edce4fef5a82be67335c77a6068e04112754f27ccf4e"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_locked_link_opens_with_its_password_only() {
+        for (folder, swapped) in [(true, false), (false, true)] {
+            let (shut, open) = super::locked_link(folder, "hunter2", swapped);
+            assert!(matches!(parse_link(&shut), Some(MegaLink::Locked { .. })));
+            assert_eq!(unlock(&shut, "hunter2"), Some(open.clone()));
+            assert!(parse_link(&open).is_some());
+            assert_eq!(unlock(&shut, "hunter3"), None);
+            // Nothing is asked of Mega before it is opened.
+            let http = crate::net::http::blocked_client();
+            let listed = list_at(API, &http, &shut, &CancellationToken::new()).await;
+            assert_eq!(listed, Err(HostError::Password));
+        }
+        for link in [
+            "https://mega.nz/#P!AAAA",
+            "https://mega.nz/#P!!!!",
+            "https://mega.nz/file/a#key",
+            "nonsense",
+        ] {
+            assert_eq!(unlock(link, "x"), None, "{link}");
+        }
+        assert_eq!(parse_link("https://mega.nz/#P!"), None);
     }
 
     /// An encrypted download of `size` bytes and the key that opens it.

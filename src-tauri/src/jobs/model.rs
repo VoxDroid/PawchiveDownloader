@@ -56,6 +56,10 @@ pub enum SkipReason {
     Size,
     /// The site said lately that it does not have the file any more.
     Gone,
+    /// Left out by the file filters, or by hand.
+    LeftOut,
+    /// A link to a host that only lets a web browser in.
+    Browser,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -115,6 +119,15 @@ pub struct JobOptions {
     /// Only the files with these checksums.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub only: Option<Vec<String>>,
+    /// Only these of the outside links.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub only_links: Option<Vec<String>>,
+    /// Only these files behind them, picked by hand.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link_files: Option<Vec<String>>,
+    /// What a locked link among them gave when its password was typed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opened_link: Option<String>,
 }
 
 /// Per-job changes to the settings, sent by the UI.
@@ -142,6 +155,13 @@ pub struct JobOverrides {
     pub only: Option<Vec<String>>,
     /// Also files another post has, as copies.
     pub complete_folders: Option<bool>,
+    /// Only these of the posts' outside links.
+    pub only_links: Option<Vec<String>>,
+    /// Only these files behind them, by what their host calls them.
+    pub link_files: Option<Vec<String>>,
+    /// What a locked link gave when its password was typed: the link with its
+    /// key. (The password itself is never part of a job.)
+    pub opened_link: Option<String>,
 }
 
 impl JobOptions {
@@ -204,6 +224,9 @@ impl JobOptions {
             apply_post_filter: o.apply_post_filter.unwrap_or(false),
             name_remove: s.name_remove.clone(),
             only: o.only.clone(),
+            only_links: o.only_links.clone(),
+            link_files: o.link_files.clone(),
+            opened_link: o.opened_link.clone(),
         }
     }
 
@@ -332,6 +355,93 @@ pub enum ItemKind {
         url: String,
         host: crate::hosts::Host,
     },
+    /// A link to a host that only lets a web browser in: nothing to fetch,
+    /// it is listed to be opened by hand.
+    #[serde(rename_all = "camelCase")]
+    Browser { url: String },
+}
+
+/// The service of a download of a shared link by itself, which is of no post.
+pub const LINK_SERVICE: &str = "link";
+
+/// The files behind an outside link, one by one.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Shared {
+    /// The ones picked by hand; none for all that the filters let through.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pick: Option<Vec<String>>,
+    /// The ones the user left out.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub skip: Vec<String>,
+    /// What the link had when it was last looked at.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<SharedFile>,
+    /// A file was asked for again while the item was at work.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub again: bool,
+    /// The link a locked one gave when its password was typed. (The password
+    /// itself is nowhere.)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unlocked: Option<String>,
+}
+
+impl Shared {
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+
+    pub fn tally(&self) -> Option<Tally> {
+        let count = |state| self.files.iter().filter(|f| f.state == state).count() as u32;
+        (!self.files.is_empty()).then(|| Tally {
+            total: self.files.len() as u32,
+            done: count(FileState::Done) + count(FileState::Saved),
+            failed: count(FileState::Failed),
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SharedFile {
+    /// What its host calls it.
+    pub id: String,
+    /// With the folders it lies in.
+    pub name: String,
+    pub size: Option<u64>,
+    pub state: FileState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum FileState {
+    Waiting,
+    Active,
+    Done,
+    /// Downloaded before, and still there.
+    Saved,
+    LeftOut,
+    /// Another file has its name, and stays.
+    Exists,
+    Failed,
+}
+
+/// One file of a link as the window lists it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct SharedFileView {
+    #[serde(flatten)]
+    pub file: SharedFile,
+    /// Left out by the user.
+    pub skipped: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct Tally {
+    pub total: u32,
+    pub done: u32,
+    pub failed: u32,
 }
 
 fn extract_off() -> String {
@@ -390,6 +500,8 @@ pub struct Item {
     /// The sizes its files may have; none for files picked by hand.
     #[serde(default)]
     pub sizes: Option<Sizes>,
+    #[serde(default, skip_serializing_if = "Shared::is_empty")]
+    pub shared: Shared,
     #[serde(flatten)]
     pub kind: ItemKind,
 }
@@ -457,6 +569,7 @@ impl Item {
             | ItemKind::Announcements { .. } => "text",
             ItemKind::Zip { .. } => "zip",
             ItemKind::External { .. } => "link",
+            ItemKind::Browser { .. } => "browser",
         }
     }
 }
@@ -471,6 +584,9 @@ pub struct JobStats {
     /// Skipped because they were downloaded before and are still there.
     #[serde(default)]
     pub already: u32,
+    /// Links that only a web browser can open (counted as skipped, too).
+    #[serde(default)]
+    pub browser: u32,
     pub cancelled: u32,
     pub active: u32,
     pub bytes: u64,
@@ -548,6 +664,16 @@ pub enum JobRequest {
         #[serde(default)]
         options: JobOverrides,
     },
+    /// A shared link by itself (Mega, Google Drive and the like).
+    #[serde(rename_all = "camelCase")]
+    Link {
+        url: String,
+        /// What the share is called, when it is known.
+        #[serde(default)]
+        title: Option<String>,
+        #[serde(default)]
+        options: JobOverrides,
+    },
 }
 
 impl JobRequest {
@@ -556,7 +682,8 @@ impl JobRequest {
             JobRequest::Posts { options, .. }
             | JobRequest::Refs { options, .. }
             | JobRequest::Creator { options, .. }
-            | JobRequest::Search { options, .. } => options,
+            | JobRequest::Search { options, .. }
+            | JobRequest::Link { options, .. } => options,
         }
     }
 
@@ -565,7 +692,8 @@ impl JobRequest {
             JobRequest::Posts { options, .. }
             | JobRequest::Refs { options, .. }
             | JobRequest::Creator { options, .. }
-            | JobRequest::Search { options, .. } => options,
+            | JobRequest::Search { options, .. }
+            | JobRequest::Link { options, .. } => options,
         }
     }
 }
@@ -709,6 +837,10 @@ pub struct ItemView {
     pub post_id: String,
     /// The fetched files are being written into the archive.
     pub building: bool,
+    /// The outside link it is for.
+    pub link: Option<String>,
+    /// How the files behind that link are.
+    pub files: Option<Tally>,
 }
 
 pub fn compute_stats(items: &[Item]) -> JobStats {
@@ -722,6 +854,9 @@ pub fn compute_stats(items: &[Item]) -> JobStats {
             ItemStatus::Failed => s.failed += 1,
             ItemStatus::Skipped => {
                 s.skipped += 1;
+                if item.skip_reason == Some(SkipReason::Browser) {
+                    s.browser += 1;
+                }
                 if matches!(
                     item.skip_reason,
                     Some(SkipReason::Duplicate | SkipReason::Exists)

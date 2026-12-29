@@ -63,6 +63,13 @@ pub enum FetchError {
     /// reported at once, never retried.
     #[error("{0}")]
     Unusable(String),
+    /// An outside host will not give it now: said at once, and may be asked
+    /// for again later.
+    #[error("{0}")]
+    Host(String),
+    /// The server's name for the file is one the filters leave out.
+    #[error("the file is left out by the filters")]
+    Unwanted,
 }
 
 /// How long a site's media servers are skipped after they stop answering.
@@ -76,6 +83,8 @@ impl FetchError {
             | FetchError::Disk(_)
             | FetchError::Internal(_)
             | FetchError::Unusable(_)
+            | FetchError::Host(_)
+            | FetchError::Unwanted
             | FetchError::Size
             | FetchError::Incomplete { .. }
             | FetchError::ServerDown(_) => false,
@@ -92,6 +101,9 @@ impl FetchError {
         )
     }
 }
+
+/// Whether a file of this name is wanted, asked once the server says it.
+pub type NameWanted<'a> = Option<&'a (dyn Fn(&str) -> bool + Sync)>;
 
 /// Live byte counters shared between a transfer and the engine.
 #[derive(Debug, Default)]
@@ -313,7 +325,7 @@ impl Fetcher {
         progress: &Progress,
         cancel: &CancellationToken,
     ) -> Result<u64, FetchError> {
-        self.fetch_any(url, part, name, None, sizes, progress, cancel)
+        self.fetch_any(url, part, name, None, sizes, None, progress, cancel)
             .await
             .map(|(bytes, _)| bytes)
     }
@@ -330,10 +342,12 @@ impl Fetcher {
         name: &str,
         headers: &[(String, String)],
         sizes: Option<Sizes>,
+        wanted: NameWanted<'_>,
         progress: &Progress,
         cancel: &CancellationToken,
     ) -> Result<(u64, Option<String>), FetchError> {
-        self.fetch_any(url, part, name, Some(headers), sizes, progress, cancel)
+        let headers = Some(headers);
+        self.fetch_any(url, part, name, headers, sizes, wanted, progress, cancel)
             .await
     }
 
@@ -346,18 +360,19 @@ impl Fetcher {
         // Of an outside host.
         headers: Option<&[(String, String)]>,
         sizes: Option<Sizes>,
+        wanted: NameWanted<'_>,
         progress: &Progress,
         cancel: &CancellationToken,
     ) -> Result<(u64, Option<String>), FetchError> {
         let result = self
-            .fetch_if(url, part, name, headers, sizes, progress, cancel)
+            .fetch_if(url, part, name, headers, sizes, wanted, progress, cancel)
             .await
             // Not every server says it.
             .and_then(|(bytes, offered)| match sizes {
                 Some(s) if bytes > 0 && !s.allow(bytes) => Err(FetchError::Size),
                 _ => Ok((bytes, offered)),
             });
-        if matches!(result, Err(FetchError::Size)) {
+        if matches!(result, Err(FetchError::Size | FetchError::Unwanted)) {
             let _ = tokio::fs::remove_file(part).await;
             progress.total.store(0, Ordering::Relaxed);
             progress.bytes.store(0, Ordering::Relaxed);
@@ -373,6 +388,7 @@ impl Fetcher {
         name: &str,
         outside: Option<&[(String, String)]>,
         sizes: Option<Sizes>,
+        wanted: NameWanted<'_>,
         progress: &Progress,
         cancel: &CancellationToken,
     ) -> Result<(u64, Option<String>), FetchError> {
@@ -473,6 +489,10 @@ impl Fetcher {
         let wants_html = lower.ends_with(".html") || lower.ends_with(".htm");
         if html && !wants_html && (200..300).contains(&status) {
             return Err(FetchError::NotAFile);
+        }
+        let refused = |name: &String| wanted.is_some_and(|wanted| !wanted(name));
+        if (200..300).contains(&status) && offered.as_ref().is_some_and(refused) {
+            return Err(FetchError::Unwanted);
         }
         let mut append = false;
         // Of the whole file, where the answer is a piece of it.
@@ -979,6 +999,7 @@ mod tests {
                 "file.bin",
                 &[],
                 None,
+                None,
                 &progress,
                 &CancellationToken::new(),
             )
@@ -1033,10 +1054,49 @@ mod tests {
         let server = answering(rest.set_body_bytes("67890")).await;
         let (progress, cancel) = (Progress::default(), CancellationToken::new());
         let got = fetcher(0)
-            .fetch_with(&server.uri(), &part, "f", &[], None, &progress, &cancel)
+            .fetch_with(
+                &server.uri(),
+                &part,
+                "f",
+                &[],
+                None,
+                None,
+                &progress,
+                &cancel,
+            )
             .await;
         let refused = Err(FetchError::Network("resume refused, starting over".into()));
         assert_eq!(got, refused);
+        assert!(!part.exists());
+    }
+
+    /// A file whose name only the server says is left out before it is
+    /// transferred, and leaves nothing behind.
+    #[tokio::test]
+    async fn a_name_that_is_not_wanted_is_not_downloaded() {
+        let server = answering(
+            wiremock::ResponseTemplate::new(200)
+                .insert_header("content-disposition", "attachment; filename=\"layers.psd\"")
+                .set_body_bytes(b"abc".to_vec()),
+        )
+        .await;
+        let dir = tempfile::tempdir().unwrap();
+        let part = dir.path().join("f.part");
+        let no_psd = |name: &str| !name.ends_with(".psd");
+        let (progress, cancel) = (Progress::default(), CancellationToken::new());
+        let done = fetcher(0)
+            .fetch_with(
+                &server.uri(),
+                &part,
+                "file-1",
+                &[],
+                None,
+                Some(&no_psd),
+                &progress,
+                &cancel,
+            )
+            .await;
+        assert_eq!(done, Err(FetchError::Unwanted));
         assert!(!part.exists());
     }
 
@@ -1108,6 +1168,7 @@ mod tests {
                 "f.bin",
                 &headers,
                 None,
+                None,
                 &progress,
                 &CancellationToken::new(),
             )
@@ -1135,6 +1196,7 @@ mod tests {
                 &dir.path().join("f.part"),
                 "file-1",
                 &[],
+                None,
                 None,
                 &Progress::default(),
                 &CancellationToken::new(),
