@@ -1,12 +1,25 @@
-import { test as base } from '@playwright/test';
+import { expect, test as base } from '@playwright/test';
 import { CoverageReport } from 'monocart-coverage-reports';
 import { coverage } from './coverage';
 
 /**
  * Playwright's test, which also records which code of the interface ran when
- * COVERAGE is set (`pnpm test:e2e:coverage`).
+ * COVERAGE is set (`pnpm test:e2e:coverage`), and which fails on an error
+ * nobody caught, even when the page went on as if nothing had happened.
  */
-export const test = base.extend<{ recorded: void }>({
+export const test = base.extend<{ recorded: void; faultless: void }>({
+  faultless: [
+    async ({ page }, use) => {
+      const faults: string[] = [];
+      page.on('pageerror', (e) => {
+        // (The browser's own remark that it will measure again: no fault.)
+        if (!e.message.startsWith('ResizeObserver loop')) faults.push(e.stack ?? e.message);
+      });
+      await use();
+      expect(faults).toEqual([]);
+    },
+    { auto: true },
+  ],
   recorded: [
     async ({ page, baseURL }, use) => {
       if (!process.env.COVERAGE) return use();
@@ -38,4 +51,5 @@ export const test = base.extend<{ recorded: void }>({
     { auto: true },
   ],
 });
-export { expect, type Page } from '@playwright/test';
+export { expect };
+export type { Page } from '@playwright/test';

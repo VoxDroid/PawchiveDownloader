@@ -9,7 +9,7 @@
     OrganizePreview,
     OrganizeStatus,
   } from '../../lib/types';
-  import { app, fmt, t } from '../../ui/state/app.svelte';
+  import { app, fmt, isAndroid, t } from '../../ui/state/app.svelte';
   import { toast } from '../../ui/state/toasts.svelte';
   import { describeError } from '../../ui/state/errors';
   import Button from '../../ui/components/Button.svelte';
@@ -22,7 +22,7 @@
   import TextInput from '../../ui/components/TextInput.svelte';
   import VirtualList from '../../ui/components/VirtualList.svelte';
 
-  const BUSY = ['posts', 'hashing', 'applying', 'undoing'];
+  const BUSY = ['posts', 'hashing', 'applying', 'remembering', 'undoing'];
 
   /** The folder picked, or null for the download folder. */
   let source = $state<string | null>(null);
@@ -41,6 +41,10 @@
   let timer: ReturnType<typeof setTimeout> | null = null;
 
   const busy = $derived(!!status && BUSY.includes(status.phase));
+  // On Android nothing is moved: the files are only remembered.
+  const android = $derived(isAndroid());
+  /** Whether remembering would add anything. */
+  const news = $derived(!!preview && preview.newFiles + preview.newPosts > 0);
   const key = (c: { service: string; id: string }) => `${c.service}:${c.id}`;
   const creators = $derived([...(found?.creators ?? []), ...extra]);
   const chosen = $derived(creators.filter((c) => ticked.has(key(c))));
@@ -186,6 +190,7 @@
       ),
     );
   const apply = () => start(() => api.organizeApply());
+  const remember = () => start(() => api.organizeRemember());
   const undo = () => start(() => api.organizeUndo());
 
   async function cancel() {
@@ -212,6 +217,7 @@
     const { phase, current } = status!;
     if (phase === 'posts') return t('organize.readingPosts', { name: current });
     if (phase === 'hashing') return t('organize.readingFiles');
+    if (phase === 'remembering') return t('organize.remembering');
     if (phase === 'undoing') return t('organize.undoing');
     return t('organize.moving');
   });
@@ -270,10 +276,18 @@
     <div class="result">
       <p class="ok">
         <Icon name="checkCircle" />
-        {status.report.undo
-          ? t('organize.movedBack', { count: status.report.moved })
-          : t('organize.moved', { count: status.report.moved })}
+        {status.report.rememberOnly
+          ? t('organize.remembered', { count: status.report.remembered.files })
+          : status.report.undo
+            ? t('organize.movedBack', { count: status.report.moved })
+            : t('organize.moved', { count: status.report.moved })}
       </p>
+      {#if !status.report.rememberOnly && status.report.remembered.files}
+        <p>{t('organize.remembered', { count: status.report.remembered.files })}</p>
+      {/if}
+      {#if status.report.remembered.posts}
+        <p>{t('organize.rememberedPosts', { count: status.report.remembered.posts })}</p>
+      {/if}
       {#if status.report.failedCount}
         <p class="warn">
           <Icon name="warning" />{t('organize.failed', { count: status.report.failedCount })}
@@ -290,29 +304,38 @@
         {/if}
       {/if}
       <div class="actions">
-        {#if status.undo && !status.report.undo}
+        {#if status.undo && !status.report.undo && !status.report.rememberOnly}
           <Button icon="retry" onclick={() => (confirming = 'undo')}>{t('organize.undo')}</Button>
         {/if}
         <Button variant="ghost" onclick={() => void startOver()}>{t('organize.again')}</Button>
       </div>
     </div>
   {:else if status?.phase === 'ready' && preview}
-    <p class="faint">{t('organize.target', { folder: preview.target })}</p>
+    {@const unknown = {
+      value: fmt.number(preview.unknown),
+      label: t('organize.unknown'),
+      hint: t('organize.unknownHint'),
+    }}
+    {#if !android}
+      <p class="faint">{t('organize.target', { folder: preview.target })}</p>
+    {/if}
     <Numbers
-      items={[
-        { value: fmt.number(preview.moves.length), label: t('organize.toMove') },
-        { value: fmt.number(preview.inPlace), label: t('organize.inPlace') },
-        {
-          value: fmt.number(preview.unknown),
-          label: t('organize.unknown'),
-          hint: t('organize.unknownHint'),
-        },
-        {
-          value: fmt.number(preview.duplicates),
-          label: t('organize.duplicates'),
-          hint: t('organize.duplicatesHint'),
-        },
-      ]}
+      items={android
+        ? [
+            { value: fmt.number(preview.recognised), label: t('organize.recognized') },
+            { value: fmt.number(preview.newFiles), label: t('organize.newToApp') },
+            unknown,
+          ]
+        : [
+            { value: fmt.number(preview.moves.length), label: t('organize.toMove') },
+            { value: fmt.number(preview.inPlace), label: t('organize.inPlace') },
+            unknown,
+            {
+              value: fmt.number(preview.duplicates),
+              label: t('organize.duplicates'),
+              hint: t('organize.duplicatesHint'),
+            },
+          ]}
     />
     {#each preview.creators.filter((c) => c.error) as c (key(c))}
       <p class="warn">
@@ -322,7 +345,15 @@
         })}
       </p>
     {/each}
-    {#if preview.moves.length === 0}
+    {#if android}
+      {#if !news}
+        <Empty
+          compact
+          icon="checkCircle"
+          title={preview.recognised ? t('organize.allKnown') : t('organize.nothingRecognized')}
+        />
+      {/if}
+    {:else if preview.moves.length === 0}
       <Empty
         compact
         icon="checkCircle"
@@ -362,6 +393,17 @@
         </VirtualList>
       </div>
     {/if}
+    {#if news}
+      <div class="news">
+        {#if preview.newFiles}
+          <p>{t('organize.newFiles', { count: preview.newFiles })}</p>
+        {/if}
+        {#if preview.newPosts}
+          <p>{t('organize.newPosts', { count: preview.newPosts })}</p>
+        {/if}
+        <p class="faint">{t('organize.rememberHint')}</p>
+      </div>
+    {/if}
     {#if preview.unknownExamples.length}
       <details class="unknown">
         <summary>{t('organize.showUnknown')}</summary>
@@ -373,7 +415,7 @@
       </details>
     {/if}
     <div class="actions">
-      {#if preview.moves.length}
+      {#if preview.moves.length && !android}
         <Button
           variant="primary"
           icon="rename"
@@ -381,6 +423,17 @@
           onclick={() => (confirming = 'apply')}
         >
           {t('organize.apply', { count: preview.moves.length })}
+        </Button>
+      {/if}
+      {#if news}
+        {@const alone = android || !preview.moves.length}
+        <Button
+          variant={alone ? 'primary' : 'secondary'}
+          icon="database"
+          loading={starting}
+          onclick={remember}
+        >
+          {alone ? t('organize.remember') : t('organize.rememberOnly')}
         </Button>
       {/if}
       <Button variant="ghost" disabled={starting} onclick={() => void startOver()}>
@@ -394,23 +447,27 @@
         <span class="mono truncate" data-tip={source ?? app.settings.downloadDir}>
           {source ?? app.settings.downloadDir}
         </span>
-        <span class="buttons">
-          <Button size="sm" onclick={chooseFolder}>{t('settings.change')}</Button>
-          {#if source}
-            <Button
-              size="sm"
-              variant="ghost"
-              onclick={() => {
-                source = null;
-                found = null;
-              }}
-            >
-              {t('organize.useDownloads')}
-            </Button>
-          {/if}
-        </span>
+        {#if !android}
+          <span class="buttons">
+            <Button size="sm" onclick={chooseFolder}>{t('settings.change')}</Button>
+            {#if source}
+              <Button
+                size="sm"
+                variant="ghost"
+                onclick={() => {
+                  source = null;
+                  found = null;
+                }}
+              >
+                {t('organize.useDownloads')}
+              </Button>
+            {/if}
+          </span>
+        {/if}
       </div>
-      <p class="faint">{t('organize.target', { folder: app.settings.downloadDir })}</p>
+      {#if !android}
+        <p class="faint">{t('organize.target', { folder: app.settings.downloadDir })}</p>
+      {/if}
     </div>
 
     {#if status?.phase === 'cancelled' || (status?.phase === 'failed' && status.error)}
@@ -505,6 +562,9 @@
       ? t('organize.undoConfirm', { count: status?.undo?.files ?? 0 })
       : t('organize.confirmBody')}
   </p>
+  {#if news && confirming !== 'undo'}
+    <p>{t('organize.confirmRemember')}</p>
+  {/if}
 </Dialog>
 
 <style>
@@ -727,5 +787,9 @@
   .result {
     display: grid;
     gap: 10px;
+  }
+  .news {
+    display: grid;
+    gap: 4px;
   }
 </style>

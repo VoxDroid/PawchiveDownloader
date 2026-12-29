@@ -332,7 +332,7 @@
           {
             "icon": "grid",
             "title": "Library",
-            "body": "An offline gallery of everything in your download folders, by creator and post: search, slideshow, zoom, full screen, videos with seeking. Nothing online."
+            "body": "An offline gallery of everything in your download folders, by creator and post, also what is in its ZIPs and comics: slideshow, zoom, full screen, videos with seeking. The search looks into names, tags and the texts of your posts, and what is new is marked. Nothing online."
           },
           {
             "icon": "history",
@@ -387,7 +387,7 @@
           {
             "icon": "restore",
             "title": "Backup",
-            "body": "Settings, watchlist, favorites and history in one file, restored on another computer."
+            "body": "Settings, watchlist, favorites, history and the record of what you downloaded in one file, restored on another computer or phone. Copy your download folder along, and what is in it isn't downloaded again."
           },
           {
             "icon": "tray",
@@ -721,6 +721,10 @@
       {
         "q": "Where are my settings kept?",
         "a": "In the app's own folder on your device, in one SQLite library. With a `data` folder next to the program, everything stays there instead."
+      },
+      {
+        "q": "Can I move to a new computer or phone?",
+        "a": "Yes. Save a backup in Settings, copy your download folder to the new device, and restore the backup there. What is in the folder isn't downloaded again. Without a backup, the Tools page recognizes the files you brought along by their content, though not ZIPs and comics."
       }
     ]
   },

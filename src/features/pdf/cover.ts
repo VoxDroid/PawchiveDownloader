@@ -3,7 +3,8 @@ import type { PdfPaper } from '../../lib/types';
 const WIDTH = 1000;
 const SIDE = 90;
 const HEIGHTS: Record<PdfPaper, number> = { picture: 1414, a4: 1414, letter: 1294 };
-const FONT = '"Segoe UI", Roboto, "Noto Sans", "Noto Sans CJK JP", system-ui, sans-serif';
+const FONT =
+  '"Segoe UI", Roboto, "Noto Sans", "Noto Sans CJK JP", system-ui, sans-serif, "PDL CJK"';
 
 /** Breaks a text into lines no wider than `room`, between words if it can. */
 export function linesOf(text: string, room: number, width: (text: string) => number): string[] {
@@ -29,7 +30,7 @@ export function linesOf(text: string, room: number, width: (text: string) => num
 
 /**
  * Draws a title page and gives it as a picture (PNG, base64). Here and not in
- * the app: the system's fonts have the letters of every language.
+ * the app: the page's fonts have the letters of every language.
  */
 export function drawCover(title: string, facts: string[], paper: PdfPaper): string {
   const canvas = document.createElement('canvas');

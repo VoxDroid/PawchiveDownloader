@@ -15,6 +15,7 @@ use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 use crate::logs::Logger;
+use crate::naming::template::parse_date;
 use crate::net::limiter::Cancelled;
 use crate::net::throttle::Throttle;
 use crate::pawchive::client::{ApiError, PawchiveClient, Repeats};
@@ -107,7 +108,15 @@ const QUEUE_READS: u32 = 5;
 /// macOS and Android's shared storage, where `A.png` and `a.png` are the same
 /// file.
 fn fold(path: &Path) -> String {
-    fold_as(Names::HERE, &path.to_string_lossy())
+    let key = fold_as(Names::HERE, &path.to_string_lossy());
+    #[cfg(target_os = "macos")]
+    {
+        use unicode_normalization::UnicodeNormalization;
+        if !key.is_ascii() {
+            return key.nfc().collect();
+        }
+    }
+    key
 }
 
 /// How this system tells two file names apart.
@@ -494,6 +503,18 @@ enum Whose {
     /// What is there has to be looked at: nobody remembers it, or it seems to
     /// be the very same file.
     Unknown,
+}
+
+/// What the Library remembers of a post besides its files.
+fn words_of(post: &Post) -> crate::words::Words {
+    let posted = parse_date(post.published.as_deref());
+    crate::words::Words {
+        post: post_key(&post.service, &post.creator_id, &post.id),
+        title: post.title.clone(),
+        posted: posted.map(|at| at.timestamp_millis()),
+        tags: post.tags.clone(),
+        ..Default::default()
+    }
 }
 
 /// Whether a file nobody remembers is the one this item would save. One that
@@ -1351,6 +1372,11 @@ impl Engine {
             .map(|r| (r.service.clone(), r.creator_id.clone(), r.post_id.clone()))
             .collect();
         let mut ids: HashSet<String> = job.items.iter().map(|i| i.id.clone()).collect();
+        if self.settings.read().record_history {
+            // (Only the search and the titles of the Library go by it.)
+            let words = posts.iter().map(|(post, _)| words_of(post)).collect();
+            let _ = self.store.index.note_posts(words);
+        }
         for (post, indexes) in posts {
             if !planned.insert((
                 post.service.clone(),
@@ -2163,6 +2189,38 @@ impl Engine {
         progress: &Arc<Progress>,
     ) -> Outcome {
         seam!("run-item", options.download_dir);
+        // Check both the plan and any previously reserved absolute name.
+        // Do SMB lookups outside the queue lock, before conflict/skip checks.
+        #[cfg(target_os = "macos")]
+        let adjusted =
+            if !item.path.is_ascii() || item.target.as_ref().is_some_and(|t| !t.is_ascii()) {
+                let root = PathBuf::from(&options.download_dir);
+                let path = item.path.clone();
+                let target = item.target.clone();
+                let lookup = tokio::task::spawn_blocking(move || {
+                    super::unicode_path::paths(&root, &path, target.as_deref())
+                })
+                .await;
+                match lookup {
+                    Ok(Ok((path, target))) if path != item.path || target != item.target => {
+                        let mut local = item.clone();
+                        local.path = path;
+                        local.target = target;
+                        self.with_item(job_id, &item.id, |stored| {
+                            stored.path.clone_from(&local.path);
+                            stored.target.clone_from(&local.target);
+                        });
+                        Some(local)
+                    }
+                    Ok(Ok(_)) => None,
+                    Ok(Err(e)) => return Outcome::Failed(FetchError::Disk(e.to_string())),
+                    Err(e) => return Outcome::Failed(FetchError::Disk(e.to_string())),
+                }
+            } else {
+                None
+            };
+        #[cfg(target_os = "macos")]
+        let item = adjusted.as_ref().unwrap_or(item);
         if self.is_there_by_now(job_id, item, options) {
             return Outcome::Skipped(SkipReason::Duplicate);
         }

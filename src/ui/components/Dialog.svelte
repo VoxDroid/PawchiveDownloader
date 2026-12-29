@@ -15,6 +15,8 @@
     busy?: boolean;
     onconfirm?: () => void;
     oncancel: () => void;
+    /** Instead of "Cancel", where there is nothing to call off. */
+    cancelLabel?: string;
     /** An optional middle action, between Cancel and the main one. */
     secondaryLabel?: string;
     onsecondary?: () => void;
@@ -31,6 +33,7 @@
     busy = false,
     onconfirm,
     oncancel,
+    cancelLabel,
     secondaryLabel,
     onsecondary,
     children,
@@ -79,7 +82,7 @@
     <h2>{title}</h2>
     {#if children}<div class="body">{@render children()}</div>{/if}
     <div class="actions">
-      <Button variant="ghost" onclick={oncancel}>{t('common.cancel')}</Button>
+      <Button variant="ghost" onclick={oncancel}>{cancelLabel ?? t('common.cancel')}</Button>
       {#if onsecondary}
         <Button variant="secondary" onclick={onsecondary}>{secondaryLabel}</Button>
       {/if}

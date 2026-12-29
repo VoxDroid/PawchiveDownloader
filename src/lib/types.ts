@@ -454,6 +454,8 @@ export interface MediaFile {
   size: number;
   path: string;
   at: number;
+  /** The ZIP or comic it is in. */
+  archive?: string;
   /** Demo backend only: where to show it from. */
   demo?: { src: string; thumb: string };
 }
@@ -497,6 +499,18 @@ export interface Gallery {
   videos: number;
   bytes: number;
   missing: number;
+}
+
+/** For each word asked for, the posts that have it in their texts or tags. */
+export interface WordHits {
+  words: string[];
+  posts: string[][];
+}
+
+/** Where in a post the words were found. */
+export interface FoundIn {
+  tags: string[];
+  text: string | null;
 }
 
 export interface BridgePairing {
@@ -766,7 +780,22 @@ export interface OrganizeFound {
 }
 
 export type OrganizePhase =
-  'idle' | 'posts' | 'hashing' | 'ready' | 'applying' | 'undoing' | 'done' | 'failed' | 'cancelled';
+  | 'idle'
+  | 'posts'
+  | 'hashing'
+  | 'ready'
+  | 'applying'
+  | 'remembering'
+  | 'undoing'
+  | 'done'
+  | 'failed'
+  | 'cancelled';
+
+/** Files and posts the library did not know before. */
+export interface Remembered {
+  files: number;
+  posts: number;
+}
 
 export interface OrganizeReport {
   moved: number;
@@ -776,6 +805,9 @@ export interface OrganizeReport {
   failedCount: number;
   /** The run moved files back (an undo). */
   undo: boolean;
+  remembered: Remembered;
+  /** The run only remembered files: nothing was to be moved. */
+  rememberOnly: boolean;
 }
 
 export interface OrganizeStatus {
@@ -809,7 +841,24 @@ export interface OrganizePreview {
   duplicates: number;
   unknown: number;
   unknownExamples: string[];
+  /** Files whose content a post of these creators has. */
+  recognised: number;
+  /** What only remembering them would add. */
+  newFiles: number;
+  newPosts: number;
   creators: Array<OrganizeCreator & { posts: number; error: string | null }>;
+}
+
+/** What restoring a backup added. */
+export interface RestoreReport {
+  watch: number;
+  favorites: number;
+  history: number;
+  /** Downloaded files the backup names, and those found in the download folder. */
+  files: number;
+  found: number;
+  /** Posts that count as downloaded now. */
+  posts: number;
 }
 
 export interface LibraryCheck {

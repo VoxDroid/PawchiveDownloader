@@ -59,7 +59,11 @@ test('on Android, desktop features are not explained', async ({ page }) => {
   const all = await page.locator('.topic').count();
   await answer(page, { storage_access: { value: true } });
   await open(page, '/?platform=android#help', 'Help');
-  await expect(page.locator('.topic')).toHaveCount(all - 3);
+  await expect(page.locator('.topic')).toHaveCount(all - 2);
+  // Organizing is there as what Android does of it: remembering files.
+  await expect(topic(page, 'Organizing files you already have')).toHaveCount(0);
+  await topic(page, 'Files you brought along').click();
+  await expect(bodies(page).last()).toContainText('Nothing is moved, renamed or changed.');
 });
 
 test('what to do about trouble leads to connection help', async ({ page }) => {

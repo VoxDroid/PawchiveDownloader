@@ -4,7 +4,12 @@
 
 use std::path::{Path, PathBuf};
 
-use pawchive_downloader_lib::gallery::{serve_file, Served};
+use pawchive_downloader_lib::gallery::{self, Served};
+use pawchive_downloader_lib::inside::Media;
+
+fn serve_file(path: impl AsRef<Path>, range: Option<&str>) -> Served {
+    gallery::serve_file(&Media::file(path.as_ref()), range)
+}
 
 const MIB: u64 = 1024 * 1024;
 /// One answer of a video when it is read in parts (gallery::CHUNK).
@@ -195,9 +200,9 @@ fn big_answers_at_once() {
 #[test]
 fn missing_or_shrinking_files_fail_cleanly() {
     let dir = tempfile::tempdir().unwrap();
-    assert_eq!(serve_file(&dir.path().join("gone.png"), None).status, 404);
+    assert_eq!(serve_file(dir.path().join("gone.png"), None).status, 404);
     assert_eq!(
-        serve_file(&dir.path().join("gone.mp4"), Some("bytes=0-")).status,
+        serve_file(dir.path().join("gone.mp4"), Some("bytes=0-")).status,
         404
     );
     let empty = sparse(dir.path(), "empty.png", 0);

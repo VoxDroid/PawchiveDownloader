@@ -24,6 +24,7 @@ use tauri_plugin_notification::Notification;
 use tauri_plugin_opener::Opener;
 
 use crate::core::Core;
+use crate::inside::Media;
 use crate::jobs::engine::Hooks;
 use crate::jobs::model::{Job, JobStatus};
 use crate::store::records::HistoryEntry;
@@ -786,9 +787,9 @@ fn thumbnails_at_once() -> usize {
 
 /// Makes the thumbnail of a recorded image unless it exists; true when it is
 /// there afterwards.
-pub async fn ensure_thumbnail(core: &Arc<Core>, hash: &str, path: &std::path::Path) -> bool {
+pub async fn ensure_thumbnail(core: &Arc<Core>, hash: &str, media: &Media) -> bool {
     use crate::gallery;
-    if !gallery::can_thumbnail(path) {
+    if !gallery::can_thumbnail(media.name()) {
         return false;
     }
     let dest = gallery::thumb_path(&core.data_dir.join("thumbs"), hash);
@@ -802,21 +803,43 @@ pub async fn ensure_thumbnail(core: &Arc<Core>, hash: &str, path: &std::path::Pa
     }
     #[cfg(target_os = "android")]
     let made = {
-        let video = gallery::kind_of(path) == Some(gallery::MediaKind::Video);
+        // (A video is read where it is, also in an archive: it can be larger
+        // than the memory, and than the room left for a copy.)
+        let part = match media.piece.as_ref().map(|p| (p.at, p.size)) {
+            Some((crate::inside::At::Byte(first), size)) => (first, size),
+            _ => (0, 0),
+        };
+        let size = gallery::THUMB_SIZE;
         Ok::<_, String>(
-            crate::android::make_thumbnail(path, &dest, gallery::THUMB_SIZE, video).await,
+            if gallery::kind_of(media.name()) == Some(gallery::MediaKind::Video) {
+                crate::android::video_thumbnail(&media.path, part, &dest, size).await
+            } else {
+                match on_disk(core, media).await {
+                    Some(file) => crate::android::make_thumbnail(&file.path, &dest, size).await,
+                    None => Err("it cannot be read".into()),
+                }
+            },
         )
     };
     #[cfg(not(target_os = "android"))]
     let made = {
-        let (src, out) = (path.to_path_buf(), dest.clone());
+        let (src, out) = (media.clone(), dest.clone());
         tauri::async_runtime::spawn_blocking(move || gallery::make_thumbnail(&src, &out)).await
     };
     if let Ok(Err(e)) = made {
         core.log
-            .debug(format!("No thumbnail for {}: {e}", path.display()));
+            .debug(format!("No thumbnail for {}: {e}", media.name().display()));
     }
     dest.exists()
+}
+
+/// Android's decoders read files only.
+#[cfg(target_os = "android")]
+async fn on_disk(core: &Arc<Core>, media: &Media) -> Option<crate::inside::OnDisk> {
+    let (folder, media) = (core.data_dir.join("thumbs"), media.clone());
+    tauri::async_runtime::spawn_blocking(move || media.on_disk(&folder).ok())
+        .await
+        .ok()?
 }
 
 /// Thumbnails the page is waiting for right now.
@@ -824,27 +847,69 @@ static ASKED: AtomicUsize = AtomicUsize::new(0);
 
 /// Makes the Library's missing thumbnails in the background, newest first,
 /// one at a time, so scrolling finds them ready. Only one runs at a time.
-pub fn warm_thumbnails(core: Arc<Core>, files: Vec<(String, std::path::PathBuf)>) {
+pub fn warm_thumbnails(core: Arc<Core>, files: Vec<(String, Media)>) {
     static WARMING: AtomicBool = AtomicBool::new(false);
-    let dir = core.data_dir.join("thumbs");
-    let todo: Vec<_> = files
-        .into_iter()
-        .filter(|(hash, path)| {
-            crate::gallery::can_thumbnail(path) && !crate::gallery::thumb_path(&dir, hash).exists()
-        })
-        .collect();
-    if todo.is_empty() || WARMING.swap(true, Ordering::SeqCst) {
+    if files.is_empty() || WARMING.swap(true, Ordering::SeqCst) {
         return;
     }
+    let dir = core.data_dir.join("thumbs");
+    // (One look at the folder, not one for each of thousands of files.)
+    let missing = move || {
+        let there = std::fs::read_dir(&dir).into_iter().flatten().flatten();
+        let there: std::collections::HashSet<_> = there.map(|e| e.file_name()).collect();
+        let made = |hash: &str| {
+            let path = crate::gallery::thumb_path(&dir, hash);
+            path.file_name().is_some_and(|name| there.contains(name))
+        };
+        let missing = |(hash, media): &(String, Media)| {
+            crate::gallery::can_thumbnail(media.name()) && !made(hash)
+        };
+        files.into_iter().filter(missing).collect::<Vec<_>>()
+    };
     tauri::async_runtime::spawn(async move {
-        for (hash, path) in todo {
+        let todo = tauri::async_runtime::spawn_blocking(missing).await;
+        for (hash, media) in todo.unwrap_or_default() {
             // The ones on screen first: they are what someone waits for.
             while ASKED.load(Ordering::SeqCst) > 0 {
                 tokio::time::sleep(Duration::from_millis(100)).await;
             }
-            ensure_thumbnail(&core, &hash, &path).await;
+            ensure_thumbnail(&core, &hash, &media).await;
         }
         WARMING.store(false, Ordering::SeqCst);
+    });
+}
+
+/// Reads the texts of the Library's posts in the background, for its search,
+/// and tells the page when there were new ones. Only one reads at a time: the
+/// newest list that comes meanwhile is read after it.
+pub fn learn_words<R: Runtime>(
+    app: AppHandle<R>,
+    core: Arc<Core>,
+    texts: Vec<(String, crate::gallery::Found)>,
+) {
+    {
+        let mut reading = core.reading.lock();
+        if reading.busy {
+            reading.next = Some(texts);
+            return;
+        }
+        reading.busy = true;
+    }
+    tauri::async_runtime::spawn(async move {
+        let mut next = Some(texts);
+        while let Some(texts) = next {
+            let of = Arc::clone(&core);
+            let learn = move || crate::words::learn(&of.store.index, &texts);
+            let learned = tauri::async_runtime::spawn_blocking(learn).await;
+            {
+                let mut reading = core.reading.lock();
+                next = reading.next.take();
+                reading.busy = next.is_some();
+            }
+            if learned.unwrap_or(false) {
+                emit(&app, "library-words", &());
+            }
+        }
     });
 }
 
@@ -911,7 +976,7 @@ async fn serve_media(
     if !gallery::is_hash(&hash) {
         return missing();
     }
-    let Some(path) = core.media_path(&hash) else {
+    let Some(media) = core.media_of(&hash) else {
         return missing();
     };
     let thumb = request
@@ -920,7 +985,7 @@ async fn serve_media(
         .is_some_and(|q| q.split('&').any(|p| p == "thumb=1"));
     if thumb {
         ASKED.fetch_add(1, Ordering::SeqCst);
-        let made = ensure_thumbnail(&core, &hash, &path).await;
+        let made = ensure_thumbnail(&core, &hash, &media).await;
         ASKED.fetch_sub(1, Ordering::SeqCst);
         if made {
             let dest = gallery::thumb_path(&core.data_dir.join("thumbs"), &hash);
@@ -935,16 +1000,19 @@ async fn serve_media(
     // A phone has neither the memory for a whole big picture in the web view
     // nor, in a grid, for the file itself where a thumbnail failed.
     #[cfg(target_os = "android")]
-    if gallery::kind_of(&path) == Some(gallery::MediaKind::Image) {
-        if !gallery::is_animated(&path) {
-            if let Some(copy) = crate::android::view_copy(&path, &hash).await {
-                return tauri::async_runtime::spawn_blocking(move || gallery::serve_thumb(&copy))
-                    .await
-                    .unwrap_or_else(|_| missing());
+    if gallery::kind_of(media.name()) == Some(gallery::MediaKind::Image) {
+        if let Some(file) = on_disk(&core, &media).await {
+            if !gallery::is_animated(&file.path) {
+                if let Some(copy) = crate::android::view_copy(&file.path, &hash).await {
+                    let serve = move || gallery::serve_thumb(&copy);
+                    return tauri::async_runtime::spawn_blocking(serve)
+                        .await
+                        .unwrap_or_else(|_| missing());
+                }
             }
         }
         const MOST: u64 = 48 * 1024 * 1024;
-        let len = std::fs::metadata(&path).map_or(0, |m| m.len());
+        let len = media.size().unwrap_or(0);
         if len > if thumb { MOST / 12 } else { MOST } {
             return gallery::Served {
                 status: 413,
@@ -961,8 +1029,8 @@ async fn serve_media(
         .and_then(|v| v.to_str().ok())
         .map(str::to_string);
     tauri::async_runtime::spawn_blocking(move || {
-        seam!("serve-file", path.display());
-        gallery::serve_file(&path, range.as_deref())
+        seam!("serve-file", media.path.display());
+        gallery::serve_file(&media, range.as_deref())
     })
     .await
     .unwrap_or_else(|_| missing())
@@ -1431,8 +1499,8 @@ mod tests {
         let dest = crate::gallery::thumb_path(&rig.core.data_dir.join("thumbs"), &hash);
         let all = thumbnails_at_once() as u32;
         let turns = block(thumbnailing().acquire_many(all)).unwrap();
-        let gone = std::path::Path::new("gone.png");
-        let mut asked = Box::pin(ensure_thumbnail(&rig.core, &hash, gone));
+        let gone = Media::file("gone.png");
+        let mut asked = Box::pin(ensure_thumbnail(&rig.core, &hash, &gone));
         // It has begun, and waits for its turn.
         let early = async { tokio::time::timeout(Duration::from_millis(1), &mut asked).await };
         assert!(block(early).is_err());
@@ -1618,6 +1686,33 @@ mod tests {
     }
 
     #[test]
+    fn the_words_of_the_library_are_read_by_one_at_a_time() {
+        let rig = rig();
+        let told = events(&rig.app, "library-words");
+        let path = rig.dir.path().join("content.txt");
+        std::fs::write(&path, "Pines").unwrap();
+        let texts = || {
+            let look = crate::gallery::look(&[rig.dir.path().to_path_buf()]).texts;
+            look.into_iter()
+                .map(|f| ("p:1:1".to_string(), f))
+                .collect::<Vec<_>>()
+        };
+        let learn = |texts| learn_words(rig.app.handle().clone(), Arc::clone(&rig.core), texts);
+        // Another list is being read: only the last that came is read after.
+        rig.core.reading.lock().busy = true;
+        learn(vec![]);
+        learn(texts());
+        assert!(told.recv_timeout(Duration::from_millis(100)).is_err());
+        assert_eq!(rig.core.reading.lock().next.as_ref().unwrap().len(), 1);
+        rig.core.reading.lock().busy = false;
+        learn(vec![]);
+        assert!(told.recv_timeout(Duration::from_secs(20)).is_ok());
+        wait_until("the end", || !rig.core.reading.lock().busy);
+        assert_eq!(rig.core.store.index.with_word("pines").len(), 1);
+        assert!(told.try_recv().is_err());
+    }
+
+    #[test]
     fn a_header_that_cannot_be_sent_gives_an_empty_answer() {
         let response = answer(crate::gallery::Served {
             status: 206,
@@ -1637,11 +1732,14 @@ mod tests {
         let (text, text_path) = record(&rig.core, rig.dir.path(), "note.txt", b"text");
         let thumb =
             |hash: &str| crate::gallery::thumb_path(&rig.core.data_dir.join("thumbs"), hash);
-        // In the background, for what is missing and can be made.
+        // In the background, for what is missing and can be made. (One is there.)
+        let there = thumb(&"0".repeat(64));
+        std::fs::create_dir_all(there.parent().unwrap()).unwrap();
+        std::fs::write(there, b"-").unwrap();
         let todo = vec![
-            (bad.clone(), bad_path.clone()),
-            (text.clone(), text_path.clone()),
-            (good.clone(), good_path.clone()),
+            (bad.clone(), Media::file(&bad_path)),
+            (text.clone(), Media::file(&text_path)),
+            (good.clone(), Media::file(&good_path)),
         ];
         // Not while someone waits for one on the screen.
         ASKED.fetch_add(1, Ordering::SeqCst);
@@ -1657,9 +1755,21 @@ mod tests {
             thumb(&good).exists()
         });
         assert!(!thumb(&text).exists());
-        assert!(block(ensure_thumbnail(&rig.core, &good, &good_path)));
-        assert!(!block(ensure_thumbnail(&rig.core, &text, &text_path)));
-        assert!(!block(ensure_thumbnail(&rig.core, &bad, &bad_path)));
+        assert!(block(ensure_thumbnail(
+            &rig.core,
+            &good,
+            &Media::file(&good_path)
+        )));
+        assert!(!block(ensure_thumbnail(
+            &rig.core,
+            &text,
+            &Media::file(&text_path)
+        )));
+        assert!(!block(ensure_thumbnail(
+            &rig.core,
+            &bad,
+            &Media::file(&bad_path)
+        )));
         assert!(rig
             .core
             .log

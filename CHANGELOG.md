@@ -6,6 +6,53 @@ All notable changes to Pawchive Downloader. The format follows
 
 ## [Unreleased]
 
+## [2.6.0] - 2026-12-29
+
+### Added
+
+- **Comics and ZIPs in the Library**: the pictures and videos in the archives the
+  app makes, and in any CBZ, show like those of other posts. They can be zoomed,
+  played and put in a PDF, and nothing is unpacked. Archives a creator shared stay
+  files of their post.
+- **Search in texts and tags**: the search of the Library also finds words in the
+  texts and comments saved with its posts and in their tags, and shows the line they
+  are in. It works in every language and without a connection. Tags are found for
+  posts downloaded from now on, and for older ones that are comics or were saved
+  with their details (`post.json`).
+- The Library can be sorted by the day posts were **posted**, and marks what came
+  since you last looked as **new**.
+- **Moving to another computer or phone.** "Organize downloaded files" can now
+  also just remember the files where they are, without moving or changing any: the
+  app then knows them, and posts that have all of their files count as
+  downloaded. A run of moves remembers the files that were in their places
+  already. On Android, where nothing is moved, the tool is on the Tools page as
+  "Files you brought along". (ZIPs and comics are not recognized this way: a backup
+  has them.)
+- **A backup has the record of what you downloaded**: downloaded files and
+  their copies, downloaded posts, which texts were saved and what you opened.
+  Copy your download folder over, then restore: the app says how many of the
+  files it found. A file is taken only when it is there, a record that is right
+  is never replaced, and older versions can still read the backup.
+
+### Changed
+
+- Posts downloaded from now on have the title and day of the site in the Library,
+  with every letter: a folder cannot have a ":" in its name. (While the download
+  history is kept; "Forget downloaded files" clears them, too.)
+- A very large Library opens many times faster, and takes much less memory: with
+  200,000 files it was put together in seconds instead of almost a minute.
+- A search in the Library lists the creators whose posts it found.
+
+### Fixed
+
+- On Android with an outdated system web view, the title and the open page's icon
+  could not be seen in light themes.
+- On a Linux without a font for them, names and texts in Japanese, Korean and
+  Chinese were empty boxes. The Linux app has its own font for them now.
+- On macOS, a download into a shared folder (SMB) that keeps accents or kana marks
+  in another spelling goes on in the folder that is there, instead of failing with
+  "File exists". Thanks to k2rr.
+
 ## [2.5.0] - 2026-12-26
 
 ### Added
@@ -1268,7 +1315,8 @@ The first version of the desktop app, a private test build.
   and component tests, Playwright interface tests; CI on Windows, macOS and
   Linux.
 
-[Unreleased]: https://github.com/VoxDroid/PawchiveDownloader/compare/v2.5.0...HEAD
+[Unreleased]: https://github.com/VoxDroid/PawchiveDownloader/compare/v2.6.0...HEAD
+[2.6.0]: https://github.com/VoxDroid/PawchiveDownloader/compare/v2.5.0...v2.6.0
 [2.5.0]: https://github.com/VoxDroid/PawchiveDownloader/compare/v2.4.0...v2.5.0
 [2.4.0]: https://github.com/VoxDroid/PawchiveDownloader/compare/v2.3.0...v2.4.0
 [2.3.0]: https://github.com/VoxDroid/PawchiveDownloader/compare/v2.2.0...v2.3.0

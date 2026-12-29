@@ -1,0 +1,8 @@
+/* Japanese, Korean and Chinese for a Linux without such a font (see
+   vite.config.ts, which adds this to the Linux app only). */
+@font-face {
+  font-family: 'PDL CJK';
+  src: url('../fonts/cjk.woff2') format('woff2');
+  font-weight: 500;
+  font-display: block;
+}

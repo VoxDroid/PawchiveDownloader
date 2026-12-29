@@ -12,6 +12,7 @@ use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
 
+use crate::inside::Media;
 use crate::jobs::transfer::{disk_words, numbered};
 use crate::naming::sanitize::sanitize_segment;
 use crate::organize::rename_new;
@@ -158,13 +159,13 @@ fn with_free<T>(
     }
 }
 
-fn read(path: &Path) -> Result<Vec<u8>, String> {
+fn read(picture: &Media) -> Result<Vec<u8>, String> {
     let text = |e: std::io::Error| e.to_string();
-    let length = std::fs::metadata(path).map_err(text)?.len();
+    let length = picture.size().map_err(text)?;
     if length > LARGEST_PICTURE {
         return Err("too large".into());
     }
-    crate::gallery::read_exactly(path, 0, length).map_err(text)
+    picture.read(0, length).map_err(text)
 }
 
 fn cover_of(chapter: &Chapter) -> Option<Picture> {
@@ -218,7 +219,7 @@ impl Maker {
 
     /// Makes the PDFs. `find` says where a picture is. Blocking: run it off
     /// the async threads.
-    pub fn run(&self, request: &Request, find: impl Fn(&str) -> Option<PathBuf>) {
+    pub fn run(&self, request: &Request, find: impl Fn(&str) -> Option<Media>) {
         /// Also a run that broke off is over.
         struct Over<'a>(&'a Maker);
         impl Drop for Over<'_> {
@@ -263,7 +264,7 @@ impl Maker {
         document: &Document,
         request: &Request,
         folder: &Path,
-        find: impl Fn(&str) -> Option<PathBuf>,
+        find: impl Fn(&str) -> Option<Media>,
     ) -> Result<(), End> {
         let cancel = self.cancel.lock().clone();
         let name = sanitize_segment(&document.name, "Pictures");
@@ -282,17 +283,17 @@ impl Maker {
                 if cancel.is_cancelled() {
                     return Err(End::Stopped);
                 }
-                let path = find(id);
-                let ready = match &path {
-                    Some(path) => {
-                        seam!("pdf", path.display());
-                        read(path).and_then(|file| prepare(file, request.smaller))
+                let picture = find(id);
+                let ready = match &picture {
+                    Some(picture) => {
+                        seam!("pdf", picture.name().display());
+                        read(picture).and_then(|file| prepare(file, request.smaller))
                     }
                     None => Err("missing".into()),
                 };
                 self.status.lock().done += 1;
                 let Ok(ready) = ready else {
-                    self.leave_out(path.map_or(id.clone(), |p| p.display().to_string()));
+                    self.leave_out(picture.map_or(id.clone(), |p| p.name().display().to_string()));
                     continue;
                 };
                 let full = |w: &Out| w.pages() >= split || w.written() >= LARGEST;
@@ -407,7 +408,7 @@ mod tests {
             assert!(self.maker.begin(request, &self.out()));
             assert!(!self.maker.begin(request, &self.out()));
             self.maker.run(request, |id| {
-                (id != "unknown").then(|| self.dir.path().join(id))
+                (id != "unknown").then(|| Media::file(self.dir.path().join(id)))
             });
             self.maker.status()
         }
@@ -589,7 +590,8 @@ mod tests {
                 goes.lock().recv().unwrap();
             });
             let run = threads.spawn(|| {
-                desk.maker.run(&asked, |id| Some(desk.dir.path().join(id)));
+                desk.maker
+                    .run(&asked, |id| Some(Media::file(desk.dir.path().join(id))));
             });
             told.recv().unwrap();
             assert_eq!(desk.names(), ["One.pdf", "Two.pdf.part"]);

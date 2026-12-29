@@ -2,6 +2,7 @@
 //! settings, the job queue, the history, the hashes of downloaded files (to
 //! skip duplicates), the watchlist and favorites.
 
+pub mod carry;
 pub mod records;
 
 use std::collections::{HashMap, HashSet};
@@ -18,6 +19,8 @@ use records::{Favorite, HistoryEntry, WatchEntry};
 
 pub struct Store {
     conn: Mutex<Connection>,
+    /// What can be read again, in a file of its own.
+    pub index: crate::index::Index,
     /// Rows of the queue and the watchlist that were read or written here, as
     /// `table:id`. Only these are deleted when they are no longer in a list that
     /// is saved: others could not be read (written by a newer version, or
@@ -108,7 +111,13 @@ impl Store {
             std::fs::create_dir_all(dir).map_err(err)?;
         }
         let conn = Connection::open(path).map_err(err)?;
-        Self::init(conn)
+        Ok(Self::init(conn)?.beside(path))
+    }
+
+    /// With the index that lies beside the library.
+    fn beside(mut self, path: &Path) -> Self {
+        self.index = crate::index::Index::open(&path.with_file_name("words.db"));
+        self
     }
 
     /// Opens the library; when the file is not a database SQLite can read
@@ -122,7 +131,7 @@ impl Store {
             std::fs::create_dir_all(dir).map_err(err)?;
         }
         match Connection::open(path).and_then(Self::init_raw) {
-            Ok(store) if store.is_whole() => return Ok((store, None)),
+            Ok(store) if store.is_whole() => return Ok((store.beside(path), None)),
             // Read on, a list would seem empty, and the settings (the proxy, too)
             // as if none had ever been made.
             Ok(_) => {}
@@ -216,6 +225,7 @@ impl Store {
         conn.execute_batch(SCHEMA)?;
         Ok(Self {
             conn: Mutex::new(conn),
+            index: crate::index::Index::in_memory(),
             read: Mutex::new(HashSet::new()),
         })
     }
@@ -532,11 +542,22 @@ impl Store {
     /// The post a file name belongs to: the one that took it last. Whether
     /// the file is still there is for the caller to see.
     pub fn owner_of(&self, path: &Path) -> Option<String> {
-        self.conn
-            .lock()
-            .prepare_cached("SELECT post FROM names WHERE path = ?1")
-            .and_then(|mut s| s.query_row([fold_path(path)], |r| r.get(0)))
-            .ok()
+        let conn = self.conn.lock();
+        let of = |path: &str| {
+            conn.prepare_cached("SELECT post FROM names WHERE path = ?1")
+                .and_then(|mut s| s.query_row([path], |r| r.get(0)))
+                .ok()
+        };
+        let key = fold_path(path);
+        let owner = of(&key);
+        // A share can list a name in another spelling than it was saved with
+        // (see jobs/unicode_path.rs).
+        #[cfg(target_os = "macos")]
+        if owner.is_none() && !key.is_ascii() {
+            use unicode_normalization::UnicodeNormalization;
+            return of(&key.nfc().collect::<String>());
+        }
+        owner
     }
 
     /// Remembers that a file name belongs to a post now.
@@ -827,7 +848,8 @@ impl Store {
             .execute_batch(
                 "DELETE FROM files; DELETE FROM file_copies; DELETE FROM posts; DELETE FROM names; DELETE FROM gone; DELETE FROM texts; DELETE FROM kv WHERE key LIKE 'whole:%';",
             )
-            .map_err(err)
+            .map_err(err)?;
+        self.index.clear()
     }
 
     // -------------------------------------------------------------- history
@@ -1076,6 +1098,15 @@ mod tests {
     use super::records::*;
     use super::*;
 
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn a_name_in_another_spelling_is_the_same_posts() {
+        let store = Store::in_memory();
+        store.own(Path::new("/d/が.zip"), "p:1:1").unwrap();
+        let listed = Path::new("/d/か\u{3099}.zip");
+        assert_eq!(store.owner_of(listed).as_deref(), Some("p:1:1"));
+        assert_eq!(store.owner_of(Path::new("/d/き.zip")), None);
+    }
     impl Store {
         /// Runs SQL on the library, to damage it for a test.
         pub(crate) fn sql(&self, sql: &str) {
@@ -1630,6 +1661,10 @@ mod failure_tests {
             store.record_post("p", "t", 1),
             store.forget_files(&one, &one),
             store.forget_known(),
+            {
+                store.index.break_it();
+                store.forget_known()
+            },
             store.add_history(&entry),
             store.remove_history(&one),
             store.clear_history(true),

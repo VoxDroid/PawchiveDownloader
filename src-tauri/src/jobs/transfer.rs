@@ -205,6 +205,40 @@ pub fn synced(result: std::io::Result<()>) -> std::io::Result<()> {
     }
 }
 
+// On SMB a competing mkdir can become visible a moment after EEXIST.
+// Retry only mkdir, never the download, and never accept a regular file.
+async fn ensure_folder(dir: &Path) -> std::io::Result<()> {
+    let result = tokio::fs::create_dir_all(dir).await;
+    #[cfg(target_os = "macos")]
+    if result
+        .as_ref()
+        .is_err_and(|e| e.kind() == std::io::ErrorKind::AlreadyExists)
+    {
+        for ms in [40, 120, 300] {
+            tokio::time::sleep(Duration::from_millis(ms)).await;
+            match tokio::fs::create_dir_all(dir).await {
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                other => return other,
+            }
+        }
+    }
+    result
+}
+
+#[cfg(all(test, target_os = "macos"))]
+#[tokio::test]
+async fn concurrent_mkdir_keeps_existing_files() {
+    let tmp = tempfile::tempdir().unwrap();
+    let post = tmp.path().join("かは\u{3099}ん/ケ\u{3099}ーム");
+    let (a, b) = tokio::join!(ensure_folder(&post), ensure_folder(&post));
+    a.unwrap();
+    b.unwrap();
+    let existing = post.join("original");
+    std::fs::write(&existing, b"keep").unwrap();
+    assert!(ensure_folder(&existing).await.is_err());
+    assert_eq!(std::fs::read(existing).unwrap(), b"keep");
+}
+
 fn disk(e: std::io::Error) -> FetchError {
     FetchError::Disk(disk_words(&e))
 }
@@ -342,7 +376,7 @@ impl Fetcher {
         cancel: &CancellationToken,
     ) -> Result<(u64, Option<String>), FetchError> {
         if let Some(dir) = part.parent() {
-            tokio::fs::create_dir_all(dir).await.map_err(disk)?;
+            ensure_folder(dir).await.map_err(disk)?;
         }
         let here = tokio::fs::metadata(part).await.ok();
         let mut existing = here.as_ref().map_or(0, |m| m.len());
@@ -595,7 +629,7 @@ pub async fn finish(part: &Path, target: &Path) -> Result<(), FetchError> {
 pub async fn write_text(target: &Path, text: &str) -> Result<u64, FetchError> {
     // (An empty path has no parent; making "" does nothing.)
     let dir = target.parent().unwrap_or(Path::new(""));
-    tokio::fs::create_dir_all(dir).await.map_err(disk)?;
+    ensure_folder(dir).await.map_err(disk)?;
     let part = part_path(target);
     tokio::fs::write(&part, text.as_bytes())
         .await

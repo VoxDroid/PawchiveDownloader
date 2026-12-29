@@ -8,7 +8,7 @@
   import { slide } from 'svelte/transition';
   import { api, pickFolder } from '../../lib/api';
   import { mediaSrc } from '../../lib/media';
-  import type { Gallery, PdfStatus } from '../../lib/types';
+  import type { Gallery, MediaPost, PdfStatus } from '../../lib/types';
   import { app, fmt, isAndroid, t } from '../../ui/state/app.svelte';
   import { describeError } from '../../ui/state/errors';
   import { go } from '../../ui/state/router.svelte';
@@ -29,7 +29,6 @@
     chosen,
     documentsOf,
     draftsOf,
-    dayOf,
     keepOptions,
     movePage,
     putBack,
@@ -124,12 +123,16 @@
     if (gallery) Object.assign(kept, { creator, query, drafts: $state.snapshot(drafts) });
   });
 
+  /** The day shown for a post: when it was posted, or else saved. */
+  const dayText = (post: MediaPost) =>
+    post.posted === null ? fmt.date(post.at) : fmt.day(post.posted);
+
   const cover = ({ post, pages }: Draft) =>
     drawCover(
       post.title,
       [
         post.creatorName,
-        fmt.date(dayOf(post)),
+        dayText(post),
         t('pdf.pictures', { count: pages.filter((p) => p.on).length }),
       ],
       options.paper,
@@ -263,7 +266,7 @@
                 <strong class="truncate">{draft.post.title}</strong>
                 <span class="muted">
                   {[
-                    fmt.date(dayOf(draft.post)),
+                    dayText(draft.post),
                     on === draft.pages.length
                       ? t('pdf.pictures', { count: on })
                       : t('pdf.some', { on: fmt.number(on), count: draft.pages.length }),

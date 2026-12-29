@@ -73,6 +73,14 @@ pub fn truncate_keeping_extension(value: &str, max: usize) -> String {
     format!("{stem}{ext}")
 }
 
+/// Whether Windows takes a name for one of its devices, whatever follows a
+/// dot.
+pub fn is_device_name(name: &str) -> bool {
+    // (`NUL .jpg` is the device, too, up to Windows 10.)
+    let stem = name.split('.').next().unwrap_or(name);
+    RESERVED.is_match(stem.trim_end())
+}
+
 pub fn sanitize_segment(input: &str, fallback: &str) -> String {
     let mut value: String = input
         .nfc()
@@ -100,9 +108,7 @@ pub fn sanitize_segment(input: &str, fallback: &str) -> String {
     if value.is_empty() {
         value = fallback.to_string();
     }
-    // (`NUL .jpg` is the device, too, up to Windows 10.)
-    let stem = value.split('.').next().unwrap_or(&value);
-    if RESERVED.is_match(stem.trim_end()) {
+    if is_device_name(&value) {
         value = format!("_{value}");
     }
     let marked = |mut value: String| {

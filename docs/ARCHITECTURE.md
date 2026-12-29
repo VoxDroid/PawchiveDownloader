@@ -22,8 +22,11 @@ Linux, Android System WebView on Android) and talks to the core through typed co
                                              |-- naming/          templates, safe file names
                                              |-- store/           SQLite library
                                              |-- gallery.rs       the Library and the pdl-media protocol
+                                             |-- inside.rs        pictures in ZIPs and comics
+                                             |-- words.rs         the words of saved posts
+                                             |-- index.rs         words.db, for the Library's search
                                              |-- library.rs       statistics, missing-file check
-                                             |-- organize.rs      Tools: organize downloaded files, undo
+                                             |-- organize.rs      Tools: organize or remember downloaded files, undo
                                              |-- health.rs        Tools: check saved files, repair damaged ones
                                              |-- moving.rs        Tools: move creators to another site
                                              |-- pdf/             Tools: PDFs of saved pictures
@@ -78,6 +81,9 @@ texts and archives that make it up.
   growing pause), fall back to the thumbnail, or failed. Creator jobs are
   _resolved_ in the background page by page, and their items are planned as
   each page arrives, so downloads start before the scan ends.
+- `unicode_path.rs` (macOS only) finds the spelling a folder has on a share: over
+  SMB, "が" can be listed as "か" and a mark, and a folder made with the other
+  spelling fails. Links are followed only under the planned name.
 - `transfer.rs` downloads into `<target>.part`, sends `Range` when a part file
   exists, verifies the checksum and renames the file into place. The target
   name is decided once and stored with the item, so a resumed download writes
@@ -121,6 +127,17 @@ aside. Settings that cannot be read are not taken for settings never made: after
 few tries the app starts without any connection (there may be a proxy) and
 refuses to save settings over them.
 
+**`store/carry.rs`** is for moving to another device. Files that are here already
+are noted where they are (by Organize's "only remember them"), and a backup
+carries the record of files, copies, downloaded posts, saved texts and read
+marks. Both keep a record whose file is there, and a post counts as downloaded
+only when none of the files recorded for it is missing. In a backup paths are relative to the
+download folder, with `/`; what is restored is not trusted (no absolute path,
+no `..`, no name a system refuses) and a file is taken only when it is there and as large as it was. Files that are gone
+are not in the backup.
+The rows are written as they are read from the database, and folders are read
+once each, so a library of 200,000 files takes seconds.
+
 **`gallery.rs`** is the Library: it groups the recorded files that are still
 on disk into posts and creators (names from the history, else from the folder
 names), and adds the images and videos a scan of the download folders finds
@@ -131,6 +148,19 @@ protocol (`app.rs` registers it). The protocol takes a content hash (recorded
 files) or an id the last scan gave a found file (from its path, size and
 time), never a path, so it can only hand out those files, and only images and
 videos.
+**`inside.rs`** adds what is in archives: those the app made (their entries are
+marked), those whose name ends with a post's id, and every CBZ. Pictures and
+videos are stored in them as they are, so an entry is served as a piece of the
+archive; one that somebody packed is unpacked in memory. What an archive holds
+is remembered by its size and time, so only new ones are opened.
+**`words.rs`** reads the texts saved with posts (`content.txt`, comments,
+`post.json`, `ComicInfo.xml`) in the background, and the engine notes the title,
+day and tags of each post it plans. A search goes through them with their letters
+folded (any case, wide or narrow), which needs no word breaks and so works for
+Japanese and Chinese, too. All of this is in `words.db` (**`index.rs`**), beside
+the library and not in it: it can be made again (what the site gave when a post
+is planned the next time), and the check of the library at
+the start stays quick.
 Videos are served in byte ranges (at most 4 MB per answer), so they start and
 seek without being read whole. Thumbnails are made on first request with the
 `image` crate (on Android by its own decoders, `Pictures.kt`), by up to half the processor's cores at a time (two to six),
@@ -210,7 +240,9 @@ icon is drawn the same way every time, and `looks.ts` says how each look
 draws icons and the waving cat, keeping the drawings in a cache. The page
 styles are in `styles/looks.css`, CSS tokens set on `data-look`, and the
 drawings take their colors from them; Standard (the default) is the plain
-theme and accent.
+theme and accent. The font has no Japanese, Korean or Chinese; the system's does,
+except on some Linuxes, so `vite.config.ts` adds one to the Linux app only
+(`src/ui/fonts/cjk.woff2`, made by `scripts/subset-cjk.py`).
 `src/features/` holds one folder per page. State lives in small rune stores in
 `src/ui/state/`.
 
