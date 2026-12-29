@@ -29,10 +29,7 @@
   "library.emptyBody": "Le immagini e i video che scarichi, e quelli già presenti nella cartella dei download, compaiono qui, raggruppati per creator e post, pronti da sfogliare anche senza il sito.",
   "library.posts": "{count} post",
   "library.files": "{count} file",
-  "library.gone": [
-    "{count} file non è più sul disco",
-    "{count} file non sono più sul disco"
-  ],
+  "library.gone": ["{count} file non è più sul disco", "{count} file non sono più sul disco"],
   "library.missingHint": "Eliminati o spostati in seguito. La pagina Statistiche può elencarli e scaricarli di nuovo.",
   "library.kind": "Mostra",
   "library.kindAll": "Tutto",
@@ -77,18 +74,9 @@
   "category.text": "Testo",
   "category.other": "Altro",
   "jobs.progress": "{done} di {total} completati",
-  "jobs.failed": [
-    "{count} non riuscito",
-    "{count} non riusciti"
-  ],
-  "jobs.skipped": [
-    "{count} saltato",
-    "{count} saltati"
-  ],
-  "jobs.already": [
-    "{count} già scaricato",
-    "{count} già scaricati"
-  ],
+  "jobs.failed": ["{count} non riuscito", "{count} non riusciti"],
+  "jobs.skipped": ["{count} saltato", "{count} saltati"],
+  "jobs.already": ["{count} già scaricato", "{count} già scaricati"],
   "jobs.alreadyHint": "Scaricato in precedenza e ancora nella tua cartella, quindi non viene riscaricato.",
   "jobs.someAlready": [
     "{count} file era già nella cartella dei download ed è stato mantenuto.",
@@ -160,21 +148,12 @@
   "selection.title": "Seleziona i post nella pagina",
   "selection.hint": "{count} post in questa pagina",
   "selection.noCards": "Non ci sono post in questa pagina",
-  "selection.count": [
-    "{count} selezionato",
-    "{count} selezionati"
-  ],
+  "selection.count": ["{count} selezionato", "{count} selezionati"],
   "selection.all": "Seleziona tutto",
   "selection.download": "Scarica {count} post",
   "selection.jobTitle": "{count} post",
-  "toast.queuedFiles": [
-    "{count} file aggiunto alla coda",
-    "{count} file aggiunti alla coda"
-  ],
-  "toast.queuedPosts": [
-    "{count} post aggiunto alla coda",
-    "{count} post aggiunti alla coda"
-  ],
+  "toast.queuedFiles": ["{count} file aggiunto alla coda", "{count} file aggiunti alla coda"],
+  "toast.queuedPosts": ["{count} post aggiunto alla coda", "{count} post aggiunti alla coda"],
   "toast.queuedPost": "Post aggiunto alla coda",
   "toast.queuedCreator": "Tutti i post di {name} sono in coda",
   "toast.queuedMatching": "I post corrispondenti di {name} sono in coda",
@@ -190,10 +169,7 @@
   "downloads.filterActive": "Attivi",
   "downloads.filterFinished": "Terminati",
   "downloads.emptyTitle": "La coda è vuota",
-  "downloads.showItems": [
-    "Mostra {count} elemento",
-    "Mostra {count} elementi"
-  ],
+  "downloads.showItems": ["Mostra {count} elemento", "Mostra {count} elementi"],
   "downloads.hideItems": "Nascondi elementi",
   "downloads.itemsAll": "Tutti gli elementi",
   "downloads.itemsFailed": "Solo non riusciti",
@@ -219,20 +195,14 @@
   "history.emptyBody": "I download terminati compaiono qui con i loro file, la dimensione e la durata.",
   "history.noMatches": "Nessun risultato per la tua ricerca",
   "history.rowFiles": "{count} file",
-  "history.showErrors": [
-    "Mostra {count} errore",
-    "Mostra {count} errori"
-  ],
+  "history.showErrors": ["Mostra {count} errore", "Mostra {count} errori"],
   "history.showFolder": "Mostra nella cartella",
   "history.again": "Scarica di nuovo",
   "history.requeued": "\"{title}\" è di nuovo in coda",
   "history.requeueFailed": "Questo download non si può ripetere.",
   "history.folderMissing": "I file sono stati spostati o eliminati.",
   "history.openDownloads": "Apri la cartella dei download",
-  "history.more": [
-    "Mostra ancora {count}",
-    "Mostra altri {count}"
-  ],
+  "history.more": ["Mostra ancora {count}", "Mostra altri {count}"],
   "watch.checkAll": "Controlla tutti ora",
   "watch.checkNow": "Controlla ora",
   "watch.addLabel": "Link del creator",
@@ -241,32 +211,20 @@
   "watch.removed": "Non segui più {name}",
   "watch.removeTitle": "Non seguire più {name}?",
   "watch.removeBody": "Verranno rimossi anche i suoi filtri e le sue impostazioni. I file che hai già restano.",
-  "watch.addedCount": [
-    "{count} creator aggiunto",
-    "{count} creator aggiunti"
-  ],
+  "watch.addedCount": ["{count} creator aggiunto", "{count} creator aggiunti"],
   "watch.addInvalid": "Non è un link Pawchive a un creator o a un post, oppure lo segui già.",
   "watch.schedule": "Controllo automatico: {interval}",
   "watch.scheduleOff": "I controlli automatici sono disattivati. Puoi cambiarlo nelle Impostazioni.",
   "watch.emptyTitle": "Non segui ancora nessuno",
   "watch.checked": "controllato {time}",
   "watch.neverChecked": "non ancora controllato",
-  "watch.newCount": [
-    "{count} nuovo",
-    "{count} nuovi"
-  ],
+  "watch.newCount": ["{count} nuovo", "{count} nuovi"],
   "watch.showPosts": "Mostra i nuovi post",
   "watch.hidePosts": "Nascondi i nuovi post",
   "watch.auto": "Scarica automaticamente i nuovi post",
   "watch.markSeen": "Segna come visti",
-  "watch.downloadNew": [
-    "Scarica {count} nuovo post",
-    "Scarica {count} nuovi post"
-  ],
-  "watch.foundNew": [
-    "Trovato {count} nuovo post",
-    "Trovati {count} nuovi post"
-  ],
+  "watch.downloadNew": ["Scarica {count} nuovo post", "Scarica {count} nuovi post"],
+  "watch.foundNew": ["Trovato {count} nuovo post", "Trovati {count} nuovi post"],
   "watch.nothingNew": "Nessun nuovo post",
   "logs.search": "Cerca nei log",
   "logs.follow": "Segui le nuove righe",
@@ -296,10 +254,7 @@
   "settings.concurrencyHint": "Pawchive ne permette al massimo cinque alla volta.",
   "settings.interval": "Tempo tra le richieste",
   "settings.intervalHint": "Pawchive chiede al massimo una nuova richiesta al secondo.",
-  "settings.seconds": [
-    "{count} secondo",
-    "{count} secondi"
-  ],
+  "settings.seconds": ["{count} secondo", "{count} secondi"],
   "settings.retries": "Nuovi tentativi per file",
   "settings.retriesHint": "In caso di errori di rete o del server si riprova, aspettando ogni volta un po' di più.",
   "settings.conflict": "Se un file esiste già",
@@ -371,16 +326,10 @@
   "notify.errors": "Solo i problemi",
   "notify.none": "Disattivate",
   "notify.jobDone": "Terminato: {title}",
-  "notify.jobDoneBody": [
-    "{count} file salvato.",
-    "{count} file salvati."
-  ],
+  "notify.jobDoneBody": ["{count} file salvato.", "{count} file salvati."],
   "notify.jobFailed": "Non riuscito: {title}",
   "notify.jobPartial": "Salvati: {done}. Impossibile scaricare {count} file.",
-  "notify.newPosts": [
-    "{count} nuovo post",
-    "{count} nuovi post"
-  ],
+  "notify.newPosts": ["{count} nuovo post", "{count} nuovi post"],
   "interval.0": "Mai",
   "interval.60": "Ogni ora",
   "interval.180": "Ogni 3 ore",
@@ -459,10 +408,7 @@
   "bridge.startingHint": "Il collegamento con il browser si avvia tra poco.",
   "bridge.noneYet": "Ancora nessun browser associato",
   "bridge.connectedTo": "Connesso a {browser}",
-  "bridge.connectedMany": [
-    "{count} browser connesso",
-    "{count} browser connessi"
-  ],
+  "bridge.connectedMany": ["{count} browser connesso", "{count} browser connessi"],
   "bridge.pairedIdle": [
     "{count} browser associato, non connesso al momento",
     "{count} browser associati, nessuno connesso al momento"
@@ -544,33 +490,18 @@
   "organize.error.nothingToUndo": "Non c'è nulla da rimettere com'era.",
   "organize.error.noPlan": "Prima confronta di nuovo i file.",
   "organize.apply": "Sposta {count} file",
-  "organize.moved": [
-    "{count} file spostato",
-    "{count} file spostati"
-  ],
-  "organize.movedBack": [
-    "{count} file rimesso dov'era",
-    "{count} file rimessi dov'erano"
-  ],
+  "organize.moved": ["{count} file spostato", "{count} file spostati"],
+  "organize.movedBack": ["{count} file rimesso dov'era", "{count} file rimessi dov'erano"],
   "organize.failed": "Impossibile spostare {count} file",
   "organize.failedMore": "Qui sono elencati i primi {shown}; nei Log li trovi tutti.",
   "organize.undoLast": "Annulla l'ultimo riordino ({count} file, {date})",
-  "organize.undoConfirm": [
-    "Rimettere {count} file dov'era?",
-    "Rimettere {count} file dov'erano?"
-  ],
+  "organize.undoConfirm": ["Rimettere {count} file dov'era?", "Rimettere {count} file dov'erano?"],
   "organize.error.stalePlan": "La cartella o i nomi nelle Impostazioni sono cambiati dopo il confronto dei file. Confrontali di nuovo.",
   "organize.error.noPosts": "Questi creator non hanno post.",
   "organize.error.downloadsRunning": "Ci sono download in corso. Mettili in pausa o lasciali finire, così nessun file viene scritto mentre altri vengono spostati.",
   "help.organize.title": "Riordinare i file che hai già",
-  "batch.other": [
-    "{count} link di un altro sito escluso",
-    "{count} link di altri siti esclusi"
-  ],
-  "favorites.removeTitle": [
-    "Rimuovere {count} preferito?",
-    "Rimuovere {count} preferiti?"
-  ],
+  "batch.other": ["{count} link di un altro sito escluso", "{count} link di altri siti esclusi"],
+  "favorites.removeTitle": ["Rimuovere {count} preferito?", "Rimuovere {count} preferiti?"],
   "favorites.removeBody": "Verranno rimosse anche le note che hai scritto. L'operazione non si può annullare.",
   "settings.folders": "Cartelle",
   "settings.foldersHint": "Metti ogni post in una sua cartella, oppure tutto quello di un creator in una sola. Ci sono altre possibilità in \"Nomi dei file\" qui sotto.",
@@ -586,10 +517,7 @@
   "queue.unfold": "Espandi l'elenco",
   "shortcut.selectAll": "Seleziona tutti i post",
   "shortcut.extend": "Passa da un post all'altro, con Shift per selezionarli mentre ti sposti",
-  "creator.downloadAllCount": [
-    "Scarica {count} post",
-    "Scarica tutti i {count} post"
-  ],
+  "creator.downloadAllCount": ["Scarica {count} post", "Scarica tutti i {count} post"],
   "nav.running": "{count} in corso",
   "nav.browse": "Esplora",
   "nav.favorites": "Preferiti",
@@ -627,10 +555,7 @@
   "batch.importTitle": "Importa link",
   "batch.textFiles": "File di testo",
   "batch.queue": "Metti in coda {count} link",
-  "batch.queued": [
-    "{count} download aggiunto alla coda",
-    "{count} download aggiunti alla coda"
-  ],
+  "batch.queued": ["{count} download aggiunto alla coda", "{count} download aggiunti alla coda"],
   "creator.loadFailed": "Impossibile caricare questo creator",
   "creator.postCount": "{count} post",
   "creator.searchSite": "Cerca tra i post di questo creator",
@@ -638,10 +563,7 @@
   "creator.loadMore": "Carica altri 50",
   "creator.loadAll": "Carica tutti",
   "creator.loadingAll": "Caricamento dei post, finora {count}",
-  "creator.allLoaded": [
-    "Caricato {count} post",
-    "Caricati tutti i {count} post"
-  ],
+  "creator.allLoaded": ["Caricato {count} post", "Caricati tutti i {count} post"],
   "creator.downloadMatching": "Scarica i post corrispondenti",
   "creator.selectedFiles": "{count} file",
   "creator.filterHint": "I filtri per titolo, per file e per post salvati valgono per i post caricati finora. Carica tutti i post per includere anche gli altri.",
@@ -663,10 +585,7 @@
   "favorites.removed": "Rimosso dai preferiti",
   "favorites.addLabel": "Link di un post o creator",
   "favorites.addPlaceholder": "Incolla i link di post o creator da salvare",
-  "favorites.addedCount": [
-    "{count} preferito aggiunto",
-    "{count} preferiti aggiunti"
-  ],
+  "favorites.addedCount": ["{count} preferito aggiunto", "{count} preferiti aggiunti"],
   "favorites.invalid": "Nessun link Pawchive a post o creator trovato.",
   "favorites.kind": "Mostra",
   "favorites.creators": "Creator",
@@ -681,10 +600,7 @@
   "favorites.titleLabel": "Titolo",
   "favorites.notePlaceholder": "Una nota per te",
   "favorites.queued": "{count} download in coda",
-  "favorites.exported": [
-    "{count} preferito salvato",
-    "{count} preferiti salvati"
-  ],
+  "favorites.exported": ["{count} preferito salvato", "{count} preferiti salvati"],
   "favorites.emptyTitle": "Ancora nessun preferito",
   "favorites.emptyBody": "Usa la stella su un post o un creator, oppure incolla i link qui sopra.",
   "settings.languageHint": "La lingua di tutta l'app, del menu nell'area di notifica e delle notifiche.",
@@ -857,10 +773,7 @@
   "filter.scopeAll": "Anche il testo",
   "filter.maxPosts": "Post da prendere",
   "filter.noLimit": "Tutti i post",
-  "filter.newest": [
-    "{count} post più recente",
-    "{count} post più recenti"
-  ],
+  "filter.newest": ["{count} post più recente", "{count} post più recenti"],
   "filter.extensions": "Solo questi tipi di file",
   "filter.extensionsHint": "Per esempio png, mp4 (vuoto: tutti)",
   "filter.skipExtensions": "Salta questi tipi di file",
@@ -920,10 +833,7 @@
   "settings.keepAwakeHint": "Mentre ci sono download in corso, il computer non va in sospensione. Lo schermo può comunque spegnersi.",
   "settings.minFreeSpace": "Spazio da lasciare libero sul disco",
   "settings.minFreeSpaceHint": "Quando sul disco dei download c'è meno spazio libero, i nuovi download aspettano invece di dare errore. Ripartono da soli appena c'è spazio.",
-  "downloads.retryFailed": [
-    "Riprova {count} non riuscito",
-    "Riprova {count} non riusciti"
-  ],
+  "downloads.retryFailed": ["Riprova {count} non riuscito", "Riprova {count} non riusciti"],
   "downloads.exportFailed": "Esporta non riusciti",
   "downloads.exportedFailed": [
     "{count} file non riuscito salvato nell'elenco",
@@ -964,10 +874,7 @@
     "{count} file è dove è stato salvato.",
     "Tutti i {count} file sono dove sono stati salvati."
   ],
-  "library.missing": [
-    "Manca {count} file, in {posts}.",
-    "Mancano {count} file, in {posts}."
-  ],
+  "library.missing": ["Manca {count} file, in {posts}.", "Mancano {count} file, in {posts}."],
   "library.redownload": "Scaricali di nuovo",
   "library.forget": "Dimenticali soltanto",
   "library.requeued": "I file mancanti sono stati messi in coda",
@@ -1001,10 +908,7 @@
   "search.site": "Sito",
   "settings.autoRetry": "Riprova i file non riusciti",
   "settings.autoRetryHint": "I file non riusciti tornano da soli in coda dopo un po', fino a tre volte. Spesso nel frattempo i server che non funzionavano sono tornati attivi.",
-  "settings.afterMinutes": [
-    "Dopo {count} minuto",
-    "Dopo {count} minuti"
-  ],
+  "settings.afterMinutes": ["Dopo {count} minuto", "Dopo {count} minuti"],
   "settings.watchClipboard": "Rileva i link copiati",
   "settings.watchClipboardHint": "Quando copi un link Pawchive, Kemono o Coomer in qualsiasi programma, l'app propone di aprirlo. Gli appunti vengono letti solo su questo computer.",
   "settings.privateNotifications": "Notifiche riservate",
@@ -1020,10 +924,7 @@
   "settings.backupInvalid": "Quel file non è un backup di Pawchive Downloader",
   "about.portable": "Portatile",
   "post.seen": "Già aperto",
-  "clipboard.found": [
-    "Trovato un link copiato",
-    "Trovati {count} link copiati"
-  ],
+  "clipboard.found": ["Trovato un link copiato", "Trovati {count} link copiati"],
   "clipboard.open": "Apri",
   "settings.outsideLinks": "Scarica i link esterni",
   "settings.outsideLinksHint": "Scarica anche ciò che i post condividono su Mega (decifrato su questo computer), Google Drive, Dropbox, Pixeldrain, MediaFire e tramite link diretti ai file, in una cartella Links dentro il post.",
@@ -1144,10 +1045,7 @@
   "home.paste": "Incolla il link che ho copiato",
   "home.field": "Link o nome",
   "details.title": "Dettagli",
-  "details.picked": [
-    "{count} post scelto",
-    "{count} post scelti"
-  ],
+  "details.picked": ["{count} post scelto", "{count} post scelti"],
   "details.hint": "Fai clic sui post che vuoi, oppure scarica tutto.",
   "table.post": "Post",
   "table.posted": "Pubblicato",
@@ -1227,10 +1125,7 @@
   "filter.maxSize": "Dimensione massima",
   "filter.anySize": "Qualsiasi dimensione",
   "skip.size": "Non è della dimensione richiesta",
-  "creator.loadedSoFar": [
-    "{count} post caricato finora",
-    "{count} post caricati finora"
-  ],
+  "creator.loadedSoFar": ["{count} post caricato finora", "{count} post caricati finora"],
   "source.title": "Da dove viene?",
   "source.body": "Trascina su questa finestra un'immagine, un video o qualsiasi altro file per trovare il post in cui si trovava. Il file resta sul tuo computer: ai siti viene inviata solo la sua impronta digitale, un lungo numero calcolato dal suo contenuto.",
   "source.body.android": "Scegli un'immagine, un video o qualsiasi altro file per trovare il post in cui si trovava. Il file resta sul tuo telefono: ai siti viene inviata solo la sua impronta digitale, un lungo numero calcolato dal suo contenuto.",
@@ -1281,10 +1176,7 @@
     "{count} file è come quando è stato salvato.",
     "Tutti i {count} file sono come quando sono stati salvati."
   ],
-  "health.damaged": [
-    "{count} file danneggiato",
-    "{count} file danneggiati"
-  ],
+  "health.damaged": ["{count} file danneggiato", "{count} file danneggiati"],
   "health.damagedHint": "Il loro contenuto non è quello salvato, anche se le date dicono che nessuno li ha modificati. Scaricandoli di nuovo, il file danneggiato resta accanto a quello nuovo, con \"(damaged)\" nel nome. Un file che il sito non ha più non si può recuperare.",
   "health.changed": [
     "{count} file è stato modificato in seguito",
@@ -1293,10 +1185,7 @@
   "health.changedHint": "Probabilmente li hai modificati tu, o un altro programma ha aggiunto dei tag, quindi vengono lasciati come sono.",
   "health.unread": "Impossibile leggere {count} file",
   "health.unreadHint": "Un altro programma li sta usando, oppure il disco ha un problema. Chiudi gli altri programmi e controlla di nuovo.",
-  "health.more": [
-    "e {count} altro",
-    "e altri {count}"
-  ],
+  "health.more": ["e {count} altro", "e altri {count}"],
   "health.repair": "Scarica di nuovo",
   "health.again": [
     "{count} file verrà scaricato di nuovo",
@@ -1323,14 +1212,8 @@
   "pdf.search": "Cerca tra i post",
   "pdf.allPosts": "Tutti i post",
   "pdf.picked": "{count} di {total} post",
-  "pdf.pictures": [
-    "{count} immagine",
-    "{count} immagini"
-  ],
-  "pdf.some": [
-    "{on} di {count} immagine",
-    "{on} di {count} immagini"
-  ],
+  "pdf.pictures": ["{count} immagine", "{count} immagini"],
+  "pdf.some": ["{on} di {count} immagine", "{on} di {count} immagini"],
   "pdf.open": "Mostra immagini",
   "pdf.close": "Nascondi immagini",
   "pdf.how": "Fai clic su un'immagine per escluderla. Trascinala, o usa le frecce, per cambiare l'ordine.",
@@ -1355,38 +1238,23 @@
   "pdf.order": "Ordine dei post",
   "pdf.split": "Dividi i PDF lunghi",
   "pdf.splitOff": "No",
-  "pdf.splitAfter": [
-    "Ogni {count} pagina",
-    "Ogni {count} pagine"
-  ],
+  "pdf.splitAfter": ["Ogni {count} pagina", "Ogni {count} pagine"],
   "pdf.titles": "Pagine con il titolo",
   "pdf.titlesHint": "Una pagina con titolo, creator e data prima di ogni post.",
   "pdf.folder": "Salva in",
   "pdf.sumFiles": "{count} file PDF",
-  "pdf.pages": [
-    "{count} pagina",
-    "{count} pagine"
-  ],
+  "pdf.pages": ["{count} pagina", "{count} pagine"],
   "pdf.about": "circa {size}",
   "pdf.lessThan": "fino a circa {size}",
   "pdf.huge": "Questo PDF diventa molto grande, e alcune app fanno fatica ad aprirlo. Diviso in più file si apre più facilmente.",
   "pdf.make": "Crea PDF",
-  "pdf.progress": [
-    "{done} di {count} immagine",
-    "{done} di {count} immagini"
-  ],
+  "pdf.progress": ["{done} di {count} immagine", "{done} di {count} immagini"],
   "pdf.failed": "Impossibile creare il PDF",
   "pdf.stopped": "Interrotto. Ciò che era già completato viene conservato.",
-  "pdf.made": [
-    "{count} PDF creato, {size}",
-    "{count} PDF creati, {size}"
-  ],
+  "pdf.made": ["{count} PDF creato, {size}", "{count} PDF creati, {size}"],
   "pdf.nothing": "Impossibile leggere queste immagini",
   "pdf.savedIn": "Salvato in {folder}",
-  "pdf.out": [
-    "{count} immagine esclusa",
-    "{count} immagini escluse"
-  ],
+  "pdf.out": ["{count} immagine esclusa", "{count} immagini escluse"],
   "pdf.outHint": "Sono state spostate o eliminate, sono danneggiate o sono di un tipo che questo strumento non sa leggere (AVIF).",
   "pdf.emptyTitle": "Ancora nessuna immagine",
   "pdf.emptyBody": "Prima scarica dei post con immagini. Poi potrai farne un PDF qui.",
@@ -1403,10 +1271,7 @@
   "move.direction": "Da dove a dove",
   "move.way": "Da {from} a {to}",
   "move.look": "Vedi chi può passare",
-  "move.ready": [
-    "{count} creator può passare",
-    "{count} creator possono passare"
-  ],
+  "move.ready": ["{count} creator può passare", "{count} creator possono passare"],
   "move.apply": "Passa a {site}",
   "move.already": [
     "{count} creator è nei tuoi elenchi per entrambi i siti",
@@ -1417,10 +1282,7 @@
     "{count} creator non sono su {site} e restano dove sono"
   ],
   "move.nothing": "Su {site} non segui nessun creator e non ne hai nei preferiti.",
-  "move.done": [
-    "{count} creator passato a {site}",
-    "{count} creator passati a {site}"
-  ],
+  "move.done": ["{count} creator passato a {site}", "{count} creator passati a {site}"],
   "help.move.title": "Passare da Kemono a Pawchive",
   "help.move.body": "Molti creator sono presenti su entrambi i siti. In Strumenti, \"Passa a un altro sito\" mostra quali dei creator che segui o hai tra i preferiti su Kemono sono anche su Pawchive, e li sposta lì quando lo decidi tu. Funziona anche nel verso opposto.\nCon loro arrivano cartella, formato e filtri, le tue note e i post che hai già visto. I creator che l'altro sito non ha restano dove sono, così come i post nei preferiti e i file salvati.",
   "listing.downloadAll": "Scarica i risultati",
@@ -1455,20 +1317,11 @@
   "stats.creatorsOf": "Creator",
   "stats.downloadsOf": "Download",
   "history.jobsOf": "Download",
-  "history.postsOf": [
-    "Post salvato",
-    "Post salvati"
-  ],
-  "history.filesOf": [
-    "File memorizzato",
-    "File memorizzati"
-  ],
+  "history.postsOf": ["Post salvato", "Post salvati"],
+  "history.filesOf": ["File memorizzato", "File memorizzati"],
   "settings.backupTooLarge": "Questo backup è troppo grande per essere ripristinato (1 GB al massimo)",
   "nav.waiting": "{count} in attesa",
-  "post.moreTags": [
-    "{count} altro tag",
-    "altri {count} tag"
-  ],
+  "post.moreTags": ["{count} altro tag", "altri {count} tag"],
   "error.onlyBrowser": "Il servizio non fornisce questo file ai programmi, oppure il proprietario non lo ha condiviso. Prova ad aprire il link nel browser.",
   "library.sortNewest": "Prima gli ultimi aggiunti",
   "library.sortOldest": "Prima i primi aggiunti",
@@ -1496,10 +1349,7 @@
     "Dopo, {count} post risulterà scaricato.",
     "Dopo, {count} post risulteranno scaricati."
   ],
-  "organize.remembered": [
-    "{count} file memorizzato",
-    "{count} file memorizzati"
-  ],
+  "organize.remembered": ["{count} file memorizzato", "{count} file memorizzati"],
   "organize.rememberedPosts": [
     "{count} post ora risulta scaricato",
     "{count} post ora risultano scaricati"
