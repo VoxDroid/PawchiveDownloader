@@ -224,6 +224,26 @@ test('a favorite removed on Favorites is not still starred in Browse', async ({ 
   ).toHaveCount(0);
 });
 
+test('what the browser extension changes shows in Browse at once', async ({ page }) => {
+  await start(page, {});
+  await openLink(page, CREATOR);
+  const watching = page.getByRole('button', { name: 'Watching' });
+  const starred = page.locator('.hero').getByRole('button', { name: 'Remove from favorites' });
+  await expect(watching).toBeVisible();
+  await expect(starred).toBeVisible();
+  await answer(page, { list_watch: { value: [] }, list_favorites: { value: [] } });
+  await emit(page, 'lists', null);
+  await expect(watching).toHaveCount(0);
+  await expect(starred).toHaveCount(0);
+  // Changed while another page is open, it shows on the way back.
+  await menu(page, 'history');
+  await usual(page, 'list_watch', 'list_favorites');
+  await emit(page, 'lists', null);
+  await menu(page, 'browse');
+  await expect(watching).toBeVisible();
+  await expect(starred).toBeVisible();
+});
+
 test('the marks in Browse stay as they were when nothing can be read', async ({ page }) => {
   await start(page, {});
   await openLink(page, CREATOR);

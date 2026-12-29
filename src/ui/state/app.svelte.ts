@@ -38,6 +38,8 @@ export const app = $state({
   jobs: [] as JobSummary[],
   watchNew: 0,
   watchChecking: false,
+  /** Counts the changes the browser extension made to the watchlist or favorites. */
+  listsChanged: 0,
   systemDark: true,
   /** Windows high contrast (forced colors) is on: hand-drawn looks step aside. */
   forcedColors: false,
@@ -95,6 +97,9 @@ export function startApp(): Promise<void> {
       on<{ newCount: number; checking: boolean }>('watch', (w) => {
         app.watchNew = w.newCount;
         app.watchChecking = w.checking;
+      }),
+      on('lists', () => {
+        app.listsChanged += 1;
       }),
       on<LogEntry>('log', (entry) => {
         for (const listener of logListeners) listener(entry);

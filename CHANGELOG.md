@@ -31,6 +31,8 @@ All notable changes to Pawchive Downloader. The format follows
 - When looking through a creator broke off, the files found by then stayed in the
   queue for ever. They are downloaded now.
 - "Retry failed" no longer starts downloads you paused.
+- What the browser extension added to the watchlist showed on an open Watchlist
+  page only after leaving and returning. It shows at once now.
 - A long queue of preview-only files waiting for temporary links could keep
   other files from downloading. Both kinds of download now make progress,
   even with only one transfer at a time. Thanks to

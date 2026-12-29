@@ -1,7 +1,6 @@
 <script lang="ts">
   import { serviceLabel } from '../../lib/urls';
   import { describeError } from '../../ui/state/errors';
-  import { onMount } from 'svelte';
   import { flip } from 'svelte/animate';
   import { fade } from 'svelte/transition';
   import { cubicOut } from 'svelte/easing';
@@ -9,7 +8,7 @@
   import { stamp } from '../../lib/files';
   import type { Favorite, PageRef } from '../../lib/types';
   import { pageUrls } from '../../lib/urls';
-  import { fmt, t } from '../../ui/state/app.svelte';
+  import { app, fmt, t } from '../../ui/state/app.svelte';
   import { go, openLink } from '../../ui/state/router.svelte';
   import { toast } from '../../ui/state/toasts.svelte';
   import Avatar from '../../ui/components/Avatar.svelte';
@@ -56,7 +55,11 @@
       else toast(describeError(e), 'error');
     }
   }
-  onMount(load);
+  // Runs once on open, then whenever the browser extension adds some.
+  $effect(() => {
+    void app.listsChanged;
+    void load();
+  });
 
   /**
    * What the site does not have goes by its number. Without an answer that

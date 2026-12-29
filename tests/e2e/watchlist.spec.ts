@@ -542,3 +542,12 @@ test('a long channel name is whole on a narrow phone', async ({ page }) => {
     });
   await expect.poll(whole).toEqual({ cut: false, outside: false });
 });
+
+test('what the browser extension changes shows at once', async ({ page }) => {
+  await open(page, '/#watchlist', 'Watchlist');
+  await expect(names(page)).toHaveCount(2);
+  // (Nothing new came with it, so the count of new posts says nothing.)
+  await answer(page, { list_watch: { value: [entry('Zed')] } });
+  await emit(page, 'lists', null);
+  await expect(names(page)).toHaveText(['Zed']);
+});

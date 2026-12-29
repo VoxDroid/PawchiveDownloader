@@ -82,6 +82,9 @@ describe('starting the app', () => {
     tell('settings', { ...settings, language: 'de' });
     tell('queue', { hold: 'x' });
     tell('watch', { newCount: 9, checking: true });
+    tell('lists', null);
+    tell('lists', null);
+    expect(app.listsChanged).toBe(2);
     tell('log', { message: 'm' });
     tell('open-links', 'https://pawchive.pw/a');
     expect(app.jobs).toHaveLength(1);

@@ -9,7 +9,7 @@
   import { app, fmt, t } from '../../ui/state/app.svelte';
   import { keep, kept } from '../../lib/remember';
   import { isPhone, shell } from '../../ui/state/layout.svelte';
-  import { marksOf, onReturn, onStale } from './marks.svelte';
+  import { marksOf, onListsChange, onStale } from './marks.svelte';
   import { toast } from '../../ui/state/toasts.svelte';
   import { openLink } from '../../ui/state/router.svelte';
   import LoadError from '../../ui/components/LoadError.svelte';
@@ -142,7 +142,7 @@
 
   onMount(loadCreator);
 
-  onReturn(({ watched, favorites }) => {
+  onListsChange(({ watched, favorites }) => {
     if (!view) return;
     view.watched = watched.has(watchKey(service, creatorId, tag));
     view.favorite = favorites.has(`c:${service}:${creatorId}`);
