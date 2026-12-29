@@ -1,4 +1,5 @@
 import type {
+  AddonInfo,
   FileSource,
   FoundProxy,
   ConnectionReport,
@@ -256,9 +257,22 @@ export const api = {
 
   openPath: (path: string) => call<void>('open_path', { path }),
   libraryMedia: () => call<Gallery>('library_media'),
-  librarySearch: (query: string) => call<WordHits>('library_search', { query }),
-  libraryFoundIn: (query: string, posts: string[]) =>
-    call<Record<string, FoundIn>>('library_found_in', { query, posts }),
+  /** `tags`: the tags found by the computer that each word of `query` stands for. */
+  librarySearch: (query: string, tags?: Record<string, string[]>) =>
+    call<WordHits>('library_search', { query, tags }),
+  libraryFoundIn: (query: string, posts: string[], tags?: string[]) =>
+    call<Record<string, FoundIn>>('library_found_in', { query, posts, tags }),
+
+  addonsList: () => call<AddonInfo[]>('addons_list'),
+  /** Also resumes a download, repairs and updates. */
+  addonGet: (id: string) => call<void>('addon_get', { id }),
+  addonPause: (id: string) => call<void>('addon_pause', { id }),
+  addonSetOn: (id: string, on: boolean) => call<void>('addon_set_on', { id, on }),
+  /** Also stops a download. */
+  addonRemove: (id: string) => call<void>('addon_remove', { id }),
+  addonWorkPause: (id: string, paused: boolean) => call<void>('addon_work_pause', { id, paused }),
+  /** The tags the computer found in these pictures, by file id. */
+  aiTags: (ids: string[]) => call<Record<string, string[]>>('ai_tags', { ids }),
   openMedia: (hash: string) => call<void>('open_media', { hash }),
   revealPath: (path: string) => call<boolean>('reveal_path', { path }),
   pathExists: (path: string) => call<boolean>('path_exists', { path }),
