@@ -14,6 +14,9 @@ All notable changes to Pawchive Downloader. The format follows
   The key in such a link is used now.
 - One Kemono or Coomer media server that did not answer made every other file of
   the site fail for five minutes. Only the files on that server do now.
+- On macOS, a SOCKS proxy set in System Settings was ignored and the app
+  connected directly. It goes through it now, also when only the web (HTTP) proxy
+  is set, and the connection check says when a setup script is all there is.
 
 ## [2.6.0] - 2026-12-29
 
