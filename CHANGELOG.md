@@ -6,6 +6,12 @@ All notable changes to Pawchive Downloader. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- A long queue of preview-only files waiting for temporary links could keep
+  other files from downloading. Both kinds of download now make progress,
+  even with only one transfer at a time.
+
 ## [2.6.0] - 2026-12-29
 
 ### Added
