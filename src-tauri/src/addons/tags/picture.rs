@@ -105,7 +105,7 @@ fn from_a_camera(exif: &[u8]) -> bool {
 }
 
 #[cfg(test)]
-pub(super) mod tests {
+pub(crate) mod tests {
     use image::{ImageFormat, Rgba, RgbaImage};
 
     use super::*;

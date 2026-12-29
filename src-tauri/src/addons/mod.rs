@@ -1302,6 +1302,10 @@ mod tests {
 
         fn wait(&self, state: State) {
             wait_until(&format!("{state:?}"), || self.state() == state);
+            // (The tagger is given the model just after the state says ready.)
+            if state == State::Ready && self.info().on {
+                wait_until("the model", || self.tagger.model().is_some());
+            }
         }
 
         fn wait_why(&self, why: Why) {
