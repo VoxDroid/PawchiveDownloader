@@ -668,7 +668,7 @@
   "about.step3": "개별 파일, ZIP 압축 또는 썸네일을 고른 다음 다운로드를 누릅니다.",
   "about.step4": "다운로드 페이지나 트레이에서 진행 상황을 확인합니다. 창을 닫아도 계속됩니다.",
   "about.privacyBody": "계정, 추적, 분석이 없습니다. 설정, 기록, 로그는 이 컴퓨터의 앱 폴더에 남습니다. 연결하는 곳은 Pawchive, Kemono, Coomer, 다운로드하는 링크의 파일 호스트와, 켜 둔 경우 업데이트 확인을 위한 GitHub뿐입니다.",
-  "about.credits": "글꼴: JetBrains Mono Nerd Font (SIL Open Font License 1.1). Tauri, Rust, Svelte로 만들었습니다.",
+  "about.credits": "글꼴: JetBrains Mono Nerd Font, Noto Sans CJK (SIL Open Font License 1.1). Tauri, Rust, Svelte로 만들었습니다.",
   "about.updates": "업데이트",
   "about.updatesBody": "새 버전을 확인합니다.",
   "about.checkNow": "지금 확인",

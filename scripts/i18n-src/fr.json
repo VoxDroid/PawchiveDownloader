@@ -172,7 +172,7 @@
   "about.step3": "Choisissez fichiers séparés, archive ZIP ou miniatures, puis cliquez sur Télécharger.",
   "about.step4": "Suivez la progression dans Téléchargements ou la zone de notification. Fenêtre fermée, cela continue.",
   "about.privacyBody": "Ni compte, ni pistage, ni statistiques. Vos paramètres, votre historique et vos journaux restent dans le dossier de l'application sur cet ordinateur. Les seules connexions vont à Pawchive, Kemono et Coomer, aux hébergeurs des liens que vous téléchargez et, si vous l'activez, à GitHub pour les mises à jour.",
-  "about.credits": "Police : JetBrains Mono Nerd Font (SIL Open Font License 1.1). Conçu avec Tauri, Rust et Svelte.",
+  "about.credits": "Polices : JetBrains Mono Nerd Font, Noto Sans CJK (SIL Open Font License 1.1). Conçu avec Tauri, Rust et Svelte.",
   "about.updates": "Mises à jour",
   "about.updatesBody": "Chercher une version plus récente.",
   "about.checkNow": "Vérifier maintenant",

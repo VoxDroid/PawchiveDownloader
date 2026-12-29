@@ -725,7 +725,7 @@
   "about.step3": "Escolha arquivos separados, um ZIP ou miniaturas e clique em Baixar.",
   "about.step4": "Acompanhe em Downloads ou na bandeja. Mesmo com a janela fechada, continua.",
   "about.privacyBody": "Sem contas, rastreamento ou análises. Suas configurações, histórico e registros ficam na pasta do aplicativo neste computador. As únicas conexões são com o Pawchive, o Kemono e o Coomer, com os serviços dos links que você baixa e, se ativado, com o GitHub para procurar atualizações.",
-  "about.credits": "Fonte: JetBrains Mono Nerd Font (SIL Open Font License 1.1). Feito com Tauri, Rust e Svelte.",
+  "about.credits": "Fontes: JetBrains Mono Nerd Font, Noto Sans CJK (SIL Open Font License 1.1). Feito com Tauri, Rust e Svelte.",
   "about.updates": "Atualizações",
   "about.updatesBody": "Procure uma versão mais nova.",
   "about.checkNow": "Verificar agora",

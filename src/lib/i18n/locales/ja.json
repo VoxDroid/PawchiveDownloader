@@ -668,7 +668,7 @@
   "about.step3": "個別ファイル、ZIP アーカイブ、サムネイルのいずれかを選び、ダウンロードを押します。",
   "about.step4": "進捗はダウンロードまたはトレイで確認できます。ウィンドウを閉じても続きます。",
   "about.privacyBody": "アカウント、追跡、分析はありません。設定、履歴、ログはこのパソコンのアプリのフォルダーに残ります。接続するのは Pawchive、Kemono、Coomer、ダウンロードするリンクのファイルホスト、そして有効な場合はアップデート確認用の GitHub だけです。",
-  "about.credits": "フォント: JetBrains Mono Nerd Font (SIL Open Font License 1.1)。Tauri、Rust、Svelte で作られています。",
+  "about.credits": "フォント: JetBrains Mono Nerd Font, Noto Sans CJK (SIL Open Font License 1.1)。Tauri、Rust、Svelte で作られています。",
   "about.updates": "アップデート",
   "about.updatesBody": "新しいバージョンを確認します。",
   "about.checkNow": "今すぐ確認",

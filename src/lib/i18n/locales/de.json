@@ -725,7 +725,7 @@
   "about.step3": "Wähle einzelne Dateien, ein ZIP-Archiv oder Vorschaubilder und klicke auf Herunterladen.",
   "about.step4": "Verfolge den Fortschritt unter Downloads oder im Infobereich. Es läuft auch mit geschlossenem Fenster weiter.",
   "about.privacyBody": "Keine Konten, kein Tracking, keine Analysen. Einstellungen, Verlauf und Protokolle bleiben im Ordner der App auf diesem Computer. Verbindungen gibt es nur zu Pawchive, Kemono und Coomer, zu den Hostern der Links, die du herunterlädst, und, falls aktiviert, zu GitHub für die Update-Prüfung.",
-  "about.credits": "Schrift: JetBrains Mono Nerd Font (SIL Open Font License 1.1). Gebaut mit Tauri, Rust und Svelte.",
+  "about.credits": "Schriften: JetBrains Mono Nerd Font, Noto Sans CJK (SIL Open Font License 1.1). Gebaut mit Tauri, Rust und Svelte.",
   "about.updates": "Updates",
   "about.updatesBody": "Nach einer neueren Version suchen.",
   "about.checkNow": "Jetzt prüfen",

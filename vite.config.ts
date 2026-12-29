@@ -1,4 +1,4 @@
-import { defineConfig, type CSSOptions } from 'vite';
+import { defineConfig, type CSSOptions, type Plugin } from 'vite';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 
 const host = process.env.TAURI_DEV_HOST;
@@ -53,9 +53,24 @@ const hoverOnly: PostcssPlugin = {
   },
 };
 
+/**
+ * A Linux can be without a font for Japanese, Korean and Chinese, and names in
+ * them were empty boxes there. Every other system has its own, so only the
+ * Linux app carries one (4 MB).
+ */
+const cjkFont: Plugin = {
+  name: 'cjk-font',
+  enforce: 'pre',
+  transform(code, id) {
+    const linux = (process.env.TAURI_ENV_PLATFORM ?? process.platform) === 'linux';
+    if (linux && id.replaceAll('\\', '/').endsWith('/src/app.css'))
+      return `@import './ui/styles/cjk.css';\n${code}`;
+  },
+};
+
 // Tauri loads the dev server on a fixed port and the built files from dist/.
 export default defineConfig({
-  plugins: [svelte()],
+  plugins: [svelte(), cjkFont],
   css: { postcss: { plugins: [hoverOnly] } },
   clearScreen: false,
   server: {

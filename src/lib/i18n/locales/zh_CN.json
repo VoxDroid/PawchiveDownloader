@@ -668,7 +668,7 @@
   "about.step3": "选择单独文件、ZIP 压缩包或缩略图，然后点击下载。",
   "about.step4": "在下载页面或托盘中查看进度。关闭窗口后也会继续。",
   "about.privacyBody": "没有账户、跟踪或统计分析。设置、历史记录和日志都保存在这台电脑上的应用文件夹中。只会连接 Pawchive、Kemono、Coomer 和你所下载链接的网盘，以及在开启时用于检查更新的 GitHub。",
-  "about.credits": "字体：JetBrains Mono Nerd Font（SIL Open Font License 1.1）。使用 Tauri、Rust 和 Svelte 构建。",
+  "about.credits": "字体：JetBrains Mono Nerd Font, Noto Sans CJK（SIL Open Font License 1.1）。使用 Tauri、Rust 和 Svelte 构建。",
   "about.updates": "更新",
   "about.updatesBody": "检查是否有新版本。",
   "about.checkNow": "立即检查",

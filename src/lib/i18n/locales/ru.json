@@ -725,7 +725,7 @@
   "about.step3": "Выберите отдельные файлы, ZIP-архив или миниатюры и нажмите Скачать.",
   "about.step4": "Следите за ходом в Загрузках или в трее. Если закрыть окно, работа продолжится.",
   "about.privacyBody": "Никаких учётных записей, слежки и аналитики. Настройки, история и журнал хранятся в папке приложения на этом компьютере. Подключения только к Pawchive, Kemono и Coomer, к сервисам ссылок, которые вы скачиваете, и, если включено, к GitHub для проверки обновлений.",
-  "about.credits": "Шрифт: JetBrains Mono Nerd Font (SIL Open Font License 1.1). Сделано на Tauri, Rust и Svelte.",
+  "about.credits": "Шрифты: JetBrains Mono Nerd Font, Noto Sans CJK (SIL Open Font License 1.1). Сделано на Tauri, Rust и Svelte.",
   "about.updates": "Обновления",
   "about.updatesBody": "Проверить, есть ли новая версия.",
   "about.checkNow": "Проверить",

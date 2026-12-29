@@ -725,7 +725,7 @@
   "about.step3": "Choose separate files, a ZIP archive or thumbnails, then press Download.",
   "about.step4": "Follow progress in Downloads or the tray. Close the window and it keeps going.",
   "about.privacyBody": "No accounts, tracking or analytics. Your settings, history and logs stay in the app's folder on this computer. The app connects only to Pawchive, Kemono and Coomer, to the file hosts of links you download and, if enabled, to GitHub to check for updates.",
-  "about.credits": "Font: JetBrains Mono Nerd Font (SIL Open Font License 1.1). Built with Tauri, Rust and Svelte.",
+  "about.credits": "Fonts: JetBrains Mono Nerd Font, Noto Sans CJK (SIL Open Font License 1.1). Built with Tauri, Rust and Svelte.",
   "about.updates": "Updates",
   "about.updatesBody": "Look for a newer version.",
   "about.checkNow": "Check now",
