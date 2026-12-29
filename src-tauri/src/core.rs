@@ -737,6 +737,11 @@ impl Core {
         let previous = self.settings();
         self.store.set("settings", &next)?;
         *self.settings.write() = next.clone();
+        // A pairing code does not outlive the switch it was shown under. Off
+        // and on again at once, the server never stops and would still take it.
+        if previous.bridge_enabled != next.bridge_enabled {
+            self.bridge.cancel_pairing();
+        }
         let interval = if self.fast_timing {
             Duration::ZERO
         } else {

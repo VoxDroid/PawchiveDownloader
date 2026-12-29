@@ -1054,6 +1054,34 @@ mod tests {
         );
     }
 
+    /// Switched off, and on again at once, the server is never seen to stop:
+    /// the code must go with the switch all the same.
+    #[tokio::test]
+    async fn a_pairing_code_does_not_outlive_the_switch() {
+        let served = Served::new().await;
+        let switch = |on: bool| {
+            let mut next = served.core.settings();
+            next.bridge_enabled = on;
+            served.core.apply_settings(next).unwrap();
+        };
+        switch(true);
+        let (code, _) = served.core.bridge.start_pairing();
+        // Other settings leave it.
+        switch(true);
+        assert!(served.core.bridge.status(&served.core).code.is_some());
+        switch(false);
+        assert_eq!(served.core.bridge.status(&served.core).code, None);
+        switch(true);
+        assert_eq!(served.core.bridge.status(&served.core).code, None);
+        assert_eq!(served.post("pair", &json!({ "code": code })).await.0, 401);
+        // Nor does one asked for while it was off count once it is on.
+        switch(false);
+        let (code, _) = served.core.bridge.start_pairing();
+        switch(true);
+        assert_eq!(served.post("pair", &json!({ "code": code })).await.0, 401);
+        assert_eq!(Bridge::pairings(&served.core).len(), 1);
+    }
+
     /// The server itself, over 127.0.0.1: who may call what.
     #[tokio::test]
     async fn only_a_paired_extension_can_use_the_server() {

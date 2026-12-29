@@ -33,7 +33,8 @@ the same everywhere.
 ## Pairing
 
 1. Settings > Browser extension > **Pair a browser** shows a six-digit code
-   for two minutes (it can be cancelled or renewed). Five wrong codes withdraw
+   for two minutes (it can be cancelled or renewed). Switching the connection
+   off or on withdraws it. Five wrong codes withdraw
    it, so the million possible codes cannot be tried within those minutes by
    another extension or program; a new code starts a new count.
 2. The extension's Settings page asks for the code and calls
