@@ -54,6 +54,8 @@ semver = "1"
 rand = "0.9"
 dirs = "6"
 parking_lot = "0.12"
+# The threads the AI tags are worked out on.
+rayon = "1"
 
 [target.'cfg(windows)'.dependencies]
 windows-registry = "0.6"
@@ -65,8 +67,10 @@ libc = "0.2"
 [target.'cfg(target_os = "macos")'.dependencies]
 system-configuration = "0.7"
 
-# Desktop only: these plugins have no Android or iOS side.
+# Desktop only: these plugins have no Android or iOS side, and neither has the
+# add-on of AI tags, whose matrices gemm multiplies.
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+gemm = { version = "0.18", default-features = false, features = ["std", "rayon"] }
 tauri-plugin-single-instance = "2"
 tauri-plugin-autostart = "2"
 tauri-plugin-window-state = "2"
@@ -84,6 +88,21 @@ opt-level = "s"
 # Unwind, so a bug in one download task is caught instead of closing the app.
 panic = "unwind"
 strip = true
+
+# The AI tags multiply large matrices: in a debug build a picture would take
+# minutes, and at the size optimization of the release far too long as well.
+[profile.dev.package.gemm]
+opt-level = 3
+[profile.dev.package.gemm-common]
+opt-level = 3
+[profile.dev.package.gemm-f32]
+opt-level = 3
+[profile.release.package.gemm]
+opt-level = 3
+[profile.release.package.gemm-common]
+opt-level = 3
+[profile.release.package.gemm-f32]
+opt-level = 3
 
 # Library thumbnails decode big images: their decoders run at full speed in
 # every build (in a debug build they were 15 to 60 times slower), while the

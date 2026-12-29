@@ -4,6 +4,7 @@
 #[macro_use]
 mod seam;
 
+pub mod addons;
 #[cfg(target_os = "android")]
 pub mod android;
 pub mod app;
