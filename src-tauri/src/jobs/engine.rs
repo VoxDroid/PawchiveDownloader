@@ -3087,6 +3087,15 @@ impl Engine {
                         return false;
                     }
                     let Ok(meta) = std::fs::symlink_metadata(&full) else {
+                        // An archive this item saved, unpacked and deleted is
+                        // here: fetched again after each wait, it would use up
+                        // the quota every time and never get further.
+                        let mine = state.hosted.get(me);
+                        if mine.is_some_and(|m| m.contains(&fold(&full)))
+                            && super::extract::is_unpacked(&full)
+                        {
+                            there = Some(f.size.unwrap_or(0));
+                        }
                         self.take(&mut state, &full, me, item);
                         return true;
                     };
@@ -7649,6 +7658,75 @@ mod tests {
         assert!(active(&rig.core).is_empty());
         let other = hosted("q.txt", &format!("{}/quota", rig.server.uri()));
         assert_eq!(save(&rig, vec![other]).await, "failed Status(509)");
+    }
+
+    /// An archive that was unpacked and deleted is not fetched again while the
+    /// next one waits for Mega's quota: each try would use the quota up anew.
+    #[tokio::test]
+    async fn an_unpacked_archive_is_not_fetched_again_after_the_quota() {
+        use aes::cipher::{KeyIvInit, StreamCipher};
+        let rig = rig().await;
+        let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let options = zip::write::SimpleFileOptions::default();
+        writer.start_file("x.txt", options).unwrap();
+        std::io::Write::write_all(&mut writer, b"x").unwrap();
+        let mut secret = writer.finish().unwrap().into_inner();
+        ctr::Ctr128BE::<aes::Aes128>::new(&[7; 16].into(), &[9; 16].into())
+            .apply_keystream(&mut secret);
+        Mock::given(path("/b"))
+            .respond_with(ResponseTemplate::new(509))
+            .up_to_n_times(3)
+            .with_priority(1)
+            .mount(&rig.server)
+            .await;
+        rig.serve("/a", &secret).await;
+        rig.serve("/b", &secret).await;
+        let files = || {
+            ["a", "b"].map(|name| {
+                let mut file = hosted(
+                    &format!("{name}.zip"),
+                    &format!("{}/{name}", rig.server.uri()),
+                );
+                file.size = Some(secret.len() as u64);
+                file.mega = Some(crate::hosts::mega::FileKey {
+                    key: hex::encode([7; 16]),
+                    iv: hex::encode([9; 16]),
+                    mac: None,
+                });
+                file
+            })
+        };
+        let mut settings = rig.core.settings();
+        settings.extract_archives = "delete".into();
+        rig.core.apply_settings(settings).unwrap();
+        let first = || async {
+            let requests = rig.server.received_requests().await.unwrap();
+            requests.iter().filter(|r| r.url.path() == "/a").count()
+        };
+        let at = |name: &str| rig.out().join("A/Links").join(name);
+        for _ in 0..2 {
+            let told = save(&rig, files().to_vec()).await;
+            assert_eq!(told, "failed RateLimited(3600s)");
+            assert_eq!(first().await, 1);
+        }
+        assert!(at("a/x.txt").exists() && !at("a.zip").exists());
+        // Started again, the app no longer knows what the item placed: once
+        // more, and then never again.
+        *rig.core.engine.state.lock() = State::default();
+        for told in [
+            "failed RateLimited(3600s)",
+            &format!("done {}", 2 * secret.len()),
+        ] {
+            assert_eq!(save(&rig, files().to_vec()).await, told);
+            assert_eq!(first().await, 2);
+        }
+        // A folder of that name alone says nothing.
+        *rig.core.engine.state.lock() = State::default();
+        std::fs::create_dir_all(at("c")).unwrap();
+        let mut other = files()[0].clone();
+        other.name = "c.zip".into();
+        assert!(save(&rig, vec![other]).await.starts_with("done"));
+        assert!(at("c/x.txt").exists());
     }
 
     #[tokio::test]

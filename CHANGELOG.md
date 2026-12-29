@@ -18,7 +18,8 @@ All notable changes to Pawchive Downloader. The format follows
   out without a word. The other files are saved now, and the download says why it
   is not complete.
 - When Mega's free transfer limit was used up, a download gave up after an hour
-  or two. It waits for the limit to reset now.
+  or two. It waits for the limit to reset now, without fetching the archives it
+  has unpacked again.
 - One Kemono or Coomer media server that did not answer made every other file of
   the site fail for five minutes. Only the files on that server do now.
 - On macOS, a SOCKS proxy set in System Settings was ignored and the app
