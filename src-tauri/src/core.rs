@@ -617,7 +617,8 @@ impl Core {
                 } else {
                     i64::from(s.auto_retry_minutes) * 60_000
                 };
-                self.engine.auto_retry(after, 3);
+                self.engine
+                    .auto_retry(after, crate::jobs::engine::AUTO_RETRIES);
             }
             let busy = !folders.is_empty();
             let transferring = self.engine.active_count() > 0 || (busy && hold.is_none());

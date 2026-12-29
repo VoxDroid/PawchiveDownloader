@@ -101,6 +101,11 @@ fn save_pause(bytes: usize) -> Duration {
     Duration::from_millis(bytes as u64 * 2 * 3_600_000 / QUEUE_BYTES_AN_HOUR)
 }
 
+/// How often a file or a lookup that failed is tried again by itself.
+pub const AUTO_RETRIES: u32 = 3;
+/// So many posts one after another that cannot be read end a lookup.
+const UNREAD_IN_A_ROW: u32 = 5;
+
 /// Tries to read the queue at the start.
 const QUEUE_READS: u32 = 5;
 
@@ -840,6 +845,7 @@ impl Engine {
                 }
             }
             if job.request.is_some() && !job.status.finished() {
+                job.error = None;
                 resolve.push(job.id.clone());
             }
         }
@@ -1494,14 +1500,19 @@ impl Engine {
                     engine.check_finished(&mut state, &job_id);
                 }
                 Err(error) => {
-                    job.status = JobStatus::Failed;
                     job.error = Some(error.to_string());
                     job.gone = error.not_found();
                     engine.log.error(
                         format!("Could not look up \"{}\"", job.title),
                         Some(error.to_string()),
                     );
-                    engine.finalize(&mut state, &job_id);
+                    // What it had found by then is still downloaded, and then
+                    // the job has failed (see check_finished). A paused one
+                    // looks again when it goes on.
+                    if job.status == JobStatus::Resolving {
+                        job.status = JobStatus::Queued;
+                    }
+                    engine.check_finished(&mut state, &job_id);
                 }
             }
             // (A paused one would not be saved otherwise.)
@@ -1531,12 +1542,14 @@ impl Engine {
     }
 
     /// Fetches the full post when the listing left files or text out, or when
-    /// it is `needed` anyway. Tells whether it was fetched.
+    /// it is `needed` anyway. Tells whether it was fetched. One that cannot be
+    /// read now is an error, unless this is the `last` try: then what the
+    /// listing has of it is better than nothing.
     async fn hydrate(
         &self,
         post: Post,
         options: &JobOptions,
-        needed: bool,
+        (needed, last): (bool, bool),
         cancel: &CancellationToken,
     ) -> Result<(Post, bool), ApiError> {
         // A message is all there is of it.
@@ -1561,7 +1574,7 @@ impl Engine {
             Ok(full) => Ok((full, true)),
             Err(ApiError::Cancelled) => Err(ApiError::Cancelled),
             // (One that is gone is not what was asked for either.)
-            Err(e) if needed && !e.not_found() => Err(e),
+            Err(e) if (needed || !last) && !e.not_found() => Err(e),
             Err(e) => {
                 self.log.warn(
                     format!("Using the listing for post {}", post.id),
@@ -1579,7 +1592,7 @@ impl Engine {
         job_id: &str,
         cancel: &CancellationToken,
     ) -> Result<(), ApiError> {
-        let Some((request, options, mut planned)) = self.with_job(job_id, |j| {
+        let Some((request, options, mut planned, last)) = self.with_job(job_id, |j| {
             j.scan.get_or_insert_with(Scan::default);
             // By site, creator and id: two creators may have a post of the same id.
             let planned: HashSet<String> = j
@@ -1587,7 +1600,8 @@ impl Engine {
                 .iter()
                 .map(|r| post_key(&r.service, &r.creator_id, &r.post_id))
                 .collect();
-            (j.request.clone(), j.options.clone(), planned)
+            let last = j.lookups >= AUTO_RETRIES;
+            (j.request.clone(), j.options.clone(), planned, last)
         }) else {
             return Ok(());
         };
@@ -1596,6 +1610,7 @@ impl Engine {
         };
         seam!("resolve", options.download_dir);
         let mut known: HashSet<String> = HashSet::new();
+        let mut unread = Unread::default();
         match request {
             JobRequest::Posts { mut posts, .. } => {
                 posts.retain(|SelectedPost { post, .. }| {
@@ -1642,13 +1657,22 @@ impl Engine {
                         .get_post(&r.service, &r.creator_id, &r.post_id, cancel)
                         .await
                     {
-                        Ok(p) => Some(self.with_comment_links(p, &options, cancel).await?),
+                        Ok(p) => {
+                            unread.in_a_row = 0;
+                            Some(self.with_comment_links(p, &options, cancel).await?)
+                        }
                         Err(ApiError::Cancelled) => return Err(ApiError::Cancelled),
                         Err(e) => {
                             self.log.warn(
                                 format!("Could not load post {}", r.post_id),
                                 Some(e.to_string()),
                             );
+                            // One that is gone is passed over, any other is
+                            // asked for again when the job is tried again.
+                            if !e.not_found() {
+                                unread.note(e)?;
+                                continue;
+                            }
                             None
                         }
                     };
@@ -1840,7 +1864,17 @@ impl Engine {
                         // Where the listing has no tags, only the post itself
                         // tells whether the site looked at the tag at all.
                         let unsure = tag.is_some() && post.tags.is_empty();
-                        let (post, full) = self.hydrate(post, &options, unsure, cancel).await?;
+                        let id = post.id.clone();
+                        let (post, full) =
+                            match self.hydrate(post, &options, (unsure, last), cancel).await {
+                                Ok(read) => read,
+                                Err(e) => {
+                                    self.unread(&mut unread, &id, e)?;
+                                    in_a_row = 0;
+                                    continue;
+                                }
+                            };
+                        unread.in_a_row = 0;
                         if unsure && !(full && tag.as_ref().is_some_and(|t| post.has_tag(t))) {
                             continue;
                         }
@@ -1885,8 +1919,9 @@ impl Engine {
                     }
                     offset += crate::pawchive::urls::PAGE_SIZE;
                 }
+                // (With a post missing it is not complete up to here.)
                 self.found(job_id, cancel, |job| {
-                    job.whole = whole.filter(|w| !w.newest.is_empty());
+                    job.whole = whole.filter(|w| !w.newest.is_empty() && unread.first.is_none());
                 });
             }
             JobRequest::Search {
@@ -1922,7 +1957,15 @@ impl Engine {
                         {
                             continue;
                         }
-                        let (post, _) = self.hydrate(post, &options, false, cancel).await?;
+                        let id = post.id.clone();
+                        let post = match self.hydrate(post, &options, (false, last), cancel).await {
+                            Ok((post, _)) => post,
+                            Err(e) => {
+                                self.unread(&mut unread, &id, e)?;
+                                continue;
+                            }
+                        };
+                        unread.in_a_row = 0;
                         if full_text && !matcher.accepts_post(&post) {
                             continue;
                         }
@@ -1944,7 +1987,19 @@ impl Engine {
                 }
             }
         }
-        Ok(())
+        unread.first.map_or(Ok(()), Err)
+    }
+
+    /// Notes a post that could not be read: the others go on, and it is asked
+    /// for again when the job is tried again.
+    fn unread(&self, unread: &mut Unread, post_id: &str, e: ApiError) -> Result<(), ApiError> {
+        if !matches!(e, ApiError::Cancelled) {
+            self.log.warn(
+                format!("Could not load post {post_id}"),
+                Some(e.to_string()),
+            );
+        }
+        unread.note(e)
     }
 
     /// Plans a post by this creator into a job that has posts of several.
@@ -2092,7 +2147,7 @@ impl Engine {
         // download they are in: they may be gone by the time it is their turn.
         'jobs: for temporary in [true, false] {
             for job in state.jobs.iter_mut().filter(|j| runnable(j)) {
-                let looking = job.request.is_some();
+                let looking = job.request.is_some() && !broke_off(job);
                 for item in job.items.iter_mut() {
                     if running >= concurrency {
                         break 'jobs;
@@ -2102,8 +2157,7 @@ impl Engine {
                         || (temporary && !item.is_temporary())
                         // (The list is written when it is complete.)
                         || (looking && matches!(item.kind, ItemKind::Links { .. }))
-                        || (job.options.complete_folders
-                            && item.hash().is_some_and(|h| fetching.iter().any(|f| f == h)))
+                        || (job.options.complete_folders && item.hash().is_some_and(|h| fetching.iter().any(|f| f == h)))
                         || (asks_its_site(item) && rests(&item.post.service))
                     {
                         continue;
@@ -3943,17 +3997,21 @@ impl Engine {
 
     /// Marks a job done once nothing is left to do, and writes its history.
     fn check_finished(&self, state: &mut State, job_id: &str) {
+        let looking = state.resolving.contains_key(job_id);
         let Some(job) = state.jobs.iter_mut().find(|j| j.id == job_id) else {
             return;
         };
-        if job.request.is_some() || job.status.finished() || job.status == JobStatus::Paused {
+        let broke = broke_off(job) && !looking;
+        let more = job.request.is_some() && !broke;
+        if more || job.status.finished() || job.status == JobStatus::Paused {
             return;
         }
         if job.items.iter().any(Item::is_open) {
             return;
         }
         let stats = compute_stats(&job.items);
-        job.status = if stats.failed > 0 || (job.post_count == 0 && job.error.is_some()) {
+        let nothing = job.post_count == 0 && job.error.is_some();
+        job.status = if stats.failed > 0 || nothing || broke {
             JobStatus::Failed
         } else {
             JobStatus::Done
@@ -4118,6 +4176,7 @@ impl Engine {
                     return false;
                 }
                 job.status = if job.request.is_some() {
+                    job.error = None;
                     JobStatus::Resolving
                 } else {
                     JobStatus::Queued
@@ -4268,7 +4327,9 @@ impl Engine {
         let mut jobs = Vec::new();
         let mut files = Vec::new();
         for job in &self.state.lock().jobs {
-            if action != JobAction::Retry || job.status != JobStatus::Cancelled {
+            // (Trying again what failed starts nothing that was stopped.)
+            let stopped = matches!(job.status, JobStatus::Cancelled | JobStatus::Paused);
+            if action != JobAction::Retry || !stopped {
                 jobs.push(job.id.clone());
                 continue;
             }
@@ -4403,6 +4464,33 @@ fn reopen(job: &mut Job) -> bool {
     job.finished_at = None;
     job.error = None;
     lookup
+}
+
+/// The posts a lookup could not read.
+#[derive(Default)]
+struct Unread {
+    /// Why the first of them could not be.
+    first: Option<ApiError>,
+    in_a_row: u32,
+}
+
+impl Unread {
+    /// An error when it makes no sense to go on: so many one after another are
+    /// not the posts' fault.
+    fn note(&mut self, e: ApiError) -> Result<(), ApiError> {
+        self.in_a_row += 1;
+        if matches!(e, ApiError::Cancelled) || self.in_a_row >= UNREAD_IN_A_ROW {
+            return Err(e);
+        }
+        self.first.get_or_insert(e);
+        Ok(())
+    }
+}
+
+/// Whether the lookup of this job ended before its time. It is kept, so that
+/// trying again goes on with it.
+fn broke_off(job: &Job) -> bool {
+    job.request.is_some() && job.error.is_some()
 }
 
 fn runnable(job: &Job) -> bool {
@@ -5635,12 +5723,19 @@ mod tests {
         .unwrap();
         let options = options_of(&rig.core);
         assert!(matches!(
-            engine.hydrate(post.clone(), &options, false, &cancel).await,
+            engine
+                .hydrate(post.clone(), &options, (false, false), &cancel)
+                .await,
             Err(ApiError::Cancelled)
         ));
         // And a post that cannot be read in full stays as listed.
         let kept = engine
-            .hydrate(post.clone(), &options, false, &CancellationToken::new())
+            .hydrate(
+                post.clone(),
+                &options,
+                (false, true),
+                &CancellationToken::new(),
+            )
             .await
             .unwrap();
         assert_eq!(kept, (post, false));
@@ -8734,6 +8829,50 @@ mod tests {
         assert!(job.request.is_some());
     }
 
+    /// Pausing says "not now": what failed waits with the rest.
+    #[test]
+    fn trying_again_what_failed_leaves_a_paused_job_paused() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_at(dir.path(), "http://127.0.0.1:9");
+        let url = "https://n1.pawchive.pw/x";
+        queue(&core, "j", vec![file("a", Some(url)), file("b", Some(url))]);
+        {
+            let mut state = core.engine.state.lock();
+            state.jobs[0].status = JobStatus::Paused;
+            state.jobs[0].request = Some(creator_request(|_| {}));
+            state.jobs[0].items[0].status = ItemStatus::Failed;
+        }
+        core.engine.act_all(JobAction::Retry);
+        let job = core.engine.job("j").unwrap();
+        assert_eq!(job.status, JobStatus::Paused);
+        assert!(job.items.iter().all(|i| i.status == ItemStatus::Pending));
+        assert!(core.engine.state.lock().resolving.is_empty());
+    }
+
+    /// A lookup that broke off while the job was paused goes on with it.
+    #[tokio::test]
+    async fn a_paused_job_looks_again_when_it_goes_on() {
+        let rig = rig().await;
+        rig.on("/api/v1/patreon/user/7/profile", ResponseTemplate::new(500))
+            .await;
+        rig.on(
+            "/api/v1/patreon/user/7/posts",
+            ResponseTemplate::new(200).set_body_json(json!([])),
+        )
+        .await;
+        queue(&rig.core, "j", vec![]);
+        {
+            let mut state = rig.core.engine.state.lock();
+            state.jobs[0].status = JobStatus::Paused;
+            state.jobs[0].request = Some(creator_request(|_| {}));
+            state.jobs[0].error = Some("HTTP 500".into());
+        }
+        rig.core.engine.act("j", JobAction::Resume);
+        let job = resolved(&rig.core, "j").await;
+        assert!(job.request.is_none());
+        assert_eq!(job.error, None);
+    }
+
     #[tokio::test]
     async fn a_file_of_an_archive_is_tried_again_after_a_passing_error() {
         let rig = rig().await;
@@ -9181,7 +9320,8 @@ mod tests {
             r.options_mut().save_announcements = Some(true);
         }));
         let job = resolved(&rig.core, &id).await;
-        assert_eq!((job.status, job.post_count), (JobStatus::Failed, 50));
+        // (What it found is still downloaded.)
+        assert_eq!((job.status, job.post_count), (JobStatus::Queued, 50));
         assert!(job.error.as_deref().unwrap().contains("400"), "{job:?}");
         engine.act(&id, JobAction::Retry);
         let job = resolved(&rig.core, &id).await;

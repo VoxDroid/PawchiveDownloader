@@ -6,6 +6,21 @@ All notable changes to Pawchive Downloader. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- **Large videos and archives on Pawchive were left out without a word.** The site
+  has them for some weeks only, with a link instead of a place of their own. They are
+  listed and downloaded now, before all other files. (A video that breaks off starts
+  over: the site does not let it go on in the middle.)
+- A post the site could not deliver at that moment was passed over, and a new post of
+  the watchlist was never offered again. The download now says that something is
+  missing, and trying again fetches just that.
+- A post whose details could not be read was saved from the listing, with a cut-off
+  text and without some of its files, and counted as complete.
+- When looking through a creator broke off, the files found by then stayed in the
+  queue for ever. They are downloaded now.
+- "Retry failed" no longer starts downloads you paused.
+
 ## [2.6.0] - 2026-12-29
 
 ### Added

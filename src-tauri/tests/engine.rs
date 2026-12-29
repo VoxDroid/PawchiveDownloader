@@ -1,6 +1,7 @@
 //! Drives the real download engine against a mock Pawchive server.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -16,7 +17,7 @@ use pawchive_downloader_lib::settings::{
 };
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use wiremock::matchers::{header, method, path, query_param, query_param_is_missing};
+use wiremock::matchers::{header, method, path, path_regex, query_param, query_param_is_missing};
 use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
 
 fn sha(bytes: &[u8]) -> String {
@@ -4427,6 +4428,103 @@ async fn a_gone_file_is_left_alone_for_a_week_and_no_longer() {
     assert_eq!(run().await, 0);
     said(WEEK_MS + 60_000);
     assert_eq!(run().await, 1);
+}
+
+/// The site is in trouble with one post: the others are downloaded, the job
+/// says that something is missing, and trying again brings it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_post_that_cannot_be_read_now_is_asked_for_again() {
+    let env = env().await;
+    let files: Vec<_> = (0..3)
+        .map(|n| Fixture::new(&format!("{n}.png"), 60, n))
+        .collect();
+    for file in &files {
+        env.serve(file).await;
+    }
+    let ids = ["51", "52", "53"];
+    let posts: Vec<_> = (0..3)
+        .map(|n| post(ids[n], &format!("P{n}"), &[&files[n]]))
+        .collect();
+    env.mount_creator(posts.clone()).await;
+    let trouble = Arc::new(AtomicBool::new(true));
+    let (now, whole) = (Arc::clone(&trouble), posts[1].clone());
+    Mock::given(path("/api/v1/patreon/user/7/post/52"))
+        .respond_with(move |_: &Request| match now.load(Ordering::SeqCst) {
+            true => ResponseTemplate::new(500),
+            false => ResponseTemplate::new(200).set_body_json(whole.clone()),
+        })
+        .with_priority(1)
+        .mount(&env.server)
+        .await;
+    let mut list = refs_request("51", no_text());
+    if let JobRequest::Refs { refs, .. } = &mut list {
+        for id in &ids[1..] {
+            let mut next = refs[0].clone();
+            next.post_id = (*id).into();
+            refs.push(next);
+        }
+    }
+    let with_text = JobOverrides {
+        skip_downloaded: Some(false),
+        ..Default::default()
+    };
+    let engine = &env.core.engine;
+    let jobs = [
+        engine.create(list),
+        engine.create(creator_request(with_text)),
+    ];
+    for id in &jobs {
+        let job = env.wait(id).await;
+        assert_eq!(job.status, JobStatus::Failed);
+        assert!(job.error.is_some());
+        assert_eq!((job.post_count, job.stats.failed), (2, 0));
+        // (One of the two jobs has a file, the other finds it there.)
+        assert!(job.stats.done + job.stats.skipped >= 2, "{:?}", job.stats);
+    }
+    trouble.store(false, Ordering::SeqCst);
+    for id in &jobs {
+        let before = env.wait(id).await.stats.total;
+        engine.act(id, JobAction::Retry);
+        let job = env.wait(id).await;
+        assert_eq!((job.status, job.error), (JobStatus::Done, None));
+        assert_eq!(job.post_count, 3);
+        assert!(job.stats.total > before);
+    }
+    let saved = files_under(&env.out());
+    for file in &files {
+        assert!(saved
+            .iter()
+            .any(|p| std::fs::read(p).unwrap() == file.bytes));
+    }
+}
+
+/// So many posts one after another that cannot be read are the site's trouble:
+/// the rest is not asked for in vain.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_site_in_trouble_is_not_asked_for_every_post_of_a_list() {
+    let env = env().await;
+    Mock::given(path_regex("/post/"))
+        .respond_with(ResponseTemplate::new(500))
+        .mount(&env.server)
+        .await;
+    let mut list = refs_request("1", no_text());
+    if let JobRequest::Refs { refs, .. } = &mut list {
+        for id in 2..30 {
+            let mut next = refs[0].clone();
+            next.post_id = id.to_string();
+            refs.push(next);
+        }
+    }
+    let id = env.core.engine.create(list);
+    let job = env.wait(&id).await;
+    assert_eq!(job.status, JobStatus::Failed);
+    let asked = env.server.received_requests().await.unwrap();
+    let posts: std::collections::HashSet<_> = asked
+        .iter()
+        .filter(|r| r.url.path().contains("/post/"))
+        .map(|r| r.url.path().to_string())
+        .collect();
+    assert_eq!(posts.len(), 5);
 }
 
 /// Large videos and archives have no place on Pawchive: a listing only names
