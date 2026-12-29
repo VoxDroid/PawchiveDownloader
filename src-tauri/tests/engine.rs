@@ -479,6 +479,79 @@ async fn fetches_preview_only_files_through_relay_links() {
     }
 }
 
+/// Only looking for a link is limited to one at a time. Once it is found the
+/// download counts as one that is soon gone, however long it takes, and the
+/// next lookup starts beside it, also for archives.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_long_download_of_a_found_link_does_not_hold_up_the_next_lookup() {
+    for mode in [DownloadMode::Individual, DownloadMode::Zip] {
+        let env = env().await;
+        env.core.settings.write().concurrency = 3;
+        let long: Vec<_> = (0..2)
+            .map(|n| Fixture::new(&format!("long{n}.mp4"), 64, n))
+            .collect();
+        let ready: Vec<_> = (0..40)
+            .map(|n| Fixture::new(&format!("{n}.png"), 64, 100 + n))
+            .collect();
+        let slowly = |file: &Fixture, ms: u64| {
+            ResponseTemplate::new(200)
+                .set_body_bytes(file.bytes.clone())
+                .set_delay(Duration::from_millis(ms))
+        };
+        let mut posts = Vec::new();
+        for (n, file) in long.iter().enumerate() {
+            let at = format!("/f/{n}/{}", file.name);
+            let link = format!("https://t4.pawchive.pw{at}?e=9999999999&amp;s=x");
+            let page = format!("<a href=\"{link}\" download=\"{}\">x</a>", file.name);
+            Mock::given(path(format!("/patreon/user/7/post/{n}")))
+                .respond_with(ResponseTemplate::new(200).set_body_string(page))
+                .mount(&env.server)
+                .await;
+            Mock::given(path(at))
+                .respond_with(slowly(file, 60_000))
+                .mount(&env.server)
+                .await;
+            posts.push(json!({
+                "id": n.to_string(), "user": "7", "service": "patreon", "title": file.name,
+                "attachments": [{ "name": file.name, "path": file.path(), "preview_only": true }],
+            }));
+        }
+        for (n, file) in ready.iter().enumerate() {
+            Mock::given(path(file.data_path()))
+                .respond_with(slowly(file, 100))
+                .mount(&env.server)
+                .await;
+            posts.push(post(&format!("{}", 100 + n), &file.name, &[file]));
+        }
+        // (The ready ones come first: they have the places when it begins.)
+        posts.reverse();
+        env.mount_creator(posts).await;
+        let id = env.core.engine.create(creator_request(JobOverrides {
+            mode: Some(mode),
+            ..no_text()
+        }));
+        let both = async {
+            loop {
+                let items = env.core.engine.items(&id);
+                let is = |status: ItemStatus| items.iter().filter(|i| i.status == status).count();
+                let requests = env.server.received_requests().await.unwrap();
+                let begun = |n: usize| {
+                    let start = format!("/f/{n}/");
+                    requests.iter().any(|r| r.url.path().starts_with(&start))
+                };
+                if begun(0) && begun(1) {
+                    return is(ItemStatus::Pending);
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        };
+        let waiting = tokio::time::timeout(Duration::from_secs(20), both).await;
+        let waiting = waiting.expect("both are being downloaded");
+        assert!(waiting > 0, "while other files still wait");
+        env.core.shutdown();
+    }
+}
+
 /// Two post-page lookups used to take both slots, delaying the direct file
 /// until at least one lookup came back. Keep the page waiting for this test.
 #[tokio::test(flavor = "multi_thread")]

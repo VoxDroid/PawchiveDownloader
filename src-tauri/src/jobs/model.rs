@@ -414,6 +414,24 @@ impl Item {
         }
     }
 
+    /// Forgets temporary links that are of no use any more, so that nobody
+    /// looks at them again.
+    pub fn keep_relays(&mut self, live: impl Fn(&str) -> bool) {
+        let check = |source: &mut FileSource| {
+            if source.relay && source.url.as_deref().is_some_and(|url| !live(url)) {
+                source.url = None;
+            }
+        };
+        match &mut self.kind {
+            ItemKind::File { source, .. } => check(source),
+            ItemKind::Zip { entries, .. } => entries
+                .iter_mut()
+                .filter_map(|e| e.source.as_mut())
+                .for_each(check),
+            _ => {}
+        }
+    }
+
     pub fn hash(&self) -> Option<&str> {
         match &self.kind {
             ItemKind::File { hash, .. } => hash.as_deref(),

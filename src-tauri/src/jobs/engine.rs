@@ -207,10 +207,12 @@ enum Lane {
 }
 
 impl Lane {
-    fn of(item: &Item, now: i64) -> Self {
+    fn of(item: &mut Item, now: i64) -> Self {
         if !item.is_temporary() {
-            Self::Regular
-        } else if item.has_relay(|s| s.url.as_deref().is_some_and(|u| is_live_relay(u, now))) {
+            return Self::Regular;
+        }
+        item.keep_relays(|url| is_live_relay(url, now));
+        if item.has_relay(|s| s.url.is_some()) {
             Self::Live
         } else {
             Self::Lookup
@@ -2204,7 +2206,10 @@ impl Engine {
                 // run_older needs the results of this post's relay downloads
                 // to avoid fetching the same file again from a revision.
                 let mut unresolved = HashSet::new();
-                if lane == Lane::Regular && job.options.save_older {
+                let older = |i: &Item| {
+                    i.status == ItemStatus::Pending && matches!(i.kind, ItemKind::Older { .. })
+                };
+                if lane == Lane::Regular && job.items.iter().any(older) {
                     unresolved.extend(
                         job.items
                             .iter()
@@ -2684,6 +2689,20 @@ impl Engine {
         }
     }
 
+    /// The link of a file that had to be looked up is found: now it is one
+    /// that is soon gone, like those whose link came with the post, and the
+    /// next lookup can start.
+    fn link_found(&self, job_id: &str, item_id: &str) {
+        let mut state = self.state.lock();
+        let active = state.active.get_mut(&format!("{job_id}/{item_id}"));
+        let Some(active) = active.filter(|a| a.work.lane == Lane::Lookup) else {
+            return;
+        };
+        active.work.lane = Lane::Live;
+        drop(state);
+        self.changed();
+    }
+
     async fn source_url(
         &self,
         post: &PostRef,
@@ -2890,6 +2909,7 @@ impl Engine {
             let Some(url) = self.source_url(&item.post, &source, cancel).await? else {
                 return Ok(Outcome::Skipped(SkipReason::NoRelay));
             };
+            self.link_found(job_id, &item.id);
             let permit = self.client.limiter.acquire(&url, cancel).await?;
             let sizes = item.sizes.filter(|_| !item.fallback && !item.force);
             let fetched = self
@@ -3605,7 +3625,10 @@ impl Engine {
             let mut attempt = 0;
             let ok = loop {
                 let url = match self.source_url(&item.post, &source, cancel).await {
-                    Ok(Some(u)) => u,
+                    Ok(Some(u)) => {
+                        self.link_found(job_id, &item.id);
+                        u
+                    }
                     Ok(None) => {
                         because(FetchError::Status(404));
                         break false;
