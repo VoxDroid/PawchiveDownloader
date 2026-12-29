@@ -165,9 +165,13 @@ Sizes are the Windows download of each project's latest release, checked on
 
 ## Left out on purpose
 
-- **RAR and 7z archives, converting images, tagging audio, AI character
-  recognition.** These change your files or need large extra components;
-  dedicated tools do them better. ZIP archives are unpacked.
+- **RAR and 7z archives, converting images, tagging audio.** These change your
+  files or need large extra components; dedicated tools do them better. ZIP
+  archives are unpacked.
+- **Naming characters or people in pictures.** The optional AI tags add-on
+  only describes harmless things, such as hair color or scenery. It runs on
+  your computer and gives no names, no ratings, and nothing about sex, body
+  shape or age.
 - **Hosts that need an account or a captcha** (Bunkr and similar). Their
   links are still listed and saved to `links.txt`.
 - **Signing in.** Everything the app does works without an account, and no

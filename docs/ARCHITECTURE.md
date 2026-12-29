@@ -266,6 +266,12 @@ install (the core marks a new `library.db` as `setupPending`) it asks for the
 language and then the download folder, or on Android the permissions; on
 Android it also comes back while access to files is missing.
 
+The Add-ons part of Settings follows the core's `addons` event:
+`src/lib/addons.ts` says what each state shows. The tags an add-on finds in
+pictures are ids, named by the `aiTag.*` messages, and `src/lib/tags.ts` turns
+the words of a Library search into the ids they stand for. Android shows none
+of it.
+
 Translations are runtime dictionaries in `src/lib/i18n/locales/`, generated
 from compact sources in `scripts/i18n-src/` (see
 [TRANSLATING.md](TRANSLATING.md)).
