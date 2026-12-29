@@ -1,5 +1,5 @@
 import { expect, test, type Page } from './test';
-import { answer, calls, emit, late, menu } from './demo';
+import { answer, calls, emit, late, menu, usual } from './demo';
 
 const POST = 'https://pawchive.pw/patreon/user/48151623/post/175580008';
 const PNG = 'https://n1.pawchive.pw/data/a.svg';
@@ -54,6 +54,10 @@ const post = (patch: object = {}, around: object = {}) => ({
       creator: null,
       known: ['h1'],
       favorite: false,
+      // (As the app: what it has a way to download from.)
+      downloadable: ((patch as { links?: string[] }).links ?? []).filter((l) =>
+        /^https:.*(mega\.nz|db\.tt|drive\.google|\.zip$)/.test(l),
+      ),
       ...around,
     },
   },
@@ -192,9 +196,8 @@ test('outside links are copied, opened and downloaded', async ({ page }) => {
   await page.getByRole('button', { name: 'Copy all' }).click();
   await row('db.tt').getByRole('button', { name: 'Copy' }).click();
   await row('fox').getByRole('button', { name: 'Copy' }).click();
-  await row('/page')
-    .getByRole('button', { name: /^Open on/ })
-    .click();
+  await expect(row('/page')).toContainText('Needs a browser');
+  await row('/page').getByRole('button', { name: 'Open in your browser' }).click();
   expect(await copied(page)).toEqual([[...links, '', 'fox'].join('\n'), links[1], 'fox']);
   expect(await opened(page)).toEqual(['https://example.com/page']);
   await row('mega.nz').getByRole('button', { name: "Download into the post's folder" }).click();
@@ -204,8 +207,8 @@ test('outside links are copied, opened and downloaded', async ({ page }) => {
       request: {
         title: '175580008',
         creator: { name: 'Aster Vale' },
-        posts: [{ post: { links: [links[0]] }, fileIndexes: [] }],
-        options: { downloadLinks: true, saveContent: 'none' },
+        posts: [{ post: { links }, fileIndexes: [] }],
+        options: { onlyLinks: [links[0]], downloadLinks: true, saveContent: 'none' },
       },
     },
   ]);
@@ -738,4 +741,50 @@ test('a post without files, or still on its way, has no marks to ask for', async
   await come();
   await expect(page.getByRole('option')).toHaveCount(6);
   expect(await calls(page, 'post_marks')).toEqual([]);
+});
+
+test('the files behind a link are picked before they are downloaded', async ({ page }) => {
+  const link = 'https://mega.nz/folder/a#k';
+  await show(page, post({ links: [link], passwords: ['fox'] }));
+  await page.getByText('2 links', { exact: true }).first().click();
+  const chooser = page.getByRole('dialog', { name: 'Choose files' });
+  const choose = page.getByRole('button', { name: 'Choose files' });
+  await choose.click();
+  await expect(chooser.getByText('4 of 5 selected')).toBeVisible();
+  expect((await calls(page, 'list_link')).at(-1)).toEqual({
+    url: link,
+    password: null,
+    passwords: ['fox'],
+  });
+  await chooser.getByRole('button', { name: 'Cancel' }).click();
+  await expect(chooser).toHaveCount(0);
+  expect(await calls(page, 'create_job')).toEqual([]);
+  await choose.click();
+  await chooser.getByRole('checkbox', { name: /cover/ }).click();
+  await chooser.getByRole('button', { name: 'Download 3 files' }).click();
+  await expect(chooser).toHaveCount(0);
+  expect((await calls(page, 'create_job')).at(-1)).toMatchObject({
+    request: { options: { onlyLinks: [link], linkFiles: ['f1', 'f2', 'f4'] } },
+  });
+});
+
+test('a locked link of a post is opened before it is downloaded', async ({ page }) => {
+  const link = 'https://mega.nz/#P!demo';
+  await show(page, post({ links: [link], passwords: ['forest2026'] }));
+  await page.getByText('2 links', { exact: true }).first().click();
+  // One of the post's passwords opens it.
+  await page.getByRole('button', { name: "Download into the post's folder" }).click();
+  const chooser = page.getByRole('dialog', { name: 'Choose files' });
+  await expect(chooser.getByText('4 of 5 selected')).toBeVisible();
+  // Already queued: the dialog stays.
+  await answer(page, { create_job: { value: { jobId: 'j', duplicate: true } } });
+  await chooser.getByRole('button', { name: 'Download 4 files' }).click();
+  await expect(toast(page, 'This download is already in the queue.')).toBeVisible();
+  await expect(chooser).toBeVisible();
+  await usual(page, 'create_job');
+  await chooser.getByRole('button', { name: 'Download 4 files' }).click();
+  await expect(chooser).toHaveCount(0);
+  expect((await calls(page, 'create_job')).at(-1)).toMatchObject({
+    request: { options: { onlyLinks: [link], openedLink: 'https://mega.nz/folder/demo#k' } },
+  });
 });

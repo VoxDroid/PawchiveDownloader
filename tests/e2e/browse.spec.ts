@@ -140,7 +140,7 @@ test.describe('the link field', () => {
       await field(page).fill('');
       await expect(page.locator('.linkbar.invalid')).toHaveCount(0);
     }
-    await expect(page.getByText('That is not a Pawchive post').first()).toBeVisible();
+    await expect(page.getByText('That is not a link the app can open.').first()).toBeVisible();
     await expect(home(page)).toBeVisible();
   });
 
@@ -453,12 +453,12 @@ test.describe('the batch', () => {
 
   test('finds no links in other text, nor when they cannot be read', async ({ page }) => {
     await text(page).fill('nothing here');
-    await expect(dialog(page)).toContainText('No Pawchive links found yet');
+    await expect(dialog(page)).toContainText('No links found yet');
     await text(page).fill(CREATOR);
     await expect(queue(page)).toBeEnabled();
     await answer(page, { parse_links: { fail: 'busy' } });
     await text(page).fill(OTHER);
-    await expect(dialog(page)).toContainText('No Pawchive links found yet');
+    await expect(dialog(page)).toContainText('No links found yet');
   });
 });
 
@@ -669,4 +669,138 @@ test("a phone's paste and queue buttons can be seen on every page", async ({ pag
       await expect.poll(() => contrast(drawn), `${name} on ${address}`).toBeGreaterThanOrEqual(3);
     }
   }
+});
+
+test.describe('a shared link pasted by itself', () => {
+  const SHARE = 'https://mega.nz/folder/demo#k';
+  const view = (page: Page) => page.locator('.view:not([hidden])');
+  const chosen = (page: Page, count: number) =>
+    expect(view(page).getByText(`${count} of 5 selected`)).toBeVisible();
+  const download = (page: Page) => view(page).getByRole('button', { name: /^Download \d/ });
+  const last = async (page: Page) => (await calls(page, 'create_job')).at(-1);
+
+  test.beforeEach(async ({ page }) => {
+    await page.addInitScript(() => {
+      const w = window as unknown as { opened: string[] };
+      w.opened = [];
+      window.open = (url) => (w.opened.push(String(url)), null);
+    });
+    await page.goto('/?layout=standard');
+  });
+
+  test('shows its files with sizes, to pick and download', async ({ page }) => {
+    await open(page, SHARE);
+    await expect(now(page)).toHaveText('Forest layers');
+    // What the filters leave out is not ticked, and says so.
+    await chosen(page, 4);
+    const layers = view(page).getByRole('checkbox', { name: /forest-layers/ });
+    await expect(layers).not.toBeChecked();
+    await expect(view(page).getByText('Left out by your filters')).toBeVisible();
+    await expect(view(page).getByText('89.6 MB')).toBeVisible();
+    await download(page).click();
+    await expect(page.locator('.toast')).toContainText('Queued the files behind the link');
+    expect(await last(page)).toEqual({
+      request: {
+        kind: 'link',
+        url: SHARE,
+        title: 'Forest layers',
+        options: { skipDownloaded: true },
+      },
+    });
+    // Picked by hand, the choice goes along, and where to save it.
+    await layers.press('Space');
+    await chosen(page, 5);
+    await view(page).getByRole('checkbox', { name: /notes/ }).click();
+    await pick(page, 'D:\\Sets');
+    await view(page).getByRole('button', { name: 'Save this download somewhere else' }).click();
+    await expect(view(page).getByRole('button', { name: 'D:\\Sets' })).toBeVisible();
+    // A folder dialog closed without a choice keeps the one there is.
+    await pick(page, '');
+    await view(page).getByRole('button', { name: 'D:\\Sets' }).click();
+    await download(page).click();
+    await expect
+      .poll(() => last(page))
+      .toMatchObject({
+        request: {
+          options: { linkFiles: ['f0', 'f1', 'f2', 'f3'], downloadDir: 'D:\\Sets' },
+        },
+      });
+    await view(page).getByRole('button', { name: 'Select none' }).click();
+    await chosen(page, 0);
+    await expect(download(page)).toBeDisabled();
+    await view(page).getByRole('button', { name: 'Select all' }).click();
+    await chosen(page, 5);
+    await view(page).getByRole('button', { name: 'Open in your browser' }).click();
+    expect(await page.evaluate(() => (window as unknown as { opened: string[] }).opened)).toEqual([
+      SHARE,
+    ]);
+  });
+
+  test('says what could not be listed, and what was not', async ({ page }) => {
+    const listing = (patch: object) => ({
+      list_link: {
+        value: {
+          host: 'Dropbox',
+          title: null,
+          files: [],
+          cut: false,
+          zipped: false,
+          opened: null,
+          ...patch,
+        },
+      },
+    });
+    await answer(page, { list_link: { fail: 'link-gone' } });
+    await open(page, SHARE);
+    await expect(view(page)).toContainText('Could not list the files');
+    await expect(view(page)).toContainText('The file or folder is gone or private.');
+    await answer(page, listing({}));
+    await view(page).getByRole('button', { name: 'Retry' }).click();
+    await expect(view(page)).toContainText('There is nothing to download here');
+    await expect(now(page)).toHaveText('Shared link');
+    const files = [{ id: 'a', name: '', size: null, wanted: true }];
+    await answer(page, listing({ files, cut: true, zipped: true }));
+    await open(page, 'https://drive.google.com/drive/folders/1AbCdEfGhIjK');
+    await expect(view(page)).toContainText('Not all files could be listed');
+    await expect(view(page)).toContainText('Dropbox sends a folder as one ZIP');
+    await expect(view(page).getByRole('checkbox')).toHaveAccessibleName(
+      'Name known when it downloads',
+    );
+    // Without a title and sizes nothing is made up.
+    await download(page).click();
+    await expect.poll(() => last(page)).toMatchObject({ request: { title: null } });
+  });
+
+  test('a locked link asks for its password', async ({ page }) => {
+    await open(page, 'https://mega.nz/#P!demo');
+    await expect(view(page)).toContainText('This link is locked with a password.');
+    const unlock = view(page).getByRole('button', { name: 'Unlock' });
+    const password = view(page).getByLabel('Password', { exact: true });
+    await expect(unlock).toBeDisabled();
+    await password.press('Enter');
+    await password.fill('wrong');
+    await unlock.click();
+    await expect(view(page).getByRole('alert')).toHaveText('That password does not open the link.');
+    await password.fill('forest2026');
+    await password.press('Enter');
+    await chosen(page, 4);
+    await download(page).click();
+    await expect
+      .poll(() => last(page))
+      .toMatchObject({ request: { options: { openedLink: SHARE } } });
+    // The password itself goes with the question only.
+    expect(JSON.stringify(await calls(page, 'create_job'))).not.toContain('forest2026');
+  });
+
+  test('is opened by a paste, and counted among many', async ({ page }) => {
+    await expect(home(page)).toBeVisible();
+    expect(await pasteOn(page, 'main', `look: ${SHARE}`)).toBe(true);
+    await expect(now(page)).toHaveText('Forest layers');
+    await page.keyboard.press('Alt+ArrowLeft');
+    expect(await pasteOn(page, '.linkbar input', SHARE)).toBe(true);
+    await expect(now(page)).toHaveText('Forest layers');
+    await open(page, `${CREATOR} ${SHARE}`);
+    await expect(dialog(page)).toContainText('1 shared link');
+    await expect(dialog(page).getByRole('button', { name: 'Queue 2 links' })).toBeEnabled();
+  });
 });
