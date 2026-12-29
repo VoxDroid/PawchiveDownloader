@@ -491,7 +491,7 @@
     "Impossibile mettere in coda {count} link. Primo problema: {error}"
   ],
   "bridge.failed": "Impossibile avviare il collegamento con il browser",
-  "bridge.failedHint": "Forse un altro programma sta usando le sue porte. Disattivalo e riattivalo, oppure riavvia l'app.",
+  "bridge.failedHint": "Forse un altro programma sta usando le sue porte. Disattiva e riattiva il collegamento, oppure riavvia l'app.",
   "nav.tools": "Strumenti",
   "tools.missingTitle": "File mancanti",
   "tools.missingBody": "Cerca i file scaricati che sono stati eliminati o spostati e scaricali di nuovo.",
@@ -733,7 +733,7 @@
   "settings.forget": "Dimentica",
   "settings.forgetTitle": "Dimenticare i file scaricati?",
   "settings.forgetBody": "I file non verranno più saltati né segnati come salvati. I file sul disco e la cronologia non vengono toccati. La Libreria dimentica anche i tag e i titoli completi forniti dal sito.",
-  "settings.forgotten": "File memorizzati cancellati",
+  "settings.forgotten": "Elenco dei file memorizzati svuotato",
   "settings.exported": "Impostazioni salvate in un file",
   "settings.resetHint": "Cronologia, seguiti, preferiti e cartella dei download vengono mantenuti.",
   "proxy.system": "Usa le impostazioni di sistema",
@@ -865,7 +865,7 @@
   "filter.extensionsHint": "Per esempio png, mp4 (vuoto: tutti)",
   "filter.skipExtensions": "Salta questi tipi di file",
   "filter.skipExtensionsHint": "Per esempio psd, clip",
-  "filter.fileSkipWords": "Salta i file con nel nome",
+  "filter.fileSkipWords": "Salta i file che nel nome hanno",
   "filter.fileSkipWordsHint": "Per esempio preview, censored",
   "filter.hint": "Maiuscole e minuscole non contano. Scrivi /.../ per un'espressione regolare, per esempio /ch(apter)?\\s*\\d+/.",
   "filter.dialogHint": "Solo per questo download; i valori predefiniti sono nelle Impostazioni. Le regole sui post valgono quando scarichi tutti i post o quelli corrispondenti, non quelli scelti da te.",
@@ -957,7 +957,7 @@
     "La libreria ricorda {count} file, così non viene mai scaricato due volte.",
     "La libreria ricorda {count} file, così non vengono mai scaricati due volte."
   ],
-  "library.checkTitle": "Controlla i file mancanti",
+  "library.checkTitle": "Cerca file mancanti",
   "library.checkBody": "Trova i file scaricati che sono stati eliminati o spostati, così puoi scaricarli di nuovo. Non cambia nulla finché non scegli.",
   "library.check": "Controlla ora",
   "library.allThere": [
@@ -1268,7 +1268,7 @@
   "older.sameHint": "Questa versione ha gli stessi file, titolo e testo che il post ha ora.",
   "older.title": "Titolo",
   "older.gone": "Solo nella versione precedente",
-  "older.added": "Aggiunto in seguito",
+  "older.added": "Novità da allora",
   "older.view": "Visualizza {name}",
   "health.title": "I miei file sono ancora integri?",
   "health.body": "Dischi, chiavette USB e cartelle cloud possono danneggiare i file senza avvisare. Questo strumento legge ogni file scaricato e lo confronta con il codice di controllo di quando è stato salvato. Con una raccolta grande ci vuole un po'; intanto puoi continuare a usare l'app. I file di Mega, Google Drive e altri servizi arrivano senza codice di controllo, quindi non vengono controllati.",
@@ -1313,7 +1313,7 @@
   "help.older.title": "Versioni precedenti di un post",
   "help.older.body": "Quando un post è stato modificato, il sito può conservare com'era prima. Un post così ha una scheda \"Versioni precedenti\": mostra quali file sono spariti o nuovi e cosa è cambiato nel titolo e nel testo.\n\"Salva ciò che è sparito\" scarica i file e il testo che il post non ha più. Per salvarli sempre, attiva le versioni precedenti in Impostazioni > Download.",
   "help.health.title": "Controllare i file salvati",
-  "help.health.body": "I file possono rovinarsi su un disco senza alcun avviso. In Strumenti, \"I miei file sono ancora integri?\" legge ogni file salvato dall'app e ti dice quali non sono più come quando sono stati salvati. Con molti file ci vuole un po'; puoi fermarlo in qualsiasi momento. I file di Mega, Google Drive e altri servizi arrivano senza codice di controllo, quindi non vengono controllati.\n\"Scarica di nuovo\" recupera ancora dal sito i file danneggiati. Quello danneggiato resta accanto a quello nuovo, con \"(damaged)\" nel nome. I file che hai modificato tu vengono solo elencati, mai sostituiti.",
+  "help.health.body": "I file possono rovinarsi su un disco senza alcun avviso. In Strumenti, \"I miei file sono ancora integri?\" legge ogni file salvato dall'app e ti dice quali non sono più come quando sono stati salvati. Con molti file ci vuole un po'; puoi fermarlo in qualsiasi momento. I file di Mega, Google Drive e altri servizi arrivano senza codice di controllo, quindi non vengono controllati.\n\"Scarica di nuovo\" recupera un'altra volta dal sito i file danneggiati. Quello danneggiato resta accanto a quello nuovo, con \"(damaged)\" nel nome. I file che hai modificato tu vengono solo elencati, mai sostituiti.",
   "pdf.title": "Crea un PDF",
   "pdf.toolBody": "Trasforma le immagini che hai scaricato in un PDF da leggere, stampare o inviare: un intero creator, alcuni post o singole immagini. I tuoi file restano come sono.",
   "pdf.lead": "Le immagini scaricate diventano le pagine di un PDF. Le immagini originali restano come sono.",
@@ -1376,7 +1376,7 @@
     "{done} di {count} immagini"
   ],
   "pdf.failed": "Impossibile creare il PDF",
-  "pdf.stopped": "Interrotto. Ciò che era finito resta.",
+  "pdf.stopped": "Interrotto. Ciò che era già completato viene conservato.",
   "pdf.made": [
     "{count} PDF creato, {size}",
     "{count} PDF creati, {size}"
