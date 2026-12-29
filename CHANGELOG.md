@@ -17,6 +17,8 @@ All notable changes to Pawchive Downloader. The format follows
 - On macOS, a SOCKS proxy set in System Settings was ignored and the app
   connected directly. It goes through it now, also when only the web (HTTP) proxy
   is set, and the connection check says when a setup script is all there is.
+- Loading settings from a file could switch Tor or your proxy off without saying
+  so. The proxy set in the app stays now.
 
 ## [2.6.0] - 2026-12-29
 

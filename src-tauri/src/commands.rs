@@ -209,6 +209,15 @@ pub fn export_settings<Rt: Runtime>(
     write_to(&app, &path, text.as_bytes())
 }
 
+/// Tor or a proxy set here stays when settings come from a file: without it the
+/// next request would go out directly, without a word. Nor does a file switch
+/// the system's proxy off.
+fn keep_proxy(next: &mut Settings, current: &Settings) {
+    if current.proxy != Default::default() || next.proxy.mode == ProxyMode::None {
+        next.proxy.clone_from(&current.proxy);
+    }
+}
+
 #[tauri::command(async)]
 pub fn import_settings<Rt: Runtime>(
     app: AppHandle<Rt>,
@@ -221,6 +230,7 @@ pub fn import_settings<Rt: Runtime>(
     let current = core.settings();
     let mut next = settings::merge(&current, &value);
     keep_usable_folder(&mut next, &current);
+    keep_proxy(&mut next, &current);
     let next = core.apply_settings(next)?;
     crate::app::emit(&app, "settings", &next);
     Ok(next)
@@ -1054,11 +1064,7 @@ pub fn import_backup<Rt: Runtime>(
             next.download_dir.clone_from(&current.download_dir);
         }
         keep_usable_folder(&mut next, &current);
-        // Tor or a proxy set here stays: without it the next request would
-        // go out directly, without a word.
-        if current.proxy != Default::default() {
-            next.proxy = current.proxy;
-        }
+        keep_proxy(&mut next, &current);
         core.apply_settings(next)?
     };
     crate::app::emit(&app, "settings", &next);
@@ -2354,6 +2360,29 @@ mod tests {
             "invalid-file"
         );
         rig.fail("import_settings", json!({ "path": "no-such.json" }));
+    }
+
+    /// A file can set a proxy where there is none, never take one away.
+    #[test]
+    fn no_file_weakens_the_proxy_or_tor() {
+        let rig = rig();
+        let file = text(&rig.dir.path().join("settings.json"));
+        let import = |proxy: Value| {
+            std::fs::write(&file, json!({ "proxy": proxy }).to_string()).unwrap();
+            rig.ok("import_settings", json!({ "path": &file }))["proxy"].clone()
+        };
+        let set = |mode: &str| {
+            let patch = json!({ "proxy": { "mode": mode, "url": "" } });
+            rig.ok("update_settings", json!({ "patch": patch }));
+        };
+        set("tor");
+        for mode in ["system", "none", "custom"] {
+            assert_eq!(import(json!({ "mode": mode }))["mode"], "tor", "{mode}");
+        }
+        // The system's proxy is one, too.
+        set("system");
+        assert_eq!(import(json!({ "mode": "none" }))["mode"], "system");
+        assert_eq!(import(json!({ "mode": "tor" }))["mode"], "tor");
     }
 
     #[test]
