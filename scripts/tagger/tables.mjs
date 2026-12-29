@@ -32,9 +32,14 @@ const rows = bytes
   });
 const index = new Map(rows.map((row, at) => [row.name, at]));
 
+/** Of the lists as they are read, so a table made from older ones is found. */
+const made = createHash('sha256');
+
 function list(file) {
-  const names = readFileSync(new URL(file, import.meta.url), 'utf8')
-    .split(/\r?\n/)
+  const text = readFileSync(new URL(file, import.meta.url), 'utf8').replaceAll('\r', '');
+  made.update(`${file}\n${text}`);
+  const names = text
+    .split('\n')
     .filter((line) => !line.startsWith('#'))
     .flatMap((line) => line.split(/\s+/))
     .filter(Boolean);
@@ -72,6 +77,11 @@ out += `
 pub(super) static TABLE: &[(u16, &str)] = &[
 ${allow.map((name) => `    (${index.get(name)}, "${id(name)}"),`).join('\n')}
 ];
+`;
+out += `
+/// The lists this was made from (a test compares it with those that are there).
+#[cfg(test)]
+pub(super) const MADE_FROM: &str = "${made.digest('hex')}";
 `;
 writeFileSync(OUT, out);
 console.log(`${allow.length} tags, ${all.size} guarded`);

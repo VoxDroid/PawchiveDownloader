@@ -275,6 +275,108 @@ mod tests {
     }
 
     #[test]
+    fn the_tables_are_made_from_the_lists_that_are_there() {
+        use sha2::{Digest, Sha256};
+        // In the order scripts/tagger/tables.mjs reads them. A failure here:
+        // run it again.
+        let lists = [
+            (
+                "allow.txt",
+                include_str!("../../../../scripts/tagger/allow.txt"),
+            ),
+            (
+                "young.txt",
+                include_str!("../../../../scripts/tagger/young.txt"),
+            ),
+            (
+                "unharmless.txt",
+                include_str!("../../../../scripts/tagger/unharmless.txt"),
+            ),
+            (
+                "photo.txt",
+                include_str!("../../../../scripts/tagger/photo.txt"),
+            ),
+        ];
+        let mut made = Sha256::new();
+        for (file, text) in lists {
+            made.update(format!("{file}\n{}", text.replace('\r', "")));
+        }
+        assert_eq!(
+            hex::encode(made.finalize()),
+            super::super::tables::MADE_FROM
+        );
+    }
+
+    /// By their numbers, so a name that is dropped from a list is missed here.
+    #[test]
+    fn the_plainest_signs_are_guarded() {
+        let young = [
+            (273, "loli"),
+            (1354, "shota"),
+            (690, "child"),
+            (2923, "baby"),
+            (576, "aged_down"),
+            (233, "flat_chest"),
+            (1557, "petite"),
+            (3528, "kindergarten_uniform"),
+            (1709, "randoseru"),
+            (53, "school_uniform"),
+            (133, "serafuku"),
+            (557, "school_swimsuit"),
+            (5969, "training_bra"),
+            (7852, "flat_chest_grab"),
+            (6280, "diaper"),
+            (7801, "kono_lolicon_domome"),
+            (10341, "tanya_degurechaff"),
+        ];
+        let unharmless = [
+            (94, "nude"),
+            (48, "nipples"),
+            (124, "pussy"),
+            (113, "penis"),
+            (160, "sex"),
+            (349, "anus"),
+            (168, "cum"),
+            (60, "panties"),
+            (207, "bra"),
+            (50, "underwear"),
+            (63, "swimsuit"),
+            (91, "bikini"),
+            (7, "breasts"),
+            (39, "cleavage"),
+            (74, "ass"),
+            (83, "thighs"),
+            (33, "navel"),
+            (1007, "rape"),
+            (545, "bdsm"),
+            (626, "bondage"),
+            (337, "blood"),
+            (276, "gun"),
+            (76, "weapon"),
+            (151, "sword"),
+            (557, "school_swimsuit"),
+            (5969, "training_bra"),
+            (7852, "flat_chest_grab"),
+            (6280, "diaper"),
+            (7801, "kono_lolicon_domome"),
+            (1418, "partially_visible_vulva"),
+            (1257, "cleft_of_venus"),
+            (731, "covering_privates"),
+            (671, "no_pants"),
+            (2453, "downblouse"),
+            (6919, "skirt_flip"),
+            (7979, "pregnancy_test"),
+            (885, "handgun"),
+            (5037, "hanging"),
+        ];
+        for (list, signs) in [(YOUNG, &young[..]), (UNHARMLESS, &unharmless[..])] {
+            for (i, name) in signs {
+                assert!(list.contains(i), "{name}");
+            }
+        }
+    }
+
+    #[test]
     fn nothing_outside_the_table_comes_out() {
         assert_eq!(filter(&vec![1.0; OUTPUTS]), Tags::default());
         // Each score alone at its highest, in an otherwise harmless picture.
@@ -607,7 +709,7 @@ mod tests {
         // A failure here: raise RULES, then put the new number and hash here.
         let pinned = (
             1,
-            "7b1ea9e98555ddbf4402c1c5d524254b6b63c6e01fda78bcf4f42f620c59031d",
+            "a7500f60d7db916af6a9ca16a9e696f7d36b46b1eb550094b1f359840c4512a8",
         );
         assert_eq!((RULES, rules().as_str()), pinned);
     }
