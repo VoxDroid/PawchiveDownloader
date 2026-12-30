@@ -44,16 +44,31 @@ pub fn glide(from: Rect, to: Rect, t: f64) -> Rect {
 /// The smallest window, in the sizes the page is laid out in.
 pub const SMALLEST: (f64, f64) = (380.0, 560.0);
 
-/// The smallest window (physical) with everything shown `zoom` times as large:
+/// The smallest window (logical) with everything shown `zoom` times as large:
 /// as wide as the page needs, as high as before, and never more than the
-/// screen has room for.
+/// screen has room for. Logical, so that the system keeps it right on a screen
+/// with another scaling.
 pub fn smallest(scale: f64, zoom: f64, screen: Rect) -> (f64, f64) {
     let (w, h) = SMALLEST;
-    ((w * zoom * scale).min(screen.w), (h * scale).min(screen.h))
+    ((w * zoom).min(screen.w / scale), h.min(screen.h / scale))
+}
+
+/// The smallest size to give the window now, if any. `away` is a maximized or
+/// minimized window: Windows takes it out of that when the size is set, so it
+/// is left alone and `owed` it until it is a normal one again. `given` is what
+/// it has.
+pub fn due(
+    given: &mut (f64, f64),
+    owed: &mut bool,
+    away: bool,
+    want: (f64, f64),
+) -> Option<(f64, f64)> {
+    *owed = away;
+    (!away && std::mem::replace(given, want) != want).then_some(want)
 }
 
 /// The window after everything in it became `by` times as large: it grows or
-/// shrinks along, so that the same layout stays, within what `smallest` says
+/// shrinks along, so that the same layout stays, within `smallest` (physical)
 /// and the screen.
 pub fn resized(now: Rect, by: f64, smallest: (f64, f64), screen: Rect) -> Rect {
     let w = (now.w * by).round().max(smallest.0);
@@ -83,9 +98,14 @@ mod desktop {
     use super::*;
     use parking_lot::Mutex;
     use std::time::{Duration, Instant};
-    use tauri::{PhysicalPosition, PhysicalSize, Runtime, WebviewWindow};
+    use tauri::{
+        LogicalSize, Manager, PhysicalPosition, PhysicalSize, Runtime, WebviewWindow, WindowEvent,
+    };
 
     static LAST_FULL: Mutex<Option<(f64, f64)>> = Mutex::new(None);
+    /// The smallest size the window has (the configured one at first), and
+    /// whether it is owed another (see `due`).
+    static SMALLEST_GIVEN: Mutex<((f64, f64), bool)> = Mutex::new((SMALLEST, false));
     /// One change at a time: a second click waits for the first to end.
     static CHANGING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
     const GLIDE: Duration = Duration::from_millis(320);
@@ -186,7 +206,6 @@ mod desktop {
 
     /// How many times as large as usual the window shows its content.
     fn text_size<R: Runtime>(window: &WebviewWindow<R>) -> f64 {
-        use tauri::Manager;
         let core = window.try_state::<std::sync::Arc<crate::core::Core>>();
         core.map_or(1.0, |c| f64::from(c.settings().text_size) / 100.0)
     }
@@ -211,12 +230,47 @@ mod desktop {
             return;
         };
         let min = smallest(scale, zoom, screen);
-        let _ = window.set_min_size(Some(PhysicalSize::new(min.0 as u32, min.1 as u32)));
+        keep_smallest(window, min, maximized);
         let by = f64::from(percent) / f64::from(before);
-        let next = resized(now, by, min, screen);
+        let next = resized(now, by, (min.0 * scale, min.1 * scale), screen);
         if !maximized && moves(before == percent, now, next, screen) {
             place(window, next);
         }
+    }
+
+    fn keep_smallest<R: Runtime>(window: &WebviewWindow<R>, want: (f64, f64), maximized: bool) {
+        let away = maximized || window.is_minimized().unwrap_or(false);
+        let set = {
+            let (given, owed) = &mut *SMALLEST_GIVEN.lock();
+            due(given, owed, away, want)
+        };
+        if let Some((w, h)) = set {
+            let _ = window.set_min_size(Some(LogicalSize::new(w, h)));
+        }
+    }
+
+    /// The smallest size depends on the screen, and a maximized window has not
+    /// got it yet: looked at again after a change of scaling, and on the next
+    /// change of size while it is owed.
+    pub fn on_change<R: Runtime>(window: &tauri::Window<R>, event: &WindowEvent) {
+        let due = match event {
+            WindowEvent::Resized(_) => SMALLEST_GIVEN.lock().1,
+            other => matches!(other, WindowEvent::ScaleFactorChanged { .. }),
+        };
+        let Some(window) = window.get_webview_window(window.label()).filter(|_| due) else {
+            return;
+        };
+        // After the event: the window is not to be changed from inside it.
+        tauri::async_runtime::spawn(async move {
+            if let (Ok(scale), Ok(Some(screen)), Ok(maximized)) = (
+                window.scale_factor(),
+                screen(&window),
+                window.is_maximized(),
+            ) {
+                let want = smallest(scale, text_size(&window), screen);
+                keep_smallest(&window, want, maximized);
+            }
+        });
     }
 
     /// The first start, before the window shows: in the middle, and never
@@ -229,7 +283,7 @@ mod desktop {
 }
 
 #[cfg(desktop)]
-pub use desktop::{show_at, start_small};
+pub use desktop::{on_change, show_at, start_small};
 
 /// Takes the size the chosen layout needs (nothing to do on Android).
 #[tauri::command]
@@ -309,6 +363,13 @@ mod tests {
 
     #[test]
     fn larger_text_takes_a_larger_window_within_the_screen() {
+        // The same on every scaling: the system turns it into pixels.
+        let sharp = Rect {
+            w: 3840.0,
+            h: 2080.0,
+            ..SCREEN
+        };
+        assert_eq!(smallest(2.0, 1.0, sharp), SMALLEST);
         let min = smallest(1.0, 1.5, SCREEN);
         assert_eq!(min, (570.0, 560.0));
         // A small screen, enlarged: never more than it has room for.
@@ -317,7 +378,7 @@ mod tests {
             h: 512.0,
             ..SCREEN
         };
-        assert_eq!(smallest(1.5, 2.0, laptop), (700.0, 512.0));
+        assert_eq!(smallest(1.5, 2.0, laptop), (700.0 / 1.5, 512.0 / 1.5));
 
         let small = fit(SCREEN, SMALL, SCREEN);
         let larger = resized(small, 1.3, min, SCREEN);
@@ -337,6 +398,19 @@ mod tests {
         assert!(!moves(true, wide, fitted, SCREEN));
         assert!(moves(false, wide, fitted, SCREEN));
         assert!(!moves(false, small, small, SCREEN));
+    }
+
+    #[test]
+    fn a_maximized_window_gets_its_smallest_size_later() {
+        let (mut given, mut owed) = (SMALLEST, false);
+        let mut want = |away, size| (due(&mut given, &mut owed, away, size), owed);
+        // Nothing new: the configured one.
+        assert_eq!(want(false, SMALLEST), (None, false));
+        let larger = (570.0, 560.0);
+        assert_eq!(want(true, larger), (None, true));
+        assert_eq!(want(false, larger), (Some(larger), false));
+        assert_eq!(want(false, larger), (None, false));
+        assert_eq!(want(false, SMALLEST), (Some(SMALLEST), false));
     }
 
     #[cfg(desktop)]

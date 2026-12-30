@@ -729,6 +729,7 @@ pub fn waits_in_tray(start_hidden: bool) -> bool {
 /// Keeps the window open in the tray when the user closes it, if asked to.
 #[cfg(desktop)]
 pub fn on_window_event<R: Runtime>(window: &tauri::Window<R>, event: &WindowEvent) {
+    crate::window::on_change(window, event);
     if let WindowEvent::CloseRequested { api, .. } = event {
         if QUITTING.load(Ordering::Relaxed) {
             return;
@@ -1527,6 +1528,18 @@ mod tests {
     #[test]
     fn a_missing_entry_is_no_entry() {
         assert_eq!(autostart_entry("Pawchive Downloader test entry"), None);
+    }
+
+    #[cfg(desktop)]
+    #[test]
+    fn a_change_of_size_leaves_a_window_without_a_screen_be() {
+        let rig = rig();
+        let window = rig.app.get_webview_window("main").unwrap();
+        let window = window.as_ref().window();
+        // (A change of scaling cannot be made here: Tauri keeps that event to
+        // itself.)
+        let event = WindowEvent::Resized(tauri::PhysicalSize::new(800, 600));
+        on_window_event(&window, &event);
     }
 
     #[test]
