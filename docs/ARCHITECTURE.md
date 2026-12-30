@@ -282,9 +282,10 @@ icon is drawn the same way every time, and `looks.ts` says how each look
 draws icons and the waving cat, keeping the drawings in a cache. The page
 styles are in `styles/looks.css`, CSS tokens set on `data-look`, and the
 drawings take their colors from them; Standard (the default) is the plain
-theme and accent. The font has no Japanese, Korean or Chinese; the system's does,
-except on some Linuxes, so `vite.config.ts` adds one to the Linux app only
-(`src/ui/fonts/cjk.woff2`, made by `scripts/subset-cjk.py`).
+theme and accent. The font has no Japanese, Korean, Chinese, Thai, Arabic,
+Hebrew or Devanagari; the system's does, except on some Linuxes, so
+`vite.config.ts` adds them to the Linux app only (`src/ui/fonts/`, made by
+`scripts/subset-cjk.py` and `scripts/subset-scripts.py`).
 `src/features/` holds one folder per page. State lives in small rune stores in
 `src/ui/state/`.
 

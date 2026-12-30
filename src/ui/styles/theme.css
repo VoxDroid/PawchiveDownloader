@@ -8,7 +8,7 @@
 :root {
   --font:
     'PDL JetBrains Mono', 'JetBrainsMono Nerd Font', 'JetBrains Mono', ui-monospace,
-    'Cascadia Code', Consolas, monospace, 'PDL CJK';
+    'Cascadia Code', Consolas, monospace, 'PDL CJK', 'PDL Scripts';
   --icon-font: 'PDL JetBrains Mono';
 
   --radius-xs: 4px;

@@ -4,7 +4,7 @@ const WIDTH = 1000;
 const SIDE = 90;
 const HEIGHTS: Record<PdfPaper, number> = { picture: 1414, a4: 1414, letter: 1294 };
 const FONT =
-  '"Segoe UI", Roboto, "Noto Sans", "Noto Sans CJK JP", system-ui, sans-serif, "PDL CJK"';
+  '"Segoe UI", Roboto, "Noto Sans", "Noto Sans CJK JP", system-ui, sans-serif, "PDL CJK", "PDL Scripts"';
 
 /** Breaks a text into lines no wider than `room`, between words if it can. */
 export function linesOf(text: string, room: number, width: (text: string) => number): string[] {

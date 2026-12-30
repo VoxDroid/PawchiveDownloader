@@ -407,6 +407,7 @@ This project is not affiliated with Pawchive. Creators rely on their supporters:
 
 - [JetBrains Mono](https://www.jetbrains.com/lp/mono/) and [Nerd Fonts](https://www.nerdfonts.com) (SIL Open Font License 1.1)
 - [Noto Sans CJK](https://github.com/notofonts/noto-cjk) for Japanese, Korean and Chinese in the Linux app (SIL Open Font License 1.1)
+- [Noto Sans](https://github.com/notofonts) Thai, Arabic, Hebrew and Devanagari in the Linux app (SIL Open Font License 1.1)
 - Built with [Tauri](https://tauri.app), [Rust](https://www.rust-lang.org) and [Svelte](https://svelte.dev)
 - The download policy follows [KemonoDownloader](https://github.com/VoxDroid/KemonoDownloader)
 - Hand-drawn icon rendered with [Blender](https://www.blender.org)
