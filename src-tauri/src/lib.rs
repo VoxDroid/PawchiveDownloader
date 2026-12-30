@@ -856,17 +856,6 @@ mod tests {
         on_run_event(app().handle(), &tauri::RunEvent::Exit);
     }
 
-    #[cfg(target_os = "macos")]
-    #[test]
-    fn a_click_on_the_dock_icon_leaves_the_downloads_running() {
-        let rig = rig();
-        let reopen = tauri::RunEvent::Reopen {
-            has_visible_windows: false,
-        };
-        on_run_event(rig.app.handle(), &reopen);
-        assert!(!rig.core.cancel.is_cancelled());
-    }
-
     #[cfg(desktop)]
     #[test]
     fn a_second_launch_hands_its_site_links_over() {

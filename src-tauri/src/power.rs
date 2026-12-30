@@ -87,10 +87,14 @@ impl KeepAwake {
 /// Whether this system has what keeping awake, sleep and shut down need. A
 /// Linux without systemd (some distributions, WSL) has not.
 pub fn has_power_control() -> bool {
-    !cfg!(target_os = "linux") || runs_systemd(Path::new("/run/systemd/system"))
+    #[cfg(target_os = "linux")]
+    return runs_systemd(Path::new("/run/systemd/system"));
+    #[cfg(not(target_os = "linux"))]
+    true
 }
 
 /// systemd makes this folder while it runs.
+#[cfg(any(target_os = "linux", test))]
 fn runs_systemd(folder: &Path) -> bool {
     folder.is_dir()
 }

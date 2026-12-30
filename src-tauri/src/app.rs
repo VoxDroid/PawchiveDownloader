@@ -532,15 +532,15 @@ pub fn settings_changed<R: Runtime>(app: &AppHandle<R>, previous: &Settings, nex
 /// is right is left alone: it may have been switched off in the system.
 #[cfg(desktop)]
 pub fn sync_autostart<R: Runtime>(app: &AppHandle<R>, core: &Core) {
-    let image = std::env::var_os("APPIMAGE").filter(|_| cfg!(target_os = "linux"));
-    let program = image
-        .map(PathBuf::from)
-        .or_else(|| std::env::current_exe().ok());
+    // An AppImage is named by its own file, not by where it unpacked itself.
+    #[cfg(target_os = "linux")]
+    let image = std::env::var_os("APPIMAGE").map(PathBuf::from);
+    #[cfg(not(target_os = "linux"))]
+    let image = None::<PathBuf>;
+    let program = image.or_else(|| std::env::current_exe().ok());
     // (A Mac's entry names the program by its real path.)
-    let program = program.map(|p| {
-        let real = cfg!(target_os = "macos").then(|| p.canonicalize().ok());
-        real.flatten().unwrap_or(p)
-    });
+    #[cfg(target_os = "macos")]
+    let program = program.map(|p| p.canonicalize().unwrap_or(p));
     let entry = autostart_entry(&app.package_info().name);
     let wanted = core.settings().launch_at_login;
     let fix = program.and_then(|p| autostart_fix(wanted, entry.as_deref(), &p.to_string_lossy()));
@@ -569,7 +569,7 @@ fn autostart_entry(name: &str) -> Option<String> {
     const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
     [CURRENT_USER, LOCAL_MACHINE]
         .iter()
-        .find_map(|root| root.open(RUN).ok()?.get_string(name).ok())
+        .find_map(|root| root.open(RUN).and_then(|key| key.get_string(name)).ok())
 }
 
 #[cfg(all(desktop, not(windows)))]
@@ -742,11 +742,8 @@ pub fn on_window_event<R: Runtime>(window: &tauri::Window<R>, event: &WindowEven
             let _ = window.hide();
             if !TRAY_HINT_SHOWN.swap(true, Ordering::Relaxed) && core.engine.busy_count() > 0 {
                 let w = words(&language(&core));
-                let body = if cfg!(target_os = "macos") {
-                    w.tray_body_mac
-                } else {
-                    w.tray_body
-                };
+                // (On a Mac the icon is in the menu bar.)
+                let body = [w.tray_body, w.tray_body_mac][usize::from(cfg!(target_os = "macos"))];
                 notify(app, w.tray_title, body);
             }
         } else {
