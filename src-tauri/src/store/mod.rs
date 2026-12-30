@@ -76,6 +76,12 @@ CREATE TABLE IF NOT EXISTS job_items (n INTEGER PRIMARY KEY AUTOINCREMENT, job T
 CREATE INDEX IF NOT EXISTS job_items_job ON job_items (job);
 ";
 
+/// So that whether a creator has files is not asked of every file: the window
+/// asks it for each creator picture.
+const INDEX: &str = "CREATE INDEX IF NOT EXISTS files_post ON files (post)";
+
+const HAS_FILES_OF: &str = "SELECT 1 FROM files WHERE post >= ?1 AND post < ?2 LIMIT 1";
+
 /// What can be saved with the files of a post.
 pub const TEXT_KINDS: [&str; 6] = ["text", "html", "metadata", "links", "comments", "outside"];
 
@@ -237,6 +243,8 @@ impl Store {
         conn.pragma_update(None, "journal_mode", "WAL").ok();
         conn.pragma_update(None, "synchronous", "NORMAL")?;
         conn.execute_batch(SCHEMA)?;
+        // (Only for speed: a disk too full for it must not keep the app shut.)
+        let _ = conn.execute_batch(INDEX);
         Ok(Self {
             conn: Mutex::new(conn),
             index: crate::index::Index::in_memory(),
@@ -768,9 +776,8 @@ impl Store {
         // (Their posts' keys, which begin so; `;` is the sign after `:`.)
         let from = format!("{service}:{creator_id}:");
         let to = format!("{service}:{creator_id};");
-        let sql = "SELECT 1 FROM files WHERE post >= ?1 AND post < ?2 LIMIT 1";
         let conn = self.conn.lock();
-        conn.prepare_cached(sql)
+        conn.prepare_cached(HAS_FILES_OF)
             .and_then(|mut s| s.exists([&from, &to]))
             .unwrap_or(false)
     }
@@ -1125,6 +1132,17 @@ fn native(path: &str) -> String {
 mod tests {
     use super::records::*;
     use super::*;
+
+    #[test]
+    fn whether_a_creator_has_files_is_not_asked_of_every_file() {
+        let store = Store::in_memory();
+        let conn = store.conn.lock();
+        let sql = format!("EXPLAIN QUERY PLAN {HAS_FILES_OF}");
+        let plan: String = conn
+            .query_row(&sql, ["a", "b"], |r| r.get("detail"))
+            .unwrap();
+        assert!(plan.contains("USING COVERING INDEX files_post"), "{plan}");
+    }
 
     #[test]
     #[cfg(target_os = "macos")]
