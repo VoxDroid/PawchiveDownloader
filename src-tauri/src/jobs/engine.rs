@@ -3470,12 +3470,16 @@ impl Engine {
                         let mine = state.hosted.get(me);
                         let mine = mine.is_some_and(|m| m.contains(&fold(&full)));
                         // Or an earlier version saved it, which noted no
-                        // files: the name is this link's own.
+                        // files but that the post's links were had. (A name
+                        // alone may only have been taken, by a try that
+                        // failed, and the share may have a folder of its own
+                        // that is named like the archive.)
                         let earlier = || {
                             !item.force
-                                && places.is_empty()
                                 && others.is_empty()
                                 && self.store.owner_of(&full) == Some(owner(item))
+                                && self.store.texts_of(&post).contains("outside")
+                                && !has_folder(&files, &folder, &super::extract::folder_for(&full))
                         };
                         if super::extract::is_unpacked(&full) && (mine || earlier()) {
                             there = Some(f.size.unwrap_or(0));
@@ -5170,6 +5174,15 @@ fn still_holds(place: &crate::store::outside::Place, size: Option<u64>) -> bool 
             Ok(meta) => meta.is_file() && meta.len() == place.size,
             Err(_) => super::extract::is_unpacked(path),
         }
+}
+
+/// Whether a share, saved into `into`, has a folder of its own at `at`.
+fn has_folder(files: &[crate::hosts::HostFile], into: &Path, at: &Path) -> bool {
+    let at = fold(at);
+    files.iter().filter(|f| !f.folder.is_empty()).any(|f| {
+        let folder = into.join(crate::naming::sanitize::sanitize_path(&f.folder));
+        Path::new(&fold(&folder)).starts_with(&at)
+    })
 }
 
 /// Keeps a name of a shared folder for a file that is left out.
@@ -9024,13 +9037,72 @@ mod tests {
         std::fs::create_dir_all(rig.out().join("A/p1/Links/set")).unwrap();
         let own = owner(&link_item_of("1", link));
         rig.core.store.own(&zip, &own).unwrap();
+        // (What such a version noted of a post whose links were had.)
+        rig.core
+            .store
+            .record_texts("patreon:7:1", &["outside"])
+            .unwrap();
         let files = || listing(vec![shared(&rig, "set.zip", "1", "/f")]);
         assert_eq!(save_of(&rig, "j", files()).await, "done 0");
         assert!(rig.server.received_requests().await.unwrap().is_empty());
         assert_eq!(rig.core.store.outside_places("Mega:1").len(), 1);
+        // Another post of the share, which has its own folder of it, where
+        // every post is to have its files.
+        let mut settings = rig.core.settings();
+        settings.complete_folders = true;
+        rig.core.apply_settings(settings).unwrap();
+        queue(&rig.core, "k", vec![link_item_of("2", link)]);
+        let second = rig.out().join("A/p2/Links/set.zip");
+        std::fs::create_dir_all(rig.out().join("A/p2/Links/set")).unwrap();
+        rig.core.store.own(&second, &own).unwrap();
+        rig.core
+            .store
+            .record_texts("patreon:7:2", &["outside"])
+            .unwrap();
+        assert_eq!(save_of(&rig, "k", files()).await, "done 0");
+        assert!(rig.server.received_requests().await.unwrap().is_empty());
         // Asked for again: fetched.
         rig.core.engine.state.lock().jobs[0].items[0].force = true;
         assert_eq!(save_of(&rig, "j", files()).await, "done 7");
+    }
+
+    /// A name that was only taken says nothing: a download that failed did not
+    /// save the archive, whatever folder of its name is there.
+    #[tokio::test]
+    async fn a_failed_archive_is_not_taken_for_an_unpacked_one() {
+        let rig = rig().await;
+        rig.serve("/f", b"fetched").await;
+        Mock::given(path("/zip"))
+            .respond_with(ResponseTemplate::new(500))
+            .up_to_n_times(1)
+            .with_priority(1)
+            .mount(&rig.server)
+            .await;
+        rig.serve("/zip", b"fetched").await;
+        let link = "https://mega.nz/folder/x#k";
+        queue(&rig.core, "j", vec![link_item_of("1", link)]);
+        // The share has a folder named like the archive.
+        let files = || {
+            let mut inside = shared(&rig, "a.png", "1", "/f");
+            inside.folder = "Set".into();
+            listing(vec![inside, shared(&rig, "Set.zip", "2", "/zip")])
+        };
+        assert_eq!(save_of(&rig, "j", files()).await, "failed Status(500)");
+        // (Also where the post's links were had by an earlier version.)
+        rig.core
+            .store
+            .record_texts("patreon:7:1", &["outside"])
+            .unwrap();
+        assert_eq!(save_of(&rig, "j", files()).await, "done 14");
+        assert!(there(&rig, "A/p1/Links/Set.zip"));
+        // Nor does a folder that is there, when no version had the link.
+        queue(&rig.core, "k", vec![link_item_of("2", link)]);
+        std::fs::create_dir_all(rig.out().join("A/p2/Links/other")).unwrap();
+        let other = rig.out().join("A/p2/Links/other.zip");
+        let own = owner(&link_item_of("2", link));
+        rig.core.store.own(&other, &own).unwrap();
+        let files = listing(vec![shared(&rig, "other.zip", "3", "/f")]);
+        assert_eq!(save_of(&rig, "k", files).await, "done 7");
     }
 
     /// Nor does another file of the same name take its place.
@@ -9840,6 +9912,7 @@ mod tests {
                     &format!("{name}.zip"),
                     &format!("{}/{name}", rig.server.uri()),
                 );
+                file.id = name.into();
                 file.size = Some(secret.len() as u64);
                 file.mega = Some(crate::hosts::mega::FileKey {
                     key: hex::encode([7; 16]),
@@ -9863,7 +9936,7 @@ mod tests {
             assert_eq!(first().await, 1);
         }
         assert!(at("a/x.txt").exists() && !at("a.zip").exists());
-        // Started again, the app still knows the name as the link's own.
+        // Started again, the record still says where each was saved.
         *rig.core.engine.state.lock() = State::default();
         for told in [
             "failed RateLimited(3600s)",
@@ -9876,7 +9949,7 @@ mod tests {
         *rig.core.engine.state.lock() = State::default();
         std::fs::create_dir_all(at("c")).unwrap();
         let mut other = files()[0].clone();
-        other.name = "c.zip".into();
+        (other.id, other.name) = ("c".into(), "c.zip".into());
         assert!(save(&rig, vec![other]).await.starts_with("done"));
         assert!(at("c/x.txt").exists());
     }
