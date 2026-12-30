@@ -67,7 +67,16 @@ describe('the bridge to the Rust side', () => {
     await api.queueWatchNew('k');
     await api.checkConnection();
     expect(calls.map(([, args]) => args)).toEqual([
-      { query: 'x', service: null, sort: null, limit: null, refresh: null, site: null },
+      {
+        query: 'x',
+        service: null,
+        sort: null,
+        limit: null,
+        offset: null,
+        refresh: null,
+        site: null,
+        all: null,
+      },
       { offset: 0, query: null, site: 'pawchive' },
       { text: 'x', options: null },
       { key: 'k', ids: null },
