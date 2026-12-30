@@ -449,7 +449,8 @@ const NEEDS_PASSWORD: &str = "the link needs a password";
 const CUT: &str = "the shared folder has more than could be listed: not all of it was downloaded";
 /// A link that could not be had in a way that does not pass at once (a closed
 /// or cut folder, a file only a browser gets) is asked about again after this.
-const LOOK_AGAIN_MS: i64 = 7 * 24 * 60 * 60 * 1000;
+const LOOK_AGAIN_MS: i64 = 7 * DAY_MS;
+const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 /// After so many files in a row that failed, the rest of a link waits for
 /// another try.
 const GIVE_UP_AFTER: u32 = 5;
@@ -1509,16 +1510,24 @@ impl Engine {
             let of = post_key(&post.service, &post.creator_id, &post.id);
             let mut texts = self.store.texts_of(&of);
             // What was behind a link and is not there any more is fetched
-            // again, however the post's own files are.
+            // again, however the post's own files are. And a link that is
+            // through is not asked about, whatever those are (a post can be
+            // nothing but its links), unless files or a link were asked for
+            // by hand.
+            let mut through: HashSet<&str> = HashSet::new();
             if job.options.download_links {
-                let links = post.links.iter();
-                let links: Vec<&String> = links
-                    .filter(|l| crate::hosts::detect(l).is_some())
-                    .collect();
                 let options = &job.options;
                 let mark = options.link_mark(options.link_files.as_deref(), &[]);
-                if !self.store.outside_complete(&of, &links, &mark, now) {
-                    texts.remove("outside");
+                let by_hand = indexes.is_some() || options.only_links.is_some();
+                for link in post.links.iter() {
+                    if crate::hosts::detect(link).is_none() {
+                        continue;
+                    }
+                    if !self.store.outside_complete(&of, &[link], &mark, now) {
+                        texts.remove("outside");
+                    } else if options.skip_downloaded && !by_hand {
+                        through.insert(link);
+                    }
                 }
             }
             let mut items = plan_known(
@@ -1540,6 +1549,22 @@ impl Engine {
                     *item = over;
                 }
             }
+            // Where nothing else of the post would stand in the list, what
+            // was had of its links does, so that it can be asked for again.
+            let of_files =
+                |i: &Item| matches!(i.kind, ItemKind::File { .. } | ItemKind::Zip { .. });
+            let alone = !items.iter().any(of_files);
+            items.retain_mut(|item| match &item.kind {
+                // (One that is over was so before the app was closed.)
+                ItemKind::External { url, .. }
+                    if item.status == ItemStatus::Pending && through.contains(url.as_str()) =>
+                {
+                    item.status = ItemStatus::Skipped;
+                    item.skip_reason = Some(SkipReason::Duplicate);
+                    alone && self.store.has_link_files(&of, url)
+                }
+                _ => true,
+            });
             if job.options.skip_downloaded {
                 for item in &items {
                     if let (Some(h), ItemStatus::Pending) = (item.hash(), item.status) {
@@ -3421,7 +3446,7 @@ impl Engine {
                 let path = Path::new(&p.path);
                 used.insert(fold(path.strip_prefix(&folder).unwrap_or(path)));
                 done += p.size;
-                self.note_outside(&post, ident.as_deref(), path, p.size, p.at);
+                self.note_outside(&post, link, ident.as_deref(), path, p.size, p.at);
                 self.tell_file(me, i, FileState::Saved, None);
                 continue;
             }
@@ -3431,7 +3456,14 @@ impl Engine {
             // (With complete folders it is copied into this one below.)
             if let (Some(p), false) = (other, options.complete_folders) {
                 elsewhere += 1;
-                self.note_outside(&post, ident.as_deref(), Path::new(&p.path), p.size, p.at);
+                self.note_outside(
+                    &post,
+                    link,
+                    ident.as_deref(),
+                    Path::new(&p.path),
+                    p.size,
+                    p.at,
+                );
                 self.tell_file(me, i, FileState::Saved, None);
                 continue;
             }
@@ -3518,7 +3550,7 @@ impl Engine {
             let mut target = folder.join(&relative);
             if let Some(bytes) = there {
                 done += bytes;
-                self.note_outside(&post, ident.as_deref(), &target, bytes, now_ms());
+                self.note_outside(&post, link, ident.as_deref(), &target, bytes, now_ms());
                 self.tell_file(me, i, FileState::Saved, None);
                 continue;
             }
@@ -3535,7 +3567,7 @@ impl Engine {
                 if copied.is_ok_and(|bytes| bytes == p.size) && finish(&part, &target).await.is_ok()
                 {
                     self.date(&target, item);
-                    self.note_outside(&post, ident.as_deref(), &target, p.size, now_ms());
+                    self.note_outside(&post, link, ident.as_deref(), &target, p.size, now_ms());
                     self.tell_file(me, i, FileState::Saved, None);
                     done += p.size;
                     continue;
@@ -3719,7 +3751,7 @@ impl Engine {
                 .entry(me.to_string())
                 .or_default()
                 .insert(fold(&target));
-            self.note_outside(&post, ident.as_deref(), &target, bytes, now_ms());
+            self.note_outside(&post, link, ident.as_deref(), &target, bytes, now_ms());
             self.tell_file(me, i, FileState::Done, None);
             self.maybe_extract(&target, item, options).await;
             done += bytes;
@@ -3779,9 +3811,17 @@ impl Engine {
 
     /// Notes a file of an outside link as saved. (One its host gives no name
     /// of its own for cannot be told again.)
-    fn note_outside(&self, post: &str, file: Option<&str>, path: &Path, size: u64, at: i64) {
+    fn note_outside(
+        &self,
+        post: &str,
+        link: &str,
+        file: Option<&str>,
+        path: &Path,
+        size: u64,
+        at: i64,
+    ) {
         let Some(file) = file else { return };
-        if let Err(e) = self.store.record_outside(post, file, path, size, at) {
+        if let Err(e) = self.store.record_outside(post, link, file, path, size, at) {
             self.log.warn("Could not remember an outside file", Some(e));
         }
     }
@@ -5211,13 +5251,19 @@ fn keep_reason(kept: &mut Option<FetchError>, why: FetchError) {
 /// Until when a link that ended like this is not asked about again (0: until
 /// it is tried again by hand). None for what may pass by itself.
 fn settled_until(why: &FetchError, now: i64) -> Option<i64> {
-    use crate::hosts::HostError;
+    use crate::hosts::{mega, HostError};
     let says = |e: HostError, words: &str| e.to_string() == words;
     match why {
         FetchError::Status(404 | 410) => Some(0),
         FetchError::Unusable(w) if w == NEEDS_PASSWORD || says(HostError::WrongKey, w) => Some(0),
         FetchError::Unusable(_) => Some(now + LOOK_AGAIN_MS),
-        FetchError::Host(w) if says(HostError::Private, w) => Some(now + LOOK_AGAIN_MS),
+        // (Google's limit on downloads of a file passes within a day.)
+        FetchError::Host(w) if w == DRIVE_REFUSED => Some(now + DAY_MS),
+        FetchError::Host(w)
+            if w == DROPBOX_PAGE || w == mega::DENIED || says(HostError::Private, w) =>
+        {
+            Some(now + LOOK_AGAIN_MS)
+        }
         _ => None,
     }
 }
@@ -5340,6 +5386,8 @@ fn unresolved(error: crate::hosts::HostError) -> Result<Outcome, FetchError> {
         HostError::Unsupported => Ok(Outcome::Skipped(SkipReason::Empty)),
         e @ (HostError::WrongKey | HostError::Password) => Err(FetchError::Unusable(e.to_string())),
         e @ HostError::Private => Err(FetchError::Host(e.to_string())),
+        // A link Mega has closed or taken down: not trouble that passes.
+        HostError::Refused(m) if m == crate::hosts::mega::DENIED => Err(FetchError::Host(m)),
         HostError::Refused(m) | HostError::Network(m) => Err(FetchError::Network(m)),
     }
 }
@@ -8716,7 +8764,7 @@ mod tests {
         put(&file, b"linked");
         rig.core
             .store
-            .record_outside("patreon:7:1", "Mega:1", &file, 6, 1)
+            .record_outside("patreon:7:1", link, "Mega:1", &file, 6, 1)
             .unwrap();
         rig.core
             .store
@@ -8930,6 +8978,173 @@ mod tests {
         rig.core.engine.act(&job, JobAction::Remove);
     }
 
+    /// The links of a download of the post: where each points and how it is.
+    fn links_in(rig: &Rig, job: &str) -> Vec<(String, ItemStatus, Option<SkipReason>)> {
+        let items = rig.core.engine.job(job).unwrap().items.into_iter();
+        items
+            .filter_map(|i| match i.kind {
+                ItemKind::External { url, .. } => Some((url, i.status, i.skip_reason)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// A deleted file whose link has died since, or has it no more, is asked
+    /// about once, not with every download.
+    #[tokio::test]
+    async fn a_deleted_file_that_cannot_be_had_again_is_asked_about_once() {
+        let rig = rig().await;
+        rig.serve("/f", b"fetched").await;
+        let link = "https://mega.nz/folder/x#k";
+        let made = post_with_link(&rig, link);
+        let files = |name: &str, id: &str, at: &str| listing(vec![shared(&rig, name, id, at)]);
+        let download_is = |expected: &'static str| {
+            let (rig, made) = (&rig, &made);
+            async move {
+                let (job, item) = download(rig, made);
+                assert_eq!(turn(rig, &job, &item.expect(expected)).await, expected);
+                rig.core.engine.act(&job, JobAction::Remove);
+            }
+        };
+        let not_asked = || {
+            let (job, item) = download(&rig, &made);
+            assert_eq!(item, None);
+            rig.core.engine.act(&job, JobAction::Remove);
+        };
+        let delete = |id: &str| {
+            let places = rig.core.store.outside_places(id);
+            std::fs::remove_file(&places[0].path).unwrap();
+        };
+        rig.core
+            .engine
+            .listings
+            .keep(link, &files("a.png", "1", "/f"));
+        download_is("done 7").await;
+        // Gone from the host, too.
+        delete("Mega:1");
+        rig.core
+            .engine
+            .listings
+            .keep(link, &files("a.png", "1", "/gone"));
+        download_is("failed Status(404)").await;
+        not_asked();
+        assert!(rig.core.store.outside_places("Mega:1").is_empty());
+
+        // The creator took that one file out of a share that still works.
+        rig.core.store.forget_link("patreon:7:1", link).unwrap();
+        rig.core
+            .engine
+            .listings
+            .keep(link, &files("b.png", "2", "/f"));
+        download_is("done 7").await;
+        delete("Mega:2");
+        rig.core
+            .engine
+            .listings
+            .keep(link, &files("c.png", "3", "/f"));
+        download_is("done 7").await;
+        not_asked();
+
+        // A link that is locked now and opens with no password the post has.
+        let (locked, _) = crate::hosts::mega::locked_link(true, "hunter2", false);
+        let made = post_with_link(&rig, &locked);
+        let file = rig.out().join("locked.png");
+        put(&file, b"linked");
+        let store = &rig.core.store;
+        store
+            .record_outside("patreon:7:1", &locked, "Mega:9", &file, 6, 1)
+            .unwrap();
+        std::fs::remove_file(&file).unwrap();
+        let (job, item) = download(&rig, &made);
+        let said = turn(&rig, &job, &item.unwrap()).await;
+        assert_eq!(said, format!("failed Unusable({NEEDS_PASSWORD:?})"));
+        rig.core.engine.act(&job, JobAction::Remove);
+        assert_eq!(download(&rig, &made).1, None);
+    }
+
+    /// A post that is nothing but its links is not asked about again either,
+    /// and each link goes by itself.
+    #[tokio::test]
+    async fn a_post_of_nothing_but_links_is_asked_about_only_for_what_is_open() {
+        let rig = rig().await;
+        rig.serve("/f", b"fetched").await;
+        let had = "https://mega.nz/folder/x#k".to_string();
+        let (dead, _) = crate::hosts::mega::locked_link(true, "hunter2", false);
+        {
+            let mut s = rig.core.settings.write();
+            (s.download_outside_links, s.save_links) = (true, false);
+        }
+        let mut made = post("7", "1", "Set");
+        made.content_html = String::new();
+        made.links = vec![had.clone(), dead.clone()];
+        let download = |indexes: Option<Vec<u32>>| {
+            let mut request = posts_request(None, vec![made.clone()]);
+            if let JobRequest::Posts { posts, .. } = &mut request {
+                posts[0].file_indexes = indexes;
+            }
+            rig.core.engine.create(request)
+        };
+        let remove = |job: &str| rig.core.engine.act(job, JobAction::Remove);
+        let files = || listing(vec![shared(&rig, "a.png", "1", "/f")]);
+        rig.core.engine.listings.keep(&had, &files());
+        let job = download(None);
+        let items = rig.core.engine.job(&job).unwrap().items.into_iter();
+        let items = items.filter(|i| matches!(i.kind, ItemKind::External { .. }));
+        let ids: Vec<_> = items.map(|i| i.id).collect();
+        assert_eq!(turn(&rig, &job, &ids[0]).await, "done 7");
+        let said = turn(&rig, &job, &ids[1]).await;
+        assert_eq!(said, format!("failed Unusable({NEEDS_PASSWORD:?})"));
+        remove(&job);
+
+        // Again: nothing is asked. What was had is listed as had already.
+        let job = download(None);
+        let saved = (ItemStatus::Skipped, Some(SkipReason::Duplicate));
+        assert_eq!(links_in(&rig, &job), [(had.clone(), saved.0, saved.1)]);
+        assert_eq!(rig.core.engine.job(&job).unwrap().status, JobStatus::Done);
+        remove(&job);
+        // Its file deleted: that link is asked about, the dead one is not.
+        std::fs::remove_file(&rig.core.store.outside_places("Mega:1")[0].path).unwrap();
+        let job = download(None);
+        let open = (had.clone(), ItemStatus::Pending, None);
+        assert_eq!(links_in(&rig, &job), std::slice::from_ref(&open));
+        remove(&job);
+        // Asked for by hand, all of them are looked at.
+        let job = download(Some(vec![]));
+        assert_eq!(links_in(&rig, &job).len(), 2);
+        remove(&job);
+        // So they are when what was downloaded is not to be skipped.
+        rig.core.settings.write().skip_downloaded = false;
+        let job = download(None);
+        assert_eq!(links_in(&rig, &job).len(), 2);
+    }
+
+    /// A Dropbox link that answers with a page, or a Drive file that is not
+    /// shared, fails once and is then left alone for a while.
+    #[tokio::test]
+    async fn a_page_instead_of_the_file_is_not_asked_for_at_every_download() {
+        let rig = rig().await;
+        let page = ResponseTemplate::new(200).set_body_raw("<html>", "text/html");
+        rig.on("/page", page).await;
+        for (link, why) in [
+            ("https://www.dropbox.com/s/abc/a.png?dl=0", DROPBOX_PAGE),
+            (
+                "https://drive.google.com/file/d/1AbCdEfGhIjK/view",
+                DRIVE_REFUSED,
+            ),
+        ] {
+            let made = post_with_link(&rig, link);
+            let files = listing(vec![shared(&rig, "a.png", "1", "/page")]);
+            rig.core.engine.listings.keep(link, &files);
+            let (job, item) = download(&rig, &made);
+            let said = turn(&rig, &job, &item.unwrap()).await;
+            assert_eq!(said, format!("failed Host({why:?})"));
+            rig.core.engine.act(&job, JobAction::Remove);
+            let (job, item) = download(&rig, &made);
+            assert_eq!(item, None, "{link}");
+            rig.core.engine.act(&job, JobAction::Remove);
+        }
+    }
+
     /// Links with files the filters leave out are not listed again until the
     /// filters change.
     #[tokio::test]
@@ -9121,7 +9336,7 @@ mod tests {
             .unwrap();
         rig.core
             .store
-            .record_outside("patreon:7:1", "Mega:1", &zip, 7, 1)
+            .record_outside("patreon:7:1", link, "Mega:1", &zip, 7, 1)
             .unwrap();
         let files = listing(vec![
             shared(&rig, "set.zip", "2", "/f"),
@@ -9256,8 +9471,18 @@ mod tests {
         assert_eq!(settled_until(&private, 5), Some(5 + LOOK_AGAIN_MS));
         let wrong = FetchError::Unusable(HostError::WrongKey.to_string());
         assert_eq!(settled_until(&wrong, 5), Some(0));
+        // Google's limit on a file passes within a day.
         let quota = FetchError::Host(DRIVE_REFUSED.into());
-        assert_eq!(settled_until(&quota, 5), None);
+        assert_eq!(settled_until(&quota, 5), Some(5 + DAY_MS));
+        let page = FetchError::Host(DROPBOX_PAGE.into());
+        assert_eq!(settled_until(&page, 5), Some(5 + LOOK_AGAIN_MS));
+        // What Mega has taken down is no trouble that passes, being busy is.
+        let taken = unresolved(HostError::Refused(crate::hosts::mega::DENIED.into()));
+        let taken = taken.err().unwrap();
+        assert!(!taken.retryable());
+        assert_eq!(settled_until(&taken, 5), Some(5 + LOOK_AGAIN_MS));
+        let busy = unresolved(HostError::Refused("Mega is busy, try later".into()));
+        assert!(matches!(busy, Err(e) if settled_until(&e, 5).is_none()));
         // What a host may give another time says more than what is gone.
         let mut kept = Some(FetchError::Status(404));
         keep_reason(&mut kept, FetchError::Host(DRIVE_REFUSED.into()));

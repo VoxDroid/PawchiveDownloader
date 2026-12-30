@@ -71,7 +71,8 @@ struct SeenRow<'a>(#[serde(borrow)] Cow<'a, str>, i64);
 
 /// A file of an outside link: its place under the download folder, its post,
 /// what its host calls it, its size there now (none for an archive that was
-/// unpacked and deleted), its size when saved, and when that was.
+/// unpacked and deleted), its size when saved, when that was, and what the
+/// record calls its link.
 #[derive(Debug, Deserialize)]
 struct OutsideRow<'a>(
     #[serde(borrow)] Cow<'a, str>,
@@ -80,6 +81,7 @@ struct OutsideRow<'a>(
     Option<u64>,
     u64,
     i64,
+    #[serde(borrow)] Cow<'a, str>,
 );
 
 /// A link that is through: its post, what the record calls it, the filters it
@@ -570,7 +572,7 @@ impl Store {
         // which of its links are through: they are looked at again.
         let mut lacking: HashSet<String> = HashSet::new();
         out.write_all(b"],\"outside\":[")?;
-        let select = "SELECT post, file, path, size, at FROM outside WHERE path <> ''";
+        let select = "SELECT post, file, path, size, at, link FROM outside WHERE path <> ''";
         let mut stmt = conn.prepare(select).map_err(sql)?;
         let mut rows = stmt.query([]).map_err(sql)?;
         let mut comma = "";
@@ -579,6 +581,7 @@ impl Store {
             let (post, file, path) = (text(0)?, text(1)?, text(2)?);
             let size: i64 = row.get(3).map_err(sql)?;
             let at: i64 = row.get(4).map_err(sql)?;
+            let link = text(5)?;
             let there = folders.size_of(Path::new(&path));
             if there.is_none() && !is_unpacked(Path::new(&path)) {
                 gone.insert(path);
@@ -593,7 +596,7 @@ impl Store {
             out.write_all(comma.as_bytes())?;
             comma = ",";
             let size = size.max(0) as u64;
-            serde_json::to_writer(&mut *out, &(place, post, file, there, size, at))?;
+            serde_json::to_writer(&mut *out, &(place, post, file, there, size, at, link))?;
         }
         out.write_all(b"],\"links\":[")?;
         let select = "SELECT post, file, mark, until, at FROM outside WHERE path = ''";
@@ -706,11 +709,11 @@ fn restore_outside(
 ) -> rusqlite::Result<()> {
     let mut known = conn.prepare("SELECT path FROM outside WHERE post = ?1 AND file = ?2")?;
     let mut add = conn.prepare(
-        "INSERT OR REPLACE INTO outside (post, file, path, size, at, mark, until)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        "INSERT OR REPLACE INTO outside (post, file, path, size, at, mark, until, link)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
     )?;
     let mut lacking: HashSet<&str> = HashSet::new();
-    for OutsideRow(place, post, file, there, size, at) in &rows.outside {
+    for OutsideRow(place, post, file, there, size, at, link) in &rows.outside {
         let Some(path) = &found[&(&**place, *there)] else {
             lacking.insert(post);
             continue;
@@ -724,7 +727,7 @@ fn restore_outside(
         if !old.is_some_and(|old| is_there(Path::new(&old))) {
             let size = (*size).min(i64::MAX as u64) as i64;
             let at = (*at).clamp(0, super::LAST_TIME);
-            add.execute(params![post, file, path, size, at, "", 0])?;
+            add.execute(params![post, file, path, size, at, "", 0, link])?;
         }
     }
     for LinkRow(post, file, mark, until, at) in &rows.links {
@@ -735,7 +738,7 @@ fn restore_outside(
         if wanted {
             let until = (*until).clamp(0, super::LAST_TIME);
             let at = (*at).clamp(0, super::LAST_TIME);
-            add.execute(params![post, file, "", 0, at, mark, until])?;
+            add.execute(params![post, file, "", 0, at, mark, until, ""])?;
         }
     }
     Ok(())
@@ -1026,7 +1029,9 @@ mod tests {
         std::fs::create_dir_all(at("set")).unwrap();
         put(&dir.path().join("away.bin"));
         let note = |post: &str, file: &str, path: &Path, size: u64| {
-            store.record_outside(post, file, path, size, 7).unwrap();
+            store
+                .record_outside(post, "l", file, path, size, 7)
+                .unwrap();
         };
         note(A, "Mega:1", &at("a.bin"), 1);
         note(A, "Mega:2", &at("set.zip"), 40);
@@ -1069,8 +1074,8 @@ mod tests {
 
         // What a row cannot mean is passed over.
         let odd = format!(
-            "{{\"outside\":[[\"a.bin\",\"nobody\",\"f\",1,1,1],[\"a.bin\",\"{A}\",\"\",1,1,1],
-              [\"a.bin\",\"{A}\",\"link:y\",1,1,1]]}}"
+            "{{\"outside\":[[\"a.bin\",\"nobody\",\"f\",1,1,1,\"\"],[\"a.bin\",\"{A}\",\"\",1,1,1,\"\"],
+              [\"a.bin\",\"{A}\",\"link:y\",1,1,1,\"\"]]}}"
         );
         let empty = Store::in_memory();
         restore(&empty, &odd, &new);
@@ -1080,13 +1085,20 @@ mod tests {
         // A record whose file is here stays; one whose file is gone gives way.
         let here = dir.path().join("here.bin");
         put(&here);
-        other.record_outside(A, "Mega:1", &here, 1, 1).unwrap();
+        other.record_outside(A, "l", "Mega:1", &here, 1, 1).unwrap();
         other
-            .record_outside(A, "Mega:2", &dir.path().join("no.bin"), 1, 1)
+            .record_outside(A, "l", "Mega:2", &dir.path().join("no.bin"), 1, 1)
             .unwrap();
         restore(&other, &text, &new);
         assert_eq!(other.outside_places("Mega:1")[0].at, 1);
         assert_eq!(other.outside_places("Mega:2")[0].size, 40);
+
+        // What came along still says which link it was of.
+        assert!(other.has_link_files(A, "l"));
+        std::fs::remove_dir_all(new.join("set")).unwrap();
+        other.record_link(A, "l", "", 0, 9).unwrap();
+        assert!(other.outside_places("Mega:2").is_empty());
+        assert_eq!(other.outside_places("Mega:1").len(), 1);
     }
 
     #[test]
@@ -1535,7 +1547,9 @@ mod tests {
         store.mark_seen("patreon:7:9", 1).unwrap();
         for (file, name) in [("Mega:1", "old/shared.bin"), ("Mega:2", "old/more.bin")] {
             let at = put(&dir.path().join(name));
-            store.record_outside(A, file, Path::new(&at), 1, 1).unwrap();
+            store
+                .record_outside(A, "l", file, Path::new(&at), 1, 1)
+                .unwrap();
             store.record_link(A, file, "", 0, 1).unwrap();
         }
         let mut whole = Vec::new();
@@ -1662,7 +1676,7 @@ mod tests {
         assert!(restored("DROP TABLE outside", "{}").is_err());
         assert!(restored(short, "{}").is_err());
         assert!(damaged(short).write_library("/d", &mut Vec::new()).is_err());
-        let file = format!("{{\"outside\":[[\"a.png\",\"{A}\",\"f\",1,1,1]]}}");
+        let file = format!("{{\"outside\":[[\"a.png\",\"{A}\",\"f\",1,1,1,\"\"]]}}");
         let unread = format!(
             "INSERT INTO outside (post, file, path, size, at) VALUES ('{A}', 'f', x'00', 1, 1)"
         );
@@ -1672,7 +1686,7 @@ mod tests {
             "DROP TABLE outside;
              CREATE VIEW outside AS SELECT '{A}' AS post, 'link:x' AS file,
                  abs(-9223372036854775808) AS path, 1 AS size, 1 AS at,
-                 '' AS mark, 0 AS until;
+                 '' AS mark, 0 AS until, '' AS link;
              CREATE TRIGGER taken INSTEAD OF INSERT ON outside BEGIN SELECT 1; END"
         );
         assert!(restored(&unread, &link).is_err());

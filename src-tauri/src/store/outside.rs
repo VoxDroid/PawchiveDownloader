@@ -1,9 +1,10 @@
 //! The record of the files saved from outside links (Mega, Google Drive and
 //! the like), so that one shared under many posts is fetched once.
 //!
-//! A file is noted by what its host calls it, for each post it was saved for.
-//! The record never stands for a file that is not there: whoever reads it
-//! looks first, so a deleted file is downloaded again.
+//! A file is noted by what its host calls it, for each post it was saved for,
+//! with the link of the post it came from. The record never stands for a file
+//! that is not there: whoever reads it looks first, so a deleted file is
+//! downloaded again.
 //!
 //! A row whose `file` starts with `link:` says that a post's link is through
 //! and not to be asked about again; its path is empty. Its `mark` stands for
@@ -33,11 +34,12 @@ pub(super) fn link_row(link: &str) -> String {
 }
 
 impl Store {
-    /// Notes that a post has this file, saved at `path`. Whatever else was
-    /// noted there is not there any more.
+    /// Notes that a post has this file of its link, saved at `path`. Whatever
+    /// else was noted there is not there any more.
     pub fn record_outside(
         &self,
         post: &str,
+        link: &str,
         file: &str,
         path: &Path,
         size: u64,
@@ -55,7 +57,7 @@ impl Store {
                 )
                 .map_err(err)?;
         }
-        self.put_outside(post, file, &path, size, at, "", 0)
+        self.put_outside(post, file, &path, size, at, "", 0, &link_row(link))
     }
 
     /// The other files that are noted as saved at `path`.
@@ -86,6 +88,10 @@ impl Store {
 
     /// Notes that a post's link is through: all of it was had, but for what
     /// `mark` left out, or nothing more can be until `until` (0: ever).
+    ///
+    /// The link was looked at just now, so what is noted of files of it that
+    /// are not there is dropped: they are not what it would be asked about
+    /// again for. (One that could be had again has just been saved.)
     pub fn record_link(
         &self,
         post: &str,
@@ -94,7 +100,36 @@ impl Store {
         until: i64,
         at: i64,
     ) -> Result<()> {
-        self.put_outside(post, &link_row(link), "", 0, at, mark, until)
+        for (file, path) in self.files_of(post, link) {
+            if !is_there(Path::new(&path)) {
+                self.conn
+                    .lock()
+                    .execute(
+                        "DELETE FROM outside WHERE post = ?1 AND file = ?2",
+                        [post, &file],
+                    )
+                    .map_err(err)?;
+            }
+        }
+        self.put_outside(post, &link_row(link), "", 0, at, mark, until, "")
+    }
+
+    /// Whether any file is noted as saved of a post's link.
+    pub fn has_link_files(&self, post: &str, link: &str) -> bool {
+        !self.files_of(post, link).is_empty()
+    }
+
+    /// The files noted of a post's link, each with where.
+    fn files_of(&self, post: &str, link: &str) -> Vec<(String, String)> {
+        let link = link_row(link);
+        let conn = self.conn.lock();
+        let sql = "SELECT file, path FROM outside WHERE post = ?1 AND link = ?2";
+        let row = |r: &rusqlite::Row| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?));
+        let found = conn.prepare_cached(sql).and_then(|mut s| {
+            let rows = s.query_map([post, &link], row);
+            rows.map(|rows| rows.filter_map(|r| r.ok()).collect())
+        });
+        found.unwrap_or_default()
     }
 
     /// Takes back what was noted of a link: it is being looked at anew.
@@ -128,14 +163,26 @@ impl Store {
         at: i64,
         mark: &str,
         until: i64,
+        link: &str,
     ) -> Result<()> {
         self.conn
             .lock()
             .prepare_cached(
-                "INSERT OR REPLACE INTO outside (post, file, path, size, at, mark, until)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                "INSERT OR REPLACE INTO outside (post, file, path, size, at, mark, until, link)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
             )
-            .and_then(|mut s| s.execute(params![post, file, path, size as i64, at, mark, until]))
+            .and_then(|mut s| {
+                s.execute(params![
+                    post,
+                    file,
+                    path,
+                    size as i64,
+                    at,
+                    mark,
+                    until,
+                    link
+                ])
+            })
             .map(|_| ())
             .map_err(err)
     }
@@ -161,7 +208,7 @@ impl Store {
     }
 
     /// Whether all these links of a post are through for a download that
-    /// leaves out what `mark` stands for, and every file noted for the post is
+    /// leaves out what `mark` stands for, and every file noted of them is
     /// still there. Otherwise they are looked at again.
     pub fn outside_complete(&self, post: &str, links: &[&String], mark: &str, now: i64) -> bool {
         let conn = self.conn.lock();
@@ -176,14 +223,11 @@ impl Store {
         if !links.iter().all(|l| has(l)) {
             return false;
         }
-        let paths = conn
-            .prepare_cached("SELECT path FROM outside WHERE post = ?1 AND path <> ''")
-            .and_then(|mut s| {
-                let rows = s.query_map([post], |r| r.get::<_, String>(0));
-                rows.map(|rows| rows.filter_map(|r| r.ok()).collect::<Vec<_>>())
-            })
-            .unwrap_or_default();
-        paths.iter().all(|p| is_there(Path::new(p)))
+        drop(conn);
+        links.iter().all(|link| {
+            let files = self.files_of(post, link);
+            files.iter().all(|(_, path)| is_there(Path::new(path)))
+        })
     }
 }
 
@@ -202,7 +246,9 @@ mod tests {
         let post = "patreon:7:1";
         assert!(store.outside_complete(post, &[], "", 0));
         assert!(!store.outside_complete(post, &[&link], "", 0));
-        store.record_outside(post, "Mega:h1", &file, 3, 5).unwrap();
+        store
+            .record_outside(post, &link, "Mega:h1", &file, 3, 5)
+            .unwrap();
         // A file alone does not say that the link is through.
         assert!(!store.outside_complete(post, &[&link], "", 0));
         store.record_link(post, &link, "", 0, 5).unwrap();
@@ -223,7 +269,9 @@ mod tests {
         let (old, new) = (Path::new("/d/a.png"), Path::new("/d/b.png"));
         // A row nothing can be read of is as none.
         for column in ["path", "size", "at"] {
-            store.record_outside("patreon:7:1", "f", old, 1, 1).unwrap();
+            store
+                .record_outside("patreon:7:1", "l", "f", old, 1, 1)
+                .unwrap();
             store.sql(&format!("UPDATE outside SET {column} = x'00'"));
             assert!(store.outside_places("f").is_empty(), "{column}");
         }
@@ -232,14 +280,20 @@ mod tests {
         for what in ["INSERT", "UPDATE", "DELETE"] {
             store.sql(&format!("DROP TRIGGER no_{what}_outside"));
         }
-        store.record_outside("patreon:7:1", "g", old, 1, 1).unwrap();
+        store
+            .record_outside("patreon:7:1", "l", "g", old, 1, 1)
+            .unwrap();
         // A row whose file cannot be read is none.
         store.sql("UPDATE outside SET file = x'00'");
         assert!(store.others_at(old, "g").is_empty());
-        store.record_outside("patreon:7:1", "i", old, 1, 1).unwrap();
+        store
+            .record_outside("patreon:7:1", "l", "i", old, 1, 1)
+            .unwrap();
         store.refuse_updates("outside");
         // What was noted there cannot be taken out.
-        assert!(store.record_outside("patreon:7:1", "h", old, 1, 1).is_err());
+        assert!(store
+            .record_outside("patreon:7:1", "l", "h", old, 1, 1)
+            .is_err());
         assert!(store.move_copy(old, new).is_err());
         assert!(store.forget_files(&[], &["patreon:7:1".into()]).is_err());
     }
@@ -253,8 +307,9 @@ mod tests {
             let places = store.outside_places(file);
             places.into_iter().map(|p| p.path).collect::<Vec<_>>()
         };
-        let note =
-            |post: &str, file: &str, at: &Path| store.record_outside(post, file, at, 1, 1).unwrap();
+        let note = |post: &str, file: &str, at: &Path| {
+            store.record_outside(post, "l", file, at, 1, 1).unwrap()
+        };
         note("patreon:7:1", "f", old);
         note("patreon:7:2", "g", other);
         store.move_copy(old, new).unwrap();
@@ -299,22 +354,22 @@ mod tests {
         let store = Store::in_memory();
         let path = Path::new("/d/a.png");
         store
-            .record_outside("patreon:7:1", "f", path, 1, 1)
+            .record_outside("patreon:7:1", "l", "f", path, 1, 1)
             .unwrap();
         store
-            .record_outside("patreon:7:2", "f", path, 1, 1)
+            .record_outside("patreon:7:2", "l", "f", path, 1, 1)
             .unwrap();
         assert_eq!(store.others_at(path, "g"), ["f", "f"]);
         assert!(store.others_at(path, "f").is_empty());
         store
-            .record_outside("patreon:7:3", "g", path, 2, 2)
+            .record_outside("patreon:7:3", "l", "g", path, 2, 2)
             .unwrap();
         assert!(store.outside_places("f").is_empty());
         assert_eq!(store.outside_places("g").len(), 1);
         // Another spelling: one file on Windows and macOS, two on Linux.
         let other = Path::new("/d/A.png");
         store
-            .record_outside("patreon:7:3", "h", other, 1, 3)
+            .record_outside("patreon:7:3", "l", "h", other, 1, 3)
             .unwrap();
         let any_case = cfg!(any(windows, target_os = "macos", target_os = "android"));
         assert_eq!(store.outside_places("g").len(), usize::from(!any_case));

@@ -117,7 +117,11 @@ noted for one file is never taken for another of the same share. A post's link i
 also noted as a whole once it is through, with a mark of the filters or picks
 that left files out, so that it is listed again only when they change; one that
 cannot work (a wrong key, a closed folder) is noted the same way, some of them
-for a week only. The backup carries both.
+for a day or a week only. What is noted then of files of that link that are not
+there is dropped, so that a deleted file the link cannot give again does not
+have it asked about for ever. Each link of a post is decided by itself, also
+for a post that has no files of its own; files or a link asked for by hand are
+always looked at. The backup carries both.
 
 What is saved with the files of a post (its text, web page, metadata, links,
 comments, outside links) is in the table `texts`, by post and not by path: a

@@ -469,11 +469,14 @@ async fn call(
 /// Mega's word for "ask again in a moment".
 const BUSY: &str = "Mega is busy, try later";
 
+/// Mega's word for what it has closed or taken down.
+pub const DENIED: &str = "access denied";
+
 /// What one of Mega's error numbers means.
 fn refusal(code: i64) -> HostError {
     match code {
         -9 | -2 => HostError::NotFound,
-        -11 | -16 | -17 => HostError::Refused("access denied".into()),
+        -11 | -16 => HostError::Refused(DENIED.into()),
         -3 | -4 | -6 => HostError::Refused(BUSY.into()),
         other => HostError::Refused(format!("Mega error {other}")),
     }
@@ -1116,8 +1119,9 @@ mod tests {
             (serde_json::json!([-9]), HostError::NotFound),
             (serde_json::json!(-2), HostError::NotFound),
             (serde_json::json!([-11]), denied.clone()),
-            (serde_json::json!([-16]), denied.clone()),
-            (serde_json::json!([-17]), denied),
+            (serde_json::json!([-16]), denied),
+            // Over a limit: it passes.
+            (serde_json::json!([-17]), refused("Mega error -17")),
             (serde_json::json!(-3), busy.clone()),
             (serde_json::json!([-4]), busy.clone()),
             (serde_json::json!([-6]), busy),
