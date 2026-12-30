@@ -17,13 +17,17 @@
     { id: 'batch', group: 'basics' },
     { id: 'search', group: 'basics' },
     { id: 'sites', group: 'basics' },
+    { id: 'discord', group: 'basics' },
     { id: 'layouts', group: 'features' },
+    { id: 'looks', group: 'features' },
+    { id: 'keyboard', group: 'features' },
     { id: 'formats', group: 'features' },
     { id: 'queue', group: 'features' },
     { id: 'resume', group: 'features' },
     { id: 'preview', group: 'features' },
     { id: 'watch', group: 'features' },
     { id: 'favorites', group: 'features' },
+    { id: 'history', group: 'features' },
     { id: 'move', group: 'features' },
     { id: 'filters', group: 'features' },
     { id: 'naming', group: 'features' },
@@ -38,17 +42,24 @@
     { id: 'outside', group: 'features' },
     { id: 'gallery', group: 'features' },
     { id: 'portable', group: 'features' },
+    { id: 'backup', group: 'features' },
     { id: 'bridge', group: 'features' },
     { id: 'network', group: 'features' },
     { id: 'tray', group: 'features' },
     { id: 'polite', group: 'help' },
     { id: 'trouble', group: 'help' },
+    { id: 'updates', group: 'help' },
+    { id: 'uninstall', group: 'help' },
+    { id: 'android', group: 'help' },
     { id: 'privacy', group: 'help' },
   ];
 
-  // The portable folder, the browser extension and add-ons are desktop features.
-  const DESKTOP_ONLY = new Set(['portable', 'bridge', 'addons']);
-  const topics = $derived(TOPICS.filter((topic) => !(isAndroid() && DESKTOP_ONLY.has(topic.id))));
+  // The portable folder, the browser extension, add-ons and the keyboard are
+  // for computers; what differs on Android is told there.
+  const DESKTOP_ONLY = new Set(['portable', 'bridge', 'addons', 'keyboard']);
+  const topics = $derived(
+    TOPICS.filter((topic) => (isAndroid() ? !DESKTOP_ONLY.has(topic.id) : topic.id !== 'android')),
+  );
 
   let query = $state('');
   let open = $state<Set<string>>(new Set(['start']));
