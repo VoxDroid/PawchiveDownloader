@@ -454,6 +454,9 @@ const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 /// After so many files in a row that failed, the rest of a link waits for
 /// another try.
 const GIVE_UP_AFTER: u32 = 5;
+/// The same for files the host would not give: some of a folder can be closed
+/// by themselves, so it takes more of them.
+const REFUSED_AFTER: u32 = 20;
 
 /// What tells two items of the same outside link: they are not run at once,
 /// so the second finds what the first saved.
@@ -3386,7 +3389,8 @@ impl Engine {
         let skip = !replace && options.conflict_action == ConflictAction::Skip;
         // How many were not fetched, and why.
         let (mut exist, mut elsewhere, mut left_out, mut wrong_size) = (0, 0, 0, 0);
-        let mut refused = None;
+        // What failed, by the place of the file in the list.
+        let mut failed: Vec<(usize, FetchError)> = Vec::new();
         let mut not_given = Vec::new();
         let mut asker = crate::hosts::mega::Asker::default();
         let http = self.client.http();
@@ -3395,8 +3399,9 @@ impl Engine {
             .iter()
             .map(|f| format!("{host_name}:{}", f.id))
             .collect();
-        // Files that failed one after another.
-        let mut failing = 0;
+        // Files that failed one after another, by trouble that may pass and by
+        // a host that says no; and whether that left some untried.
+        let (mut failing, mut refusals, mut untried) = (0, 0, false);
         for (i, f) in files.iter().enumerate() {
             if cancel.is_cancelled() {
                 return Err(FetchError::Cancelled);
@@ -3556,7 +3561,8 @@ impl Engine {
             }
             // Too many failed in a row: the rest waits for another try. (What
             // is here already is still said to be.)
-            if failing >= GIVE_UP_AFTER {
+            if failing >= GIVE_UP_AFTER || refusals >= REFUSED_AFTER {
+                untried = true;
                 continue;
             }
             let part = hosted_part_path(&target, link);
@@ -3576,15 +3582,15 @@ impl Engine {
             }
             // The host would not say where this one is: the others are saved,
             // then the item says why it is not complete (see `keep_reason`).
-            let mut no_address = |why: &HostError, refused: &mut Option<FetchError>| {
+            let mut no_address = |why: &HostError, failed: &mut Vec<(usize, FetchError)>| {
                 not_given.push(name.clone());
                 if let Err(e) = unresolved(why.clone()) {
                     self.tell_file(me, i, FileState::Failed, Some(e.to_string()));
-                    keep_reason(refused, e);
+                    failed.push((i, e));
                 }
             };
             if let Some(why) = &f.refused {
-                no_address(why, &mut refused);
+                no_address(why, &mut failed);
                 continue;
             }
             self.tell_file(me, i, FileState::Active, None);
@@ -3599,7 +3605,7 @@ impl Engine {
                     Ok(url) => Ok(url),
                     Err(HostError::Cancelled) => Err(FetchError::Cancelled),
                     Err(why) => {
-                        no_address(&why, &mut refused);
+                        no_address(&why, &mut failed);
                         continue;
                     }
                 },
@@ -3674,7 +3680,8 @@ impl Engine {
                 Err(e) => {
                     self.tell_file(me, i, FileState::Failed, Some(e.to_string()));
                     failing += u32::from(e.retryable());
-                    keep_reason(&mut refused, e);
+                    refusals += u32::from(says_no(&e));
+                    failed.push((i, e));
                     continue;
                 }
             };
@@ -3735,7 +3742,7 @@ impl Engine {
                         let _ = tokio::fs::remove_file(&part).await;
                         let why = FetchError::Checksum.to_string();
                         self.tell_file(me, i, FileState::Failed, Some(why));
-                        keep_reason(&mut refused, FetchError::Checksum);
+                        failed.push((i, FetchError::Checksum));
                         failing += 1;
                         continue;
                     }
@@ -3755,7 +3762,7 @@ impl Engine {
             self.tell_file(me, i, FileState::Done, None);
             self.maybe_extract(&target, item, options).await;
             done += bytes;
-            failing = 0;
+            (failing, refusals) = (0, 0);
         }
         if !not_given.is_empty() {
             let few: Vec<_> = not_given.iter().take(5).map(String::as_str).collect();
@@ -3763,6 +3770,18 @@ impl Engine {
                 format!("{host_name} did not give {} files", not_given.len()),
                 Some(format!("{}: {}", item.label, few.join(", "))),
             );
+        }
+        // One that failed and was left out while the others came stands in
+        // nobody's way any more. (With files not tried after it, the item
+        // still ends as failed, so that it can be tried again for those.)
+        let skipped = self.with_shared(me, |s| s.skip.clone()).unwrap_or_default();
+        let mut refused = None;
+        for (i, why) in failed {
+            if !untried && skipped.contains(&files[i].id) {
+                left_out += 1;
+            } else {
+                keep_reason(&mut refused, why);
+            }
         }
         // Files picked by hand are all that was asked for: what else a share
         // has, listed or not, is not missed.
@@ -3780,7 +3799,6 @@ impl Engine {
         let mark = if left_out + wrong_size == 0 && !missing && !(cut && pick.is_some()) {
             String::new()
         } else {
-            let skipped = self.with_shared(me, |s| s.skip.clone()).unwrap_or_default();
             options.link_mark(item.shared.pick.as_deref(), &skipped)
         };
         if let Some(e) = refused {
@@ -5245,6 +5263,15 @@ fn keep_reason(kept: &mut Option<FetchError>, why: FetchError) {
     };
     if kept.as_ref().is_none_or(|k| weight(&why) > weight(k)) {
         *kept = Some(why);
+    }
+}
+
+/// Whether the host was there and would not give the file.
+fn says_no(why: &FetchError) -> bool {
+    match why {
+        FetchError::Unusable(w) => w == ONLY_BROWSER,
+        FetchError::Host(w) => w == DRIVE_REFUSED,
+        _ => false,
     }
 }
 
@@ -9143,6 +9170,65 @@ mod tests {
             assert_eq!(item, None, "{link}");
             rig.core.engine.act(&job, JobAction::Remove);
         }
+    }
+
+    /// A host that refuses one file after another is not asked for them all.
+    #[tokio::test]
+    async fn a_host_that_keeps_refusing_is_not_asked_for_every_file() {
+        let rig = rig().await;
+        let page = ResponseTemplate::new(200).set_body_raw("<html>", "text/html");
+        rig.on("/page", page).await;
+        rig.on("/shy", ResponseTemplate::new(403)).await;
+        let link = "https://drive.google.com/drive/folders/1AbCdEfGhIjK";
+        for (job, at) in [("1", "/page"), ("2", "/shy")] {
+            queue(&rig.core, job, vec![link_item_of(job, link)]);
+            let file = |n: u32| shared(&rig, &format!("{n}.png"), &format!("{job}-{n}"), at);
+            let files = listing((0..REFUSED_AFTER + 3).map(file).collect());
+            let before = rig.server.received_requests().await.unwrap().len();
+            assert!(save_of(&rig, job, files).await.starts_with("failed"));
+            let asked = rig.server.received_requests().await.unwrap().len() - before;
+            assert_eq!(asked, REFUSED_AFTER as usize, "{at}");
+            let not_tried = states(&rig, job).into_iter();
+            let not_tried = not_tried.filter(|s| *s == FileState::Waiting).count();
+            assert_eq!(not_tried, 3, "{at}");
+        }
+    }
+
+    /// A file that failed and is left out while the others still come does
+    /// not leave its item failed.
+    #[tokio::test]
+    async fn a_failed_file_left_out_while_the_others_come_does_not_fail_the_item() {
+        let rig = rig().await;
+        rig.serve("/f", b"fetched").await;
+        rig.on("/shy", ResponseTemplate::new(403)).await;
+        let slow = ResponseTemplate::new(200)
+            .set_body_bytes(b"slow".to_vec())
+            .set_delay(Duration::from_secs(1));
+        rig.on("/slow", slow).await;
+        rig.on("/busy", ResponseTemplate::new(500)).await;
+        rig.core.settings.write().max_retries = 0;
+        // Leaves out the failed file once the one after it is being asked for.
+        let skip_while = |job: &'static str, id: &'static str, at: &'static str| {
+            let (engine, server) = (&rig.core.engine, &rig.server);
+            async move {
+                asked(server, at, 1).await;
+                engine.skip_file(job, "l", id);
+            }
+        };
+        let link = "https://mega.nz/folder/x#k";
+        queue(&rig.core, "j", vec![link_item_of("1", link)]);
+        rig.core.engine.state.lock().jobs[0].items[0].status = ItemStatus::Active;
+        let files = listing(vec![
+            shared(&rig, "a.png", "1", "/shy"),
+            shared(&rig, "b.png", "2", "/slow"),
+        ]);
+        rig.core.engine.listings.keep(link, &files);
+        let (said, ()) = tokio::join!(turn(&rig, "j", "l"), skip_while("j", "1", "/slow"));
+        assert_eq!(said, "done 4");
+        assert_eq!(item_of(&rig.core, "j", "l").status, ItemStatus::Done);
+        assert_eq!(states(&rig, "j"), [FileState::LeftOut, FileState::Done]);
+        // The link is through for that choice only.
+        assert!(!through(&rig, link, now_ms()));
     }
 
     /// Links with files the filters leave out are not listed again until the
