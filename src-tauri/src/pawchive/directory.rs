@@ -319,7 +319,6 @@ impl Directory {
     }
 
     /// One list searched from its start.
-    #[cfg(test)]
     pub fn search(
         &self,
         query: &str,

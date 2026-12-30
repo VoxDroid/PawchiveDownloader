@@ -4131,7 +4131,7 @@ async fn the_watchlist_follows_a_tag() {
 
     // The download is named after the tag, its folder after the creator.
     let entry = watcher.list().remove(0);
-    let id = watcher.queue(&entry, vec!["2".into()]).unwrap();
+    let id = watcher.queue(&entry, vec!["2".into()], false).unwrap();
     let job = env.wait(&id).await;
     assert_eq!(job.title, "Aster #Fan Art (1 new)");
 }
