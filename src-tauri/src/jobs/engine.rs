@@ -693,6 +693,7 @@ pub struct Engine {
     finished_total: AtomicU64,
     /// What the file picker listed last.
     pub listings: crate::hosts::Listings,
+    unpacking: unpacking::Unpacking,
 }
 
 /// The message of a caught panic, for the log and the item's error.
@@ -734,6 +735,7 @@ impl Engine {
             hold: RwLock::new(None),
             finished_total: AtomicU64::new(0),
             listings: Default::default(),
+            unpacking: Default::default(),
         })
     }
 
@@ -1227,11 +1229,18 @@ impl Engine {
         job.items
             .iter()
             .map(|item| {
-                let (bytes, total_bytes) = state
-                    .active
-                    .get(&key(job_id, &item.id))
-                    .map(|a| a.progress.get())
-                    .unwrap_or((item.bytes, item.total_bytes));
+                let me = key(job_id, &item.id);
+                let active = state.active.get(&me).map(|a| Arc::clone(&a.progress));
+                let (mut bytes, mut total_bytes) = active
+                    .as_ref()
+                    .map_or((item.bytes, item.total_bytes), |p| p.get());
+                // While it is unpacked, its bar is about that.
+                let unpack = active.or_else(|| self.unpacking.progress_of(&me));
+                let unpack = unpack.filter(|p| p.unpacking.load(Ordering::Relaxed));
+                if let Some(p) = &unpack {
+                    bytes = p.unpacked.load(Ordering::Relaxed);
+                    total_bytes = p.unpack_total.load(Ordering::Relaxed);
+                }
                 ItemView {
                     id: item.id.clone(),
                     kind: item.kind_name(),
@@ -1259,6 +1268,8 @@ impl Engine {
                         _ => None,
                     },
                     files: item.shared.tally(),
+                    unpacking: unpack.is_some(),
+                    left: item.unpack.first().cloned(),
                 }
             })
             .collect()
@@ -2963,7 +2974,8 @@ impl Engine {
         if let Some(target) = self.saved_before(item, options).await {
             self.drop_part(job_id, item, options);
             let bytes = std::fs::metadata(&target).map_or(0, |m| m.len());
-            self.maybe_extract(&target, item, options).await;
+            self.maybe_extract(job_id, &target, item, options, cancel, progress)
+                .await?;
             return Ok(Outcome::Done { target, bytes });
         }
         let Some(target) = self.ensure_target(job_id, item, options).await else {
@@ -2998,7 +3010,8 @@ impl Engine {
             };
             if same {
                 let bytes = std::fs::metadata(&target).map(|m| m.len()).unwrap_or(0);
-                self.maybe_extract(&target, item, options).await;
+                self.maybe_extract(job_id, &target, item, options, cancel, progress)
+                    .await?;
                 return Ok(Outcome::Done { target, bytes });
             }
             self.drop_target(job_id, &item.id, &target);
@@ -3025,7 +3038,8 @@ impl Engine {
                     return Err(FetchError::Size);
                 }
                 finish(&part, &target).await?;
-                self.maybe_extract(&target, item, options).await;
+                self.maybe_extract(job_id, &target, item, options, cancel, progress)
+                    .await?;
                 return Ok(Outcome::Done { target, bytes });
             }
         }
@@ -3067,7 +3081,8 @@ impl Engine {
             return Ok(Outcome::Skipped(SkipReason::Exists));
         }
         finish(&part, &target).await?;
-        self.maybe_extract(&target, item, options).await;
+        self.maybe_extract(job_id, &target, item, options, cancel, progress)
+            .await?;
         Ok(Outcome::Done { target, bytes })
     }
 
@@ -3194,48 +3209,6 @@ impl Engine {
     /// did not work, and its page may have a newer one.
     fn other_link(&self, source: &mut FileSource, error: &FetchError) -> bool {
         source.relay && error.missing() && source.url.take().is_some()
-    }
-
-    /// Unpacks a downloaded ZIP when the settings say so.
-    async fn maybe_extract(&self, target: &Path, item: &Item, options: &JobOptions) {
-        if options.extract_archives == "off"
-            || !target
-                .extension()
-                .is_some_and(|e| e.eq_ignore_ascii_case("zip"))
-        {
-            return;
-        }
-        let archive = target.to_path_buf();
-        let passwords = item.passwords.clone();
-        let result = tokio::task::spawn_blocking(move || {
-            seam!("extract", archive.display());
-            super::extract::extract_zip(&archive, &passwords)
-        })
-        .await;
-        let name = target
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        match result {
-            Ok(Ok(super::extract::Extracted::Done(folder))) => {
-                self.log
-                    .info(format!("Unpacked {name} into {}", folder.display()));
-                self.hooks.read().saved(&folder);
-                if options.extract_archives == "delete" {
-                    let _ = tokio::fs::remove_file(target).await;
-                }
-            }
-            Ok(Ok(super::extract::Extracted::NeedsPassword)) => self.log.warn(
-                format!("{name} needs a password that the post does not give"),
-                None,
-            ),
-            Ok(Err(e)) => self
-                .log
-                .warn(format!("Could not unpack {name}"), Some(e.to_string())),
-            Err(e) => self
-                .log
-                .warn(format!("Could not unpack {name}"), Some(e.to_string())),
-        }
     }
 
     /// Finds the files behind an outside link (Mega, Drive...) and downloads
@@ -3453,6 +3426,11 @@ impl Engine {
                 done += p.size;
                 self.note_outside(&post, link, ident.as_deref(), path, p.size, p.at);
                 self.tell_file(me, i, FileState::Saved, None);
+                // (Saved, but not unpacked: a pause, or a locked one.)
+                if !super::extract::folder_for(path).is_dir() {
+                    self.extract_shared(me, path, item, options, cancel, progress)
+                        .await?;
+                }
                 continue;
             }
             let other = places
@@ -3760,7 +3738,8 @@ impl Engine {
                 .insert(fold(&target));
             self.note_outside(&post, link, ident.as_deref(), &target, bytes, now_ms());
             self.tell_file(me, i, FileState::Done, None);
-            self.maybe_extract(&target, item, options).await;
+            self.extract_shared(me, &target, item, options, cancel, progress)
+                .await?;
             done += bytes;
             (failing, refusals) = (0, 0);
         }
@@ -4006,6 +3985,7 @@ impl Engine {
             }
         };
         let open = crate::hosts::mega::unlock(&link, password).ok_or("password-wrong")?;
+        self.remember_link_password(&open, password);
         let mut state = self.state.lock();
         if let Some(item) = find_item_mut(&mut state, job_id, item_id) {
             item.shared.unlocked = Some(open);
@@ -5468,6 +5448,8 @@ async fn sleep_cancel(d: Duration, cancel: &CancellationToken) -> Result<(), Fet
     }
 }
 
+mod unpacking;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -5564,6 +5546,7 @@ mod tests {
             date: None,
             sizes: None,
             shared: Shared::default(),
+            unpack: Vec::new(),
             kind,
         }
     }
@@ -7585,6 +7568,14 @@ mod tests {
         assert_eq!(pages, 2);
     }
 
+    async fn unpack_saved(core: &Core, target: &Path, item: &Item, options: &JobOptions) {
+        let (cancel, progress) = (CancellationToken::new(), Progress::new());
+        core.engine
+            .maybe_extract("j", target, item, options, &cancel, &progress)
+            .await
+            .unwrap();
+    }
+
     #[tokio::test]
     async fn a_downloaded_archive_is_unpacked_only_when_it_can_be() {
         let dir = tempfile::tempdir().unwrap();
@@ -7610,16 +7601,16 @@ mod tests {
         options.extract_archives = "keep".into();
         let i = file("a.zip", None);
         for target in [&locked, &broken, &plain] {
-            core.engine.maybe_extract(target, &i, &options).await;
+            unpack_saved(&core, target, &i, &options).await;
             assert!(target.exists(), "{target:?}");
         }
         assert!(!dir.path().join("locked").exists());
         assert!(dir.path().join("plain/in.txt").exists());
         let warned: Vec<String> = core.log.entries().into_iter().map(|e| e.message).collect();
-        assert!(warned
-            .iter()
-            .any(|m| m.contains("locked.zip needs a password")));
-        assert!(warned.iter().any(|m| m == "Could not unpack broken.zip"));
+        for name in ["locked.zip", "broken.zip"] {
+            let said = format!("Could not unpack {name}");
+            assert!(warned.iter().any(|m| *m == said), "{warned:?}");
+        }
     }
 
     #[tokio::test]
@@ -12603,10 +12594,7 @@ mod tests {
         let mut options = options_of(&rig.core);
         options.extract_archives = "delete".into();
         let _fault = fault(&rig, "extract");
-        rig.core
-            .engine
-            .maybe_extract(&target, &file("pack.zip", None), &options)
-            .await;
+        unpack_saved(&rig.core, &target, &file("pack.zip", None), &options).await;
         assert!(logged(&rig.core, "Could not unpack pack.zip"));
         assert_eq!(std::fs::read(&target).unwrap(), b"an archive");
     }

@@ -1,0 +1,250 @@
+//! Reading ZIP archives, whole or split.
+
+use std::fs;
+use std::io::{self, Read, Seek, SeekFrom};
+
+use chrono::TimeZone;
+use zip::result::{ZipError, ZipResult};
+
+use super::joined::{Joined, Source};
+use super::out::Out;
+use super::sets::{zip_end, Set, ZIP_END};
+use super::{entry_name, Split, Why};
+
+pub(super) type Zip = zip::ZipArchive<Box<dyn Source>>;
+
+pub(super) fn open(set: &Set) -> ZipResult<Zip> {
+    let source: Box<dyn Source> = match set.split {
+        Split::Spanned if set.parts.len() > 1 => Box::new(spanned(set)?),
+        Split::Numbered => Box::new(Joined::of(&set.parts)?),
+        _ => Box::new(fs::File::open(&set.parts[0])?),
+    };
+    zip::ZipArchive::new(source)
+}
+
+fn broken() -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, "not a split ZIP archive")
+}
+
+fn le(bytes: &[u8], at: usize, len: usize) -> io::Result<u64> {
+    let part = bytes.get(at..at + len).ok_or_else(broken)?;
+    let mut all = [0; 8];
+    all[..len].copy_from_slice(part);
+    Ok(u64::from_le_bytes(all))
+}
+
+/// `.z01`, `.z02`... and `.zip` as one archive. Its list of files says where
+/// each is by disk and place on it; the list is written anew, by place in the
+/// parts joined.
+fn spanned(set: &Set) -> io::Result<Joined> {
+    let mut starts = Vec::new();
+    let mut total = 0u64;
+    for part in &set.parts {
+        starts.push(total);
+        total += fs::metadata(part)?.len();
+    }
+    let mut all = Joined::of(&set.parts)?;
+    let start_of = |disk: u64| -> io::Result<u64> {
+        let disk = usize::try_from(disk).map_err(|_| broken())?;
+        starts.get(disk).copied().ok_or_else(broken)
+    };
+    let tail_from = total.saturating_sub(ZIP_END + 20);
+    let mut tail = Vec::new();
+    all.seek(SeekFrom::Start(tail_from))?;
+    all.read_to_end(&mut tail)?;
+    let end = zip_end(&tail).ok_or_else(broken)?;
+    // Where the list is: its disk, its place there, its size.
+    let mut disk = le(&tail, end + 6, 2)?;
+    let mut size = le(&tail, end + 12, 4)?;
+    let mut offset = le(&tail, end + 16, 4)?;
+    let locator = end.checked_sub(20).filter(|at| tail[*at..].starts_with(b"PK\x06\x07"));
+    if let Some(locator) = locator {
+        let at = start_of(le(&tail, locator + 4, 4)?)?;
+        let at = at.checked_add(le(&tail, locator + 8, 8)?).ok_or_else(broken)?;
+        let mut record = [0; 56];
+        all.seek(SeekFrom::Start(at))?;
+        all.read_exact(&mut record)?;
+        disk = le(&record, 20, 4)?;
+        size = le(&record, 40, 8)?;
+        offset = le(&record, 48, 8)?;
+    }
+    let list_at = start_of(disk)?.checked_add(offset).ok_or_else(broken)?;
+    // (Far more than the most entries with long names.)
+    if size > 256 * 1024 * 1024 || list_at.saturating_add(size) > total {
+        return Err(broken());
+    }
+    let mut list = vec![0; size as usize];
+    all.seek(SeekFrom::Start(list_at))?;
+    all.read_exact(&mut list)?;
+    let (list, count) = relisted(&list, &start_of)?;
+
+    let mut joined = Joined::default();
+    let mut left = list_at;
+    for part in &set.parts {
+        joined.add_file(part, left)?;
+        left = left.saturating_sub(fs::metadata(part)?.len());
+    }
+    let listed = list.len() as u64;
+    let mut close = list;
+    // The closing records of a large ZIP, which hold any size and place.
+    close.extend_from_slice(b"PK\x06\x06");
+    close.extend_from_slice(&44u64.to_le_bytes());
+    close.extend_from_slice(&[45, 0, 45, 0]);
+    close.extend_from_slice(&[0; 8]);
+    close.extend_from_slice(&count.to_le_bytes());
+    close.extend_from_slice(&count.to_le_bytes());
+    close.extend_from_slice(&listed.to_le_bytes());
+    close.extend_from_slice(&list_at.to_le_bytes());
+    close.extend_from_slice(b"PK\x06\x07\0\0\0\0");
+    close.extend_from_slice(&(list_at + listed).to_le_bytes());
+    close.extend_from_slice(&1u32.to_le_bytes());
+    close.extend_from_slice(b"PK\x05\x06\0\0\0\0\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\0\0");
+    joined.add_bytes(close);
+    Ok(joined)
+}
+
+/// The list of files with each place counted from the start of the first
+/// part, and how many it lists.
+fn relisted(list: &[u8], start_of: &dyn Fn(u64) -> io::Result<u64>) -> io::Result<(Vec<u8>, u64)> {
+    let (mut out, mut count, mut at) = (Vec::new(), 0u64, 0);
+    while list.get(at..at + 4) == Some(b"PK\x01\x02") {
+        let head = list.get(at..at + 46).ok_or_else(broken)?;
+        let [name, extra, comment] =
+            [28, 30, 32].map(|field| le(head, field, 2).unwrap_or(0) as usize);
+        let next_record = at + 46 + name + extra + comment;
+        let rest = list.get(at + 46..next_record).ok_or_else(broken)?;
+        let (name_bytes, rest) = rest.split_at(name);
+        let (extra_bytes, comment_bytes) = rest.split_at(extra);
+        // The large values of this record are in an extra field, in order,
+        // each only when its own place in the head says so.
+        let (mut kept, mut large, mut i) = (Vec::new(), &[][..], 0);
+        while i + 4 <= extra_bytes.len() {
+            let len = le(extra_bytes, i + 2, 2)? as usize;
+            let field = extra_bytes.get(i..i + 4 + len).ok_or_else(broken)?;
+            match le(field, 0, 2)? {
+                1 => large = &field[4..],
+                _ => kept.extend_from_slice(field),
+            }
+            i += 4 + len;
+        }
+        let mut from = 0;
+        let mut next = |full: bool, len: usize, small: u64| -> io::Result<u64> {
+            if !full {
+                return Ok(small);
+            }
+            let value = le(large, from, len);
+            from += len;
+            value
+        };
+        let sizes = [24, 20].map(|field| le(head, field, 4).unwrap_or(0));
+        let unpacked = next(sizes[0] == 0xffff_ffff, 8, sizes[0])?;
+        let packed = next(sizes[1] == 0xffff_ffff, 8, sizes[1])?;
+        let place = le(head, 42, 4)?;
+        let place = next(place == 0xffff_ffff, 8, place)?;
+        let disk = le(head, 34, 2)?;
+        let disk = next(disk == 0xffff, 4, disk)?;
+        let place = start_of(disk)?.checked_add(place).ok_or_else(broken)?;
+        let mut values = Vec::new();
+        for (full, value) in [(sizes[0], unpacked), (sizes[1], packed)] {
+            if full == 0xffff_ffff {
+                values.extend_from_slice(&value.to_le_bytes());
+            }
+        }
+        values.extend_from_slice(&place.to_le_bytes());
+        let extra = kept.len() + 4 + values.len();
+        let extra = u16::try_from(extra).map_err(|_| broken())?;
+        let mut head = head.to_vec();
+        head[30..32].copy_from_slice(&extra.to_le_bytes());
+        head[34..36].copy_from_slice(&[0, 0]);
+        head[42..46].copy_from_slice(&[0xff; 4]);
+        out.extend_from_slice(&head);
+        out.extend_from_slice(name_bytes);
+        out.extend_from_slice(&kept);
+        out.extend_from_slice(&[1, 0]);
+        out.extend_from_slice(&(values.len() as u16).to_le_bytes());
+        out.extend_from_slice(&values);
+        out.extend_from_slice(comment_bytes);
+        count += 1;
+        at = next_record;
+    }
+    Ok((out, count))
+}
+
+fn entry<'a>(
+    zip: &'a mut Zip,
+    i: usize,
+    password: Option<&str>,
+) -> ZipResult<zip::read::ZipFile<'a, Box<dyn Source>>> {
+    match password {
+        Some(p) => zip.by_index_decrypt(i, p.as_bytes()),
+        None => zip.by_index(i),
+    }
+}
+
+/// Whether anything in it is locked, and the smallest such file, which tells
+/// whether a password fits. (An empty one seems to open with any.)
+pub(super) fn locked(zip: &mut Zip) -> Option<usize> {
+    (0..zip.len())
+        .filter_map(|i| {
+            let entry = zip.by_index_raw(i).ok().filter(|f| f.encrypted())?;
+            Some((entry.size() == 0, entry.size(), i))
+        })
+        .min()
+        .map(|(_, _, i)| i)
+}
+
+/// Why the archive could not be read, in the words the app has.
+pub(super) fn why(error: ZipError) -> Why {
+    match error {
+        ZipError::InvalidPassword => Why::Locked,
+        ZipError::UnsupportedArchive(ZipError::PASSWORD_REQUIRED) => Why::Locked,
+        other => Why::Damaged(other.to_string()),
+    }
+}
+
+/// When a file was last changed, as the archive says it: in local time.
+fn changed(entry: &zip::read::ZipFile<'_, Box<dyn Source>>) -> Option<i64> {
+    let at = entry.last_modified()?;
+    let [month, day, hour, minute, second] =
+        [at.month(), at.day(), at.hour(), at.minute(), at.second()].map(u32::from);
+    let local = chrono::Local.with_ymd_and_hms(at.year().into(), month, day, hour, minute, second);
+    local.earliest().map(|at| at.timestamp_millis())
+}
+
+pub(super) fn unpack(set: &Set, password: Option<&str>, out: &mut Out) -> Result<(), Why> {
+    let mut zip = open(set).map_err(why)?;
+    if let Some(i) = locked(&mut zip) {
+        let password = password.ok_or(Why::Locked)?;
+        let read = entry(&mut zip, i, Some(password)).and_then(|f| {
+            let most = out.limit();
+            io::copy(&mut f.take(most), &mut io::sink()).map_err(ZipError::Io)
+        });
+        read.map_err(|_| Why::Locked)?;
+    }
+    let mut total = 0u64;
+    for i in 0..zip.len() {
+        total = total.saturating_add(zip.by_index_raw(i).map_err(why)?.size());
+    }
+    out.declare(total, zip.len())?;
+    for i in 0..zip.len() {
+        let mut entry = entry(&mut zip, i, password).map_err(why)?;
+        // (A link is nothing to make from a stranger's archive.)
+        if entry.is_symlink() {
+            continue;
+        }
+        let name = entry_name(entry.name_raw(), entry.name().ok().as_deref());
+        // (By the name as it is meant: the last byte of 表 in Shift-JIS is a \.)
+        let made = if name.ends_with(['/', '\\']) {
+            out.folder(&name)
+        } else {
+            let at = changed(&entry);
+            out.file(&name, at).and_then(|sink| {
+                sink.map_or(Ok(()), |mut sink| {
+                    io::copy(&mut entry, &mut sink).map(|_| ())
+                })
+            })
+        };
+        made.map_err(|e| out.why().unwrap_or_else(|| Why::Damaged(e.to_string())))?;
+    }
+    Ok(())
+}

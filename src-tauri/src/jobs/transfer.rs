@@ -114,6 +114,12 @@ pub struct Progress {
     pub base: AtomicU64,
     /// All pieces are fetched and the archive is being written.
     pub building: std::sync::atomic::AtomicBool,
+    /// An archive is being unpacked, and how far it is.
+    pub unpacking: std::sync::atomic::AtomicBool,
+    pub unpacked: AtomicU64,
+    pub unpack_total: AtomicU64,
+    /// The user stopped the unpacking.
+    pub stop_unpack: std::sync::atomic::AtomicBool,
 }
 
 impl Progress {

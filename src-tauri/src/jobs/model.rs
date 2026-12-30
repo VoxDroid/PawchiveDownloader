@@ -531,8 +531,36 @@ pub struct Item {
     pub sizes: Option<Sizes>,
     #[serde(default, skip_serializing_if = "Shared::is_empty")]
     pub shared: Shared,
+    /// Archives it saved that are still packed, though they were to be
+    /// unpacked.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unpack: Vec<Left>,
     #[serde(flatten)]
     pub kind: ItemKind,
+}
+
+/// An archive that is still packed, and why.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Left {
+    /// The part of it the item saved.
+    pub path: String,
+    pub why: LeftWhy,
+    /// The part that is not there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub part: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum LeftWhy {
+    Locked,
+    /// The password typed for it did not open it.
+    WrongPassword,
+    Missing,
+    Damaged,
+    NoRoom,
+    Stopped,
 }
 
 impl Item {
@@ -616,6 +644,9 @@ pub struct JobStats {
     /// Links that only a web browser can open (counted as skipped, too).
     #[serde(default)]
     pub browser: u32,
+    /// Items with an archive that is still packed (done all the same).
+    #[serde(default)]
+    pub packed: u32,
     pub cancelled: u32,
     pub active: u32,
     pub bytes: u64,
@@ -870,6 +901,10 @@ pub struct ItemView {
     pub link: Option<String>,
     /// How the files behind that link are.
     pub files: Option<Tally>,
+    /// An archive of it is being unpacked.
+    pub unpacking: bool,
+    /// The first of its archives that is still packed.
+    pub left: Option<Left>,
 }
 
 pub fn compute_stats(items: &[Item]) -> JobStats {
@@ -878,6 +913,7 @@ pub fn compute_stats(items: &[Item]) -> JobStats {
         ..Default::default()
     };
     for item in items {
+        s.packed += u32::from(!item.unpack.is_empty());
         match item.status {
             ItemStatus::Done => s.done += 1,
             ItemStatus::Failed => s.failed += 1,
