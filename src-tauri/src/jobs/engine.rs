@@ -8834,6 +8834,37 @@ mod tests {
         assert!(through());
     }
 
+    /// The download folder moved by hand: the link is looked at once, its file
+    /// is found by name where the folder is now, and is not fetched again.
+    #[tokio::test]
+    async fn a_file_of_a_link_is_found_again_after_the_folder_was_moved() {
+        let rig = rig().await;
+        rig.serve("/1", b"fetched").await;
+        let files = || {
+            let mut file = shared(&rig, "a.txt", "1", "/1");
+            file.size = Some(7);
+            vec![file]
+        };
+        let link = "https://mega.nz/folder/x#k".to_string();
+        let store = &rig.core.store;
+        let through = || store.outside_complete("patreon:7:1", &[&link], "", 0);
+        assert_eq!(save(&rig, files()).await, "done 7");
+        let moved = rig.dir.path().join("moved");
+        std::fs::rename(rig.out(), &moved).unwrap();
+        rig.core.settings.write().download_dir = moved.to_string_lossy().into_owned();
+        assert!(!through());
+        // (Nothing answers any more: whatever is asked for would fail.)
+        rig.server.reset().await;
+        assert_eq!(save(&rig, files()).await, "done 7");
+        assert!(through());
+        assert_eq!(
+            saved(&moved.join("A/Links")),
+            pairs(&[("a.txt", "fetched")])
+        );
+        let at = &store.outside_places("Mega:1")[0].path;
+        assert!(Path::new(at).starts_with(&moved), "{at}");
+    }
+
     /// A record that takes no change does not stop a download, and says so.
     #[tokio::test]
     async fn a_link_is_saved_though_nothing_can_be_noted_of_it() {
