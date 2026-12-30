@@ -40,12 +40,14 @@ All notable changes to Pawchive Downloader. The format follows
 
 - **Text size and high contrast** in Settings > Appearance. On computers, everything in
   the window can be shown up to twice as large.
-- **A question before a very large download** (500 files or posts, or 10 whole
-  creators). The setting was there before and did nothing; now it can be switched off.
+- **A question before a very large download** (500 files or posts, 10 whole
+  creators, or 5 GB where the size is known). From Batch and Favorites a whole creator
+  counts as one. The setting was there before and did nothing; now it can be switched off.
 - **Restore a backup on the first start.** Restoring shows what the file holds and
-  asks before it takes over.
+  asks before it takes over. On the first start it takes over at once, and names the
+  download folder when the backup brought another one.
 - The app looks for a newer version now and then while it runs, and says it once in a
-  notification. About links to what is new.
+  notification, unless those are limited to problems or off. About links to what is new.
 - On a Linux desktop the proxy set in GNOME, Cinnamon, MATE or KDE is used. On Android
   the settings say that the system's proxy is not used.
 - Help has topics on backup, History, Discord servers, updates, uninstalling,

@@ -727,6 +727,9 @@ test.describe('on a computer', () => {
       'watched creators: 2, favorites: 3, downloads: 5, downloaded files: 40.',
     );
     await expect(asked).toContainText('Its settings replace yours.');
+    await expect(asked).toContainText(
+      'A proxy or Tor you set here stays. If you have none set, one in the backup is used.',
+    );
     await asked.getByRole('button', { name: 'Cancel' }).click();
     await expect(asked).toHaveCount(0);
     expect(await times(page, 'import_backup')).toBe(0);

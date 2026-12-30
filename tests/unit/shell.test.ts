@@ -616,6 +616,24 @@ describe('new versions, Macs and high contrast', () => {
 });
 
 describe('the question before a very large download', () => {
+  it('is described with every limit in every language', async () => {
+    const { LARGE } = await import('../../src/ui/state/largeJob.svelte');
+    const locales = import.meta.glob<{ default: Record<string, string> }>(
+      '../../src/lib/i18n/locales/*.json',
+      { eager: true },
+    );
+    const limits = [LARGE.files, LARGE.creators, LARGE.bytes / 1024 ** 3];
+    expect(Object.keys(locales)).toHaveLength(15);
+    for (const [file, { default: texts }] of Object.entries(locales)) {
+      for (const limit of limits) {
+        const alone = new RegExp(`(?<![0-9])${limit}(?![0-9])`);
+        expect(texts['settings.confirmLargeHint'], file).toMatch(alone);
+      }
+      // The look for a newer version also comes while the app runs.
+      expect(texts['settings.checkUpdatesHint'], file).toContain('12');
+    }
+  });
+
   it('is asked from any one large number on, and not when switched off', async () => {
     const { app } = await start();
     const { confirmLarge, answerLarge, isLarge, largeJob, LARGE } =
@@ -687,14 +705,27 @@ describe('restoring a backup', () => {
     }
   });
 
+  it('names the folder the backup brought on the first start', async () => {
+    const moved = await open({
+      import_backup: () => {
+        settings = { ...settings, downloadDir: 'D:\\Pawchive' };
+        return inside;
+      },
+    });
+    picks('C:/backup.json');
+    await moved.restoreFresh();
+    expect(moved.said().join()).toContain('Downloads now go to D:\\Pawchive, as in the backup.');
+  });
+
   it('takes a backup at once where there is nothing to replace', async () => {
     const fresh = await open({ import_backup: () => ({ ...inside, files: 0 }) });
     picks(null);
     await expect(fresh.restoreFresh()).resolves.toBe(false);
     picks('C:/backup.json');
     await expect(fresh.restoreFresh()).resolves.toBe(true);
-    // No downloaded files to tell of.
+    // No downloaded files to tell of, and the folder is the one shown.
     expect(fresh.restore.report).toBeNull();
+    expect(fresh.said().join()).not.toContain('Downloads now go to');
     const failing = await open({ import_backup: () => Promise.reject('not-a-backup') });
     await expect(failing.restoreFresh()).resolves.toBe(false);
   });

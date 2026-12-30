@@ -5,7 +5,7 @@
  */
 import { api, errorText, pickFile } from '../../lib/api';
 import type { RestoreReport } from '../../lib/types';
-import { t } from './app.svelte';
+import { app, t } from './app.svelte';
 import { describeError } from './errors';
 import { toast } from './toasts.svelte';
 
@@ -65,8 +65,19 @@ export async function confirmRestore(): Promise<void> {
   await apply(path);
 }
 
-/** A fresh install has nothing to replace: the backup is taken at once. */
+/**
+ * A fresh install has nothing to replace: the backup is taken at once. It can
+ * bring its own download folder in place of the one the setup showed, so that
+ * is said, and stays until closed.
+ */
 export async function restoreFresh(): Promise<boolean> {
   const path = await pick();
-  return path ? apply(path) : false;
+  if (!path) return false;
+  const shown = app.settings.downloadDir;
+  if (!(await apply(path))) return false;
+  const used = (await api.getSettings()).downloadDir;
+  if (used !== shown) {
+    toast(t('restore.folder', { folder: used }), 'warning', { duration: 0 });
+  }
+  return true;
 }

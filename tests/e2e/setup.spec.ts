@@ -67,13 +67,18 @@ test.describe('moving from another computer', () => {
     expect(await times(page, 'finish_setup')).toBe(0);
 
     const found = { watch: 2, favorites: 3, history: 4, files: 9, found: 9, posts: 1 };
-    await answer(page, { import_backup: { value: found } });
+    // The backup brought its own folder, which is named.
+    await answer(page, {
+      import_backup: { value: found },
+      get_settings: { value: { downloadDir: 'E:\\Old' } },
+    });
     await restore(page).click();
     await expect(heading(page, 'Drop a link on me')).toBeVisible();
     // Nothing was there to replace: no question, but what was found is told.
     expect(await times(page, 'peek_backup')).toBe(0);
     expect(await times(page, 'finish_setup')).toBe(1);
     await expect(page.getByRole('dialog', { name: 'Backup restored' })).toContainText('9 of 9');
+    await expect(toast(page, 'Downloads now go to E:\\Old, as in the backup.')).toBeVisible();
   });
 
   test('a phone offers it once files may be read', async ({ page }) => {
