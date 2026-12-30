@@ -3723,7 +3723,7 @@ impl Engine {
                     for n in 0..10_000 {
                         let p = super::transfer::numbered(&wanted, n);
                         let meta = std::fs::symlink_metadata(&p).ok();
-                        let sized = meta.as_ref().map(|m| m.is_file() && m.len() == bytes);
+                        let sized = meta.map(|m| m.is_file() && m.len() == bytes);
                         // (Read outside the lock: it can be large.)
                         let same = sized == Some(true) && same_content(&p, &part).await;
                         let mut state = self.state.lock();
@@ -8832,6 +8832,46 @@ mod tests {
         assert_eq!(save(&rig, vec![file]).await, "done 7");
         assert_eq!(std::fs::read(&other).unwrap(), b"fetched");
         assert!(through());
+    }
+
+    /// A record that takes no change does not stop a download, and says so.
+    #[tokio::test]
+    async fn a_link_is_saved_though_nothing_can_be_noted_of_it() {
+        let rig = rig().await;
+        rig.core.settings.write().conflict_action = ConflictAction::Skip;
+        let other = rig.out().join("A/Links/a.txt");
+        put(&other, b"else");
+        rig.core.store.own(&other, "patreon:7:1").unwrap();
+        let mut file = shared(&rig, "a.txt", "1", "/1");
+        file.size = Some(7);
+        assert_eq!(save(&rig, vec![file.clone()]).await, "skipped Exists");
+        // (A locked link with nothing to open it asks no host.)
+        let (shut, _) = crate::hosts::mega::locked_link(false, "hunter2", false);
+        rig.core
+            .store
+            .record_link("patreon:7:1", &shut, "", 0, 1)
+            .unwrap();
+        rig.core.store.refuse("outside");
+        assert_eq!(save(&rig, vec![file]).await, "skipped Exists");
+        let (cancel, progress) = (CancellationToken::new(), Progress::new());
+        let (item, options) = (link_item_of("1", &shut), options_of(&rig.core));
+        let engine = &rig.core.engine;
+        let asked = engine.run_external("job", &item, &shut, &options, &cancel, &progress);
+        assert!(asked.await.is_err());
+        let said: Vec<_> = rig
+            .core
+            .log
+            .entries()
+            .into_iter()
+            .map(|e| e.message)
+            .collect();
+        for what in [
+            "Could not forget an outside link",
+            "Could not remember an outside file",
+            "Could not remember an outside link",
+        ] {
+            assert!(said.iter().any(|m| m == what), "{what}: {said:?}");
+        }
     }
 
     /// Of a Dropbox or plain link no size is told: asked for again, or to be

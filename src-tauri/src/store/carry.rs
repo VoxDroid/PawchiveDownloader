@@ -1660,9 +1660,11 @@ mod tests {
                 assert!(written.is_err(), "{table} {wrong}");
             }
         }
-        let columns = ["post", "file", "path", "size", "mark", "until", "at"];
-        let of_a_file = ("'a'", ["post", "file", "path", "size", "at"]);
-        let of_a_link = ("''", ["post", "file", "mark", "until", "at"]);
+        let columns = [
+            "post", "file", "path", "size", "mark", "until", "at", "link",
+        ];
+        let of_a_file = ("'a'", &["post", "file", "path", "size", "at", "link"][..]);
+        let of_a_link = ("''", &["post", "file", "mark", "until", "at"][..]);
         for (path, read) in [of_a_file, of_a_link] {
             for wrong in 0..=read.len() {
                 let store = Store::in_memory();
@@ -1684,6 +1686,10 @@ mod tests {
                 assert!(written.is_err(), "outside {path} {wrong}");
             }
         }
+        // Only the list of the links that are through cannot be asked for.
+        let store = Store::in_memory();
+        store.sql("ALTER TABLE outside DROP COLUMN mark");
+        assert!(store.write_library("/d", &mut Vec::new()).is_err());
         // Whose a name is cannot be read.
         let store = Store::in_memory();
         store.record_file("h", A, "/d/a.png", 1).unwrap();
@@ -1730,6 +1736,15 @@ mod tests {
         }
         let marks = format!("{{\"posts\":[[\"{A}\",\"T\",1]]}}");
         assert!(restored("DROP TABLE posts", &marks).is_err());
+
+        // Whose a restored outside file is cannot be noted.
+        let text = format!("{{\"outside\":[[\"a.png\",\"{A}\",\"f\",1,1,1,\"link:x\"]]}}");
+        for what in [
+            "DROP TABLE names",
+            "CREATE TRIGGER taken BEFORE INSERT ON names BEGIN SELECT RAISE(ABORT, 'no'); END",
+        ] {
+            assert!(restored(what, &text).is_err(), "{what}");
+        }
 
         // The record of outside links: gone, without the columns of a link,
         // with a row that cannot be read, or taking no more.

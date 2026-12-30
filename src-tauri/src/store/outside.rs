@@ -163,9 +163,11 @@ impl Store {
     pub fn lost_outside(&self, post: &str) -> bool {
         let conn = self.conn.lock();
         let sql = "SELECT path FROM outside WHERE post = ?1 AND path <> ''";
+        let gone =
+            |path: rusqlite::Result<String>| path.is_ok_and(|path| !is_there(Path::new(&path)));
         let lost = conn.prepare_cached(sql).and_then(|mut s| {
-            let mut rows = s.query_map([post], |r| r.get::<_, String>(0))?;
-            Ok(rows.any(|path| path.is_ok_and(|p| !is_there(Path::new(&p)))))
+            let rows = s.query_map([post], |r| r.get(0));
+            rows.map(|mut rows| rows.any(gone))
         });
         lost.unwrap_or(false)
     }
@@ -313,6 +315,19 @@ mod tests {
             store.sql(&format!("UPDATE outside SET {column} = x'00'"));
             assert!(store.outside_places("f").is_empty(), "{column}");
         }
+        // Nor of a file of a link.
+        for column in ["file", "path"] {
+            store
+                .record_outside("patreon:7:1", "l", "f", old, 1, 1)
+                .unwrap();
+            assert!(store.has_link_files("patreon:7:1", "l"));
+            store.sql(&format!("UPDATE outside SET {column} = x'00'"));
+            assert!(!store.has_link_files("patreon:7:1", "l"), "{column}");
+            store.sql("DELETE FROM outside");
+        }
+        store
+            .record_outside("patreon:7:1", "l", "f", old, 1, 1)
+            .unwrap();
         store.refuse("outside");
         assert!(store.record_link("patreon:7:1", "l", "", 0, 1).is_err());
         for what in ["INSERT", "UPDATE", "DELETE"] {
@@ -334,6 +349,17 @@ mod tests {
             .is_err());
         assert!(store.move_copy(old, new).is_err());
         assert!(store.forget_files(&[], &["patreon:7:1".into()]).is_err());
+        // Nor can a copy be told its new place, or an outside file looked for.
+        let store = Store::in_memory();
+        store
+            .record_copy("h", "patreon:7:1", &old.to_string_lossy(), 1)
+            .unwrap();
+        store.refuse_updates("file_copies");
+        assert!(store.move_copy(old, new).is_err());
+        let store = Store::in_memory();
+        store.break_reads("outside", true);
+        assert!(store.move_copy(old, new).is_err());
+        assert!(!store.lost_outside("patreon:7:1"));
     }
 
     #[test]

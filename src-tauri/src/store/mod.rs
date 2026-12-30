@@ -483,11 +483,12 @@ impl Store {
         // not tell files apart, that is this one too.
         let [from, to] = paths;
         let sql = "SELECT DISTINCT path FROM outside WHERE path = ?1 COLLATE NOCASE";
-        let mut stmt = conn.prepare_cached(sql).map_err(err)?;
-        let noted = stmt.query_map([&from], |r| r.get::<_, String>(0));
-        let noted: Vec<String> = noted.map_err(err)?.filter_map(|r| r.ok()).collect();
+        let noted = conn.prepare_cached(sql).and_then(|mut s| {
+            let rows = s.query_map([&from], |r| r.get::<_, String>(0));
+            rows.map(|rows| rows.filter_map(|r| r.ok()).collect::<Vec<_>>())
+        });
         let same = |p: &&String| fold_path(Path::new(p)) == fold_path(Path::new(&from));
-        for noted in noted.iter().filter(same) {
+        for noted in noted.map_err(err)?.iter().filter(same) {
             let update = "UPDATE OR REPLACE outside SET path = ?2 WHERE path = ?1";
             conn.execute(update, [noted, &to]).map_err(err)?;
         }
