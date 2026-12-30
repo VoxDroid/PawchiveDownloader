@@ -19,7 +19,7 @@ use tauri::WindowEvent;
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 #[cfg(desktop)]
 use tauri_plugin_autostart::AutoLaunchManager;
-use tauri_plugin_notification::Notification;
+use tauri_plugin_notification::{Notification, NotificationBuilder};
 #[cfg(desktop)]
 use tauri_plugin_opener::Opener;
 
@@ -438,10 +438,8 @@ pub fn notify_new_posts<R: Runtime>(app: &AppHandle<R>, title: &str, body: &str)
 fn show_notification<R: Runtime>(app: &AppHandle<R>, title: &str, body: &str, id: Option<i32>) {
     // Not `app.notification()`, which panics without the plugin (tests).
     if let Some(notification) = app.try_state::<Notification<R>>() {
-        let mut message = notification.builder().title(title).body(body);
-        if let Some(id) = id {
-            message = message.id(id);
-        }
+        let message = notification.builder().title(title).body(body);
+        let message = numbered(message, id);
         #[cfg(target_os = "android")]
         let message = {
             use tauri_plugin_notification::Channel;
@@ -452,6 +450,17 @@ fn show_notification<R: Runtime>(app: &AppHandle<R>, title: &str, body: &str, id
             message.channel_id("messages").icon("ic_stat_download")
         };
         let _ = message.show();
+    }
+}
+
+/// Gives a notification its number, where it has one of its own.
+fn numbered<R: Runtime>(
+    message: NotificationBuilder<R>,
+    id: Option<i32>,
+) -> NotificationBuilder<R> {
+    match id {
+        Some(id) => message.id(id),
+        None => message,
     }
 }
 
@@ -1528,6 +1537,13 @@ mod tests {
         let window = window(&app);
         let opened = events(&app, "open-watch");
         watch_notification_clicks(handle);
+        // (Made, not shown.)
+        let builder = || {
+            app.state::<Notification<tauri::test::MockRuntime>>()
+                .builder()
+        };
+        let _ = numbered(builder(), Some(NEW_POSTS_ID));
+        let _ = numbered(builder(), None);
         // Another notification says nothing about new posts.
         for other in [None, Some(NEW_POSTS_ID + 1)] {
             clicked(handle, other);

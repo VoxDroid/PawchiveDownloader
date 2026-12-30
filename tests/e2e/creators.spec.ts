@@ -1064,6 +1064,14 @@ test.describe('the creator search', () => {
     await expect(results(page).getByRole('radio', { name: 'Kemono' })).toBeChecked();
   });
 
+  test('shows the results when the lists of the app cannot be read', async ({ page }) => {
+    await search(page, 'aster', {
+      list_watch: { fail: 'database is locked' },
+      list_hidden: { fail: 'database is locked' },
+    });
+    await expect(results(page).getByRole('button', { name: 'Watch Aster Vale' })).toBeVisible();
+  });
+
   test('a creator is watched, starred and hidden from the results', async ({ page }) => {
     await search(page, 'a');
     const rows = results(page).getByRole('listitem');

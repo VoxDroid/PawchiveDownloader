@@ -854,6 +854,12 @@ mod tests {
         block(mock.mount(&rig.server));
     }
 
+    fn answer_status(rig: &Rig, at: &str, status: u16) {
+        let answer = wiremock::ResponseTemplate::new(status);
+        let mock = wiremock::Mock::given(wiremock::matchers::path(at)).respond_with(answer);
+        block(mock.mount(&rig.server));
+    }
+
     fn asked(rig: &Rig) -> Vec<String> {
         let requests = block(rig.server.received_requests()).unwrap();
         requests.iter().map(|r| r.url.path().to_string()).collect()
@@ -936,6 +942,79 @@ mod tests {
         assert_eq!(questions(None), 3);
     }
 
+    /// A day later the site has news: posts it added with an old date are
+    /// found on the older pages.
+    #[test]
+    fn posts_added_late_are_found_when_the_site_has_news() {
+        let rig = rig();
+        let page = |from: u32, added: &str| {
+            let posts: Vec<_> = (from..from + 50)
+                .map(|id| serde_json::json!({ "id": id.to_string(), "user": "7", "service": "patreon", "title": "t", "added": added }))
+                .collect();
+            serde_json::json!(posts)
+        };
+        let serve = |offset: &str, body: serde_json::Value| {
+            let mock =
+                wiremock::Mock::given(wiremock::matchers::path("/api/v1/patreon/user/7/posts"))
+                    .and(wiremock::matchers::query_param("o", offset))
+                    .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(body));
+            block(mock.mount(&rig.server));
+        };
+        serve("0", page(100, "2025-01-01T00:00:00"));
+        serve("50", page(200, "2027-01-01T00:00:00"));
+        serve("100", serde_json::json!([]));
+        let creator = |updated: &str| {
+            let mut body = serde_json::json!({ "id": "7", "name": "Aster", "service": "patreon" });
+            body["updated"] = updated.into();
+            answer(&rig, "/api/v1/patreon/user/7/profile", body);
+        };
+        creator("2026-01-01T00:00:00");
+        let watcher = &rig.core.watcher;
+        watcher.add("patreon", "7", None, "Aster").unwrap();
+        let check = || block(watcher.check(None, &rig.core.cancel.child_token()));
+        assert_eq!(check().found, 0);
+        block(rig.server.reset());
+        rig.core.client.forget_answers();
+        serve("0", page(100, "2025-01-01T00:00:00"));
+        serve("50", page(200, "2027-01-01T00:00:00"));
+        serve("100", serde_json::json!([]));
+        creator("2026-12-01T00:00:00");
+        watcher.update(|e| e[0].asked_at = Some(1)).unwrap();
+        assert_eq!(check().found, 50);
+        let entry = watcher.list().remove(0);
+        assert_eq!(entry.updated_seen.as_deref(), Some("2026-12-01T00:00:00"));
+        assert!(entry.late_checked_at.is_some());
+    }
+
+    /// A site can leave out when it last had news of a creator: that is asked
+    /// about once a day, too.
+    #[test]
+    fn a_creator_without_a_date_of_news_is_not_asked_about_again() {
+        let rig = rig();
+        let posts: Vec<_> = (0..50)
+            .map(|id| serde_json::json!({ "id": id.to_string(), "user": "8", "service": "patreon", "title": "t" }))
+            .collect();
+        answer(
+            &rig,
+            "/api/v1/patreon/user/8/posts",
+            serde_json::json!(posts),
+        );
+        let profile = serde_json::json!({ "id": "8", "name": "Birch", "service": "patreon" });
+        answer(&rig, "/api/v1/patreon/user/8/profile", profile);
+        let watcher = &rig.core.watcher;
+        watcher.add("patreon", "8", None, "Birch").unwrap();
+        for _ in 0..2 {
+            block(watcher.check(None, &rig.core.cancel.child_token()));
+            rig.core.client.forget_answers();
+        }
+        let questions = asked(&rig)
+            .iter()
+            .filter(|p| p.ends_with("/profile"))
+            .count();
+        assert_eq!(questions, 1);
+        assert!(watcher.list()[0].asked_at.is_some());
+    }
+
     /// Two creators are looked at at once, those longest not looked at first.
     #[test]
     fn creators_longest_not_looked_at_come_first_two_at_a_time() {
@@ -993,6 +1072,17 @@ mod tests {
         assert_eq!(asked(&rig).len(), super::NEW_PAGES as usize);
         assert_eq!(watcher.list()[0].new_posts.len(), 50);
         assert!(since("patreon:8").is_err());
+        block(rig.server.reset());
+        rig.core.client.forget_answers();
+        answer_status(&rig, "/api/v1/patreon/user/7/posts", 403);
+        let refused = since("patreon:7").unwrap_err();
+        assert!(refused.contains("403"), "{refused}");
+        block(rig.server.reset());
+        answer(
+            &rig,
+            "/api/v1/patreon/user/7/posts",
+            serde_json::json!(full),
+        );
         rig.core.store.refuse("watch");
         assert!(since("patreon:7").is_err());
         assert!(watcher.mark_all_seen(&Default::default()).is_err());
