@@ -38,6 +38,11 @@ test('a search shows the matching topics opened up', async ({ page }) => {
     await search(page).fill(words);
     await expect(topic(page, title)).toBeVisible();
   }
+  // Which locked links the app opens itself.
+  await search(page).fill('Mega password own page');
+  await expect(bodies(page)).toContainText(
+    'Dropbox and other hosts ask on their own page, so open those links in your browser.',
+  );
   await search(page).fill('nothing like it');
   await expect(page.getByRole('heading', { name: 'Nothing matches your search' })).toBeVisible();
   await expect(page.locator('.topic')).toHaveCount(0);

@@ -5216,7 +5216,7 @@ fn settled_until(why: &FetchError, now: i64) -> Option<i64> {
     match why {
         FetchError::Status(404 | 410) => Some(0),
         FetchError::Unusable(w) if w == NEEDS_PASSWORD || says(HostError::WrongKey, w) => Some(0),
-        FetchError::Unusable(_) => Some(now + LOOK_AGAIN_MS),
+        FetchError::Unusable(_) => None,
         FetchError::Host(w) if says(HostError::Private, w) => Some(now + LOOK_AGAIN_MS),
         _ => None,
     }
