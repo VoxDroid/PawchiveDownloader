@@ -1044,7 +1044,8 @@ mod tests {
     #[test]
     fn a_favorite_of_one_tag_stays_of_that_tag() {
         let entry = |tag: String| {
-            let body = json!({ "service": "patreon", "creatorId": "7", "title": "Cat", "tag": tag });
+            let body =
+                json!({ "service": "patreon", "creatorId": "7", "title": "Cat", "tag": tag });
             favorite_of(body, 1)
         };
         assert_eq!(entry("Art".into()).unwrap().key, "c:patreon:7?art");

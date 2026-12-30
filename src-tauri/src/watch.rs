@@ -495,7 +495,10 @@ impl Watcher {
         let mut more = true;
         for n in 0..NEW_PAGES {
             let page = interactive(self.page(&entry, n * PAGE_SIZE, cancel)).await;
-            let page = page.map_err(|e| e.to_string())?;
+            let page = page.map_err(|e| match e.not_found() {
+                true => "not-found".to_string(),
+                false => e.to_string(),
+            })?;
             // (A channel of Discord can have a page without any message.)
             let last = !page.full();
             let older = !page.posts.is_empty() && !page.posts.iter().any(recent);
@@ -861,6 +864,7 @@ mod tests {
     #[test]
     fn posts_settings_skip_are_not_downloaded_unless_picked() {
         let rig = rig();
+        rig.start();
         rig.core.settings.write().filter.skip_words = vec!["wip".into()];
         for id in ["1", "2", "3"] {
             let title = if id == "3" { "Final" } else { "WIP sketch" };
@@ -881,7 +885,13 @@ mod tests {
         let posts = |picked: bool, ids: &[&str]| {
             let ids = ids.iter().map(|id| id.to_string()).collect();
             let job = watcher.queue(&entry, ids, picked).unwrap();
-            let job = || rig.core.engine.summaries().into_iter().find(|j| j.id == job);
+            let job = || {
+                rig.core
+                    .engine
+                    .summaries()
+                    .into_iter()
+                    .find(|j| j.id == job)
+            };
             wait_until("the job", || job().unwrap().status.finished());
             job().unwrap().post_count
         };
@@ -897,7 +907,11 @@ mod tests {
         let posts: Vec<_> = (0..50)
             .map(|id| serde_json::json!({ "id": id.to_string(), "user": "7", "service": "patreon", "title": "t" }))
             .collect();
-        answer(&rig, "/api/v1/patreon/user/7/posts", serde_json::json!(posts));
+        answer(
+            &rig,
+            "/api/v1/patreon/user/7/posts",
+            serde_json::json!(posts),
+        );
         answer(
             &rig,
             "/api/v1/patreon/user/7/profile",
@@ -908,7 +922,10 @@ mod tests {
         let questions = |keys: Option<Vec<String>>| {
             block(rig.server.received_requests()).unwrap();
             block(watcher.check(keys, &rig.core.cancel.child_token()));
-            asked(&rig).iter().filter(|p| p.ends_with("/profile")).count()
+            asked(&rig)
+                .iter()
+                .filter(|p| p.ends_with("/profile"))
+                .count()
         };
         assert_eq!(questions(None), 1);
         rig.core.client.forget_answers();
@@ -959,7 +976,11 @@ mod tests {
         let full: Vec<_> = (0..50)
             .map(|id| serde_json::json!({ "id": id.to_string(), "user": "7", "service": "patreon", "title": "t", "published": "2026-11-02T00:00:00" }))
             .collect();
-        answer(&rig, "/api/v1/patreon/user/7/posts", serde_json::json!(full));
+        answer(
+            &rig,
+            "/api/v1/patreon/user/7/posts",
+            serde_json::json!(full),
+        );
         let watcher = &rig.core.watcher;
         watcher.add("patreon", "7", None, "Aster").unwrap();
         let since = |key: &str| block(watcher.since(key, "2026-11-01", &rig.core.cancel));
@@ -1042,7 +1063,8 @@ mod tests {
         watcher
             .update(|entries| {
                 entries[0].asked_at = Some(5);
-                entries[0].options.categories = Some(vec![crate::pawchive::types::FileCategory::Video]);
+                entries[0].options.categories =
+                    Some(vec![crate::pawchive::types::FileCategory::Video]);
             })
             .unwrap();
         let before = watcher.list();

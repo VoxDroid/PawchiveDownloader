@@ -3346,7 +3346,9 @@ mod tests {
         assert_eq!(all["size"], 5);
         let names = |found: &Value| -> Vec<String> {
             let found = found["creators"].as_array().unwrap().iter();
-            found.map(|c| c["service"].as_str().unwrap().into()).collect()
+            found
+                .map(|c| c["service"].as_str().unwrap().into())
+                .collect()
         };
         assert_eq!(names(&all), ["fanbox", "onlyfans@kemono"]);
         let next = rig.ok(
@@ -3360,8 +3362,14 @@ mod tests {
         rig.ok("hide_creator", hidden);
         assert_eq!(rig.ok("list_hidden", json!({}))[0]["name"], "Aster Bloom");
         let found = rig.ok("search_creators", json!({ "query": "aster" }));
-        assert_eq!((found["total"].as_u64(), names(&found)), (Some(1), vec!["patreon".into()]));
-        rig.ok("show_creator", json!({ "service": "fanbox", "creatorId": "2" }));
+        assert_eq!(
+            (found["total"].as_u64(), names(&found)),
+            (Some(1), vec!["patreon".into()])
+        );
+        rig.ok(
+            "show_creator",
+            json!({ "service": "fanbox", "creatorId": "2" }),
+        );
         let found = rig.ok("search_creators", json!({ "query": "aster" }));
         assert_eq!(found["total"], 2);
     }
@@ -3371,10 +3379,12 @@ mod tests {
     #[test]
     fn a_favorite_keeps_its_tag_and_note() {
         let rig = rig();
-        let creator = |id: &str| json!({ "id": id, "user": id, "name": "Aster", "service": "patreon" });
+        let creator =
+            |id: &str| json!({ "id": id, "user": id, "name": "Aster", "service": "patreon" });
         rig.serve("/api/v1/patreon/user/7/profile", creator("7"));
         let star = |tag: Option<&str>| {
-            let input = json!({ "service": "patreon", "creatorId": "7", "tag": tag, "title": "Aster" });
+            let input =
+                json!({ "service": "patreon", "creatorId": "7", "tag": tag, "title": "Aster" });
             rig.ok("add_favorite", json!({ "input": input }))
         };
         assert_eq!(star(Some("Fan Art"))["key"], "c:patreon:7?fan art");
@@ -3382,7 +3392,10 @@ mod tests {
             let args = json!({ "service": "patreon", "creatorId": "7", "tag": tag });
             rig.ok("get_creator", args)["favorite"].clone()
         };
-        assert_eq!((view(Some("fan art")), view(None)), (json!(true), json!(false)));
+        assert_eq!(
+            (view(Some("fan art")), view(None)),
+            (json!(true), json!(false))
+        );
         star(None);
         let note = "one\ttwo\r\nthree \\n";
         rig.ok(
@@ -3410,11 +3423,16 @@ mod tests {
 
         // Downloading it takes the posts of the tag.
         rig.slow("/api/v1/patreon/user/7/posts");
-        let jobs = rig.ok("queue_favorites", json!({ "keys": ["c:patreon:7?fan art"] }));
+        let jobs = rig.ok(
+            "queue_favorites",
+            json!({ "keys": ["c:patreon:7?fan art"] }),
+        );
         assert_eq!(len(&jobs), 1);
         wait_until("the tag's posts", || {
             let asked = block(rig.server.received_requests()).unwrap();
-            asked.iter().any(|r| r.url.query().is_some_and(|q| q.contains("tag=Fan%20Art")))
+            asked
+                .iter()
+                .any(|r| r.url.query().is_some_and(|q| q.contains("tag=Fan%20Art")))
         });
     }
 
@@ -3435,7 +3453,10 @@ mod tests {
             "https://pawchive.pw/patreon/user/7/post/2\tMine",
         ];
         std::fs::write(&file, lines.join("\n")).unwrap();
-        assert_eq!(rig.ok("import_favorites", json!({ "path": text(&file) })), 5);
+        assert_eq!(
+            rig.ok("import_favorites", json!({ "path": text(&file) })),
+            5
+        );
         let mut found: Vec<(String, Option<String>)> = rig
             .core
             .store
@@ -3504,7 +3525,11 @@ mod tests {
         };
         rig.serve(
             "/api/v1/patreon/user/7/posts",
-            json!([dated("30", "2026-11-03"), dated("20", "2026-11-02"), dated("10", "2026-11-01")]),
+            json!([
+                dated("30", "2026-11-03"),
+                dated("20", "2026-11-02"),
+                dated("10", "2026-11-01")
+            ]),
         );
         let since = json!({ "key": "patreon:7", "day": "2026-11-02" });
         let found = rig.ok("check_watch_since", since.clone());
@@ -3809,7 +3834,10 @@ mod tests {
         assert_eq!(entry()["options"]["filter"]["keywords"], json!(["art"]));
         let kinds = |categories: Value| {
             let options = json!({ "categories": categories });
-            rig.ok("set_watch_options", json!({ "key": "patreon:7", "options": options }));
+            rig.ok(
+                "set_watch_options",
+                json!({ "key": "patreon:7", "options": options }),
+            );
             entry()["options"]["categories"].clone()
         };
         assert_eq!(kinds(json!(["video"])), json!(["video"]));

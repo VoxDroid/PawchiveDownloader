@@ -1534,7 +1534,9 @@ mod tests {
         }
         assert!(opened.try_recv().is_err());
         clicked(handle, Some(NEW_POSTS_ID));
-        assert!(opened.recv_timeout(std::time::Duration::from_secs(5)).is_ok());
+        assert!(opened
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .is_ok());
         drop(window);
     }
 
