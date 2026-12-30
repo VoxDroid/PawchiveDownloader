@@ -6,6 +6,7 @@ use std::sync::LazyLock;
 use chrono::Datelike;
 use regex::Regex;
 use sha2::{Digest, Sha256};
+use url::Url;
 
 use crate::naming::sanitize::{sanitize_path, sanitize_segment};
 use crate::naming::template::{
@@ -941,7 +942,7 @@ pub fn link_item(url: &str, title: Option<&str>, options: &JobOptions) -> Option
     let host = crate::hosts::detect(url)?;
     let id = hex::encode(&Sha256::digest(url.as_bytes())[..8]);
     // Without a name of its own: the end of its address.
-    let end = url.split(['?', '#']).next().unwrap_or_default();
+    let end = plain_link(url);
     let end = end
         .trim_end_matches('/')
         .rsplit('/')
@@ -972,13 +973,23 @@ pub fn link_item(url: &str, title: Option<&str>, options: &JobOptions) -> Option
     Some(item)
 }
 
-/// `mega.nz/folder/AbCd...` for labels.
-fn short_link(link: &str) -> String {
-    let rest = link
-        .trim_start_matches("https://")
-        .trim_start_matches("http://")
-        .trim_start_matches("www.");
-    let rest = rest.split('#').next().unwrap_or(rest);
+/// A link without what may be a key or a password: its query, what follows
+/// `#`, and who signs in. Of what is no link nothing is told apart.
+fn plain_link(link: &str) -> String {
+    if !Url::parse(link).is_ok_and(|url| url.has_host()) {
+        return "link".into();
+    }
+    let rest = link.split(['?', '#']).next().unwrap_or_default();
+    let rest = rest.split_once("://").map_or(rest, |(_, rest)| rest);
+    let (host, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
+    let host = host.rsplit('@').next().unwrap_or(host);
+    format!("{host}{path}")
+}
+
+/// `mega.nz/folder/AbCd...` for labels and titles.
+pub fn short_link(link: &str) -> String {
+    let rest = plain_link(link);
+    let rest = rest.trim_start_matches("www.");
     if rest.chars().count() > 48 {
         format!("{}...", rest.chars().take(46).collect::<String>())
     } else {

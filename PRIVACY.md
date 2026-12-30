@@ -59,6 +59,9 @@ the address of a proxy with its password. A backup also says what you
 downloaded and opened: post titles, file names and their folders under the
 download folder. Keep it to yourself.
 
+The history and backups hold the shared links you downloaded, with the key that
+is part of them.
+
 ## Who the app talks to
 
 - **Pawchive, Kemono and Coomer** (`pawchive.pw`, `kemono.cr`, `coomer.st`

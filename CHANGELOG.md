@@ -72,6 +72,8 @@ All notable changes to Pawchive Downloader. The format follows
 - "Download again" kept the old file of a Dropbox or direct link although the link
   had a newer one. It is fetched again now; without "Overwrite" the old one stays
   beside it.
+- The key in a shared link, such as a Dropbox one, showed in download names, History
+  and the log. It is left out there now.
 - A folder linked under many posts was downloaded once for each. It is fetched once
   now, a file you deleted is fetched again, and a backup carries that record along.
   Links you downloaded before this version are looked at once more, to note their

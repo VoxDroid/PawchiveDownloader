@@ -1432,7 +1432,7 @@ impl Engine {
                 let named = title.clone().filter(|t| !t.trim().is_empty());
                 job.title = named.unwrap_or_else(|| {
                     item.as_ref()
-                        .map_or_else(|| url.clone(), |i| i.label.clone())
+                        .map_or_else(|| super::plan::short_link(url), |i| i.label.clone())
                 });
                 match item {
                     Some(item) => {
@@ -10971,6 +10971,44 @@ mod tests {
         assert!(rig.server.received_requests().await.unwrap().is_empty());
         std::fs::remove_file(&file).unwrap();
         assert_eq!(links().await, [link]);
+    }
+
+    /// Keys and passwords are in shared links: what a download is called,
+    /// its folder and the history's titles never hold them.
+    #[tokio::test]
+    async fn nothing_a_download_shows_holds_the_key_of_its_link() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_at(dir.path(), "http://127.0.0.1:9");
+        let engine = &core.engine;
+        for url in [
+            "https://me:secret@example.com/a.zip?token=secret#secret",
+            "https://me:secret@example.com?token=secret",
+            "https://www.dropbox.com/scl/fi/a/b.bin?rlkey=secret",
+            "https://me:secret@nowhere.invalid/page?key=secret#secret",
+            "me:secret@nowhere/?key=secret",
+            "https://me:se?cret@nowhere.invalid/",
+        ] {
+            let id = engine.create(JobRequest::Link {
+                url: url.into(),
+                title: None,
+                options: JobOverrides::default(),
+            });
+            let job = engine.job(&id).unwrap();
+            let items = job.items.iter().map(|i| (&i.label, &i.path));
+            let shown = format!(
+                "{} {} {:?}",
+                job.title,
+                job.subtitle,
+                items.collect::<Vec<_>>()
+            );
+            assert!(
+                !shown.contains("secret") && !shown.contains("me:"),
+                "{shown}"
+            );
+            assert!(!shown.contains("cret@"), "{shown}");
+            // (The link itself stays, to download it again.)
+            assert_eq!(job.asked.only_links, Some(vec![url.to_string()]));
+        }
     }
 
     #[test]
