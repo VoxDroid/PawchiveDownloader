@@ -170,6 +170,7 @@
             {t('jobs.already', { count: already })}
           </span>{/if}
         {#if otherSkipped}<span>{t('jobs.skipped', { count: otherSkipped })}</span>{/if}
+        {#if s.packed}<span class="packed">{t('jobs.packed', { count: s.packed })}</span>{/if}
         {#if browser}<span class="browser">{t('jobs.browser', { count: browser })}</span>{/if}
         {#if s.bytes > 0}<span>{fmt.bytes(s.bytes)}</span>{/if}
         {#if (job.status === 'running' || job.status === 'resolving') && job.speed > 0}<span
@@ -286,6 +287,10 @@
   }
   .bad {
     color: var(--danger);
+  }
+  .packed {
+    color: var(--warning);
+    font-weight: 700;
   }
   .scan {
     color: var(--text-faint);

@@ -371,7 +371,7 @@ export interface Settings {
   downloadOutsideLinks: boolean;
   /** Look for such links and passwords in the comments, too. */
   linksInComments: boolean;
-  /** Unpack downloaded ZIPs: keep or delete the ZIP afterwards. */
+  /** Unpack downloaded archives: keep or delete them afterwards. */
   extractArchives: 'off' | 'keep' | 'delete';
   /** Let a paired browser extension hand downloads to the app. */
   bridgeEnabled: boolean;
@@ -508,7 +508,7 @@ export type WhenDone = 'nothing' | 'quit' | 'sleep' | 'shutdown';
 /** Why new transfers do not start although downloads are queued. */
 export type Hold =
   | { kind: 'schedule'; opensAt: number }
-  | { kind: 'disk'; free: number; need: number; folder: string }
+  | { kind: 'disk'; free: number; need: number; folder: string; others?: boolean }
   | { kind: 'organizing' };
 
 /** An image or video in the Library (files the app downloaded). */
@@ -743,6 +743,8 @@ export interface JobStats {
   already?: number;
   /** Links only a web browser can open (counted as skipped, too). */
   browser?: number;
+  /** Items with an archive that is still packed. */
+  packed?: number;
   cancelled: number;
   active: number;
   bytes: number;
@@ -804,6 +806,48 @@ export interface ItemView {
   link?: string | null;
   /** How the files behind that link are. */
   files?: { total: number; done: number; failed: number } | null;
+  /** An archive of it is being unpacked. */
+  unpacking?: boolean;
+  /** The first of its archives that is still packed. */
+  left?: Left | null;
+}
+
+/** Why an archive is still packed. */
+export type LeftWhy = 'locked' | 'wrongPassword' | 'missing' | 'damaged' | 'noRoom' | 'stopped';
+
+export interface Left {
+  path: string;
+  why: LeftWhy;
+  /** The part that is not there. */
+  part?: string | null;
+}
+
+/** An archive the Unpack tool found, whole or in parts. */
+export interface FoundArchive {
+  id: number;
+  name: string;
+  path: string;
+  size: number;
+  parts: number;
+  locked: boolean;
+  damaged: boolean;
+  /** Its folder is there already. */
+  unpacked: boolean;
+  missing: string | null;
+  step: 'listed' | 'waiting' | 'unpacking' | 'done' | 'failed';
+  why: LeftWhy | null;
+  /** It was to go to the Recycle Bin and could not. */
+  kept: boolean;
+}
+
+export interface UnpackStatus {
+  phase: 'idle' | 'looking' | 'ready' | 'working';
+  archives: FoundArchive[];
+  /** Bytes written of the archive at work, and all it has (0: not known). */
+  done: number;
+  total: number;
+  /** There are more archives than are listed. */
+  more: boolean;
 }
 
 export interface BatchResult {

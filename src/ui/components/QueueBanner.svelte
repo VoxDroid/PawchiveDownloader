@@ -65,7 +65,11 @@
     {:else}
       <Icon name="harddisk" />
       <span class="text">
-        {t('hold.disk', { free: fmt.bytes(hold.free), need: fmt.bytes(hold.need) })}
+        {t(hold.others ? 'hold.diskSome' : 'hold.disk', {
+          folder: hold.folder,
+          free: fmt.bytes(hold.free),
+          need: fmt.bytes(hold.need),
+        })}
       </span>
       <Button size="sm" variant="ghost" onclick={() => go('settings', 'downloads')}>
         {t('hold.change')}

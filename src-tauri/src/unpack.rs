@@ -15,7 +15,7 @@ use crate::jobs::extract::{self, Set, Want, Why};
 use crate::jobs::model::LeftWhy;
 
 /// So many archives are listed; a folder can have more.
-const LISTED: usize = 2000;
+const LISTED: usize = if cfg!(test) { 20 } else { 2000 };
 /// And so many files are looked at.
 const LOOKED_AT: usize = 500_000;
 

@@ -5,6 +5,8 @@ import { fold } from './tags';
 import { PRESETS, PRESET_NAMES, type Preset } from './layout';
 import {
   type AddonInfo,
+  type FoundArchive,
+  type UnpackStatus,
   type HealthStatus,
   type PdfRequest,
   type PdfStatus,
@@ -197,6 +199,32 @@ function makePost(creator: Creator, n: number): Post {
         : [],
     passwords: n % 4 === 0 ? ['forest2026'] : [],
   };
+}
+
+/** What the demo's download folder holds packed. */
+function demoArchives(): FoundArchive[] {
+  const found = (id: number, name: string, parts: number, more: Partial<FoundArchive>) => ({
+    id,
+    name,
+    path: `C:/Users/you/Downloads/Pawchive/${name}`,
+    size: 48_000_000 * parts,
+    parts,
+    locked: false,
+    damaged: false,
+    unpacked: false,
+    missing: null,
+    step: 'listed' as const,
+    why: null,
+    kept: false,
+    ...more,
+  });
+  return [
+    found(0, 'forest-layers.zip', 1, {}),
+    found(1, 'sketch-pack.part1.rar', 3, { locked: true }),
+    found(2, 'brushes.7z.001', 2, { missing: 'brushes.7z.003' }),
+    found(3, 'old-set.zip', 1, { unpacked: true }),
+    found(4, 'torn.rar', 1, { damaged: true }),
+  ];
 }
 
 /** The files of the demo's shared folder, as a download of it stands. */
@@ -402,6 +430,10 @@ export function createMockBackend(): Backend {
   const aster = CREATORS[0] as Creator;
   const moss = CREATORS[1] as Creator;
 
+  let passwords = ['forest2026'];
+  const idle: UnpackStatus = { phase: 'idle', archives: [], done: 0, total: 0, more: false };
+  let unpack = idle;
+  let unpackWith = false;
   let queue: QueueStatus = {
     hold: null,
     whenDone: 'nothing',
@@ -1478,6 +1510,44 @@ export function createMockBackend(): Backend {
       emit('jobs', jobs);
     },
     retry_item: () => undefined,
+    unpack_item: () => undefined,
+    stop_unpacking: () => undefined,
+    archive_passwords: () => [...passwords],
+    add_archive_password: ({ password }) => {
+      if (!passwords.includes(String(password))) passwords.push(String(password));
+    },
+    remove_archive_password: ({ password }) => {
+      passwords = passwords.filter((p) => p !== password);
+    },
+    unpack_find: () => {
+      unpack = { ...idle, phase: 'looking' };
+    },
+    unpack_status: () => {
+      if (unpack.phase === 'looking')
+        unpack = { ...idle, phase: 'ready', archives: demoArchives() };
+      else if (unpack.phase === 'working') {
+        const at = unpack.archives.find((a) => a.step === 'waiting' || a.step === 'unpacking');
+        if (!at) unpack = { ...unpack, phase: 'ready', done: 0, total: 0 };
+        else if (at.step === 'waiting') at.step = 'unpacking';
+        else {
+          at.step = at.locked && !unpackWith ? 'failed' : 'done';
+          at.why = at.step === 'failed' ? 'locked' : null;
+          at.unpacked = at.step === 'done';
+        }
+      }
+      return structuredClone(unpack);
+    },
+    unpack_start: ({ ids, password }) => {
+      unpackWith = Boolean(password) || passwords.length > 0;
+      for (const archive of unpack.archives)
+        if ((ids as number[]).includes(archive.id)) [archive.step, archive.why] = ['waiting', null];
+      unpack = { ...unpack, phase: 'working', done: 40_000_000, total: 120_000_000 };
+    },
+    unpack_stop: () => {
+      for (const archive of unpack.archives)
+        if (archive.step === 'waiting' || archive.step === 'unpacking') archive.step = 'listed';
+      unpack = { ...unpack, phase: 'ready' };
+    },
     list_link: ({ url, password, passwords }) => {
       const locked = String(url).includes('#P!');
       const tries = [password, ...(passwords as string[])];

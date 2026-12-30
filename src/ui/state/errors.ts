@@ -60,6 +60,10 @@ export function describeError(error: unknown): string {
   if (raw === 'password-needed') return t('error.needsPassword');
   if (raw === 'password-wrong') return t('error.passwordWrong');
   if (raw === 'link-gone') return t('error.linkGone');
+  if (raw === 'unpack-busy') return t('error.unpackBusy');
+  if (raw === 'organizing') return t('error.unpackOrganizing');
+  if (raw === 'folder-missing') return t('error.folderMissing');
+  if (raw === 'too-many-passwords') return t('error.tooManyPasswords');
   if (raw.startsWith('internal error')) return t('error.internal');
   if (raw === 'timed out') return t('error.timeout');
   if (raw === 'could not connect') return t('error.unreachable');
