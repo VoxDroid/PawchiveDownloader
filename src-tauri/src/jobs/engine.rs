@@ -7693,7 +7693,7 @@ mod tests {
         let warned: Vec<String> = core.log.entries().into_iter().map(|e| e.message).collect();
         for name in ["locked.zip", "broken.zip"] {
             let said = format!("Could not unpack {name}");
-            assert!(warned.iter().any(|m| *m == said), "{warned:?}");
+            assert!(warned.contains(&said), "{warned:?}");
         }
     }
 

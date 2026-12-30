@@ -1281,9 +1281,11 @@ mod tests {
 
     #[test]
     fn only_what_goes_to_a_full_drive_waits() {
-        let mut s = Settings::default();
-        s.download_dir = "a".into();
-        s.min_free_space_mb = 1;
+        let mut s = Settings {
+            download_dir: "a".into(),
+            min_free_space_mb: 1,
+            ..Settings::default()
+        };
         let free =
             |f: &str| (f != "nowhere").then_some(if f.starts_with('b') { 1 << 30 } else { 1 });
         let folders = |f: &[&str]| f.iter().map(|f| f.to_string()).collect::<Vec<_>>();
