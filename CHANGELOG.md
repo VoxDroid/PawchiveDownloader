@@ -8,9 +8,10 @@ All notable changes to Pawchive Downloader. The format follows
 
 ### Added
 
-- **A faster watchlist**: a check asks less (about posts added late only once a
-  day per creator) and looks at two creators at a time, never more often than
-  before allows. Downloads and the pages you open go first.
+- **A faster watchlist**: a check needs fewer requests (whether a site added
+  posts late is asked once a day per creator) and looks at two creators at a
+  time, still never more than one new request a second. Downloads and the pages
+  you open go first.
 - On the watchlist: download all new posts or mark them all seen, pick single new
   posts, keep a creator to some kinds of files, and show the posts from a day on
   as new again.
@@ -58,7 +59,7 @@ All notable changes to Pawchive Downloader. The format follows
 
 - The watchlist downloaded posts that your rules in Settings say to skip.
 - A large watchlist took long to open.
-- A long watchlist check halved the speed at which downloads looked up their posts.
+- A long watchlist check could halve the speed at which downloads look up posts.
 - A favorite tag from the browser extension's list became the whole creator, and
   plain lists of links gave imported favorites numbers instead of names.
 - Links to a creator's other pages, or to the list of creators, were refused.

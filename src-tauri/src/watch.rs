@@ -491,7 +491,7 @@ impl Watcher {
             let published = p.published.as_deref();
             published.is_some_and(|at| at.get(..10).is_some_and(|at| at >= day))
         };
-        let mut posts = Vec::new();
+        let mut read = Vec::new();
         let mut more = true;
         for n in 0..NEW_PAGES {
             let page = interactive(self.page(&entry, n * PAGE_SIZE, cancel)).await;
@@ -502,7 +502,7 @@ impl Watcher {
             // (A channel of Discord can have a page without any message.)
             let last = !page.full();
             let older = !page.posts.is_empty() && !page.posts.iter().any(recent);
-            posts.extend(page.posts.into_iter().filter(recent));
+            read.extend(page.posts);
             if last || older {
                 more = false;
                 break;
@@ -510,7 +510,7 @@ impl Watcher {
         }
         let found = self.update(|entries| {
             let entry = entries.iter_mut().find(|e| e.key == key)?;
-            Some(entry.take_as_new(&posts) as u32)
+            Some(entry.take_as_new(&read, recent) as u32)
         })?;
         Ok(Since {
             found: found.ok_or("not-found")?,

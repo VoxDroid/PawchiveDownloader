@@ -330,16 +330,18 @@ impl WatchEntry {
         self.seen_ids = ids;
     }
 
-    /// Takes posts seen before as new again, and says how many.
-    pub fn take_as_new(&mut self, posts: &[Post]) -> usize {
+    /// Takes the `wanted` ones of the posts just read as new again, seen
+    /// before or not, and says how many. The others count as seen: a creator
+    /// not checked yet must not have them turn up as new later.
+    pub fn take_as_new(&mut self, read: &[Post], wanted: impl Fn(&Post) -> bool) -> usize {
         let new: HashSet<&String> = self.new_posts.iter().map(|p| &p.id).collect();
         let mut unique = HashSet::new();
-        let found: Vec<NewPost> = posts
+        let found: Vec<NewPost> = read
             .iter()
-            .filter(|p| !new.contains(&p.id) && unique.insert(&p.id))
+            .filter(|p| wanted(p) && !new.contains(&p.id) && unique.insert(&p.id))
             .map(new_post)
             .collect();
-        self.remember(posts, &found);
+        self.remember(read, &found);
         // Newest first, as a check leaves them.
         self.new_posts.sort_by(|a, b| b.published.cmp(&a.published));
         found.len()
@@ -502,11 +504,17 @@ mod tests {
         let mut again = posts(&["3", "2", "2"]);
         again[0].published = Some("2026-01-03".into());
         again[1].published = Some("2026-01-02".into());
-        assert_eq!(entry.take_as_new(&again), 2);
-        assert_eq!(entry.take_as_new(&again), 0);
+        assert_eq!(entry.take_as_new(&again, |_| true), 2);
+        assert_eq!(entry.take_as_new(&again, |_| true), 0);
         let new: Vec<&str> = entry.new_posts.iter().map(|p| p.id.as_str()).collect();
         assert_eq!(new, ["3", "2"]);
         assert!(entry.knows(&"1".to_string()));
+
+        // Not checked yet: what is older than asked for is not new later.
+        let mut fresh = WatchEntry::new("s", "1", None, "C", 0);
+        assert_eq!(fresh.take_as_new(&posts(&["3", "2"]), |p| p.id == "3"), 1);
+        assert!(fresh.apply_check(&posts(&["3", "2"]), 1).is_empty());
+        assert_eq!(fresh.new_posts.len(), 1);
     }
 
     #[test]
