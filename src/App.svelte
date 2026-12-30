@@ -8,6 +8,7 @@
     isAndroid,
     onOpenLinks,
     overallProgress,
+    shortcut,
     startApp,
     t,
     themeDocument,
@@ -26,6 +27,8 @@
   import Tooltip from './ui/components/Tooltip.svelte';
   import { fitText } from './ui/actions/fitText';
   import MediaDownDialog from './ui/components/MediaDownDialog.svelte';
+  import LargeJobDialog from './ui/components/LargeJobDialog.svelte';
+  import RestoreDialogs from './ui/components/RestoreDialogs.svelte';
   import StatsPage from './features/stats/StatsPage.svelte';
   import PdfPage from './features/pdf/PdfPage.svelte';
   import ToolsPage from './features/tools/ToolsPage.svelte';
@@ -234,9 +237,14 @@
   /** A page's name with the key that opens it, if one does (Ctrl+1 to 9). */
   function withShortcut(item: (typeof ROUTES)[number]): string {
     const n = ROUTES.indexOf(item) + 1;
-    const key = n <= 9 ? `Ctrl+${n}` : item.id === 'settings' ? 'Ctrl+,' : '';
+    const key = n <= 9 ? shortcut(String(n)) : item.id === 'settings' ? shortcut(',') : '';
     return key ? `${label(item.id)} (${key})` : label(item.id);
   }
+
+  /** Said to screen readers where the badge of a newer version shows. */
+  const newer = $derived(
+    app.update?.available ? t('about.updateAvailable', { version: app.update.latest ?? '' }) : '',
+  );
 
   function label(route: Route) {
     return t(`nav.${route}`);
@@ -474,7 +482,9 @@
     href="#{item.id}"
     class:active={router.route === item.id}
     aria-current={router.route === item.id ? 'page' : undefined}
-    aria-label={icons ? label(item.id) : undefined}
+    aria-label={icons
+      ? [label(item.id), item.id === 'about' ? newer : ''].filter(Boolean).join(', ')
+      : undefined}
     data-tip={icons ? withShortcut(item) : undefined}
     data-tip-side="right"
     onclick={(e) => {
@@ -487,13 +497,13 @@
   >
     {#if router.route === item.id && !phone}{@render stroke()}{/if}
     <Icon name={item.icon} />
-    <span class="label">{label(item.id)}</span>
+    <span class="label" data-fit>{label(item.id)}</span>
     {#if item.id === 'downloads' && progress.active > 0}
       <span class="badge mono-num">{progress.active}</span>
     {:else if item.id === 'watchlist' && app.watchNew > 0}
       <span class="badge mono-num">{app.watchNew}</span>
     {:else if item.id === 'about' && app.update?.available}
-      <span class="badge ok"><Icon name="update" /></span>
+      <span class="badge ok"><Icon name="update" /><span class="sr-only">{newer}</span></span>
     {/if}
   </a>
 {/snippet}
@@ -528,7 +538,8 @@
     {ondrop}
   >
     {#if !phone}
-      <nav aria-label={t('app.name')} inert={compact}>
+      <!-- With letters much larger than usual the words shrink to the menu. -->
+      <nav aria-label={t('app.name')} inert={compact} use:fitText={app.locale}>
         <ul>
           {#each TABS as id (id)}
             {@const item = ROUTES.find((r) => r.id === id)!}
@@ -543,9 +554,11 @@
               onclick={toggleRest}
             >
               <Icon name="more" />
-              <span class="label">{t('nav.more')}</span>
+              <span class="label" data-fit>{t('nav.more')}</span>
               {#if !restUnfolded && app.update?.available}
-                <span class="badge ok"><Icon name="update" /></span>
+                <span class="badge ok">
+                  <Icon name="update" /><span class="sr-only">{newer}</span>
+                </span>
               {/if}
               <span class="turn" class:open={restUnfolded}><Icon name="chevronDown" /></span>
             </button>
@@ -604,7 +617,7 @@
             onclick={toggleSidebar}
             aria-expanded={!collapsed}
             aria-label={collapsed ? t('nav.expand') : t('nav.collapse')}
-            data-tip={`${collapsed ? t('nav.expand') : t('nav.collapse')} (Ctrl+B)`}
+            data-tip={`${collapsed ? t('nav.expand') : t('nav.collapse')} (${shortcut('B')})`}
           >
             <Icon name={collapsed ? 'chevronRight' : 'chevronLeft'} />
           </button>
@@ -707,6 +720,7 @@
         class="menu"
         aria-label={t('window.pages')}
         use:menuKeys
+        use:fitText={app.locale}
         transition:fly={{ y: -24, duration: motion(360), easing: spring }}
       >
         <ul>
@@ -757,7 +771,7 @@
           <span class="pill">
             <Icon name="more" />
             {#if app.update?.available}
-              <span class="badge ok dot"></span>
+              <span class="badge ok dot"><span class="sr-only">{newer}</span></span>
             {/if}
           </span>
           <span class="tab-label" data-fit>{t('nav.more')}</span>
@@ -815,6 +829,8 @@
 <Toaster />
 <Tooltip />
 <MediaDownDialog />
+<LargeJobDialog />
+<RestoreDialogs />
 
 <style>
   .boot {
@@ -911,6 +927,11 @@
   a > :global(.icon),
   .label {
     position: relative;
+  }
+  /* A word too long for the menu shrinks to it (see fitText). */
+  nav .label[data-fit] {
+    min-width: 0;
+    white-space: nowrap;
   }
   /* The block behind the open page. */
   .stroke {

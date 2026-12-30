@@ -4,7 +4,7 @@
   import { stamp } from '../../lib/files';
   import { describeError } from '../../ui/state/errors';
   import type { LogEntry, LogLevel } from '../../lib/types';
-  import { app, onLog, t, updateSettings } from '../../ui/state/app.svelte';
+  import { app, isAndroid, onLog, t, updateSettings } from '../../ui/state/app.svelte';
   import { exportText } from '../../ui/state/save';
   import { toast } from '../../ui/state/toasts.svelte';
   import Button from '../../ui/components/Button.svelte';
@@ -80,6 +80,11 @@
     levels = next;
   }
 
+  async function openFolder() {
+    const folder = app.info!.logFile!.replace(/[\\/][^\\/]*$/, '');
+    await api.openPath(folder).catch((e) => toast(describeError(e), 'error'));
+  }
+
   async function copy() {
     try {
       await navigator.clipboard.writeText(formatLog(shown));
@@ -113,6 +118,10 @@
 
 <PageHeader title={t('nav.logs')}>
   {#snippet actions()}
+    <!-- Earlier logs and crash reports are files there. Android shows none. -->
+    {#if app.info?.logFile && !isAndroid()}
+      <Button icon="openFolder" onclick={openFolder}>{t('logs.openFolder')}</Button>
+    {/if}
     <Button icon="copy" disabled={!shown.length} onclick={copy}>{t('common.copy')}</Button>
     <Button
       icon="export"

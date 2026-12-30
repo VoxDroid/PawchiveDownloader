@@ -21,6 +21,7 @@
   import TextInput from '../../ui/components/TextInput.svelte';
   import PageHeader from '../../ui/layout/PageHeader.svelte';
   import WatchOptionsDialog from './WatchOptionsDialog.svelte';
+  import { confirmLarge } from '../../ui/state/largeJob.svelte';
 
   let entries = $state<WatchEntry[] | null>(null);
   let checking = $state<string | null>(null);
@@ -168,6 +169,7 @@
   }
 
   async function downloadNew(entry: WatchEntry) {
+    if (!(await confirmLarge({ posts: entry.newPosts.length }))) return;
     queueing = new Set([...queueing, entry.key]);
     try {
       const result = await api.queueWatchNew(entry.key);

@@ -262,8 +262,13 @@
         options={[
           { value: 'nothing', label: t('whenDone.nothing') },
           { value: 'quit', label: t('whenDone.quit') },
-          { value: 'sleep', label: t('whenDone.sleep') },
-          { value: 'shutdown', label: t('whenDone.shutdown') },
+          // A Linux without systemd cannot do either.
+          ...(app.info?.powerControl === false
+            ? []
+            : [
+                { value: 'sleep' as const, label: t('whenDone.sleep') },
+                { value: 'shutdown' as const, label: t('whenDone.shutdown') },
+              ]),
         ]}
       />
     </label>

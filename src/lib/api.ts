@@ -183,6 +183,7 @@ export const api = {
   bridgePair: () => call<BridgeStatus>('bridge_pair'),
   bridgeCancelPairing: () => call<BridgeStatus>('bridge_cancel_pairing'),
   bridgeRevoke: (id: string) => call<BridgeStatus>('bridge_revoke', { id }),
+  peekBackup: (path: string) => call<RestoreReport>('peek_backup', { path }),
   importBackup: (path: string) => call<RestoreReport>('import_backup', { path }),
   libraryStats: () => call<LibraryStats>('library_stats'),
   checkLibrary: () => call<LibraryCheck>('check_library'),

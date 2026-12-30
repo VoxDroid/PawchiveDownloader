@@ -132,6 +132,7 @@
 
 <section class="links">
   <Button icon="github" onclick={() => openUrl(LINKS.repo)}>{t('about.source')}</Button>
+  <Button icon="update" onclick={() => openUrl(LINKS.releases)}>{t('about.whatsNew')}</Button>
   <Button icon="bug" onclick={() => openUrl(LINKS.issues)}>{t('about.report')}</Button>
   <Button icon="book" onclick={() => go('help')}>{t('nav.help')}</Button>
   <Button variant="ghost" icon="external" onclick={() => openUrl(LINKS.extension)}>

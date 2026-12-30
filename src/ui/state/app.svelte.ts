@@ -107,6 +107,10 @@ export function startApp(): Promise<void> {
       on<string>('open-links', (text) => {
         for (const listener of linkListeners) listener(text);
       }),
+      // A look the app took by itself while it was running.
+      on<UpdateInfo>('update', (u) => {
+        if (!u.error) app.update = u;
+      }),
     ]);
     app.ready = true;
     if (info.platform === 'android') {
@@ -156,13 +160,27 @@ export function replaceSettings(settings: Settings): void {
 /**
  * Translation bound to the current UI language; reactive in templates. On
  * Android a `<key>.android` message, where there is one, replaces text that
- * speaks of the tray, the window, the keyboard or the computer.
+ * speaks of the tray, the window, the keyboard or the computer. On a Mac
+ * `<key>.macos` speaks of the menu bar, and Cmd is named instead of Ctrl.
  */
 export function t(key: MessageKey | (string & {}), params?: Params): string {
   if (isAndroid() && hasMessage(`${key}.android`)) {
     return translate(app.locale, `${key}.android`, params);
   }
-  return translate(app.locale, key, params);
+  if (!isMac()) return translate(app.locale, key, params);
+  const own = hasMessage(`${key}.macos`) ? `${key}.macos` : key;
+  // (German calls the Ctrl key Strg.)
+  return translate(app.locale, own, params).replace(/(Ctrl|Strg)\+/g, '⌘');
+}
+
+/** Running on a Mac. */
+export function isMac(): boolean {
+  return app.info?.platform === 'macos';
+}
+
+/** A shortcut with Ctrl, or Cmd on a Mac: `Ctrl+B`, `⌘B`. */
+export function shortcut(key: string): string {
+  return isMac() ? `⌘${key}` : `Ctrl+${key}`;
 }
 
 /** "5 minutes ago" goes on while it is looked at. */
@@ -185,12 +203,12 @@ export const fmt = {
 // ------------------------------------------------------------------ theme
 
 /**
- * The look in use: the chosen one, or Standard while high contrast is on,
- * since a hand-drawn look paints its own colors that high contrast can't
- * replace.
+ * The look in use: the chosen one, or Standard while high contrast is on (the
+ * system's or the app's own), since a hand-drawn look paints its own colors
+ * that high contrast can't replace.
  */
 export function activeLook(): Look {
-  return app.forcedColors ? 'standard' : app.settings.look;
+  return app.forcedColors || app.settings.highContrast ? 'standard' : app.settings.look;
 }
 
 /**
@@ -221,7 +239,7 @@ export function themeAttributes(): {
   // A hand-drawn look brings its own colors over the dark or the light theme.
   const chosen = activeLook();
   const look = isHandLook(chosen) ? LOOK_INFO[chosen] : null;
-  const theme = look
+  let theme: string = look
     ? look.dark
       ? 'midnight'
       : 'light'
@@ -230,13 +248,20 @@ export function themeAttributes(): {
         ? 'midnight'
         : 'light'
       : s.theme;
+  // High contrast is black or white, whichever the chosen theme is nearer to.
+  const light = LIGHT_THEMES.includes(theme);
+  if (s.highContrast) theme = light ? 'light' : 'pitch';
   const reduce =
     s.reduceMotion === 'on' ||
     (s.reduceMotion === 'auto' && matchMedia('(prefers-reduced-motion: reduce)').matches);
   return {
     theme,
     look: look ? chosen : 'standard',
-    accent: look?.accent ?? themeAccent(theme, s.accent),
+    accent: s.highContrast
+      ? light
+        ? '#0a2f8f'
+        : '#ffd60a'
+      : (look?.accent ?? themeAccent(theme, s.accent)),
     motion: reduce ? 'reduced' : 'full',
   };
 }
@@ -253,6 +278,7 @@ export function themeDocument(): void {
       // The table is for those who want much in view: everything closer.
       el.dataset.dense = app.settings.postView === 'table' ? 'on' : 'off';
       el.dataset.blur = app.settings.blurPreviews ? 'on' : 'off';
+      el.dataset.contrast = app.settings.highContrast ? 'high' : 'normal';
       el.style.setProperty('--accent', attrs.accent);
     }
     document.documentElement.lang = BCP47[app.locale].split('-u-')[0]!;

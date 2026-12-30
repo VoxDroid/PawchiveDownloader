@@ -78,3 +78,36 @@ describe('describeFailure', () => {
     expect(describeFailure('nothing to split')).toBe('nothing to split');
   });
 });
+
+describe('messages the Rust side sends as they are', () => {
+  it('puts each of them in words', () => {
+    // The exact texts of hosts/mega.rs, jobs/transfer.rs, jobs/engine.rs and
+    // organize.rs.
+    for (const [message, words] of [
+      ['Mega is busy, try later', /Mega is busy right now/],
+      ['access denied', /host did not allow/],
+      ['Mega error -18', /Mega answered with error -18/],
+      ['bad Mega key', /key in this Mega link/],
+      ['the file from Mega is damaged (its check does not match)', /arrived damaged/],
+      ['unexpected answer', /could not be understood/],
+      ['unexpected answer from the site', /could not be understood/],
+      ['resume refused, starting over', /from the start/],
+      ['could not start', /could not be started/],
+      ['no file of this post could be fetched', /None of the files/],
+      ['changed or gone since the scan', /changed or is gone/],
+      ['changed or gone since', /changed or is gone/],
+      ['its name has characters that cannot be written down', /name has characters/],
+      ['the undo log could not be written: disk full', /could not be noted/],
+      ['the undo log could not be written', /could not be noted/],
+      ['its drive or folder is not there now', /not there now/],
+      ['no name free for the copy', /No free name/],
+      ['the copy is incomplete', /copy was not complete/],
+      ['not a file', /not a file/],
+    ] as const) {
+      expect(describeError(message), message).toMatch(words);
+    }
+    // What the app has no words for is shown as it is.
+    expect(describeError('constructor')).toBe('constructor');
+    expect(describeError('Mega error soon')).toBe('Mega error soon');
+  });
+});

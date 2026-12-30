@@ -11,6 +11,7 @@
   import Icon from '../../ui/components/Icon.svelte';
   import Segmented from '../../ui/components/Segmented.svelte';
   import { batch } from './batch.svelte';
+  import { confirmLarge } from '../../ui/state/largeJob.svelte';
 
   const PLACEHOLDER = [
     'https://pawchive.pw/patreon/user/...',
@@ -73,6 +74,7 @@
   }
 
   async function queue() {
+    if (!(await confirmLarge({ posts, creators }))) return;
     busy = true;
     const asked = batch.text;
     try {

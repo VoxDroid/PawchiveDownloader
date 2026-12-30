@@ -21,6 +21,29 @@ export function describeUnshown(error: unknown, lost: string): string {
   return errorText(error) === 'missing' ? lost : describeError(error);
 }
 
+/** Messages the Rust side sends as they are, and the text that says them. */
+const SAID: Record<string, string> = {
+  // Hosts of outside links.
+  'Mega is busy, try later': 'error.megaBusy',
+  'access denied': 'error.hostDenied',
+  'bad Mega key': 'error.megaKey',
+  'the file from Mega is damaged (its check does not match)': 'error.megaDamaged',
+  // Downloads.
+  'unexpected answer': 'error.unexpected',
+  'unexpected answer from the site': 'error.unexpected',
+  'resume refused, starting over': 'error.resumeRefused',
+  'could not start': 'error.couldNotStart',
+  'no file of this post could be fetched': 'error.nothingFetched',
+  // Why the Organize tool left a file where it is.
+  'changed or gone since the scan': 'organize.why.changed',
+  'changed or gone since': 'organize.why.changed',
+  'its name has characters that cannot be written down': 'organize.why.name',
+  'its drive or folder is not there now': 'organize.why.away',
+  'no name free for the copy': 'organize.why.noName',
+  'the copy is incomplete': 'organize.why.copy',
+  'not a file': 'organize.why.notFile',
+};
+
 /**
  * Turns the short error codes and messages the Rust side sends into text for
  * people. Unknown messages are shown as they are.
@@ -47,6 +70,11 @@ export function describeError(error: unknown): string {
   if (raw === 'the key in the Mega link does not open its files') return t('error.megaKey');
   if (raw === 'the host gives this file only to a browser') return t('error.onlyBrowser');
   if (raw.startsWith("Mega's free transfer quota is used up")) return t('error.megaQuota');
+  if (Object.hasOwn(SAID, raw)) return t(SAID[raw]!);
+  // (What follows is the system's own word for it.)
+  if (raw.startsWith('the undo log could not be written')) return t('organize.why.log');
+  const mega = /^Mega error (-?\d+)$/.exec(raw);
+  if (mega) return t('error.megaCode', { code: mega[1]! });
   if (raw.startsWith('internal error')) return t('error.internal');
   if (raw === 'timed out') return t('error.timeout');
   if (raw === 'could not connect') return t('error.unreachable');

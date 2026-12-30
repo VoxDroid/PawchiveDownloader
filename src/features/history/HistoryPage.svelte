@@ -20,6 +20,7 @@
   import TextInput from '../../ui/components/TextInput.svelte';
   import PageHeader from '../../ui/layout/PageHeader.svelte';
   import { forgetListing } from '../library/listing';
+  import { confirmLarge } from '../../ui/state/largeJob.svelte';
 
   let entries = $state<HistoryEntry[] | null>(null);
   let loadError = $state<string | null>(null);
@@ -107,6 +108,9 @@
   });
 
   async function requeue(entry: HistoryEntry) {
+    const { done, failed, skipped } = entry.files;
+    const size = { posts: entry.postCount, files: done + failed + skipped, bytes: entry.bytes };
+    if (!(await confirmLarge(size))) return;
     let result;
     try {
       result = await api.redownload(entry.id);

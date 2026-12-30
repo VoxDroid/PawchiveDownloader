@@ -1028,6 +1028,8 @@ export interface AppInfo {
   setupPending?: boolean;
   /** Where a library that could not be read was moved at start. */
   damagedLibrary?: string | null;
+  /** Keeping awake, sleep and shut down can work (a Linux needs systemd). */
+  powerControl?: boolean;
 }
 
 export interface TemplatePreview {
