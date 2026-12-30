@@ -131,6 +131,14 @@ test.describe('the queue', () => {
     await expect.poll(() => last(page, 'set_when_done')).toEqual({ action: 'sleep' });
   });
 
+  test('a Linux that cannot sleep or shut down does not offer it', async ({ page }) => {
+    const when = page.getByRole('combobox', { name: 'When done' });
+    await expect(when.locator('option')).toHaveCount(4);
+    await answer(page, { app_info: { patch: { powerControl: false } } });
+    await page.reload();
+    await expect(when.locator('option')).toHaveText(['Do nothing', 'Quit the app']);
+  });
+
   test('the list shows all, the active or the finished ones', async ({ page }) => {
     await page.getByRole('radio', { name: 'Active' }).click();
     await expect(card(page, 'Night Market')).toHaveCount(0);
@@ -311,6 +319,18 @@ test.describe('a download', () => {
     await expect(card(page, 'Some there')).toContainText('1 skipped');
     await act(page, 'All there', 'Download again');
     expect(await last(page, 'job_action')).toEqual({ jobId: 'All there', action: 'redownload' });
+
+    // A very large one is asked about, with its size, which is known by now.
+    const big = { total: 900, done: 900, skipped: 0, totalBytes: 3 * 1024 ** 3 };
+    await queue(page, [job('Huge', 'done', big)]);
+    const asked = page.getByRole('dialog', { name: 'A very large download' });
+    const before = await times(page, 'job_action');
+    await act(page, 'Huge', 'Download again');
+    await expect(asked).toContainText('900 files');
+    await expect(asked).toContainText('About 3.00 GB altogether.');
+    await asked.getByRole('button', { name: 'Cancel' }).click();
+    await expect(asked).toHaveCount(0);
+    expect(await times(page, 'job_action')).toBe(before);
   });
 
   test('opens its files with its title, and its page in Browse', async ({ page }) => {

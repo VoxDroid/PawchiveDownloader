@@ -136,3 +136,25 @@ test('leaving the page stops taking new lines', async ({ page }) => {
   await page.locator('nav a[href="#logs"]').click();
   await expect(page.getByRole('heading', { name: 'No log lines' })).toBeVisible();
 });
+
+test('the folder of the earlier logs opens', async ({ page }) => {
+  const folder = () => page.getByRole('button', { name: 'Open log folder' });
+  await open(page, '/#logs', 'Logs');
+  // The demo writes no log file.
+  await expect(folder()).toHaveCount(0);
+  const logFile = 'C:\\Users\\you\\AppData\\Local\\app\\logs\\pawchive-downloader.log';
+  await answer(page, { app_info: { patch: { logFile } } });
+  await page.reload();
+  await folder().click();
+  expect(await last(page, 'open_path')).toEqual({
+    path: 'C:\\Users\\you\\AppData\\Local\\app\\logs',
+  });
+  await answer(page, { open_path: { fail: 'missing' } });
+  await folder().click();
+  await expect(page.locator('.toast')).toBeVisible();
+  // Android shows no such folder.
+  await answer(page, { storage_access: { value: true } });
+  await page.goto('/?platform=android#logs');
+  await expect(page.getByRole('heading', { level: 1, name: 'Logs' })).toBeVisible();
+  await expect(folder()).toHaveCount(0);
+});

@@ -361,3 +361,23 @@ test('a download without a name is asked about as such', async ({ page }) => {
   await page.keyboard.press('Escape');
   await expect(asked).toHaveCount(0);
 });
+
+test('downloading a very large one again is asked about, with its size', async ({ page }) => {
+  const big = entry('huge', {
+    postCount: 3,
+    files: { done: 700, failed: 2, skipped: 0 },
+    bytes: 2 * 1024 ** 3,
+  });
+  await answer(page, { list_history: { value: [big] } });
+  await open(page, '/#history', 'History');
+  const again = page.getByRole('button', { name: 'Download again' });
+  const asked = page.getByRole('dialog', { name: 'A very large download' });
+  await again.click();
+  await expect(asked).toContainText('702 files');
+  await expect(asked).toContainText('About 2.00 GB altogether.');
+  await asked.getByRole('button', { name: 'Cancel' }).click();
+  expect(await calls(page, 'redownload')).toEqual([]);
+  await again.click();
+  await asked.getByRole('button', { name: 'Download' }).click();
+  await expect.poll(() => calls(page, 'redownload')).toEqual([{ id: 'huge' }]);
+});

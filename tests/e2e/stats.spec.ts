@@ -118,6 +118,21 @@ test('missing files are listed and downloaded again', async ({ page }) => {
   await expect(page).toHaveURL(/#downloads$/);
 });
 
+test('very many missing files are asked about before they are fetched again', async ({ page }) => {
+  const posts = [{ post: 'patreon:1:1', hashes: ['a'], example: 'D:/Art/1.png', count: 900 }];
+  await answer(page, { check_library: { value: { checked: 900, missingFiles: 900, posts } } });
+  await stats(page);
+  await check(page).click();
+  await again(page).click();
+  const asked = page.getByRole('dialog', { name: 'A very large download' });
+  await expect(asked).toContainText('900 files');
+  await asked.getByRole('button', { name: 'Cancel' }).click();
+  expect(await calls(page, 'repair_library')).toEqual([]);
+  await again(page).click();
+  await asked.getByRole('button', { name: 'Download' }).click();
+  await expect.poll(() => calls(page, 'repair_library')).toHaveLength(1);
+});
+
 test('missing files are only forgotten, fifty of them listed at most', async ({ page }) => {
   const posts = Array.from({ length: 60 }, (_, i) => ({
     post: `patreon:1:${i}`,

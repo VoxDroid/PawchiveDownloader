@@ -161,6 +161,29 @@ test('one or several are downloaded', async ({ page }) => {
   await expect(page).toHaveURL(/#downloads$/);
 });
 
+test('many whole creators at once are asked about first', async ({ page }) => {
+  const creators = Array.from({ length: 11 }, (_, i) => ({
+    key: `c:patreon:${i}`,
+    kind: 'creator',
+    service: 'patreon',
+    creatorId: String(i),
+    postId: null,
+    title: `Creator ${i}`,
+    creatorName: null,
+    thumbnailUrl: null,
+    note: '',
+    addedAt: 1,
+  }));
+  await answer(page, { list_favorites: { value: creators } });
+  await open(page, '/#favorites', 'Favorites');
+  await page.getByRole('checkbox', { name: /Select all/ }).click();
+  await button(page, 'Download selected').click();
+  const asked = page.getByRole('dialog', { name: 'A very large download' });
+  await expect(asked).toContainText('11 whole creators');
+  await asked.getByRole('button', { name: 'Cancel' }).click();
+  expect(await calls(page, 'queue_favorites')).toEqual([]);
+});
+
 test('a download that does not start keeps the selection', async ({ page }) => {
   await answer(page, { queue_favorites: { fail: 'the disk is full' } });
   await rows(page).nth(0).getByRole('checkbox').click();

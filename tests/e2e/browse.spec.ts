@@ -670,3 +670,51 @@ test("a phone's paste and queue buttons can be seen on every page", async ({ pag
     }
   }
 });
+
+test.describe('a very large download', () => {
+  const CREATOR = 'https://pawchive.pw/patreon/user/48151623';
+  const asked = (page: Page) => page.getByRole('dialog', { name: 'A very large download' });
+
+  test('of a whole creator is asked about, with its number of posts', async ({ page }) => {
+    await page.goto('/?layout=standard');
+    await page.locator('.linkbar input').fill(CREATOR);
+    await page.locator('.linkbar input').press('Enter');
+    const all = page.getByRole('button', { name: /^Download all/ });
+    await all.click();
+    await expect(asked(page)).toContainText('This would download 214 posts.');
+    await expect(asked(page)).toContainText('only while it downloads');
+    await asked(page).getByRole('button', { name: 'Cancel' }).click();
+    await expect(asked(page)).toHaveCount(0);
+    expect(await calls(page, 'create_job')).toEqual([]);
+    await all.click();
+    await asked(page).getByRole('button', { name: 'Download' }).click();
+    await expect.poll(() => calls(page, 'create_job')).toHaveLength(1);
+  });
+
+  test('of many creators at once is asked about', async ({ page }) => {
+    await page.goto('/?layout=standard');
+    await page.keyboard.press('Control+Shift+b');
+    const batch = page.getByRole('dialog', { name: 'Batch queue' });
+    const links = Array.from({ length: 12 }, (_, i) => `https://pawchive.pw/patreon/user/${i + 1}`);
+    await batch.getByRole('textbox').fill(links.join('\n'));
+    const queue = batch.getByRole('button', { name: /^Queue 12/ });
+    await queue.click();
+    await expect(asked(page)).toContainText('12 whole creators');
+    await asked(page).getByRole('button', { name: 'Cancel' }).click();
+    expect(await calls(page, 'queue_links')).toEqual([]);
+    await queue.click();
+    await asked(page).getByRole('button', { name: 'Download' }).click();
+    await expect.poll(() => calls(page, 'queue_links')).toHaveLength(1);
+  });
+
+  test('of a search is asked about by how many results it takes', async ({ page }) => {
+    await page.goto('/?layout=standard');
+    await page.locator('.linkbar input').fill('https://pawchive.pw/posts?q=forest');
+    await page.locator('.linkbar input').press('Enter');
+    await page.getByRole('combobox', { name: 'How many' }).selectOption('500');
+    await page.getByRole('button', { name: /^Download the results/ }).click();
+    await expect(asked(page)).toContainText('500 posts');
+    await asked(page).getByRole('button', { name: 'Cancel' }).click();
+    expect(await calls(page, 'create_job')).toEqual([]);
+  });
+});

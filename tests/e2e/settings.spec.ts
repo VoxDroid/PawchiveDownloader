@@ -158,17 +158,65 @@ test.describe('on a computer', () => {
   });
 
   test('the download window shows its times only while it is on', async ({ page }) => {
-    await expect(page.getByRole('textbox', { name: 'Start', exact: true })).toHaveCount(0);
+    const time = (name: string) => page.getByRole('spinbutton', { name, exact: true });
+    await expect(page.getByRole('group', { name: 'Start', exact: true })).toHaveCount(0);
     await toggle(page, 'Download window').click();
     await sends(page, { scheduleEnabled: true });
-    await page.getByLabel('Start', { exact: true }).fill('22:30');
+    await expect(page.locator('#s-downloads input[type="time"]')).toHaveCount(0);
+    const hours = time('Start: hours');
+    const minutes = time('Start: minutes');
+    await expect(hours).toHaveValue('01');
+    await expect(minutes).toHaveAttribute('aria-valuenow', '0');
+
+    // Typed: two digits of an hour lead on to the minutes.
+    await hours.click();
+    await page.keyboard.type('22');
+    await expect(minutes).toBeFocused();
+    await page.keyboard.type('30');
     await sends(page, { scheduleStart: '22:30' });
-    await page.getByLabel('End', { exact: true }).fill('06:15');
+    // A digit that no second one can follow is the whole number.
+    await time('End: hours').click();
+    await page.keyboard.type('6');
+    await page.keyboard.type('15');
     await sends(page, { scheduleEnd: '06:15' });
-    // A cleared time is not a time: what was set stays.
+    // Where two digits are no time, the second stands alone.
+    await time('End: hours').focus();
+    await page.keyboard.type('29');
+    await sends(page, { scheduleEnd: '09:15' });
+
+    // The arrow keys turn, round the clock.
+    await hours.focus();
+    await page.keyboard.press('ArrowUp');
+    await sends(page, { scheduleStart: '23:30' });
+    await page.keyboard.press('ArrowUp');
+    await sends(page, { scheduleStart: '00:30' });
+    await page.keyboard.press('ArrowDown');
+    await sends(page, { scheduleStart: '23:30' });
+    await page.keyboard.press('PageDown');
+    await sends(page, { scheduleStart: '17:30' });
+    await page.keyboard.press('PageUp');
+    await page.keyboard.press('Home');
+    await sends(page, { scheduleStart: '00:30' });
+    await page.keyboard.press('End');
+    await sends(page, { scheduleStart: '23:30' });
+    await page.keyboard.press('ArrowRight');
+    await expect(minutes).toBeFocused();
+    await page.keyboard.press('ArrowLeft');
+    await expect(hours).toBeFocused();
+
+    // What a phone's keyboard or a paste puts in; nothing else is a time.
+    await minutes.fill('45');
+    await sends(page, { scheduleStart: '23:45' });
     const before = await times(page, 'update_settings');
-    await page.getByLabel('Start', { exact: true }).fill('');
-    await page.getByLabel('End', { exact: true }).fill('');
+    await minutes.fill('');
+    await expect(minutes).toHaveValue('45');
+    await minutes.fill('99');
+    await expect(minutes).toHaveValue('45');
+    // Keys of the window are not taken: Tab moves on.
+    await hours.focus();
+    await page.keyboard.press('Control+ArrowUp');
+    await page.keyboard.press('Tab');
+    await expect(minutes).toBeFocused();
     expect(await times(page, 'update_settings')).toBe(before);
   });
 
@@ -489,8 +537,109 @@ test.describe('on a computer', () => {
   });
 
   test('the shortcuts are listed key by key', async ({ page }) => {
-    const row = section(page, 'shortcuts').locator('.row', { hasText: 'Ctrl' }).first();
-    await expect(row.locator('kbd')).toHaveText(['Ctrl', 'L']);
+    const list = section(page, 'shortcuts');
+    const keys = (words: string) => list.locator('.row', { hasText: words }).locator('kbd');
+    await expect(keys('Go to the link bar')).toHaveText(['Ctrl', 'L']);
+    await expect(keys('Switch pages')).toHaveText(['Ctrl', '1 ... 9']);
+    await expect(keys('Previous page')).toHaveCount(0);
+    // The keys of the pictures and videos, which the README promises here.
+    await expect(list.getByRole('heading', { name: 'In the viewers' })).toBeVisible();
+    for (const [words, key] of [
+      ['Zoom in and out', '+ / -'],
+      ['Show the whole picture', '0'],
+      ['Actual size', '1'],
+      ['Full screen', 'F'],
+      ['Close the viewer', 'Esc'],
+      ['Video: sound off and on', 'M'],
+    ] as const) {
+      await expect(keys(words)).toHaveText([key]);
+    }
+  });
+
+  test('text can be made larger, and the colors stronger', async ({ page }) => {
+    const size = select(page, 'Text size');
+    await expect(size.locator('option')).toHaveText([
+      '100%',
+      '115%',
+      '130%',
+      '150%',
+      '175%',
+      '200%',
+    ]);
+    await size.selectOption('150');
+    await sends(page, { textSize: 150 });
+
+    const app = page.locator('#app');
+    await page.locator('.theme-swatch', { hasText: 'Neon' }).click();
+    await expect(app).toHaveAttribute('data-look', 'neon');
+    await toggle(page, 'High contrast').click();
+    await sends(page, { highContrast: true });
+    await expect(app).toHaveAttribute('data-contrast', 'high');
+    await expect(app).toHaveAttribute('data-look', 'standard');
+    await expect(app).toHaveAttribute('data-theme', 'pitch');
+    await expect(app).toHaveCSS('background-color', 'rgb(0, 0, 0)');
+    await expect(page.locator('.themes.looks')).toHaveClass(/overridden/);
+    await page.locator('.theme-swatch[data-preview="paper"]').click();
+    await toggle(page, 'High contrast').click();
+    await expect(app).toHaveAttribute('data-contrast', 'normal');
+    await expect(app).toHaveAttribute('data-look', 'neon');
+  });
+
+  test('pale grey text reads well on every surface of every theme and look', async ({ page }) => {
+    const faint = await page.evaluate(() => {
+      const pen = document.createElement('canvas').getContext('2d', { willReadFrequently: true })!;
+      const light = (...colors: string[]) => {
+        for (const color of ['white', ...colors]) {
+          pen.fillStyle = color;
+          pen.fillRect(0, 0, 1, 1);
+        }
+        const [r, g, b] = [...pen.getImageData(0, 0, 1, 1).data].slice(0, 3).map((v) => {
+          const c = v / 255;
+          return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+        });
+        return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+      };
+      const probe = document.createElement('span');
+      document.getElementById('app')!.append(probe);
+      const color = (name: string) => {
+        probe.style.color = `var(${name})`;
+        return getComputedStyle(probe).color;
+      };
+      const themes = 'midnight graphite plum forest ember ocean cherry pitch light paper mint';
+      const looks = { ink: 'midnight', sketchbook: 'light', riso: 'light', blueprint: 'midnight' };
+      const all = [
+        ...themes.split(' ').map((theme) => ['standard', theme, 'normal']),
+        ...Object.entries({ ...looks, neon: 'midnight', sticker: 'midnight' }).map(
+          ([look, theme]) => [look, theme, 'normal'],
+        ),
+        ['standard', 'pitch', 'high'],
+        ['standard', 'light', 'high'],
+      ];
+      const poor: string[] = [];
+      for (const [look, theme, contrast] of all) {
+        for (const el of [document.documentElement, document.getElementById('app')!]) {
+          Object.assign(el.dataset, { look, theme, contrast });
+        }
+        for (const under of ['--bg', '--bg-elev', '--bg-elev-2', '--bg-elev-3']) {
+          const back = light(color(under));
+          const front = light(color(under), color('--text-faint'));
+          const ratio = (Math.max(back, front) + 0.05) / (Math.min(back, front) + 0.05);
+          const least = contrast === 'high' ? 7 : 4.5;
+          if (ratio < least) poor.push(`${look} ${theme} ${under}: ${ratio.toFixed(2)}`);
+        }
+      }
+      return poor;
+    });
+    expect(faint).toEqual([]);
+  });
+
+  test('the question before very large downloads can be switched off', async ({ page }) => {
+    await expect(toggle(page, 'Ask before very large downloads')).toBeChecked();
+    await toggle(page, 'Ask before very large downloads').click();
+    await sends(page, { confirmLargeJobs: false });
+    // A list of links is a format that can be kept, like the others.
+    await radio(page, 'Default format', 'Link list').click();
+    await sends(page, { downloadMode: 'links' });
   });
 
   test('settings are saved to a file', async ({ page }) => {
@@ -570,14 +719,28 @@ test.describe('on a computer', () => {
     await save.click();
     await expect(toast(page, 'The disk is full.')).toBeVisible();
 
+    // What is in it is shown and asked about before anything changes.
+    const asked = page.getByRole('dialog', { name: 'Restore this backup?' });
+    const yes = asked.getByRole('button', { name: 'Restore' });
+    await restore.click();
+    await expect(asked).toContainText(
+      'watched creators: 2, favorites: 3, downloads: 5, downloaded files: 40.',
+    );
+    await expect(asked).toContainText('Its settings replace yours.');
+    await asked.getByRole('button', { name: 'Cancel' }).click();
+    await expect(asked).toHaveCount(0);
+    expect(await times(page, 'import_backup')).toBe(0);
     await answer(page, { import_backup: { value: { watch: 2, favorites: 3, history: 4 } } });
     await restore.click();
+    await yes.click();
     await expect(
       toast(page, 'Restored. Watched creators: 2, favorites: 3, downloads: 4.'),
     ).toBeVisible();
-    await answer(page, { import_backup: { fail: 'not-a-backup' } });
+    // Another kind of file is said before the question.
+    await answer(page, { peek_backup: { fail: 'not-a-backup' } });
     await restore.click();
     await expect(toast(page, 'That file is not a Pawchive Downloader backup')).toBeVisible();
+    await expect(asked).toHaveCount(0);
   });
 
   test('while one of them is busy, the other waits', async ({ page }) => {
@@ -592,6 +755,7 @@ test.describe('on a computer', () => {
     await expect(restore).toBeEnabled();
     const restored = await late(page, 'import_backup', { fail: 'not-a-backup' });
     await restore.click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Restore' }).click();
     await expect(restore).toHaveAttribute('aria-disabled', 'true');
     await expect(save).toBeDisabled();
     await restored();
@@ -606,8 +770,13 @@ test.describe('on a computer', () => {
     });
     await pick(page, 'C:\\backup.json');
 
+    const restoreNow = async () => {
+      await restore.click();
+      const asked = page.getByRole('dialog', { name: 'Restore this backup?' });
+      await asked.getByRole('button', { name: 'Restore' }).click();
+    };
     await answer(page, found({ files: 1200, found: 1200, posts: 40 }));
-    await restore.click();
+    await restoreNow();
     await expect(dialog).toContainText(
       'Downloaded files found in the download folder: 1,200 of 1,200.',
     );
@@ -618,7 +787,7 @@ test.describe('on a computer', () => {
     await expect(dialog).toHaveCount(0);
 
     await answer(page, found({ files: 3, found: 0, posts: 0 }));
-    await restore.click();
+    await restoreNow();
     await expect(dialog).toContainText('download folder: 0 of 3.');
     await expect(dialog).not.toContainText('now count');
     await expect(dialog).toContainText('copy what is in your old download folder into');
@@ -668,18 +837,24 @@ test.describe('on a computer', () => {
   test('a reset puts every setting back after a question', async ({ page }) => {
     await select(page, 'Proxy').selectOption('custom');
     await field(page, 'Proxy address').fill('http://proxy:8080');
+    await field(page, 'Proxy address').press('Enter');
+    await sends(page, { proxy: { mode: 'custom', url: 'http://proxy:8080' } });
+    await toggle(page, 'Blur previews').click();
+    await field(page, 'Proxy address').fill('http://typed-and-not-saved:1');
     const button = section(page, 'data').getByRole('button', { name: 'Reset settings' });
     const dialog = page.getByRole('dialog', { name: 'Reset all settings?' });
     await button.click();
+    // It says beforehand that Tor or the proxy stays.
+    await expect(dialog).toContainText('your proxy or Tor setting stay');
     await dialog.getByRole('button', { name: 'Cancel' }).click();
     expect(await times(page, 'reset_settings')).toBe(0);
     await button.click();
     await dialog.getByRole('button', { name: 'Reset settings' }).click();
     await expect(toast(page, 'Settings reset')).toBeVisible();
     await expect(dialog).toHaveCount(0);
-    await expect(select(page, 'Proxy')).toHaveValue('system');
-    await select(page, 'Proxy').selectOption('custom');
-    await expect(field(page, 'Proxy address')).toHaveValue('');
+    await expect(toggle(page, 'Blur previews')).not.toBeChecked();
+    await expect(select(page, 'Proxy')).toHaveValue('custom');
+    await expect(field(page, 'Proxy address')).toHaveValue('http://proxy:8080');
   });
 
   test('a reset or a clean-up that fails says why', async ({ page }) => {
@@ -957,4 +1132,25 @@ test('thumbnails that cannot be measured say so', async ({ page }) => {
   await expect(
     section(page, 'data').getByRole('button', { name: 'Clear thumbnails' }),
   ).toBeDisabled();
+});
+
+test('a Mac is named its own keys, and a Linux what it can do', async ({ page }) => {
+  await open(page, '/?platform=macos#settings', 'Settings');
+  const keys = (words: string) =>
+    section(page, 'shortcuts').locator('.row', { hasText: words }).locator('kbd');
+  await expect(keys('Go to the link bar')).toHaveText(['⌘', 'L']);
+  await expect(keys('Back and forward')).toHaveText(['Option', 'Left / Right']);
+  await expect(toggle(page, 'Keep running in the menu bar when closed')).toBeVisible();
+  await expect(page.getByPlaceholder('Search settings (⌘F)')).toBeVisible();
+
+  const info = { powerControl: false, platform: 'linux' };
+  await answer(page, { app_info: { patch: info } });
+  await open(page, '/?platform=linux#settings', 'Settings');
+  await expect(section(page, 'downloads')).toContainText('does not run systemd');
+  await expect(section(page, 'network')).toContainText('GNOME, Cinnamon, MATE or KDE');
+  await answer(page, { storage_access: { value: true } });
+  await open(page, '/?platform=android#settings', 'Settings');
+  await expect(section(page, 'network')).toContainText("Android's Wi-Fi settings");
+  await expect(select(page, 'Text size')).toHaveCount(0);
+  await expect(toggle(page, 'High contrast')).toBeVisible();
 });

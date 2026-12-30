@@ -242,6 +242,22 @@ test('new posts are downloaded once, however often it is pressed', async ({ page
   expect(await calls(page, 'queue_watch_new')).toEqual([{ key: 'patreon:48151623', ids: null }]);
 });
 
+test('very many new posts are asked about first', async ({ page }) => {
+  const newPosts = Array.from({ length: 250 }, (_, i) => ({
+    id: String(i),
+    title: `Post ${i}`,
+    published: null,
+    files: 1,
+  }));
+  await answer(page, { list_watch: { value: [entry('Busy', { newPosts })] } });
+  await open(page, '/#watchlist', 'Watchlist');
+  await button(page, 'Download 250 new posts').click();
+  const asked = page.getByRole('dialog', { name: 'A very large download' });
+  await expect(asked).toContainText('250 posts');
+  await asked.getByRole('button', { name: 'Cancel' }).click();
+  expect(await calls(page, 'queue_watch_new')).toEqual([]);
+});
+
 test('a download that does not start says why, or nothing when nothing was queued', async ({
   page,
 }) => {

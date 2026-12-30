@@ -105,3 +105,10 @@ test('the project is supported on Ko-fi, or with a star', async ({ page }) => {
     .poll(opened)
     .toEqual(['https://ko-fi.com/izeno', 'https://github.com/VoxDroid/PawchiveDownloader']);
 });
+
+test('what is new in the versions is a click away', async ({ page }) => {
+  const opened = await recordOpened(page);
+  await about(page);
+  await page.getByRole('button', { name: 'What is new' }).click();
+  await expect.poll(opened).toEqual(['https://github.com/VoxDroid/PawchiveDownloader/releases']);
+});

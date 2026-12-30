@@ -49,6 +49,45 @@ test.describe('a fresh install on a computer', () => {
   });
 });
 
+test.describe('moving from another computer', () => {
+  const restore = (page: Page) => button(page, 'Restore a backup');
+
+  test('a backup is restored on the first start, and the app opens', async ({ page }) => {
+    await page.goto('/?setup=1');
+    await expect(restore(page)).toHaveCount(0);
+    await button(page, 'Next').click();
+    // A closed file dialog leaves the screen as it is.
+    await restore(page).click();
+    expect(await times(page, 'import_backup')).toBe(0);
+    await pick(page, 'C:\\backup.json');
+    await answer(page, { import_backup: { fail: 'not-a-backup' } });
+    await restore(page).click();
+    await expect(toast(page, 'not a Pawchive Downloader backup')).toBeVisible();
+    await expect(restore(page)).toBeVisible();
+    expect(await times(page, 'finish_setup')).toBe(0);
+
+    const found = { watch: 2, favorites: 3, history: 4, files: 9, found: 9, posts: 1 };
+    await answer(page, { import_backup: { value: found } });
+    await restore(page).click();
+    await expect(heading(page, 'Drop a link on me')).toBeVisible();
+    // Nothing was there to replace: no question, but what was found is told.
+    expect(await times(page, 'peek_backup')).toBe(0);
+    expect(await times(page, 'finish_setup')).toBe(1);
+    await expect(page.getByRole('dialog', { name: 'Backup restored' })).toContainText('9 of 9');
+  });
+
+  test('a phone offers it once files may be read', async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 780 });
+    await page.goto('/?platform=android&setup=1');
+    await button(page, 'Next').click();
+    await expect(heading(page, 'Allow what the app needs')).toBeVisible();
+    await expect(restore(page)).toHaveCount(0);
+    await step(page, 'Access to files').getByRole('button', { name: 'Allow' }).click();
+    await expect(restore(page)).toBeVisible();
+    await expect(page.locator('.setup')).toContainText('another device');
+  });
+});
+
 test.describe('on Android', () => {
   test.use({ viewport: { width: 412, height: 892 } });
 
