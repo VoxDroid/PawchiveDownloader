@@ -46,6 +46,7 @@
     "demo": "브라우저에서 써 보기",
     "source": "소스 보기",
     "note": "바로 쓸 수 있는 설치 파일은 Ko-fi에 있습니다. 소스는 MIT 라이선스라 누구나 무료로 빌드할 수 있습니다.",
+    "sites": "Kemono는 2026년 4월부터, Coomer는 2025년 10월부터 새 게시물이 없고, 파일 서버가 응답하지 않는 일이 많습니다. 이 두 사이트의 다운로드는 실패하거나 더 작은 이미지만 받을 수 있습니다(2026년 12월 기준).",
     "shotAlt": "크리에이터의 게시물을 보여 주는 Pawchive Downloader"
   },
   "pitch": {
@@ -73,14 +74,14 @@
       },
       {
         "big": "SHA-256",
-        "small": "사이트 파일은 사이트의 해시와 대조"
+        "small": "사이트의 파일은 해시가 있으면 그것으로 확인"
       },
       {
         "big": "4",
         "small": "가지 레이아웃, 작은 창 하나부터 제대로 된 표까지"
       },
       {
-        "big": "9",
+        "big": "15",
         "small": "개 언어, 재시작 없이 바로 전환"
       },
       {
@@ -239,6 +240,11 @@
             "body": "게시물이 Mega, Google Drive, Dropbox, Pixeldrain, MediaFire로 공유한 파일도 게시물과 함께 다운로드합니다."
           },
           {
+            "icon": "external",
+            "title": "공유 링크와 폴더",
+            "body": "Mega, Google 드라이브, Dropbox, Pixeldrain, MediaFire 링크나 파일 직접 링크는 그것만 붙여 넣어도 열립니다. Mega, 드라이브, Pixeldrain 폴더는 먼저 원하는 파일을 고를 수 있습니다. 암호가 걸린 Mega 링크는 게시물의 암호나 입력한 암호로 열립니다."
+          },
+          {
             "icon": "folderZip",
             "title": "압축 풀기",
             "body": "받은 ZIP 압축 파일을 게시물에 적힌 비밀번호로 시도하며 바로 옆에 풀 수 있습니다. 폴더 밖에는 아무것도 쓰지 않습니다."
@@ -256,12 +262,12 @@
           {
             "icon": "retry",
             "title": "이어받기",
-            "body": "파일은 `.part` 파일로 기록되고, 일시 정지, 연결 끊김, 재시작 뒤에도 HTTP Range 요청으로 이어서 받습니다."
+            "body": "파일은 `.part` 파일로 기록되고, 일시 정지, 연결 끊김, 재시작 뒤에도 HTTP Range 요청으로 이어서 받습니다. 몇 주 동안만 제공되는 Pawchive의 대용량 동영상은 처음부터 다시 받습니다."
           },
           {
             "icon": "fileCheck",
             "title": "체크섬",
-            "body": "사이트에서 받은 파일은 모두 주소에 들어 있는 SHA-256과 비교하고, 다르면 다시 다운로드합니다. 외부 호스트의 파일에는 그런 주소가 없으며, Mega 파일은 Mega 자체 MAC으로 확인합니다."
+            "body": "사이트에서 받은 파일은 주소의 SHA-256과 비교해 다르면 다시 받습니다. 몇 주 동안만 제공되는 Pawchive의 대용량 동영상과 압축 파일에는 그것이 없어 확인하지 않습니다. 외부 호스트의 파일도 Mega를 빼고는 확인하지 않습니다."
           },
           {
             "icon": "eyeOff",
@@ -332,7 +338,12 @@
           {
             "icon": "grid",
             "title": "라이브러리",
-            "body": "다운로드 폴더에 있는 모든 것을 크리에이터와 게시물별로 보는 오프라인 갤러리. ZIP과 만화책 안에 있는 것도 보여 줍니다. 슬라이드쇼, 확대/축소, 전체 화면, 구간 이동이 되는 동영상 재생. 검색은 이름, 태그, 게시물 글까지 찾고, 새로 생긴 것은 표시됩니다. 인터넷 연결은 쓰지 않습니다."
+            "body": "다운로드 폴더에 있는 모든 것을 크리에이터와 게시물별로 보는 오프라인 갤러리. ZIP과 만화책 안에 있는 것도 보여 줍니다. 슬라이드쇼, 확대/축소, 전체 화면, 구간 이동이 되는 동영상 재생. 검색은 이름, 태그, 게시물 글까지 찾고, 새로 생긴 것은 표시됩니다. 인터넷 연결은 쓰지 않습니다. 목록을 유지하므로 돌아오면 바로 보입니다."
+          },
+          {
+            "icon": "image",
+            "title": "AI 태그(애드온)",
+            "body": "선택 사항이며 컴퓨터에서만 됩니다. 컴퓨터가 저장된 그림에 머리 색이나 풍경 같은 간단한 태그를 달아 라이브러리에서 검색할 수 있습니다. 그림은 밖으로 나가지 않습니다."
           },
           {
             "icon": "history",
@@ -412,8 +423,8 @@
         "items": [
           {
             "icon": "language",
-            "title": "9개 언어",
-            "body": "영어, 일본어, 한국어, 중국어(간체), 스페인어, 포르투갈어(브라질), 러시아어, 독일어, 프랑스어. 재시작 없이 바로 바꿀 수 있습니다."
+            "title": "15개 언어",
+            "body": "앱은 영어, 필리핀어, 일본어, 한국어, 중국어 간체와 번체, 스페인어, 브라질 포르투갈어, 러시아어, 독일어, 프랑스어, 이탈리아어, 인도네시아어, 베트남어, 태국어를 지원하며 바로 바꿀 수 있습니다."
           },
           {
             "icon": "palette",
@@ -434,6 +445,11 @@
             "icon": "search",
             "title": "설정 검색",
             "body": "Ctrl+F를 누르고 입력하면 어떤 설정이든 찾을 수 있습니다."
+          },
+          {
+            "icon": "eye",
+            "title": "글자 크기와 대비",
+            "body": "컴퓨터에서는 창 안의 모든 것을 두 배까지 키울 수 있고, 고대비도 고를 수 있습니다."
           },
           {
             "icon": "eyeOff",
@@ -606,7 +622,9 @@
       "app": "데스크톱 및 Android 앱",
       "desktop": "데스크톱 앱",
       "cli": "명령줄",
-      "cliweb": "명령줄과 웹 화면"
+      "cliweb": "명령줄과 웹 화면",
+      "paid": "빌드는 유료, 소스는 무료",
+      "free": "무료"
     },
     "off": "지금은 꺼져 있음",
     "rows": {
@@ -626,7 +644,8 @@
       "organize": "이미 있는 파일 정리",
       "backup": "포터블 모드와 전체 백업",
       "extension": "다운로드를 앱으로 넘겨주는 브라우저 확장 프로그램",
-      "languages": "인터페이스 언어"
+      "languages": "인터페이스 언어",
+      "price": "가격"
     },
     "fullPage": "모든 기능을 나란히 보기"
   },
@@ -634,7 +653,7 @@
     "title": "개인 정보는 지키고, 사이트는 배려합니다",
     "body": [
       "계정도, 분석도, 추적도 없습니다. 설정, 기록, 관심 목록, 즐겨찾기, 로그는 기기의 앱 폴더에 남습니다.",
-      "앱은 사용하는 사이트, 다운로드하기로 고른 링크의 파일 호스트, 그리고 업데이트 확인을 켜 둔 경우 GitHub에만 연결합니다. Mega 키는 기기 안에서만 쓰이고 어디로도 전송되지 않습니다. \"이 파일은 어디서 왔나요?\"는 고른 파일의 지문만 사이트에 보냅니다."
+      "앱은 사용하는 사이트, 다운로드하기로 고른 링크의 파일 호스트, 그리고 업데이트 확인을 켜 둔 경우 GitHub에만 연결합니다. Mega 키는 기기 안에서만 쓰이고 어디로도 전송되지 않습니다. \"이 파일은 어디서 왔나요?\"는 고른 파일의 지문만 사이트에 보냅니다. AI 태그 애드온은 받기를 누를 때만 huggingface.co에서 가져옵니다."
     ],
     "politeTitle": "사이트를 배려하는 설계",
     "polite": "각 사이트는 클라이언트에 동시 다운로드는 최대 5개, 새 요청은 초당 1개까지로 해 달라고 요청합니다. 앱은 사이트마다 두 가지를 모두 지키고, 사용자 에이전트로 자신을 밝히며, 사이트가 429로 응답하면 그 사이트로 가는 모든 요청이 사이트가 말한 시간만큼 기다립니다.",
@@ -822,10 +841,8 @@
     "t": {
       "4": "4",
       "7": "7",
-      "9": "9",
       "10": "10",
       "14": "14",
-      "The tools:": "비교한 도구:",
       "desktop app for Windows, macOS and Linux, and an Android app built from the same code.": "Windows, macOS, Linux용 데스크톱 앱과, 같은 코드로 만든 Android 앱.",
       "by whyamihere773: Python desktop app for Pawchive, Cum.st, Telegram and other hosts. Its README says Kemono and Coomer support is \"turned off for now\".": "whyamihere773 제작. Pawchive, Cum.st, Telegram 등 여러 호스트를 지원하는 Python 데스크톱 앱. README에 따르면 Kemono와 Coomer 지원은 \"지금은 꺼져 있음\"입니다.",
       "command line tool with a web interface, a Python API and an MCP service.": "웹 인터페이스, Python API, MCP 서비스를 갖춘 명령줄 도구.",
@@ -865,11 +882,9 @@
       "Kemono, Coomer, Pawchive, Bunkr, others": "Kemono, Coomer, Pawchive, Bunkr 외",
       "Hundreds": "수백 개",
       "Latest release": "최신 릴리스",
-      "2.6.0, 2026-12-29": "2.6.0, 2026-12-29",
       "1.1.0, 2026-11-30": "1.1.0, 2026-11-30",
       "10.01, 2026-10-12": "10.01, 2026-10-12",
       "License": "라이선스",
-      "MIT (builds on Ko-fi)": "MIT (빌드는 Ko-fi에서)",
       "BSD-3-Clause": "BSD-3-Clause",
       "MIT": "MIT",
       "GPL-2.0": "GPL-2.0",
@@ -940,7 +955,6 @@
       "History with download again and CSV": "다시 받기와 CSV가 되는 기록",
       "Statistics": "통계",
       "Overview": "개요",
-      "Offline gallery of everything downloaded": "다운로드한 파일의 오프라인 갤러리",
       "Find deleted or moved files and get them back": "삭제되거나 옮겨진 파일을 찾아 되살리기",
       "Sort files you already have, also from other downloaders": "이미 있는 파일 정리(다른 다운로더로 받은 것도)",
       "Crash-safe queue": "충돌에도 안전한 대기열",
@@ -949,7 +963,6 @@
       "Partly (portable)": "일부 지원(포터블)",
       "Browser extension hands downloads to the app": "브라우저 확장 프로그램이 다운로드를 앱으로 넘김",
       "The app itself": "앱 자체",
-      "Native app for Windows, macOS and Linux": "Windows, macOS, Linux용 네이티브 앱",
       "Tray, start at sign-in, taskbar progress": "트레이, 로그인 시 시작, 작업 표시줄 진행률",
       "Languages": "언어",
       "English": "영어",
@@ -957,12 +970,9 @@
       "n/a": "해당 없음",
       "Searchable help inside the app": "앱 안에서 검색되는 도움말",
       "Docs site": "문서 사이트",
-      "**RAR and 7z archives, converting images, tagging audio, AI character recognition.** These change your files or need large extra components; dedicated tools do them better. ZIP archives are unpacked.": "**RAR과 7z 압축 파일, 이미지 변환, 오디오 태그 달기, AI 캐릭터 인식.** 파일을 바꾸거나 큰 추가 구성 요소가 필요한 일이라, 전용 도구가 더 잘합니다. ZIP 압축 파일은 풀어 줍니다.",
       "**Hosts that need an account or a captcha** (Bunkr and similar). Their links are still listed and saved to `links.txt`.": "**계정이나 캡차가 필요한 호스트**(Bunkr 등). 링크는 그래도 목록에 나오고 `links.txt`에 저장됩니다.",
       "**Signing in.** Everything the app does works without an account, and no password or cookie ever has to be handed to it.": "**로그인.** 앱의 모든 기능은 계정 없이 동작하고, 비밀번호나 쿠키를 넘겨줄 일도 전혀 없습니다.",
       "11, accents and 6 hand-drawn looks": "11, 강조 색상과 손그림 스타일 6종",
-      "A look at the other tools people use to download from Pawchive (and from Kemono, the site Pawchive is based on), made in November 2026 from each project's own documentation and releases, and checked again on 26 December 2026, this time against their source code too. It shows where Pawchive Downloader stands, where others are ahead, and what it deliberately leaves out.": "Pawchive(그리고 Pawchive의 바탕이 된 사이트 Kemono)에서 다운로드할 때 사람들이 쓰는 다른 도구들을 살펴봤습니다. 2026년 11월에 각 프로젝트의 문서와 릴리스를 보고 만들었고, 2026년 12월 26일에는 소스 코드까지 보고 다시 확인했습니다. Pawchive Downloader가 어디쯤 있는지, 다른 도구가 어디에서 앞서는지, 그리고 일부러 빼 둔 것이 무엇인지 보여 줍니다.",
-      "Legend: **Yes**, **Partly**, a short note, or **-** when neither the project's documentation nor its code showed it (it may still exist).": "범례: **지원**, **일부 지원**, 짧은 설명, 또는 프로젝트의 문서와 코드 어디에서도 보이지 않으면 **-**(그래도 기능은 있을 수 있음).",
       "by Yuvi9587: Python desktop app made only for Pawchive, started in November 2026. In the tables it is \"Yuvi9587 Pawchive\".": "Yuvi9587 제작. Pawchive 전용 Python 데스크톱 앱으로 2026년 11월에 시작했습니다. 표에서는 \"Yuvi9587 Pawchive\"입니다.",
       "by Yuvi9587: Python desktop app for Kemono, Coomer, Pawchive and more, which also downloads from Mega, Google Drive, Dropbox and GoFile. In the tables it is \"Yuvi9587 Kemono\".": "Yuvi9587 제작. Kemono, Coomer, Pawchive 등을 지원하는 Python 데스크톱 앱으로, Mega, Google Drive, Dropbox, GoFile에서도 받을 수 있습니다. 표에서는 \"Yuvi9587 Kemono\"입니다.",
       "Rust command line tool. Its repository is now archived, so it gets no more updates and has left the tables.": "Rust로 만든 명령줄 도구. 저장소가 보관 처리되어 더 이상 업데이트가 없으므로 표에서 뺐습니다.",
@@ -988,7 +998,6 @@
       "Empty files": "빈 파일",
       "Make a PDF of saved pictures": "저장한 그림으로 PDF 만들기",
       "Text only": "텍스트만",
-      "6.7 MB zip (21 MB exe)": "zip 6.7 MB (exe 21 MB)",
       "392 MB zip": "zip 392 MB",
       "44 MB zip": "zip 44 MB",
       "18 MB exe + 131 MB `_internal.rar`": "exe 18 MB + `_internal.rar` 131 MB",
@@ -1029,7 +1038,34 @@
       "Server's date": "서버의 날짜",
       "Creators' direct messages": "크리에이터의 다이렉트 메시지",
       "Skip files by size": "크기로 파일 건너뛰기",
-      "Smallest only": "최소 크기만"
+      "Smallest only": "최소 크기만",
+      "Kemono has had no new posts since April 2026 and Coomer none since October 2025, and their file servers often do not answer. This holds for every program that downloads from them.": "Kemono는 2026년 4월부터, Coomer는 2025년 10월부터 새 게시물이 없고, 파일 서버가 응답하지 않는 일이 많습니다. 여기서 받는 모든 프로그램이 마찬가지입니다.",
+      "6.7 MB zip as 2.6.0": "6.7 MB(zip, 2.6.0 기준)",
+      "Price": "가격",
+      "Builds sold on Ko-fi; free to build yourself": "빌드는 Ko-fi에서 판매, 직접 빌드하면 무료",
+      "Free": "무료",
+      "Large videos and archives Pawchive keeps only for some weeks": "Pawchive가 몇 주만 제공하는 대용량 동영상과 압축 파일",
+      "Yes, not checksummed": "예(체크섬 없음)",
+      "Yes: Mega, Drive, Pixeldrain": "예: Mega, 드라이브, Pixeldrain",
+      "Offline gallery of downloaded pictures and videos": "받은 그림과 동영상의 오프라인 갤러리",
+      "Delete files from inside the gallery": "갤러리에서 파일 삭제",
+      "Star or rate single files": "파일에 별표나 평점 매기기",
+      "Find duplicate or look-alike pictures": "중복되거나 비슷한 그림 찾기",
+      "Groups look-alikes": "비슷한 것끼리 묶음",
+      "Tags or sorts pictures with AI on your computer": "내 컴퓨터의 AI로 그림에 태그를 달거나 분류",
+      "Simple tags (computers)": "간단한 태그(컴퓨터)",
+      "Character names (extra install)": "캐릭터 이름(추가 설치)",
+      "Characters and tags": "캐릭터와 태그",
+      "On Android": "Android에서",
+      "Two apps made mainly for browsing the sites, from their own pages and releases.": "주로 사이트를 둘러보기 위한 두 앱이며, 각 앱의 페이지와 릴리스를 따랐습니다.",
+      "Made mainly for": "주된 용도",
+      "Browsing": "둘러보기",
+      "Also runs on computers": "컴퓨터에서도 실행",
+      "Sign in with your site account": "사이트 계정으로 로그인",
+      "Not checked": "확인 안 함",
+      "Keeps devices in step (encrypted sync)": "기기 간 동기화(암호화)",
+      "**Converting images and tagging audio.** These change your files; dedicated tools do them better.": "**그림 변환과 오디오 태그.** 파일을 바꾸는 일이며 전용 도구가 더 잘합니다.",
+      "**Naming characters or people in pictures.** The optional AI tags add-on only describes harmless things, such as hair color or scenery. It runs on your computer and gives no names, no ratings, and nothing about sex, body shape or age.": "**그림 속 캐릭터나 사람의 이름 붙이기.** 선택 사항인 AI 태그 애드온은 머리 색이나 풍경처럼 무해한 것만 설명합니다. 내 컴퓨터에서 동작하며 이름, 등급, 성별·체형·나이에 관한 것은 내지 않습니다."
     }
   },
   "develop": {

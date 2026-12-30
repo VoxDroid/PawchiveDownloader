@@ -584,6 +584,7 @@ ${await header({ loc, c, page, root, home: true })}
 <a class="btn big" href="#demo"><span>${esc(c.hero.demo)}</span></a>
 </div>
 <p class="note">${md(c.hero.note)} <a href="${REPO}">${esc(c.hero.source)}</a></p>
+<p class="note">${md(c.hero.sites)}</p>
 </div>
 <figure class="hero-art">
 <div class="cat" data-mascot>${await art.mascot('standard', 'mascot')}</div>
@@ -965,7 +966,7 @@ async function comparePage(loc) {
   };
   // Each table names its own programs: the Android one has others.
   const links = [...TOOLS, ...COMPARISON.tools];
-  const head = (names) =>
+  const tableHead = (names) =>
     names
       .map((name, i) =>
         i === 0
@@ -990,7 +991,7 @@ async function comparePage(loc) {
 ${sec.lead.map((p) => `<p class="lead small">${md(tr(p))}</p>`).join('')}
 <div class="table-wrap" tabindex="0" role="region" aria-labelledby="${sec.id}-h">
 <table class="cmp">
-<thead><tr><td></td>${head(sec.head)}</tr></thead>
+<thead><tr><td></td>${tableHead(sec.head)}</tr></thead>
 <tbody>${sec.rows.map((r) => `<tr><th scope="row">${md(tr(r.label))}</th>${r.cells.map(cell).join('')}</tr>`).join('')}</tbody>
 </table>
 </div>
