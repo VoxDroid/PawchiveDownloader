@@ -1383,6 +1383,18 @@ mod tests {
     }
 
     #[test]
+    fn the_action_after_the_downloads_waits_for_unpacking() {
+        let (core, _dir, _server) = when_done(WhenDone::Sleep, |core| {
+            core.settings.write().keep_awake = true;
+            assert!(core.unpack.begin_look());
+        });
+        wait_until("the wait", || {
+            logged(&core, "Archives are being unpacked; the action")
+        });
+        core.shutdown();
+    }
+
+    #[test]
     fn a_countdown_can_be_called_off() {
         // By the button.
         let (core, _dir, _server) = when_done(WhenDone::Sleep, |core| core.cancel_when_done());

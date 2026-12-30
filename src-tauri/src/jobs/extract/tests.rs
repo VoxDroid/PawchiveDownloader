@@ -825,3 +825,220 @@ fn what_each_reason_says() {
         Why::Damaged("needs too much memory".into())
     );
 }
+
+/// A ZIP of two disks with its list in the large form (ZIP64), as PKZIP writes
+/// one: `a.txt` on the first, the list on the second. The numbers given here
+/// can be made wrong.
+struct Large {
+    list_disk: u32,
+    record_disk: u32,
+    list_size: Option<u64>,
+    name_len: u16,
+    field_len: u16,
+}
+
+impl Default for Large {
+    fn default() -> Self {
+        Large {
+            list_disk: 1,
+            record_disk: 1,
+            list_size: None,
+            name_len: 5,
+            field_len: 28,
+        }
+    }
+}
+
+impl Large {
+    fn write(&self, dir: &Path) -> Set {
+        let le16 = u16::to_le_bytes;
+        let le32 = u32::to_le_bytes;
+        let le64 = u64::to_le_bytes;
+        let crc = le32(0x3610_a686);
+        let full = [0xff; 4];
+        let mut first = b"PK\x07\x08PK\x03\x04".to_vec();
+        for part in [45, 0, 0, 0, 0x21] {
+            first.extend(le16(part));
+        }
+        first.extend(crc);
+        first.extend([le32(5), le32(5)].concat());
+        first.extend([le16(5), le16(0)].concat());
+        first.extend(b"a.txthello");
+
+        let mut list = b"PK\x01\x02".to_vec();
+        for part in [45, 45, 0, 0, 0, 0x21] {
+            list.extend(le16(part));
+        }
+        list.extend([crc, full, full].concat());
+        // Name, extra fields, comment, disk, two kinds of attributes, place.
+        for part in [self.name_len, 36, 0, 0xffff, 0] {
+            list.extend(le16(part));
+        }
+        list.extend([le32(0), full].concat());
+        list.extend(b"a.txt");
+        // One field nobody knows, then the large numbers.
+        list.extend([le16(0x9999), le16(0)].concat());
+        list.extend([le16(1), le16(self.field_len)].concat());
+        list.extend([le64(5), le64(5), le64(4)].concat());
+        list.extend(le32(0));
+
+        let size = self.list_size.unwrap_or(list.len() as u64);
+        let mut last = list.clone();
+        last.extend(b"PK\x06\x06");
+        last.extend(le64(44));
+        last.extend([le16(45), le16(45)].concat());
+        last.extend([le32(1), le32(self.list_disk)].concat());
+        last.extend([le64(1), le64(1), le64(size), le64(0)].concat());
+        last.extend(b"PK\x06\x07");
+        last.extend(le32(self.record_disk));
+        last.extend(le64(list.len() as u64));
+        last.extend(le32(2));
+        last.extend(b"PK\x05\x06");
+        last.extend([le16(1), le16(0xffff), le16(0xffff), le16(0xffff)].concat());
+        last.extend([full, full].concat());
+        last.extend(le16(0));
+        fs::write(dir.join("large.z01"), first).unwrap();
+        fs::write(dir.join("large.zip"), last).unwrap();
+        set_of(&dir.join("large.zip")).unwrap()
+    }
+}
+
+#[test]
+fn a_large_split_zip_is_read_and_a_broken_one_is_not() {
+    let dir = tempfile::tempdir().unwrap();
+    let set = Large::default().write(dir.path());
+    assert_eq!((set.parts.len(), &set.missing), (2, &None));
+    unpack(&set, &Want::default()).unwrap();
+    assert_eq!(fs::read(dir.path().join("large/a.txt")).unwrap(), b"hello");
+
+    let whole = Large::default;
+    for broken in [
+        Large {
+            list_disk: 7,
+            ..whole()
+        },
+        Large {
+            record_disk: 7,
+            ..whole()
+        },
+        Large {
+            list_size: Some(1 << 40),
+            ..whole()
+        },
+        Large {
+            list_size: Some(10),
+            ..whole()
+        },
+        Large {
+            name_len: 60_000,
+            ..whole()
+        },
+        Large {
+            field_len: 60_000,
+            ..whole()
+        },
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let set = broken.write(dir.path());
+        assert!(zipped::open(&set).is_err());
+        assert!(unpack(&set, &Want::default()).is_err());
+        assert_eq!(listing(dir.path()), ["large.z01", "large.zip"]);
+    }
+    // A part that went away since it was listed.
+    let set = Large::default().write(dir.path());
+    fs::remove_file(dir.path().join("large.z01")).unwrap();
+    assert!(zipped::open(&set).is_err());
+}
+
+#[test]
+fn a_zip_with_a_broken_entry_leaves_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let archive = dir.path().join("a.zip");
+    let mut w = zip::ZipWriter::new(fs::File::create(&archive).unwrap());
+    let stored = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    w.start_file("a.txt", stored).unwrap();
+    w.write_all(b"hello").unwrap();
+    w.finish().unwrap();
+    let whole = fs::read(&archive).unwrap();
+    let text = whole.windows(5).position(|w| w == b"hello").unwrap();
+    // Its words, which no longer fit the checksum; then where it begins.
+    for at in [text, 0] {
+        let mut bytes = whole.clone();
+        bytes[at] ^= 1;
+        fs::write(&archive, bytes).unwrap();
+        let failed = run(&archive, &Want::default());
+        assert!(matches!(failed, Err(Why::Damaged(_))), "{failed:?}");
+        assert_eq!(listing(dir.path()), ["a.zip"]);
+    }
+}
+
+#[test]
+fn a_locked_zip_is_said_to_be_locked() {
+    let dir = tempfile::tempdir().unwrap();
+    let archive = dir.path().join("a.zip");
+    make(&archive, Some("kitty"));
+    let info = look(&set_of(&archive).unwrap());
+    assert!(info.locked && !info.damaged);
+}
+
+/// The next try needs an empty folder again: without one there is none.
+#[test]
+fn a_try_that_cannot_be_cleared_ends_the_unpacking() {
+    let dir = tempfile::tempdir().unwrap();
+    let archive = dir.path().join("a.zip");
+    make(&archive, Some("kitty"));
+    let root = dir.path().to_path_buf();
+    let _step = crate::seam::testing::at("unpack-read", dir.path().display(), move |_| {
+        for entry in fs::read_dir(&root).unwrap().flatten() {
+            if entry.path().is_dir() {
+                let _ = fs::remove_dir_all(entry.path());
+            }
+        }
+    });
+    let failed = extract_zip(&archive, &["kitty"]);
+    assert!(matches!(failed, Err(Why::Disk(_))), "{failed:?}");
+}
+
+#[test]
+fn rar_and_7z_past_the_limits_or_cut_short_are_not_unpacked() {
+    let small = out::Limits {
+        total: 1,
+        entries: 1000,
+    };
+    for name in ["plain.rar", "plain.7z"] {
+        let dir = with(&[name]);
+        let set = set_of(&dir.path().join(name)).unwrap();
+        let failed = unpack_within(&set, &Want::default(), small);
+        assert!(matches!(failed, Err(Why::Damaged(_))), "{failed:?}");
+        assert_eq!(listing(dir.path()), [name]);
+    }
+    // Taken for whole though parts are not there.
+    let dir = with(&["split.part1.rar"]);
+    let mut set = set_of(&dir.path().join("split.part1.rar")).unwrap();
+    set.missing = None;
+    assert!(unpack(&set, &Want::default()).is_err());
+    assert_eq!(listing(dir.path()), ["split.part1.rar"]);
+
+    let gone = Set {
+        kind: Kind::SevenZ,
+        split: Split::Numbered,
+        parts: vec![dir.path().join("none.7z.001")],
+        missing: None,
+    };
+    assert!(seven::open(&gone, None).is_err());
+}
+
+#[test]
+fn a_whole_zip_beside_parts_of_its_name_is_on_its_own() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("a.z01"), "left over").unwrap();
+    zip_of(&dir.path().join("a.zip"), &[("x", b"y")]);
+    let set = set_of(&dir.path().join("a.zip")).unwrap();
+    assert_eq!(set.parts, [dir.path().join("a.zip")]);
+    assert_eq!(set.missing, None);
+    // Names that are of no archive make no set.
+    let other = ("x.txt".to_string(), dir.path().join("x.txt"));
+    assert_eq!(set_among("x.txt", std::slice::from_ref(&other)), None);
+    assert_eq!(set_among("a.zip", std::slice::from_ref(&other)), None);
+    assert_eq!(set_in(Path::new(".."), &[]), None);
+}

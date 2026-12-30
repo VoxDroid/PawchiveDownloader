@@ -653,4 +653,30 @@ mod tests {
         assert_eq!(steps(&core), [(Step::Listed, None), (Step::Listed, None)]);
         assert_eq!(core.unpack.status().phase, Phase::Ready);
     }
+
+    #[test]
+    fn a_folder_of_very_many_files_is_looked_at_only_so_far() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_at(dir.path());
+        let full = dir.path().join("full");
+        fs::create_dir(&full).unwrap();
+        for n in 0..=LOOKED_AT {
+            fs::write(full.join(n.to_string()), "").unwrap();
+        }
+        assert!(look_at(&core, &[full]).more);
+    }
+
+    #[test]
+    fn stopped_before_the_first_nothing_is_unpacked() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_at(dir.path());
+        let archive = dir.path().join("in/plain.7z");
+        fixture("plain.7z", &archive);
+        look_at(&core, std::slice::from_ref(&archive));
+        assert!(core.unpack.begin(&[0]));
+        core.unpack.stop();
+        core.unpack.run(&core, None, false, false);
+        assert_eq!(steps(&core), [(Step::Listed, None)]);
+        assert!(!dir.path().join("in/plain").exists());
+    }
 }

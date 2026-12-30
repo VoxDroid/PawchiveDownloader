@@ -587,3 +587,132 @@ async fn only_what_goes_to_a_full_drive_is_held_up() {
         ItemStatus::Pending
     );
 }
+
+/// Pauses the download as soon as an archive of the rig is to be unpacked.
+fn paused_when_unpacking(rig: &Rig, token: &CancellationToken) -> crate::seam::testing::Stepping {
+    let token = token.clone();
+    crate::seam::testing::at("extract", rig.out().display(), move |_| token.cancel())
+}
+
+/// Paused while it unpacks, a download waits and unpacks when it runs again:
+/// one saved just now, and one of a link however it came to be here.
+#[tokio::test]
+async fn a_download_paused_while_it_unpacks_is_not_done() {
+    let rig = rig().await;
+    let i = served(&rig, "set.zip", &zip_bytes(None)).await;
+    unpacking_job(&rig, vec![i], "keep");
+    let token = CancellationToken::new();
+    {
+        let _step = paused_when_unpacking(&rig, &token);
+        let done = run_with(&rig.core, "j", "set.zip", &token).await;
+        assert!(token.is_cancelled() && !done.starts_with("done"), "{done}");
+    }
+
+    rig.serve("/a", &zip_bytes(None)).await;
+    rig.core.settings.write().extract_archives = "keep".into();
+    let url = format!("{}/a", rig.server.uri());
+    // Fetched; recorded as saved; here for a link that does not know it yet.
+    for link in ["x#k", "x#k", "y#k"] {
+        let link = format!("https://mega.nz/folder/{link}");
+        let token = CancellationToken::new();
+        let _step = paused_when_unpacking(&rig, &token);
+        let files = vec![hosted("a.zip", &url)];
+        let done = save_from(&rig, &link, None, files, &token).await;
+        assert!(token.is_cancelled() && !done.starts_with("done"), "{done}");
+    }
+}
+
+#[tokio::test]
+async fn the_password_list_and_notes_of_left_archives_keep_up() {
+    let rig = rig().await;
+    let engine = &rig.core.engine;
+    rig.core.store.refuse("kv");
+    assert!(engine.add_password("new").is_err());
+
+    // Unpacked for another in the meantime, the note goes.
+    let target = rig.out().join("A/set.zip");
+    put(&target, &zip_bytes(None));
+    let mut i = file("set.zip", None);
+    i.status = ItemStatus::Done;
+    i.unpack = vec![Left {
+        path: target.to_string_lossy().into_owned(),
+        why: LeftWhy::Stopped,
+        part: None,
+    }];
+    unpacking_job(&rig, vec![i], "keep");
+    let set = crate::jobs::extract::set_of(&target).unwrap();
+    let want = crate::jobs::extract::Want::default();
+    engine.unpack_in_turn(&set, want).await.unwrap().unwrap();
+    engine.unpack_again("j", "set.zip", None, false).unwrap();
+    through(&rig).await;
+    assert!(left_of(&rig, "set.zip").is_empty());
+
+    // A password that opens it but cannot be kept: unpacked all the same.
+    let locked = rig.out().join("A/shut.zip");
+    put(&locked, &zip_bytes(Some("kitty")));
+    let mut i = file("shut.zip", None);
+    i.unpack = vec![Left {
+        path: locked.to_string_lossy().into_owned(),
+        why: LeftWhy::Locked,
+        part: None,
+    }];
+    engine.state.lock().jobs[0].items[0] = i;
+    let typed = Some("kitty".to_string());
+    engine.unpack_again("j", "shut.zip", typed, true).unwrap();
+    through(&rig).await;
+    assert!(left_of(&rig, "shut.zip").is_empty());
+    assert_eq!(said(&rig, "Could not keep a password"), 1);
+}
+
+#[tokio::test]
+async fn a_file_of_the_wrong_size_and_a_pause_at_a_thumbnail_in_an_archive() {
+    let rig = rig().await;
+    rig.serve("/big", b"far too much").await;
+    rig.on("/lost", ResponseTemplate::new(404)).await;
+    let slow = ResponseTemplate::new(200).set_delay(Duration::from_secs(20));
+    rig.on("/slow", slow).await;
+    let mut item = zip("big.zip", vec![pictured("a.png", "big", "big")]);
+    item.sizes = Some(crate::jobs::filter::Sizes { min: 0, max: 1 });
+    let waits = zip("z.zip", vec![pictured("a.png", "lost", "slow")]);
+    queue(&rig.core, "j", vec![item, waits]);
+    rig.core.engine.state.lock().jobs[0]
+        .options
+        .thumbnail_fallback = true;
+    run(&rig.core, "j", "big.zip").await;
+
+    let token = CancellationToken::new();
+    let pause = token.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        pause.cancel();
+    });
+    let done = run_with(&rig.core, "j", "z.zip", &token).await;
+    assert!(!done.starts_with("done"), "{done}");
+}
+
+#[tokio::test]
+async fn a_thumbnail_that_cannot_be_put_down_is_a_failure() {
+    let rig = rig().await;
+    rig.serve("/small", b"small picture").await;
+    let entry = pictured("a.png", "lost", "small");
+    let mut instead = entry.clone();
+    instead.name = preview_path(&entry.name);
+    instead.preview = true;
+    let source = instead.source.as_mut().unwrap();
+    source.url = source.thumbnail.take();
+    let staging = rig.out();
+    let taken = staged(&staging, &instead, "bin");
+    put(&taken.join("in the way"), b"x");
+    let asked = rig
+        .core
+        .engine
+        .thumbnail_entry(
+            &entry,
+            "https://n1.pawchive.pw/small",
+            &staging,
+            &Progress::new(),
+            &CancellationToken::new(),
+        )
+        .await;
+    assert!(matches!(asked, Err(FetchError::Disk(_))), "{asked:?}");
+}

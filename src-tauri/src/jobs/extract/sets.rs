@@ -464,3 +464,24 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod sizes {
+    use super::*;
+
+    #[test]
+    fn what_a_7z_says_it_is_long_is_read_only_from_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("a.7z.001");
+        assert_eq!(seven_size(&file), None);
+        fs::write(&file, "short").unwrap();
+        assert_eq!(seven_size(&file), None);
+        fs::write(&file, [7; 32]).unwrap();
+        assert_eq!(seven_size(&file), None);
+        let mut head = b"7z\xbc\xaf\x27\x1c".to_vec();
+        head.resize(32, 0xff);
+        fs::write(&file, &head).unwrap();
+        assert_eq!(seven_size(&file), None);
+        assert_eq!(tail(&dir.path().join("none"), 10), None);
+    }
+}

@@ -86,3 +86,21 @@ pub(super) fn unpack(set: &Set, password: Option<&str>, out: &mut Out) -> Result
         })
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn links_are_known_and_dates_only_when_given() {
+        let mut entry = ArchiveEntry {
+            has_windows_attributes: true,
+            windows_attributes: 0o120_000 << 16 | 0x8000,
+            ..Default::default()
+        };
+        assert!(is_link(&entry));
+        entry.windows_attributes = 0o100_000 << 16 | 0x8000;
+        assert!(!is_link(&entry));
+        assert_eq!(changed(&entry), None);
+    }
+}

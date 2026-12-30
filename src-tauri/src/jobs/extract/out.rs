@@ -528,4 +528,96 @@ mod tests {
         assert!(same_content(&gone, &there).is_err());
         assert!(same_content(&there, &gone).is_err());
     }
+
+    fn new(folder: &Path, limits: Limits, want: &Want) -> Out {
+        Out::new(folder, want, limits).unwrap()
+    }
+
+    #[test]
+    fn writing_stops_at_the_limits_and_when_asked() {
+        let dir = tempfile::tempdir().unwrap();
+        let limits = Limits {
+            total: 3,
+            entries: 1,
+        };
+        let mut out = new(&dir.path().join("a"), limits, &Want::default());
+        let mut sink = out.file("one", None).unwrap().unwrap();
+        assert!(sink.write_all(b"12345").is_err());
+        assert!(out.file("two", None).is_err());
+        // The first reason counts.
+        let much = Why::Damaged("the archive unpacks to too much".into());
+        assert_eq!(out.why(), Some(much));
+        out.reset().unwrap();
+        out.folder("..").unwrap();
+        assert!(out.folder("d").is_err());
+        assert_eq!(out.why(), Some(Why::Damaged("too many entries".into())));
+
+        let asked = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let stop = std::sync::Arc::clone(&asked);
+        let want = Want {
+            stop: std::sync::Arc::new(move || stop.load(Ordering::Relaxed)),
+            ..Want::default()
+        };
+        let mut out = new(&dir.path().join("b"), Limits::default(), &want);
+        let mut sink = out.file("one", None).unwrap().unwrap();
+        sink.write_all(b"a").unwrap();
+        asked.store(true, Ordering::Relaxed);
+        assert!(sink.write_all(b"b").is_err());
+        assert_eq!(out.why(), Some(Why::Stopped));
+    }
+
+    #[test]
+    fn what_the_drive_refuses_is_said() {
+        let dir = tempfile::tempdir().unwrap();
+        let taken = dir.path().join("file");
+        fs::write(&taken, "x").unwrap();
+        let under = Out::new(&taken.join("a"), &Want::default(), Limits::default());
+        assert!(matches!(under.err(), Some(Why::Disk(_))));
+
+        // A file that cannot be written to.
+        let mut out = new(&dir.path().join("a"), Limits::default(), &Want::default());
+        let mut sink = out.file("one", None).unwrap().unwrap();
+        sink.file = fs::File::open(&taken).unwrap();
+        assert!(sink.write_all(b"b").is_err());
+        assert!(matches!(out.why(), Some(Why::Disk(_))));
+
+        // What is put together is taken away under it.
+        let mut out = new(&dir.path().join("b"), Limits::default(), &Want::default());
+        fs::remove_dir_all(&out.staging).unwrap();
+        assert!(out.folder("d").is_err());
+        assert!(out.file("one", None).is_err());
+        assert!(matches!(out.finish(), Err(Why::Disk(_))));
+    }
+
+    #[test]
+    fn no_free_name_ends_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("a");
+        fs::create_dir(&folder).unwrap();
+        for n in 0..=500 {
+            fs::write(numbered(&folder.join("d"), n), "").unwrap();
+        }
+        assert!(folders(&folder, Path::new("d")).is_err());
+        // A folder of the archive, and a file in one, that have no place.
+        for (entry, is_folder) in [("d", true), ("d/x", false)] {
+            let mut out = new(&folder, Limits::default(), &Want::default());
+            if is_folder {
+                out.folder(entry).unwrap();
+            } else {
+                out.file(entry, None).unwrap().unwrap();
+            }
+            assert!(matches!(out.finish(), Err(Why::Disk(_))), "{entry}");
+        }
+        // A file that went away before it was put in place.
+        let mut out = new(&folder, Limits::default(), &Want::default());
+        out.file("gone", None).unwrap().unwrap();
+        fs::remove_file(out.staging.join("gone")).unwrap();
+        assert!(matches!(out.finish(), Err(Why::Disk(_))));
+        // More entries of one name than there are numbers.
+        let mut out = new(&dir.path().join("b"), Limits::default(), &Want::default());
+        for _ in 0..500 {
+            out.file("same", None).unwrap().unwrap();
+        }
+        assert!(out.file("same", None).is_err());
+    }
 }
