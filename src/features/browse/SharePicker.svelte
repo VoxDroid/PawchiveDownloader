@@ -91,7 +91,8 @@
     return () => void api.cancelListing(lookup);
   });
 
-  const files = $derived(listing?.files ?? []);
+  // (Read only once there is a listing.)
+  const files = $derived(listing!.files);
   const chosen = $derived(files.filter((f) => picked.has(f.id)));
   const size = $derived(chosen.reduce((sum, f) => sum + (f.size ?? 0), 0));
   /** As the filters would have it: files added to the share later come too. */
@@ -126,8 +127,9 @@
     <form
       class="locked"
       onsubmit={(e) => {
+        // (Without one the button is off, and Enter does nothing.)
         e.preventDefault();
-        if (password) void load(password);
+        void load(password);
       }}
     >
       <p><Icon name="lock" />{t('share.locked')}</p>

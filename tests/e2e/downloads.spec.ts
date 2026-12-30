@@ -755,6 +755,12 @@ test.describe('outside links of a download', () => {
     skipReason: 'browser',
     link: 'https://example.org/wiki/File:Cat.jpg',
   });
+  // One that failed without a word says nothing of a password.
+  const silent = file('silent', 'failed', {
+    kind: 'link',
+    label: 'Mega: mega.nz/file/s',
+    error: null,
+  });
   const files = (page: Page) => page.getByRole('dialog', { name: 'Files' });
   const row = (page: Page, name: string) => files(page).locator('.file').filter({ hasText: name });
   const password = (page: Page) => page.getByRole('dialog', { name: 'Enter password' });
@@ -768,7 +774,7 @@ test.describe('outside links of a download', () => {
     await queue(
       page,
       [job('links', 'failed', { total: 4, failed: 2, skipped: 1, browser: 1 })],
-      [locked, folder, all, browser, webPage],
+      [locked, folder, all, browser, webPage, silent],
     );
   });
 
@@ -777,6 +783,9 @@ test.describe('outside links of a download', () => {
     await expect(card(page, 'links')).not.toContainText('1 skipped');
     await show(page, 'links').click();
     await expect(item(page, 'gofile.io')).toContainText('Needs a web browser');
+    await expect(
+      item(page, 'mega.nz/file/s').getByRole('button', { name: 'Enter password' }),
+    ).toHaveCount(0);
     await item(page, 'gofile.io').getByRole('button', { name: 'Open in your browser' }).click();
     expect(await page.evaluate(() => (window as unknown as { opened: string[] }).opened)).toEqual([
       'https://gofile.io/d/a',
