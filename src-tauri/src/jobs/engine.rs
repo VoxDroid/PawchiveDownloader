@@ -9741,9 +9741,13 @@ mod tests {
             core.engine.skip_file("j", "l", "slow");
         });
         let files = listing(vec![file("good"), file("taken"), file("slow")]);
-        assert!(save_of(&rig, "j", files)
-            .await
-            .starts_with("failed Network"));
+        // (What Mega has taken down stays so: not asked about for a while.)
+        let said = save_of(&rig, "j", files).await;
+        assert_eq!(said, "failed Host(\"access denied\")");
+        assert!(rig
+            .core
+            .store
+            .has_link("patreon:7:1", "https://mega.nz/file/x#k"));
         stop.await.unwrap();
         use FileState::{Done, Failed, LeftOut};
         assert_eq!(states(&rig, "j"), [Done, Failed, LeftOut]);
