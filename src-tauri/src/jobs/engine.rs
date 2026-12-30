@@ -3435,6 +3435,10 @@ impl Engine {
                 self.tell_file(me, i, FileState::LeftOut, None);
                 continue;
             }
+            // Of Dropbox and plain links no size is told either, so nothing says
+            // that what was saved before is what the link holds now: asked for
+            // again, or to be replaced, it is fetched.
+            let anew = !lasting && f.size.is_none() && (replace || !options.skip_downloaded);
             // Saved before, under this post or another, and still there: one
             // that was deleted is downloaded again.
             let ident = (!f.id.is_empty()).then(|| format!("{host_name}:{}", f.id));
@@ -3444,6 +3448,11 @@ impl Engine {
                 .map(|id| self.store.outside_places(id))
                 .unwrap_or_default();
             places.retain(|p| still_holds(p, f.size));
+            // (What this download saved itself counts all the same.)
+            let mut before = Vec::new();
+            if anew {
+                (before, places) = places.into_iter().partition(|p| p.at < since);
+            }
             let here = places
                 .iter()
                 .find(|p| Path::new(&p.path).starts_with(&folder));
@@ -3478,6 +3487,7 @@ impl Engine {
             // to it is the setting for files that exist.
             let mut there = None;
             let mut theirs_stays = false;
+            let listed_as = folder.join(&relative);
             let relative = (0..10_000)
                 .map(|n| super::transfer::numbered(Path::new(&relative), n))
                 .find(|p| {
@@ -3513,6 +3523,7 @@ impl Engine {
                         // that is named like the archive.)
                         let earlier = || {
                             !item.force
+                                && !anew
                                 && others.is_empty()
                                 && self.store.owner_of(&full) == Some(owner(item))
                                 && self.store.texts_of(&post).contains("outside")
@@ -3526,7 +3537,7 @@ impl Engine {
                     };
                     let saved = || {
                         let mine = state.hosted.get(me);
-                        !replace || mine.is_some_and(|m| m.contains(&fold(&full)))
+                        !(replace || anew) || mine.is_some_and(|m| m.contains(&fold(&full)))
                     };
                     let same = meta.is_file()
                         && others.is_empty()
@@ -3536,7 +3547,7 @@ impl Engine {
                         there = Some(meta.len());
                     } else if whose == Whose::Unknown {
                         return false;
-                    } else if skip && meta.is_file() {
+                    } else if skip && !anew && meta.is_file() {
                         theirs_stays = true;
                     }
                     let take = theirs_stays || there.is_some() || (replace && meta.is_file());
@@ -3713,6 +3724,26 @@ impl Engine {
                             break;
                         }
                     }
+                }
+            }
+            // Fetched again only to find the same: the one there stays, and no
+            // copy is made beside it.
+            if anew && !replace {
+                let mut kept = None;
+                let before = before.iter().map(|p| PathBuf::from(&p.path));
+                for path in before.chain([listed_as]) {
+                    if path.starts_with(&folder) && same_content(&path, &part).await {
+                        kept = Some(path);
+                        break;
+                    }
+                }
+                if let Some(path) = kept {
+                    let _ = tokio::fs::remove_file(&part).await;
+                    self.note_outside(&post, link, ident.as_deref(), &path, bytes, now_ms());
+                    self.tell_file(me, i, FileState::Saved, None);
+                    done += bytes;
+                    (failing, refusals) = (0, 0);
+                    continue;
                 }
             }
             if let Some(key) = f.mega.clone() {
@@ -8744,6 +8775,101 @@ mod tests {
         rig.core.engine.state.lock().jobs[2].created_at = now_ms() + 1000;
         assert_eq!(save_of(&rig, "3", files()).await, "done 7");
         assert!(there(&rig, "A/p3/Links/b.zip"));
+    }
+
+    /// Of a Dropbox or plain link no size is told: asked for again, or to be
+    /// replaced, what was saved before says nothing and the file is fetched.
+    #[tokio::test]
+    async fn a_file_without_a_size_is_fetched_when_asked_for_again() {
+        let link = "https://www.dropbox.com/scl/fi/a/b.bin?rlkey=k";
+        for action in [
+            ConflictAction::Skip,
+            ConflictAction::Uniquify,
+            ConflictAction::Overwrite,
+        ] {
+            let rig = rig().await;
+            rig.core.settings.write().conflict_action = action;
+            let overwrite = action == ConflictAction::Overwrite;
+            let files = || listing(vec![shared(&rig, "b.bin", "b", "/f")]);
+            let at = |name: &str| rig.out().join("A/p1/Links").join(name);
+            let ask = |job: &'static str, again: bool| {
+                queue(&rig.core, job, vec![link_item_of("1", link)]);
+                let mut state = rig.core.engine.state.lock();
+                let job = state.jobs.iter_mut().find(|j| j.id == job).unwrap();
+                job.created_at = now_ms() + 1;
+                job.options.skip_downloaded = !again;
+            };
+            // Each step a millisecond after the one before.
+            let later = || std::thread::sleep(Duration::from_millis(3));
+            rig.serve("/f", b"old").await;
+            ask("first", false);
+            assert_eq!(save_of(&rig, "first", files()).await, "done 3");
+            // Asked for again while the link holds the same: no second file.
+            later();
+            ask("same", true);
+            assert_eq!(save_of(&rig, "same", files()).await, "done 3");
+            assert_eq!(rig.server.received_requests().await.unwrap().len(), 2);
+            assert_eq!(files_in(&at("")), 1, "{action:?}");
+            rig.server.reset().await;
+            rig.serve("/f", b"newer").await;
+            later();
+            ask("again", true);
+            assert_eq!(save_of(&rig, "again", files()).await, "done 5");
+            let now = saved(&at(""));
+            let expected = match overwrite {
+                true => pairs(&[("b.bin", "newer")]),
+                false => pairs(&[("b (1).bin", "newer"), ("b.bin", "old")]),
+            };
+            assert_eq!(now, expected, "{action:?}");
+            // Another try of the same download asks for nothing.
+            rig.server.reset().await;
+            assert_eq!(save_of(&rig, "again", files()).await, "done 5");
+            assert_eq!(saved(&at("")), expected, "{action:?}");
+            // A download that skips what it has keeps it, but with
+            // "Overwrite" the file is fetched.
+            rig.serve("/f", b"newest!").await;
+            later();
+            ask("plain", false);
+            let told = save_of(&rig, "plain", files()).await;
+            let requests = rig.server.received_requests().await.unwrap().len();
+            assert_eq!(requests, usize::from(overwrite), "{action:?}");
+            assert_eq!(told, if overwrite { "done 7" } else { "done 5" });
+        }
+    }
+
+    /// An unpacked and deleted Dropbox folder is fetched again when asked
+    /// for, also when an earlier version had noted it.
+    #[tokio::test]
+    async fn an_unpacked_dropbox_folder_is_fetched_when_asked_for_again() {
+        let rig = rig().await;
+        let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let options = zip::write::SimpleFileOptions::default();
+        writer.start_file("x.txt", options).unwrap();
+        std::io::Write::write_all(&mut writer, b"x").unwrap();
+        let body = writer.finish().unwrap().into_inner();
+        rig.serve("/f", &body).await;
+        rig.core.settings.write().extract_archives = "delete".into();
+        let link = "https://www.dropbox.com/scl/fo/a/b?rlkey=k";
+        let files = || listing(vec![shared(&rig, "b.zip", "folder", "/f")]);
+        let ask = |job: &str| {
+            queue(&rig.core, job, vec![link_item_of("1", link)]);
+            let mut state = rig.core.engine.state.lock();
+            let job = state.jobs.iter_mut().find(|j| j.id == job).unwrap();
+            job.created_at = now_ms() + 1;
+            job.options.extract_archives = "delete".into();
+            job.options.skip_downloaded = false;
+        };
+        ask("first");
+        assert!(save_of(&rig, "first", files()).await.starts_with("done"));
+        assert!(there(&rig, "A/p1/Links/b/x.txt"));
+        rig.core
+            .store
+            .record_texts("patreon:7:1", &["outside"])
+            .unwrap();
+        std::thread::sleep(Duration::from_millis(3));
+        ask("again");
+        assert!(save_of(&rig, "again", files()).await.starts_with("done"));
+        assert_eq!(rig.server.received_requests().await.unwrap().len(), 2);
     }
 
     /// Posts whose own files are all there still fetch what is gone of their
