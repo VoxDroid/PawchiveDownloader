@@ -916,7 +916,9 @@ pub fn describe(error: &reqwest::Error) -> String {
         "connection dropped".into()
     } else {
         let text = error.to_string();
-        text.split(": ").last().unwrap_or(&text).to_string()
+        // (Without the address, which can hold a key.)
+        let text = text.split(" for url (").next().unwrap_or(&text);
+        text.split(": ").last().unwrap_or(text).to_string()
     }
 }
 
@@ -1628,6 +1630,10 @@ mod tests {
         assert_eq!(describe(&body.unwrap_err()), "connection dropped");
         let bad = http.get("nonsense").send().await;
         assert_eq!(describe(&bad.unwrap_err()), "builder error");
+        // The address, with the key that may be in it, is never part of it.
+        let ftp = http.get("ftp://127.0.0.1/a?key=secret").send().await;
+        let why = describe(&ftp.unwrap_err());
+        assert!(!why.contains("secret"), "{why}");
     }
 }
 

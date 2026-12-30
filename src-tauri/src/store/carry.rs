@@ -249,7 +249,9 @@ fn files_at<'a>(dir: &Path, mut places: Vec<Place<'a>>) -> HashMap<Place<'a>, Op
                                 Some(size) => folders.size_of(&path) == Some(size),
                                 None => folders.has_saved(&path),
                             };
-                        let path = there.then(|| path.to_string_lossy().into_owned());
+                        // (Spelled as the app notes paths, or what looks
+                        // for one later would miss it.)
+                        let path = there.then(|| super::native(&path.to_string_lossy()));
                         ((place, size), path)
                     });
                     found.collect::<Vec<_>>()
@@ -660,10 +662,13 @@ impl Store {
             }
         }
         // Posts with a file that is here, and posts with one that is not, nor
-        // the same at another place.
+        // the same at another place, or with one of their links that is not.
         let here: HashSet<&str> = files.iter().map(|(_, post)| *post).collect();
         let lacks = all().filter(|f| !files.contains(&(&*f.1, &*f.2)));
-        let missing: HashSet<&str> = lacks.map(|f| &*f.2).collect();
+        let unlinked = rows.outside.iter();
+        let unlinked = unlinked.filter(|f| shared[&(&*f.0, f.3)].is_none());
+        let missing = lacks.map(|f| &*f.2).chain(unlinked.map(|f| &*f.1));
+        let missing: HashSet<&str> = missing.collect();
         let whole = done.found == done.files;
         // (A post with no file named has them under others, or none.)
         let takes = |key: &str| {
@@ -712,6 +717,8 @@ fn restore_outside(
         "INSERT OR REPLACE INTO outside (post, file, path, size, at, mark, until, link)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
     )?;
+    // Whose a file is comes along; what a newer note says stays.
+    let mut own = conn.prepare("INSERT OR IGNORE INTO names (path, post) VALUES (?1, ?2)")?;
     let mut lacking: HashSet<&str> = HashSet::new();
     for OutsideRow(place, post, file, there, size, at, link) in &rows.outside {
         let Some(path) = &found[&(&**place, *there)] else {
@@ -720,6 +727,10 @@ fn restore_outside(
         };
         if PostRef::from_key(post).is_none() || file.is_empty() || file.starts_with("link:") {
             continue;
+        }
+        // (A name that was only in the way is the other file's.)
+        if !file.starts_with("kept:") && !link.is_empty() {
+            own.execute([&fold_path(Path::new(path)), &**link])?;
         }
         let old: Option<String> = known
             .query_row([&**post, &**file], |r| r.get(0))
@@ -1099,6 +1110,57 @@ mod tests {
         other.record_link(A, "l", "", 0, 9).unwrap();
         assert!(other.outside_places("Mega:2").is_empty());
         assert_eq!(other.outside_places("Mega:1").len(), 1);
+    }
+
+    /// What is restored of outside files is spelled as the app spells paths
+    /// and says whose each is, never over a newer word; a post that lacks one
+    /// is not told as downloaded.
+    #[test]
+    fn a_restored_outside_file_is_found_and_has_its_link() {
+        let dir = tempfile::tempdir().unwrap();
+        let old = dir.path().join("old");
+        let store = Store::in_memory();
+        let note = |post: &str, file: &str, name: &str| {
+            put(&old.join(name));
+            store
+                .record_outside(post, "l", file, &old.join(name), 1, 7)
+                .unwrap();
+        };
+        note(A, "Mega:1", "Links/a.bin");
+        note(B, "Mega:2", "Links/b.bin");
+        put(&old.join("c.bin"));
+        store
+            .record_kept(A, "l", "Mega:3", &old.join("c.bin"), 5, 7)
+            .unwrap();
+        for post in [A, B] {
+            store.record_texts(post, &["outside"]).unwrap();
+            store.record_post(post, "T", 6).unwrap();
+        }
+        let mut out = Vec::new();
+        store
+            .write_library(old.to_str().unwrap(), &mut out)
+            .unwrap();
+        let text = String::from_utf8(out).unwrap();
+        let new = dir.path().join("new");
+        for name in ["Links/a.bin", "c.bin"] {
+            put(&new.join(name));
+        }
+        // (A folder written with the other slash.)
+        let slashed = PathBuf::from(new.to_string_lossy().replace('\\', "/"));
+        let other = Store::in_memory();
+        restore(&other, &text, &slashed);
+        let at = new.join("Links").join("a.bin");
+        let places = other.outside_places("Mega:1");
+        assert_eq!(places[0].path, at.to_string_lossy());
+        let link = Some(super::super::outside::link_row("l"));
+        assert_eq!(other.owner_of(&at), link);
+        // (The name that was in the way is the other file's.)
+        assert_eq!(other.owner_of(&new.join("c.bin")), None);
+        let known = other.known_posts(&[A.into(), B.into()]);
+        assert_eq!(known, HashSet::from([A.to_string()]));
+        other.own(&at, "patreon:7:9").unwrap();
+        restore(&other, &text, &slashed);
+        assert_eq!(other.owner_of(&at).as_deref(), Some("patreon:7:9"));
     }
 
     #[test]
@@ -1598,9 +1660,11 @@ mod tests {
                 assert!(written.is_err(), "{table} {wrong}");
             }
         }
-        let columns = ["post", "file", "path", "size", "mark", "until", "at"];
-        let of_a_file = ("'a'", ["post", "file", "path", "size", "at"]);
-        let of_a_link = ("''", ["post", "file", "mark", "until", "at"]);
+        let columns = [
+            "post", "file", "path", "size", "mark", "until", "at", "link",
+        ];
+        let of_a_file = ("'a'", &["post", "file", "path", "size", "at", "link"][..]);
+        let of_a_link = ("''", &["post", "file", "mark", "until", "at"][..]);
         for (path, read) in [of_a_file, of_a_link] {
             for wrong in 0..=read.len() {
                 let store = Store::in_memory();
@@ -1622,6 +1686,10 @@ mod tests {
                 assert!(written.is_err(), "outside {path} {wrong}");
             }
         }
+        // Only the list of the links that are through cannot be asked for.
+        let store = Store::in_memory();
+        store.sql("ALTER TABLE outside DROP COLUMN mark");
+        assert!(store.write_library("/d", &mut Vec::new()).is_err());
         // Whose a name is cannot be read.
         let store = Store::in_memory();
         store.record_file("h", A, "/d/a.png", 1).unwrap();
@@ -1668,6 +1736,15 @@ mod tests {
         }
         let marks = format!("{{\"posts\":[[\"{A}\",\"T\",1]]}}");
         assert!(restored("DROP TABLE posts", &marks).is_err());
+
+        // Whose a restored outside file is cannot be noted.
+        let text = format!("{{\"outside\":[[\"a.png\",\"{A}\",\"f\",1,1,1,\"link:x\"]]}}");
+        for what in [
+            "DROP TABLE names",
+            "CREATE TRIGGER taken BEFORE INSERT ON names BEGIN SELECT RAISE(ABORT, 'no'); END",
+        ] {
+            assert!(restored(what, &text).is_err(), "{what}");
+        }
 
         // The record of outside links: gone, without the columns of a link,
         // with a row that cannot be read, or taking no more.

@@ -2145,7 +2145,11 @@ pub fn undo(core: &Core, progress: impl Fn(u32)) -> Result<Report, String> {
             // (Not undone any more, which the log must say first.)
             let mut on = || {
                 let _ = write_line(&mut marks, &Back::Undo(k));
-                move_file(&line.to, &lines[k].to).is_ok()
+                move_file(&line.to, &lines[k].to)
+                    .map(|()| {
+                        let _ = core.store.move_copy(&line.to, &lines[k].to);
+                    })
+                    .is_ok()
             };
             if done_at[k] && on() {
                 taken_back(&mut done_at, &mut report);
@@ -2157,6 +2161,7 @@ pub fn undo(core: &Core, progress: impl Fn(u32)) -> Result<Report, String> {
             // Neither back nor on: it goes next to its own name, and undo
             // takes it there later.
             if let Some(landed) = move_near(&line.to, &line.from, 1, &move_file) {
+                let _ = core.store.move_copy(&line.to, &landed);
                 taken_back(&mut done_at, &mut report);
                 let rescued = Logged {
                     to: landed.clone(),
@@ -2213,7 +2218,7 @@ pub fn undo(core: &Core, progress: impl Fn(u32)) -> Result<Report, String> {
     let (unmarked, still): (Vec<String>, Vec<String>) = marked
         .into_iter()
         .partition(|post| back_posts.contains(post.as_str()));
-    let _ = core.store.forget_files(&[], &unmarked);
+    let _ = core.store.unmark_posts(&unmarked);
     // The folders the run made go again, once empty; innermost first.
     made.sort_by_key(|d| std::cmp::Reverse(d.components().count()));
     made.dedup();
@@ -5840,7 +5845,18 @@ mod tests {
         let path_of = |bytes: &[u8]| core.store.path_of(&sha(bytes)).map(PathBuf::from);
         assert_eq!(path_of(b"one"), Some(out.join("Posts").join("1.png")));
         assert_eq!(path_of(b"two"), Some(out.join("Posts").join("2.png")));
+        // What was saved from a link of the second post is not undone.
+        let linked = out.join("linked.bin");
+        write(&linked, b"linked");
+        core.store
+            .record_outside("patreon:7:2", "l", "Mega:1", &linked, 6, 1)
+            .unwrap();
+        core.store
+            .record_link("patreon:7:2", "l", "", 0, 1)
+            .unwrap();
         Organizer::start_undo(&core).unwrap().await;
+        let link = "l".to_string();
+        assert!(core.store.outside_complete("patreon:7:2", &[&link], "", 0));
         assert!(out.join("old/second.png").exists());
         assert_eq!(path_of(b"one"), Some(out.join("Posts").join("1.png")));
         assert_eq!(path_of(b"two"), None);
@@ -6458,7 +6474,12 @@ mod tests {
         assert!(core.organizer.status(&core.data_dir).undo.is_some());
         // Another file has its name by now: it goes next to it.
         write(&a, b"moved in");
+        core.store
+            .record_outside("patreon:7:1", "l", "Mega:1", &aside, 4, 1)
+            .unwrap();
         let report = undo(&core, |_| {}).unwrap();
+        let noted = &core.store.outside_places("Mega:1")[0].path;
+        assert_eq!(*noted, text_of(&root.join("a (1).png")));
         assert_eq!(report.failed.len(), 1, "{report:?}");
         assert_eq!(std::fs::read(&a).unwrap(), b"moved in");
         assert_eq!(std::fs::read(root.join("a (1).png")).unwrap(), b"mine");
@@ -6490,6 +6511,37 @@ mod tests {
         assert_eq!(std::fs::read(&a).unwrap(), b"two");
         assert_eq!(std::fs::read(&t).unwrap(), b"one");
         assert!(!b.exists());
+    }
+
+    /// A file of a link that undo sends on again after all is noted where it
+    /// ends up.
+    #[test]
+    fn what_is_noted_of_a_linked_file_follows_a_step_taken_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_in(dir.path());
+        let root = dir.path().join("files");
+        let [a, aside, b] = ["a.png", "a.png.organize-swap", "b.png"].map(|n| root.join(n));
+        write(&b, b"mine");
+        let logs = logs_dir(&core.data_dir);
+        std::fs::create_dir_all(&logs).unwrap();
+        let mut file = new_log(&logs.join("1.jsonl"), &[&root]).unwrap();
+        for (from, to, hop) in [(&a, &aside, true), (&aside, &b, false)] {
+            let mut m = step(from, to);
+            m.hop = hop;
+            m.size = 4;
+            m.modified = modified_ms(&std::fs::metadata(&b).unwrap());
+            write_line(&mut file, &Logged::of(&m, to, None, Vec::new())).unwrap();
+        }
+        drop(file);
+        core.store
+            .record_outside("patreon:7:1", "l", "Mega:1", &b, 4, 1)
+            .unwrap();
+        // Another file has its first name by now.
+        write(&a, b"moved in");
+        let report = undo(&core, |_| {}).unwrap();
+        assert_eq!(report.failed.len(), 1, "{report:?}");
+        assert_eq!(std::fs::read(&b).unwrap(), b"mine");
+        assert_eq!(core.store.outside_places("Mega:1")[0].path, text_of(&b));
     }
 
     /// Windows folders can be told to tell names apart by case (WSL does).

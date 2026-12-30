@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 use parking_lot::Mutex;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use tokio_util::sync::CancellationToken;
 use url::Url;
 
@@ -530,7 +531,8 @@ async fn list_at(
         Host::Pixeldrain => pixeldrain(at, http, &url, cancel).await,
         Host::Mediafire => Ok(one(mediafire(http, &url, cancel).await?)),
         Host::Direct => Ok(one(HostFile {
-            id: link.to_string(),
+            // (Not the address: it can hold a password, and this is noted.)
+            id: hex::encode(Sha256::digest(link.as_bytes())),
             name: last_segment(&url),
             url: link.to_string(),
             ..HostFile::default()

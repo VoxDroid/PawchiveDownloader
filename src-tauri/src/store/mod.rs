@@ -477,9 +477,20 @@ impl Store {
     pub fn move_copy(&self, from: &Path, to: &Path) -> Result<()> {
         let conn = self.conn.lock();
         let paths = [from, to].map(|p| native(&p.to_string_lossy()));
-        for table in ["file_copies", "outside"] {
-            let update = format!("UPDATE OR REPLACE {table} SET path = ?2 WHERE path = ?1");
-            conn.execute(&update, paths.clone()).map_err(err)?;
+        let update = "UPDATE OR REPLACE file_copies SET path = ?2 WHERE path = ?1";
+        conn.execute(update, paths.clone()).map_err(err)?;
+        // An outside file may be noted in another spelling: where case does
+        // not tell files apart, that is this one too.
+        let [from, to] = paths;
+        let sql = "SELECT DISTINCT path FROM outside WHERE path = ?1 COLLATE NOCASE";
+        let noted = conn.prepare_cached(sql).and_then(|mut s| {
+            let rows = s.query_map([&from], |r| r.get::<_, String>(0));
+            rows.map(|rows| rows.filter_map(|r| r.ok()).collect::<Vec<_>>())
+        });
+        let same = |p: &&String| fold_path(Path::new(p)) == fold_path(Path::new(&from));
+        for noted in noted.map_err(err)?.iter().filter(same) {
+            let update = "UPDATE OR REPLACE outside SET path = ?2 WHERE path = ?1";
+            conn.execute(update, [noted, &to]).map_err(err)?;
         }
         Ok(())
     }
@@ -546,6 +557,10 @@ impl Store {
     pub fn forget_files_at(&self, path: &Path) -> Result<()> {
         let conn = self.conn.lock();
         let path = path.to_string_lossy();
+        // (A link with a file that is not noted any more is not through.)
+        let links = "DELETE FROM outside WHERE (post, file) IN
+                     (SELECT post, link FROM outside WHERE path IN (?1, ?2))";
+        conn.execute(links, [&*path, &native(&path)]).map_err(err)?;
         for table in ["files", "file_copies", "outside"] {
             let forget = format!("DELETE FROM {table} WHERE path IN (?1, ?2)");
             conn.execute(&forget, [&*path, &native(&path)])
@@ -813,7 +828,14 @@ impl Store {
     /// their creators counts as complete then.
     pub fn forget_files(&self, hashes: &[String], posts: &[String]) -> Result<()> {
         let hashes = hashes.iter().map(String::as_str);
-        self.forget(&["DELETE FROM files WHERE hash = ?1"], hashes, posts, false)
+        let what = ["DELETE FROM files WHERE hash = ?1"];
+        self.forget(&what, hashes, posts, false, true)
+    }
+
+    /// Takes back the "downloaded" mark of some posts (an Organize run was
+    /// undone). What is noted of their outside files still holds.
+    pub fn unmark_posts(&self, posts: &[String]) -> Result<()> {
+        self.forget(&[], [], posts, false, false)
     }
 
     /// The same for all that is saved at a path (as it was written down, maybe
@@ -826,7 +848,9 @@ impl Store {
         // (Texts are in an archive, but beside a file, where they stay.)
         let archive = |p: &String| p.ends_with(".zip") || p.ends_with(".cbz");
         let texts_stay = !paths.iter().any(archive);
-        self.forget(&all, paths.iter().map(String::as_str), posts, texts_stay)
+        // (One file of a post says nothing of those behind its links.)
+        let paths = paths.iter().map(String::as_str);
+        self.forget(&all, paths, posts, texts_stay, false)
     }
 
     /// All of it or nothing.
@@ -836,6 +860,7 @@ impl Store {
         of: impl IntoIterator<Item = &'a str>,
         posts: &[String],
         texts_stay: bool,
+        links_too: bool,
     ) -> Result<()> {
         let mut conn = self.conn.lock();
         let tx = conn.transaction().map_err(err)?;
@@ -872,8 +897,10 @@ impl Store {
                 .map_err(err)?;
             for k in posts {
                 marks.execute([k]).map_err(err)?;
-                tx.execute("DELETE FROM outside WHERE post = ?1", [k])
-                    .map_err(err)?;
+                if links_too {
+                    tx.execute("DELETE FROM outside WHERE post = ?1", [k])
+                        .map_err(err)?;
+                }
                 if let Some(p) = PostRef::from_key(k) {
                     let of = serde_json::json!([p.service, p.creator_id]).to_string();
                     let of = format!("whole:{},", of.trim_end_matches(']'));

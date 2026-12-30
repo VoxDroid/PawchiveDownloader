@@ -10,6 +10,10 @@
 //! and not to be asked about again; its path is empty. Its `mark` stands for
 //! the filters or picks that left files out (empty when none were), and
 //! `until` is when to look again after all (0: not by itself).
+//!
+//! One whose `file` starts with `kept:` says that a file of the link was not
+//! fetched because another has its name, the one at its path. It is no place
+//! the file is at, only why the link is looked at again once that is gone.
 
 use std::path::Path;
 
@@ -49,15 +53,37 @@ impl Store {
         // (By the path as each was noted: where case tells names apart,
         // another spelling is another file.)
         for (other, noted) in self.noted_at(Path::new(&path), file) {
-            self.conn
-                .lock()
-                .execute(
+            let conn = self.conn.lock();
+            // (A link with a file that is not noted any more is not through.)
+            conn.execute(
+                "DELETE FROM outside WHERE (post, file) IN
+                 (SELECT post, link FROM outside WHERE path = ?1 AND file = ?2)",
+                [&noted, &other],
+            )
+            .and_then(|_| {
+                conn.execute(
                     "DELETE FROM outside WHERE path = ?1 AND file = ?2",
                     [&noted, &other],
                 )
-                .map_err(err)?;
+            })
+            .map_err(err)?;
         }
         self.put_outside(post, file, &path, size, at, "", 0, &link_row(link))
+    }
+
+    /// Notes that a file of a post's link was left out because another file
+    /// has its name, at `path`. What is noted there stays.
+    pub fn record_kept(
+        &self,
+        post: &str,
+        link: &str,
+        file: &str,
+        path: &Path,
+        size: u64,
+        at: i64,
+    ) -> Result<()> {
+        let (file, path) = (format!("kept:{file}"), native(&path.to_string_lossy()));
+        self.put_outside(post, &file, &path, size, at, "", 0, &link_row(link))
     }
 
     /// The other files that are noted as saved at `path`.
@@ -70,7 +96,8 @@ impl Store {
     fn noted_at(&self, path: &Path, file: &str) -> Vec<(String, String)> {
         let path = native(&path.to_string_lossy());
         let conn = self.conn.lock();
-        let sql = "SELECT file, path FROM outside WHERE path = ?1 COLLATE NOCASE AND file <> ?2";
+        let sql = "SELECT file, path FROM outside WHERE path = ?1 COLLATE NOCASE AND file <> ?2
+                   AND file NOT LIKE 'kept:%'";
         // (The path matched as text: it can be read.)
         let row = |r: &rusqlite::Row| {
             let noted = r.get::<_, String>(1).unwrap_or_default();
@@ -130,6 +157,19 @@ impl Store {
             rows.map(|rows| rows.filter_map(|r| r.ok()).collect())
         });
         found.unwrap_or_default()
+    }
+
+    /// Whether a file noted of any link of a post is not there any more.
+    pub fn lost_outside(&self, post: &str) -> bool {
+        let conn = self.conn.lock();
+        let sql = "SELECT path FROM outside WHERE post = ?1 AND path <> ''";
+        let gone =
+            |path: rusqlite::Result<String>| path.is_ok_and(|path| !is_there(Path::new(&path)));
+        let lost = conn.prepare_cached(sql).and_then(|mut s| {
+            let rows = s.query_map([post], |r| r.get(0));
+            rows.map(|mut rows| rows.any(gone))
+        });
+        lost.unwrap_or(false)
     }
 
     /// Takes back what was noted of a link: it is being looked at anew.
@@ -275,6 +315,19 @@ mod tests {
             store.sql(&format!("UPDATE outside SET {column} = x'00'"));
             assert!(store.outside_places("f").is_empty(), "{column}");
         }
+        // Nor of a file of a link.
+        for column in ["file", "path"] {
+            store
+                .record_outside("patreon:7:1", "l", "f", old, 1, 1)
+                .unwrap();
+            assert!(store.has_link_files("patreon:7:1", "l"));
+            store.sql(&format!("UPDATE outside SET {column} = x'00'"));
+            assert!(!store.has_link_files("patreon:7:1", "l"), "{column}");
+            store.sql("DELETE FROM outside");
+        }
+        store
+            .record_outside("patreon:7:1", "l", "f", old, 1, 1)
+            .unwrap();
         store.refuse("outside");
         assert!(store.record_link("patreon:7:1", "l", "", 0, 1).is_err());
         for what in ["INSERT", "UPDATE", "DELETE"] {
@@ -296,6 +349,17 @@ mod tests {
             .is_err());
         assert!(store.move_copy(old, new).is_err());
         assert!(store.forget_files(&[], &["patreon:7:1".into()]).is_err());
+        // Nor can a copy be told its new place, or an outside file looked for.
+        let store = Store::in_memory();
+        store
+            .record_copy("h", "patreon:7:1", &old.to_string_lossy(), 1)
+            .unwrap();
+        store.refuse_updates("file_copies");
+        assert!(store.move_copy(old, new).is_err());
+        let store = Store::in_memory();
+        store.break_reads("outside", true);
+        assert!(store.move_copy(old, new).is_err());
+        assert!(!store.lost_outside("patreon:7:1"));
     }
 
     #[test]
@@ -315,6 +379,13 @@ mod tests {
         store.move_copy(old, new).unwrap();
         let moved = native(&new.to_string_lossy());
         assert_eq!(paths("f"), std::slice::from_ref(&moved));
+        // Named in another spelling: the same file on Windows and macOS.
+        let (spelled, on) = (Path::new("/d/B.png"), Path::new("/d/c.png"));
+        store.move_copy(spelled, on).unwrap();
+        let any_case = cfg!(any(windows, target_os = "macos", target_os = "android"));
+        let at = if any_case { on } else { new };
+        assert_eq!(paths("f"), [native(&at.to_string_lossy())]);
+        store.move_copy(at, new).unwrap();
         // Known on another site as the same creator's.
         store.copy_marks("patreon:7", "patreon@kemono:7").unwrap();
         assert_eq!(paths("f").len(), 2);
@@ -322,6 +393,9 @@ mod tests {
         store.forget_files_at(Path::new(&moved)).unwrap();
         assert!(paths("f").is_empty() && paths("g").len() == 2);
         note("patreon:7:1", "f", old);
+        // A damaged file of the post set aside says nothing of its links.
+        store.forget_saved(&[], &["patreon:7:1".into()]).unwrap();
+        assert_eq!(paths("f").len(), 1);
         store.forget_files(&[], &["patreon:7:1".into()]).unwrap();
         assert!(paths("f").is_empty());
         assert_eq!(paths("g").len(), 2);
@@ -347,6 +421,39 @@ mod tests {
         assert!(through("", 99) && !through("", 100));
         store.forget_link(post, &link).unwrap();
         assert!(!store.has_link(post, &link) && !through("", 1));
+    }
+
+    /// A link one of whose files another took the place of, or that was
+    /// forgotten, is not through any more.
+    #[test]
+    fn a_link_is_not_through_once_a_note_of_its_files_is_taken_out() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("pack.zip");
+        std::fs::write(&path, b"abc").unwrap();
+        let store = Store::in_memory();
+        let link = "l".to_string();
+        let (first, second) = ("patreon:7:1", "patreon:7:2");
+        let through = |post: &str| store.outside_complete(post, &[&link], "", 0);
+        let had = |post: &str, file: &str| {
+            store
+                .record_outside(post, &link, file, &path, 3, 1)
+                .unwrap();
+            store.record_link(post, &link, "", 0, 1).unwrap();
+        };
+        had(first, "Mega:h1");
+        had(second, "Mega:h1");
+        assert!(through(first) && through(second));
+        // The first fetched a new upload over it.
+        had(first, "Mega:h2");
+        assert!(through(first) && !through(second));
+        // Something else took the name.
+        had(second, "Mega:h2");
+        store.forget_files_at(&path).unwrap();
+        assert!(!through(first) && !through(second));
+        // What cannot be taken out is told.
+        had(first, "Mega:h1");
+        store.refuse_updates("outside");
+        assert!(store.forget_files_at(&path).is_err());
     }
 
     #[test]

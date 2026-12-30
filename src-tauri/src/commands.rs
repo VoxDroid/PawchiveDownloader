@@ -3642,7 +3642,9 @@ mod tests {
         let files = rig.ok("item_files", args.clone());
         assert_eq!(files[0]["state"], "done");
         assert_eq!(files[0]["skipped"], false);
-        let one = json!({ "jobId": id, "itemId": "link", "fileId": url });
+        // (A direct file is not called by its address, which can hold a key.)
+        assert_ne!(files[0]["id"], url.as_str());
+        let one = json!({ "jobId": id, "itemId": "link", "fileId": files[0]["id"] });
         rig.ok("skip_file", one.clone());
         assert_eq!(rig.ok("item_files", args.clone())[0]["skipped"], true);
         rig.ok("retry_file", one);
