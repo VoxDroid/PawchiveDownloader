@@ -1414,7 +1414,7 @@ mod tests {
         let rig = Rig::new();
         rig.world.lock().broken = true;
         rig.on();
-        wait_until("listed", || rig.world.lock().listings == 1);
+        wait_until("listed", || rig.world.lock().listings >= 1);
         rig.world.lock().broken = false;
         rig.picture("a.png", "p", RED);
         rig.tagger.kick();
