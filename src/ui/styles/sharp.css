@@ -69,7 +69,7 @@
   --border-strong: #4a4360;
   --text: #fbf7ee;
   --text-dim: #bdb6c9;
-  --text-faint: #8f879f;
+  --text-faint: #968ea6;
 }
 :is(:root, #app, .mini)[data-look='standard']:is(
     [data-theme='light'],
@@ -96,7 +96,7 @@
   --border-strong: #9d96b0;
   --text: #16121f;
   --text-dim: #4d465c;
-  --text-faint: #726a84;
+  --text-faint: #625a74;
 }
 :is(:root, #app, .mini)[data-look='standard'][data-theme='graphite'] {
   --frame: #2b2b2b;
@@ -670,4 +670,93 @@
   #app:not([data-dense='on']) :is(.row, .card, .job):not(:hover, :focus-within) .quiet {
     opacity: 0;
   }
+}
+
+/* ------------------------------------------------- high contrast, chosen */
+
+/* Black and white with strong edges, over a dark or a light theme (see
+   themeAttributes, which also leaves a drawn look out). Every text on every
+   block stands out at least 7 to 1. */
+:is(:root, #app)[data-contrast='high'][data-look][data-theme] {
+  --bg: #000000;
+  --bg-elev: #000000;
+  --bg-elev-2: #101010;
+  --bg-elev-3: #262626;
+  --border: #bfbfbf;
+  --border-strong: #ffffff;
+  --text: #ffffff;
+  --text-dim: #ffffff;
+  --text-faint: #e6e6e6;
+  --second: #ffd60a;
+  --act: #ffd60a;
+  --act-text: #000000;
+  --accent-contrast: #000000;
+  --accent-strong: var(--accent);
+  --success: #5dff9d;
+  --warning: #ffd60a;
+  --danger: #ff9b9b;
+  --info: #9bd4ff;
+  --frame: #000000;
+  --frame-text: #ffffff;
+  --frame-dim: #ffffff;
+  --frame-second: #ffd60a;
+  --pick: #333333;
+  --stroke: #333333;
+  --hello: #000000;
+  --hello-text: #ffffff;
+  --look-line: #ffffff;
+}
+
+:is(:root, #app)[data-contrast='high'][data-look][data-theme='light'] {
+  --bg: #ffffff;
+  --bg-elev: #ffffff;
+  --bg-elev-2: #f2f2f2;
+  --bg-elev-3: #e0e0e0;
+  --border: #404040;
+  --border-strong: #000000;
+  --text: #000000;
+  --text-dim: #000000;
+  --text-faint: #1f1f1f;
+  --second: #6b2600;
+  --accent-contrast: #ffffff;
+  --success: #004526;
+  --warning: #5c3200;
+  --danger: #82000f;
+  --info: #003a75;
+  --pick: #d6d6d6;
+  --stroke: #d6d6d6;
+  --hello: #ffffff;
+  --hello-text: #000000;
+  --look-line: #000000;
+}
+
+/* The light blocks of the pages and the bar of pages have colors of their own
+   (see above): here they are the page's. */
+#app[data-contrast='high'][data-look]
+  main
+  :is(.page > header, .hello, .support > .card, .page > .hero) {
+  --danger: #ff9b9b;
+  --text-faint: var(--hello-text);
+  --border-strong: var(--hello-text);
+  border-bottom: 2px solid var(--hello-text);
+}
+#app[data-contrast='high'][data-look][data-theme='light']
+  main
+  :is(.page > header, .hello, .support > .card, .page > .hero) {
+  --danger: #82000f;
+}
+
+/* Edges tell what can be pressed, and what is chosen. */
+#app[data-contrast='high'][data-look]
+  :is(.btn, .icon-btn, .chip, .segmented, .dialog, .menu, .sheet, .toast, .preset, kbd) {
+  border: 1px solid var(--border-strong);
+}
+#app[data-contrast='high'][data-look]
+  :is(.active, .selected, [aria-pressed='true'], [aria-checked='true'], [aria-selected='true']) {
+  outline: 2px solid var(--second);
+  outline-offset: -2px;
+}
+#app[data-contrast='high'][data-look] :focus-visible {
+  outline: 3px solid var(--second) !important;
+  outline-offset: 1px !important;
 }
