@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use parking_lot::RwLock;
+use parking_lot::{Mutex, RwLock};
 use serde::{Deserialize, Deserializer, Serialize};
 use tokio_util::sync::CancellationToken;
 
@@ -35,8 +35,7 @@ fn text_or_none<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::Er
     })
 }
 
-/// How long to wait before trying again when fetching a new list failed
-/// and the old one is still used.
+/// How long to wait before trying again when fetching a list failed.
 const RETRY_MS: i64 = 15 * 60 * 1000;
 
 fn number_or_zero<'de, D: Deserializer<'de>>(d: D) -> Result<i64, D::Error> {
@@ -94,6 +93,23 @@ pub struct SearchResult {
     pub size: usize,
     /// When the list was fetched (epoch ms).
     pub fetched_at: i64,
+    /// Sites asked for whose list could not be had.
+    pub failed: Vec<Site>,
+    /// Sites whose list is still to be fetched, when only what is there was
+    /// asked for.
+    pub pending: Vec<Site>,
+}
+
+/// What is looked for in the lists.
+pub struct Query<'a> {
+    pub query: &'a str,
+    pub service: Option<&'a str>,
+    pub sort: Sort,
+    /// Matches passed over: the ones shown already.
+    pub offset: usize,
+    pub limit: usize,
+    /// Creators left out (`service:id`).
+    pub hidden: &'a HashSet<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Default)]
@@ -119,6 +135,8 @@ pub struct Directory {
     path: PathBuf,
     loaded: RwLock<Option<Loaded>>,
     fetching: tokio::sync::Mutex<()>,
+    /// When and why the last try for a first list failed.
+    failed: Mutex<Option<(i64, ApiError)>>,
 }
 
 /// Lower case and without the spaces and marks people leave out when typing.
@@ -171,6 +189,7 @@ impl Directory {
             path: data_dir.join(file),
             loaded: RwLock::new(None),
             fetching: tokio::sync::Mutex::new(()),
+            failed: Mutex::new(None),
         }
     }
 
@@ -204,9 +223,45 @@ impl Directory {
         self.loaded.read().as_ref().map(|l| l.fetched_at)
     }
 
+    /// Reads the saved list unless one is here, and says whether one is now.
+    /// No site is asked. Blocking.
+    pub fn load_disk(&self) -> bool {
+        if self.fetched_at().is_none() {
+            if let Some(cache) = self.read_disk() {
+                self.set(cache.fetched_at, cache.entries);
+            }
+        }
+        self.fetched_at().is_some()
+    }
+
+    /// Why there is no list, while the last try is too recent for another:
+    /// without this every search would wait for the same site again.
+    pub fn failure(&self, now_ms: i64) -> Option<ApiError> {
+        let failed = self.failed.lock();
+        let recent = failed
+            .as_ref()
+            .filter(|(at, _)| (now_ms - at).abs() < RETRY_MS);
+        match self.fetched_at() {
+            Some(_) => None,
+            None => recent.map(|(_, e)| e.clone()),
+        }
+    }
+
+    /// The next call asks the site again, for someone who wants it tried.
+    pub fn forget_failure(&self) {
+        *self.failed.lock() = None;
+    }
+
+    /// Whether `ensure` would ask the site now.
+    pub fn due(&self, now_ms: i64) -> bool {
+        let fresh = self.fetched_at().is_some_and(|at| now_ms - at < MAX_AGE_MS);
+        !fresh && self.failure(now_ms).is_none()
+    }
+
     /// Makes sure a list is loaded, fetching a new one when there is none or
     /// it is older than a day (or when `force`). An old list is still used
-    /// when the site cannot be reached.
+    /// when the site cannot be reached; with none at all, a failure is
+    /// answered again for a while without asking (unless `force`).
     pub async fn ensure(
         &self,
         client: &PawchiveClient,
@@ -219,15 +274,14 @@ impl Directory {
             return Ok(());
         }
         let _guard = self.fetching.lock().await;
-        if self.fetched_at().is_none() {
-            if let Some(cache) = self.read_disk() {
-                self.set(cache.fetched_at, cache.entries);
-            }
-        }
+        self.load_disk();
         if !force && fresh(self.fetched_at()) {
             return Ok(());
         }
-        match client.get_creator_list(self.site, cancel).await {
+        if let Some(e) = self.failure(now_ms).filter(|_| !force) {
+            return Err(e);
+        }
+        let error = match client.get_creator_list(self.site, cancel).await {
             Ok(entries) if !entries.is_empty() => {
                 let cache = Cache {
                     fetched_at: now_ms,
@@ -240,31 +294,30 @@ impl Directory {
                     let _ = std::fs::rename(&tmp, &self.path);
                 }
                 self.set(cache.fetched_at, cache.entries);
-                Ok(())
+                self.forget_failure();
+                return Ok(());
             }
-            Ok(_) if self.fetched_at().is_some() => {
-                self.retry_later(now_ms);
-                Ok(())
-            }
-            Ok(_) => Err(ApiError::Format {
+            Ok(_) => ApiError::Format {
                 url: "creators".into(),
-            }),
-            Err(e) if self.fetched_at().is_some() && !e.is_cancelled() => {
-                self.retry_later(now_ms);
-                Ok(())
-            }
-            Err(e) => Err(e),
+            },
+            Err(e) => e,
+        };
+        // (Stopping is not the site failing.)
+        if error.is_cancelled() {
+            return Err(error);
         }
+        if self.fetched_at().is_some() {
+            self.retry_later(now_ms);
+            return Ok(());
+        }
+        *self.failed.lock() = Some((now_ms, error.clone()));
+        Err(error)
     }
 
     /// The names of these creators (`service:id`), as far as a list is here
     /// already: no site is asked. Blocking.
     pub fn names_of(&self, wanted: &HashSet<String>) -> HashMap<String, String> {
-        if self.fetched_at().is_none() {
-            if let Some(cache) = self.read_disk() {
-                self.set(cache.fetched_at, cache.entries);
-            }
-        }
+        self.load_disk();
         let guard = self.loaded.read();
         let entries = guard.iter().flat_map(|l| l.entries.iter());
         entries
@@ -304,6 +357,7 @@ impl Directory {
             .collect()
     }
 
+    /// One list searched from its start.
     pub fn search(
         &self,
         query: &str,
@@ -311,45 +365,58 @@ impl Directory {
         sort: Sort,
         limit: usize,
     ) -> SearchResult {
-        let guard = self.loaded.read();
-        let Some(loaded) = guard.as_ref() else {
-            return SearchResult {
-                creators: vec![],
-                total: 0,
-                size: 0,
-                fetched_at: 0,
-            };
-        };
-        let query = fold(query.trim());
-        let mut hits: Vec<(u8, usize)> = loaded
-            .entries
-            .iter()
-            .enumerate()
-            .filter(|(_, e)| service.is_none_or(|s| split_service(&e.service).1 == s))
-            .filter_map(|(i, e)| rank(&loaded.folded[i], e, &query).map(|r| (r, i)))
-            .collect();
-        let entries = &loaded.entries;
-        hits.sort_by(|(ra, a), (rb, b)| {
-            let (ea, eb) = (&entries[*a], &entries[*b]);
-            match sort {
-                Sort::Relevance => ra.cmp(rb).then(eb.favorited.cmp(&ea.favorited)),
-                Sort::Favorited => eb.favorited.cmp(&ea.favorited),
-                Sort::Updated => eb.updated.cmp(&ea.updated),
-                Sort::Name => loaded.folded[*a].cmp(&loaded.folded[*b]),
-            }
-        });
-        let total = hits.len();
-        let creators = hits
-            .into_iter()
-            .take(limit.clamp(1, MAX_RESULTS))
-            .map(|(_, i)| hit(&entries[i]))
-            .collect();
-        SearchResult {
-            creators,
-            total,
-            size: entries.len(),
-            fetched_at: loaded.fetched_at,
-        }
+        search_in(
+            &[self],
+            &Query {
+                query,
+                service,
+                sort,
+                offset: 0,
+                limit,
+                hidden: &HashSet::new(),
+            },
+        )
+    }
+}
+
+/// Searches the lists that are loaded, as one.
+pub fn search_in(lists: &[&Directory], wanted: &Query) -> SearchResult {
+    let guards: Vec<_> = lists.iter().map(|d| d.loaded.read()).collect();
+    let loaded: Vec<&Loaded> = guards.iter().filter_map(|g| g.as_ref()).collect();
+    let query = fold(wanted.query.trim());
+    let shown = |e: &Entry| {
+        wanted
+            .service
+            .is_none_or(|s| split_service(&e.service).1 == s)
+            && (wanted.hidden.is_empty()
+                || !wanted.hidden.contains(&format!("{}:{}", e.service, e.id)))
+    };
+    let mut hits: Vec<(u8, &Entry, &String)> = loaded
+        .iter()
+        .flat_map(|l| l.entries.iter().zip(l.folded.iter()))
+        .filter(|(e, _)| shown(e))
+        .filter_map(|(e, name)| rank(name, e, &query).map(|r| (r, e, name)))
+        .collect();
+    hits.sort_by(|(ra, a, an), (rb, b, bn)| match wanted.sort {
+        Sort::Relevance => ra.cmp(rb).then(b.favorited.cmp(&a.favorited)),
+        Sort::Favorited => b.favorited.cmp(&a.favorited),
+        Sort::Updated => b.updated.cmp(&a.updated),
+        Sort::Name => an.cmp(bn),
+    });
+    let total = hits.len();
+    let creators = hits
+        .into_iter()
+        .skip(wanted.offset)
+        .take(wanted.limit.clamp(1, MAX_RESULTS))
+        .map(|(_, e, _)| hit(e))
+        .collect();
+    SearchResult {
+        creators,
+        total,
+        size: loaded.iter().map(|l| l.entries.len()).sum(),
+        fetched_at: loaded.iter().map(|l| l.fetched_at).min().unwrap_or(0),
+        failed: Vec::new(),
+        pending: Vec::new(),
     }
 }
 
@@ -532,15 +599,25 @@ mod tests {
         sends(&server, 200, "[]").await;
         let error = dir.ensure(&client, 0, false, &cancel).await;
         assert!(matches!(error, Err(ApiError::Format { .. })), "{error:?}");
+        // Answered again for a while, and the site is left alone.
         sends(&server, 500, "").await;
-        let error = dir.ensure(&client, 0, false, &cancel).await;
+        let error = dir.ensure(&client, 1, false, &cancel).await;
+        assert!(matches!(error, Err(ApiError::Format { .. })), "{error:?}");
+        assert_eq!(asked(&server).await, 0);
+        assert!(!dir.due(1));
+        assert!(dir.due(RETRY_MS));
+        let error = dir.ensure(&client, RETRY_MS, false, &cancel).await;
         assert!(
             matches!(error, Err(ApiError::Status { status: 500, .. })),
             "{error:?}"
         );
 
+        // Whoever asks for it again does not wait.
         sends(&server, 200, LIST).await;
-        dir.ensure(&client, 0, false, &cancel).await.unwrap();
+        dir.ensure(&client, RETRY_MS + 1, true, &cancel)
+            .await
+            .unwrap();
+        assert_eq!(dir.failure(RETRY_MS + 1), None);
         for (day, status, body) in [(2, 200, "[]"), (4, 500, "")] {
             sends(&server, status, body).await;
             let now = day * MAX_AGE_MS;

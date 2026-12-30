@@ -4,7 +4,10 @@
   import { fade } from 'svelte/transition';
   import { api, copyText, openUrl } from '../../lib/api';
   import { htmlToText } from '../../lib/text';
-  import { pageUrls, serviceLabel } from '../../lib/urls';
+  import { pageUrls, serviceLabel, watchKey } from '../../lib/urls';
+  import FollowButtons from './FollowButtons.svelte';
+  import { followed } from './follow.svelte';
+  import { loadHidden } from './hidden.svelte';
   import {
     FILE_CATEGORIES,
     type FileCategory,
@@ -59,6 +62,14 @@
   let tab = $state<'files' | 'text' | 'links' | 'older'>('files');
   let busy = $state(false);
   let favorite = $state(false);
+  /** Whether the post's creator is watched and starred. */
+  let creatorMarks = $state({ watched: false, favorite: false });
+  const marksIn = (watched: Set<string>, favorites: Set<string>) => {
+    creatorMarks = {
+      watched: watched.has(watchKey(service, creatorId)),
+      favorite: favorites.has(`c:${service}:${creatorId}`),
+    };
+  };
   let lastIndex: number | null = null;
 
   const post = $derived(view?.post ?? null);
@@ -166,6 +177,9 @@
         at: Date.now(),
       });
       ontitle?.(loaded.post.title || loaded.post.id);
+      void loadHidden();
+      const now = await followed();
+      marksIn(now.watched, now.favorites);
     } catch (e) {
       error = describeError(e);
     }
@@ -184,7 +198,8 @@
     },
   );
 
-  onListsChange(({ favorites }) => {
+  onListsChange(({ watched, favorites }) => {
+    marksIn(watched, favorites);
     if (view)
       favorite = favorites.has(`p:${view.post.service}:${view.post.creatorId}:${view.post.id}`);
   });
@@ -337,6 +352,15 @@
             <span class="part">{fmt.date(post.published)}<span class="sep">/</span></span>
           {/if}
           <span class="part">{t('post.files', { count: post.files.length })}</span>
+          <span class="part follow-part">
+            <FollowButtons
+              who={{ service: post.service, creatorId: post.creatorId, name: creatorName }}
+              watched={creatorMarks.watched}
+              favorite={creatorMarks.favorite}
+              onchange={(next) => (creatorMarks = next)}
+              post
+            />
+          </span>
         </p>
         {#if post.tags.length}
           <div class="tags">
@@ -629,11 +653,15 @@
   .sub {
     display: flex;
     flex-wrap: wrap;
+    align-items: center;
     color: var(--text-dim);
     font-size: var(--fs-sm);
   }
   .part {
     white-space: nowrap;
+  }
+  .follow-part {
+    margin-inline-start: 10px;
   }
   /* With large text a date alone can be as wide as the screen. */
   :global(.phone) .part {

@@ -16,7 +16,7 @@
   import PostView from './PostView.svelte';
   import ShareView from './ShareView.svelte';
   import { batch, clearRecent, loadRecent, type RecentLink } from './batch.svelte';
-  import { mentionsLink } from '../../lib/urls';
+  import { creatorListOf, mentionsLink, type SiteId } from '../../lib/urls';
   import { portal } from '../../ui/actions/portal';
   import { isCompact, shell } from '../../ui/state/layout.svelte';
   import Cat from '../../ui/components/Cat.svelte';
@@ -28,7 +28,7 @@
   type Current =
     | Exclude<PageRef, { kind: 'other' | 'share' }>
     | { kind: 'share'; url: string }
-    | { kind: 'search'; query: string };
+    | { kind: 'search'; query: string; site?: SiteId };
   /** One page opened in Browse. Earlier ones stay loaded underneath. */
   interface View {
     id: number;
@@ -78,7 +78,7 @@
       case 'share':
         return `share/${c.url}`;
       case 'search':
-        return `search/${c.query}`;
+        return `search/${c.site ?? ''}/${c.query}`;
     }
   }
 
@@ -190,6 +190,13 @@
     }
     const link = links[0];
     if (!link) {
+      // The list of a site's creators is the search here.
+      const list = creatorListOf(value);
+      if (list) {
+        invalid = false;
+        show({ kind: 'search', ...list }, value);
+        return;
+      }
       // Plain words search creators by name; other web addresses are wrong.
       if (/^([a-z][a-z\d+.-]*:\/\/|www\.)|\.[a-z]{2,}\//i.test(value) || value.length > 120) {
         invalid = true;
@@ -490,9 +497,10 @@
       {:else}
         <CreatorSearch
           query={c.query}
+          initialSite={c.site}
           onsearch={compact
             ? (query) => {
-                view.current = { kind: 'search', query };
+                view.current = { ...c, query };
                 setAddress(view, query);
               }
             : undefined}

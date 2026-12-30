@@ -201,7 +201,7 @@ test('a post with nothing picked and its text unticked queues nothing', async ({
 test('plain words search creators and open the one picked', async ({ page }) => {
   await openLink(page, 'moss');
   await expect(page.getByRole('heading', { name: 'Creators matching "moss"' })).toBeVisible();
-  await page.getByRole('button', { name: /Moss and Marrow/ }).click();
+  await page.locator('button.row').filter({ hasText: 'Moss and Marrow' }).click();
   await expect(page.getByRole('heading', { name: 'Moss and Marrow' })).toBeVisible();
 });
 

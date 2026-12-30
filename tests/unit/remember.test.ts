@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { keep, kept } from '../../src/lib/remember';
+import { keep, keepChoice, kept, keptChoice } from '../../src/lib/remember';
 
 describe('small choices kept on this computer', () => {
   afterEach(() => {
@@ -15,6 +15,15 @@ describe('small choices kept on this computer', () => {
     expect(kept('test.fold', false)).toBe(true);
   });
 
+  it('come back as chosen among several, unless that is gone', () => {
+    const among = ['all', 'kemono'] as const;
+    expect(keptChoice('test.site', among, 'all')).toBe('all');
+    keepChoice('test.site', 'kemono');
+    expect(keptChoice('test.site', among, 'all')).toBe('kemono');
+    keepChoice('test.site', 'gone');
+    expect(keptChoice('test.site', among, 'all')).toBe('all');
+  });
+
   it('still work where nothing can be kept', () => {
     const refuse = () => {
       throw new Error('denied');
@@ -23,5 +32,7 @@ describe('small choices kept on this computer', () => {
     vi.spyOn(Storage.prototype, 'setItem').mockImplementation(refuse);
     expect(() => keep('test.fold', true)).not.toThrow();
     expect(kept('test.fold', false)).toBe(false);
+    expect(() => keepChoice('test.site', 'all')).not.toThrow();
+    expect(keptChoice('test.site', ['all', 'x'], 'x')).toBe('x');
   });
 });

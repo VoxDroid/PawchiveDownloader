@@ -79,6 +79,18 @@ export interface CreatorSearchResult {
   total: number;
   size: number;
   fetchedAt: number;
+  /** Sites asked for whose list could not be had. */
+  failed?: SiteId[];
+  /** Sites whose list is still to be fetched, when only what is there was asked. */
+  pending?: SiteId[];
+}
+
+/** A creator left out of the lists of the sites. */
+export interface HiddenCreator {
+  service: string;
+  creatorId: string;
+  name: string;
+  at: number;
 }
 
 export interface Creator {
@@ -860,7 +872,6 @@ export interface WatchEntry {
   name: string;
   addedAt: number;
   lastCheckedAt: number | null;
-  seenIds: string[];
   newPosts: NewPost[];
   error: string | null;
   autoDownload: boolean;
@@ -872,6 +883,8 @@ export interface WatchOptions {
   downloadDir?: string | null;
   mode?: DownloadMode | null;
   filter?: PostFilter | null;
+  /** Only these kinds of files; without it the ones Settings name. */
+  categories?: FileCategory[] | null;
 }
 
 export interface LibraryStats {
@@ -1042,6 +1055,8 @@ export interface Favorite {
   service: string;
   creatorId: string;
   postId: string | null;
+  /** Of a creator: only the posts with this tag. */
+  tag?: string | null;
   title: string;
   creatorName: string | null;
   note: string;

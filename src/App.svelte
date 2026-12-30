@@ -29,6 +29,7 @@
   import MediaDownDialog from './ui/components/MediaDownDialog.svelte';
   import LargeJobDialog from './ui/components/LargeJobDialog.svelte';
   import RestoreDialogs from './ui/components/RestoreDialogs.svelte';
+  import FollowDialog from './features/browse/FollowDialog.svelte';
   import StatsPage from './features/stats/StatsPage.svelte';
   import PdfPage from './features/pdf/PdfPage.svelte';
   import ToolsPage from './features/tools/ToolsPage.svelte';
@@ -85,6 +86,8 @@
         const links = app.info!.args.filter((a) => mentionsLink(a));
         if (links.length === 1) openLink(links[0] as string);
         else if (links.length > 1) batch.show(links.join('\n'));
+        // The notification about new posts was clicked.
+        void on('open-watch', () => go('watchlist'));
         // Links copied anywhere while the clipboard watcher is on.
         void on<string>('clipboard-links', (text) => {
           const links = text.split('\n').filter(Boolean);
@@ -117,9 +120,12 @@
       })
       .catch((e) => (failedToStart = describeError(e)));
     const off = onOpenLinks((text) => {
-      const lines = text.split(/\s+/).filter(Boolean);
-      if (lines.length === 1) openLink(lines[0] as string);
-      else batch.show(text);
+      // (Android hands over an empty one when what was shared has no link
+      // of the sites.)
+      const links = text.split(/\s+/).filter((l) => mentionsLink(l));
+      if (links.length === 1) openLink(links[0] as string);
+      else if (links.length) batch.show(text);
+      else toast(t('browse.invalid'), 'warning');
     });
     return off;
   });
@@ -234,6 +240,8 @@
     else if (file) {
       go('tools');
       void findSource(file);
+    } else if (/:\/\/|www\.|\.[a-z]{2,}\//i.test(text)) {
+      toast(t('browse.invalid'), 'warning');
     }
   }
 
@@ -832,6 +840,7 @@
 <MediaDownDialog />
 <LargeJobDialog />
 <RestoreDialogs />
+<FollowDialog />
 
 <style>
   .boot {

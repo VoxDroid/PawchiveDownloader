@@ -13,6 +13,7 @@ pub mod commands;
 pub mod core;
 pub mod gallery;
 pub mod health;
+pub mod hidden;
 pub mod hosts;
 pub mod index;
 pub mod inside;
@@ -339,6 +340,9 @@ fn handler<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync
         commands::remove_watch,
         commands::set_watch_auto,
         commands::mark_watch_seen,
+        commands::mark_watch_seen_all,
+        commands::queue_watch_all,
+        commands::check_watch_since,
         commands::check_watch,
         commands::queue_watch_new,
         commands::list_favorites,
@@ -348,6 +352,9 @@ fn handler<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync
         commands::queue_favorites,
         commands::export_favorites,
         commands::import_favorites,
+        commands::list_hidden,
+        commands::hide_creator,
+        commands::show_creator,
         commands::get_logs,
         commands::clear_logs,
         commands::export_logs,
@@ -475,11 +482,7 @@ fn wire<R: Runtime>(handle: &tauri::AppHandle<R>, core: &Arc<Core>) {
     core.watcher.set_on_change(Arc::new(move |count| {
         let checking = watch_handle
             .try_state::<Arc<Core>>()
-            .map(|c| {
-                c.watcher
-                    .checking
-                    .load(std::sync::atomic::Ordering::Relaxed)
-            })
+            .map(|c| c.watcher.is_checking())
             .unwrap_or(false);
         app::emit(
             &watch_handle,
@@ -505,9 +508,11 @@ fn wire<R: Runtime>(handle: &tauri::AppHandle<R>, core: &Arc<Core>) {
     core.watcher.set_notify(Arc::new(move |count, names| {
         if let Some(core) = notify_handle.try_state::<Arc<Core>>() {
             let (title, body) = app::new_posts_text(&core, count, &names);
-            app::notify(&notify_handle, &title, &body);
+            app::notify_new_posts(&notify_handle, &title, &body);
         }
     }));
+    #[cfg(desktop)]
+    app::watch_notification_clicks(handle);
     // Tasks can be started from any thread (menus, commands), so the
     // engine gets the runtime up front.
     let tauri::async_runtime::RuntimeHandle::Tokio(runtime) = tauri::async_runtime::handle();

@@ -66,6 +66,7 @@
   import FilterEditor from '../../ui/layout/FilterEditor.svelte';
   import AddonSettings from './AddonSettings.svelte';
   import BridgeSettings from './BridgeSettings.svelte';
+  import HiddenCreators from './HiddenCreators.svelte';
   import ConnectionHelp from './ConnectionHelp.svelte';
   import LayoutSettings from './LayoutSettings.svelte';
   import TermsInput from '../../ui/components/TermsInput.svelte';
@@ -924,6 +925,8 @@
       <FilterEditor value={s.filter} onchange={(v) => set('filter', v)} />
     </div>
   </SettingSection>
+
+  <HiddenCreators />
 
   <SettingSection id="s-zip" title={t('settings.zip')} description={t('settings.zipHint')}>
     <SettingRow label={t('settings.zipMax')} description={t('settings.zipMaxHint')}>

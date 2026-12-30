@@ -1,10 +1,11 @@
 //! The commands the interface calls. Every one returns plain data or a short
 //! error message the UI can show.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use futures_util::future::join_all;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tauri::{AppHandle, Runtime, State};
@@ -14,6 +15,7 @@ use {tauri::Manager, tauri_plugin_opener::Opener};
 
 use crate::addons::AddonInfo;
 use crate::core::Core;
+use crate::hidden::{self, Hidden};
 use crate::hosts::share_links;
 use crate::inside::Media;
 use crate::jobs::engine::{now_ms, JobAction};
@@ -29,14 +31,19 @@ use crate::net::connection::{self, FoundProxy, Report};
 use crate::net::http::{user_agent, validate_proxy_url, ProxyMode, ProxySettings, Route, ROUTE};
 use crate::net::system_proxy;
 use crate::pawchive::client::{interactive, ApiError, PostsPage};
+use crate::pawchive::directory::{search_in, Query};
 use crate::pawchive::types::{Creator, Older, Post};
-use crate::pawchive::urls::{all_links, extract_links, parse_page_url, PageRef, Site};
+use crate::pawchive::urls::{
+    all_links, extract_links, parse_page_url, split_service, PageRef, Site,
+};
 use crate::settings::{self, Settings};
 use crate::store::carry::{LeftOut, LibraryRows};
-use crate::store::records::{watch_key, Favorite, FavoriteKind, HistoryEntry, WatchEntry};
+use crate::store::records::{
+    creator_key, watch_key, Favorite, FavoriteKind, HistoryEntry, WatchEntry,
+};
 use crate::store::Counts;
 use crate::updates::{self, UpdateInfo};
-use crate::watch::CheckReport;
+use crate::watch::{CheckReport, Since};
 
 pub type Core_ = Arc<Core>;
 type R<T> = Result<T, String>;
@@ -564,11 +571,8 @@ pub async fn get_creator(
     let tag = channel.map(|c| c.name.clone()).or(tag);
     let key = watch_key(&service, &creator_id, tag.as_deref());
     let watched = core.store.list_watch().iter().any(|w| w.key == key);
-    let favorite = core
-        .store
-        .list_favorites()
-        .iter()
-        .any(|f| f.key == format!("c:{service}:{creator_id}"));
+    let key = creator_key(&service, &creator_id, tag.as_deref());
+    let favorite = core.store.list_favorites().iter().any(|f| f.key == key);
     Ok(CreatorView {
         creator,
         watched,
@@ -589,8 +593,10 @@ pub async fn get_linked_accounts(
         .map_err(api)
 }
 
-/// Searches every creator on Pawchive by name, id or public id. The first
-/// search of the day fetches the site's creator list.
+/// Searches every creator of a site, or of all, by name, id or public id.
+/// The first search of the day fetches the lists. Hidden creators are left
+/// out.
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub async fn search_creators(
     core: State<'_, Core_>,
@@ -598,21 +604,98 @@ pub async fn search_creators(
     service: Option<String>,
     sort: Option<crate::pawchive::directory::Sort>,
     limit: Option<u32>,
+    offset: Option<u32>,
     refresh: Option<bool>,
     site: Option<Site>,
+    all: Option<bool>,
+    ready: Option<bool>,
 ) -> R<crate::pawchive::directory::SearchResult> {
     let cancel = CancellationToken::new();
-    let directory = core.directory(site.unwrap_or_default());
-    interactive(directory.ensure(&core.client, now_ms(), refresh.unwrap_or(false), &cancel))
-        .await
-        .map_err(api)?;
+    let sites = match all.unwrap_or(false) {
+        true => Site::ALL.to_vec(),
+        false => vec![site.unwrap_or_default()],
+    };
+    let (core, cancel, now) = (&core, &cancel, now_ms());
+    let refresh = refresh.unwrap_or(false);
+    let (mut lists, mut failed, mut error) = (Vec::new(), Vec::new(), None);
+    let mut pending = Vec::new();
+    // Only what is there already: the page shows it while the rest is fetched.
+    if ready.unwrap_or(false) {
+        for site in sites {
+            let directory = core.directory(site);
+            let failure = directory.failure(now);
+            if directory.load_disk() {
+                lists.push(directory.as_ref());
+            } else if let Some(e) = failure {
+                failed.push(site);
+                error.get_or_insert(e);
+            }
+            if directory.due(now) {
+                pending.push(site);
+            }
+        }
+    } else {
+        let loads = sites.into_iter().map(|site| async move {
+            let directory = core.directory(site);
+            let loaded = directory.ensure(&core.client, now, refresh, cancel).await;
+            (site, loaded)
+        });
+        for (site, loaded) in interactive(join_all(loads)).await {
+            match loaded {
+                Ok(()) => lists.push(core.directory(site).as_ref()),
+                Err(e) => {
+                    failed.push(site);
+                    error.get_or_insert(e);
+                }
+            }
+        }
+    }
+    // One site that is down does not hide the creators of the others.
+    if let (true, Some(e)) = (lists.is_empty() && pending.is_empty(), error) {
+        return Err(api(e));
+    }
     let query: String = query.chars().take(200).collect();
-    Ok(directory.search(
-        &query,
-        service.as_deref().filter(|s| !s.is_empty()),
-        sort.unwrap_or_default(),
-        limit.unwrap_or(60) as usize,
-    ))
+    let hidden = hidden::keys(&core.store);
+    let mut result = search_in(
+        &lists,
+        &Query {
+            query: &query,
+            service: service.as_deref().filter(|s| !s.is_empty()),
+            sort: sort.unwrap_or_default(),
+            offset: offset.unwrap_or(0) as usize,
+            limit: limit.unwrap_or(60) as usize,
+            hidden: &hidden,
+        },
+    );
+    result.failed = failed;
+    result.pending = pending;
+    Ok(result)
+}
+
+#[tauri::command(async)]
+pub fn list_hidden(core: State<'_, Core_>) -> Vec<Hidden> {
+    hidden::list(&core.store)
+}
+
+#[tauri::command(async)]
+pub fn hide_creator(
+    core: State<'_, Core_>,
+    service: String,
+    creator_id: String,
+    name: String,
+) -> R<()> {
+    let creator = Hidden {
+        service,
+        creator_id,
+        name,
+        at: now_ms(),
+    };
+    hidden::hide(&core.store, &[creator]).map(drop)
+}
+
+#[tauri::command(async)]
+pub fn show_creator(core: State<'_, Core_>, service: String, creator_id: String) -> R<()> {
+    hidden::show(&core.store, &service, &creator_id)
 }
 
 #[tauri::command(async)]
@@ -968,6 +1051,8 @@ pub async fn move_creators(
 ) -> R<crate::moving::Moved> {
     let cancel = CancellationToken::new();
     let directory = core.directory(to);
+    // (Pressed by someone: a site that failed a while ago is asked again.)
+    directory.forget_failure();
     interactive(directory.ensure(&core.client, now_ms(), false, &cancel))
         .await
         .map_err(api)?;
@@ -1047,6 +1132,7 @@ pub fn set_watch_options(
         download_dir: options.download_dir.filter(|d| Path::new(d).is_absolute()),
         mode: options.mode,
         filter: options.filter.map(|f| f.cleaned()),
+        categories: options.categories.filter(|c| !c.is_empty()),
     };
     core.watcher.update(|entries| {
         if let Some(e) = entries.iter_mut().find(|e| e.key == key) {
@@ -1069,6 +1155,9 @@ pub struct Backup<'a> {
     favorites: Vec<Favorite>,
     #[serde(default)]
     history: Vec<HistoryEntry>,
+    /// Creators hidden from the lists.
+    #[serde(default)]
+    hidden: Vec<Hidden>,
     /// What was downloaded. Written row by row after the rest (see
     /// `export_backup`); older versions pass over it.
     #[serde(borrow, default, skip_serializing)]
@@ -1103,6 +1192,7 @@ pub fn export_backup<Rt: Runtime>(
         watch: core.store.list_watch(),
         favorites: core.store.list_favorites(),
         history: core.store.list_history(),
+        hidden: hidden::list(&core.store),
         library: None,
     };
     // (Nothing in it could fail to be written down.)
@@ -1229,6 +1319,7 @@ pub fn import_backup<Rt: Runtime>(
             report.history += 1;
         }
     }
+    hidden::hide(&core.store, &backup.hidden)?;
     // (Under the folder in use now, with the backup's settings taken.)
     if let Some(library) = &backup.library {
         let dir = core.settings().download_dir;
@@ -1945,7 +2036,12 @@ pub fn ai_tags(core: State<'_, Core_>, ids: Vec<String>) -> HashMap<String, Vec<
 
 #[tauri::command(async)]
 pub fn list_watch(core: State<'_, Core_>) -> Vec<WatchEntry> {
-    core.watcher.list()
+    let mut entries = core.watcher.list();
+    // Nothing on a page shows them, and hundreds of creators have megabytes.
+    for entry in &mut entries {
+        entry.seen_ids = Vec::new();
+    }
+    entries
 }
 
 #[tauri::command(async)]
@@ -1990,6 +2086,27 @@ pub fn mark_watch_seen(
     })
 }
 
+/// Marks these posts of several creators as seen: by creator, the ids shown.
+#[tauri::command(async)]
+pub fn mark_watch_seen_all(core: State<'_, Core_>, seen: BTreeMap<String, Vec<String>>) -> R<()> {
+    core.watcher.mark_all_seen(&seen)
+}
+
+/// Queues the new posts of several creators: by creator, the ids shown. Says
+/// how many posts went in.
+#[tauri::command(async)]
+pub fn queue_watch_all(core: State<'_, Core_>, seen: BTreeMap<String, Vec<String>>) -> R<u32> {
+    check_folder(&core.settings().download_dir)?;
+    core.watcher.queue_all(&seen)
+}
+
+/// Takes a creator's posts from a day on as new again.
+#[tauri::command]
+pub async fn check_watch_since(core: State<'_, Core_>, key: String, day: String) -> R<Since> {
+    let cancel = core.cancel.child_token();
+    core.watcher.since(&key, &day, &cancel).await
+}
+
 #[tauri::command]
 pub async fn check_watch(core: State<'_, Core_>, keys: Option<Vec<String>>) -> R<CheckReport> {
     let cancel = core.cancel.child_token();
@@ -2004,6 +2121,7 @@ pub fn queue_watch_new(
     ids: Option<Vec<String>>,
 ) -> R<Option<String>> {
     check_folder(&core.settings().download_dir)?;
+    let picked = ids.is_some();
     // The posts are taken off the new ones in the same step they are read,
     // so two clicks, two windows or an automatic download queue them once.
     let (entry, ids) = core
@@ -2019,7 +2137,7 @@ pub fn queue_watch_new(
             Some((e.clone(), ids))
         })?
         .ok_or("not-found")?;
-    Ok(core.watcher.queue(&entry, ids))
+    Ok(core.watcher.queue(&entry, ids, picked))
 }
 
 // ---------------------------------------------------------------- favorites
@@ -2030,6 +2148,8 @@ pub struct FavoriteInput {
     service: String,
     creator_id: String,
     post_id: Option<String>,
+    /// Of a creator: only the posts with this tag.
+    tag: Option<String>,
     title: String,
     creator_name: Option<String>,
 }
@@ -2050,7 +2170,8 @@ pub fn add_favorite(core: State<'_, Core_>, input: FavoriteInput) -> R<Favorite>
             input.creator_name.as_deref(),
             now_ms(),
         ),
-        None => Favorite::creator(&input.service, &input.creator_id, &input.title, now_ms()),
+        None => Favorite::creator(&input.service, &input.creator_id, &input.title, now_ms())
+            .tagged(input.tag.as_deref()),
     };
     // Added once, also when two clicks arrive together.
     core.store.add_favorite(&fav)
@@ -2098,7 +2219,7 @@ pub fn queue_favorites(core: State<'_, Core_>, keys: Vec<String>) -> R<Vec<Strin
                 service: fav.service.clone(),
                 creator_id: fav.creator_id.clone(),
                 query: None,
-                tag: None,
+                tag: fav.tag.clone(),
                 post_ids: None,
                 since: None,
                 until: None,
@@ -2113,7 +2234,36 @@ pub fn queue_favorites(core: State<'_, Core_>, keys: Vec<String>) -> R<Vec<Strin
     Ok(jobs)
 }
 
-/// One link per line, with the title after a tab (KemonoDownloader's format).
+/// What starts the line with the note of the favorite above it. Other readers
+/// of such a list pass over it: it holds no link.
+const NOTE_LINE: &str = "#note\t";
+
+/// A note on one line, and back.
+fn escape_note(note: &str) -> String {
+    note.replace('\\', "\\\\")
+        .replace('\r', "")
+        .replace('\n', "\\n")
+        .replace('\t', "\\t")
+}
+
+fn unescape_note(line: &str) -> String {
+    let mut chars = line.chars();
+    let mut note = String::new();
+    while let Some(c) = chars.next() {
+        note.push(match c {
+            '\\' => match chars.next() {
+                Some('n') => '\n',
+                Some('t') => '\t',
+                other => other.unwrap_or('\\'),
+            },
+            c => c,
+        });
+    }
+    note
+}
+
+/// One link per line, with the title after a tab (KemonoDownloader's format),
+/// and under it the note, if there is one.
 #[tauri::command(async)]
 pub fn export_favorites<Rt: Runtime>(
     app: AppHandle<Rt>,
@@ -2123,14 +2273,21 @@ pub fn export_favorites<Rt: Runtime>(
     let favorites = core.store.list_favorites();
     let text: String = favorites
         .iter()
-        .map(|f| format!("{}\t{}\n", f.url(), f.title.replace(['\t', '\n'], " ")))
+        .map(|f| {
+            let title = f.title.replace(['\t', '\n'], " ");
+            let mut lines = format!("{}\t{title}\n", f.url());
+            if !f.note.is_empty() {
+                lines = format!("{lines}{NOTE_LINE}{}\n", escape_note(&f.note));
+            }
+            lines
+        })
         .collect();
     write_to(&app, &path, text.as_bytes())?;
     Ok(favorites.len() as u32)
 }
 
-#[tauri::command(async)]
-pub fn import_favorites<Rt: Runtime>(
+#[tauri::command]
+pub async fn import_favorites<Rt: Runtime>(
     app: AppHandle<Rt>,
     core: State<'_, Core_>,
     path: String,
@@ -2143,43 +2300,110 @@ pub fn import_favorites<Rt: Runtime>(
         .into_iter()
         .map(|f| f.key)
         .collect();
-    let mut added = 0;
+    let mut found: Vec<Favorite> = Vec::new();
+    // The one a note that follows is of.
+    let mut last = None;
     for line in text.lines() {
+        if let Some(note) = line.strip_prefix(NOTE_LINE) {
+            if let Some(at) = last.take() {
+                let fav: &mut Favorite = &mut found[at];
+                fav.note = unescape_note(note).chars().take(2000).collect();
+            }
+            continue;
+        }
+        last = None;
         let (link, title) = line.split_once('\t').unwrap_or((line, ""));
+        let title = title.trim();
         let fav = match parse_page_url(link) {
             PageRef::Post {
                 service,
                 creator_id,
                 post_id,
-            } => {
-                let title = if title.trim().is_empty() {
-                    post_id.clone()
-                } else {
-                    title.trim().to_string()
-                };
-                Favorite::post(&service, &creator_id, &post_id, &title, None, now_ms())
-            }
+            } => Favorite::post(&service, &creator_id, &post_id, title, None, now_ms()),
             PageRef::Creator {
                 service,
                 creator_id,
+                tag,
                 ..
-            } => {
-                let title = if title.trim().is_empty() {
-                    creator_id.clone()
-                } else {
-                    title.trim().to_string()
-                };
-                Favorite::creator(&service, &creator_id, &title, now_ms())
-            }
+            } => Favorite::creator(&service, &creator_id, title, now_ms()).tagged(tag.as_deref()),
             _ => continue,
         };
         if !existing.insert(fav.key.clone()) {
             continue;
         }
-        core.store.put_favorite(&fav)?;
-        added += 1;
+        last = Some(found.len());
+        found.push(fav);
     }
+    // Saved first, with what the file says: a site that is slow or down must
+    // not hold the import back, or lose it when the app is closed.
+    let mut unnamed = Vec::new();
+    for fav in &mut found {
+        if untitled(fav) || fav.kind == FavoriteKind::Post {
+            unnamed.push(fav.key.clone());
+        }
+        if fav.kind == FavoriteKind::Post {
+            if fav.title.is_empty() {
+                fav.title = fav.post_id.clone().unwrap_or_default();
+            }
+        } else if untitled(fav) {
+            fav.title = fav.creator_id.clone();
+            fav.creator_name = Some(fav.title.clone());
+        }
+    }
+    let added = core.store.add_favorites(&found);
+    let added = added.map_err(|e| e.to_string())? as u32;
+    found.retain(|f| unnamed.contains(&f.key));
+    tauri::async_runtime::spawn(name_favorites(Arc::clone(&core), found));
     Ok(added)
+}
+
+/// A creator favorite without a name of its own: nothing, or only the number.
+fn untitled(f: &Favorite) -> bool {
+    let number = match &f.tag {
+        Some(tag) => format!("{} #{tag}", f.creator_id),
+        None => f.creator_id.clone(),
+    };
+    f.kind == FavoriteKind::Creator
+        && (f.title.is_empty() || f.title == f.creator_id || f.title == number)
+}
+
+/// Gives imported favorites the creators' names, from the sites' creator
+/// lists (one request a site at most, none when the list is here).
+async fn name_favorites(core: Arc<Core>, favorites: Vec<Favorite>) {
+    let person = |f: &Favorite| format!("{}:{}", f.service, f.creator_id);
+    let wanted: HashSet<String> = favorites.iter().map(person).collect();
+    let mut names = HashMap::new();
+    let cancel = core.cancel.child_token();
+    for site in Site::ALL {
+        let asked = wanted.iter().any(|key| {
+            let service = key.split(':').next().unwrap_or_default();
+            split_service(service).0 == site
+        });
+        if !asked {
+            continue;
+        }
+        let directory = core.directory(site);
+        // (Without the list the numbers stand in.)
+        let _ = interactive(directory.ensure(&core.client, now_ms(), false, &cancel)).await;
+        names.extend(directory.names_of(&wanted));
+    }
+    for fav in &favorites {
+        let Some(name) = names.get(&person(fav)).filter(|n| !n.trim().is_empty()) else {
+            continue;
+        };
+        // As it is stored by now: one removed stays removed, and a name typed
+        // meanwhile stays.
+        let _ = core.store.edit_favorite(&fav.key, |stored| {
+            if stored.kind == FavoriteKind::Creator {
+                if stored.title != fav.title {
+                    return;
+                }
+                stored.title = name.clone();
+            }
+            stored.creator_name = Some(name.clone());
+        });
+    }
+    core.lists_changed();
 }
 
 // --------------------------------------------------------------------- logs
@@ -3282,10 +3506,11 @@ mod tests {
             (&moved["service"], &moved["autoDownload"]),
             (&json!("patreon"), &json!(true))
         );
-        assert_eq!(
-            (&moved["seenIds"], &moved["newPosts"][0]["id"]),
-            (&json!(["51", "50"]), &json!("51"))
-        );
+        // (The pages have no use for what was seen.)
+        assert_eq!(moved["seenIds"], json!([]));
+        let seen = &rig.core.store.list_watch()[1].seen_ids;
+        assert_eq!(seen, &["51", "50"]);
+        assert_eq!(moved["newPosts"][0]["id"], "51");
         assert_eq!(moved["lastCheckedAt"], 5);
         let favorites = rig.ok("list_favorites", json!({}));
         assert_eq!(
@@ -3318,7 +3543,13 @@ mod tests {
 
         block(rig.server.reset());
         let back = json!({ "from": "pawchive", "to": "kemono", "apply": false });
-        assert_eq!(rig.fail("move_creators", back), "not-found");
+        assert_eq!(rig.fail("move_creators", back.clone()), "not-found");
+        // Pressed again, the site is asked again.
+        rig.serve(
+            "/api/v1/creators",
+            json!([{ "id": "5", "name": "A", "service": "patreon" }]),
+        );
+        rig.ok("move_creators", back);
     }
 
     /// A full disk, say, in the middle of it: the move can be done again, and
@@ -3412,6 +3643,295 @@ mod tests {
             rig.fail("search_creators", json!({ "query": "a", "site": "kemono" })),
             "not-found"
         );
+        // All sites: the ones without a list are named, the rest searched.
+        let all = rig.ok("search_creators", json!({ "query": "aster", "all": true }));
+        assert_eq!(all["total"], 2);
+        assert_eq!(all["failed"], json!(["kemono", "coomer"]));
+        // What is there is given at once, and no site is asked: a failed one
+        // is not asked again for a while, whoever searches.
+        let asked = || block(rig.server.received_requests()).unwrap().len();
+        let before = asked();
+        let ready = json!({ "query": "aster", "all": true, "ready": true });
+        let here = rig.ok("search_creators", ready.clone());
+        assert_eq!(
+            (here["total"].as_u64(), len(&here["pending"])),
+            (Some(2), 0)
+        );
+        assert_eq!(here["failed"], json!(["kemono", "coomer"]));
+        rig.ok("search_creators", json!({ "query": "aster", "all": true }));
+        assert_eq!(asked(), before);
+        for site in [Site::Pawchive, Site::Kemono, Site::Coomer] {
+            rig.core.directory(site).forget_failure();
+        }
+        let here = rig.ok("search_creators", ready);
+        assert_eq!(here["pending"], json!(["kemono", "coomer"]));
+        assert_eq!((here["total"].as_u64(), asked()), (Some(2), before));
+        rig.serve(
+            "/api/v1/creators",
+            json!([{ "id": "9", "name": "Aster Roe", "service": "onlyfans", "favorited": 7 }]),
+        );
+        let all = rig.ok(
+            "search_creators",
+            json!({ "query": "aster", "all": true, "sort": "favorited", "limit": 2 }),
+        );
+        assert_eq!((all["total"].as_u64(), len(&all["failed"])), (Some(4), 0));
+        assert_eq!(all["size"], 5);
+        let names = |found: &Value| -> Vec<String> {
+            let found = found["creators"].as_array().unwrap().iter();
+            found
+                .map(|c| c["service"].as_str().unwrap().into())
+                .collect()
+        };
+        assert_eq!(names(&all), ["fanbox", "onlyfans@kemono"]);
+        let next = rig.ok(
+            "search_creators",
+            json!({ "query": "aster", "all": true, "sort": "favorited", "limit": 2, "offset": 2 }),
+        );
+        assert_eq!(names(&next), ["onlyfans@coomer", "patreon"]);
+
+        // A hidden creator is in no result, and comes back when shown again.
+        let hidden = json!({ "service": "fanbox", "creatorId": "2", "name": "Aster Bloom" });
+        rig.ok("hide_creator", hidden);
+        assert_eq!(rig.ok("list_hidden", json!({}))[0]["name"], "Aster Bloom");
+        let found = rig.ok("search_creators", json!({ "query": "aster" }));
+        assert_eq!(
+            (found["total"].as_u64(), names(&found)),
+            (Some(1), vec!["patreon".into()])
+        );
+        rig.ok(
+            "show_creator",
+            json!({ "service": "fanbox", "creatorId": "2" }),
+        );
+        let found = rig.ok("search_creators", json!({ "query": "aster" }));
+        assert_eq!(found["total"], 2);
+    }
+
+    /// A star on a tag is of that tag only, and notes and names go along with
+    /// an exported list.
+    #[test]
+    fn a_favorite_keeps_its_tag_and_note() {
+        let rig = rig();
+        let creator =
+            |id: &str| json!({ "id": id, "user": id, "name": "Aster", "service": "patreon" });
+        rig.serve("/api/v1/patreon/user/7/profile", creator("7"));
+        let star = |tag: Option<&str>| {
+            let input =
+                json!({ "service": "patreon", "creatorId": "7", "tag": tag, "title": "Aster" });
+            rig.ok("add_favorite", json!({ "input": input }))
+        };
+        assert_eq!(star(Some("Fan Art"))["key"], "c:patreon:7?fan art");
+        let view = |tag: Option<&str>| {
+            let args = json!({ "service": "patreon", "creatorId": "7", "tag": tag });
+            rig.ok("get_creator", args)["favorite"].clone()
+        };
+        assert_eq!(
+            (view(Some("fan art")), view(None)),
+            (json!(true), json!(false))
+        );
+        star(None);
+        let note = "one\ttwo\r\nthree \\n";
+        rig.ok(
+            "update_favorite",
+            json!({ "key": "c:patreon:7?fan art", "title": "Aster", "note": note }),
+        );
+        let file = rig.dir.path().join("favorites.txt");
+        rig.ok("export_favorites", json!({ "path": text(&file) }));
+        let written = read(&file);
+        let line = "https://pawchive.pw/patreon/user/7?tag=Fan%20Art\tAster\n\
+                    #note\tone\\ttwo\\nthree \\\\n\n";
+        assert!(written.contains(line), "{written}");
+
+        // Another computer: the same favorites, with tag and note.
+        let new = self::rig();
+        std::fs::write(new.dir.path().join("list.txt"), &written).unwrap();
+        let list = text(&new.dir.path().join("list.txt"));
+        assert_eq!(new.ok("import_favorites", json!({ "path": list })), 2);
+        let tagged = new.core.store.list_favorites();
+        let tagged = tagged.iter().find(|f| f.tag.is_some()).unwrap();
+        assert_eq!(tagged.tag.as_deref(), Some("Fan Art"));
+        assert_eq!(tagged.note, "one\ttwo\nthree \\n");
+        // A note under a favorite that is there already changes nothing.
+        assert_eq!(new.ok("import_favorites", json!({ "path": list })), 0);
+
+        // Downloading it takes the posts of the tag.
+        rig.slow("/api/v1/patreon/user/7/posts");
+        let jobs = rig.ok(
+            "queue_favorites",
+            json!({ "keys": ["c:patreon:7?fan art"] }),
+        );
+        assert_eq!(len(&jobs), 1);
+        wait_until("the tag's posts", || {
+            let asked = block(rig.server.received_requests()).unwrap();
+            asked
+                .iter()
+                .any(|r| r.url.query().is_some_and(|q| q.contains("tag=Fan%20Art")))
+        });
+    }
+
+    /// The favorites are there as soon as they are imported, however long the
+    /// site takes; its names are filled in afterwards, and only where nothing
+    /// was done in the meantime.
+    #[test]
+    fn imported_favorites_are_saved_before_their_names_are_asked_for() {
+        let rig = rig();
+        let creators = json!([
+            { "id": "7", "name": "Aster Vale", "service": "patreon" },
+            { "id": "8", "name": "Birch", "service": "patreon" },
+            { "id": "9", "name": "Cedar", "service": "patreon" },
+        ]);
+        let answer = wiremock::ResponseTemplate::new(200)
+            .set_body_json(creators)
+            .set_delay(std::time::Duration::from_secs(5));
+        block(
+            wiremock::Mock::given(wiremock::matchers::path("/api/v1/creators"))
+                .respond_with(answer)
+                .mount(&rig.server),
+        );
+        let named = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let told = Arc::clone(&named);
+        rig.core.set_on_lists(Arc::new(move || {
+            told.store(true, std::sync::atomic::Ordering::Relaxed)
+        }));
+        let file = rig.dir.path().join("list.txt");
+        let lines = [7, 8, 9].map(|id| format!("https://pawchive.pw/patreon/user/{id}"));
+        std::fs::write(&file, lines.join("\n")).unwrap();
+        assert_eq!(
+            rig.ok("import_favorites", json!({ "path": text(&file) })),
+            3
+        );
+        let titles = || {
+            let all = rig.core.store.list_favorites();
+            let mut titles: Vec<String> = all.into_iter().map(|f| f.title).collect();
+            titles.sort();
+            titles
+        };
+        assert_eq!(titles(), ["7", "8", "9"]);
+        rig.ok(
+            "update_favorite",
+            json!({ "key": "c:patreon:8", "title": "Mine", "note": "" }),
+        );
+        rig.ok("remove_favorites", json!({ "keys": ["c:patreon:9"] }));
+        wait_until("the names", || {
+            named.load(std::sync::atomic::Ordering::Relaxed)
+        });
+        assert_eq!(titles(), ["Aster Vale", "Mine"]);
+    }
+
+    /// A list of bare links gets the creators' names from the site's list.
+    #[test]
+    fn imported_links_get_the_names_of_their_creators() {
+        let rig = rig();
+        rig.serve(
+            "/api/v1/creators",
+            json!([{ "id": "7", "name": "Aster Vale", "service": "patreon" }]),
+        );
+        let file = rig.dir.path().join("list.txt");
+        let lines = [
+            "https://pawchive.pw/patreon/user/7",
+            "https://pawchive.pw/patreon/user/7?tag=art\t7 #art",
+            "https://pawchive.pw/patreon/user/7/post/1",
+            "https://pawchive.pw/patreon/user/8\t8",
+            "https://pawchive.pw/patreon/user/7/post/2\tMine",
+        ];
+        std::fs::write(&file, lines.join("\n")).unwrap();
+        let named_now = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let told = Arc::clone(&named_now);
+        rig.core.set_on_lists(Arc::new(move || {
+            told.store(true, std::sync::atomic::Ordering::Relaxed)
+        }));
+        assert_eq!(
+            rig.ok("import_favorites", json!({ "path": text(&file) })),
+            5
+        );
+        wait_until("the names", || {
+            named_now.load(std::sync::atomic::Ordering::Relaxed)
+        });
+        let mut found: Vec<(String, Option<String>)> = rig
+            .core
+            .store
+            .list_favorites()
+            .into_iter()
+            .map(|f| (f.title, f.creator_name))
+            .collect();
+        found.sort();
+        let named = |title: &str, name: Option<&str>| (title.into(), name.map(String::from));
+        let vale = Some("Aster Vale");
+        assert_eq!(
+            found,
+            [
+                named("1", vale),
+                named("8", Some("8")),
+                named("Aster Vale", vale),
+                named("Aster Vale", vale),
+                named("Mine", vale),
+            ]
+        );
+    }
+
+    /// The watchlist's buttons for everything new, and posts from a day on.
+    #[test]
+    fn new_posts_are_taken_or_left_all_together() {
+        let rig = rig();
+        for id in ["7", "8"] {
+            let args = json!({ "service": "patreon", "creatorId": id, "name": "Aster" });
+            rig.ok("add_watch", args);
+        }
+        let watcher = &rig.core.watcher;
+        let new = |id: &str| crate::store::records::NewPost {
+            id: id.into(),
+            title: id.into(),
+            published: None,
+            files: 1,
+        };
+        watcher
+            .update(|entries| {
+                entries[0].new_posts = vec![new("1"), new("2")];
+                entries[1].new_posts = vec![new("3"), new("4")];
+            })
+            .unwrap();
+        let left = || -> Vec<String> {
+            let entries = watcher.list().into_iter();
+            entries.flat_map(|e| e.new_posts).map(|p| p.id).collect()
+        };
+        // Only what was shown goes: "4" was found meanwhile.
+        let seen = json!({ "seen": { "patreon:7": ["2"], "patreon:8": ["3"], "no:1": ["9"] } });
+        rig.ok("mark_watch_seen_all", seen);
+        assert_eq!(left(), ["1", "4"]);
+        watcher
+            .update(|entries| entries[0].new_posts.push(new("5")))
+            .unwrap();
+        let seen = json!({ "seen": { "patreon:7": ["1", "gone"], "patreon:8": ["4"] } });
+        assert_eq!(rig.ok("queue_watch_all", seen.clone()), 2);
+        assert_eq!(left(), ["5"]);
+        assert_eq!(len(&rig.ok("list_jobs", json!({}))), 2);
+        assert_eq!(rig.ok("queue_watch_all", seen.clone()), 0);
+        let good = rig.core.settings().download_dir;
+        rig.core.settings.write().download_dir = blocked_folder(&rig);
+        assert!(!rig.fail("queue_watch_all", seen).is_empty());
+        rig.core.settings.write().download_dir = good;
+
+        let since = json!({ "key": "nobody", "day": "2026-11-02" });
+        assert_eq!(rig.fail("check_watch_since", since), "not-found");
+        let dated = |id: &str, day: &str| {
+            json!({ "id": id, "user": "7", "service": "patreon", "title": id,
+                "published": format!("{day}T10:00:00") })
+        };
+        rig.serve(
+            "/api/v1/patreon/user/7/posts",
+            json!([
+                dated("30", "2026-11-03"),
+                dated("20", "2026-11-02"),
+                dated("10", "2026-11-01")
+            ]),
+        );
+        let since = json!({ "key": "patreon:7", "day": "2026-11-02" });
+        let found = rig.ok("check_watch_since", since.clone());
+        assert_eq!(found, json!({ "found": 2, "more": false }));
+        assert_eq!(left(), ["30", "20", "5"]);
+        let found = rig.ok("check_watch_since", since);
+        assert_eq!(found["found"], 0);
+        let broken = json!({ "key": "patreon:8", "day": "2026-11-02" });
+        assert_eq!(rig.fail("check_watch_since", broken), "not-found");
     }
 
     #[test]
@@ -3868,6 +4388,17 @@ mod tests {
             json!({ "key": "patreon:7", "options": { "mode": "zip", "filter": { "keywords": [" art ", ""] } } }),
         );
         assert_eq!(entry()["options"]["filter"]["keywords"], json!(["art"]));
+        let kinds = |categories: Value| {
+            let options = json!({ "categories": categories });
+            rig.ok(
+                "set_watch_options",
+                json!({ "key": "patreon:7", "options": options }),
+            );
+            entry()["options"]["categories"].clone()
+        };
+        assert_eq!(kinds(json!(["video"])), json!(["video"]));
+        // None chosen is as in Settings.
+        assert_eq!(kinds(json!([])), Value::Null);
         rig.ok(
             "set_watch_options",
             json!({ "key": "patreon:7", "options": { "mode": "zip" } }),
@@ -4031,6 +4562,8 @@ mod tests {
         let entry: crate::store::records::HistoryEntry =
             crate::store::records::HistoryEntry::sample("h1", 5);
         old.core.store.add_history(&entry).unwrap();
+        let hidden = json!({ "service": "patreon", "creatorId": "9", "name": "Birch" });
+        old.ok("hide_creator", hidden);
         // A long history makes a backup larger than other text files may be.
         let mut long = crate::store::records::HistoryEntry::sample("h2", 4);
         long.errors = vec!["x".repeat(MAX_TEXT_FILE as usize)];
@@ -4080,6 +4613,14 @@ mod tests {
         let stopped = new.core.watcher.set_aside("patreon:7", waited);
         assert_eq!(stopped, Ok(false));
         assert_eq!(new.core.store.list_favorites()[0].title, "Aster");
+        assert_eq!(crate::hidden::list(&new.core.store)[0].name, "Birch");
+        // A list of the hidden that cannot be read is not written over.
+        let broken = rig();
+        broken.core.store.set("creators.hidden", &0).unwrap();
+        broken.ok("list_hidden", json!({}));
+        assert!(broken
+            .invoke("import_backup", json!({ "path": text(&file) }))
+            .is_err());
         let history = new.core.store.list_history();
         assert_eq!(history[0].id, "h1");
         assert_eq!(history[1].asked.download_dir, None);

@@ -406,7 +406,7 @@ impl OpenedLinks {
     /// Turns what Android handed over into site links: a shared text
     /// arrives as a `data:text/plain,` address, a link as itself.
     pub fn receive(&self, app: &AppHandle, urls: &[url::Url]) {
-        let mut links = Vec::new();
+        let mut texts = Vec::new();
         for url in urls {
             let text = if url.scheme() == "data" {
                 let raw = url.as_str();
@@ -417,14 +417,9 @@ impl OpenedLinks {
             } else {
                 url.to_string()
             };
-            links.extend(
-                crate::pawchive::urls::extract_links(&text)
-                    .into_iter()
-                    .map(|(link, _)| link)
-                    .chain(crate::hosts::share_links(&text))
-                    .take(200),
-            );
+            texts.push(text);
         }
+        let links = crate::pawchive::urls::shared_links(&texts);
         if links.is_empty() {
             return;
         }

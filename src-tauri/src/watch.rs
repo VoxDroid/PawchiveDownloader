@@ -1,11 +1,12 @@
 //! The watchlist: followed creators are checked for new posts on a schedule.
 //! New posts raise a notification and can be queued automatically.
 
-use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::collections::{BTreeMap, HashSet};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
+use futures_util::stream::{FuturesUnordered, StreamExt};
 use parking_lot::{Mutex, RwLock};
 use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
@@ -13,7 +14,7 @@ use tokio_util::sync::CancellationToken;
 use crate::jobs::engine::{now_ms, went_by, Engine};
 use crate::jobs::model::{CreatorInfo, JobOverrides, JobRequest, PostRef};
 use crate::logs::Logger;
-use crate::pawchive::client::{ApiError, PawchiveClient, PostsPage};
+use crate::pawchive::client::{background, interactive, ApiError, PawchiveClient, PostsPage};
 use crate::pawchive::discord::is_discord;
 use crate::pawchive::types::Post;
 use crate::pawchive::urls::PAGE_SIZE;
@@ -37,8 +38,12 @@ pub struct CheckReport {
 const NEW_PAGES: u32 = 10;
 /// Older pages looked through for posts the site added late...
 const LATE_PAGES: u32 = 4;
-/// ...at most once in this time per creator.
+/// ...at most once in this time per creator, which is also how often the site
+/// is asked whether there are any.
 const LATE_EVERY_MS: i64 = 24 * 60 * 60 * 1000;
+/// Creators looked at at once, so that a slow answer does not hold up the next
+/// question. The questions still start no faster than the client's pace.
+const AT_ONCE: usize = 2;
 /// Up to this many posts found late are downloaded without being asked.
 const LATE_AUTO: usize = 25;
 /// How long an entry taken off the list from outside the app is kept aside...
@@ -57,14 +62,25 @@ struct Kept {
     entry: WatchEntry,
 }
 
-/// What a look for late posts found.
+/// What a question about late posts found.
 struct Late {
     posts: Vec<Post>,
-    /// When the site last had news of the creator.
-    updated: String,
+    /// When the site last had news of the creator, where that is taken as
+    /// seen now.
+    updated: Option<String>,
     /// Whether older pages were read (not when there is nothing to compare
     /// with yet).
     looked: bool,
+}
+
+/// What `since` found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Since {
+    /// Posts that are new again now.
+    pub found: u32,
+    /// There are more posts since then than are read at once.
+    pub more: bool,
 }
 
 pub struct Watcher {
@@ -75,10 +91,15 @@ pub struct Watcher {
     log: Arc<Logger>,
     notify: RwLock<Option<Notify>>,
     on_change: RwLock<Option<OnChange>>,
+    /// One check of all at a time.
     running: tokio::sync::Mutex<()>,
+    /// One check of picked creators at a time. It does not wait for a check
+    /// of all, which can take an hour while downloads run.
+    picked: tokio::sync::Mutex<()>,
     /// Serialises edits so a check cannot overwrite a concurrent change.
     edit: Mutex<()>,
-    pub checking: AtomicBool,
+    /// How many checks are under way.
+    checking: AtomicUsize,
 }
 
 impl Watcher {
@@ -98,8 +119,9 @@ impl Watcher {
             notify: RwLock::new(None),
             on_change: RwLock::new(None),
             running: tokio::sync::Mutex::new(()),
+            picked: tokio::sync::Mutex::new(()),
             edit: Mutex::new(()),
-            checking: AtomicBool::new(false),
+            checking: AtomicUsize::new(0),
         })
     }
 
@@ -329,37 +351,55 @@ impl Watcher {
         Ok(())
     }
 
+    /// Whether a check is under way.
+    pub fn is_checking(&self) -> bool {
+        self.checking.load(Ordering::Relaxed) > 0
+    }
+
     /// Checks the given creators (all when None).
     pub async fn check(
         &self,
         keys: Option<Vec<String>>,
         cancel: &CancellationToken,
     ) -> CheckReport {
-        let _running = self.running.lock().await;
-        self.checking.store(true, Ordering::Relaxed);
+        let lock = match keys {
+            Some(_) => &self.picked,
+            None => &self.running,
+        };
+        let _running = lock.lock().await;
+        self.checking.fetch_add(1, Ordering::Relaxed);
         self.changed();
-        let targets: Vec<WatchEntry> = self
+        let mut targets: Vec<WatchEntry> = self
             .store
             .list_watch()
             .into_iter()
             .filter(|e| keys.as_ref().is_none_or(|k| k.contains(&e.key)))
             .collect();
+        // Longest not looked at first: a check cut short (the app is closed)
+        // goes on with the others the next time.
+        targets.sort_by_key(|e| e.last_checked_at);
+        let mut targets = targets.into_iter();
         let mut report = CheckReport::default();
         let mut names: Vec<String> = Vec::new();
-        for target in targets {
-            if cancel.is_cancelled() {
-                break;
+        // Someone who picked creators is waiting for the answer.
+        let asked = keys.is_some();
+        let mut looks = FuturesUnordered::new();
+        loop {
+            while looks.len() < AT_ONCE && !cancel.is_cancelled() {
+                let Some(target) = targets.next() else { break };
+                looks.push(self.look(target, asked, cancel));
             }
-            let page = self.new_page(&target, cancel).await;
+            let next = match asked {
+                true => looks.next().await,
+                false => background(looks.next()).await,
+            };
+            let Some((target, page, late)) = next else {
+                break;
+            };
             if matches!(page, Err(ApiError::Cancelled)) {
                 break;
             }
             report.checked += 1;
-            // On a page that is not full, every post there is was seen.
-            let late = match &page {
-                Ok(page) if page.full() => self.late_posts(&target, cancel).await,
-                _ => None,
-            };
             let outcome = self.update(|entries| {
                 let keys: Vec<String> = entries.iter().map(|e| e.key.clone()).collect();
                 let entry = entries.iter_mut().find(|e| e.key == target.key)?;
@@ -375,7 +415,10 @@ impl Watcher {
                             if found.len() - to_get <= LATE_AUTO {
                                 to_get = found.len();
                             }
-                            entry.updated_seen = Some(late.updated.clone());
+                            entry.asked_at = Some(now_ms());
+                            if let Some(updated) = &late.updated {
+                                entry.updated_seen = Some(updated.clone());
+                            }
                             if late.looked {
                                 entry.late_checked_at = Some(now_ms());
                             }
@@ -407,7 +450,7 @@ impl Watcher {
                         .info(format!("{} new posts from {}", found.len(), entry.title()));
                     // At once: they are no longer new, so a check that is cut
                     // short (the app is closed, the power fails) loses none.
-                    self.queue(&entry, claimed);
+                    self.queue(&entry, claimed, false);
                     names.push(entry.title());
                 }
                 Ok(Some(Err(e))) => {
@@ -427,9 +470,67 @@ impl Watcher {
         if keys.is_none() && !cancel.is_cancelled() {
             let _ = self.store.set("watch.lastRun", &now_ms());
         }
-        self.checking.store(false, Ordering::Relaxed);
+        self.checking.fetch_sub(1, Ordering::Relaxed);
         self.changed();
         report
+    }
+
+    /// Asks the site about one creator: the newest posts, and on a full page
+    /// whether older ones were added.
+    async fn look(
+        &self,
+        target: WatchEntry,
+        asked: bool,
+        cancel: &CancellationToken,
+    ) -> (WatchEntry, Result<PostsPage, ApiError>, Option<Late>) {
+        let page = self.new_page(&target, cancel).await;
+        // On a page that is not full, every post there is was seen.
+        let late = match &page {
+            Ok(page) if page.full() => self.late_posts(&target, asked, cancel).await,
+            _ => None,
+        };
+        (target, page, late)
+    }
+
+    /// Takes the posts of a creator from a day on (`2026-11-30`) as new again.
+    pub async fn since(
+        &self,
+        key: &str,
+        day: &str,
+        cancel: &CancellationToken,
+    ) -> Result<Since, String> {
+        let entries = self.store.read_watch()?;
+        let entry = entries.into_iter().find(|e| e.key == key);
+        let entry = entry.ok_or("not-found")?;
+        let recent = |p: &Post| {
+            let published = p.published.as_deref();
+            published.is_some_and(|at| at.get(..10).is_some_and(|at| at >= day))
+        };
+        let mut read = Vec::new();
+        let mut more = true;
+        for n in 0..NEW_PAGES {
+            let page = interactive(self.page(&entry, n * PAGE_SIZE, cancel)).await;
+            let page = page.map_err(|e| match e.not_found() {
+                true => "not-found".to_string(),
+                false => e.to_string(),
+            })?;
+            // (A channel of Discord can have a page without any message.)
+            let last = !page.full();
+            let older = !page.posts.is_empty() && !page.posts.iter().any(recent);
+            read.extend(page.posts);
+            if last || older {
+                more = false;
+                break;
+            }
+        }
+        let found = self.update(|entries| {
+            let entry = entries.iter_mut().find(|e| e.key == key)?;
+            Some(entry.take_as_new(&read, recent) as u32)
+        })?;
+        Ok(Since {
+            found: found.ok_or("not-found")?,
+            more,
+        })
     }
 
     async fn page(
@@ -474,24 +575,38 @@ impl Watcher {
 
     /// Looks for posts that the site added since the last look but that have
     /// an older date than the newest page of posts. None when there is
-    /// nothing to look for, or when the look has to wait or did not work:
-    /// then the next check goes by the same time again.
-    async fn late_posts(&self, entry: &WatchEntry, cancel: &CancellationToken) -> Option<Late> {
-        let (service, id) = (&entry.service, &entry.creator_id);
-        let creator = self.client.get_creator(service, id, cancel).await.ok()?;
-        let updated = creator.updated?;
-        let mut late = Late {
-            posts: Vec::new(),
-            updated,
-            looked: false,
-        };
-        let Some(seen) = &entry.updated_seen else {
-            return Some(late);
-        };
-        let waits = |at: i64| (0..LATE_EVERY_MS).contains(&(now_ms() - at));
-        if late.updated <= *seen || entry.late_checked_at.is_some_and(waits) {
+    /// nothing to note: the site was asked lately, or did not answer, and the
+    /// next check goes by the same time again. `asked`: someone waits for this
+    /// creator, so the site is asked even if it was asked lately.
+    async fn late_posts(
+        &self,
+        entry: &WatchEntry,
+        asked: bool,
+        cancel: &CancellationToken,
+    ) -> Option<Late> {
+        let waits =
+            |at: Option<i64>| at.is_some_and(|at| (0..LATE_EVERY_MS).contains(&(now_ms() - at)));
+        if waits(entry.late_checked_at) || !asked && waits(entry.asked_at) {
             return None;
         }
+        let (service, id) = (&entry.service, &entry.creator_id);
+        let creator = self.client.get_creator(service, id, cancel).await.ok()?;
+        let mut late = Late {
+            posts: Vec::new(),
+            updated: None,
+            looked: false,
+        };
+        let Some(updated) = creator.updated else {
+            return Some(late);
+        };
+        let Some(seen) = &entry.updated_seen else {
+            late.updated = Some(updated);
+            return Some(late);
+        };
+        if updated <= *seen {
+            return Some(late);
+        }
+        late.updated = Some(updated);
         late.looked = true;
         for n in 1..=LATE_PAGES {
             let page = self.page(entry, n * PAGE_SIZE, cancel).await.ok()?;
@@ -505,8 +620,9 @@ impl Watcher {
         Some(late)
     }
 
-    /// Queues posts of a watched creator for download.
-    pub fn queue(&self, entry: &WatchEntry, post_ids: Vec<String>) -> Option<String> {
+    /// Queues posts of a watched creator for download. The rules for which
+    /// posts to skip apply, unless someone picked these by hand.
+    pub fn queue(&self, entry: &WatchEntry, post_ids: Vec<String>, picked: bool) -> Option<String> {
         if post_ids.is_empty() {
             return None;
         }
@@ -531,11 +647,48 @@ impl Watcher {
             options: JobOverrides {
                 download_dir: entry.options.download_dir.clone(),
                 mode: entry.options.mode,
-                apply_post_filter: entry.options.filter.as_ref().map(|_| true),
+                apply_post_filter: (!picked).then_some(true),
                 filter: entry.options.filter.clone(),
+                categories: entry.options.categories.clone(),
                 ..Default::default()
             },
         }))
+    }
+
+    /// Queues the new posts of several creators, those of `seen` that are
+    /// still new, in one change of the list. Says how many posts went in.
+    pub fn queue_all(&self, seen: &BTreeMap<String, Vec<String>>) -> Result<u32, String> {
+        let taken = self.update(|entries| {
+            let mut taken = Vec::new();
+            for entry in entries.iter_mut() {
+                let Some(asked) = seen.get(&entry.key) else {
+                    continue;
+                };
+                let asked: HashSet<&String> = asked.iter().collect();
+                let new = entry.new_posts.iter().map(|p| &p.id);
+                let ids: Vec<String> = new.filter(|id| asked.contains(id)).cloned().collect();
+                entry.mark_seen(Some(&ids));
+                taken.push((entry.clone(), ids));
+            }
+            taken
+        })?;
+        let mut posts = 0;
+        for (entry, ids) in taken {
+            posts += ids.len() as u32;
+            self.queue(&entry, ids, false);
+        }
+        Ok(posts)
+    }
+
+    /// Marks these posts of several creators as seen.
+    pub fn mark_all_seen(&self, seen: &BTreeMap<String, Vec<String>>) -> Result<(), String> {
+        self.update(|entries| {
+            for entry in entries.iter_mut() {
+                if let Some(ids) = seen.get(&entry.key) {
+                    entry.mark_seen(Some(ids));
+                }
+            }
+        })
     }
 
     /// Checks on the schedule set in Settings until shutdown.
@@ -628,6 +781,24 @@ mod tests {
         assert_eq!(check().found, 0);
     }
 
+    /// A check of all can take very long; one of a picked creator does not
+    /// wait for it, and the app still says that a check is going on.
+    #[test]
+    fn a_picked_creator_is_checked_while_all_are() {
+        let rig = rig();
+        rig.serve("/api/v1/patreon/user/7/posts", serde_json::json!([]));
+        let watcher = &rig.core.watcher;
+        watcher.add("patreon", "7", None, "Aster").unwrap();
+        let cancel = rig.core.cancel.child_token();
+        let report = block(async {
+            let _all = watcher.running.lock().await;
+            let picked = watcher.check(Some(vec!["patreon:7".into()]), &cancel);
+            tokio::time::timeout(std::time::Duration::from_secs(20), picked).await
+        });
+        assert_eq!(report.expect("it waited for the check of all").checked, 1);
+        assert!(!watcher.is_checking());
+    }
+
     /// The app is closed in the middle of a check: what was found so far is in
     /// the queue, since it no longer counts as new.
     #[test]
@@ -659,7 +830,7 @@ mod tests {
                 std::thread::sleep(std::time::Duration::from_millis(10));
             }
             let queued = rig.core.engine.summaries().len();
-            let going_on = watcher.checking.load(std::sync::atomic::Ordering::Relaxed);
+            let going_on = watcher.is_checking();
             cancel.cancel();
             assert_eq!((queued, going_on), (1, true));
         });
@@ -706,6 +877,272 @@ mod tests {
         serve(Some(50), 2050..2060, 1);
         serve(None, 3010..3060, 1);
         assert_eq!(check().found, 50);
+    }
+
+    /// The posts of creator 7 the mock site serves, and whether the check
+    /// that downloads by itself got them.
+    fn answer(rig: &Rig, at: &str, body: serde_json::Value) {
+        let answer = wiremock::ResponseTemplate::new(200).set_body_json(body);
+        let mock = wiremock::Mock::given(wiremock::matchers::path(at)).respond_with(answer);
+        block(mock.mount(&rig.server));
+    }
+
+    fn answer_status(rig: &Rig, at: &str, status: u16) {
+        let answer = wiremock::ResponseTemplate::new(status);
+        let mock = wiremock::Mock::given(wiremock::matchers::path(at)).respond_with(answer);
+        block(mock.mount(&rig.server));
+    }
+
+    fn asked(rig: &Rig) -> Vec<String> {
+        let requests = block(rig.server.received_requests()).unwrap();
+        requests.iter().map(|r| r.url.path().to_string()).collect()
+    }
+
+    /// The rules of Settings for which posts to skip count for what the
+    /// watchlist downloads, but not for posts picked by hand.
+    #[test]
+    fn posts_settings_skip_are_not_downloaded_unless_picked() {
+        let rig = rig();
+        rig.start();
+        rig.core.settings.write().filter.skip_words = vec!["wip".into()];
+        for id in ["1", "2", "3"] {
+            let title = if id == "3" { "Final" } else { "WIP sketch" };
+            answer(
+                &rig,
+                &format!("/api/v1/patreon/user/7/post/{id}"),
+                serde_json::json!({ "id": id, "user": "7", "service": "patreon", "title": title }),
+            );
+        }
+        answer(
+            &rig,
+            "/api/v1/patreon/user/7/profile",
+            serde_json::json!({ "id": "7", "name": "Aster", "service": "patreon" }),
+        );
+        let watcher = &rig.core.watcher;
+        watcher.add("patreon", "7", None, "Aster").unwrap();
+        let entry = watcher.list().remove(0);
+        let posts = |picked: bool, ids: &[&str]| {
+            let ids = ids.iter().map(|id| id.to_string()).collect();
+            let job = watcher.queue(&entry, ids, picked).unwrap();
+            let job = || {
+                rig.core
+                    .engine
+                    .summaries()
+                    .into_iter()
+                    .find(|j| j.id == job)
+            };
+            wait_until("the job", || job().unwrap().status.finished());
+            job().unwrap().post_count
+        };
+        assert_eq!(posts(false, &["1", "3"]), 1);
+        assert_eq!(posts(true, &["2"]), 1);
+    }
+
+    /// The site is asked about posts added late once a day for a creator, not
+    /// at every check; a check of that creator alone asks at once.
+    #[test]
+    fn late_posts_are_asked_about_once_a_day() {
+        let rig = rig();
+        let posts: Vec<_> = (0..50)
+            .map(|id| serde_json::json!({ "id": id.to_string(), "user": "7", "service": "patreon", "title": "t" }))
+            .collect();
+        answer(
+            &rig,
+            "/api/v1/patreon/user/7/posts",
+            serde_json::json!(posts),
+        );
+        answer(
+            &rig,
+            "/api/v1/patreon/user/7/profile",
+            serde_json::json!({ "id": "7", "name": "Aster", "service": "patreon", "updated": "2026-01-01T00:00:00" }),
+        );
+        let watcher = &rig.core.watcher;
+        watcher.add("patreon", "7", None, "Aster").unwrap();
+        let questions = |keys: Option<Vec<String>>| {
+            block(rig.server.received_requests()).unwrap();
+            block(watcher.check(keys, &rig.core.cancel.child_token()));
+            asked(&rig)
+                .iter()
+                .filter(|p| p.ends_with("/profile"))
+                .count()
+        };
+        assert_eq!(questions(None), 1);
+        rig.core.client.forget_answers();
+        assert_eq!(questions(None), 1);
+        assert_eq!(questions(Some(vec!["patreon:7".into()])), 2);
+        // A day later it is asked again.
+        watcher.update(|e| e[0].asked_at = Some(1)).unwrap();
+        assert_eq!(questions(None), 3);
+    }
+
+    /// A day later the site has news: posts it added with an old date are
+    /// found on the older pages.
+    #[test]
+    fn posts_added_late_are_found_when_the_site_has_news() {
+        let rig = rig();
+        let page = |from: u32, added: &str| {
+            let posts: Vec<_> = (from..from + 50)
+                .map(|id| serde_json::json!({ "id": id.to_string(), "user": "7", "service": "patreon", "title": "t", "added": added }))
+                .collect();
+            serde_json::json!(posts)
+        };
+        let serve = |offset: &str, body: serde_json::Value| {
+            let mock =
+                wiremock::Mock::given(wiremock::matchers::path("/api/v1/patreon/user/7/posts"))
+                    .and(wiremock::matchers::query_param("o", offset))
+                    .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(body));
+            block(mock.mount(&rig.server));
+        };
+        serve("0", page(100, "2025-01-01T00:00:00"));
+        serve("50", page(200, "2027-01-01T00:00:00"));
+        serve("100", serde_json::json!([]));
+        let creator = |updated: &str| {
+            let mut body = serde_json::json!({ "id": "7", "name": "Aster", "service": "patreon" });
+            body["updated"] = updated.into();
+            answer(&rig, "/api/v1/patreon/user/7/profile", body);
+        };
+        creator("2026-01-01T00:00:00");
+        let watcher = &rig.core.watcher;
+        watcher.add("patreon", "7", None, "Aster").unwrap();
+        let check = || block(watcher.check(None, &rig.core.cancel.child_token()));
+        assert_eq!(check().found, 0);
+        block(rig.server.reset());
+        rig.core.client.forget_answers();
+        serve("0", page(100, "2025-01-01T00:00:00"));
+        serve("50", page(200, "2027-01-01T00:00:00"));
+        serve("100", serde_json::json!([]));
+        creator("2026-12-01T00:00:00");
+        watcher.update(|e| e[0].asked_at = Some(1)).unwrap();
+        assert_eq!(check().found, 50);
+        let entry = watcher.list().remove(0);
+        assert_eq!(entry.updated_seen.as_deref(), Some("2026-12-01T00:00:00"));
+        assert!(entry.late_checked_at.is_some());
+    }
+
+    /// A site can leave out when it last had news of a creator: that is asked
+    /// about once a day, too.
+    #[test]
+    fn a_creator_without_a_date_of_news_is_not_asked_about_again() {
+        let rig = rig();
+        let posts: Vec<_> = (0..50)
+            .map(|id| serde_json::json!({ "id": id.to_string(), "user": "8", "service": "patreon", "title": "t" }))
+            .collect();
+        answer(
+            &rig,
+            "/api/v1/patreon/user/8/posts",
+            serde_json::json!(posts),
+        );
+        let profile = serde_json::json!({ "id": "8", "name": "Birch", "service": "patreon" });
+        answer(&rig, "/api/v1/patreon/user/8/profile", profile);
+        let watcher = &rig.core.watcher;
+        watcher.add("patreon", "8", None, "Birch").unwrap();
+        for _ in 0..2 {
+            block(watcher.check(None, &rig.core.cancel.child_token()));
+            rig.core.client.forget_answers();
+        }
+        let questions = asked(&rig)
+            .iter()
+            .filter(|p| p.ends_with("/profile"))
+            .count();
+        assert_eq!(questions, 1);
+        assert!(watcher.list()[0].asked_at.is_some());
+    }
+
+    /// Two creators are looked at at once, those longest not looked at first.
+    #[test]
+    fn creators_longest_not_looked_at_come_first_two_at_a_time() {
+        let rig = rig();
+        let watcher = &rig.core.watcher;
+        for id in ["1", "2", "3", "4"] {
+            watcher.add("patreon", id, None, "Aster").unwrap();
+            rig.slow(&format!("/api/v1/patreon/user/{id}/posts"));
+        }
+        watcher
+            .update(|entries| {
+                for (entry, at) in entries.iter_mut().zip([Some(9), Some(3), None, Some(5)]) {
+                    entry.last_checked_at = at;
+                }
+            })
+            .unwrap();
+        let cancel = rig.core.cancel.child_token();
+        std::thread::scope(|scope| {
+            scope.spawn(|| block(watcher.check(None, &cancel)));
+            wait_until("two questions", || asked(&rig).len() >= 2);
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            let mut first = asked(&rig);
+            cancel.cancel();
+            first.sort();
+            assert_eq!(
+                first,
+                [
+                    "/api/v1/patreon/user/2/posts",
+                    "/api/v1/patreon/user/3/posts"
+                ]
+            );
+        });
+    }
+
+    #[test]
+    fn posts_from_a_day_on_are_new_again_as_far_as_they_are_read() {
+        let rig = rig();
+        let full: Vec<_> = (0..50)
+            .map(|id| serde_json::json!({ "id": id.to_string(), "user": "7", "service": "patreon", "title": "t", "published": "2026-11-02T00:00:00" }))
+            .collect();
+        answer(
+            &rig,
+            "/api/v1/patreon/user/7/posts",
+            serde_json::json!(full),
+        );
+        let watcher = &rig.core.watcher;
+        watcher.add("patreon", "7", None, "Aster").unwrap();
+        let since = |key: &str| block(watcher.since(key, "2026-11-01", &rig.core.cancel));
+        // Every page is full of recent posts: there is more.
+        let found = super::Since {
+            found: 50,
+            more: true,
+        };
+        assert_eq!(since("patreon:7"), Ok(found));
+        assert_eq!(asked(&rig).len(), super::NEW_PAGES as usize);
+        assert_eq!(watcher.list()[0].new_posts.len(), 50);
+        assert!(since("patreon:8").is_err());
+        block(rig.server.reset());
+        rig.core.client.forget_answers();
+        answer_status(&rig, "/api/v1/patreon/user/7/posts", 403);
+        let refused = since("patreon:7").unwrap_err();
+        assert!(refused.contains("403"), "{refused}");
+        block(rig.server.reset());
+        answer(
+            &rig,
+            "/api/v1/patreon/user/7/posts",
+            serde_json::json!(full),
+        );
+        rig.core.store.refuse("watch");
+        assert!(since("patreon:7").is_err());
+        assert!(watcher.mark_all_seen(&Default::default()).is_err());
+        assert!(watcher.queue_all(&Default::default()).is_err());
+        rig.core.store.break_reads("watch", true);
+        assert!(since("patreon:7").is_err());
+    }
+
+    #[test]
+    fn a_creator_taken_off_while_a_day_is_looked_up_is_not_found() {
+        let rig = rig();
+        rig.core.watcher.add("patreon", "7", None, "Aster").unwrap();
+        let core = std::sync::Arc::downgrade(&rig.core);
+        block(
+            wiremock::Mock::given(wiremock::matchers::path("/api/v1/patreon/user/7/posts"))
+                .respond_with(move |_: &wiremock::Request| {
+                    let core = core.upgrade().unwrap();
+                    core.watcher.update(|entries| entries.clear()).unwrap();
+                    wiremock::ResponseTemplate::new(200).set_body_json(serde_json::json!([]))
+                })
+                .mount(&rig.server),
+        );
+        let since = rig
+            .core
+            .watcher
+            .since("patreon:7", "2026-11-01", &rig.core.cancel);
+        assert_eq!(block(since), Err("not-found".to_string()));
     }
 
     #[test]
@@ -758,6 +1195,28 @@ mod tests {
         store.set("watch.kept", &kept).unwrap();
         assert!(follow("8"));
         assert!(!auto("patreon:8"));
+    }
+
+    /// Taken off from the browser and watched again: the kinds of files and
+    /// when the site was asked come back with the rest.
+    #[test]
+    fn what_was_set_aside_comes_back_with_all_of_it() {
+        let rig = rig();
+        let watcher = &rig.core.watcher;
+        watcher.add("patreon", "7", None, "Aster").unwrap();
+        watcher
+            .update(|entries| {
+                entries[0].asked_at = Some(5);
+                entries[0].options.categories =
+                    Some(vec![crate::pawchive::types::FileCategory::Video]);
+            })
+            .unwrap();
+        let before = watcher.list();
+        watcher.set_aside("patreon:7", None).unwrap();
+        watcher.add("patreon", "7", None, "Aster").unwrap();
+        let mut after = watcher.list();
+        after[0].added_at = before[0].added_at;
+        assert_eq!(after, before);
     }
 
     #[test]

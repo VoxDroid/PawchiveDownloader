@@ -3993,14 +3993,26 @@ async fn the_watchlist_finds_posts_the_site_added_late() {
     let entry = || env.core.watcher.list().remove(0);
     let asked = || async { env.server.received_requests().await.unwrap().len() };
     env.core.watcher.add("patreon", "7", None, "Aster").unwrap();
+    // The site is asked about late posts once a day.
+    let a_day_later = || {
+        env.core
+            .watcher
+            .update(|e| e[0].asked_at = Some(1))
+            .unwrap()
+    };
 
     // The first look only notes when the site last had news.
     mount(Some("2026-02-01T00:00:00"), vec![ok(posts(100..150, old))]).await;
     assert_eq!(check().await.found, 0);
     assert_eq!(entry().updated_seen.as_deref(), Some("2026-02-01T00:00:00"));
-    // No news since: no older page is read.
+    // Asked lately: only the newest page is read.
     assert_eq!(check().await.found, 0);
-    assert_eq!(asked().await, 4);
+    assert_eq!(asked().await, 3);
+    // No news since: no older page is read.
+    a_day_later();
+    assert_eq!(check().await.found, 0);
+    assert_eq!(asked().await, 5);
+    a_day_later();
 
     // News, but none on the first page. The site fails on the way: what the
     // look goes by stays, so the next one does it again.
@@ -4037,6 +4049,7 @@ async fn the_watchlist_finds_posts_the_site_added_late() {
         .watcher
         .update(|e| e[0].late_checked_at = Some(1))
         .unwrap();
+    a_day_later();
     assert_eq!(check().await.found, 1);
 
     // A site that does not say when it had news, or not a full page.
@@ -4050,6 +4063,7 @@ async fn the_watchlist_finds_posts_the_site_added_late() {
         .watcher
         .update(|e| e[0].late_checked_at = None)
         .unwrap();
+    a_day_later();
     let first = [ok(posts(100..150, old))].into_iter();
     let pages = first.chain((1..7).map(|n| ok(posts(1000 + n * 50..1050 + n * 50, old))));
     mount(Some("2027-01-01T00:00:00"), pages.collect()).await;
@@ -4131,7 +4145,7 @@ async fn the_watchlist_follows_a_tag() {
 
     // The download is named after the tag, its folder after the creator.
     let entry = watcher.list().remove(0);
-    let id = watcher.queue(&entry, vec!["2".into()]).unwrap();
+    let id = watcher.queue(&entry, vec!["2".into()], false).unwrap();
     let job = env.wait(&id).await;
     assert_eq!(job.title, "Aster #Fan Art (1 new)");
 }
@@ -4175,6 +4189,7 @@ async fn a_whole_back_catalogue_is_not_downloaded_unasked() {
                 e[0].last_checked_at = Some(1);
                 e[0].updated_seen = Some("2026-01-01T00:00:00".into());
                 e[0].late_checked_at = None;
+                e[0].asked_at = None;
                 e[0].auto_download = true;
             })
             .unwrap();

@@ -789,3 +789,19 @@ test('a locked link of a post is opened before it is downloaded', async ({ page 
     request: { options: { onlyLinks: [link], openedLink: 'https://mega.nz/folder/demo#k' } },
   });
 });
+
+test('the creator of a post can be watched, starred and hidden from there', async ({ page }) => {
+  await show(page);
+  // Watched and starred already in the demo's lists.
+  await page.getByRole('button', { name: 'Stop watching 48151623' }).click();
+  await page
+    .getByRole('dialog', { name: 'Stop watching 48151623?' })
+    .getByRole('button', { name: 'Remove' })
+    .click();
+  await page.getByRole('button', { name: 'Watch 48151623' }).click();
+  await expect(page.getByRole('button', { name: 'Stop watching 48151623' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Remove 48151623 from favorites' })).toBeVisible();
+  await page.getByRole('button', { name: 'Hide 48151623 from lists' }).click();
+  await page.getByRole('button', { name: 'Show 48151623 in lists again' }).click();
+  await expect(page.getByRole('button', { name: 'Hide 48151623 from lists' })).toBeVisible();
+});

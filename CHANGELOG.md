@@ -8,6 +8,24 @@ All notable changes to Pawchive Downloader. The format follows
 
 ### Added
 
+- **A faster watchlist**: a check needs fewer requests (whether a site added
+  posts late is asked once a day per creator) and looks at two creators at a
+  time, still never more than one new request a second. Downloads and the pages
+  you open go first, and checking one creator does not wait for a check of all.
+- On the watchlist: download all new posts or mark them all seen, pick single new
+  posts, keep a creator to some kinds of files, and show the posts from a day on
+  as new again.
+- **Hide creators** from the creator search, recent posts and post searches.
+  Settings lists them to bring them back.
+- The creator search looks through all three sites at once, showing what it has
+  while other lists are still fetched. It loads more than the first 120, and
+  watches, stars or hides creators from the results. Post pages and Favorites have
+  these buttons too.
+- A star on a tag's page keeps only that tag. Exported favorites keep their notes.
+- Recent posts and site searches can be filtered like a creator's posts, and a
+  search can load all its results.
+- A click on the new-posts notification opens the watchlist (computers; on Windows
+  while the notification is on screen).
 - **The Library keeps its list.** It is there at once when you come back, also after
   a restart, while the app looks at your folders behind it. After a download only
   the folders it saved in are read again.
@@ -49,7 +67,6 @@ All notable changes to Pawchive Downloader. The format follows
   undo what you chose in the app since.
 - **Your favorites on a site** can be added to the app's favorites from the browser
   extension. Favorites you have already are not changed.
-
 - **Text size and high contrast** in Settings > Appearance. On computers, everything in
   the window can be shown up to twice as large.
 - **A question before a very large download** (500 files or posts, 10 whole
@@ -89,7 +106,15 @@ All notable changes to Pawchive Downloader. The format follows
 - macOS 11 is needed now: on older versions the app's colors could not be drawn.
 - The descriptions of the packages named only Pawchive.
 - A tall window could not be made to fit a small or much enlarged screen.
-
+- The watchlist downloaded posts that your rules in Settings say to skip.
+- A large watchlist took long to open.
+- A long watchlist check could halve the speed at which downloads look up posts.
+- A favorite tag from the browser extension's list became the whole creator, and
+  plain lists of links gave imported favorites numbers instead of names.
+- Links to a creator's other pages, or to the list of creators, were refused.
+- A dropped or shared link of another site did nothing; the app says so now.
+- Kemono and Coomer were not named where their links are accepted or their
+  creators searched.
 - "Download them again" forgot the missing files before it looked at the folder, so
   with a drive unplugged the record of them was lost. The folders are checked first.
 - With its drive unplugged the Library said it was empty. It says now which folder

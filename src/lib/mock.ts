@@ -19,6 +19,7 @@ import {
   type Look,
   type Creator,
   type Favorite,
+  type HiddenCreator,
   type FileSource,
   type Gallery,
   type MediaCreator,
@@ -537,7 +538,6 @@ export function createMockBackend(): Backend {
       name: aster.name,
       addedAt: Date.now() - 864e6,
       lastCheckedAt: Date.now() - 1_800_000,
-      seenIds: [],
       newPosts: [
         {
           id: '175580201',
@@ -562,12 +562,13 @@ export function createMockBackend(): Backend {
       name: moss.name,
       addedAt: Date.now() - 432e6,
       lastCheckedAt: Date.now() - 1_800_000,
-      seenIds: [],
       newPosts: [],
       error: null,
       autoDownload: true,
     },
   ];
+
+  let hidden: HiddenCreator[] = [];
 
   let favorites: Favorite[] = [
     {
@@ -954,12 +955,14 @@ export function createMockBackend(): Backend {
         watched: watch.some(
           (w) => w.key === watchKey(String(service), String(creatorId), tag as string | null),
         ),
-        favorite: favorites.some((f) => f.key === `c:${creator.service}:${creator.id}`),
+        favorite: favorites.some(
+          (f) => f.key === `c:${watchKey(creator.service, creator.id, tag as string | null)}`,
+        ),
       };
     },
     get_linked_accounts: ({ creatorId }) =>
       creatorId === CREATORS[0]?.id ? CREATORS.slice(1, 2) : [],
-    search_creators: ({ query, service, sort }) => {
+    search_creators: ({ query, service, sort, offset, limit }) => {
       const q = String(query ?? '')
         .toLowerCase()
         .replace(/\s+/g, '');
@@ -974,12 +977,36 @@ export function createMockBackend(): Backend {
         iconUrl: c.iconUrl,
       }));
       const hits = all
+        .filter((c) => !hidden.some((h) => h.service === c.service && h.creatorId === c.id))
         .filter((c) => !service || c.service === service)
         .filter((c) => !q || c.name.toLowerCase().replace(/\s+/g, '').includes(q) || c.id === q);
       if (sort === 'updated') hits.sort((a, b) => b.updated - a.updated);
       else if (sort === 'name') hits.sort((a, b) => a.name.localeCompare(b.name));
       else hits.sort((a, b) => b.favorited - a.favorited);
-      return { creators: hits, total: hits.length, size: 99304, fetchedAt: Date.now() - 3_600_000 };
+      const from = Number(offset ?? 0);
+      return {
+        creators: hits.slice(from, from + Number(limit ?? 60)),
+        total: hits.length,
+        size: 99304,
+        fetchedAt: Date.now() - 3_600_000,
+      };
+    },
+    list_hidden: () => hidden,
+    hide_creator: ({ service, creatorId, name }) => {
+      const same = (h: HiddenCreator) => h.service === service && h.creatorId === creatorId;
+      if (hidden.some(same)) return;
+      hidden = [
+        {
+          service: String(service),
+          creatorId: String(creatorId),
+          name: String(name),
+          at: Date.now(),
+        },
+        ...hidden,
+      ];
+    },
+    show_creator: ({ service, creatorId }) => {
+      hidden = hidden.filter((h) => h.service !== service || h.creatorId !== creatorId);
     },
     get_creator_posts: ({ creatorId, offset, query, tag }) => {
       const list = posts(String(creatorId)).filter(
@@ -1537,7 +1564,6 @@ export function createMockBackend(): Backend {
           name: String(name),
           addedAt: Date.now(),
           lastCheckedAt: null,
-          seenIds: [],
           newPosts: [],
           error: null,
           autoDownload: false,
@@ -1551,8 +1577,10 @@ export function createMockBackend(): Backend {
     set_watch_auto: ({ key, on }) => {
       watch = watch.map((w) => (w.key === key ? { ...w, autoDownload: Boolean(on) } : w));
     },
-    mark_watch_seen: ({ key }) => {
-      watch = watch.map((w) => (!key || w.key === key ? { ...w, newPosts: [] } : w));
+    mark_watch_seen: ({ key, ids }) => {
+      const gone = ids as string[] | null | undefined;
+      const left = (w: WatchEntry) => (gone ? w.newPosts.filter((p) => !gone.includes(p.id)) : []);
+      watch = watch.map((w) => (!key || w.key === key ? { ...w, newPosts: left(w) } : w));
       emit('watch', {
         newCount: watch.reduce((n, w) => n + w.newPosts.length, 0),
         checking: false,
@@ -1560,13 +1588,33 @@ export function createMockBackend(): Backend {
     },
     check_watch: () => ({ checked: watch.length, found: 0, failed: 0 }),
     queue_watch_new: () => 'w1',
+    queue_watch_all: ({ seen }) => Object.values(seen as Record<string, string[]>).flat().length,
+    mark_watch_seen_all: ({ seen }) => {
+      const gone = seen as Record<string, string[]>;
+      watch = watch.map((w) => ({
+        ...w,
+        newPosts: w.newPosts.filter((p) => !gone[w.key]?.includes(p.id)),
+      }));
+      emit('watch', {
+        newCount: watch.reduce((n, w) => n + w.newPosts.length, 0),
+        checking: false,
+      });
+    },
+    check_watch_since: () => ({ found: 0, more: false }),
     list_favorites: () => favorites,
     add_favorite: ({ input }) => {
-      const i = input as { service: string; creatorId: string; postId?: string; title: string };
+      const i = input as {
+        service: string;
+        creatorId: string;
+        postId?: string;
+        tag?: string | null;
+        title: string;
+      };
       const fav: Favorite = {
         key: i.postId
           ? `p:${i.service}:${i.creatorId}:${i.postId}`
-          : `c:${i.service}:${i.creatorId}`,
+          : `c:${watchKey(i.service, i.creatorId, i.tag)}`,
+        tag: i.postId ? null : (i.tag ?? null),
         kind: i.postId ? 'post' : 'creator',
         service: i.service,
         creatorId: i.creatorId,

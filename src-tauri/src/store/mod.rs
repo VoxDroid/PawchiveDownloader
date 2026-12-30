@@ -286,6 +286,27 @@ impl Store {
             .map_err(err)
     }
 
+    /// Reads a value, changes it and keeps it, with nobody in between. A
+    /// value that cannot be read is left as it is.
+    pub fn change<T: Serialize + DeserializeOwned + Default, R>(
+        &self,
+        key: &str,
+        change: impl FnOnce(&mut T) -> R,
+    ) -> Result<R> {
+        let conn = self.conn.lock();
+        let sql = "SELECT value FROM kv WHERE key = ?1";
+        let text = conn.query_row(sql, [key], |r| r.get::<_, String>(0));
+        let text = text.optional().map_err(err)?;
+        let value = text.map(|t| serde_json::from_str::<T>(&t).map_err(err));
+        let mut value = value.transpose()?.unwrap_or_default();
+        let result = change(&mut value);
+        let kept = serde_json::to_string(&value).map_err(err).and_then(|text| {
+            conn.execute("INSERT INTO kv (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value", params![key, text])
+                .map_err(err)
+        });
+        kept.map(|_| result)
+    }
+
     // ----------------------------------------------------------------- jobs
 
     pub fn load_jobs(&self) -> Vec<Job> {

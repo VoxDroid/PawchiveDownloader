@@ -66,7 +66,7 @@ All bodies are JSON. Errors use HTTP status codes with `{ "error": "<code>" }`.
 | `POST /v1/jobs/{id}/{action}` |                                                                                    | `204` (`pause`, `resume`, `cancel`, `retry`, `redownload`)                                      |
 | `POST /v1/watch`              | `{ service, creatorId, name, tag?, at? }`                                          | `{ added }`                                                                                     |
 | `POST /v1/unwatch`            | `{ service, creatorId, tag?, at? }`                                                | `{ removed }`                                                                                   |
-| `POST /v1/favorites`          | `{ favorites: [{ service, creatorId, postId, title }] }`                           | `{ added, skipped }`                                                                            |
+| `POST /v1/favorites`          | `{ favorites: [{ service, creatorId, postId, tag?, title }] }`                     | `{ added, skipped }`                                                                            |
 
 `features` lists what the app can do that its version does not say: `unwatch`
 (`POST /v1/unwatch`) and `favorites` (`POST /v1/favorites`). A missing or empty
@@ -102,7 +102,8 @@ backup. Without `at`, or with one that lies in the future, neither call compares
 anything.
 
 `POST /v1/favorites` takes up to 500 entries. `postId: null` is a creator, and
-`title` is their name; otherwise it is a post. Those that are not favorites yet
+`title` is their name; otherwise it is a post. A creator's entry with `tag` is a
+favorite of the posts with that tag only (one over 200 characters is left out). Those that are not favorites yet
 are added and counted in `added`; the ones there keep their title, note and
 dates. An entry whose service or ids are not valid is left out and counted in
 `skipped`, `title` is cut at 300 characters (an empty one becomes the id), and
