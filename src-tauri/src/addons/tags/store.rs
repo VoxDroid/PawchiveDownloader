@@ -321,11 +321,11 @@ fn note(conn: &Connection, (id, post, mark): Place, content: &str) -> Result<()>
 fn noted(conn: &Connection) -> Result<Vec<[String; 4]>> {
     let sql = "SELECT id, post, mark, content FROM pictures";
     read(conn, sql, [], |r| {
-        let mut file = <[String; 4]>::default();
-        for (column, cell) in file.iter_mut().enumerate() {
-            *cell = r.get(column)?;
+        let mut texts: [String; 4] = Default::default();
+        for (n, text) in texts.iter_mut().enumerate() {
+            *text = r.get(n)?;
         }
-        Ok(file)
+        Ok(texts)
     })
 }
 
@@ -575,6 +575,9 @@ mod tests {
         assert!(store.note(&[(file, "d")]).is_err());
         assert!(store.prune(&none, &posts).is_err());
         break_with(&mut store, "ROLLBACK").unwrap();
+        // What is not a text.
+        break_with(&mut store, "UPDATE pictures SET mark = X'00'").unwrap();
+        assert!(store.known().is_err());
         // A question that is not as the tables are.
         let conn = store.conn().unwrap();
         assert!(rows::<String>(conn, "SELECT nothing FROM pictures", []).is_err());
@@ -608,10 +611,5 @@ mod tests {
         assert!(store.of_posts(&["p"], &[id(0)]).is_empty());
         assert!(!store.has_tags());
         assert!(store.record(("a", "p", "m"), "c", &tags(1), false).is_err());
-        // A note that is not text is said, not passed over.
-        let conn = store.conn().unwrap();
-        conn.execute_batch("INSERT INTO pictures VALUES ('a', 'p', 'm', x'00')")
-            .unwrap();
-        assert!(store.known().is_err());
     }
 }
