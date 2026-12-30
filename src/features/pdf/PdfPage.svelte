@@ -46,7 +46,8 @@
   /** From here on one PDF is a trouble for many programs. */
   const HUGE = 500 * 1024 * 1024;
 
-  let gallery = $state<Gallery | null>(null);
+  // (Not watched to the last file: there can be hundreds of thousands.)
+  let gallery = $state.raw<Gallery | null>(null);
   let error = $state<string | null>(null);
   let creator = $state('');
   let drafts = $state<Draft[]>([]);
