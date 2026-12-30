@@ -46,6 +46,7 @@
     "demo": "Essayer dans le navigateur",
     "source": "Lire le code source",
     "note": "Les installateurs prêts à l’emploi sont sur Ko-fi. Le code est sous licence MIT : n’importe qui peut le compiler gratuitement.",
+    "sites": "Kemono n’a plus de nouveaux posts depuis avril 2026 et Coomer depuis octobre 2025, et leurs serveurs de fichiers ne répondent souvent pas. Les téléchargements depuis ces deux sites peuvent échouer ou ne donner que des images plus petites (en décembre 2026).",
     "shotAlt": "Pawchive Downloader affichant les publications d’un créateur"
   },
   "pitch": {
@@ -73,14 +74,14 @@
       },
       {
         "big": "SHA-256",
-        "small": "fichiers des sites vérifiés avec leur propre empreinte"
+        "small": "fichiers des sites vérifiés par leur empreinte, quand le site la fournit"
       },
       {
         "big": "4",
         "small": "dispositions, d’une petite fenêtre à un tableau complet"
       },
       {
-        "big": "9",
+        "big": "15",
         "small": "langues, à changer à la volée"
       },
       {
@@ -239,6 +240,11 @@
             "body": "Les fichiers qu’une publication partage sur Mega, Google Drive, Dropbox, Pixeldrain et MediaFire sont téléchargés avec elle."
           },
           {
+            "icon": "external",
+            "title": "Liens et dossiers partagés",
+            "body": "Collez aussi seul un lien Mega, Google Drive, Dropbox, Pixeldrain, MediaFire ou direct vers un fichier. Dans un dossier Mega, Drive ou Pixeldrain, cochez d’abord les fichiers voulus. Un lien Mega protégé s’ouvre avec le mot de passe du post ou celui que vous saisissez."
+          },
+          {
             "icon": "folderZip",
             "title": "Décompression",
             "body": "Les archives ZIP téléchargées peuvent être décompressées sur place, en essayant les mots de passe indiqués dans la publication. Rien ne peut être écrit hors du dossier."
@@ -256,12 +262,12 @@
           {
             "icon": "retry",
             "title": "Reprise",
-            "body": "Les fichiers sont écrits en `.part` et reprennent avec des requêtes HTTP Range après une pause, une coupure de connexion ou un redémarrage."
+            "body": "Les fichiers sont écrits en `.part` et reprennent avec des requêtes HTTP Range après une pause, une coupure de connexion ou un redémarrage. Les grosses vidéos de Pawchive disponibles quelques semaines seulement recommencent au début."
           },
           {
             "icon": "fileCheck",
             "title": "Sommes de contrôle",
-            "body": "Chaque fichier terminé venant des sites est comparé au SHA-256 contenu dans son adresse, et retéléchargé s’il ne correspond pas. Les fichiers des hébergeurs externes n’ont pas une telle adresse ; ceux de Mega sont vérifiés avec le MAC de Mega."
+            "body": "Un fichier terminé des sites est comparé au SHA-256 de son adresse et téléchargé de nouveau s’il diffère. Les grosses vidéos et archives de Pawchive, disponibles quelques semaines seulement, n’en ont pas et ne sont pas vérifiées. Les fichiers d’hébergeurs externes non plus, sauf ceux de Mega."
           },
           {
             "icon": "eyeOff",
@@ -332,7 +338,12 @@
           {
             "icon": "grid",
             "title": "Bibliothèque",
-            "body": "Une galerie hors ligne de tout ce que contiennent vos dossiers de téléchargement, par créateur et publication, y compris le contenu des ZIP et des bandes dessinées : diaporama, zoom, plein écran, vidéos avec barre de lecture. La recherche regarde dans les noms, les tags et les textes de vos publications, et les nouveautés sont signalées. Rien en ligne."
+            "body": "Une galerie hors ligne de tout ce que contiennent vos dossiers de téléchargement, par créateur et publication, y compris le contenu des ZIP et des bandes dessinées : diaporama, zoom, plein écran, vidéos avec barre de lecture. La recherche regarde dans les noms, les tags et les textes de vos publications, et les nouveautés sont signalées. Rien en ligne. Elle garde sa liste et s’affiche aussitôt quand vous revenez."
+          },
+          {
+            "icon": "image",
+            "title": "Étiquettes IA (module)",
+            "body": "Facultatif, sur ordinateur seulement : votre ordinateur donne aux images enregistrées des étiquettes simples, comme la couleur des cheveux ou le décor, que la Bibliothèque sait chercher. Les images ne le quittent pas."
           },
           {
             "icon": "history",
@@ -412,8 +423,8 @@
         "items": [
           {
             "icon": "language",
-            "title": "Neuf langues",
-            "body": "Anglais, japonais, coréen, chinois simplifié, espagnol, portugais du Brésil, russe, allemand et français, à changer à la volée."
+            "title": "Quinze langues",
+            "body": "L’application parle anglais, filipino, japonais, coréen, chinois simplifié et traditionnel, espagnol, portugais du Brésil, russe, allemand, français, italien, indonésien, vietnamien et thaï, à changer à tout moment."
           },
           {
             "icon": "palette",
@@ -434,6 +445,11 @@
             "icon": "search",
             "title": "Rechercher dans les paramètres",
             "body": "Trouvez n’importe quel réglage en tapant, avec Ctrl+F."
+          },
+          {
+            "icon": "eye",
+            "title": "Taille du texte et contraste",
+            "body": "Sur ordinateur, tout ce qui est dans la fenêtre jusqu’à deux fois plus grand, et un contraste élevé au choix."
           },
           {
             "icon": "eyeOff",
@@ -611,7 +627,9 @@
       "app": "Application de bureau et Android",
       "desktop": "Application de bureau",
       "cli": "Ligne de commande",
-      "cliweb": "Ligne de commande et interface web"
+      "cliweb": "Ligne de commande et interface web",
+      "paid": "Versions payantes, code libre",
+      "free": "Gratuit"
     },
     "off": "Désactivé pour l’instant",
     "rows": {
@@ -631,7 +649,8 @@
       "organize": "Range les fichiers que vous avez déjà",
       "backup": "Mode portable et sauvegarde complète",
       "extension": "Extension de navigateur qui transmet les téléchargements",
-      "languages": "Langues de l’interface"
+      "languages": "Langues de l’interface",
+      "price": "Prix"
     },
     "fullPage": "Voir toutes les fonctions côte à côte"
   },
@@ -639,7 +658,7 @@
     "title": "Privée et respectueuse des sites",
     "body": [
       "Ni compte, ni statistiques, ni pistage. Paramètres, historique, liste de suivi, favoris et journaux restent dans le dossier de l’application sur votre appareil.",
-      "L’application se connecte uniquement aux sites que vous utilisez, aux hébergeurs des liens que vous choisissez de télécharger et, si vous laissez la recherche de mises à jour activée, à GitHub. Les clés Mega sont utilisées sur votre appareil et ne sont jamais envoyées nulle part. « D’où vient ce fichier ? » n’envoie aux sites que l’empreinte du fichier que vous choisissez."
+      "L’application se connecte uniquement aux sites que vous utilisez, aux hébergeurs des liens que vous choisissez de télécharger et, si vous laissez la recherche de mises à jour activée, à GitHub. Les clés Mega sont utilisées sur votre appareil et ne sont jamais envoyées nulle part. « D’où vient ce fichier ? » n’envoie aux sites que l’empreinte du fichier que vous choisissez. Le module d’étiquettes IA est téléchargé depuis huggingface.co, seulement quand vous appuyez sur Obtenir."
     ],
     "politeTitle": "Respectueuse par conception",
     "polite": "Chaque site demande aux programmes de se limiter à cinq téléchargements simultanés et à une nouvelle requête par seconde. L’application respecte les deux pour chaque site, dit qui elle est dans son user agent, et quand un site répond 429, toutes les requêtes vers lui attendent aussi longtemps que le site l’indique.",
@@ -827,10 +846,8 @@
     "t": {
       "4": "4",
       "7": "7",
-      "9": "9",
       "10": "10",
       "14": "14",
-      "The tools:": "Les outils :",
       "desktop app for Windows, macOS and Linux, and an Android app built from the same code.": "application de bureau pour Windows, macOS et Linux, et une application Android issue du même code.",
       "by whyamihere773: Python desktop app for Pawchive, Cum.st, Telegram and other hosts. Its README says Kemono and Coomer support is \"turned off for now\".": "par whyamihere773 : application de bureau en Python pour Pawchive, Cum.st, Telegram et d’autres hébergeurs. Son README indique que la prise en charge de Kemono et Coomer est « désactivée pour l’instant ».",
       "command line tool with a web interface, a Python API and an MCP service.": "outil en ligne de commande avec une interface web, une API Python et un service MCP.",
@@ -870,11 +887,9 @@
       "Kemono, Coomer, Pawchive, Bunkr, others": "Kemono, Coomer, Pawchive, Bunkr, autres",
       "Hundreds": "Des centaines",
       "Latest release": "Dernière version",
-      "2.6.0, 2026-12-29": "2.6.0, 29/12/2026",
       "1.1.0, 2026-11-30": "1.1.0, 30/11/2026",
       "10.01, 2026-10-12": "10.01, 12/10/2026",
       "License": "Licence",
-      "MIT (builds on Ko-fi)": "MIT (versions compilées sur Ko-fi)",
       "BSD-3-Clause": "BSD-3-Clause",
       "MIT": "MIT",
       "GPL-2.0": "GPL-2.0",
@@ -945,7 +960,6 @@
       "History with download again and CSV": "Historique avec retéléchargement et CSV",
       "Statistics": "Statistiques",
       "Overview": "Vue d’ensemble",
-      "Offline gallery of everything downloaded": "Galerie hors ligne de tout ce qui a été téléchargé",
       "Find deleted or moved files and get them back": "Retrouver les fichiers supprimés ou déplacés et les récupérer",
       "Sort files you already have, also from other downloaders": "Ranger les fichiers que vous avez déjà, y compris ceux d’autres téléchargeurs",
       "Crash-safe queue": "File qui résiste aux plantages",
@@ -954,7 +968,6 @@
       "Partly (portable)": "En partie (portable)",
       "Browser extension hands downloads to the app": "L’extension de navigateur transmet les téléchargements à l’application",
       "The app itself": "L’application elle-même",
-      "Native app for Windows, macOS and Linux": "Application native pour Windows, macOS et Linux",
       "Tray, start at sign-in, taskbar progress": "Zone de notification, lancement à l’ouverture de session, progression dans la barre des tâches",
       "Languages": "Langues",
       "English": "Anglais",
@@ -962,12 +975,9 @@
       "n/a": "sans objet",
       "Searchable help inside the app": "Aide avec recherche dans l’application",
       "Docs site": "Site de documentation",
-      "**RAR and 7z archives, converting images, tagging audio, AI character recognition.** These change your files or need large extra components; dedicated tools do them better. ZIP archives are unpacked.": "**Archives RAR et 7z, conversion d’images, étiquetage audio, reconnaissance de personnages par IA.** Ces fonctions modifient vos fichiers ou demandent de gros composants en plus ; des outils dédiés les font mieux. Les archives ZIP, elles, sont décompressées.",
       "**Hosts that need an account or a captcha** (Bunkr and similar). Their links are still listed and saved to `links.txt`.": "**Les hébergeurs qui demandent un compte ou un captcha** (Bunkr et compagnie). Leurs liens sont tout de même listés et enregistrés dans `links.txt`.",
       "**Signing in.** Everything the app does works without an account, and no password or cookie ever has to be handed to it.": "**La connexion à un compte.** Tout ce que fait l’application fonctionne sans compte, et vous n’avez jamais à lui confier un mot de passe ou un cookie.",
       "11, accents and 6 hand-drawn looks": "11, couleurs d’accent et 6 styles dessinés à la main",
-      "A look at the other tools people use to download from Pawchive (and from Kemono, the site Pawchive is based on), made in November 2026 from each project's own documentation and releases, and checked again on 26 December 2026, this time against their source code too. It shows where Pawchive Downloader stands, where others are ahead, and what it deliberately leaves out.": "Un tour d’horizon des autres outils que les gens utilisent pour télécharger depuis Pawchive (et depuis Kemono, le site dont Pawchive est issu), fait en novembre 2026 à partir de la documentation et des versions de chaque projet, et revérifié le 26 décembre 2026, cette fois aussi dans leur code source. Il montre où se situe Pawchive Downloader, où d’autres font mieux et ce qu’il laisse de côté exprès.",
-      "Legend: **Yes**, **Partly**, a short note, or **-** when neither the project's documentation nor its code showed it (it may still exist).": "Légende : **Oui**, **En partie**, une courte note, ou **-** quand ni la documentation ni le code du projet ne le montrent (la fonction peut tout de même exister).",
       "by Yuvi9587: Python desktop app made only for Pawchive, started in November 2026. In the tables it is \"Yuvi9587 Pawchive\".": "par Yuvi9587 : application de bureau en Python faite uniquement pour Pawchive, lancée en novembre 2026. Dans les tableaux, c’est « Yuvi9587 Pawchive ».",
       "by Yuvi9587: Python desktop app for Kemono, Coomer, Pawchive and more, which also downloads from Mega, Google Drive, Dropbox and GoFile. In the tables it is \"Yuvi9587 Kemono\".": "par Yuvi9587 : application de bureau en Python pour Kemono, Coomer, Pawchive et d’autres, qui télécharge aussi depuis Mega, Google Drive, Dropbox et GoFile. Dans les tableaux, c’est « Yuvi9587 Kemono ».",
       "Rust command line tool. Its repository is now archived, so it gets no more updates and has left the tables.": "outil en ligne de commande en Rust. Son dépôt est désormais archivé : il ne reçoit plus de mises à jour et a quitté les tableaux.",
@@ -993,7 +1003,6 @@
       "Empty files": "Fichiers vides",
       "Make a PDF of saved pictures": "Créer un PDF à partir des images enregistrées",
       "Text only": "Texte uniquement",
-      "6.7 MB zip (21 MB exe)": "6,7 Mo en zip (21 Mo en exe)",
       "392 MB zip": "392 Mo en zip",
       "44 MB zip": "44 Mo en zip",
       "18 MB exe + 131 MB `_internal.rar`": "18 Mo en exe + 131 Mo `_internal.rar`",
@@ -1034,7 +1043,34 @@
       "Server's date": "Date du serveur",
       "Creators' direct messages": "Messages privés des créateurs",
       "Skip files by size": "Ignorer des fichiers selon leur taille",
-      "Smallest only": "Taille minimale seulement"
+      "Smallest only": "Taille minimale seulement",
+      "Kemono has had no new posts since April 2026 and Coomer none since October 2025, and their file servers often do not answer. This holds for every program that downloads from them.": "Kemono n’a plus de nouveaux posts depuis avril 2026 et Coomer depuis octobre 2025, et leurs serveurs de fichiers ne répondent souvent pas. Cela vaut pour tout programme qui y télécharge.",
+      "6.7 MB zip as 2.6.0": "6,7 Mo (zip, version 2.6.0)",
+      "Price": "Prix",
+      "Builds sold on Ko-fi; free to build yourself": "Versions compilées vendues sur Ko-fi ; les compiler soi-même est gratuit",
+      "Free": "Gratuit",
+      "Large videos and archives Pawchive keeps only for some weeks": "Grosses vidéos et archives que Pawchive garde quelques semaines seulement",
+      "Yes, not checksummed": "Oui, sans somme de contrôle",
+      "Yes: Mega, Drive, Pixeldrain": "Oui : Mega, Drive, Pixeldrain",
+      "Offline gallery of downloaded pictures and videos": "Galerie hors ligne des images et vidéos téléchargées",
+      "Delete files from inside the gallery": "Supprimer des fichiers depuis la galerie",
+      "Star or rate single files": "Marquer ou noter des fichiers",
+      "Find duplicate or look-alike pictures": "Trouver les images en double ou ressemblantes",
+      "Groups look-alikes": "Regroupe les ressemblantes",
+      "Tags or sorts pictures with AI on your computer": "Étiqueter ou trier les images par IA sur son ordinateur",
+      "Simple tags (computers)": "Étiquettes simples (ordinateurs)",
+      "Character names (extra install)": "Noms de personnages (installation en plus)",
+      "Characters and tags": "Personnages et étiquettes",
+      "On Android": "Sur Android",
+      "Two apps made mainly for browsing the sites, from their own pages and releases.": "Deux applications faites surtout pour parcourir les sites, d’après leurs pages et versions.",
+      "Made mainly for": "Faite surtout pour",
+      "Browsing": "Parcourir",
+      "Also runs on computers": "Fonctionne aussi sur ordinateur",
+      "Sign in with your site account": "Se connecter avec son compte du site",
+      "Not checked": "Non vérifié",
+      "Keeps devices in step (encrypted sync)": "Synchronise les appareils (chiffré)",
+      "**Converting images and tagging audio.** These change your files; dedicated tools do them better.": "**Convertir des images et étiqueter l’audio.** Cela modifie vos fichiers ; des outils dédiés le font mieux.",
+      "**Naming characters or people in pictures.** The optional AI tags add-on only describes harmless things, such as hair color or scenery. It runs on your computer and gives no names, no ratings, and nothing about sex, body shape or age.": "**Nommer les personnages ou les personnes sur les images.** Le module facultatif d’étiquettes IA ne décrit que des choses anodines, comme la couleur des cheveux ou le décor. Il tourne sur votre ordinateur et ne donne ni noms, ni classements, ni rien sur le sexe, le corps ou l’âge."
     }
   },
   "develop": {

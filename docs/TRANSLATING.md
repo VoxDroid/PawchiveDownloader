@@ -67,5 +67,6 @@ The merge script expands them into the CLDR keys (`_one`, `_few`, `_many`,
    create its source file in `scripts/i18n-src/`.
 3. Add its words to `src-tauri/src/app.rs`, its `strings.xml` for Android, its
    language to the installer's `languages` in `src-tauri/tauri.conf.json` (where
-   Tauri has it: Filipino, Indonesian and Thai see the installer in English), its
+   Tauri has it; Indonesian and Thai bring their own file in `src-tauri/nsis`, and
+   Filipino sees the installer in English), its
    tag to `scripts/check-locales.mjs`, and run the checks above.

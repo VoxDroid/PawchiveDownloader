@@ -112,3 +112,20 @@ test('what is new in the versions is a click away', async ({ page }) => {
   await page.getByRole('button', { name: 'What is new' }).click();
   await expect.poll(opened).toEqual(['https://github.com/VoxDroid/PawchiveDownloader/releases']);
 });
+
+test('what Kemono and Coomer are like today is said', async ({ page }) => {
+  await about(page);
+  await expect(page.getByRole('heading', { name: 'Kemono and Coomer today' })).toBeVisible();
+  await expect(page.getByText('file servers often do not answer')).toBeVisible();
+});
+
+test('the licenses of the parts inside are a click away', async ({ page }) => {
+  await about(page);
+  await page.getByRole('button', { name: 'Licenses of the parts we use' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Licenses of the parts we use' });
+  await expect(dialog).toContainText('Each keeps its own license.');
+  await expect(dialog).toContainText('JetBrains Mono');
+  await expect(dialog.locator('pre')).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+});

@@ -47,14 +47,16 @@ file and thumbnail URLs; `client.rs` fetches JSON (Pawchive serves it only to
 requests that send `Accept: text/css`) with retries; `normalize.rs` turns API
 posts into one model, de-duplicating the main file, attachments and inline
 images by content hash; `relay.rs` scrapes the temporary links that post pages
-offer for preview-only files.
+offer for preview-only files and for large videos and archives.
 
 Facts this relies on, verified against the live site:
 
 - Each file has its own media server (`n1` to `n4.pawchive.pw`); the full URL
   is `server + "/data" + path + "?f=" + name`.
 - The file name in the path is the SHA-256 of the content, so downloads can be
-  verified.
+  verified. Large videos and archives that the site keeps only for some weeks
+  have no path, so there is no hash to check them against, and a `/d/` link
+  gives the file only from its beginning.
 - Media servers support HTTP Range requests, so downloads can be resumed.
 - Listings (`/posts?o=`) page by 50 and leave out some attachments (marked
   `deferred`); the full post has them, so creator scans fetch full posts when

@@ -4,6 +4,7 @@
   import { describeError } from '../../ui/state/errors';
   import { go } from '../../ui/state/router.svelte';
   import Button from '../../ui/components/Button.svelte';
+  import Dialog from '../../ui/components/Dialog.svelte';
   import SupportCard from '../../ui/components/SupportCard.svelte';
   import { LINKS } from '../../lib/links';
 
@@ -18,6 +19,12 @@
     )[app.info!.platform] ?? app.info!.platform,
   );
   let checking = $state(false);
+  // Read only when asked for: it is long, and it is part of the app.
+  let licenses = $state('');
+
+  async function showLicenses() {
+    licenses = (await import('./licenses.txt?raw')).default;
+  }
 
   async function checkNow() {
     checking = true;
@@ -117,6 +124,10 @@
 
 <section class="notes">
   <div class="note">
+    <h3>{t('about.sitesTitle')}</h3>
+    <p>{t('about.sitesBody')}</p>
+  </div>
+  <div class="note">
     <h3>{t('about.politeTitle')}</h3>
     <p>{t('about.politeBody')}</p>
   </div>
@@ -135,6 +146,7 @@
   <Button icon="update" onclick={() => openUrl(LINKS.releases)}>{t('about.whatsNew')}</Button>
   <Button icon="bug" onclick={() => openUrl(LINKS.issues)}>{t('about.report')}</Button>
   <Button icon="book" onclick={() => go('help')}>{t('nav.help')}</Button>
+  <Button icon="file" onclick={showLicenses}>{t('about.licenses')}</Button>
   <Button variant="ghost" icon="external" onclick={() => openUrl(LINKS.extension)}>
     {t('about.extension')}
   </Button>
@@ -144,6 +156,18 @@
 </section>
 
 <p class="credits faint">{t('about.credits')}</p>
+
+<Dialog
+  open={licenses !== ''}
+  title={t('about.licenses')}
+  cancelLabel={t('common.close')}
+  oncancel={() => (licenses = '')}
+  width={760}
+>
+  <!-- The focus is on the text, so that the arrow keys scroll it. -->
+  <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+  <pre tabindex="0" data-focus>{licenses}</pre>
+</Dialog>
 
 <style>
   .hero {
@@ -241,6 +265,13 @@
     display: flex;
     gap: 8px;
     flex-wrap: wrap;
+  }
+  pre {
+    font: inherit;
+    font-size: var(--fs-sm);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    user-select: text;
   }
   .credits {
     font-size: var(--fs-sm);
