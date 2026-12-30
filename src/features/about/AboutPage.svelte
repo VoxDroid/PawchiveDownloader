@@ -117,6 +117,10 @@
 
 <section class="notes">
   <div class="note">
+    <h3>{t('about.sitesTitle')}</h3>
+    <p>{t('about.sitesBody')}</p>
+  </div>
+  <div class="note">
     <h3>{t('about.politeTitle')}</h3>
     <p>{t('about.politeBody')}</p>
   </div>

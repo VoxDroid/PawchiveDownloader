@@ -112,3 +112,9 @@ test('what is new in the versions is a click away', async ({ page }) => {
   await page.getByRole('button', { name: 'What is new' }).click();
   await expect.poll(opened).toEqual(['https://github.com/VoxDroid/PawchiveDownloader/releases']);
 });
+
+test('what Kemono and Coomer are like today is said', async ({ page }) => {
+  await about(page);
+  await expect(page.getByRole('heading', { name: 'Kemono and Coomer today' })).toBeVisible();
+  await expect(page.getByText('file servers often do not answer')).toBeVisible();
+});
