@@ -9,13 +9,17 @@
 pub mod mega;
 
 use std::sync::LazyLock;
+use std::time::{Duration, Instant};
 
+use parking_lot::Mutex;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
 use url::Url;
 
 use crate::pawchive::client::{describe, read_capped};
+use crate::pawchive::normalize::category_of;
+use crate::pawchive::types::FileCategory;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -53,6 +57,63 @@ pub struct Listing {
     pub files: Vec<HostFile>,
     /// It has more than could be listed: what is here is not all of it.
     pub cut: bool,
+}
+
+/// How long a listing is good for without asking again, and how many are kept.
+const KEPT_FOR: Duration = Duration::from_secs(5 * 60);
+const MOST_KEPT: usize = 4;
+
+/// What the file picker listed. One listing is at work at a time, so that
+/// closing the picker or asking anew ends it, and each is kept a few minutes,
+/// so that reopening or downloading does not ask the host again.
+#[derive(Default)]
+pub struct Listings {
+    at_work: Mutex<Option<(u64, CancellationToken)>>,
+    kept: Mutex<Vec<(String, Instant, Listing)>>,
+}
+
+impl Listings {
+    /// Ends the listing at work and begins the one called `id`.
+    pub fn start(&self, id: u64) -> CancellationToken {
+        let cancel = CancellationToken::new();
+        let before = self.at_work.lock().replace((id, cancel.clone()));
+        if let Some((_, before)) = before {
+            before.cancel();
+        }
+        cancel
+    }
+
+    /// Ends the listing `id`, when it is still the one at work.
+    pub fn cancel(&self, id: u64) {
+        if let Some((_, cancel)) = self.at_work.lock().as_ref().filter(|(at, _)| *at == id) {
+            cancel.cancel();
+        }
+    }
+
+    pub fn keep(&self, link: &str, listing: &Listing) {
+        let mut kept = self.kept.lock();
+        kept.retain(|(l, at, _)| l != link && at.elapsed() < KEPT_FOR);
+        if kept.len() == MOST_KEPT {
+            kept.remove(0);
+        }
+        kept.push((link.to_string(), Instant::now(), listing.clone()));
+    }
+
+    /// What was listed a moment ago, for the picker opened again.
+    pub fn kept(&self, link: &str) -> Option<Listing> {
+        let kept = self.kept.lock();
+        let found = kept
+            .iter()
+            .find(|(l, at, _)| l == link && at.elapsed() < KEPT_FOR);
+        found.map(|(_, _, listing)| listing.clone())
+    }
+
+    /// The same for the download, once: a later try asks the host again.
+    pub fn take(&self, link: &str) -> Option<Listing> {
+        let found = self.kept(link);
+        self.kept.lock().retain(|(l, _, _)| l != link);
+        found
+    }
 }
 
 /// One file behind a share link.
@@ -212,16 +273,13 @@ pub fn is_public_http_url(link: &str) -> bool {
     matches!(url.scheme(), "http" | "https") && is_public_host(&url)
 }
 
-static FILE_EXT_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
-        r"(?i)\.(zip|rar|7z|png|jpe?g|gif|webp|mp4|webm|mkv|mov|mp3|wav|flac|pdf|psd|clip|txt)$",
-    )
-    .unwrap()
-});
-
-/// Whether an address ends in the ending of a kind of file.
+/// Whether an address ends in the ending of a kind of file the app knows.
+/// (A web page, or what a program answers, is none to have.)
 pub(crate) fn ends_like_a_file(path: &str) -> bool {
-    FILE_EXT_RE.is_match(path)
+    let ext = path.rsplit_once('.').map_or("", |(_, ext)| ext);
+    let ext = ext.to_ascii_lowercase();
+    !matches!(ext.as_str(), "html" | "htm" | "xml" | "json" | "md")
+        && category_of(&ext) != FileCategory::Other
 }
 
 /// Every link to an outside host in free text that the app can download
@@ -288,7 +346,7 @@ pub fn detect(link: &str) -> Option<Host> {
     if in_domain("mediafire.com") && (path.contains("/file/") || path.contains("/view/")) {
         return Some(Host::Mediafire);
     }
-    if in_domain("catbox.moe") || FILE_EXT_RE.is_match(path) {
+    if in_domain("catbox.moe") || ends_like_a_file(path) {
         return Some(Host::Direct);
     }
     None
@@ -793,6 +851,48 @@ async fn mediafire(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// One listing at work, and each kept for the picker and one download.
+    #[test]
+    fn a_listing_is_ended_by_the_next_and_kept_for_a_download() {
+        let listings = Listings::default();
+        let first = listings.start(1);
+        let second = listings.start(2);
+        assert!(first.is_cancelled() && !second.is_cancelled());
+        listings.cancel(1);
+        assert!(!second.is_cancelled());
+        listings.cancel(2);
+        assert!(second.is_cancelled());
+
+        let named = |title: &str| Listing {
+            title: Some(title.into()),
+            ..Listing::default()
+        };
+        for n in 0..=MOST_KEPT {
+            listings.keep(&n.to_string(), &named("old"));
+        }
+        assert_eq!(listings.kept("0"), None);
+        listings.keep("1", &named("new"));
+        assert_eq!(listings.kept("1"), Some(named("new")));
+        assert_eq!(listings.kept("2"), Some(named("old")));
+        assert_eq!(listings.take("1"), Some(named("new")));
+        assert_eq!(listings.take("1"), None);
+    }
+
+    /// Every ending the app knows as a kind of file, and no web page.
+    #[test]
+    fn takes_the_endings_of_the_files_the_app_knows() {
+        for ext in [
+            "zip", "rar", "7z", "tar", "gz", "cbz", "avi", "m4v", "wmv", "m4a", "ogg", "aac",
+            "docx", "epub", "png", "JPEG", "psd", "clip", "txt", "pdf",
+        ] {
+            assert!(ends_like_a_file(&format!("/a/pack.{ext}")), "{ext}");
+        }
+        for path in ["/page.html", "/a.htm", "/feed.xml", "/api.json", "/read.md"] {
+            assert!(!ends_like_a_file(path), "{path}");
+        }
+        assert!(!ends_like_a_file("/about") && !ends_like_a_file("/v1.2/about"));
+    }
 
     #[test]
     fn detects_supported_hosts() {

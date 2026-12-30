@@ -313,6 +313,7 @@ fn handler<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync
         commands::skip_file,
         commands::retry_file,
         commands::unlock_item,
+        commands::cancel_listing,
         commands::list_history,
         commands::remove_history,
         commands::clear_history,

@@ -1624,8 +1624,12 @@ pub async fn list_link(
     url: String,
     password: Option<String>,
     passwords: Vec<String>,
+    id: u64,
 ) -> R<LinkListing> {
     let host = crate::hosts::detect(&url).ok_or("unsupported")?;
+    let listings = &core.engine.listings;
+    // (Closing the picker ends this one.)
+    let cancel = listings.start(id);
     let opened = if crate::hosts::mega::is_locked(&url) {
         let typed = password.is_some();
         let locked = url.clone();
@@ -1644,13 +1648,25 @@ pub async fn list_link(
     } else {
         None
     };
-    let http = core.client.http();
-    let cancel = CancellationToken::new();
-    let listing = crate::hosts::list(&http, opened.as_deref().unwrap_or(&url), &cancel)
-        .await
-        .map_err(why_not_listed)?;
+    let link = opened.as_deref().unwrap_or(&url);
+    let listing = match listings.kept(link) {
+        Some(listing) => listing,
+        None => {
+            let http = core.client.http();
+            let listed = crate::hosts::list(&http, link, &cancel).await;
+            let listed = listed.map_err(why_not_listed)?;
+            listings.keep(link, &listed);
+            listed
+        }
+    };
     let options = JobOptions::from_settings(&core.settings(), &JobOverrides::default());
     Ok(link_listing(host, listing, &options, opened))
+}
+
+/// The picker was closed: what it was listing stops.
+#[tauri::command(async)]
+pub fn cancel_listing(core: State<'_, Core_>, id: u64) {
+    core.engine.listings.cancel(id);
 }
 
 /// Why a share could not be listed, in the words the window knows.
@@ -3496,7 +3512,7 @@ mod tests {
                 .mount(&rig.server),
         );
         let url = format!("{}/pack.zip", rig.server.uri());
-        let listed = rig.ok("list_link", json!({ "url": url, "passwords": [] }));
+        let listed = rig.ok("list_link", json!({ "url": url, "passwords": [], "id": 1 }));
         assert_eq!(listed["host"], "Direct");
         assert_eq!(listed["files"][0]["name"], "pack.zip");
         assert_eq!(listed["files"][0]["wanted"], true);
@@ -3506,20 +3522,26 @@ mod tests {
             "update_settings",
             json!({ "patch": { "filter": { "skipExtensions": ["zip"] } } }),
         );
-        let listed = rig.ok("list_link", json!({ "url": url, "passwords": [] }));
+        let listed = rig.ok("list_link", json!({ "url": url, "passwords": [], "id": 2 }));
         assert_eq!(listed["files"][0]["wanted"], false);
+        // Kept a moment for the picker opened again and for the download; a
+        // listing at work ends when its picker is closed.
+        assert!(rig.core.engine.listings.kept(&url).is_some());
+        let at_work = rig.core.engine.listings.start(3);
+        rig.ok("cancel_listing", json!({ "id": 3 }));
+        assert!(at_work.is_cancelled());
         rig.ok("update_settings", json!({ "patch": { "filter": {} } }));
-        let none = json!({ "url": "https://gofile.io/d/x", "passwords": [] });
+        let none = json!({ "url": "https://gofile.io/d/x", "passwords": [], "id": 1 });
         assert_eq!(rig.fail("list_link", none), "unsupported");
         // A key that opens nothing: said before anything is asked for.
-        let broken = json!({ "url": "https://mega.nz/file/a#AAAA", "passwords": [] });
+        let broken = json!({ "url": "https://mega.nz/file/a#AAAA", "passwords": [], "id": 1 });
         assert_eq!(rig.fail("list_link", broken), "the link is not supported");
 
         // A locked link asks for its password before anything is asked for.
         let (shut, _) = crate::hosts::mega::locked_link(false, "hunter2", false);
-        let asked = json!({ "url": shut, "passwords": ["nope"] });
+        let asked = json!({ "url": shut, "passwords": ["nope"], "id": 1 });
         assert_eq!(rig.fail("list_link", asked), "password-needed");
-        let typed = json!({ "url": shut, "password": "nope", "passwords": [] });
+        let typed = json!({ "url": shut, "password": "nope", "passwords": [], "id": 1 });
         assert_eq!(rig.fail("list_link", typed), "password-wrong");
 
         let made = rig.ok(

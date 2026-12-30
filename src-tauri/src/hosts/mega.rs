@@ -373,12 +373,12 @@ type FolderListing = (
     std::collections::HashMap<String, String>,
     std::collections::HashMap<String, String>,
     Vec<FolderFile>,
-    usize,
+    Vec<String>,
 );
 
 /// Reads a shared folder's listing: folder names and parents (to rebuild
-/// paths), the files with their names and keys, and how many files no key
-/// could open. A node's key is the one its name decrypts with: a wrong key
+/// paths), the files with their names and keys, and the files no key could
+/// open. A node's key is the one its name decrypts with: a wrong key
 /// turns the name into noise, so it can never be taken by mistake.
 fn read_folder(nodes: &[serde_json::Value], folder_key: &[u8; 16]) -> FolderListing {
     let handles: std::collections::HashSet<&str> =
@@ -392,7 +392,7 @@ fn read_folder(nodes: &[serde_json::Value], folder_key: &[u8; 16]) -> FolderList
     let mut names = std::collections::HashMap::new();
     let mut parents = std::collections::HashMap::new();
     let mut files = Vec::new();
-    let mut unreadable = 0;
+    let mut unreadable = Vec::new();
     for n in nodes {
         let handle = n["h"].as_str().unwrap_or_default().to_string();
         parents.insert(
@@ -401,7 +401,7 @@ fn read_folder(nodes: &[serde_json::Value], folder_key: &[u8; 16]) -> FolderList
         );
         let (Some(k), Some(at)) = (n["k"].as_str(), n["a"].as_str()) else {
             if n["t"].as_i64() == Some(0) {
-                unreadable += 1;
+                unreadable.push(handle);
             }
             continue;
         };
@@ -428,7 +428,7 @@ fn read_folder(nodes: &[serde_json::Value], folder_key: &[u8; 16]) -> FolderList
                         size: n["s"].as_u64(),
                         key,
                     }),
-                    None => unreadable += 1,
+                    None => unreadable.push(handle),
                 }
             }
             _ => {}
@@ -621,7 +621,7 @@ pub(super) async fn list_at(
             .await?;
             let nodes = listing["f"].as_array().cloned().unwrap_or_default();
             let (names, parents, files, unreadable) = read_folder(&nodes, &folder_key);
-            if files.is_empty() && unreadable > 0 {
+            if files.is_empty() && !unreadable.is_empty() {
                 return Err(HostError::WrongKey);
             }
             let is_folder = |n: &serde_json::Value| n["t"].as_i64() == Some(1);
@@ -658,10 +658,13 @@ pub(super) async fn list_at(
                     .take(32)
                     .any(|p| p == folder)
             };
-            let mut asked = files.into_iter().filter(|f| {
-                file.as_ref().is_none_or(|only| *only == f.handle)
-                    && sub.as_ref().is_none_or(|s| within(&f.handle, s))
-            });
+            let asked_for = |handle: &str| {
+                file.as_ref().is_none_or(|only| only == handle)
+                    && sub.as_ref().is_none_or(|s| within(handle, s))
+            };
+            // One of those asked for that cannot be opened is missing too.
+            let hidden = unreadable.iter().any(|handle| asked_for(handle));
+            let mut asked = files.into_iter().filter(|f| asked_for(&f.handle));
             let files: Vec<HostFile> = asked
                 .by_ref()
                 .take(MOST_FILES)
@@ -681,7 +684,7 @@ pub(super) async fn list_at(
                 .collect();
             Ok(Listing {
                 title,
-                cut: asked.next().is_some(),
+                cut: asked.next().is_some() || hidden,
                 files,
             })
         }
@@ -1028,7 +1031,7 @@ mod tests {
         assert_eq!(files[0].name, "movie.mp4");
         assert_eq!(files[0].size, Some(936044983));
         assert_eq!(files[0].key, FileKey::new(aes_key, iv, mac));
-        assert_eq!(unreadable, 1);
+        assert_eq!(unreadable, ["LOST"]);
         // The shared folder's key is tried first, whatever its place.
         assert_eq!(node_keys("A:1/B:2/R:3", "R"), ["3", "1", "2"]);
         assert_eq!(node_keys("R:3", "R"), ["3"]);

@@ -858,11 +858,7 @@ async fn watch_clipboard<R: Runtime>(
             continue;
         }
         last = text.clone();
-        let links: Vec<String> = crate::pawchive::urls::extract_links(&text)
-            .into_iter()
-            .map(|(url, _)| url)
-            .take(200)
-            .collect();
+        let links = copied_links(&text);
         if !links.is_empty() {
             emit(
                 &app,
@@ -874,6 +870,18 @@ async fn watch_clipboard<R: Runtime>(
             );
         }
     }
+}
+
+/// The links in copied text that the app offers to open: of the sites, and of
+/// shares on the hosts it knows. (A plain file address is copied too often to
+/// be worth a notice.)
+#[cfg(desktop)]
+fn copied_links(text: &str) -> Vec<String> {
+    let sites = crate::pawchive::urls::extract_links(text);
+    let sites = sites.into_iter().map(|(url, _)| url);
+    let shares = crate::hosts::share_links(text).into_iter();
+    let shares = shares.filter(|l| crate::hosts::detect(l) != Some(crate::hosts::Host::Direct));
+    sites.chain(shares).take(200).collect()
 }
 
 // ------------------------------------------------------------ library media
@@ -1689,6 +1697,13 @@ mod tests {
         copy("no links here");
         ticks().await;
         assert!(links.try_recv().is_err());
+        // Shares on the hosts the app knows count, a plain picture does not.
+        copy("https://mega.nz/folder/a#k https://example.com/cat.jpg");
+        ticks().await;
+        assert_eq!(
+            links.try_recv().unwrap(),
+            json!("https://mega.nz/folder/a#k")
+        );
 
         core.shutdown();
         watch.await.unwrap();

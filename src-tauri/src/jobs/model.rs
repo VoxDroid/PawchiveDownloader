@@ -5,6 +5,7 @@
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 use super::filter::{PostFilter, Sizes};
 use crate::pawchive::types::{FileCategory, Post, PostFile};
@@ -230,6 +231,32 @@ impl JobOptions {
         }
     }
 
+    /// Stands for what decides which files behind a link are left out: the
+    /// picks of the download, else its filters, and what was skipped by hand.
+    pub fn link_mark(&self, pick: Option<&[String]>, skip: &[String]) -> String {
+        let sorted = |ids: &[String]| {
+            let mut ids = ids.to_vec();
+            ids.sort();
+            ids
+        };
+        let kinds = FileCategory::ALL.iter();
+        let kinds: Vec<_> = kinds.filter(|k| self.categories.contains(k)).collect();
+        let f = &self.filter;
+        let by = match pick {
+            Some(pick) => serde_json::json!([sorted(pick), sorted(skip)]),
+            None => serde_json::json!([
+                kinds,
+                f.extensions,
+                f.skip_extensions,
+                f.file_skip_words,
+                f.min_size_kb,
+                f.max_size_kb,
+                sorted(skip)
+            ]),
+        };
+        hex::encode(Sha256::digest(by.to_string().as_bytes()))
+    }
+
     /// Whether a file is one of those the job is for.
     pub fn wants(&self, file: &PostFile) -> bool {
         let Some(only) = &self.only else {
@@ -426,6 +453,8 @@ pub enum FileState {
     /// Another file has its name, and stays.
     Exists,
     Failed,
+    /// Its item ended before its turn came.
+    NotTried,
 }
 
 /// One file of a link as the window lists it.

@@ -61,8 +61,9 @@ CREATE TABLE IF NOT EXISTS gone (hash TEXT PRIMARY KEY, at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS texts (post TEXT PRIMARY KEY, kinds TEXT NOT NULL) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS job_items (n INTEGER PRIMARY KEY AUTOINCREMENT, job TEXT NOT NULL, item TEXT NOT NULL, data TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS job_items_job ON job_items (job);
-CREATE TABLE IF NOT EXISTS outside (post TEXT NOT NULL, file TEXT NOT NULL, path TEXT NOT NULL, size INTEGER NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (post, file)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS outside (post TEXT NOT NULL, file TEXT NOT NULL, path TEXT NOT NULL, size INTEGER NOT NULL, at INTEGER NOT NULL, mark TEXT NOT NULL DEFAULT '', until INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (post, file)) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS outside_file ON outside (file);
+CREATE INDEX IF NOT EXISTS outside_path ON outside (path COLLATE NOCASE);
 ";
 
 /// What can be saved with the files of a post.
@@ -683,7 +684,7 @@ impl Store {
             ("posts", "key", "title, at"),
             ("seen", "key", "at"),
             ("texts", "post", "kinds"),
-            ("outside", "post", "file, path, size, at"),
+            ("outside", "post", "file, path, size, at, mark, until"),
         ] {
             let copy = format!(
                 "INSERT OR IGNORE INTO {table} ({key}, {more})

@@ -447,6 +447,12 @@ const DROPBOX_PAGE: &str =
     "Dropbox sent a page instead of the file: the link is gone or asks for a password";
 const NEEDS_PASSWORD: &str = "the link needs a password";
 const CUT: &str = "the shared folder has more than could be listed: not all of it was downloaded";
+/// A link that could not be had in a way that does not pass at once (a closed
+/// or cut folder, a file only a browser gets) is asked about again after this.
+const LOOK_AGAIN_MS: i64 = 7 * 24 * 60 * 60 * 1000;
+/// After so many files in a row that failed, the rest of a link waits for
+/// another try.
+const GIVE_UP_AFTER: u32 = 5;
 
 /// What tells two items of the same outside link: they are not run at once,
 /// so the second finds what the first saved.
@@ -535,7 +541,13 @@ fn is_saved(item: &Item) -> bool {
 /// saved with its post. The outside links are when no other has something left
 /// to bring.
 fn texts_with(job: &Job, item: &Item) -> Vec<&'static str> {
-    let through = |i: &Item| is_saved(i) || i.hopeless;
+    // (A link with all left out, or for a browser, is noted with why in the
+    // table `outside`, which says when to look again.)
+    let noted = |i: &Item| {
+        use SkipReason::{Browser, LeftOut, Size};
+        i.status == ItemStatus::Skipped && matches!(i.skip_reason, Some(LeftOut | Size | Browser))
+    };
+    let through = |i: &Item| is_saved(i) || noted(i) || i.hopeless;
     let links = |i: &&Item| i.post == item.post && matches!(i.kind, ItemKind::External { .. });
     let over = match item.kind {
         ItemKind::External { .. } => job.items.iter().filter(links).all(through),
@@ -675,6 +687,8 @@ pub struct Engine {
     /// Jobs finished since the app started, so watchers notice even a job
     /// that came and went between two of their checks.
     finished_total: AtomicU64,
+    /// What the file picker listed last.
+    pub listings: crate::hosts::Listings,
 }
 
 /// The message of a caught panic, for the log and the item's error.
@@ -715,6 +729,7 @@ impl Engine {
                 .unwrap_or_default(),
             hold: RwLock::new(None),
             finished_total: AtomicU64::new(0),
+            listings: Default::default(),
         })
     }
 
@@ -1500,7 +1515,9 @@ impl Engine {
                 let links: Vec<&String> = links
                     .filter(|l| crate::hosts::detect(l).is_some())
                     .collect();
-                if !self.store.outside_complete(&of, &links) {
+                let options = &job.options;
+                let mark = options.link_mark(options.link_files.as_deref(), &[]);
+                if !self.store.outside_complete(&of, &links, &mark, now) {
                     texts.remove("outside");
                 }
             }
@@ -3204,11 +3221,30 @@ impl Engine {
         cancel: &CancellationToken,
         progress: &Arc<Progress>,
     ) -> Result<Outcome, FetchError> {
-        let open = self.open_link(job_id, item, link).await?;
-        let http = self.client.http();
-        let listing = match crate::hosts::list(&http, &open, cancel).await {
-            Ok(l) => l,
-            Err(e) => return unresolved(e),
+        let post = item.post.key();
+        // What was noted of the link as a whole is found out anew.
+        if let Err(e) = self.store.forget_link(&post, link) {
+            self.log.warn("Could not forget an outside link", Some(e));
+        }
+        let open = self.open_link(job_id, item, link).await;
+        let open = open.inspect_err(|e| self.note_failed_link(&post, link, "", e))?;
+        // (The file picker may just have listed it.)
+        let listing = match self.listings.take(&open) {
+            Some(listing) => listing,
+            None => {
+                let http = self.client.http();
+                match crate::hosts::list(&http, &open, cancel).await {
+                    Ok(listing) => listing,
+                    Err(e) => {
+                        let ended = unresolved(e);
+                        match &ended {
+                            Ok(_) => self.note_link(&post, link, "", 0),
+                            Err(e) => self.note_failed_link(&post, link, "", e),
+                        }
+                        return ended;
+                    }
+                }
+            }
         };
         let me = key(job_id, &item.id);
         self.save_hosted(&me, link, listing, item, options, cancel, progress)
@@ -3276,6 +3312,7 @@ impl Engine {
         use crate::naming::sanitize::{sanitize_path, sanitize_segment};
         let crate::hosts::Listing { files, cut, .. } = listing;
         if files.is_empty() && !cut {
+            self.note_link(&item.post.key(), link, "", 0);
             return Ok(Outcome::Skipped(SkipReason::Empty));
         }
         let host = crate::hosts::detect(link);
@@ -3328,6 +3365,13 @@ impl Engine {
         let mut not_given = Vec::new();
         let mut asker = crate::hosts::mega::Asker::default();
         let http = self.client.http();
+        // What the record calls the files of this share.
+        let listed: HashSet<String> = files
+            .iter()
+            .map(|f| format!("{host_name}:{}", f.id))
+            .collect();
+        // Files that failed one after another.
+        let mut failing = 0;
         for (i, f) in files.iter().enumerate() {
             if cancel.is_cancelled() {
                 return Err(FetchError::Cancelled);
@@ -3340,24 +3384,27 @@ impl Engine {
             // A Dropbox folder comes as one ZIP: what is in it is not told.
             let zipped = dropbox && f.guessed_name;
             let named = !f.name.is_empty() && !zipped;
-            // This one file can be left out while it is at work.
-            let one = cancel.child_token();
-            let skipped = !self.start_file(me, &f.id, &one);
-            if skipped || !picked(&f.id) || (named && !passes(&name)) {
-                left_out += 1;
-                self.tell_file(me, i, FileState::LeftOut, None);
-                continue;
-            }
-            if !fits(f.size) {
-                wrong_size += 1;
-                self.tell_file(me, i, FileState::LeftOut, None);
-                continue;
-            }
             let relative = if f.folder.is_empty() {
                 sanitize_segment(&name, "file")
             } else {
                 sanitize_path(&format!("{}/{name}", f.folder))
             };
+            // This one file can be left out while it is at work.
+            let one = cancel.child_token();
+            let skipped = !self.start_file(me, &f.id, &one);
+            let unwanted = skipped || !picked(&f.id) || (named && !passes(&name));
+            if unwanted || !fits(f.size) {
+                if unwanted {
+                    left_out += 1;
+                } else {
+                    wrong_size += 1;
+                }
+                // Its name stays its own, so that the numbers of the others
+                // do not depend on what is left out.
+                reserve(&mut used, &relative);
+                self.tell_file(me, i, FileState::LeftOut, None);
+                continue;
+            }
             // Saved before, under this post or another, and still there: one
             // that was deleted is downloaded again.
             let ident = (!f.id.is_empty()).then(|| format!("{host_name}:{}", f.id));
@@ -3407,14 +3454,30 @@ impl Engine {
                     if whose == Whose::Theirs {
                         return false;
                     }
+                    // Noted for another file of this share (Drive allows two
+                    // of one name): that one's, also when only the folder of
+                    // an archive is left. Noted for one the share does not
+                    // have any more: there, but not this one.
+                    let others = self.others_at(&full, &ident);
+                    if super::extract::is_there(&full) && others.iter().any(|o| listed.contains(o))
+                    {
+                        return false;
+                    }
                     let Ok(meta) = std::fs::symlink_metadata(&full) else {
                         // An archive this item saved, unpacked and deleted is
                         // here: fetched again after each wait, it would use up
                         // the quota every time and never get further.
                         let mine = state.hosted.get(me);
-                        if mine.is_some_and(|m| m.contains(&fold(&full)))
-                            && super::extract::is_unpacked(&full)
-                        {
+                        let mine = mine.is_some_and(|m| m.contains(&fold(&full)));
+                        // Or an earlier version saved it, which noted no
+                        // files: the name is this link's own.
+                        let earlier = || {
+                            !item.force
+                                && places.is_empty()
+                                && others.is_empty()
+                                && self.store.owner_of(&full) == Some(owner(item))
+                        };
+                        if super::extract::is_unpacked(&full) && (mine || earlier()) {
                             there = Some(f.size.unwrap_or(0));
                         }
                         self.take(&mut state, &full, me, item);
@@ -3425,6 +3488,7 @@ impl Engine {
                         !replace || mine.is_some_and(|m| m.contains(&fold(&full)))
                     };
                     let same = meta.is_file()
+                        && others.is_empty()
                         && f.size
                             .map_or_else(|| whose == Whose::Ours && saved(), |s| s == meta.len());
                     if same {
@@ -3454,6 +3518,11 @@ impl Engine {
                 self.tell_file(me, i, FileState::Saved, None);
                 continue;
             }
+            // Too many failed in a row: the rest waits for another try. (What
+            // is here already is still said to be.)
+            if failing >= GIVE_UP_AFTER {
+                continue;
+            }
             let part = hosted_part_path(&target, link);
             if let Some(p) = other {
                 let _ = tokio::fs::create_dir_all(part.parent().unwrap_or(&folder)).await;
@@ -3470,15 +3539,12 @@ impl Engine {
                 let _ = tokio::fs::remove_file(&part).await;
             }
             // The host would not say where this one is: the others are saved,
-            // then the item says why it is not complete (a reason that is worth
-            // another try before one that is not).
+            // then the item says why it is not complete (see `keep_reason`).
             let mut no_address = |why: &HostError, refused: &mut Option<FetchError>| {
                 not_given.push(name.clone());
                 if let Err(e) = unresolved(why.clone()) {
                     self.tell_file(me, i, FileState::Failed, Some(e.to_string()));
-                    if refused.as_ref().is_none_or(|r| !r.retryable()) {
-                        *refused = Some(e);
-                    }
+                    keep_reason(refused, e);
                 }
             };
             if let Some(why) = &f.refused {
@@ -3526,6 +3592,14 @@ impl Engine {
                 self.tell_file(me, i, FileState::LeftOut, None);
                 continue;
             }
+            // A page came in place of the file: a link for a web browser.
+            if host == Some(Host::Direct) && matches!(fetched, Err(FetchError::NotAFile)) {
+                let _ = tokio::fs::remove_file(&part).await;
+                let why = Some(ONLY_BROWSER.to_string());
+                self.tell_file(me, i, FileState::Failed, why);
+                self.note_link(&post, link, "", now_ms() + LOOK_AGAIN_MS);
+                return Ok(Outcome::Skipped(SkipReason::Browser));
+            }
             let fetched = fetched.map_err(|e| match e {
                 // Dropbox has a page for what is not there any more, and for
                 // what asks for a password.
@@ -3549,25 +3623,23 @@ impl Engine {
             });
             let (bytes, offered) = match fetched {
                 Ok(got) => got,
-                // One of several that cannot be had: the others can.
+                // What stops the whole link.
                 Err(
-                    e @ (FetchError::Unusable(_)
-                    | FetchError::Host(_)
-                    | FetchError::Status(404 | 410)),
+                    e @ (FetchError::Cancelled | FetchError::RateLimited(_) | FetchError::Offline),
                 ) => {
-                    self.tell_file(me, i, FileState::Failed, Some(e.to_string()));
-                    refused.get_or_insert(e);
-                    continue;
-                }
-                Err(e) => {
-                    let (state, why) = match &e {
-                        FetchError::Cancelled
-                        | FetchError::RateLimited(_)
-                        | FetchError::Offline => (FileState::Waiting, None),
-                        other => (FileState::Failed, Some(other.to_string())),
-                    };
-                    self.tell_file(me, i, state, why);
+                    self.tell_file(me, i, FileState::Waiting, None);
                     return Err(e);
+                }
+                Err(e @ (FetchError::Disk(_) | FetchError::Internal(_))) => {
+                    self.tell_file(me, i, FileState::Failed, Some(e.to_string()));
+                    return Err(e);
+                }
+                // This one file: the others can be had.
+                Err(e) => {
+                    self.tell_file(me, i, FileState::Failed, Some(e.to_string()));
+                    failing += u32::from(e.retryable());
+                    keep_reason(&mut refused, e);
+                    continue;
                 }
             };
             // Google Drive only says the name when the download starts, and
@@ -3627,7 +3699,9 @@ impl Engine {
                         let _ = tokio::fs::remove_file(&part).await;
                         let why = FetchError::Checksum.to_string();
                         self.tell_file(me, i, FileState::Failed, Some(why));
-                        return Err(FetchError::Checksum);
+                        keep_reason(&mut refused, FetchError::Checksum);
+                        failing += 1;
+                        continue;
                     }
                     Err(e) => return Err(FetchError::Disk(e.to_string())),
                 }
@@ -3645,6 +3719,7 @@ impl Engine {
             self.tell_file(me, i, FileState::Done, None);
             self.maybe_extract(&target, item, options).await;
             done += bytes;
+            failing = 0;
         }
         if !not_given.is_empty() {
             let few: Vec<_> = not_given.iter().take(5).map(String::as_str).collect();
@@ -3653,22 +3728,34 @@ impl Engine {
                 Some(format!("{}: {}", item.label, few.join(", "))),
             );
         }
-        if cut {
+        // Files picked by hand are all that was asked for: what else a share
+        // has, listed or not, is not missed.
+        let missing = pick.is_some_and(|p| p.iter().any(|id| files.iter().all(|f| f.id != *id)));
+        if cut && (pick.is_none() || missing) {
             self.log.warn(CUT, Some(item.label.clone()));
-            refused.get_or_insert(FetchError::Unusable(CUT.into()));
+            keep_reason(&mut refused, FetchError::Unusable(CUT.into()));
+        } else if missing {
+            let gone = "Files picked by hand are not in the share any more";
+            self.log.warn(gone, Some(item.label.clone()));
+            keep_reason(&mut refused, FetchError::Status(404));
         }
+        // What left files out, so that the link is looked at again when that
+        // changes. (Skipped ones: also while it was at work.)
+        let mark = if left_out + wrong_size == 0 && !missing && !(cut && pick.is_some()) {
+            String::new()
+        } else {
+            let skipped = self.with_shared(me, |s| s.skip.clone()).unwrap_or_default();
+            options.link_mark(item.shared.pick.as_deref(), &skipped)
+        };
         if let Some(e) = refused {
+            self.note_failed_link(&post, link, &mark, &e);
             return Err(e);
         }
         progress.base.store(0, Ordering::Relaxed);
         progress.bytes.store(done, Ordering::Relaxed);
         progress.total.store(done, Ordering::Relaxed);
-        // All of it was had: not looked at again while it is there.
-        if left_out + wrong_size == 0 {
-            if let Err(e) = self.store.record_link(&post, link, now_ms()) {
-                self.log.warn("Could not remember an outside link", Some(e));
-            }
-        }
+        // All that was asked for was had: not looked at again while it is there.
+        self.note_link(&post, link, &mark, 0);
         if exist + elsewhere + left_out + wrong_size == files.len() {
             return Ok(Outcome::Skipped(if left_out > 0 {
                 SkipReason::LeftOut
@@ -3693,6 +3780,27 @@ impl Engine {
         if let Err(e) = self.store.record_outside(post, file, path, size, at) {
             self.log.warn("Could not remember an outside file", Some(e));
         }
+    }
+
+    /// Notes that a link is not to be asked about again (see `record_link`).
+    fn note_link(&self, post: &str, link: &str, mark: &str, until: i64) {
+        if let Err(e) = self.store.record_link(post, link, mark, until, now_ms()) {
+            self.log.warn("Could not remember an outside link", Some(e));
+        }
+    }
+
+    /// The same for one that ended in a way asking again at once would not
+    /// change.
+    fn note_failed_link(&self, post: &str, link: &str, mark: &str, why: &FetchError) {
+        if let Some(until) = settled_until(why, now_ms()) {
+            self.note_link(post, link, mark, until);
+        }
+    }
+
+    /// The other files of a host that are noted as saved at `path`.
+    fn others_at(&self, path: &Path, file: &Option<String>) -> Vec<String> {
+        let file = file.as_deref();
+        file.map_or_else(Vec::new, |file| self.store.others_at(path, file))
     }
 
     /// Changes what is known of the link of the item `me` (`job/item`).
@@ -3747,22 +3855,35 @@ impl Engine {
         let Some(item) = find_item_mut(&mut state, job_id, item_id) else {
             return vec![];
         };
+        // Of an item that is over, nothing waits any more.
+        let over = !item.is_open();
         let Shared { files, skip, .. } = &item.shared;
-        let shown = files.iter().map(|f| SharedFileView {
-            file: f.clone(),
-            skipped: skip.contains(&f.id),
+        let shown = files.iter().map(|f| {
+            let mut file = f.clone();
+            if over && matches!(file.state, FileState::Waiting | FileState::Active) {
+                file.state = FileState::NotTried;
+            }
+            let skipped = skip.contains(&f.id);
+            SharedFileView { file, skipped }
         });
         shown.collect()
     }
 
-    /// Leaves out one file of a link, also while it is being fetched.
-    pub fn skip_file(&self, job_id: &str, item_id: &str, file_id: &str) {
+    /// Leaves out one file of a link, also while it is being fetched. The
+    /// last one an item failed for sets it going again for the rest.
+    pub fn skip_file(self: &Arc<Self>, job_id: &str, item_id: &str, file_id: &str) {
         let me = key(job_id, item_id);
         let mut state = self.state.lock();
         let Some(item) = find_item_mut(&mut state, job_id, item_id) else {
             return;
         };
+        let failed = item.status == ItemStatus::Failed;
         let shared = &mut item.shared;
+        let in_the_way = failed
+            && shared
+                .files
+                .iter()
+                .any(|f| f.id == file_id && f.state == FileState::Failed);
         if !shared.skip.iter().any(|s| s == file_id) {
             shared.skip.push(file_id.to_string());
         }
@@ -3770,6 +3891,10 @@ impl Engine {
             if !matches!(file.state, FileState::Done | FileState::Saved) {
                 (file.state, file.error) = (FileState::LeftOut, None);
             }
+        }
+        if in_the_way && shared.files.iter().all(|f| f.state != FileState::Failed) {
+            self.run_again(state, job_id, item_id);
+            return;
         }
         if let Some((id, stop)) = state.fetching.get(&me) {
             if id == file_id {
@@ -4470,17 +4595,12 @@ impl Engine {
                             Some(error.to_string()),
                         );
                     } else {
+                        // (Or a link noted as not to ask about for a while.)
                         item.hopeless = matches!(
                             error,
                             FetchError::Unusable(_) | FetchError::Status(404 | 410)
-                        );
-                        // A link that is gone is not looked at again with
-                        // its post.
-                        if let (true, ItemKind::External { url, .. }) =
-                            (matches!(error, FetchError::Status(404 | 410)), &item.kind)
-                        {
-                            let _ = self.store.record_link(&item.post.key(), url, now_ms());
-                        }
+                        ) || matches!(&item.kind, ItemKind::External { url, .. }
+                            if self.store.has_link(&item.post.key(), url));
                         item.status = ItemStatus::Failed;
                         item.failed_at = Some(now_ms());
                         item.error = Some(error.to_string());
@@ -5050,6 +5170,43 @@ fn still_holds(place: &crate::store::outside::Place, size: Option<u64>) -> bool 
             Ok(meta) => meta.is_file() && meta.len() == place.size,
             Err(_) => super::extract::is_unpacked(path),
         }
+}
+
+/// Keeps a name of a shared folder for a file that is left out.
+fn reserve(used: &mut HashSet<String>, relative: &str) {
+    let mut names = (0..10_000).map(|n| super::transfer::numbered(Path::new(relative), n));
+    if let Some(free) = names.find(|p| !used.contains(&fold(p))) {
+        used.insert(fold(&free));
+    }
+}
+
+/// Keeps what says most of why a link is not complete: what may pass by
+/// itself, then what the host may give another time, then what stays, and last
+/// that a file is gone: only when nothing else failed is the link.
+fn keep_reason(kept: &mut Option<FetchError>, why: FetchError) {
+    let weight = |e: &FetchError| match e {
+        e if e.retryable() => 3,
+        FetchError::Host(_) => 2,
+        FetchError::Status(404 | 410) => 0,
+        _ => 1,
+    };
+    if kept.as_ref().is_none_or(|k| weight(&why) > weight(k)) {
+        *kept = Some(why);
+    }
+}
+
+/// Until when a link that ended like this is not asked about again (0: until
+/// it is tried again by hand). None for what may pass by itself.
+fn settled_until(why: &FetchError, now: i64) -> Option<i64> {
+    use crate::hosts::HostError;
+    let says = |e: HostError, words: &str| e.to_string() == words;
+    match why {
+        FetchError::Status(404 | 410) => Some(0),
+        FetchError::Unusable(w) if w == NEEDS_PASSWORD || says(HostError::WrongKey, w) => Some(0),
+        FetchError::Unusable(_) => Some(now + LOOK_AGAIN_MS),
+        FetchError::Host(w) if says(HostError::Private, w) => Some(now + LOOK_AGAIN_MS),
+        _ => None,
+    }
 }
 
 /// A file of an outside link as it is listed: with its folders, and numbered
@@ -8402,10 +8559,12 @@ mod tests {
             [Done, LeftOut, LeftOut, LeftOut, LeftOut]
         );
         assert_eq!(files_in(&rig.out().join("A/p1/Links")), 1);
-        // With a file left out the link is looked at again next time.
+        // With files left out the link is through for these filters only.
         let link = "https://mega.nz/file/x#k".to_string();
         let post = "patreon:7:1";
-        assert!(!rig.core.store.outside_complete(post, &[&link]));
+        let same = options_of(&rig.core).link_mark(None, &[]);
+        assert!(rig.core.store.outside_complete(post, &[&link], &same, 0));
+        assert!(!rig.core.store.outside_complete(post, &[&link], "", 0));
 
         let mut picked = link_item_of("2", "https://mega.nz/file/x#k");
         picked.shared.pick = Some(vec!["2".into(), "3".into()]);
@@ -8452,14 +8611,17 @@ mod tests {
         assert!(!there(&rig, "A/p2/Links/a.png"));
         for post in ["1", "2"] {
             let post = format!("patreon:7:{post}");
-            assert!(rig.core.store.outside_complete(&post, &[&link]));
+            assert!(rig.core.store.outside_complete(&post, &[&link], "", 0));
         }
         // Its own post finds it where it is.
         assert_eq!(save_of(&rig, "1", files()).await, "done 7");
         assert_eq!(asked().await, 1);
         // Deleted: fetched again, into the folder of the post that asks.
         std::fs::remove_file(rig.out().join("A/p1/Links/a.png")).unwrap();
-        assert!(!rig.core.store.outside_complete("patreon:7:2", &[&link]));
+        assert!(!rig
+            .core
+            .store
+            .outside_complete("patreon:7:2", &[&link], "", 0));
         assert_eq!(save_of(&rig, "2", files()).await, "done 7");
         assert!(there(&rig, "A/p2/Links/a.png"));
         assert_eq!(asked().await, 2);
@@ -8543,7 +8705,10 @@ mod tests {
             .store
             .record_outside("patreon:7:1", "Mega:1", &file, 6, 1)
             .unwrap();
-        rig.core.store.record_link("patreon:7:1", link, 1).unwrap();
+        rig.core
+            .store
+            .record_link("patreon:7:1", link, "", 0, 1)
+            .unwrap();
         assert_eq!(links_of(), 0);
         std::fs::remove_file(&file).unwrap();
         assert_eq!(links_of(), 1);
@@ -8587,7 +8752,9 @@ mod tests {
             format!("failed Unusable({CUT:?})")
         );
         assert!(there(&rig, "A/p1/Links/a.png"));
-        assert!(!rig.core.store.outside_complete("patreon:7:1", &[&link]));
+        // Looked at again after some days, not with every download.
+        assert!(through(&rig, &link, now_ms()));
+        assert!(!through(&rig, &link, now_ms() + LOOK_AGAIN_MS + 1));
         // An empty listing that was cut is no empty share.
         let empty = crate::hosts::Listing {
             cut: true,
@@ -8596,6 +8763,429 @@ mod tests {
         assert!(save_of(&rig, "j", empty)
             .await
             .starts_with("failed Unusable"));
+    }
+
+    /// Runs an item of a job and settles it, as the engine would.
+    async fn turn(rig: &Rig, job: &str, id: &str) -> String {
+        let item = item_of(&rig.core, job, id);
+        let options = rig.core.engine.job(job).unwrap().options;
+        let (cancel, progress) = (CancellationToken::new(), Progress::new());
+        let engine = &rig.core.engine;
+        let outcome = engine
+            .run_item(job, &item, &options, &cancel, &progress)
+            .await;
+        let said = match &outcome {
+            Outcome::Done { bytes, .. } => format!("done {bytes}"),
+            Outcome::Skipped(reason) => format!("skipped {reason:?}"),
+            Outcome::Failed(error) => format!("failed {error:?}"),
+        };
+        engine.settle(job, id, outcome);
+        said
+    }
+
+    /// Whether the link of post 1 is through, for a download that leaves
+    /// nothing out.
+    fn through(rig: &Rig, link: &str, at: i64) -> bool {
+        let link = link.to_string();
+        rig.core
+            .store
+            .outside_complete("patreon:7:1", &[&link], "", at)
+    }
+
+    /// One dead file says nothing about the rest of its link.
+    #[tokio::test]
+    async fn one_dead_file_does_not_mark_a_link_as_had() {
+        let rig = rig().await;
+        rig.serve("/f", b"fetched").await;
+        rig.on("/shy", ResponseTemplate::new(403)).await;
+        rig.on("/busy", ResponseTemplate::new(500)).await;
+        let link = "https://mega.nz/folder/x#k";
+        queue(&rig.core, "j", vec![link_item_of("1", link)]);
+        let gone = || shared(&rig, "gone.png", "1", "/gone");
+        let had = || shared(&rig, "a.png", "2", "/f");
+        let with = |more| listing(vec![gone(), more, had()]);
+
+        // One for the browser: that is what is said, and looked at again later.
+        let files = with(shared(&rig, "shy.png", "3", "/shy"));
+        let said = save_of(&rig, "j", files).await;
+        assert_eq!(said, format!("failed Unusable({ONLY_BROWSER:?})"));
+        assert!(through(&rig, link, now_ms()));
+        assert!(!through(&rig, link, now_ms() + LOOK_AGAIN_MS + 1));
+
+        // One that may work at once: nothing is noted of the link.
+        rig.core.store.forget_link("patreon:7:1", link).unwrap();
+        let files = with(shared(&rig, "busy.png", "4", "/busy"));
+        assert_eq!(save_of(&rig, "j", files).await, "failed Status(500)");
+        assert!(!rig.core.store.has_link("patreon:7:1", link));
+
+        // A folder cut short says so, not that a file is gone.
+        let mut cut = with(had());
+        cut.cut = true;
+        let said = save_of(&rig, "j", cut).await;
+        assert_eq!(said, format!("failed Unusable({CUT:?})"));
+
+        // Only when all that is missing is gone is the link through for good.
+        let files = listing(vec![gone(), had()]);
+        assert_eq!(save_of(&rig, "j", files).await, "failed Status(404)");
+        assert!(through(&rig, link, i64::MAX - 1));
+    }
+
+    /// Drive allows two files of one name in a folder: neither is ever taken
+    /// for the other.
+    #[tokio::test]
+    async fn two_files_of_one_name_are_never_taken_for_each_other() {
+        let rig = rig().await;
+        rig.serve("/1", b"one").await;
+        rig.serve("/2", b"three").await;
+        let link = "https://mega.nz/folder/x#k";
+        let image = |id: &str, at: &str| shared(&rig, "image.png", id, at);
+        let both = || listing(vec![image("1", "/1"), image("2", "/2")]);
+        let read = |name: &str| std::fs::read(rig.out().join("A/p1/Links").join(name)).unwrap();
+
+        // Only the second is picked: the name of the first stays free for it.
+        let mut picked = link_item_of("1", link);
+        picked.shared.pick = Some(vec!["2".into()]);
+        queue(&rig.core, "a", vec![picked]);
+        assert_eq!(save_of(&rig, "a", both()).await, "done 5");
+        assert_eq!(read("image (1).png"), b"three");
+        queue(&rig.core, "b", vec![link_item_of("1", link)]);
+        assert_eq!(save_of(&rig, "b", both()).await, "done 8");
+        assert_eq!(states(&rig, "b"), [FileState::Done, FileState::Saved]);
+        assert_eq!(read("image.png"), b"one");
+
+        // Saved while it was alone, then another is listed before it.
+        let link = "https://mega.nz/folder/y#k";
+        queue(&rig.core, "c", vec![link_item_of("2", link)]);
+        let alone = listing(vec![image("4", "/2")]);
+        assert_eq!(save_of(&rig, "c", alone).await, "done 5");
+        let two = listing(vec![image("3", "/1"), image("4", "/2")]);
+        assert_eq!(save_of(&rig, "c", two).await, "done 8");
+        assert_eq!(states(&rig, "c"), [FileState::Done, FileState::Saved]);
+        assert!(there(&rig, "A/p2/Links/image (1).png"));
+
+        // Uploaded anew under its name: the old one is not taken for it.
+        rig.core.engine.state.lock().jobs[2].options.conflict_action = ConflictAction::Uniquify;
+        let again = listing(vec![image("5", "/1")]);
+        assert_eq!(save_of(&rig, "c", again).await, "done 3");
+        assert_eq!(states(&rig, "c"), [FileState::Done]);
+        assert!(there(&rig, "A/p2/Links/image (2).png"));
+    }
+
+    /// A post with its own files all there and one link.
+    fn post_with_link(rig: &Rig, link: &str) -> Post {
+        let own = rig.out().join("own.jpg");
+        put(&own, b"own");
+        rig.core
+            .store
+            .record_file(&"a".repeat(64), "patreon:7:1", &own.to_string_lossy(), 1)
+            .unwrap();
+        let mut made = post("7", "1", "Set");
+        made.links = vec![link.into()];
+        made.files = vec![serde_json::from_value(json!({
+            "index": 1, "role": "file", "name": "own.jpg", "ext": "jpg",
+            "hash": "a".repeat(64), "path": "/aa/bb/own.jpg", "url": null,
+            "thumbnailUrl": null, "previewOnly": false, "category": "image",
+        }))
+        .unwrap()];
+        rig.core.settings.write().download_outside_links = true;
+        made
+    }
+
+    /// Downloads the post again: the job and the item of its link, if any.
+    fn download(rig: &Rig, made: &Post) -> (String, Option<String>) {
+        let engine = &rig.core.engine;
+        let id = engine.create(posts_request(None, vec![made.clone()]));
+        let items = engine.job(&id).unwrap().items;
+        let link = items
+            .iter()
+            .find(|i| matches!(i.kind, ItemKind::External { .. }));
+        (id, link.map(|i| i.id.clone()))
+    }
+
+    /// A link that cannot work is tried once, not with every download.
+    #[tokio::test]
+    async fn a_link_that_cannot_work_is_not_asked_about_at_every_download() {
+        let rig = rig().await;
+        let (link, _) = crate::hosts::mega::locked_link(true, "hunter2", false);
+        let made = post_with_link(&rig, &link);
+        let (job, item) = download(&rig, &made);
+        let said = turn(&rig, &job, &item.clone().unwrap()).await;
+        assert_eq!(said, format!("failed Unusable({NEEDS_PASSWORD:?})"));
+        rig.core.engine.act(&job, JobAction::Remove);
+        let (job, item) = download(&rig, &made);
+        assert_eq!(item, None);
+        rig.core.engine.act(&job, JobAction::Remove);
+    }
+
+    /// Links with files the filters leave out are not listed again until the
+    /// filters change.
+    #[tokio::test]
+    async fn a_link_with_filtered_files_is_listed_again_only_for_other_filters() {
+        let rig = rig().await;
+        rig.serve("/f", b"fetched").await;
+        let link = "https://mega.nz/folder/x#k";
+        let made = post_with_link(&rig, link);
+        let skip = |ext: &[&str]| {
+            let ext = ext.iter().map(|e| e.to_string()).collect();
+            rig.core.settings.write().filter.skip_extensions = ext;
+        };
+        let keep = || {
+            let files = listing(vec![
+                shared(&rig, "a.png", "1", "/f"),
+                shared(&rig, "b.psd", "2", "/f"),
+            ]);
+            rig.core.engine.listings.keep(link, &files);
+        };
+        // What a download of the post does: its link's item, if it has one.
+        let downloaded = |expected: Option<&'static str>| {
+            let (rig, made) = (&rig, &made);
+            async move {
+                let (job, item) = download(rig, made);
+                assert_eq!(
+                    item.is_some(),
+                    expected.is_some(),
+                    "{expected:?} {item:?} {:?}",
+                    rig.core.store.texts_of("patreon:7:1")
+                );
+                if let (Some(item), Some(expected)) = (item, expected) {
+                    assert_eq!(turn(rig, &job, &item).await, expected);
+                }
+                rig.core.engine.act(&job, JobAction::Remove);
+            }
+        };
+        // All left out, then the same filters again.
+        skip(&["png", "psd"]);
+        keep();
+        downloaded(Some("skipped LeftOut")).await;
+        downloaded(None).await;
+        // Other filters: looked at again, once.
+        skip(&["psd"]);
+        keep();
+        downloaded(Some("done 7")).await;
+        downloaded(None).await;
+        skip(&[]);
+        keep();
+        downloaded(Some("done 14")).await;
+        // With all of it had, no filter makes a difference.
+        skip(&["psd"]);
+        downloaded(None).await;
+    }
+
+    /// Files picked by hand that are all there are all that was asked for.
+    #[tokio::test]
+    async fn picked_files_of_a_folder_cut_short_are_done() {
+        let rig = rig().await;
+        rig.serve("/f", b"fetched").await;
+        let link = "https://mega.nz/folder/x#k";
+        let pick = |post: &str, ids: &[&str]| {
+            let mut item = link_item_of(post, link);
+            item.shared.pick = Some(ids.iter().map(|i| i.to_string()).collect());
+            queue(&rig.core, post, vec![item]);
+        };
+        let files = |cut| {
+            let mut files = listing(vec![
+                shared(&rig, "a.png", "1", "/f"),
+                shared(&rig, "b.png", "2", "/f"),
+            ]);
+            files.cut = cut;
+            files
+        };
+        pick("1", &["1"]);
+        assert_eq!(save_of(&rig, "1", files(true)).await, "done 7");
+        // Even with all that was listed picked, the rest is not had.
+        pick("4", &["1", "2"]);
+        assert_eq!(save_of(&rig, "4", files(true)).await, "done 7");
+        let link_of = link.to_string();
+        assert!(!rig
+            .core
+            .store
+            .outside_complete("patreon:7:4", &[&link_of], "", 0));
+        // One of them is not among those listed.
+        pick("2", &["1", "9"]);
+        let said = save_of(&rig, "2", files(true)).await;
+        assert_eq!(said, format!("failed Unusable({CUT:?})"));
+        // Nor in a share that was listed whole: it is gone.
+        pick("3", &["2", "9"]);
+        assert_eq!(save_of(&rig, "3", files(false)).await, "failed Status(404)");
+        // (The one that is there was had before.)
+        assert_eq!(states(&rig, "3"), [FileState::LeftOut, FileState::Saved]);
+        assert!(!through(&rig, link, now_ms()));
+    }
+
+    /// An archive an earlier version unpacked and deleted is not fetched again:
+    /// its name is the link's own, and its folder is there.
+    #[tokio::test]
+    async fn an_archive_unpacked_before_files_were_noted_is_not_fetched_again() {
+        let rig = rig().await;
+        rig.serve("/f", b"fetched").await;
+        let link = "https://mega.nz/file/x#k";
+        queue(&rig.core, "j", vec![link_item_of("1", link)]);
+        let zip = rig.out().join("A/p1/Links/set.zip");
+        std::fs::create_dir_all(rig.out().join("A/p1/Links/set")).unwrap();
+        let own = owner(&link_item_of("1", link));
+        rig.core.store.own(&zip, &own).unwrap();
+        let files = || listing(vec![shared(&rig, "set.zip", "1", "/f")]);
+        assert_eq!(save_of(&rig, "j", files()).await, "done 0");
+        assert!(rig.server.received_requests().await.unwrap().is_empty());
+        assert_eq!(rig.core.store.outside_places("Mega:1").len(), 1);
+        // Asked for again: fetched.
+        rig.core.engine.state.lock().jobs[0].items[0].force = true;
+        assert_eq!(save_of(&rig, "j", files()).await, "done 7");
+    }
+
+    /// Nor does another file of the same name take its place.
+    #[tokio::test]
+    async fn the_folder_of_an_unpacked_archive_stays_its_files_own() {
+        let rig = rig().await;
+        rig.serve("/f", b"fetched").await;
+        let link = "https://mega.nz/folder/x#k";
+        queue(&rig.core, "j", vec![link_item_of("1", link)]);
+        let dir = rig.out().join("A/p1/Links");
+        std::fs::create_dir_all(dir.join("set")).unwrap();
+        let zip = dir.join("set.zip");
+        rig.core
+            .store
+            .own(&zip, &owner(&link_item_of("1", link)))
+            .unwrap();
+        rig.core
+            .store
+            .record_outside("patreon:7:1", "Mega:1", &zip, 7, 1)
+            .unwrap();
+        let files = listing(vec![
+            shared(&rig, "set.zip", "2", "/f"),
+            shared(&rig, "set.zip", "1", "/f"),
+        ]);
+        assert_eq!(save_of(&rig, "j", files).await, "done 14");
+        assert_eq!(states(&rig, "j"), [FileState::Done, FileState::Saved]);
+        assert!(there(&rig, "A/p1/Links/set (1).zip"));
+        assert!(!there(&rig, "A/p1/Links/set.zip"));
+    }
+
+    /// A link that ends like a picture and is a web page is one to open in a
+    /// browser, not a failure.
+    #[tokio::test]
+    async fn a_web_page_behind_a_direct_link_needs_a_browser() {
+        let rig = rig().await;
+        let page = ResponseTemplate::new(200).set_body_raw("<html>", "text/html");
+        rig.on("/page", page).await;
+        let link = "https://example.org/wiki/File:Cat.jpg";
+        queue(&rig.core, "j", vec![link_item_of("1", link)]);
+        let files = listing(vec![shared(&rig, "Cat.jpg", link, "/page")]);
+        rig.core.engine.listings.keep(link, &files);
+        assert_eq!(turn(&rig, "j", "l").await, "skipped Browser");
+        assert_eq!(states(&rig, "j"), [FileState::Failed]);
+        assert_eq!(
+            compute_stats(&rig.core.engine.job("j").unwrap().items).browser,
+            1
+        );
+        assert!(through(&rig, link, now_ms()));
+    }
+
+    /// One file that fails does not stop those after it, many in a row do; what
+    /// was not tried is not said to wait, and leaving out what failed goes on
+    /// with the rest.
+    #[tokio::test]
+    async fn the_files_after_a_failed_one_are_fetched_too() {
+        let rig = rig().await;
+        rig.serve("/f", b"fetched").await;
+        rig.on("/busy", ResponseTemplate::new(500)).await;
+        rig.core.settings.write().max_retries = 0;
+        let link = "https://mega.nz/folder/x#k";
+        queue(&rig.core, "j", vec![link_item_of("1", link)]);
+        let file = |n: u32, at: &str| shared(&rig, &format!("{n}.png"), &n.to_string(), at);
+        let mut files = vec![file(1, "/busy"), file(2, "/f")];
+        files.extend((3..3 + GIVE_UP_AFTER).map(|n| file(n, "/busy")));
+        files.push(file(20, "/f"));
+        files.push(file(30, "/f"));
+        // The last one is here from an earlier download.
+        queue(&rig.core, "e", vec![link_item_of("1", link)]);
+        let before = listing(vec![file(30, "/f")]);
+        assert_eq!(save_of(&rig, "e", before).await, "done 7");
+        rig.core.engine.listings.keep(link, &listing(files));
+        assert_eq!(turn(&rig, "j", "l").await, "failed Status(500)");
+        assert!(there(&rig, "A/p1/Links/2.png"));
+        use FileState::{Done, Failed, LeftOut, NotTried, Saved};
+        let mut expected = vec![Failed, Done];
+        expected.extend([Failed; GIVE_UP_AFTER as usize]);
+        expected.extend([NotTried, Saved]);
+        // (The one in the second place was fetched between the failed ones.)
+        assert_eq!(states(&rig, "j"), expected);
+
+        // Left out one by one: the last of them sets the item going again.
+        let engine = &rig.core.engine;
+        engine.skip_file("j", "l", "1");
+        assert_eq!(item_of(&rig.core, "j", "l").status, ItemStatus::Failed);
+        for n in 3..3 + GIVE_UP_AFTER {
+            engine.skip_file("j", "l", &n.to_string());
+        }
+        assert_eq!(item_of(&rig.core, "j", "l").status, ItemStatus::Pending);
+        assert_eq!(states(&rig, "j")[0], LeftOut);
+    }
+
+    /// A link that fails before any file is listed: noted when asking again
+    /// would give the same answer.
+    #[tokio::test]
+    async fn a_link_that_cannot_be_listed_is_noted() {
+        let rig = rig().await;
+        let link = "https://mega.nz/file/a#AAAA";
+        queue(&rig.core, "j", vec![link_item_of("1", link)]);
+        assert_eq!(run(&rig.core, "j", "l").await, "skipped Empty");
+        assert!(through(&rig, link, i64::MAX - 1));
+        // A link that stays locked for the host.
+        let (locked, _) = crate::hosts::mega::locked_link(false, "hunter2", false);
+        rig.core.engine.state.lock().jobs[0].items[0]
+            .shared
+            .unlocked = Some(locked);
+        let said = run(&rig.core, "j", "l").await;
+        assert_eq!(said, format!("failed Unusable({NEEDS_PASSWORD:?})"));
+        assert!(through(&rig, link, i64::MAX - 1));
+        // A record that takes no changes does not stop the link.
+        rig.core.store.refuse("outside");
+        assert_eq!(run(&rig.core, "j", "l").await, said);
+    }
+
+    /// A disk that will not take a file stops its link at once.
+    #[tokio::test]
+    async fn a_disk_error_stops_the_link() {
+        let rig = rig().await;
+        rig.serve("/f", b"fetched").await;
+        let link = "https://mega.nz/folder/x#k";
+        queue(&rig.core, "j", vec![link_item_of("1", link)]);
+        let target = rig.out().join("A/p1/Links/a.png");
+        std::fs::create_dir_all(hosted_part_path(&target, link)).unwrap();
+        let files = listing(vec![
+            shared(&rig, "a.png", "1", "/f"),
+            shared(&rig, "b.png", "2", "/f"),
+        ]);
+        let said = save_of(&rig, "j", files).await;
+        assert!(said.starts_with("failed Disk"), "{said}");
+        assert_eq!(states(&rig, "j"), [FileState::Failed, FileState::Waiting]);
+    }
+
+    #[tokio::test]
+    async fn a_folder_nobody_may_see_is_asked_about_again_later() {
+        use crate::hosts::HostError;
+        let private = FetchError::Host(HostError::Private.to_string());
+        assert_eq!(settled_until(&private, 5), Some(5 + LOOK_AGAIN_MS));
+        let wrong = FetchError::Unusable(HostError::WrongKey.to_string());
+        assert_eq!(settled_until(&wrong, 5), Some(0));
+        let quota = FetchError::Host(DRIVE_REFUSED.into());
+        assert_eq!(settled_until(&quota, 5), None);
+        // What a host may give another time says more than what is gone.
+        let mut kept = Some(FetchError::Status(404));
+        keep_reason(&mut kept, FetchError::Host(DRIVE_REFUSED.into()));
+        assert_eq!(kept, Some(quota));
+        // Noted, it does not keep the post's links from counting as looked at.
+        let rig = rig().await;
+        let link = "https://drive.google.com/drive/folders/1AbCdEfGhIjK";
+        queue(&rig.core, "j", vec![link_item_of("1", link)]);
+        rig.core
+            .store
+            .record_link("patreon:7:1", link, "", 9, 1)
+            .unwrap();
+        rig.core.engine.settle("j", "l", Outcome::Failed(private));
+        assert!(item_of(&rig.core, "j", "l").hopeless);
+        assert!(rig.core.store.texts_of("patreon:7:1").contains("outside"));
     }
 
     /// Google's answers for what it will not give are told as such.
@@ -8858,9 +9448,9 @@ mod tests {
         let rig = rig().await;
         let link = "https://mega.nz/file/x#k".to_string();
         queue(&rig.core, "j", vec![link_item_of("1", &link)]);
-        let gone = Outcome::Failed(FetchError::Status(404));
-        rig.core.engine.settle("j", "l", gone);
-        assert!(rig.core.store.outside_complete("patreon:7:1", &[&link]));
+        let gone = listing(vec![shared(&rig, "a.png", "1", "/gone")]);
+        assert_eq!(save_of(&rig, "j", gone).await, "failed Status(404)");
+        assert!(through(&rig, &link, i64::MAX - 1));
     }
 
     /// A locked link opens with a password of its post, or with one typed,
@@ -9273,15 +9863,14 @@ mod tests {
             assert_eq!(first().await, 1);
         }
         assert!(at("a/x.txt").exists() && !at("a.zip").exists());
-        // Started again, the app no longer knows what the item placed: once
-        // more, and then never again.
+        // Started again, the app still knows the name as the link's own.
         *rig.core.engine.state.lock() = State::default();
         for told in [
             "failed RateLimited(3600s)",
             &format!("done {}", 2 * secret.len()),
         ] {
             assert_eq!(save(&rig, files().to_vec()).await, told);
-            assert_eq!(first().await, 2);
+            assert_eq!(first().await, 1);
         }
         // A folder of that name alone says nothing.
         *rig.core.engine.state.lock() = State::default();
