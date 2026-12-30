@@ -4,6 +4,8 @@ The app itself is under the MIT license, Copyright (c) 2026 VoxDroid.
 The icons, the hand-drawn looks and the lists of words that decide which AI tags
 are shown were made for this app. Those words are tag names of the model below.
 Parts under the MPL are used unchanged: their source is at the address given.
+The Android libraries named bring further ones along, mostly of the same makers,
+under the Apache License 2.0.
 The Linux AppImage also carries system libraries, such as WebKitGTK and GTK,
 unchanged from the Linux it was built on. They are under the GNU LGPL and other
 licenses, which that system documents.
