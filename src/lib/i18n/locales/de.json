@@ -654,7 +654,7 @@
   "settings.fastMode": "Schnellmodus",
   "settings.fastModeHint": "Beiträge öffnen sich mit allen Dateien ausgewählt, egal welcher Art, bereit zum Herunterladen mit deinen gespeicherten Optionen.",
   "settings.confirmLarge": "Vor sehr großen Downloads fragen",
-  "settings.confirmLargeHint": "Fragt erst ab 500 Dateien, 200 Beiträgen oder 10 ganzen Creatorn.",
+  "settings.confirmLargeHint": "Fragt erst ab 500 Dateien, 500 Beiträgen oder 10 ganzen Creatorn.",
   "large.title": "Ein sehr großer Download",
   "large.body": "Heruntergeladen würden: {what}.",
   "large.files_one": "{count} Datei",

@@ -597,7 +597,7 @@
   "settings.fastMode": "快速模式",
   "settings.fastModeHint": "開啟貼文時，不論類型，所有檔案都已選好，可以直接用儲存的選項下載。",
   "settings.confirmLarge": "超大下載前先詢問",
-  "settings.confirmLargeHint": "達到 500 個檔案、200 則貼文或 10 位完整創作者時先詢問。",
+  "settings.confirmLargeHint": "達到 500 個檔案、500 則貼文或 10 位完整創作者時先詢問。",
   "large.title": "超大下載",
   "large.body": "將會下載：{what}。",
   "large.files_other": "{count} 個檔案",

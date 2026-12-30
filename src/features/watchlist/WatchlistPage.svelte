@@ -169,8 +169,12 @@
   }
 
   async function downloadNew(entry: WatchEntry) {
-    if (!(await confirmLarge({ posts: entry.newPosts.length }))) return;
+    // Taken at once: a second press while the question shows does nothing.
     queueing = new Set([...queueing, entry.key]);
+    if (!(await confirmLarge({ posts: entry.newPosts.length }))) {
+      queueing = new Set([...queueing].filter((k) => k !== entry.key));
+      return;
+    }
     try {
       const result = await api.queueWatchNew(entry.key);
       if (result) toast(t('toast.queuedPosts', { count: entry.newPosts.length }), 'success');

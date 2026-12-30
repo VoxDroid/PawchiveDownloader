@@ -81,8 +81,11 @@
     asked = null;
     const posts = report!.posts;
     const files = posts.reduce((n, p) => n + p.count, 0);
-    if (redownload && !(await confirmLarge({ posts: posts.length, files }))) return;
     repairing = true;
+    if (redownload && !(await confirmLarge({ posts: posts.length, files }))) {
+      repairing = false;
+      return;
+    }
     try {
       const jobId = await api.repairLibrary(report!.posts, redownload);
       toast(

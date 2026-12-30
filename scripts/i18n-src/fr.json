@@ -104,7 +104,7 @@
   "settings.fastMode": "Mode rapide",
   "settings.fastModeHint": "Les publications s'ouvrent avec tous les fichiers cochés, quel que soit leur type, prêtes à être téléchargées avec vos options enregistrées.",
   "settings.confirmLarge": "Demander avant les très gros téléchargements",
-  "settings.confirmLargeHint": "Demande d'abord à partir de 500 fichiers, 200 publications ou 10 créateurs entiers.",
+  "settings.confirmLargeHint": "Demande d'abord à partir de 500 fichiers, 500 publications ou 10 créateurs entiers.",
   "large.title": "Un très gros téléchargement",
   "large.body": "Seraient téléchargés : {what}.",
   "large.files": ["{count} fichier", "{count} fichiers"],

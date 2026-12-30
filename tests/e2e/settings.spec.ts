@@ -1134,7 +1134,7 @@ test('thumbnails that cannot be measured say so', async ({ page }) => {
   ).toBeDisabled();
 });
 
-test('a Mac is named its own keys, and a Linux what it can do', async ({ page }) => {
+test('a Mac is named its own keys, and a phone what it cannot do', async ({ page }) => {
   await open(page, '/?platform=macos#settings', 'Settings');
   const keys = (words: string) =>
     section(page, 'shortcuts').locator('.row', { hasText: words }).locator('kbd');
@@ -1143,14 +1143,16 @@ test('a Mac is named its own keys, and a Linux what it can do', async ({ page })
   await expect(toggle(page, 'Keep running in the menu bar when closed')).toBeVisible();
   await expect(page.getByPlaceholder('Search settings (⌘F)')).toBeVisible();
 
-  const info = { powerControl: false, platform: 'linux' };
-  await answer(page, { app_info: { patch: info } });
-  await open(page, '/?platform=linux#settings', 'Settings');
-  await expect(section(page, 'downloads')).toContainText('does not run systemd');
-  await expect(section(page, 'network')).toContainText('GNOME, Cinnamon, MATE or KDE');
   await answer(page, { storage_access: { value: true } });
   await open(page, '/?platform=android#settings', 'Settings');
   await expect(section(page, 'network')).toContainText("Android's Wi-Fi settings");
   await expect(select(page, 'Text size')).toHaveCount(0);
   await expect(toggle(page, 'High contrast')).toBeVisible();
+});
+
+test('a Linux is told what it cannot do', async ({ page }) => {
+  await answer(page, { app_info: { patch: { powerControl: false, platform: 'linux' } } });
+  await open(page, '/?platform=linux#settings', 'Settings');
+  await expect(section(page, 'downloads')).toContainText('does not run systemd');
+  await expect(section(page, 'network')).toContainText('GNOME, Cinnamon, MATE or KDE');
 });

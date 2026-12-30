@@ -654,7 +654,7 @@
   "settings.fastMode": "Modo rápido",
   "settings.fastModeHint": "Las publicaciones se abren con todos los archivos elegidos, sean del tipo que sean, listas para descargar con tus opciones guardadas.",
   "settings.confirmLarge": "Preguntar antes de descargas muy grandes",
-  "settings.confirmLargeHint": "Pregunta primero a partir de 500 archivos, 200 publicaciones o 10 creadores completos.",
+  "settings.confirmLargeHint": "Pregunta primero a partir de 500 archivos, 500 publicaciones o 10 creadores completos.",
   "large.title": "Una descarga muy grande",
   "large.body": "Se descargarían: {what}.",
   "large.files_one": "{count} archivo",

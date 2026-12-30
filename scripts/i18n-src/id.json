@@ -602,7 +602,7 @@
   "settings.fastMode": "Mode cepat",
   "settings.fastModeHint": "Postingan dibuka dengan semua file sudah dipilih, apa pun jenisnya, siap diunduh dengan opsi yang Anda simpan.",
   "settings.confirmLarge": "Tanya sebelum unduhan sangat besar",
-  "settings.confirmLargeHint": "Bertanya dulu mulai dari 500 file, 200 postingan, atau 10 kreator penuh.",
+  "settings.confirmLargeHint": "Bertanya dulu mulai dari 500 file, 500 postingan, atau 10 kreator penuh.",
   "large.title": "Unduhan yang sangat besar",
   "large.body": "Yang akan diunduh: {what}.",
   "large.files": "{count} file",

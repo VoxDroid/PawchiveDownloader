@@ -536,6 +536,11 @@ pub fn sync_autostart<R: Runtime>(app: &AppHandle<R>, core: &Core) {
     let program = image
         .map(PathBuf::from)
         .or_else(|| std::env::current_exe().ok());
+    // (A Mac's entry names the program by its real path.)
+    let program = program.map(|p| {
+        let real = cfg!(target_os = "macos").then(|| p.canonicalize().ok());
+        real.flatten().unwrap_or(p)
+    });
     let entry = autostart_entry(&app.package_info().name);
     let wanted = core.settings().launch_at_login;
     let fix = program.and_then(|p| autostart_fix(wanted, entry.as_deref(), &p.to_string_lossy()));

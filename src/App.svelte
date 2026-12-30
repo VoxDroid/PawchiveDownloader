@@ -497,7 +497,7 @@
   >
     {#if router.route === item.id && !phone}{@render stroke()}{/if}
     <Icon name={item.icon} />
-    <span class="label" data-fit>{label(item.id)}</span>
+    <span class="label">{label(item.id)}</span>
     {#if item.id === 'downloads' && progress.active > 0}
       <span class="badge mono-num">{progress.active}</span>
     {:else if item.id === 'watchlist' && app.watchNew > 0}
@@ -538,8 +538,7 @@
     {ondrop}
   >
     {#if !phone}
-      <!-- With letters much larger than usual the words shrink to the menu. -->
-      <nav aria-label={t('app.name')} inert={compact} use:fitText={app.locale}>
+      <nav aria-label={t('app.name')} inert={compact}>
         <ul>
           {#each TABS as id (id)}
             {@const item = ROUTES.find((r) => r.id === id)!}
@@ -554,7 +553,7 @@
               onclick={toggleRest}
             >
               <Icon name="more" />
-              <span class="label" data-fit>{t('nav.more')}</span>
+              <span class="label">{t('nav.more')}</span>
               {#if !restUnfolded && app.update?.available}
                 <span class="badge ok">
                   <Icon name="update" /><span class="sr-only">{newer}</span>
@@ -720,7 +719,6 @@
         class="menu"
         aria-label={t('window.pages')}
         use:menuKeys
-        use:fitText={app.locale}
         transition:fly={{ y: -24, duration: motion(360), easing: spring }}
       >
         <ul>
@@ -848,6 +846,8 @@
     font-weight: 800;
   }
   .layout {
+    /* Wider with large text (Android's text size), up to a third. */
+    --side-w: clamp(212px, 14em, 34vw);
     display: grid;
     grid-template-columns: var(--side-w) minmax(0, 1fr);
     grid-template-rows: minmax(0, 1fr) auto;
@@ -927,11 +927,6 @@
   a > :global(.icon),
   .label {
     position: relative;
-  }
-  /* A word too long for the menu shrinks to it (see fitText). */
-  nav .label[data-fit] {
-    min-width: 0;
-    white-space: nowrap;
   }
   /* The block behind the open page. */
   .stroke {

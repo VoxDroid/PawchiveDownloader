@@ -602,7 +602,7 @@
   "settings.fastMode": "Chế độ nhanh",
   "settings.fastModeHint": "Bài đăng mở ra với mọi tệp được chọn sẵn, bất kể loại, sẵn sàng tải theo các tùy chọn đã lưu.",
   "settings.confirmLarge": "Hỏi trước khi tải rất lớn",
-  "settings.confirmLargeHint": "Hỏi trước từ 500 tệp, 200 bài đăng hoặc 10 tác giả trọn bộ trở lên.",
+  "settings.confirmLargeHint": "Hỏi trước từ 500 tệp, 500 bài đăng hoặc 10 tác giả trọn bộ trở lên.",
   "large.title": "Lượt tải rất lớn",
   "large.body": "Sẽ tải: {what}.",
   "large.files": "{count} tệp",

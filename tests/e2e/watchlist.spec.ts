@@ -243,7 +243,7 @@ test('new posts are downloaded once, however often it is pressed', async ({ page
 });
 
 test('very many new posts are asked about first', async ({ page }) => {
-  const newPosts = Array.from({ length: 250 }, (_, i) => ({
+  const newPosts = Array.from({ length: 600 }, (_, i) => ({
     id: String(i),
     title: `Post ${i}`,
     published: null,
@@ -251,11 +251,16 @@ test('very many new posts are asked about first', async ({ page }) => {
   }));
   await answer(page, { list_watch: { value: [entry('Busy', { newPosts })] } });
   await open(page, '/#watchlist', 'Watchlist');
-  await button(page, 'Download 250 new posts').click();
+  const download = button(page, 'Download 600 new posts');
+  await clickTwice(download);
   const asked = page.getByRole('dialog', { name: 'A very large download' });
-  await expect(asked).toContainText('250 posts');
+  await expect(asked).toContainText('600 posts');
   await asked.getByRole('button', { name: 'Cancel' }).click();
+  await expect(download).toBeEnabled();
   expect(await calls(page, 'queue_watch_new')).toEqual([]);
+  await download.click();
+  await asked.getByRole('button', { name: 'Download' }).click();
+  await expect.poll(() => calls(page, 'queue_watch_new')).toHaveLength(1);
 });
 
 test('a download that does not start says why, or nothing when nothing was queued', async ({

@@ -14,7 +14,7 @@ export interface JobSize {
 }
 
 /** What counts as very large: any one of these. */
-export const LARGE = { files: 500, posts: 200, creators: 10, bytes: 5 * 1024 ** 3 } as const;
+export const LARGE = { files: 500, posts: 500, creators: 10, bytes: 5 * 1024 ** 3 } as const;
 
 export function isLarge(size: JobSize): boolean {
   return (Object.keys(LARGE) as Array<keyof JobSize>).some((k) => (size[k] ?? 0) >= LARGE[k]);

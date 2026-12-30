@@ -343,7 +343,9 @@ test('the plan lists each move, and can be filtered', async ({ page }) => {
     },
   });
   await expect(tiles(page)).toHaveText(['2', '5', '1', '1']);
-  await expect(tool(page)).toContainText('Could not read Moss: HTTP 503');
+  await expect(tool(page)).toContainText(
+    'Could not read Moss: The server had a problem (HTTP 503)',
+  );
   await expect(tool(page)).not.toContainText('Could not read Aster Vale');
   await expect(moves(page)).toHaveCount(2);
   await expect(moves(page).first().locator('.from .dir')).toHaveText('D:\\old\\');

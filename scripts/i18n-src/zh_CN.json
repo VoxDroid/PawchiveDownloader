@@ -98,7 +98,7 @@
   "settings.fastMode": "快速模式",
   "settings.fastModeHint": "打开帖子时会选中所有类型的文件，可直接按已保存的选项下载。",
   "settings.confirmLarge": "超大下载前先询问",
-  "settings.confirmLargeHint": "达到 500 个文件、200 个帖子或 10 位完整创作者时先询问。",
+  "settings.confirmLargeHint": "达到 500 个文件、500 个帖子或 10 位完整创作者时先询问。",
   "large.title": "超大下载",
   "large.body": "将要下载：{what}。",
   "large.files": "{count} 个文件",

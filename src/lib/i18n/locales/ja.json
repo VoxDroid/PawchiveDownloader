@@ -597,7 +597,7 @@
   "settings.fastMode": "高速モード",
   "settings.fastModeHint": "投稿を開くと、種類に関係なくすべてのファイルが選ばれ、保存した設定ですぐにダウンロードできます。",
   "settings.confirmLarge": "非常に大きいダウンロードの前に確認",
-  "settings.confirmLargeHint": "500 ファイル、200 件の投稿、またはクリエイター 10 人分まるごと以上なら先に確認します。",
+  "settings.confirmLargeHint": "500 ファイル、500 件の投稿、またはクリエイター 10 人分まるごと以上なら先に確認します。",
   "large.title": "非常に大きいダウンロード",
   "large.body": "ダウンロードされるもの：{what}。",
   "large.files_other": "ファイル {count} 個",

@@ -55,7 +55,8 @@ function sizeOf(request: JobRequest): JobSize {
     case 'refs':
       return { posts: request.refs.length };
     case 'search':
-      return { posts: request.limit };
+      // (Its own dialog asked how many just now.)
+      return {};
     case 'creator':
       return { posts: request.postIds?.length };
   }

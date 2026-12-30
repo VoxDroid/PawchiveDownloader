@@ -654,7 +654,7 @@
   "settings.fastMode": "Fast mode",
   "settings.fastModeHint": "Pagbukas ng post, napili na ang lahat ng file anuman ang uri, handa nang i-download ayon sa mga naka-save mong opsyon.",
   "settings.confirmLarge": "Magtanong bago ang napakalaking download",
-  "settings.confirmLargeHint": "Nagtatanong muna mula 500 file, 200 post o 10 buong creator pataas.",
+  "settings.confirmLargeHint": "Nagtatanong muna mula 500 file, 500 post o 10 buong creator pataas.",
   "large.title": "Napakalaking download",
   "large.body": "Ito ang ida-download: {what}.",
   "large.files_one": "{count} file",

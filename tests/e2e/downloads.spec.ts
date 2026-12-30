@@ -321,7 +321,7 @@ test.describe('a download', () => {
     expect(await last(page, 'job_action')).toEqual({ jobId: 'All there', action: 'redownload' });
 
     // A very large one is asked about, with its size, which is known by now.
-    const big = { total: 900, done: 900, skipped: 0, totalBytes: 3 * 1024 ** 3 };
+    const big = { total: 900, done: 0, skipped: 900, already: 900, totalBytes: 3 * 1024 ** 3 };
     await queue(page, [job('Huge', 'done', big)]);
     const asked = page.getByRole('dialog', { name: 'A very large download' });
     const before = await times(page, 'job_action');

@@ -654,7 +654,7 @@
   "settings.fastMode": "Modalità rapida",
   "settings.fastModeHint": "I post si aprono con tutti i file già selezionati, di qualsiasi tipo, pronti da scaricare con le opzioni salvate.",
   "settings.confirmLarge": "Chiedi prima dei download molto grandi",
-  "settings.confirmLargeHint": "Chiede prima da 500 file, 200 post o 10 creator interi in su.",
+  "settings.confirmLargeHint": "Chiede prima da 500 file, 500 post o 10 creator interi in su.",
   "large.title": "Un download molto grande",
   "large.body": "Verrebbero scaricati: {what}.",
   "large.files_one": "{count} file",

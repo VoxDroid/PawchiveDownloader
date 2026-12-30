@@ -198,13 +198,21 @@
   padding-inline: 0;
 }
 #app[data-look] .layout > nav:not(.tabs) :is(a, .more) {
-  height: var(--item-h, 46px);
+  height: auto;
+  min-height: var(--item-h, 46px);
   padding: 0 20px;
   font-size: 16px;
   font-weight: 600;
 }
+/* With letters much larger than usual a word wraps instead of being cut. */
+#app[data-look] .layout > nav:not(.tabs) .label {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  hyphens: auto;
+}
 #app[data-look] .layout > nav:not(.tabs) .rest a {
-  height: 38px;
+  height: auto;
+  min-height: 38px;
   font-size: 15px;
   font-weight: 500;
 }

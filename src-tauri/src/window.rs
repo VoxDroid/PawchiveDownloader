@@ -61,6 +61,13 @@ pub fn resized(now: Rect, by: f64, smallest: (f64, f64), screen: Rect) -> Rect {
     fit(now, (w, h), screen)
 }
 
+/// Whether a window takes its size anew: with another text size whenever that
+/// is another one; at the start only when it is higher than its screen (one
+/// stretched over two screens stays as it is).
+pub fn moves(start: bool, now: Rect, next: Rect, screen: Rect) -> bool {
+    (!start || now.h > screen.h) && (next.w, next.h) != (now.w, now.h)
+}
+
 /// Which size to take (logical), or None when the window already fits the
 /// layout. `last_full` is the full window as it was left.
 pub fn target(width: f64, small: bool, last_full: Option<(f64, f64)>) -> Option<(f64, f64)> {
@@ -185,9 +192,8 @@ mod desktop {
     }
 
     /// Shows everything at this text size (percent), coming from `before`: the
-    /// web view enlarges all it draws, and the window keeps room for it. With
-    /// both the same, as at start, only a window too large for its screen
-    /// changes.
+    /// web view enlarges all it draws, and the window keeps room for it. Both
+    /// are the same at the start of the app.
     pub fn show_at<R: Runtime>(window: &WebviewWindow<R>, before: u32, percent: u32) {
         let zoom = f64::from(percent) / 100.0;
         let _ = window.set_zoom(zoom);
@@ -208,7 +214,7 @@ mod desktop {
         let _ = window.set_min_size(Some(PhysicalSize::new(min.0 as u32, min.1 as u32)));
         let by = f64::from(percent) / f64::from(before);
         let next = resized(now, by, min, screen);
-        if !maximized && (next.w, next.h) != (now.w, now.h) {
+        if !maximized && moves(before == percent, now, next, screen) {
             place(window, next);
         }
     }
@@ -324,6 +330,13 @@ mod tests {
         // Unchanged, but taller than a small screen: brought within it.
         let kept = resized(small, 1.0, smallest(1.0, 1.0, laptop), laptop);
         assert_eq!((kept.y, kept.h), (0.0, 512.0));
+        assert!(moves(true, small, kept, laptop));
+        // One over two screens is wider than one of them: left at the start.
+        let wide = Rect { w: 3000.0, ..small };
+        let fitted = resized(wide, 1.0, min, SCREEN);
+        assert!(!moves(true, wide, fitted, SCREEN));
+        assert!(moves(false, wide, fitted, SCREEN));
+        assert!(!moves(false, small, small, SCREEN));
     }
 
     #[cfg(desktop)]

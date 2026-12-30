@@ -176,7 +176,8 @@ test('many whole creators at once are asked about first', async ({ page }) => {
   }));
   await answer(page, { list_favorites: { value: creators } });
   await open(page, '/#favorites', 'Favorites');
-  await page.getByRole('checkbox', { name: /Select all/ }).click();
+  await expect(rows(page)).toHaveCount(11);
+  for (const box of await rows(page).getByRole('checkbox').all()) await box.click();
   await button(page, 'Download selected').click();
   const asked = page.getByRole('dialog', { name: 'A very large download' });
   await expect(asked).toContainText('11 whole creators');

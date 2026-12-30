@@ -74,8 +74,11 @@
   }
 
   async function queue() {
-    if (!(await confirmLarge({ posts, creators }))) return;
     busy = true;
+    if (!(await confirmLarge({ posts, creators }))) {
+      busy = false;
+      return;
+    }
     const asked = batch.text;
     try {
       const results = await api.queueLinks(asked, { mode });
