@@ -428,7 +428,7 @@
   "post.downloadLink": "In den Ordner des Beitrags laden",
   "toast.queuedLink": "Die Dateien hinter dem Link sind in der Warteschlange",
   "settings.bridge": "Browser-Erweiterung",
-  "settings.bridgeHint": "Lässt die Browser-Erweiterung von Pawchive Downloader Downloads an diese App senden, die auch nach dem Schließen des Browsers weiterlaufen.",
+  "settings.bridgeHint": "Lässt die Browser-Erweiterung von Pawchive Downloader Downloads an diese App senden, die auch nach dem Schließen des Browsers weiterlaufen. Sie kann hier auch deine Beobachtungsliste ändern und Favoriten hinzufügen.",
   "bridge.enable": "Downloads aus dem Browser annehmen",
   "bridge.enableHint": "Lauscht nur auf diesem Computer (127.0.0.1). Webseiten können es nicht nutzen, nur eine gekoppelte Erweiterung.",
   "bridge.listening": "Lauscht auf {address}",

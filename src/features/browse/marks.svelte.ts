@@ -12,18 +12,22 @@ export interface Marks {
 
 /**
  * Browse stays as it was while another page is open, and there a creator or a
- * post can be put on the watchlist or the favorites, or taken off. Tells what
- * is on them each time one comes back.
+ * post can be put on the watchlist or the favorites, or taken off. So can the
+ * browser extension, at any time. Tells what is on them each time one comes
+ * back, and when the extension changed something.
  */
-export function onReturn(tell: (marks: Marks) => void): void {
+export function onListsChange(tell: (marks: Marks) => void): void {
   let away = false;
+  let seen = untrack(() => app.listsChanged);
   $effect(() => {
+    const changes = app.listsChanged;
     if (router.route !== 'browse') {
       away = true;
       return;
     }
-    if (!away) return;
+    if (!away && changes === seen) return;
     away = false;
+    seen = changes;
     void Promise.all([api.listWatch(), api.listFavorites()])
       .then(([watch, favorites]) =>
         tell({

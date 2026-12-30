@@ -198,7 +198,11 @@ reads them, `writer.rs` lays out the pages); it only reads the sources.
 **`bridge.rs`** is the browser extension's server on `127.0.0.1`, off until
 turned on in Settings: extension origins and a loopback Host only, a pairing
 code that works once and is withdrawn after five wrong tries, hashed tokens,
-and downloads always into the folder from Settings. See [BRIDGE.md](BRIDGE.md).
+and downloads always into the folder from Settings. It also adds to and takes
+from the watchlist (a change that waited in the browser gives way to a newer one
+made here, and what it takes off is kept aside for 30 days) and adds favorites;
+a `lists` event then makes the open pages read them again. See
+[BRIDGE.md](BRIDGE.md).
 
 **`addons/`** keeps the optional extras. The list is compiled in
 (`list.rs`): each file is pinned by address, size and SHA-256. There is one, AI

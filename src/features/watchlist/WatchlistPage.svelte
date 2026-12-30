@@ -122,9 +122,11 @@
     return { added: added || !failed.length ? added : null, left };
   }
 
-  // Runs once on open, then whenever new posts are found.
+  // Runs once on open, then whenever new posts are found or the browser
+  // extension changes the list.
   $effect(() => {
     void app.watchNew;
+    void app.listsChanged;
     void load();
   });
 

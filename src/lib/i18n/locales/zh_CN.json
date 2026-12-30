@@ -905,7 +905,7 @@
   "post.downloadLink": "下载到帖子文件夹",
   "toast.queuedLink": "已将链接中的文件加入队列",
   "settings.bridge": "浏览器扩展",
-  "settings.bridgeHint": "允许 Pawchive Downloader 浏览器扩展把下载发送到本应用，关闭浏览器后仍会继续。",
+  "settings.bridgeHint": "允许 Pawchive Downloader 浏览器扩展把下载发送到本应用，关闭浏览器后仍会继续。它还可以更改这里的关注列表并添加收藏。",
   "bridge.enable": "接收来自浏览器的下载",
   "bridge.enableHint": "只在本机（127.0.0.1）监听。网页无法使用，只有已配对的扩展可以。",
   "bridge.listening": "正在 {address} 监听",

@@ -419,7 +419,7 @@
   "post.downloadLink": "Baixar na pasta da publicação",
   "toast.queuedLink": "Os arquivos do link foram para a fila",
   "settings.bridge": "Extensão do navegador",
-  "settings.bridgeHint": "Permite que a extensão do Pawchive Downloader envie downloads para este app, que continua mesmo com o navegador fechado.",
+  "settings.bridgeHint": "Permite que a extensão do Pawchive Downloader envie downloads para este app, que continua mesmo com o navegador fechado. Ela também pode alterar sua lista de acompanhamento e adicionar favoritos aqui.",
   "bridge.enable": "Aceitar downloads do navegador",
   "bridge.enableHint": "Só escuta neste computador (127.0.0.1). Páginas da web não podem usar; só uma extensão pareada.",
   "bridge.listening": "Escutando em {address}",

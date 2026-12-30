@@ -909,7 +909,7 @@
   "post.downloadLink": "I-download sa folder ng post",
   "toast.queuedLink": "Naipila ang mga file sa link",
   "settings.bridge": "Browser extension",
-  "settings.bridgeHint": "Payagan ang browser extension na Pawchive Downloader na magpadala ng download sa app na ito. Tuloy ang download kahit isara ang browser.",
+  "settings.bridgeHint": "Payagan ang browser extension na Pawchive Downloader na magpadala ng download sa app na ito. Tuloy ang download kahit isara ang browser. Maaari din nitong baguhin ang watchlist mo at magdagdag ng mga paborito rito.",
   "bridge.enable": "Tumanggap ng download mula sa browser",
   "bridge.enableHint": "Sa computer na ito lang nakikinig (127.0.0.1). Hindi ito magagamit ng mga web page; naka-pair na extension lang ang puwede.",
   "bridge.listening": "Nakikinig sa {address}",

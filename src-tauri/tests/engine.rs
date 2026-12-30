@@ -4247,6 +4247,7 @@ async fn ext_contract() {
         json!({
             "jobs": jobs, "files": saved_names(&env), "texts": texts,
             "watched": env.core.watcher.list().iter().map(|w| w.title()).collect::<Vec<_>>(),
+            "favorites": env.core.store.list_favorites(),
             "pairings": pairings,
         }),
     );

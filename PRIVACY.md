@@ -27,6 +27,13 @@ folder (Settings > Data > App data folder):
 | Tags the computer found in saved pictures                                                                                       | `aitags.db`                                       | The search of the Library; deleted with the add-on   |
 | A library that could not be read                                                                                                | `library.db.damaged-<time>`                       | Kept in case it can be repaired; safe to delete      |
 
+When the browser extension stops watching a creator or tag, its settings and new
+posts are kept in `library.db`, so that watching it again within 30 days brings
+them back. And when a creator or tag is taken off the watchlist, in the app or
+from the extension, the app notes there which one and when, for 90 days, so that
+an older change that waited in the extension does not put it back. The app
+deletes both when their time is over.
+
 The Library looks through your download folders on this device for images
 and videos, and reads the texts the app saved with posts for its search; nothing about them leaves the device.
 

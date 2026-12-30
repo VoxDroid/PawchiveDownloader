@@ -906,7 +906,7 @@
   "post.downloadLink": "Tải vào thư mục của bài đăng",
   "toast.queuedLink": "Đã đưa tệp từ liên kết vào hàng đợi",
   "settings.bridge": "Tiện ích trình duyệt",
-  "settings.bridgeHint": "Cho phép tiện ích trình duyệt Pawchive Downloader gửi lượt tải đến ứng dụng này, và vẫn tải tiếp sau khi đóng trình duyệt.",
+  "settings.bridgeHint": "Cho phép tiện ích trình duyệt Pawchive Downloader gửi lượt tải đến ứng dụng này, và vẫn tải tiếp sau khi đóng trình duyệt. Tiện ích cũng có thể thay đổi danh sách theo dõi và thêm mục yêu thích ở đây.",
   "bridge.enable": "Nhận lượt tải từ trình duyệt",
   "bridge.enableHint": "Chỉ nhận kết nối từ chính máy tính này (127.0.0.1). Trang web không dùng được; chỉ tiện ích đã ghép nối mới dùng được.",
   "bridge.listening": "Đang chờ kết nối tại {address}",

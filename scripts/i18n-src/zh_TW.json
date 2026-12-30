@@ -906,7 +906,7 @@
   "post.downloadLink": "下載到貼文的資料夾",
   "toast.queuedLink": "已將連結中的檔案加入佇列",
   "settings.bridge": "瀏覽器擴充功能",
-  "settings.bridgeHint": "讓 Pawchive Downloader 瀏覽器擴充功能把下載傳給本應用程式，瀏覽器關閉後仍會繼續下載。",
+  "settings.bridgeHint": "讓 Pawchive Downloader 瀏覽器擴充功能把下載傳給本應用程式，瀏覽器關閉後仍會繼續下載。它也可以變更這裡的追蹤清單並加入我的最愛。",
   "bridge.enable": "接受來自瀏覽器的下載",
   "bridge.enableHint": "只接受這台電腦上的連線（127.0.0.1）。網頁無法使用，只有配對過的擴充功能可以。",
   "bridge.listening": "等待連線中：{address}",

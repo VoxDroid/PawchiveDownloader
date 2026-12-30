@@ -14,7 +14,7 @@
   } from '../../lib/types';
   import { app, fmt, t } from '../../ui/state/app.svelte';
   import { openLink } from '../../ui/state/router.svelte';
-  import { onReturn, onStale } from './marks.svelte';
+  import { onListsChange, onStale } from './marks.svelte';
   import { toast } from '../../ui/state/toasts.svelte';
   import LoadError from '../../ui/components/LoadError.svelte';
   import Avatar from '../../ui/components/Avatar.svelte';
@@ -183,7 +183,7 @@
     },
   );
 
-  onReturn(({ favorites }) => {
+  onListsChange(({ favorites }) => {
     if (view)
       favorite = favorites.has(`p:${view.post.service}:${view.post.creatorId}:${view.post.id}`);
   });

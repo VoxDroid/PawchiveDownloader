@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, HashSet};
 
 use serde::Serialize;
 
+use crate::jobs::engine::now_ms;
 use crate::pawchive::directory::Directory;
 use crate::pawchive::urls::{qualify, split_service, Site};
 use crate::store::records::{watch_key, FavoriteKind};
@@ -87,17 +88,29 @@ pub fn creators(
         let old = format!("{}:{id}", qualify(from, service));
         store.copy_marks(&old, &format!("{service}:{id}"))?;
     }
-    watcher.update(|entries| {
-        let mut keys: HashSet<String> = entries.iter().map(|e| e.key.clone()).collect();
-        for entry in entries.iter_mut() {
-            if let Some(service) = goes(&entry.service, &entry.creator_id) {
-                let key = watch_key(&service, &entry.creator_id, entry.tag.as_deref());
-                if keys.insert(key) {
-                    entry.move_to(&service);
+    // For changes that waited in the browser since before: the old entry was
+    // taken off the list now, and the new one put on it.
+    let now = now_ms();
+    watcher.update_then(
+        |entries| {
+            let mut keys: HashSet<String> = entries.iter().map(|e| e.key.clone()).collect();
+            let mut left = Vec::new();
+            for entry in entries.iter_mut() {
+                if let Some(service) = goes(&entry.service, &entry.creator_id) {
+                    let key = watch_key(&service, &entry.creator_id, entry.tag.as_deref());
+                    if keys.insert(key) {
+                        left.push(entry.key.clone());
+                        entry.move_to(&service);
+                        entry.added_at = now;
+                    }
                 }
             }
-        }
-    })?;
+            left
+        },
+        |left| {
+            let _ = watcher.note_removed(left, now);
+        },
+    )?;
     for favorite in favorites {
         if let Some(service) = goes(&favorite.service, &favorite.creator_id) {
             let moved = favorite.on(&service);

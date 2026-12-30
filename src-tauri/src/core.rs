@@ -90,6 +90,8 @@ pub struct Core {
     on_queue: RwLock<Option<OnQueue>>,
     /// Quits the app (for the when-done action).
     on_quit: RwLock<Option<OnQuit>>,
+    /// Told when the browser extension changed the watchlist or favorites.
+    on_lists: RwLock<Option<OnLists>>,
 }
 
 #[derive(Default)]
@@ -100,6 +102,7 @@ pub struct Reading {
 
 pub type OnQueue = Arc<dyn Fn(QueueStatus) + Send + Sync>;
 pub type OnQuit = Arc<dyn Fn() + Send + Sync>;
+pub type OnLists = Arc<dyn Fn() + Send + Sync>;
 
 /// What the queue is waiting for, and what happens when it is done.
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
@@ -377,6 +380,7 @@ impl Core {
             storage_missing: Default::default(),
             on_queue: RwLock::new(None),
             on_quit: RwLock::new(None),
+            on_lists: RwLock::new(None),
         });
         // Not on phones: nothing of the add-ons runs there.
         if !cfg!(target_os = "android") {
@@ -440,6 +444,18 @@ impl Core {
 
     pub fn set_on_quit(&self, f: OnQuit) {
         *self.on_quit.write() = Some(f);
+    }
+
+    pub fn set_on_lists(&self, f: OnLists) {
+        *self.on_lists.write() = Some(f);
+    }
+
+    /// The watchlist or the favorites were changed from outside the window,
+    /// which may show them.
+    pub fn lists_changed(&self) {
+        if let Some(f) = self.on_lists.read().clone() {
+            f();
+        }
     }
 
     pub fn queue_status(&self) -> QueueStatus {
@@ -746,6 +762,11 @@ impl Core {
         let previous = self.settings();
         self.store.set("settings", &next)?;
         *self.settings.write() = next.clone();
+        // A pairing code does not outlive the switch it was shown under. Off
+        // and on again at once, the server never stops and would still take it.
+        if previous.bridge_enabled != next.bridge_enabled {
+            self.bridge.cancel_pairing();
+        }
         let interval = if self.fast_timing {
             Duration::ZERO
         } else {

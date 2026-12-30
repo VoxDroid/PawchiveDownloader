@@ -17,6 +17,14 @@ All notable changes to Pawchive Downloader. The format follows
 - **Six more languages**: Filipino, Traditional Chinese, Italian, Indonesian,
   Vietnamese and Thai. That makes fifteen, all of them complete: the app, its tray and
   its notifications, and the messages of the Android app.
+- **Stop watching from the browser extension**: a creator or tag you unwatch there
+  is unwatched in the app, too. Downloaded files, history and favorites stay, and
+  watched again within 30 days it is back with its settings and new posts. This
+  and the next two need version 1.5 of the extension.
+- A change that waited in the browser extension while the app was closed does not
+  undo what you chose in the app since.
+- **Your favorites on a site** can be added to the app's favorites from the browser
+  extension. Favorites you have already are not changed.
 
 ### Fixed
 
@@ -32,6 +40,10 @@ All notable changes to Pawchive Downloader. The format follows
 - When looking through a creator broke off, the files found by then stayed in the
   queue for ever. They are downloaded now.
 - "Retry failed" no longer starts downloads you paused.
+- A pairing code for the browser extension still worked after the connection was
+  switched off and on again. Switching it withdraws the code now.
+- What the browser extension added to the watchlist showed on an open Watchlist
+  page only after leaving and returning. It shows at once now.
 - A long queue of preview-only files waiting for temporary links could keep
   other files from downloading. Both kinds of download now make progress,
   even with only one transfer at a time. Thanks to

@@ -1021,6 +1021,24 @@ impl Store {
             .unwrap_or_else(|| fav.clone()))
     }
 
+    /// Adds those of these favorites that are not there yet, all or none, and
+    /// says how many that were. The ones there are not touched.
+    pub fn add_favorites(&self, favorites: &[Favorite]) -> Result<usize> {
+        let mut conn = self.conn.lock();
+        let tx = conn.transaction().map_err(err)?;
+        let mut added = 0;
+        for fav in favorites {
+            let data = serde_json::to_string(fav).map_err(err)?;
+            added += tx.execute(
+                "INSERT INTO favorites (key, added_at, data) VALUES (?1, ?2, ?3) ON CONFLICT(key) DO NOTHING",
+                params![fav.key, fav.added_at, data],
+            )
+            .map_err(err)?;
+        }
+        tx.commit().map_err(err)?;
+        Ok(added)
+    }
+
     pub fn remove_favorites(&self, keys: &[String]) -> Result<()> {
         let conn = self.conn.lock();
         for key in keys {
@@ -1792,6 +1810,8 @@ mod failure_tests {
             store.edit_favorite(&favorite.key, |_| {}).map(drop),
             "within a transaction",
         );
+        let new = [Favorite::creator("patreon", "2", "Dog", 6)];
+        failed(store.add_favorites(&new).map(drop), "within a transaction");
         store.sql("ROLLBACK");
 
         // A rule that is only looked at as the change is kept.
@@ -1800,8 +1820,10 @@ mod failure_tests {
              CREATE TABLE parent (id INTEGER PRIMARY KEY);
              CREATE TABLE child (of INTEGER REFERENCES parent DEFERRABLE INITIALLY DEFERRED);
              CREATE TRIGGER late_watch AFTER INSERT ON watch BEGIN INSERT INTO child VALUES (1); END;
-             CREATE TRIGGER late_favorite AFTER UPDATE ON favorites BEGIN INSERT INTO child VALUES (1); END;",
+             CREATE TRIGGER late_favorite AFTER UPDATE ON favorites BEGIN INSERT INTO child VALUES (1); END;
+             CREATE TRIGGER late_added AFTER INSERT ON favorites BEGIN INSERT INTO child VALUES (1); END;",
         );
+        failed(store.add_favorites(&new).map(drop), "FOREIGN KEY");
         failed(store.save_watch(&watched), "FOREIGN KEY");
         failed(
             store

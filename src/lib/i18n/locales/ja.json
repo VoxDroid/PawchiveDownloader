@@ -905,7 +905,7 @@
   "post.downloadLink": "投稿のフォルダーにダウンロード",
   "toast.queuedLink": "リンク先のファイルをキューに追加しました",
   "settings.bridge": "ブラウザー拡張機能",
-  "settings.bridgeHint": "Pawchive Downloader のブラウザー拡張機能からこのアプリにダウンロードを送れるようにします。ブラウザーを閉じても続きます。",
+  "settings.bridgeHint": "Pawchive Downloader のブラウザー拡張機能からこのアプリにダウンロードを送れるようにします。ブラウザーを閉じても続きます。ここのウォッチリストの変更やお気に入りの追加もできます。",
   "bridge.enable": "ブラウザーからのダウンロードを受け付ける",
   "bridge.enableHint": "このコンピューター (127.0.0.1) でのみ待ち受けます。Web ページからは使えず、ペアリングした拡張機能だけが使えます。",
   "bridge.listening": "{address} で待ち受け中",

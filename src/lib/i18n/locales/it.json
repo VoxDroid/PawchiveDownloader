@@ -974,7 +974,7 @@
   "post.downloadLink": "Scarica nella cartella del post",
   "toast.queuedLink": "I file del link sono in coda",
   "settings.bridge": "Estensione del browser",
-  "settings.bridgeHint": "Permetti all'estensione Pawchive Downloader del browser di inviare i download a questa app, che continua anche dopo la chiusura del browser.",
+  "settings.bridgeHint": "Permetti all'estensione Pawchive Downloader del browser di inviare i download a questa app, che continua anche dopo la chiusura del browser. Può anche modificare la tua lista dei creator seguiti e aggiungere preferiti qui.",
   "bridge.enable": "Accetta i download dal browser",
   "bridge.enableHint": "Resta in ascolto solo su questo computer (127.0.0.1). Le pagine web non possono usare il collegamento; solo un'estensione associata può farlo.",
   "bridge.listening": "In ascolto su {address}",

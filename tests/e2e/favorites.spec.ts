@@ -1,5 +1,5 @@
 import { expect, test, type Page } from './test';
-import { answer, calls, pick, usual } from './demo';
+import { answer, calls, emit, pick, usual } from './demo';
 import { last, open, times, toast } from './pages';
 
 const rows = (page: Page) => page.getByRole('article');
@@ -275,4 +275,23 @@ test('a list that cannot be read says why, and is tried again', async ({ page })
   await add(page).click();
   await expect(toast(page, 'The server took too long to answer')).toBeVisible();
   await expect(rows(page)).toHaveCount(2);
+});
+
+test('favorites the browser extension adds show at once', async ({ page }) => {
+  const added = {
+    key: 'p:patreon:1:2',
+    kind: 'post',
+    service: 'patreon',
+    creatorId: '1',
+    postId: '2',
+    title: 'From the browser',
+    creatorName: null,
+    note: '',
+    addedAt: 0,
+    lastDownloadedAt: null,
+  };
+  await answer(page, { list_favorites: { value: [added] } });
+  await emit(page, 'lists', null);
+  await expect(rows(page)).toHaveCount(1);
+  await expect(rows(page)).toContainText('From the browser');
 });

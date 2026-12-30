@@ -906,7 +906,7 @@
   "post.downloadLink": "Unduh ke folder postingan",
   "toast.queuedLink": "File di balik tautan masuk antrean",
   "settings.bridge": "Ekstensi browser",
-  "settings.bridgeHint": "Izinkan ekstensi browser Pawchive Downloader mengirim unduhan ke aplikasi ini, yang tetap berjalan setelah browser ditutup.",
+  "settings.bridgeHint": "Izinkan ekstensi browser Pawchive Downloader mengirim unduhan ke aplikasi ini, yang tetap berjalan setelah browser ditutup. Ekstensi ini juga dapat mengubah daftar pantauan Anda dan menambah favorit di sini.",
   "bridge.enable": "Terima unduhan dari browser",
   "bridge.enableHint": "Hanya menerima koneksi dari komputer ini (127.0.0.1). Halaman web tidak bisa memakainya; hanya ekstensi yang dipasangkan yang bisa.",
   "bridge.listening": "Siap menerima di {address}",
