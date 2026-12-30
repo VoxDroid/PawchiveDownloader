@@ -612,14 +612,62 @@ async fn a_download_paused_while_it_unpacks_is_not_done() {
     rig.core.settings.write().extract_archives = "keep".into();
     let url = format!("{}/a", rig.server.uri());
     // Fetched; recorded as saved; here for a link that does not know it yet.
-    for link in ["x#k", "x#k", "y#k"] {
+    for (link, id) in [("x#k", "7"), ("x#k", "7"), ("y#k", "")] {
         let link = format!("https://mega.nz/folder/{link}");
         let token = CancellationToken::new();
         let _step = paused_when_unpacking(&rig, &token);
-        let files = vec![hosted("a.zip", &url)];
-        let done = save_from(&rig, &link, None, files, &token).await;
+        let file = crate::hosts::HostFile {
+            id: id.into(),
+            ..hosted("a.zip", &url)
+        };
+        let done = save_from(&rig, &link, None, vec![file], &token).await;
         assert!(token.is_cancelled() && !done.starts_with("done"), "{done}");
     }
+
+    // Saved in an earlier session, and the app closed before that was noted.
+    let target = rig.out().join("A/old.zip");
+    put(&target, &zip_bytes(None));
+    let mut i = file("old.zip", None);
+    i.target = Some(target.to_string_lossy().into_owned());
+    rig.core.store.own(&target, &i.post.key()).unwrap();
+    queue(&rig.core, "old", vec![i]);
+    {
+        let mut state = rig.core.engine.state.lock();
+        state.jobs[1].options.extract_archives = "keep".into();
+        state.jobs[1].options.conflict_action = ConflictAction::Skip;
+    }
+    let token = CancellationToken::new();
+    let _step = paused_when_unpacking(&rig, &token);
+    let done = run_with(&rig.core, "old", "old.zip", &token).await;
+    assert!(token.is_cancelled() && !done.starts_with("done"), "{done}");
+
+    // Another post has the very file: the copy is unpacked, too.
+    let hash = sha(&zip_bytes(None));
+    let now = now_ms();
+    rig.core
+        .store
+        .record_file(&hash, "patreon:7:9", &target.to_string_lossy(), now)
+        .unwrap();
+    let mut copied = item(
+        "new.zip",
+        ItemKind::File {
+            source: source("https://n1.pawchive.pw/new.zip", "new.zip"),
+            hash: Some(hash.clone()),
+            category: FileCategory::Archive,
+        },
+    );
+    copied.post.post_id = "2".into();
+    queue(&rig.core, "copy", vec![copied]);
+    {
+        let mut state = rig.core.engine.state.lock();
+        state.jobs[2].options.extract_archives = "keep".into();
+        state.jobs[2].options.complete_folders = true;
+    }
+    let token = CancellationToken::new();
+    let _step = paused_when_unpacking(&rig, &token);
+    let done = run_with(&rig.core, "copy", "new.zip", &token).await;
+    assert!(token.is_cancelled() && !done.starts_with("done"), "{done}");
+    assert!(rig.out().join("A/new.zip").exists());
 }
 
 #[tokio::test]

@@ -34,17 +34,22 @@ impl Joined {
     pub(super) fn of(files: &[PathBuf]) -> io::Result<Joined> {
         let mut joined = Joined::default();
         for path in files {
-            joined.add_file(path, u64::MAX)?;
+            let file = fs::File::open(path)?;
+            let len = file.metadata().map_or(0, |m| m.len());
+            joined.pieces.push(Piece::File(file, len));
         }
         Ok(joined)
     }
 
-    /// Adds a file, or its first `most` bytes.
-    pub(super) fn add_file(&mut self, path: &std::path::Path, most: u64) -> io::Result<()> {
-        let file = fs::File::open(path)?;
-        let len = file.metadata().map_or(0, |m| m.len()).min(most);
-        self.pieces.push(Piece::File(file, len));
-        Ok(())
+    /// Keeps the first `len` bytes of the files.
+    pub(super) fn cut(&mut self, len: u64) {
+        let mut left = len;
+        for piece in &mut self.pieces {
+            if let Piece::File(_, len) = piece {
+                *len = (*len).min(left);
+                left -= *len;
+            }
+        }
     }
 
     pub(super) fn add_bytes(&mut self, bytes: Vec<u8>) {

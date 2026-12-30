@@ -833,6 +833,9 @@ struct Large {
     list_disk: u32,
     record_disk: u32,
     list_size: Option<u64>,
+    list_at: u64,
+    entry_at: u64,
+    entry_disk: u32,
     name_len: u16,
     field_len: u16,
 }
@@ -843,6 +846,9 @@ impl Default for Large {
             list_disk: 1,
             record_disk: 1,
             list_size: None,
+            list_at: 0,
+            entry_at: 4,
+            entry_disk: 0,
             name_len: 5,
             field_len: 28,
         }
@@ -879,8 +885,8 @@ impl Large {
         // One field nobody knows, then the large numbers.
         list.extend([le16(0x9999), le16(0)].concat());
         list.extend([le16(1), le16(self.field_len)].concat());
-        list.extend([le64(5), le64(5), le64(4)].concat());
-        list.extend(le32(0));
+        list.extend([le64(5), le64(5), le64(self.entry_at)].concat());
+        list.extend(le32(self.entry_disk));
 
         let size = self.list_size.unwrap_or(list.len() as u64);
         let mut last = list.clone();
@@ -888,7 +894,7 @@ impl Large {
         last.extend(le64(44));
         last.extend([le16(45), le16(45)].concat());
         last.extend([le32(1), le32(self.list_disk)].concat());
-        last.extend([le64(1), le64(1), le64(size), le64(0)].concat());
+        last.extend([le64(1), le64(1), le64(size), le64(self.list_at)].concat());
         last.extend(b"PK\x06\x07");
         last.extend(le32(self.record_disk));
         last.extend(le64(list.len() as u64));
@@ -930,6 +936,18 @@ fn a_large_split_zip_is_read_and_a_broken_one_is_not() {
             ..whole()
         },
         Large {
+            list_at: u64::MAX,
+            ..whole()
+        },
+        Large {
+            entry_at: u64::MAX,
+            ..whole()
+        },
+        Large {
+            entry_disk: 7,
+            ..whole()
+        },
+        Large {
             name_len: 60_000,
             ..whole()
         },
@@ -944,6 +962,10 @@ fn a_large_split_zip_is_read_and_a_broken_one_is_not() {
         assert!(unpack(&set, &Want::default()).is_err());
         assert_eq!(listing(dir.path()), ["large.z01", "large.zip"]);
     }
+    // A last part with no end of a list.
+    let set = Large::default().write(dir.path());
+    fs::write(dir.path().join("large.zip"), "junk").unwrap();
+    assert!(zipped::open(&set).is_err());
     // A part that went away since it was listed.
     let set = Large::default().write(dir.path());
     fs::remove_file(dir.path().join("large.z01")).unwrap();
@@ -1026,6 +1048,17 @@ fn rar_and_7z_past_the_limits_or_cut_short_are_not_unpacked() {
         missing: None,
     };
     assert!(seven::open(&gone, None).is_err());
+    let gone = Set {
+        kind: Kind::Zip,
+        ..gone
+    };
+    assert!(zipped::open(&gone).is_err());
+    // Parts given out of their order.
+    let dir = with(&["split.part1.rar", "split.part2.rar"]);
+    let mut set = set_of(&dir.path().join("split.part1.rar")).unwrap();
+    set.parts.reverse();
+    set.missing = None;
+    assert!(unpack(&set, &Want::default()).is_err());
 }
 
 #[test]

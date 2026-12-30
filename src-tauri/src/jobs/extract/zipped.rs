@@ -48,20 +48,15 @@ fn bytes_at(all: &mut Joined, at: u64, len: u64) -> Vec<u8> {
 /// parts joined.
 fn spanned(set: &Set) -> io::Result<Joined> {
     let mut all = Joined::of(&set.parts)?;
-    let sizes = set
-        .parts
-        .iter()
-        .map(|p| fs::metadata(p).map_or(0, |m| m.len()));
-    let sizes: Vec<u64> = sizes.collect();
     let mut starts = Vec::new();
     let mut total = 0u64;
-    for size in &sizes {
+    for part in &set.parts {
         starts.push(total);
-        total += size;
+        total += fs::metadata(part).map_or(0, |m| m.len());
     }
     let start_of = |disk: u64| -> io::Result<u64> {
-        let disk = usize::try_from(disk).map_err(|_| broken())?;
-        starts.get(disk).copied().ok_or_else(broken)
+        // (A number of four bytes at most.)
+        starts.get(disk as usize).copied().ok_or_else(broken)
     };
     let tail_from = total.saturating_sub(ZIP_END + 20);
     let tail = bytes_at(&mut all, tail_from, ZIP_END + 20);
@@ -90,12 +85,7 @@ fn spanned(set: &Set) -> io::Result<Joined> {
     let list = bytes_at(&mut all, list_at, size);
     let (list, count) = relisted(&list, &start_of)?;
 
-    let mut joined = Joined::default();
-    let mut left = list_at;
-    for (part, size) in set.parts.iter().zip(&sizes) {
-        joined.add_file(part, left)?;
-        left = left.saturating_sub(*size);
-    }
+    all.cut(list_at);
     let listed = list.len() as u64;
     let mut close = list;
     // The closing records of a large ZIP, which hold any size and place.
@@ -113,8 +103,8 @@ fn spanned(set: &Set) -> io::Result<Joined> {
     close.extend_from_slice(
         b"PK\x05\x06\0\0\0\0\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\0\0",
     );
-    joined.add_bytes(close);
-    Ok(joined)
+    all.add_bytes(close);
+    Ok(all)
 }
 
 /// The list of files with each place counted from the start of the first
@@ -156,7 +146,7 @@ fn relisted(list: &[u8], start_of: &dyn Fn(u64) -> io::Result<u64>) -> io::Resul
         let place = next(place == 0xffff_ffff, 8, place);
         let disk = le(head, 34, 2);
         let disk = next(disk == 0xffff, 4, disk);
-        let place = start_of(disk)?.checked_add(place).ok_or_else(broken)?;
+        let place = start_of(disk)?.saturating_add(place);
         let mut values = Vec::new();
         for (full, value) in [(sizes[0], unpacked), (sizes[1], packed)] {
             if full == 0xffff_ffff {
