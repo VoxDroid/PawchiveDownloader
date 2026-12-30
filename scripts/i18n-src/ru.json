@@ -322,7 +322,7 @@
   "browse.findCreators": "Найти авторов",
   "browse.findCreatorsBody": "Поиск по всем авторам Pawchive, Kemono и Coomer по имени",
   "search.resultsFor": "Авторы по запросу «{query}»",
-  "search.popular": "Авторы на Pawchive",
+  "search.popular": "Авторы на {site}",
   "search.count": ["{count} автор", "{count} автора", "{count} авторов"],
   "search.listAge": "список из {size}, обновлён {when}",
   "search.service": "Сервис",
@@ -337,7 +337,7 @@
   "search.loadingList": "Загрузка списка авторов (раз в день)...",
   "search.none": "Нет автора с таким именем",
   "search.noneHint": "Попробуйте часть имени, id автора или другой сервис.",
-  "search.favorited": "В избранном у пользователей Pawchive",
+  "search.favorited": "В избранном у пользователей {site}",
   "search.more": [
     "Ещё {count} совпадение; уточните имя",
     "Ещё {count} совпадения; уточните имя",

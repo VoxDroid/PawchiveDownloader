@@ -1,7 +1,7 @@
 <script lang="ts">
   import { fade } from 'svelte/transition';
   import { api } from '../../lib/api';
-  import { SITES, splitService, type SiteId } from '../../lib/urls';
+  import { SITES, siteName, splitService, type SiteId } from '../../lib/urls';
   import type { CreatorHit, CreatorSearchResult, CreatorSort } from '../../lib/types';
   import { fmt, t } from '../../ui/state/app.svelte';
   import { openLink } from '../../ui/state/router.svelte';
@@ -111,7 +111,7 @@
         {#if query.trim()}
           {t('search.resultsFor', { query: query.trim() })}
         {:else}
-          {t('search.popular')}
+          {t('search.popular', { site: siteName(site) })}
         {/if}
       </h2>
       {#if result}
@@ -206,7 +206,10 @@
                   {c.publicId}{/if}
               </span>
             </span>
-            <span class="stat mono-num" data-tip={t('search.favorited')}>
+            <span
+              class="stat mono-num"
+              data-tip={t('search.favorited', { site: siteName(splitService(c.service).site) })}
+            >
               <Icon name="heart" />{fmt.number(c.favorited)}
             </span>
             <span class="stat updated faint">

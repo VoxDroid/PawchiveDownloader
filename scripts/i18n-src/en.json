@@ -290,7 +290,7 @@
   "browse.findCreators": "Find creators",
   "browse.findCreatorsBody": "Search every creator on Pawchive, Kemono and Coomer by name",
   "search.resultsFor": "Creators matching \"{query}\"",
-  "search.popular": "Creators on Pawchive",
+  "search.popular": "Creators on {site}",
   "search.count": ["{count} creator", "{count} creators"],
   "search.listAge": "list of {size} updated {when}",
   "search.service": "Service",
@@ -305,7 +305,7 @@
   "search.loadingList": "Loading the creator list (once a day)...",
   "search.none": "No creator by that name",
   "search.noneHint": "Try part of the name, the creator's id, or the other service.",
-  "search.favorited": "Favorited by Pawchive users",
+  "search.favorited": "Favorited by {site} users",
   "search.more": [
     "{count} more match; type more of the name to narrow it down",
     "{count} more match; type more of the name to narrow it down"

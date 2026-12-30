@@ -296,7 +296,7 @@
   "browse.findCreators": "Creator finden",
   "browse.findCreatorsBody": "Alle Creator auf Pawchive, Kemono und Coomer nach Namen durchsuchen",
   "search.resultsFor": "Creator passend zu „{query}“",
-  "search.popular": "Creator auf Pawchive",
+  "search.popular": "Creator auf {site}",
   "search.count": ["{count} Creator", "{count} Creator"],
   "search.listAge": "Liste mit {size}, aktualisiert {when}",
   "search.service": "Dienst",
@@ -311,7 +311,7 @@
   "search.loadingList": "Creator-Liste wird geladen (einmal am Tag)...",
   "search.none": "Kein Creator mit diesem Namen",
   "search.noneHint": "Versuche einen Teil des Namens, die Creator-ID oder den anderen Dienst.",
-  "search.favorited": "Von Pawchive-Nutzern favorisiert",
+  "search.favorited": "Von {site}-Nutzern favorisiert",
   "search.more": [
     "{count} weiterer Treffer; mehr vom Namen eingeben, um einzugrenzen",
     "{count} weitere Treffer; mehr vom Namen eingeben, um einzugrenzen"

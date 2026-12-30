@@ -910,6 +910,22 @@ test.describe('the creator search', () => {
     await expect(services.locator('option')).toHaveText(['All', 'OnlyFans', 'Fansly', 'CandFans']);
   });
 
+  test('names the site the creators are on', async ({ page }) => {
+    await page.goto('/');
+    await page.getByRole('button', { name: /^Find creators/ }).click();
+    const heading = results(page).getByRole('heading');
+    const hearts = results(page).getByRole('listitem').first().locator('.stat').first();
+    await expect(heading).toHaveText('Creators on Pawchive');
+    await expect(hearts).toHaveAttribute('data-tip', 'Favorited by Pawchive users');
+    const creators = [hit({ service: 'patreon@kemono' })];
+    await answer(page, {
+      search_creators: { value: { creators, total: 1, fetchedAt: null, size: 1 } },
+    });
+    await results(page).getByRole('radio', { name: 'Kemono' }).click();
+    await expect(heading).toHaveText('Creators on Kemono');
+    await expect(hearts).toHaveAttribute('data-tip', 'Favorited by Kemono users');
+  });
+
   test('says how many more there are, and names services it does not know', async ({ page }) => {
     await search(page, 'some', {
       search_creators: {
