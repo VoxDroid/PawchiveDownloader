@@ -84,6 +84,17 @@ impl KeepAwake {
     }
 }
 
+/// Whether this system has what keeping awake, sleep and shut down need. A
+/// Linux without systemd (some distributions, WSL) has not.
+pub fn has_power_control() -> bool {
+    !cfg!(target_os = "linux") || runs_systemd(Path::new("/run/systemd/system"))
+}
+
+/// systemd makes this folder while it runs.
+fn runs_systemd(folder: &Path) -> bool {
+    folder.is_dir()
+}
+
 /// Whether this system can sleep or shut down for the app.
 pub const CAN_POWER_OFF: bool = !cfg!(any(target_os = "android", target_os = "ios"));
 
@@ -425,6 +436,20 @@ mod tests {
         awake.set(true);
         awake.set(false);
         assert!(!awake.is_held());
+    }
+
+    #[test]
+    fn a_linux_without_systemd_has_no_power_control() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(runs_systemd(dir.path()));
+        assert!(!runs_systemd(&dir.path().join("system")));
+        #[cfg(not(target_os = "linux"))]
+        assert!(has_power_control());
+        #[cfg(target_os = "linux")]
+        assert_eq!(
+            has_power_control(),
+            Path::new("/run/systemd/system").is_dir()
+        );
     }
 
     #[test]

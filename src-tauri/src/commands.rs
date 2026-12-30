@@ -64,6 +64,8 @@ pub struct AppInfo {
     setup_pending: bool,
     /// Where an unreadable library was moved when the app started.
     damaged_library: Option<String>,
+    /// Keeping awake, sleep and shut down can work on this system.
+    power_control: bool,
 }
 
 #[tauri::command(async)]
@@ -87,6 +89,7 @@ pub fn app_info(core: State<'_, Core_>) -> AppInfo {
         args: start_links(cfg!(mobile), std::env::args()),
         channel: crate::updates::channel(),
         last_crash: unseen_crash(&core),
+        power_control: crate::power::has_power_control(),
     }
 }
 
@@ -172,16 +175,7 @@ pub fn update_settings<Rt: Runtime>(
         check_folder(&next.download_dir)?;
     }
     let next = core.apply_settings(next)?;
-    #[cfg(desktop)]
-    {
-        if previous.launch_at_login != next.launch_at_login {
-            crate::app::set_autostart(&app, next.launch_at_login);
-        }
-        if previous.language != next.language {
-            crate::app::refresh_tray_menu(&app);
-        }
-    }
-    crate::app::emit(&app, "settings", &next);
+    crate::app::settings_changed(&app, &previous, &next);
     Ok(next)
 }
 
@@ -189,14 +183,16 @@ pub fn update_settings<Rt: Runtime>(
 pub fn reset_settings<Rt: Runtime>(app: AppHandle<Rt>, core: State<'_, Core_>) -> R<Settings> {
     let _edit = core.settings_edit.lock();
     let previous = core.settings();
-    // Keep the things a reset would be annoying to lose.
+    // Keep the things a reset would be annoying to lose, and Tor or the
+    // proxy: without it the next request would go out directly.
     let next = Settings {
-        download_dir: previous.download_dir,
+        download_dir: previous.download_dir.clone(),
+        proxy: previous.proxy.clone(),
         onboarded: true,
         ..Settings::default()
     };
     let next = core.apply_settings(next)?;
-    crate::app::emit(&app, "settings", &next);
+    crate::app::settings_changed(&app, &previous, &next);
     Ok(next)
 }
 
@@ -233,7 +229,7 @@ pub fn import_settings<Rt: Runtime>(
     keep_usable_folder(&mut next, &current);
     keep_proxy(&mut next, &current);
     let next = core.apply_settings(next)?;
-    crate::app::emit(&app, "settings", &next);
+    crate::app::settings_changed(&app, &current, &next);
     Ok(next)
 }
 
@@ -1109,6 +1105,30 @@ pub fn export_backup<Rt: Runtime>(
     Ok(left)
 }
 
+/// A file that is a backup of this app, read whole.
+fn read_backup<Rt: Runtime>(app: &AppHandle<Rt>, path: &str) -> R<String> {
+    read_file(app, path, MAX_BACKUP)
+}
+
+fn parse_backup(text: &str) -> R<Backup<'_>> {
+    serde_json::from_str(text).map_err(|_| "not-a-backup".to_string())
+}
+
+/// What a backup holds, to ask before it is restored. Nothing is changed.
+#[tauri::command(async)]
+pub fn peek_backup<Rt: Runtime>(app: AppHandle<Rt>, path: String) -> R<RestoreReport> {
+    let text = read_backup(&app, &path)?;
+    let backup = parse_backup(&text)?;
+    Ok(RestoreReport {
+        watch: backup.watch.len() as u32,
+        favorites: backup.favorites.len() as u32,
+        history: backup.history.len() as u32,
+        files: backup.library.map_or(0, |l| l.named() as u32),
+        found: 0,
+        posts: 0,
+    })
+}
+
 /// Restores a backup on top of what is here: settings are replaced, the
 /// watchlist, favorites, history and the record of downloads gain what they
 /// do not have yet.
@@ -1118,9 +1138,9 @@ pub fn import_backup<Rt: Runtime>(
     core: State<'_, Core_>,
     path: String,
 ) -> R<RestoreReport> {
-    let text = read_file(&app, &path, MAX_BACKUP)?;
-    let backup: Backup = serde_json::from_str(&text).map_err(|_| "not-a-backup".to_string())?;
-    let next = {
+    let text = read_backup(&app, &path)?;
+    let backup = parse_backup(&text)?;
+    let (previous, next) = {
         let _edit = core.settings_edit.lock();
         let current = core.settings();
         let mut next = settings::merge(&current, &backup.settings);
@@ -1136,9 +1156,10 @@ pub fn import_backup<Rt: Runtime>(
         }
         keep_usable_folder(&mut next, &current);
         keep_proxy(&mut next, &current);
-        core.apply_settings(next)?
+        let next = core.apply_settings(next)?;
+        (current, next)
     };
-    crate::app::emit(&app, "settings", &next);
+    crate::app::settings_changed(&app, &previous, &next);
     let mut report = RestoreReport {
         watch: 0,
         favorites: 0,
@@ -2334,8 +2355,14 @@ pub async fn set_immersive<Rt: Runtime>(app: AppHandle<Rt>, on: bool) -> R<()> {
 // ------------------------------------------------------------------ updates
 
 #[tauri::command]
-pub async fn check_updates(core: State<'_, Core_>) -> R<UpdateInfo> {
-    Ok(updates::check(&core.client.http()).await)
+pub async fn check_updates<Rt: Runtime>(
+    app: AppHandle<Rt>,
+    core: State<'_, Core_>,
+) -> R<UpdateInfo> {
+    let info = updates::check(&core.client.http()).await;
+    core.looked.note(&info);
+    crate::app::tell_update(&app, &core, &info);
+    Ok(info)
 }
 
 /// Every command by the name and with the argument names the interface sends
@@ -2480,12 +2507,54 @@ mod tests {
         );
         assert!(Path::new(&other).is_dir());
 
-        // A reset keeps the folder and does not ask to set up again.
+        // A reset keeps the folder, and Tor or the proxy, and does not ask to
+        // set up again.
+        let tor = json!({ "mode": "tor", "url": "" });
+        rig.ok("update_settings", json!({ "patch": { "proxy": tor } }));
         let reset = rig.ok("reset_settings", json!({}));
+        assert_eq!(reset["proxy"], tor);
         assert_eq!(reset["theme"], "midnight");
         assert_eq!(reset["downloadDir"], other);
         assert_eq!(reset["onboarded"], true);
         assert_eq!(announced.try_iter().last().unwrap(), reset);
+    }
+
+    /// Outside the library, the system keeps the entry for starting at
+    /// sign-in and the tray keeps its words: every change of settings, however
+    /// it comes, moves them along.
+    #[cfg(desktop)]
+    #[test]
+    fn a_reset_and_a_restore_take_the_system_along() {
+        let rig = rig();
+        let said = Arc::new(parking_lot::Mutex::new(Vec::new()));
+        let heard = |name: &'static str| {
+            let (said, mine) = (Arc::clone(&said), rig.dir.path().display());
+            crate::seam::testing::at(name, mine, move |line| {
+                let what = line.rsplit(' ').next().unwrap();
+                said.lock().push(format!("{name} {what}"));
+            })
+        };
+        let _heard = (heard("autostart"), heard("tray"));
+        let told = || std::mem::take(&mut *said.lock());
+
+        let file = text(&rig.dir.path().join("backup.json"));
+        let patch = json!({ "launchAtLogin": true, "language": "de" });
+        rig.ok("update_settings", json!({ "patch": patch }));
+        assert_eq!(told(), ["autostart true", "tray de"]);
+        rig.ok("export_backup", json!({ "path": &file }));
+
+        rig.ok("reset_settings", json!({}));
+        assert_eq!(told(), ["autostart false", "tray auto"]);
+        rig.ok("import_backup", json!({ "path": &file }));
+        assert_eq!(told(), ["autostart true", "tray de"]);
+        // Nothing to move: nothing is touched.
+        rig.ok("import_backup", json!({ "path": &file }));
+        assert_eq!(told(), [""; 0]);
+
+        let settings = text(&rig.dir.path().join("settings.json"));
+        std::fs::write(&settings, r#"{ "launchAtLogin": false }"#).unwrap();
+        rig.ok("import_settings", json!({ "path": settings }));
+        assert_eq!(told(), ["autostart false"]);
     }
 
     #[test]
@@ -3613,6 +3682,14 @@ mod tests {
         let file = old.dir.path().join("backup.json");
         old.ok("export_backup", json!({ "path": text(&file) }));
 
+        // What is in it, asked before it is restored: nothing changes.
+        let inside = old.ok("peek_backup", json!({ "path": text(&file) }));
+        assert_eq!(
+            (&inside["watch"], &inside["favorites"], &inside["history"]),
+            (&json!(1), &json!(1), &json!(2))
+        );
+        assert_eq!(inside["files"], 0);
+
         let new = rig();
         // Folders of the other computer that cannot be used here.
         let mut backup: Value = serde_json::from_str(&read(&file)).unwrap();
@@ -3664,11 +3741,19 @@ mod tests {
         let again = new.ok("import_backup", json!({ "path": text(&file) }));
         assert_eq!(proxy_now(), proxy);
         assert_eq!(again, counted(0, 0, 0));
+        // Nor did the backup before name any record of downloads.
+        let older = new.ok("peek_backup", json!({ "path": text(&file) }));
+        assert_eq!(older["files"], 0);
         std::fs::write(&file, "{}").unwrap();
         assert_eq!(
             new.fail("import_backup", json!({ "path": text(&file) })),
             "not-a-backup"
         );
+        assert_eq!(
+            new.fail("peek_backup", json!({ "path": text(&file) })),
+            "not-a-backup"
+        );
+        new.fail("peek_backup", json!({ "path": "backup.exe" }));
         new.fail("import_backup", json!({ "path": "backup.exe" }));
     }
 

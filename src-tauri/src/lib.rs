@@ -166,6 +166,7 @@ pub fn run() {
                 tauri::async_runtime::spawn(async move { core.start() });
             }
             app::spawn_live_updates(handle.clone(), Arc::clone(&core));
+            app::spawn_update_checks(handle.clone(), Arc::clone(&core), updates::TICK);
             #[cfg(target_os = "android")]
             {
                 android::spawn_service_driver(handle.clone(), Arc::clone(&core));
@@ -184,21 +185,31 @@ pub fn run() {
                         window::start_small(&w);
                     }
                 }
-                app::spawn_clipboard_watch(handle.clone(), Arc::clone(&core));
-                let start_hidden = minimized_arg || core.settings().start_minimized;
-                if !start_hidden {
-                    // The interface shows the window after its first paint;
-                    // this is the fallback should that never happen.
-                    let h = handle.clone();
-                    tauri::async_runtime::spawn(async move {
-                        tokio::time::sleep(std::time::Duration::from_secs(4)).await;
-                        if let Some(w) = h.get_webview_window("main") {
-                            if !w.is_visible().unwrap_or(true) {
-                                app::show_main(&h);
-                            }
-                        }
-                    });
+                if let Some(w) = handle.get_webview_window("main") {
+                    let size = core.settings().text_size;
+                    window::show_at(&w, size, size);
                 }
+                app::spawn_clipboard_watch(handle.clone(), Arc::clone(&core));
+                // (A development build never touches the real entry.)
+                if !cfg!(debug_assertions) {
+                    app::sync_autostart(&handle, &core);
+                }
+                let start_hidden = minimized_arg || core.settings().start_minimized;
+                // The interface shows the window after its first paint; this
+                // is the fallback should that never happen, and should there
+                // be no tray to wait in. (At sign-in a tray takes a moment.)
+                let h = handle.clone();
+                tauri::async_runtime::spawn(async move {
+                    tokio::time::sleep(std::time::Duration::from_secs(4)).await;
+                    if app::waits_in_tray(start_hidden) {
+                        return;
+                    }
+                    if let Some(w) = h.get_webview_window("main") {
+                        if !w.is_visible().unwrap_or(true) {
+                            app::show_main(&h);
+                        }
+                    }
+                });
             }
             #[cfg(mobile)]
             let _ = minimized_arg;
@@ -298,6 +309,7 @@ fn handler<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync
         commands::bridge_pair,
         commands::bridge_cancel_pairing,
         commands::bridge_revoke,
+        commands::peek_backup,
         commands::import_backup,
         commands::set_when_done,
         commands::cancel_when_done,
@@ -369,6 +381,12 @@ fn test_origin(development: bool) -> Option<String> {
 
 /// Leaving, however it happens, stops the downloads in good order.
 fn on_run_event<R: Runtime>(app: &tauri::AppHandle<R>, event: &tauri::RunEvent) {
+    // A click on the Dock icon, or the app opened again: macOS asks the
+    // running one for its window, which may be hidden in the menu bar.
+    #[cfg(target_os = "macos")]
+    if matches!(event, tauri::RunEvent::Reopen { .. }) {
+        app::show_main(app);
+    }
     if matches!(
         event,
         tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit
@@ -836,6 +854,17 @@ mod tests {
         assert!(rig.core.cancel.is_cancelled());
         // Before there is a core, leaving has nothing to stop.
         on_run_event(app().handle(), &tauri::RunEvent::Exit);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_click_on_the_dock_icon_leaves_the_downloads_running() {
+        let rig = rig();
+        let reopen = tauri::RunEvent::Reopen {
+            has_visible_windows: false,
+        };
+        on_run_event(rig.app.handle(), &reopen);
+        assert!(!rig.core.cancel.is_cancelled());
     }
 
     #[cfg(desktop)]

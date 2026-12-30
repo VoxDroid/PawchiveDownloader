@@ -3,6 +3,8 @@
 //! start at login, close to tray and the clipboard watcher are desktop only;
 //! Android has its own part in `android.rs`.
 
+#[cfg(desktop)]
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
@@ -28,9 +30,13 @@ use crate::inside::Media;
 use crate::jobs::engine::Hooks;
 use crate::jobs::model::{Job, JobStatus};
 use crate::net::remote;
+use crate::settings::Settings;
 use crate::store::records::HistoryEntry;
+use crate::updates::{self, UpdateInfo};
 
 pub const TRAY_ID: &str = "main";
+/// The newest version a notification named.
+const TOLD_KEY: &str = "update.told";
 #[cfg(desktop)]
 static TRAY_HINT_SHOWN: AtomicBool = AtomicBool::new(false);
 static QUITTING: AtomicBool = AtomicBool::new(false);
@@ -53,6 +59,10 @@ struct Words {
     new_posts: &'static str,
     tray_title: &'static str,
     tray_body: &'static str,
+    /// The same on a Mac, where the icon is in the menu bar.
+    tray_body_mac: &'static str,
+    update_title: &'static str,
+    update_body: &'static str,
     all_done: &'static str,
     batch_body: &'static str,
     batch_failed: &'static str,
@@ -75,6 +85,9 @@ fn words(lang: &str) -> Words {
             all_done: "すべてのダウンロードが完了",
             batch_body: "{jobs} 件のダウンロード、{files} 個のファイルを保存",
             batch_failed: "{failed} 個のファイルをダウンロードできませんでした",
+            tray_body_mac: "メニューバーのアイコンから再度開けます。",
+            update_title: "バージョン {version} が利用できます",
+            update_body: "公式ビルドは Ko-fi にあります。インストールは手動です。",
         },
         "ko" => Words {
             show: "창 표시",
@@ -91,6 +104,9 @@ fn words(lang: &str) -> Words {
             all_done: "모든 다운로드 완료",
             batch_body: "다운로드 {jobs}개, 파일 {files}개 저장",
             batch_failed: "파일 {failed}개를 다운로드하지 못했습니다",
+            tray_body_mac: "메뉴 막대 아이콘에서 다시 열 수 있습니다.",
+            update_title: "버전 {version}을 사용할 수 있습니다",
+            update_body: "공식 빌드는 Ko-fi에 있습니다. 설치는 직접 합니다.",
         },
         "zh_CN" => Words {
             show: "显示窗口",
@@ -107,6 +123,9 @@ fn words(lang: &str) -> Words {
             all_done: "全部下载完成",
             batch_body: "{jobs} 个下载，已保存 {files} 个文件",
             batch_failed: "{failed} 个文件无法下载",
+            tray_body_mac: "可从菜单栏图标重新打开。",
+            update_title: "版本 {version} 已发布",
+            update_body: "官方构建在 Ko-fi 上，需要手动安装。",
         },
         "es" => Words {
             show: "Mostrar ventana",
@@ -123,6 +142,9 @@ fn words(lang: &str) -> Words {
             all_done: "Todas las descargas terminaron",
             batch_body: "Descargas: {jobs}, archivos guardados: {files}",
             batch_failed: "Archivos que no se pudieron descargar: {failed}",
+            tray_body_mac: "Vuelve a abrirlo desde el icono de la barra de menús.",
+            update_title: "La versión {version} está disponible",
+            update_body: "Las compilaciones oficiales están en Ko-fi. La instalas tú.",
         },
         "pt_BR" => Words {
             show: "Mostrar janela",
@@ -139,6 +161,9 @@ fn words(lang: &str) -> Words {
             all_done: "Todos os downloads concluídos",
             batch_body: "Downloads: {jobs}, arquivos salvos: {files}",
             batch_failed: "Arquivos que não puderam ser baixados: {failed}",
+            tray_body_mac: "Abra de novo pelo ícone da barra de menus.",
+            update_title: "A versão {version} está disponível",
+            update_body: "As versões oficiais estão no Ko-fi. A instalação é manual.",
         },
         "ru" => Words {
             show: "Показать окно",
@@ -155,6 +180,9 @@ fn words(lang: &str) -> Words {
             all_done: "Все загрузки завершены",
             batch_body: "Загрузок: {jobs}, сохранено файлов: {files}",
             batch_failed: "Не удалось скачать файлов: {failed}",
+            tray_body_mac: "Откройте снова через значок в строке меню.",
+            update_title: "Доступна версия {version}",
+            update_body: "Официальные сборки есть на Ko-fi. Устанавливать нужно вручную.",
         },
         "de" => Words {
             show: "Fenster anzeigen",
@@ -171,6 +199,9 @@ fn words(lang: &str) -> Words {
             all_done: "Alle Downloads fertig",
             batch_body: "Downloads: {jobs}, gespeicherte Dateien: {files}",
             batch_failed: "Nicht geladene Dateien: {failed}",
+            tray_body_mac: "Über das Symbol in der Menüleiste wieder öffnen.",
+            update_title: "Version {version} ist verfügbar",
+            update_body: "Offizielle Builds gibt es auf Ko-fi. Die Installation machst du selbst.",
         },
         "fr" => Words {
             show: "Afficher la fenêtre",
@@ -187,6 +218,9 @@ fn words(lang: &str) -> Words {
             all_done: "Tous les téléchargements sont terminés",
             batch_body: "Téléchargements : {jobs}, fichiers enregistrés : {files}",
             batch_failed: "Fichiers non téléchargés : {failed}",
+            tray_body_mac: "Rouvrez-le depuis l'icône de la barre des menus.",
+            update_title: "La version {version} est disponible",
+            update_body: "Les versions officielles sont sur Ko-fi. L'installation reste manuelle.",
         },
         "zh_TW" => Words {
             show: "顯示視窗",
@@ -203,6 +237,9 @@ fn words(lang: &str) -> Words {
             all_done: "所有下載已完成",
             batch_body: "下載項目：{jobs}，已儲存檔案：{files}",
             batch_failed: "無法下載的檔案：{failed}",
+            tray_body_mac: "可從選單列圖示重新開啟。",
+            update_title: "版本 {version} 已推出",
+            update_body: "官方版本在 Ko-fi 上，需要手動安裝。",
         },
         "it" => Words {
             show: "Mostra finestra",
@@ -219,6 +256,9 @@ fn words(lang: &str) -> Words {
             all_done: "Tutti i download sono terminati",
             batch_body: "Download: {jobs}, file salvati: {files}",
             batch_failed: "File che non è stato possibile scaricare: {failed}",
+            tray_body_mac: "Riaprila dall'icona nella barra dei menu.",
+            update_title: "È disponibile la versione {version}",
+            update_body: "Le build ufficiali sono su Ko-fi. L’installazione è manuale.",
         },
         "fil" => Words {
             show: "Ipakita ang window",
@@ -235,6 +275,9 @@ fn words(lang: &str) -> Words {
             all_done: "Tapos na lahat ng download",
             batch_body: "Mga download: {jobs}, mga na-save na file: {files}",
             batch_failed: "Mga file na hindi na-download: {failed}",
+            tray_body_mac: "Buksan ulit mula sa icon sa menu bar.",
+            update_title: "May bersyong {version} na",
+            update_body: "Nasa Ko-fi ang mga official build. Ikaw ang mag-i-install.",
         },
         "id" => Words {
             show: "Tampilkan jendela",
@@ -251,6 +294,9 @@ fn words(lang: &str) -> Words {
             all_done: "Semua unduhan selesai",
             batch_body: "Unduhan: {jobs}, file tersimpan: {files}",
             batch_failed: "File yang tidak bisa diunduh: {failed}",
+            tray_body_mac: "Buka lagi lewat ikon di bilah menu.",
+            update_title: "Versi {version} tersedia",
+            update_body: "Build resmi ada di Ko-fi. Pemasangan dilakukan sendiri.",
         },
         "vi" => Words {
             show: "Hiện cửa sổ",
@@ -267,6 +313,9 @@ fn words(lang: &str) -> Words {
             all_done: "Mọi lượt tải đã xong",
             batch_body: "Lượt tải: {jobs}, tệp đã lưu: {files}",
             batch_failed: "Tệp không tải được: {failed}",
+            tray_body_mac: "Mở lại từ biểu tượng trên thanh menu.",
+            update_title: "Đã có phiên bản {version}",
+            update_body: "Bản dựng chính thức có trên Ko-fi. Bạn tự cài đặt.",
         },
         "th" => Words {
             show: "แสดงหน้าต่าง",
@@ -283,6 +332,9 @@ fn words(lang: &str) -> Words {
             all_done: "ดาวน์โหลดเสร็จทั้งหมดแล้ว",
             batch_body: "ดาวน์โหลด: {jobs}, ไฟล์ที่บันทึก: {files}",
             batch_failed: "ไฟล์ที่ดาวน์โหลดไม่ได้: {failed}",
+            tray_body_mac: "เปิดอีกครั้งได้จากไอคอนในแถบเมนู",
+            update_title: "มีเวอร์ชัน {version} แล้ว",
+            update_body: "บิลด์ทางการอยู่บน Ko-fi คุณต้องติดตั้งเอง",
         },
         _ => Words {
             show: "Show window",
@@ -299,6 +351,9 @@ fn words(lang: &str) -> Words {
             all_done: "All downloads finished",
             batch_body: "Downloads: {jobs}, files saved: {files}",
             batch_failed: "Files that could not be downloaded: {failed}",
+            tray_body_mac: "Open it again from the menu bar icon.",
+            update_title: "Version {version} is available",
+            update_body: "Official builds are on Ko-fi. Installing is up to you.",
         },
     }
 }
@@ -448,8 +503,86 @@ pub fn show_main<R: Runtime>(app: &AppHandle<R>) {
     }
 }
 
+/// Every change of settings ends here: what the system keeps beside them (the
+/// entry for starting at sign-in, the words of the tray, how large the window
+/// shows its content) moves along, and the window is told.
+pub fn settings_changed<R: Runtime>(app: &AppHandle<R>, previous: &Settings, next: &Settings) {
+    #[cfg(desktop)]
+    {
+        if previous.launch_at_login != next.launch_at_login {
+            set_autostart(app, next.launch_at_login);
+        }
+        if previous.language != next.language {
+            refresh_tray_menu(app);
+        }
+        if previous.text_size != next.text_size {
+            if let Some(window) = app.get_webview_window("main") {
+                crate::window::show_at(&window, previous.text_size, next.text_size);
+            }
+        }
+    }
+    #[cfg(mobile)]
+    let _ = previous;
+    emit(app, "settings", next);
+}
+
+/// Puts the entry for starting at sign-in in step with the setting when the
+/// app starts. It can be left over from before a reset, be missing on a new
+/// computer, or name a program that was moved or replaced since. An entry that
+/// is right is left alone: it may have been switched off in the system.
+#[cfg(desktop)]
+pub fn sync_autostart<R: Runtime>(app: &AppHandle<R>, core: &Core) {
+    let image = std::env::var_os("APPIMAGE").filter(|_| cfg!(target_os = "linux"));
+    let program = image
+        .map(PathBuf::from)
+        .or_else(|| std::env::current_exe().ok());
+    let entry = autostart_entry(&app.package_info().name);
+    let wanted = core.settings().launch_at_login;
+    let fix = program.and_then(|p| autostart_fix(wanted, entry.as_deref(), &p.to_string_lossy()));
+    if let Some(on) = fix {
+        set_autostart(app, on);
+    }
+}
+
+/// Whether to write the entry anew or to remove it; None leaves it. Only an
+/// entry of this very program is removed: another copy keeps its own.
+#[cfg(desktop)]
+fn autostart_fix(wanted: bool, entry: Option<&str>, program: &str) -> Option<bool> {
+    let ours = entry.is_some_and(|e| e.contains(program));
+    match (wanted, ours) {
+        (true, false) => Some(true),
+        (false, true) => Some(false),
+        _ => None,
+    }
+}
+
+/// The system's entry for starting `name` at sign-in, where there is one. Read
+/// only; the autostart plugin writes it.
+#[cfg(windows)]
+fn autostart_entry(name: &str) -> Option<String> {
+    use windows_registry::{CURRENT_USER, LOCAL_MACHINE};
+    const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+    [CURRENT_USER, LOCAL_MACHINE]
+        .iter()
+        .find_map(|root| root.open(RUN).ok()?.get_string(name).ok())
+}
+
+#[cfg(all(desktop, not(windows)))]
+fn autostart_entry(name: &str) -> Option<String> {
+    let file = if cfg!(target_os = "macos") {
+        format!("Library/LaunchAgents/{name}.plist")
+    } else {
+        format!(".config/autostart/{name}.desktop")
+    };
+    std::fs::read_to_string(dirs::home_dir()?.join(file)).ok()
+}
+
 #[cfg(desktop)]
 pub fn set_autostart<R: Runtime>(app: &AppHandle<R>, on: bool) {
+    #[cfg(test)]
+    if let Some(core) = app.try_state::<Arc<Core>>() {
+        seam!("autostart", format!("{} {on}", core.data_dir.display()));
+    }
     let Some(launcher) = app.try_state::<AutoLaunchManager>() else {
         return;
     };
@@ -488,6 +621,10 @@ pub fn refresh_tray_menu<R: Runtime>(app: &AppHandle<R>) {
     let Some(core) = app.try_state::<Arc<Core>>() else {
         return;
     };
+    seam!(
+        "tray",
+        format!("{} {}", core.data_dir.display(), core.settings().language)
+    );
     let Some(tray) = app.tray_by_id(TRAY_ID) else {
         return;
     };
@@ -577,6 +714,13 @@ fn has_tray() -> bool {
     true
 }
 
+/// Whether an app started hidden stays so: without a tray its window could
+/// not be brought up.
+#[cfg(desktop)]
+pub fn waits_in_tray(start_hidden: bool) -> bool {
+    start_hidden && has_tray()
+}
+
 /// Keeps the window open in the tray when the user closes it, if asked to.
 #[cfg(desktop)]
 pub fn on_window_event<R: Runtime>(window: &tauri::Window<R>, event: &WindowEvent) {
@@ -593,7 +737,12 @@ pub fn on_window_event<R: Runtime>(window: &tauri::Window<R>, event: &WindowEven
             let _ = window.hide();
             if !TRAY_HINT_SHOWN.swap(true, Ordering::Relaxed) && core.engine.busy_count() > 0 {
                 let w = words(&language(&core));
-                notify(app, w.tray_title, w.tray_body);
+                let body = if cfg!(target_os = "macos") {
+                    w.tray_body_mac
+                } else {
+                    w.tray_body
+                };
+                notify(app, w.tray_title, body);
             }
         } else {
             quit(app);
@@ -707,6 +856,50 @@ fn batch_notice(
         (w.all_done.to_string(), body)
     };
     Some(notice)
+}
+
+/// Looks for a newer version now and then while the app runs (the window looks
+/// once when it opens). `tick` is how often it is asked whether a look is due.
+pub fn spawn_update_checks<R: Runtime>(app: AppHandle<R>, core: Arc<Core>, tick: Duration) {
+    tauri::async_runtime::spawn(async move {
+        updates::keep_looking(
+            &core.looked,
+            (tick, updates::EVERY),
+            &core.cancel,
+            || core.settings().check_updates,
+            || {
+                let http = core.client.http();
+                async move { updates::check(&http).await }
+            },
+            |info| tell_update(&app, &core, &info),
+        )
+        .await;
+    });
+}
+
+/// What a look for a newer version found: the window hears it, and each new
+/// version is said once in a notification. Installing stays by hand.
+pub fn tell_update<R: Runtime>(app: &AppHandle<R>, core: &Core, info: &UpdateInfo) {
+    emit(app, "update", info);
+    let Some(latest) = info.latest.as_ref().filter(|_| info.available) else {
+        return;
+    };
+    let told = core.store.get::<String>(TOLD_KEY);
+    if core.settings().notifications == "none" || told.as_ref() == Some(latest) {
+        return;
+    }
+    seam!(
+        "update-told",
+        format!("{} {latest}", core.data_dir.display())
+    );
+    let w = words(&language(core));
+    notify(
+        app,
+        &w.update_title.replace("{version}", latest),
+        w.update_body,
+    );
+    // (Not written down: said again at the next look, no worse.)
+    let _ = core.store.set(TOLD_KEY, latest);
 }
 
 /// Pushes the job list to the interface while anything changes, and mirrors
@@ -1222,10 +1415,13 @@ mod tests {
                 w.failed,
                 w.tray_title,
                 w.tray_body,
+                w.tray_body_mac,
+                w.update_body,
                 w.all_done,
             ];
             assert!(all.iter().all(|s| !s.is_empty()), "{lang}");
             assert!(w.new_posts.contains("{count}"), "{lang}");
+            assert!(w.update_title.contains("{version}"), "{lang}");
             assert!(w.batch_body.contains("{jobs}"), "{lang}");
             assert!(w.batch_body.contains("{files}"), "{lang}");
             assert!(w.batch_failed.contains("{failed}"), "{lang}");
@@ -1237,6 +1433,98 @@ mod tests {
                 assert_ne!(service.downloading, service_words("en").downloading);
             }
         }
+    }
+
+    #[test]
+    fn a_newer_version_is_said_once() {
+        use crate::updates::{evaluate, UpdateInfo};
+        let rig = rig();
+        let app = rig.app.handle();
+        let heard = events(&rig.app, "update");
+        let told = Arc::new(parking_lot::Mutex::new(Vec::new()));
+        let _listening = {
+            let told = Arc::clone(&told);
+            let mine = rig.dir.path().display();
+            crate::seam::testing::at("update-told", mine, move |line| {
+                told.lock()
+                    .push(line.rsplit(' ').next().unwrap().to_string());
+            })
+        };
+        let found = |tag: &str| evaluate("1.0.0", &format!(r#"[{{"tag_name":"{tag}"}}]"#));
+        let tell = |info: &UpdateInfo| tell_update(app, &rig.core, info);
+
+        tell(&found("v1.0.0"));
+        assert_eq!(heard.try_recv().unwrap()["available"], false);
+        tell(&found("v2.0.0"));
+        tell(&found("v2.0.0"));
+        assert_eq!(heard.try_iter().count(), 2, "the window hears every look");
+        tell(&found("v2.1.0"));
+        assert_eq!(*told.lock(), ["2.0.0", "2.1.0"]);
+        // With notifications off nothing is said, and it is not held as told.
+        set(&rig.core, |s| s.notifications = "none".into());
+        tell(&found("v3.0.0"));
+        set(&rig.core, |s| s.notifications = "errors".into());
+        tell(&found("v3.0.0"));
+        assert_eq!(*told.lock(), ["2.0.0", "2.1.0", "3.0.0"]);
+    }
+
+    #[test]
+    fn the_app_looks_for_a_newer_version_while_it_runs() {
+        let rig = rig();
+        // Nothing leaves this computer.
+        rig.core.client.set_http(crate::net::http::blocked_client());
+        let heard = events(&rig.app, "update");
+        let tick = Duration::from_millis(5);
+        spawn_update_checks(rig.app.handle().clone(), Arc::clone(&rig.core), tick);
+        let info = heard.recv_timeout(Duration::from_secs(30)).unwrap();
+        assert!(info["error"].is_string(), "{info}");
+    }
+
+    #[cfg(desktop)]
+    #[test]
+    fn the_sign_in_entry_is_put_in_step_at_start() {
+        let fix = |wanted, entry: Option<&str>| autostart_fix(wanted, entry, "/apps/new/pdl");
+        let ours = Some("Exec=/apps/new/pdl --minimized");
+        let other = Some("Exec=/apps/old/pdl --minimized");
+        // Right as it is: left alone, also when the system has it switched off.
+        assert_eq!(fix(true, ours), None);
+        assert_eq!(fix(false, None), None);
+        // Missing, or of a program that was moved or replaced.
+        assert_eq!(fix(true, None), Some(true));
+        assert_eq!(fix(true, other), Some(true));
+        // Left over from before a reset; another copy keeps its own.
+        assert_eq!(fix(false, ours), Some(false));
+        assert_eq!(fix(false, other), None);
+
+        // No entry of the test app is on any computer: it is written when
+        // wanted, which the mock app can only say.
+        let rig = rig();
+        let said = Arc::new(parking_lot::Mutex::new(Vec::new()));
+        let _listening = {
+            let said = Arc::clone(&said);
+            let mine = rig.dir.path().display();
+            crate::seam::testing::at("autostart", mine, move |line| {
+                said.lock().push(line.ends_with("true"));
+            })
+        };
+        sync_autostart(rig.app.handle(), &rig.core);
+        assert_eq!(*said.lock(), [false; 0]);
+        set(&rig.core, |s| s.launch_at_login = true);
+        sync_autostart(rig.app.handle(), &rig.core);
+        assert_eq!(*said.lock(), [true]);
+    }
+
+    #[cfg(desktop)]
+    #[test]
+    fn an_app_stays_hidden_only_where_there_is_a_tray() {
+        assert!(waits_in_tray(true));
+        assert!(!waits_in_tray(false));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_missing_entry_is_no_entry() {
+        assert_eq!(autostart_entry("Pawchive Downloader test entry"), None);
     }
 
     #[test]

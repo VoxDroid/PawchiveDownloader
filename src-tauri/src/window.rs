@@ -41,6 +41,26 @@ pub fn glide(from: Rect, to: Rect, t: f64) -> Rect {
     }
 }
 
+/// The smallest window, in the sizes the page is laid out in.
+pub const SMALLEST: (f64, f64) = (380.0, 560.0);
+
+/// The smallest window (physical) with everything shown `zoom` times as large:
+/// as wide as the page needs, as high as before, and never more than the
+/// screen has room for.
+pub fn smallest(scale: f64, zoom: f64, screen: Rect) -> (f64, f64) {
+    let (w, h) = SMALLEST;
+    ((w * zoom * scale).min(screen.w), (h * scale).min(screen.h))
+}
+
+/// The window after everything in it became `by` times as large: it grows or
+/// shrinks along, so that the same layout stays, within what `smallest` says
+/// and the screen.
+pub fn resized(now: Rect, by: f64, smallest: (f64, f64), screen: Rect) -> Rect {
+    let w = (now.w * by).round().max(smallest.0);
+    let h = (now.h * by).round().max(smallest.1);
+    fit(now, (w, h), screen)
+}
+
 /// Which size to take (logical), or None when the window already fits the
 /// layout. `last_full` is the full window as it was left.
 pub fn target(width: f64, small: bool, last_full: Option<(f64, f64)>) -> Option<(f64, f64)> {
@@ -98,7 +118,8 @@ mod desktop {
         animate: bool,
     ) -> tauri::Result<()> {
         let _one = CHANGING.lock().await;
-        let scale = window.scale_factor()?;
+        // Sizes are counted as the page lays itself out, enlarged text and all.
+        let scale = window.scale_factor()? * text_size(&window);
         let maximized = window.is_maximized()?;
         // A maximized window is a full one already; becoming small undoes it.
         if maximized {
@@ -156,6 +177,42 @@ mod desktop {
         fit(screen, (SMALL.0 * scale, SMALL.1 * scale), screen)
     }
 
+    /// How many times as large as usual the window shows its content.
+    fn text_size<R: Runtime>(window: &WebviewWindow<R>) -> f64 {
+        use tauri::Manager;
+        let core = window.try_state::<std::sync::Arc<crate::core::Core>>();
+        core.map_or(1.0, |c| f64::from(c.settings().text_size) / 100.0)
+    }
+
+    /// Shows everything at this text size (percent), coming from `before`: the
+    /// web view enlarges all it draws, and the window keeps room for it. With
+    /// both the same, as at start, only a window too large for its screen
+    /// changes.
+    pub fn show_at<R: Runtime>(window: &WebviewWindow<R>, before: u32, percent: u32) {
+        let zoom = f64::from(percent) / 100.0;
+        let _ = window.set_zoom(zoom);
+        let found = (|| {
+            let scale = window.scale_factor().ok()?;
+            let screen = screen(window).ok()??;
+            Some((
+                scale,
+                screen,
+                rect(window).ok()?,
+                window.is_maximized().ok()?,
+            ))
+        })();
+        let Some((scale, screen, now, maximized)) = found else {
+            return;
+        };
+        let min = smallest(scale, zoom, screen);
+        let _ = window.set_min_size(Some(PhysicalSize::new(min.0 as u32, min.1 as u32)));
+        let by = f64::from(percent) / f64::from(before);
+        let next = resized(now, by, min, screen);
+        if !maximized && (next.w, next.h) != (now.w, now.h) {
+            place(window, next);
+        }
+    }
+
     /// The first start, before the window shows: in the middle, and never
     /// larger than the screen, or the title bar would be out of reach.
     pub fn start_small<R: Runtime>(window: &WebviewWindow<R>) {
@@ -166,7 +223,7 @@ mod desktop {
 }
 
 #[cfg(desktop)]
-pub use desktop::start_small;
+pub use desktop::{show_at, start_small};
 
 /// Takes the size the chosen layout needs (nothing to do on Android).
 #[tauri::command]
@@ -242,6 +299,39 @@ mod tests {
         assert_eq!(glide(SCREEN, to, 7.0), to);
         let half = glide(SCREEN, to, 0.5);
         assert!(half.w > to.w && half.w < SCREEN.w);
+    }
+
+    #[test]
+    fn larger_text_takes_a_larger_window_within_the_screen() {
+        let min = smallest(1.0, 1.5, SCREEN);
+        assert_eq!(min, (570.0, 560.0));
+        // A small screen, enlarged: never more than it has room for.
+        let laptop = Rect {
+            w: 700.0,
+            h: 512.0,
+            ..SCREEN
+        };
+        assert_eq!(smallest(1.5, 2.0, laptop), (700.0, 512.0));
+
+        let small = fit(SCREEN, SMALL, SCREEN);
+        let larger = resized(small, 1.3, min, SCREEN);
+        assert_eq!((larger.w, larger.h), (570.0, 936.0));
+        let full = resized(fit(SCREEN, FULL, SCREEN), 2.0, min, SCREEN);
+        assert_eq!((full.w, full.h), (1920.0, 1040.0));
+        // Back to the usual size.
+        let back = resized(larger, 1.0 / 1.3, smallest(1.0, 1.0, SCREEN), SCREEN);
+        assert_eq!((back.w, back.h), (438.0, 720.0));
+        // Unchanged, but taller than a small screen: brought within it.
+        let kept = resized(small, 1.0, smallest(1.0, 1.0, laptop), laptop);
+        assert_eq!((kept.y, kept.h), (0.0, 512.0));
+    }
+
+    #[cfg(desktop)]
+    #[test]
+    fn a_window_without_a_screen_only_changes_its_zoom() {
+        let app = crate::testing::app();
+        let window = crate::testing::window(&app);
+        desktop::show_at(&window, 100, 150);
     }
 
     #[test]
