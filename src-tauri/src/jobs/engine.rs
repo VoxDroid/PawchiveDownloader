@@ -9211,6 +9211,21 @@ mod tests {
         let said = run(&rig.core, "j", "l").await;
         assert_eq!(said, format!("failed Unusable({NEEDS_PASSWORD:?})"));
         assert!(through(&rig, link, i64::MAX - 1));
+        // Tried anew, what was noted of it is forgotten, also when this try
+        // ends in a way that says nothing.
+        rig.on("/busy", ResponseTemplate::new(500)).await;
+        let busy = listing(vec![shared(&rig, "a.png", "1", "/busy")]);
+        let unlock = |to| {
+            let mut state = rig.core.engine.state.lock();
+            std::mem::replace(&mut state.jobs[0].items[0].shared.unlocked, to)
+        };
+        let locked = unlock(None);
+        rig.core.settings.write().max_retries = 0;
+        rig.core.engine.listings.keep(link, &busy);
+        assert!(rig.core.store.has_link("patreon:7:1", link));
+        assert_eq!(turn(&rig, "j", "l").await, "failed Status(500)");
+        assert!(!rig.core.store.has_link("patreon:7:1", link));
+        unlock(locked);
         // A record that takes no changes does not stop the link.
         rig.core.store.refuse("outside");
         assert_eq!(run(&rig.core, "j", "l").await, said);

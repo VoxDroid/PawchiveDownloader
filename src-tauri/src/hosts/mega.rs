@@ -1256,6 +1256,27 @@ mod tests {
         assert_eq!(paths(&one), ["Sets/2024|b.png"]);
     }
 
+    /// A file that does not open is missing from what was asked for, and the
+    /// listing says so.
+    #[tokio::test]
+    async fn a_file_that_does_not_open_leaves_the_listing_cut() {
+        let server = shared_folder(vec![
+            folder_node("root", "outside", "Shared"),
+            folder_node("sub", "root", "Sets"),
+            file_node("top", "root", "a.png"),
+            file_node("low", "sub", "b.png"),
+            serde_json::json!({"h": "noread", "p": "root", "t": 0}),
+        ])
+        .await;
+        let cancel = CancellationToken::new();
+        // (A folder or a file of the share that leaves it out has all.)
+        for (after, cut) in [("", true), ("/folder/sub", false), ("/file/top", false)] {
+            let link = format!("{}{after}", folder_link());
+            let found = list_at(&server.uri(), &client(), &link, &cancel).await;
+            assert_eq!(found.unwrap().cut, cut, "{after}");
+        }
+    }
+
     #[tokio::test]
     async fn folders_that_contain_each_other_do_not_hang_the_listing() {
         let server = shared_folder(vec![
