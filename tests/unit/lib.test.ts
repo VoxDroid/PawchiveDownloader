@@ -130,6 +130,25 @@ describe('sites', () => {
   });
 });
 
+describe('the list of creators of a site', () => {
+  it('is known with its search, however it is written', async () => {
+    const { creatorListOf } = await import('../../src/lib/urls');
+    expect(creatorListOf('https://pawchive.pw/artists')).toEqual({ site: 'pawchive', query: '' });
+    expect(creatorListOf('www.kemono.su/artists/?q=+moss+&sort_by=name#top')).toEqual({
+      site: 'kemono',
+      query: 'moss',
+    });
+    for (const other of [
+      'https://example.com/artists',
+      'https://pawchive.pw/artists/updated',
+      'https://pawchive.pw/posts',
+      'artists',
+    ]) {
+      expect(creatorListOf(other)).toBeNull();
+    }
+  });
+});
+
 describe('a page address', () => {
   it('tells whose it is, and of which post', () => {
     for (const [service, creator, post] of [

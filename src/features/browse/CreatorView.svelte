@@ -3,7 +3,7 @@
   import { isDiscord, pageUrls, serviceLabel, watchKey, withTag } from '../../lib/urls';
   import { describeError } from '../../ui/state/errors';
   import { onDestroy, onMount } from 'svelte';
-  import { fade, slide } from 'svelte/transition';
+  import { fade } from 'svelte/transition';
   import { api, openUrl } from '../../lib/api';
   import type { Creator, CreatorView, JobOverrides, Post } from '../../lib/types';
   import { app, fmt, t } from '../../ui/state/app.svelte';
@@ -16,7 +16,6 @@
   import Avatar from '../../ui/components/Avatar.svelte';
   import Button from '../../ui/components/Button.svelte';
   import Chip from '../../ui/components/Chip.svelte';
-  import DateField from '../../ui/components/DateField.svelte';
   import Icon from '../../ui/components/Icon.svelte';
   import IconButton from '../../ui/components/IconButton.svelte';
   import Select from '../../ui/components/Select.svelte';
@@ -25,7 +24,11 @@
   import DownloadBar from './DownloadBar.svelte';
   import { queueJob, sampleFile } from './queue';
   import PostDetails from './PostDetails.svelte';
+  import PostFilters from './PostFilters.svelte';
+  import { activeCount, noFilter, passes } from './postFilter';
   import PostList from './PostList.svelte';
+  import { toggleFavorite, toggleWatch } from './follow.svelte';
+  import { hideCreator, isHidden, loadHidden, showCreator } from './hidden.svelte';
   import { rememberRecent } from './batch.svelte';
 
   interface Props {
@@ -68,30 +71,16 @@
   let stopAll = false;
   let query = $state('');
   let appliedQuery = $state<string | null>(null);
-  let titleFilter = $state('');
-  let from = $state('');
-  let to = $state('');
-  let onlyFiles = $state(false);
-  let hideDownloaded = $state(false);
+  let filter = $state(noFilter());
   let busy = $state(false);
   let linked = $state<Creator[]>([]);
+  const others = $derived(linked.filter((o) => !isHidden(o.service, o.id)));
   /** The post picked last, shown beside the others. */
   let focused = $state<Post | null>(null);
   let room = $state(0);
   const beside = $derived(app.settings.detailsPanel && !shell.narrow && room >= 940);
 
-  const shown = $derived(
-    posts.filter((p) => {
-      const date = (p.published ?? '').slice(0, 10);
-      if (from && date && date < from) return false;
-      if (to && date && date > to) return false;
-      if (onlyFiles && p.files.length === 0) return false;
-      if (hideDownloaded && downloaded.has(p.id)) return false;
-      const needle = titleFilter.trim().toLowerCase();
-      if (needle && !p.title.toLowerCase().includes(needle) && !p.id.includes(needle)) return false;
-      return true;
-    }),
-  );
+  const shown = $derived(posts.filter((p) => passes(filter, p, downloaded)));
   /** Picked before a search and not in what it found: still picked. */
   let pickedBefore = $state<Post[]>([]);
   const picked = $derived.by(() => {
@@ -101,16 +90,12 @@
     );
   });
   const selectedFiles = $derived(picked.reduce((n, p) => n + p.files.length, 0));
-  const filtered = $derived(
-    Boolean(from || to || onlyFiles || hideDownloaded || titleFilter.trim()),
-  );
+  const activeFilters = $derived(activeCount(filter));
+  const filtered = $derived(activeFilters > 0);
   /** Not every post of the creator, also when the site did the search. */
   const narrowed = $derived(filtered || Boolean(appliedQuery || tag));
   /** The filters fold behind one button, so posts start higher. */
   let filtersOpen = $state(kept('pdl.creatorFilters', false));
-  const activeFilters = $derived(
-    [from || to, onlyFiles, hideDownloaded, titleFilter.trim()].filter(Boolean).length,
-  );
 
   // Bumped by a new search: a late answer for the one before is dropped.
   let generation = 0;
@@ -121,6 +106,7 @@
     appliedQuery = initialQuery;
     try {
       view = await api.getCreator(service, creatorId, asked);
+      void loadHidden();
       const title = withTag(view.creator.name, tag);
       rememberRecent({
         url: tag ? pageUrls.creator(service, creatorId, tag) : view.creator.url,
@@ -145,7 +131,7 @@
   onListsChange(({ watched, favorites }) => {
     if (!view) return;
     view.watched = watched.has(watchKey(service, creatorId, tag));
-    view.favorite = favorites.has(`c:${service}:${creatorId}`);
+    view.favorite = favorites.has(`c:${watchKey(service, creatorId, tag)}`);
   });
 
   onStale(
@@ -213,42 +199,13 @@
   const selectShown = () => (selected = new Set([...selected, ...shown.map((p) => p.id)]));
 
   /** Follows the creator, or with a tag on show only that tag. */
-  async function toggleWatch(view: CreatorView) {
-    const name = withTag(view.creator.name, tag);
-    try {
-      if (view.watched) {
-        await api.removeWatch([watchKey(service, creatorId, tag)]);
-        view.watched = false;
-        toast(t('watch.removed', { name }), 'info');
-      } else {
-        await api.addWatch(service, creatorId, view.creator.name, tag);
-        view.watched = true;
-        toast(t('watch.added', { name }), 'success');
-      }
-    } catch (e) {
-      toast(describeError(e), 'error');
-    }
-  }
-
-  async function toggleFavorite(view: CreatorView) {
-    try {
-      if (view.favorite) {
-        await api.removeFavorites([`c:${service}:${creatorId}`]);
-        view.favorite = false;
-        toast(t('favorites.removed'), 'info');
-      } else {
-        await api.addFavorite({ service, creatorId, title: view.creator.name });
-        view.favorite = true;
-        toast(t('favorites.added'), 'success');
-      }
-    } catch (e) {
-      toast(describeError(e), 'error');
-    }
-  }
+  const who = (view: CreatorView) => ({ service, creatorId, name: view.creator.name, tag });
 
   async function download(view: CreatorView, options: JobOverrides) {
     busy = true;
-    const clientFiltered = onlyFiles || hideDownloaded || Boolean(titleFilter.trim());
+    // (The dates go with the download itself.)
+    const clientFiltered =
+      filter.onlyFiles || filter.hideDownloaded || Boolean(filter.title.trim());
     const chosen = selected.size ? picked : clientFiltered ? shown : null;
     const ids = chosen?.map((p) => p.id);
     // Nothing matches: neither here nor, with every page read, on the site.
@@ -266,8 +223,8 @@
         query: picked.every((p) => posts.includes(p)) ? appliedQuery : null,
         tag,
         postIds: ids,
-        since: !ids && from ? `${from}T00:00:00` : null,
-        until: !ids && to ? `${to}T23:59:59` : null,
+        since: !ids && filter.from ? `${filter.from}T00:00:00` : null,
+        until: !ids && filter.to ? `${filter.to}T23:59:59` : null,
         options,
       },
       ids
@@ -318,10 +275,13 @@
               <span class="when">{t('creator.updated', { date: fmt.date(creator.updated) })}</span>
             {/if}
           </p>
-          {#if linked.length}
+          {#if isHidden(service, creatorId)}
+            <p class="hidden-note">{t('hidden.note')}</p>
+          {/if}
+          {#if others.length}
             <div class="linked">
               <span>{t('creator.alsoOn')}</span>
-              {#each linked as other, i (`${other.service}:${other.id}:${i}`)}
+              {#each others as other, i (`${other.service}:${other.id}:${i}`)}
                 <button
                   class="link-chip"
                   onclick={() => openLink(other.url)}
@@ -344,7 +304,8 @@
               variant={view.watched ? 'subtle' : 'secondary'}
               icon={view.watched ? 'bellRing' : 'bell'}
               title={view.watched ? t('creator.unwatch') : undefined}
-              onclick={() => toggleWatch(loaded)}
+              onclick={async () =>
+                (loaded.watched = await toggleWatch(who(loaded), loaded.watched))}
             >
               {view.watched ? t('creator.watching') : t(watchLabel)}
             </Button>
@@ -353,7 +314,18 @@
             icon={view.favorite ? 'star' : 'starOutline'}
             active={view.favorite}
             label={view.favorite ? t('favorites.remove') : t('favorites.add')}
-            onclick={() => toggleFavorite(loaded)}
+            onclick={async () =>
+              (loaded.favorite = await toggleFavorite(who(loaded), loaded.favorite))}
+          />
+          <IconButton
+            icon={isHidden(service, creatorId) ? 'eye' : 'eyeOff'}
+            label={isHidden(service, creatorId)
+              ? t('follow.show', { name: creator.name })
+              : t('follow.hide', { name: creator.name })}
+            onclick={() =>
+              isHidden(service, creatorId)
+                ? showCreator(service, creatorId)
+                : hideCreator({ service, creatorId, name: creator.name })}
           />
           <IconButton
             icon="external"
@@ -426,38 +398,11 @@
         </Button>
       </span>
       {#if filtersOpen}
-        <div
-          class="filters"
-          transition:slide={{ duration: 220 }}
-          onintroend={(e) =>
-            e.currentTarget.scrollIntoView({ block: 'nearest', behavior: 'smooth' })}
-        >
-          <div class="title-filter">
-            <TextInput
-              label={t('creator.search')}
-              placeholder={t('creator.search')}
-              bind:value={titleFilter}
-              clearable
-            />
-          </div>
-          <div class="range">
-            <DateField label={t('creator.from')} bind:value={from} max={to} />
-            <DateField label={t('creator.to')} bind:value={to} min={from} />
-          </div>
-          <Chip
-            label={t('creator.onlyFiles')}
-            active={onlyFiles}
-            onclick={() => (onlyFiles = !onlyFiles)}
-          />
-          {#if downloaded.size || hideDownloaded}
-            <Chip
-              label={t('creator.hideDownloaded')}
-              count={downloaded.size}
-              active={hideDownloaded}
-              onclick={() => (hideDownloaded = !hideDownloaded)}
-            />
-          {/if}
-        </div>
+        <PostFilters
+          value={filter}
+          downloaded={downloaded.size}
+          onchange={(next) => (filter = next)}
+        />
       {/if}
     </div>
 
@@ -516,7 +461,7 @@
       {/if}
     </div>
 
-    {#if !selected.size && !end && (onlyFiles || hideDownloaded || titleFilter.trim())}
+    {#if !selected.size && !end && (filter.onlyFiles || filter.hideDownloaded || filter.title.trim())}
       <p class="hint faint"><Icon name="info" /><span>{t('creator.filterHint')}</span></p>
     {/if}
 
@@ -784,23 +729,6 @@
   .search :global(> :first-child) {
     flex: 1;
   }
-  .range {
-    display: flex;
-    gap: 14px;
-    align-items: center;
-  }
-  .filters {
-    flex-basis: 100%;
-    /* Clear of the download bar pinned to the bottom of a small window. */
-    scroll-margin: 12px 0 190px;
-    display: flex;
-    gap: 12px 18px;
-    align-items: center;
-    flex-wrap: wrap;
-  }
-  .title-filter {
-    width: 240px;
-  }
   .count {
     color: var(--text-dim);
   }
@@ -834,16 +762,6 @@
       flex-basis: 200px;
       min-width: 0;
       max-width: none;
-    }
-    .range {
-      flex: 1 1 100%;
-    }
-    .range :global(> *) {
-      flex: 1;
-      min-width: 0;
-    }
-    .title-filter {
-      width: 100%;
     }
   }
   .more {

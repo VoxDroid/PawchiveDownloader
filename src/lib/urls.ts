@@ -32,6 +32,14 @@ export function siteOf(host: string): SiteId | null {
   return null;
 }
 
+/** The site's page that lists its creators, with what it is searched for. */
+export function creatorListOf(text: string): { site: SiteId; query: string } | null {
+  const found = /^(?:https?:\/\/)?(?:www\.)?([^/?#]+)\/artists\/?(\?[^#]*)?(?:#|$)/i.exec(text);
+  const site = found && siteOf(found[1]!);
+  if (!found || !site) return null;
+  return { site, query: new URLSearchParams(found[2]).get('q')?.trim() ?? '' };
+}
+
 export function splitService(service: string): { site: SiteId; service: string } {
   const at = service.lastIndexOf('@');
   if (at < 0) return { site: 'pawchive', service };

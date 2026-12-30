@@ -192,9 +192,12 @@ programs). While Tor or a proxy of your own is set, what it finds is not tried
 on the sites. **`net/system_proxy.rs`** reads the proxy set in Windows and
 macOS.
 
-**`watch.rs`** checks followed creators on the interval from Settings; the
-first good check of a creator only records a baseline (also after checks that
-failed, so an outage does not turn the whole first page into new posts).
+**`watch.rs`** checks followed creators on the interval from Settings, those
+longest not looked at first and two at a time; the first good check of a creator
+only records a baseline (also after checks that failed, so an outage does not
+turn the whole first page into new posts). Whether a site added posts late is
+asked once a day per creator. A check's requests give way to those of downloads
+and pages, which leave it one turn in ten (`pawchive/client.rs`).
 
 **`health.rs`** reads the files saved from the sites again and compares them
 with their checksums, also inside archives. A file that differs is _changed_

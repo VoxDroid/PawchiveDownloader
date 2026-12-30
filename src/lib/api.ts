@@ -13,6 +13,7 @@ import type {
   CreatorSort,
   CreatorView,
   Favorite,
+  HiddenCreator,
   FoundIn,
   Gallery,
   HistoryEntry,
@@ -143,7 +144,10 @@ export const api = {
       service?: string | null;
       sort?: CreatorSort;
       limit?: number;
+      offset?: number;
       refresh?: boolean;
+      /** Every site instead of `site`. */
+      all?: boolean;
     } = {},
   ) =>
     call<CreatorSearchResult>('search_creators', {
@@ -151,9 +155,16 @@ export const api = {
       service: options.service ?? null,
       sort: options.sort ?? null,
       limit: options.limit ?? null,
+      offset: options.offset ?? null,
       refresh: options.refresh ?? null,
       site: options.site ?? null,
+      all: options.all ?? null,
     }),
+  listHidden: () => call<HiddenCreator[]>('list_hidden'),
+  hideCreator: (service: string, creatorId: string, name: string) =>
+    call<void>('hide_creator', { service, creatorId, name }),
+  showCreator: (service: string, creatorId: string) =>
+    call<void>('show_creator', { service, creatorId }),
   getCreatorPosts: (
     service: string,
     creatorId: string,
@@ -235,12 +246,20 @@ export const api = {
   checkWatch: (keys?: string[]) => call<CheckReport>('check_watch', { keys: keys ?? null }),
   queueWatchNew: (key: string, ids?: string[]) =>
     call<string | null>('queue_watch_new', { key, ids: ids ?? null }),
+  /** The new posts of several creators, by creator: those shown. */
+  queueWatchAll: (seen: Record<string, string[]>) => call<number>('queue_watch_all', { seen }),
+  markWatchSeenAll: (seen: Record<string, string[]>) => call<void>('mark_watch_seen_all', { seen }),
+  /** Takes the posts from a day on (`2026-11-30`) as new again. */
+  checkWatchSince: (key: string, day: string) =>
+    call<{ found: number; more: boolean }>('check_watch_since', { key, day }),
 
   listFavorites: () => call<Favorite[]>('list_favorites'),
   addFavorite: (input: {
     service: string;
     creatorId: string;
     postId?: string | null;
+    /** Of a creator: only the posts with this tag. */
+    tag?: string | null;
     title: string;
     creatorName?: string | null;
   }) => call<Favorite>('add_favorite', { input }),

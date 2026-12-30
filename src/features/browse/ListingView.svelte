@@ -1,6 +1,6 @@
 <script lang="ts">
   import { describeError } from '../../ui/state/errors';
-  import { onMount } from 'svelte';
+  import { onDestroy, onMount } from 'svelte';
   import { fade } from 'svelte/transition';
   import { api } from '../../lib/api';
   import { pageUrls, siteName, SITES, type SiteId } from '../../lib/urls';
@@ -10,12 +10,17 @@
   import { fmt, t } from '../../ui/state/app.svelte';
   import { toast } from '../../ui/state/toasts.svelte';
   import Button from '../../ui/components/Button.svelte';
+  import Chip from '../../ui/components/Chip.svelte';
   import Dialog from '../../ui/components/Dialog.svelte';
   import Spinner from '../../ui/components/Spinner.svelte';
   import TextInput from '../../ui/components/TextInput.svelte';
   import DownloadBar from './DownloadBar.svelte';
   import { queueJob, sampleFile } from './queue';
+  import PostFilters from './PostFilters.svelte';
+  import { activeCount, noFilter, passes } from './postFilter';
   import PostList from './PostList.svelte';
+  import { hidden, isHidden, loadHidden } from './hidden.svelte';
+  import { keep, kept } from '../../lib/remember';
   import { marksOf, onStale } from './marks.svelte';
 
   let {
@@ -62,6 +67,15 @@
   const limits = $derived(LIMITS.filter((_, i) => !total || total > (LIMITS[i - 1] ?? 0)));
   let wanted = $state(100);
   const limit = $derived(Math.min(wanted, limits.at(-1)!));
+  /** What of the loaded posts is shown. */
+  let filter = $state(noFilter());
+  let filtersOpen = $state(kept('pdl.listingFilters', false));
+  const activeFilters = $derived(activeCount(filter));
+  /** Without the posts of hidden creators. */
+  const visible = $derived(posts.filter((p) => !isHidden(p.service, p.creatorId)));
+  const shown = $derived(visible.filter((p) => passes(filter, p, downloaded)));
+  let loadingAll = $state(false);
+  let stopAll = false;
   // Bumped when the list starts over: an answer for an earlier site or
   // query that arrives late is dropped.
   let generation = 0;
@@ -76,13 +90,14 @@
     },
   );
 
-  async function loadMore() {
+  /** False when it did not come, or the list started over meanwhile. */
+  async function loadMore(): Promise<boolean> {
     const current = generation;
     loading = true;
     error = null;
     try {
       const page = await api.getRecentPosts(offset, applied, site);
-      if (current !== generation) return;
+      if (current !== generation) return false;
       const seen = new Set(posts.map(keyOf));
       posts = [...posts, ...page.posts.filter((p) => !seen.has(keyOf(p)))];
       downloaded = new Set([...downloaded, ...page.downloaded]);
@@ -93,19 +108,35 @@
       // `full` says the site sent a whole page even when broken entries
       // were dropped; older backends leave it out.
       if (!(page.full ?? page.posts.length >= PAGE)) end = true;
+      return true;
     } catch (e) {
-      if (current !== generation) return;
+      if (current !== generation) return false;
       // With posts on screen already they stay, and a note says it.
       if (posts.length) toast(describeError(e), 'error');
       else error = describeError(e);
+      return false;
     } finally {
       if (current === generation) loading = false;
     }
   }
 
+  // (The page was left.)
+  onDestroy(() => (stopAll = true));
+
+  /** Every result of a search, a page at a time. */
+  async function loadAll() {
+    loadingAll = true;
+    stopAll = false;
+    while (!end && !stopAll) {
+      if (!(await loadMore())) break;
+    }
+    loadingAll = false;
+  }
+
   function reset(q: string | null) {
     generation += 1;
     loading = false;
+    stopAll = true;
     applied = q;
     query = q ?? '';
     posts = [];
@@ -117,10 +148,14 @@
     void loadMore();
   }
 
-  /** Nothing is picked: the button is for what the search finds. */
-  const found = $derived(posts.length && !selected.size ? applied : null);
+  /** Nothing is picked and nothing filtered out: the button is for what the
+   * search finds. */
+  const found = $derived(posts.length && !selected.size && !activeFilters ? applied : null);
+  /** Nothing is picked: the button is for what the filters leave. */
+  const matching = $derived(!selected.size && activeFilters > 0 && shown.length > 0);
 
   onMount(() => {
+    void loadHidden();
     site = initialSite;
     reset(initialQuery);
   });
@@ -135,13 +170,12 @@
 
   async function download(options: JobOverrides) {
     busy = true;
-    const refs = posts
-      .filter((p) => selected.has(keyOf(p)))
-      .map((p) => ({ service: p.service, creatorId: p.creatorId, postId: p.id }));
+    const chosen = selected.size ? visible.filter((p) => selected.has(keyOf(p))) : shown;
+    const refs = chosen.map((p) => ({ service: p.service, creatorId: p.creatorId, postId: p.id }));
     const queued = await queueJob(
       { kind: 'refs', title: t('selection.jobTitle', { count: refs.length }), refs, options },
       t('toast.queuedPosts', { count: refs.length }),
-      sampleFile(posts.filter((p) => selected.has(keyOf(p)))),
+      sampleFile(chosen),
     );
     if (queued) selected = new Set();
     busy = false;
@@ -191,16 +225,31 @@
   {:else}
     <div class="bar">
       <span class="faint mono-num">
-        {end || total
-          ? t('creator.loaded', {
-              shown: posts.length,
-              total: end ? posts.length : total!,
-            })
-          : t('creator.loadedSoFar', { count: posts.length })}
+        {activeFilters
+          ? t('creator.loaded', { shown: shown.length, total: posts.length })
+          : end || total
+            ? t('creator.loaded', {
+                shown: posts.length,
+                total: end ? posts.length : total!,
+              })
+            : t('creator.loadedSoFar', { count: posts.length })}
       </span>
-      <span>
+      <Chip
+        label={t('creator.filters')}
+        count={activeFilters || undefined}
+        active={filtersOpen}
+        onclick={() => {
+          filtersOpen = !filtersOpen;
+          keep('pdl.listingFilters', filtersOpen);
+        }}
+      />
+      <span class="pick">
         {#if posts.length}
-          <Button size="sm" variant="ghost" onclick={() => (selected = new Set(posts.map(keyOf)))}>
+          <Button
+            size="sm"
+            variant="ghost"
+            onclick={() => (selected = new Set([...selected, ...shown.map(keyOf)]))}
+          >
             {t('common.selectAll')}
           </Button>
         {/if}
@@ -210,21 +259,57 @@
           </Button>
         {/if}
       </span>
+      {#if filtersOpen}
+        <PostFilters
+          value={filter}
+          downloaded={downloaded.size}
+          onchange={(next) => (filter = next)}
+        />
+      {/if}
     </div>
+    {#if visible.length < posts.length}
+      <p class="faint left-out">
+        {t('hidden.postsLeftOut', { count: posts.length - visible.length })}
+      </p>
+    {/if}
     <PostList
-      {posts}
+      posts={shown}
       {selected}
       {downloaded}
       seen={opened}
       onopen={(post) => (opened = new Set([...opened, post.id]))}
       {nameOf}
       {keyOf}
-      none={applied ? 'posts.notFound' : 'posts.none'}
+      none={activeFilters ? 'creator.noMatches' : applied ? 'posts.notFound' : 'posts.none'}
       onchange={(next) => (selected = next)}
     />
     {#if !end}
       <div class="more">
-        <Button size="sm" icon="plus" {loading} onclick={loadMore}>{t('creator.loadMore')}</Button>
+        {#if loadingAll}
+          <span class="faint mono-num">
+            <Spinner size={14} />
+            {t('creator.loadingAll', { count: posts.length })}
+          </span>
+          <Button size="sm" variant="ghost" icon="stop" onclick={() => (stopAll = true)}>
+            {t('common.stop')}
+          </Button>
+        {:else}
+          <Button size="sm" icon="plus" {loading} onclick={loadMore}>
+            {t('creator.loadMore')}
+          </Button>
+          <!-- The newest posts of a whole site have no end. -->
+          {#if applied}
+            <Button
+              size="sm"
+              variant="ghost"
+              icon="downloadMultiple"
+              disabled={loading}
+              onclick={loadAll}
+            >
+              {t('creator.loadAll')}
+            </Button>
+          {/if}
+        {/if}
       </div>
     {/if}
   {/if}
@@ -232,8 +317,12 @@
        filters chosen in it stay. -->
   <DownloadBar
     filters={found ? 'posts' : 'files'}
-    label={found ? t('listing.downloadAll') : t('selection.download', { count: selected.size })}
-    disabled={!found && selected.size === 0}
+    label={found
+      ? t('listing.downloadAll')
+      : matching
+        ? t('creator.downloadMatching')
+        : t('selection.download', { count: selected.size })}
+    disabled={!found && !matching && selected.size === 0}
     {busy}
     ondownload={(options) => (found ? (asked = { query: found, options }) : download(options))}
   />
@@ -248,6 +337,7 @@
       oncancel={() => (asked = null)}
     >
       <p>{t('listing.allBody', { site: siteName(site) })}</p>
+      {#if hidden.creators.length}<p>{t('listing.allHidden')}</p>{/if}
       {#if total}<p>{t('listing.allTotal', { count: total })}</p>{/if}
       <Segmented
         label={t('listing.allCount')}
@@ -290,12 +380,15 @@
   }
   .bar {
     display: flex;
+    flex-wrap: wrap;
     justify-content: space-between;
     align-items: center;
+    gap: 10px 18px;
   }
-  .bar span {
+  .pick {
     display: inline-flex;
     gap: 18px;
+    margin-left: auto;
   }
   .listing > :global(.posts) {
     margin: 0 calc(-1 * var(--pad, 0px));
@@ -310,7 +403,15 @@
   }
   .more {
     display: flex;
+    flex-wrap: wrap;
     justify-content: center;
+    align-items: center;
+    gap: 6px 18px;
+  }
+  .more span {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
   }
   @media (max-width: 760px) {
     form {

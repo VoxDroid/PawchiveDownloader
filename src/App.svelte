@@ -26,6 +26,7 @@
   import Tooltip from './ui/components/Tooltip.svelte';
   import { fitText } from './ui/actions/fitText';
   import MediaDownDialog from './ui/components/MediaDownDialog.svelte';
+  import FollowDialog from './features/browse/FollowDialog.svelte';
   import StatsPage from './features/stats/StatsPage.svelte';
   import PdfPage from './features/pdf/PdfPage.svelte';
   import ToolsPage from './features/tools/ToolsPage.svelte';
@@ -82,6 +83,8 @@
         const links = app.info!.args.filter((a) => mentionsSite(a));
         if (links.length === 1) openLink(links[0] as string);
         else if (links.length > 1) batch.show(links.join('\n'));
+        // The notification about new posts was clicked.
+        void on('open-watch', () => go('watchlist'));
         // Links copied anywhere while the clipboard watcher is on.
         void on<string>('clipboard-links', (text) => {
           const links = text.split('\n').filter(Boolean);
@@ -820,6 +823,7 @@
 <Toaster />
 <Tooltip />
 <MediaDownDialog />
+<FollowDialog />
 
 <style>
   .boot {

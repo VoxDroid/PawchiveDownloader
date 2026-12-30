@@ -739,3 +739,18 @@ test('a post without files, or still on its way, has no marks to ask for', async
   await expect(page.getByRole('option')).toHaveCount(6);
   expect(await calls(page, 'post_marks')).toEqual([]);
 });
+
+test('the creator of a post can be watched, starred and hidden from there', async ({ page }) => {
+  await show(page);
+  // Watched and starred already in the demo's lists.
+  await page.getByRole('button', { name: 'Stop watching 48151623' }).click();
+  await page
+    .getByRole('dialog', { name: 'Stop watching 48151623?' })
+    .getByRole('button', { name: 'Remove' })
+    .click();
+  await page.getByRole('button', { name: 'Watch 48151623' }).click();
+  await expect(page.getByRole('button', { name: 'Stop watching 48151623' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Remove 48151623 from favorites' })).toBeVisible();
+  await page.getByRole('button', { name: 'Hide 48151623 from lists' }).click();
+  await expect(page.getByRole('button', { name: 'Show 48151623 in lists again' })).toBeVisible();
+});

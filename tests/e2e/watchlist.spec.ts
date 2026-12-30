@@ -1,5 +1,5 @@
 import { expect, test, type Page } from './test';
-import { answer, calls, emit, late, pick, usual } from './demo';
+import { answer, calls, emit, late, menu, pick, usual } from './demo';
 import { clickTwice, last, open, saved, times, toast } from './pages';
 
 const card = (page: Page, name: string) => page.getByRole('article').filter({ hasText: name });
@@ -187,7 +187,9 @@ test('a link that cannot be read or saved adds nothing', async ({ page }) => {
   await usual(page, 'parse_links');
   await linkField(page).fill('https://example.com/');
   await button(page, 'Watch').click();
-  await expect(toast(page, 'That is not a Pawchive, Kemono or Coomer creator or post link')).toBeVisible();
+  await expect(
+    toast(page, 'That is not a Pawchive, Kemono or Coomer creator or post link'),
+  ).toBeVisible();
   await expect(page.getByRole('article')).toHaveCount(2);
 });
 
@@ -437,6 +439,7 @@ test.describe('download options for one creator', () => {
         downloadDir: 'D:\\Aster',
         mode: 'zip',
         filter: expect.objectContaining({ keywords: ['sketch'] }),
+        categories: null,
       },
     });
     await expect(options(page, 'Aster Vale')).toHaveAttribute('aria-pressed', 'true');
@@ -455,8 +458,53 @@ test.describe('download options for one creator', () => {
     await expect(dialog(page)).toHaveCount(0);
     expect(await last(page, 'set_watch_options')).toEqual({
       key: 'fanbox:90210',
-      options: { downloadDir: null, mode: null, filter: null },
+      options: { downloadDir: null, mode: null, filter: null, categories: null },
     });
+  });
+
+  test('a creator can be kept to some kinds of files', async ({ page }) => {
+    await open(page, '/#watchlist', 'Watchlist');
+    await options(page, 'Aster Vale').click();
+    const kind = (name: string) =>
+      dialog(page).getByRole('group', { name: 'Only these kinds of files' }).getByRole('button', {
+        name,
+      });
+    await kind('Videos').click();
+    await kind('Images').click();
+    await kind('Archives').click();
+    await kind('Archives').click();
+    await expect(kind('Videos')).toHaveAttribute('aria-pressed', 'true');
+    await dialog(page).getByRole('button', { name: 'Save' }).click();
+    await expect(dialog(page)).toHaveCount(0);
+    expect(await last(page, 'set_watch_options')).toMatchObject({
+      options: { categories: ['image', 'video'] },
+    });
+    await options(page, 'Aster Vale').click();
+    await expect(kind('Images')).toHaveAttribute('aria-pressed', 'true');
+    await expect(kind('Audio')).toHaveAttribute('aria-pressed', 'false');
+  });
+
+  test('posts from a day on are taken as new again', async ({ page }) => {
+    await open(page, '/#watchlist', 'Watchlist');
+    await options(page, 'Aster Vale').click();
+    const look = dialog(page).getByRole('button', { name: 'Look' });
+    await expect(look).toBeDisabled();
+    await dialog(page).getByRole('button', { name: 'From this day' }).click();
+    await page.getByRole('button', { name: 'Today' }).click();
+    await answer(page, { check_watch_since: { value: { found: 3, more: true } } });
+    const read = await times(page, 'list_watch');
+    await look.click();
+    await expect(toast(page, '3 posts are new again')).toBeVisible();
+    await expect(toast(page, 'There are more posts since that day.')).toBeVisible();
+    expect(await last(page, 'check_watch_since')).toMatchObject({ key: 'patreon:48151623' });
+    await expect.poll(() => times(page, 'list_watch')).toBeGreaterThan(read);
+    await answer(page, { check_watch_since: { value: { found: 0, more: false } } });
+    await look.click();
+    await expect(toast(page, '0 posts are new again')).toBeVisible();
+    await answer(page, { check_watch_since: { fail: 'timed out' } });
+    await look.click();
+    await expect(toast(page, 'The server took too long to answer')).toBeVisible();
+    await expect(look).toBeEnabled();
   });
 
   test('closing saves nothing and forgets the edits', async ({ page }) => {
@@ -550,4 +598,121 @@ test('what the browser extension changes shows at once', async ({ page }) => {
   await answer(page, { list_watch: { value: [entry('Zed')] } });
   await emit(page, 'lists', null);
   await expect(names(page)).toHaveText(['Zed']);
+});
+
+test('a very long list is drawn in batches as its end comes into view', async ({ page }) => {
+  const many = Array.from({ length: 130 }, (_, i) =>
+    entry(`Creator ${String(i + 1).padStart(3, '0')}`),
+  );
+  await answer(page, { list_watch: { value: many } });
+  await open(page, '/#watchlist', 'Watchlist');
+  await expect(names(page)).toHaveCount(50);
+  await page.getByRole('button', { name: 'Show more (80 left)' }).press('Enter');
+  await expect(names(page)).toHaveCount(100);
+  await page.getByRole('button', { name: /^Show more/ }).scrollIntoViewIfNeeded();
+  await expect(names(page)).toHaveCount(130);
+  await expect(page.getByRole('button', { name: /^Show more/ })).toHaveCount(0);
+  // Every creator is found by name, drawn or not.
+  await page.reload();
+  await answer(page, { list_watch: { value: many } });
+  await menu(page, 'help');
+  await menu(page, 'watchlist');
+  const search = page.getByRole('searchbox', { name: 'Search your watchlist' });
+  await search.fill('creator 129');
+  await expect(names(page)).toHaveText(['Creator 129']);
+});
+
+test.describe('everything new at once', () => {
+  // (The dialog's button says the same, also while it fades.)
+  const bar = (page: Page, name: string) => page.locator('.all-new').getByRole('button', { name });
+  const all = (page: Page) => bar(page, 'Download all new');
+  const seen = (page: Page) => bar(page, 'Mark all seen');
+  const asked = (page: Page, name: string) => page.getByRole('dialog', { name });
+
+  test('is downloaded or marked as seen, after asking', async ({ page }) => {
+    await open(page, '/#watchlist', 'Watchlist');
+    await expect(page.getByText('2 new posts', { exact: true })).toBeVisible();
+    await all(page).click();
+    const download = asked(page, 'Download 2 new posts?');
+    await expect(download).toContainText('From 1 creator.');
+    await download.getByRole('button', { name: 'Cancel' }).click();
+    expect(await times(page, 'queue_watch_all')).toBe(0);
+    await all(page).click();
+    await download.getByRole('button', { name: 'Download all new' }).click();
+    await expect(toast(page, 'Added 2 posts to the queue')).toBeVisible();
+    expect(await last(page, 'queue_watch_all')).toEqual({
+      seen: { 'patreon:48151623': ['175580201', '175580218'] },
+    });
+    await seen(page).click();
+    const mark = asked(page, 'Mark 2 new posts as seen?');
+    await expect(mark).toContainText('Nothing is downloaded or deleted.');
+    await mark.getByRole('button', { name: 'Mark all seen' }).click();
+    await expect(seen(page)).toHaveCount(0);
+    await expect(card(page, 'Aster Vale')).not.toContainText('2 new');
+  });
+
+  test('says when it cannot be done, or nothing was left to queue', async ({ page }) => {
+    await open(page, '/#watchlist', 'Watchlist');
+    await answer(page, { queue_watch_all: { value: 0 } });
+    await all(page).click();
+    await asked(page, 'Download 2 new posts?')
+      .getByRole('button', { name: /^Download/ })
+      .click();
+    await expect.poll(() => times(page, 'queue_watch_all')).toBe(1);
+    await expect(page.locator('.toast')).toHaveCount(0);
+    await answer(page, { mark_watch_seen_all: { fail: 'the disk is full' } });
+    await seen(page).click();
+    await asked(page, 'Mark 2 new posts as seen?').getByRole('button', { name: /^Mark/ }).click();
+    await expect(toast(page, 'The disk is full.')).toBeVisible();
+    await expect(seen(page)).toBeEnabled();
+  });
+});
+
+test('single new posts are picked to download or to mark as seen', async ({ page }) => {
+  await open(page, '/#watchlist', 'Watchlist');
+  const aster = card(page, 'Aster Vale');
+  await aster.getByRole('button', { name: 'Show new posts' }).click();
+  const harbor = aster.getByRole('checkbox', { name: 'Select Timelapse: Harbor at Dawn' });
+  const download = aster.getByRole('button', { name: /^Download \d+ posts?$/ });
+  const mark = aster.getByRole('button', { name: 'Mark selected as seen' });
+  await expect(download).toBeDisabled();
+  await expect(mark).toBeDisabled();
+  await aster.getByRole('button', { name: 'Select all' }).click();
+  await expect(download).toHaveText('Download 2 posts');
+  await aster.getByRole('button', { name: 'Select none' }).click();
+  await harbor.press(' ');
+  await harbor.press(' ');
+  await harbor.click();
+  await answer(page, { queue_watch_new: { fail: 'the disk is full' } });
+  await download.click();
+  await expect(toast(page, 'Could not start the download: The disk is full.')).toBeVisible();
+  await answer(page, { queue_watch_new: { value: null } });
+  await download.click();
+  await expect.poll(() => times(page, 'queue_watch_new')).toBe(2);
+  await usual(page, 'queue_watch_new');
+  await harbor.click();
+  await download.click();
+  await expect(toast(page, 'Added 1 post to the queue')).toBeVisible();
+  expect(await last(page, 'queue_watch_new')).toEqual({
+    key: 'patreon:48151623',
+    ids: ['175580218'],
+  });
+  await harbor.click();
+  await answer(page, { mark_watch_seen: { fail: 'permission denied' } });
+  await mark.click();
+  await expect(toast(page, 'The folder does not take files.')).toBeVisible();
+  await usual(page, 'mark_watch_seen');
+  await mark.click();
+  await expect
+    .poll(() => last(page, 'mark_watch_seen'))
+    .toEqual({
+      key: 'patreon:48151623',
+      ids: ['175580218'],
+    });
+});
+
+test('a clicked notification about new posts opens the watchlist', async ({ page }) => {
+  await open(page, '/#help', 'Help');
+  await emit(page, 'open-watch', null);
+  await expect(page).toHaveURL(/#watchlist$/);
 });

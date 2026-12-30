@@ -8,6 +8,22 @@ All notable changes to Pawchive Downloader. The format follows
 
 ### Added
 
+- **A faster watchlist**: a check asks less (about posts added late only once a
+  day per creator) and looks at two creators at a time, never more often than
+  before allows. Downloads and the pages you open go first.
+- On the watchlist: download all new posts or mark them all seen, pick single new
+  posts, keep a creator to some kinds of files, and show the posts from a day on
+  as new again.
+- **Hide creators** from the creator search, recent posts and post searches.
+  Settings lists them to bring them back.
+- The creator search looks through all three sites at once, loads more than the
+  first 120, and watches, stars or hides creators from the results. Post pages and
+  Favorites have these buttons too.
+- A star on a tag's page keeps only that tag. Exported favorites keep their notes.
+- Recent posts and site searches can be filtered like a creator's posts, and a
+  search can load all its results.
+- A click on the new-posts notification opens the watchlist (computers; on Windows
+  while the notification is on screen).
 - **The Library keeps its list.** It is there at once when you come back, also after
   a restart, while the app looks at your folders behind it. After a download only
   the folders it saved in are read again.
@@ -40,6 +56,15 @@ All notable changes to Pawchive Downloader. The format follows
 
 ### Fixed
 
+- The watchlist downloaded posts that your rules in Settings say to skip.
+- A large watchlist took long to open.
+- A long watchlist check halved the speed at which downloads looked up their posts.
+- A favorite tag from the browser extension's list became the whole creator, and
+  plain lists of links gave imported favorites numbers instead of names.
+- Links to a creator's other pages, or to the list of creators, were refused.
+- A dropped or shared link of another site did nothing; the app says so now.
+- Kemono and Coomer were not named where their links are accepted or their
+  creators searched.
 - "Download them again" forgot the missing files before it looked at the folder, so
   with a drive unplugged the record of them was lost. The folders are checked first.
 - With its drive unplugged the Library said it was empty. It says now which folder

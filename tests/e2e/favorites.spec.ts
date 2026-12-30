@@ -126,7 +126,9 @@ test('a link that is there already, or none at all, adds nothing', async ({ page
   await expect(linkField(page)).toHaveValue('');
   await linkField(page).fill('https://example.com/nothing');
   await add(page).click();
-  await expect(toast(page, 'No Pawchive, Kemono or Coomer post or creator links found.')).toBeVisible();
+  await expect(
+    toast(page, 'No Pawchive, Kemono or Coomer post or creator links found.'),
+  ).toBeVisible();
   await expect(linkField(page)).toHaveValue('https://example.com/nothing');
   expect(await times(page, 'add_favorite')).toBe(0);
 
@@ -294,4 +296,70 @@ test('favorites the browser extension adds show at once', async ({ page }) => {
   await emit(page, 'lists', null);
   await expect(rows(page)).toHaveCount(1);
   await expect(rows(page)).toContainText('From the browser');
+});
+
+test('a creator is watched from the list, and a starred post watches its creator', async ({
+  page,
+}) => {
+  const aster = row(page, 'Landscapes, weekly process videos');
+  // Followed already, with new posts: stopping asks first.
+  await aster.getByRole('button', { name: 'Stop watching Aster Vale' }).click();
+  const asked = page.getByRole('dialog', { name: 'Stop watching Aster Vale?' });
+  await asked.getByRole('button', { name: 'Cancel' }).click();
+  expect(await calls(page, 'remove_watch')).toEqual([]);
+  await aster.getByRole('button', { name: 'Stop watching Aster Vale' }).click();
+  await asked.getByRole('button', { name: 'Remove' }).click();
+  await expect(aster.getByRole('button', { name: 'Watch Aster Vale' })).toBeVisible();
+  expect(await last(page, 'remove_watch')).toEqual({ keys: ['patreon:48151623'] });
+  const brush = row(page, 'Brush Pack v3');
+  await brush.getByRole('button', { name: 'Watch Lumen Studio' }).click();
+  await expect(toast(page, 'Watching Lumen Studio')).toBeVisible();
+  await expect(brush.getByRole('button', { name: 'Stop watching Lumen Studio' })).toBeVisible();
+  // Nothing of its own yet: it goes without a question.
+  await brush.getByRole('button', { name: 'Stop watching Lumen Studio' }).click();
+  await expect(brush.getByRole('button', { name: 'Watch Lumen Studio' })).toBeVisible();
+  await answer(page, { add_watch: { fail: 'the disk is full' } });
+  await brush.getByRole('button', { name: 'Watch Lumen Studio' }).click();
+  await expect(toast(page, 'The disk is full.')).toBeVisible();
+  await expect(brush.getByRole('button', { name: 'Watch Lumen Studio' })).toBeVisible();
+});
+
+test('a starred post without its creator name is watched under the name', async ({ page }) => {
+  const nameless = {
+    key: 'p:patreon:777001:2',
+    kind: 'post',
+    service: 'patreon',
+    creatorId: '777001',
+    postId: '2',
+    title: 'Sketches',
+    creatorName: null,
+    note: '',
+    addedAt: 0,
+    lastDownloadedAt: null,
+  };
+  await answer(page, { list_favorites: { value: [nameless] } });
+  await page.reload();
+  await row(page, 'Sketches').getByRole('button', { name: 'Watch 777001' }).click();
+  await expect(toast(page, 'Watching Lumen Studio')).toBeVisible();
+  expect(await last(page, 'add_watch')).toMatchObject({ name: 'Lumen Studio' });
+});
+
+test('a star on a tag keeps to the tag', async ({ page }) => {
+  await linkField(page).fill(`${SITE}/patreon/user/777001?tag=ink`);
+  await add(page).click();
+  await expect(toast(page, 'Added 1 favorite')).toBeVisible();
+  expect(await last(page, 'add_favorite')).toMatchObject({
+    input: { creatorId: '777001', tag: 'ink' },
+  });
+  const tagged = row(page, 'Posts tagged #ink');
+  await expect(tagged).toContainText('Lumen Studio');
+  // Found by its tag, and watched as that tag.
+  await page.getByRole('textbox', { name: 'Search', exact: true }).fill('ink');
+  await expect(tagged).toBeVisible();
+  await tagged.getByRole('button', { name: 'Watch Lumen Studio' }).click();
+  expect(await last(page, 'add_watch')).toMatchObject({ tag: 'ink' });
+  // The same link again is there already.
+  await linkField(page).fill(`${SITE}/patreon/user/777001?tag=Ink`);
+  await add(page).click();
+  await expect(toast(page, 'already')).toBeVisible();
 });

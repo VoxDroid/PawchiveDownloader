@@ -50,7 +50,7 @@ test.describe('the start of Browse', () => {
     await page.goto('/?layout=standard');
     const way = (name: string) => page.locator('.ways button').filter({ hasText: name });
     await way('Find creators').click();
-    await expect(now(page)).toHaveText('Creators on Pawchive');
+    await expect(now(page)).toHaveText('Creators on all sites');
     await page.keyboard.press('Alt+ArrowLeft');
     await way('Recent posts').click();
     await expect(now(page)).toHaveText('Recent posts');
@@ -110,7 +110,7 @@ test.describe('the start of Browse', () => {
     await page.goto('/?layout=simple');
     const ways = page.locator('.ways button');
     await ways.filter({ hasText: 'Find creators' }).click();
-    await expect(page.getByText('Creators on Pawchive')).toBeVisible();
+    await expect(page.getByText('Creators on all sites')).toBeVisible();
     // The link field is at the start only, so its keys go there.
     await page.keyboard.press('Control+l');
     await expect(field(page)).toBeFocused();
@@ -140,7 +140,9 @@ test.describe('the link field', () => {
       await field(page).fill('');
       await expect(page.locator('.linkbar.invalid')).toHaveCount(0);
     }
-    await expect(page.getByText('That is not a Pawchive, Kemono or Coomer link').first()).toBeVisible();
+    await expect(
+      page.getByText('That is not a Pawchive, Kemono or Coomer link').first(),
+    ).toBeVisible();
     await expect(home(page)).toBeVisible();
   });
 
@@ -371,6 +373,14 @@ test('pages without a name of their own are called by what they are', async ({ p
   await page.getByRole('button', { name: /^Find creators/ }).click();
   await open(page, CREATOR);
   await expect(page.locator('.trail')).toContainText('Find creators');
+});
+
+test('the address of a list of creators opens the search for that site', async ({ page }) => {
+  await page.goto('/?layout=standard');
+  await open(page, 'https://kemono.cr/artists?q=moss');
+  const search = page.locator('section.search');
+  await expect(search.getByRole('heading')).toHaveText('Creators matching "moss"');
+  await expect(search.getByRole('radio', { name: 'Kemono' })).toBeChecked();
 });
 
 test.describe('the batch', () => {

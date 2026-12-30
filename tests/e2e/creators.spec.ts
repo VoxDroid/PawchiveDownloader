@@ -95,10 +95,15 @@ test.describe('a creator', () => {
     await show(page, { get_creator: { patch: { watched: false, favorite: false } } });
     const hero = page.locator('.hero-actions');
     await hero.getByRole('button', { name: 'Watch', exact: true }).click();
+    // With new posts waiting, stopping asks first.
     await hero.getByRole('button', { name: 'Watching' }).click();
+    const asked = page.getByRole('dialog');
+    await asked.getByRole('button', { name: 'Remove' }).click();
     await expect(hero.getByRole('button', { name: 'Watch', exact: true })).toBeVisible();
     await hero.getByRole('button', { name: 'Add to favorites' }).click();
     await hero.getByRole('button', { name: 'Remove from favorites' }).click();
+    // It has a note: that is asked about, too.
+    await asked.getByRole('button', { name: 'Remove' }).click();
     await expect(hero.getByRole('button', { name: 'Add to favorites' })).toBeVisible();
     expect(await calls(page, 'remove_watch')).toHaveLength(1);
     expect(await calls(page, 'remove_favorites')).toEqual([{ keys: ['c:patreon:48151623'] }]);
@@ -857,6 +862,65 @@ test.describe('the recent posts', () => {
     await expect(page.getByRole('button', { name: 'Load 50 more' })).toHaveCount(0);
   });
 
+  test('can be narrowed, and then only those are picked or downloaded', async ({ page }) => {
+    await recent(page, {
+      get_settings: { patch: { postView: 'list' } },
+      get_recent_posts: { value: { posts: POSTS, downloaded: ['502'], full: false } },
+    });
+    await expect(page.getByRole('option')).toHaveCount(POSTS.length);
+    await list(page)
+      .getByRole('button', { name: /^Filters/ })
+      .click();
+    await list(page).getByRole('button', { name: 'Only posts with files' }).click();
+    await list(page)
+      .getByRole('button', { name: /^Hide downloaded/ })
+      .click();
+    await expect(page.getByRole('option')).toHaveCount(3);
+    await expect(list(page).locator('.bar > .mono-num')).toHaveText(`3 of ${POSTS.length} loaded`);
+    await list(page).getByRole('textbox', { name: 'Filter by title or ID' }).fill('alp');
+    await expect(page.getByRole('option')).toHaveCount(1);
+    await page
+      .locator('footer.bar')
+      .getByRole('button', { name: 'Download matching posts' })
+      .click();
+    await expect
+      .poll(() => queued(page))
+      .toMatchObject([{ kind: 'refs', refs: [{ postId: '501' }] }]);
+    await list(page).getByRole('textbox', { name: 'Filter by title or ID' }).fill('no such post');
+    await expect(go(page)).toBeDisabled();
+    await expect(list(page).getByText('No posts match')).toBeVisible();
+    await list(page).getByRole('textbox', { name: 'Filter by title or ID' }).fill('');
+    await list(page).getByRole('button', { name: 'Select all' }).click();
+    await expect(go(page)).toHaveText('Download 3 posts');
+  });
+
+  test('that a search finds can all be loaded, and stopped on the way', async ({ page }) => {
+    await recent(page, { get_settings: { patch: { postView: 'list' } } });
+    await expect(page.getByRole('option').first()).toBeVisible();
+    // The newest posts of a whole site have no end.
+    await expect(list(page).getByRole('button', { name: 'Load all' })).toHaveCount(0);
+    const full = (id: string) => ({
+      value: { posts: [{ ...POSTS[0], id }], downloaded: [], full: true },
+    });
+    await answer(page, { get_recent_posts: full('901') });
+    const search = list(page).getByRole('textbox', { name: 'Search all posts' });
+    await search.fill('fog');
+    await search.press('Enter');
+    await list(page).getByRole('button', { name: 'Load all' }).click();
+    const stop = list(page).getByRole('button', { name: 'Stop' });
+    await expect(stop).toBeVisible();
+    await stop.click();
+    await expect(list(page).getByRole('button', { name: 'Load all' })).toBeEnabled();
+    // A page that does not come ends it; the last page ends the list.
+    await answer(page, { get_recent_posts: { fail: 'timed out' } });
+    await list(page).getByRole('button', { name: 'Load all' }).click();
+    await expect(page.locator('.toast.error')).toBeVisible();
+    await expect(list(page).getByRole('button', { name: 'Load all' })).toBeEnabled();
+    await answer(page, { get_recent_posts: { value: { posts: [], downloaded: [] } } });
+    await list(page).getByRole('button', { name: 'Load all' }).click();
+    await expect(list(page).getByRole('button', { name: 'Load all' })).toHaveCount(0);
+  });
+
   test('stay when the next ones cannot be loaded, and it says so', async ({ page }) => {
     await recent(page);
     await expect(page.getByRole('option').first()).toBeVisible();
@@ -897,7 +961,7 @@ test.describe('the creator search', () => {
     await expect
       .poll(async () => (await calls(page, 'search_creators')).at(-1))
       .toMatchObject({ sort: 'name', service: 'patreon', refresh: true });
-    await results(page).getByRole('listitem').first().getByRole('button').click();
+    await results(page).getByRole('listitem').first().locator('button.row').click();
     await expect(page.getByRole('heading', { name: 'Aster Vale' })).toBeVisible();
   });
 
@@ -915,6 +979,8 @@ test.describe('the creator search', () => {
     await page.getByRole('button', { name: /^Find creators/ }).click();
     const heading = results(page).getByRole('heading');
     const hearts = results(page).getByRole('listitem').first().locator('.stat').first();
+    await expect(heading).toHaveText('Creators on all sites');
+    await results(page).getByRole('radio', { name: 'Pawchive' }).click();
     await expect(heading).toHaveText('Creators on Pawchive');
     await expect(hearts).toHaveAttribute('data-tip', 'Favorited by Pawchive users');
     const creators = [hit({ service: 'patreon@kemono' })];
@@ -926,21 +992,116 @@ test.describe('the creator search', () => {
     await expect(hearts).toHaveAttribute('data-tip', 'Favorited by Kemono users');
   });
 
-  test('says how many more there are, and names services it does not know', async ({ page }) => {
-    await search(page, 'some', {
-      search_creators: {
-        value: {
-          creators: [hit(), hit({ service: 'newplace', publicId: 'some.one', updated: 1e12 })],
-          total: 5,
-          fetchedAt: null,
-          size: 10,
-        },
-      },
+  test('loads more of them, and names services it does not know', async ({ page }) => {
+    const creators = [
+      hit(),
+      hit({ id: '10', service: 'newplace@kemono', publicId: 'some.one', updated: 1e12 }),
+    ];
+    const found = (value: object) => ({
+      value: { creators, total: 5, fetchedAt: null, size: 10, ...value },
     });
-    await expect(results(page)).toContainText('3 more match');
-    await expect(results(page)).toContainText('newplace');
+    await search(page, 'some', { search_creators: found({}) });
+    await expect(results(page)).toContainText('newplace / Kemono');
     await expect(results(page)).toContainText('some.one');
     await expect(results(page)).not.toContainText('list of');
+    const more = results(page).getByRole('button', { name: 'Load more (3 left)' });
+    await answer(page, { search_creators: { fail: 'timed out' } });
+    await more.click();
+    await expect(page.locator('.toast.error')).toBeVisible();
+    // One shown already comes again: it is listed once.
+    const next = [hit({ id: '10', service: 'newplace@kemono' }), hit({ id: '11', name: 'Else' })];
+    await answer(page, { search_creators: found({ creators: next }) });
+    await more.click();
+    await expect(results(page).getByRole('listitem')).toHaveCount(3);
+    expect((await calls(page, 'search_creators')).at(-1)).toMatchObject({ offset: 2, all: true });
+    // Nothing new: there is no more, whatever was counted before.
+    await answer(page, { search_creators: found({ creators: [] }) });
+    await results(page).getByRole('button', { name: 'Load more (2 left)' }).click();
+    await expect(results(page).getByRole('button', { name: /^Load more/ })).toHaveCount(0);
+  });
+
+  test('a page of more that comes late, after another search, is dropped', async ({ page }) => {
+    const found = (name: string, total: number) => ({
+      value: { creators: [hit({ name })], total, fetchedAt: null, size: 9 },
+    });
+    await search(page, 'some', { search_creators: found('First', 3) });
+    const names = results(page).getByRole('listitem');
+    await expect(names).toContainText(['First']);
+    let come = await late(page, 'search_creators', found('Stray', 3));
+    await results(page)
+      .getByRole('button', { name: /^Load more/ })
+      .click();
+    await answer(page, { search_creators: found('Second', 3) });
+    await results(page).getByRole('combobox', { name: 'Order' }).selectOption('name');
+    await expect(names).toContainText(['Second']);
+    await come();
+    await expect(names).toHaveCount(1);
+    come = await late(page, 'search_creators', { fail: 'timed out' });
+    await results(page)
+      .getByRole('button', { name: /^Load more/ })
+      .click();
+    await answer(page, { search_creators: found('Third', 1) });
+    await results(page).getByRole('combobox', { name: 'Order' }).selectOption('relevance');
+    await expect(names).toContainText(['Third']);
+    await come();
+    await expect(page.locator('.toast.error')).toHaveCount(0);
+  });
+
+  test('keeps the site picked, and names the lists it could not load', async ({ page }) => {
+    await search(page, 'aster', {
+      search_creators: {
+        value: { creators: [hit()], total: 1, fetchedAt: 0, size: 1, failed: ['kemono', 'coomer'] },
+      },
+    });
+    await expect(results(page).getByRole('status')).toContainText('Kemono, Coomer');
+    await results(page).getByRole('radio', { name: 'Kemono' }).click();
+    await expect
+      .poll(async () => (await calls(page, 'search_creators')).at(-1))
+      .toMatchObject({ site: 'kemono' });
+    await page.reload();
+    await page.locator('.linkbar input').fill('aster');
+    await page.locator('.linkbar input').press('Enter');
+    await expect(results(page).getByRole('radio', { name: 'Kemono' })).toBeChecked();
+  });
+
+  test('a creator is watched, starred and hidden from the results', async ({ page }) => {
+    await search(page, 'a');
+    const rows = results(page).getByRole('listitem');
+    await expect(rows.first()).toBeVisible();
+    const count = await rows.count();
+    const moss = rows.filter({ hasText: 'Moss and Marrow' });
+    await moss.getByRole('button', { name: 'Add Moss and Marrow to favorites' }).click();
+    await expect(
+      moss.getByRole('button', { name: 'Remove Moss and Marrow from favorites' }),
+    ).toBeVisible();
+    expect((await calls(page, 'add_favorite')).at(-1)).toMatchObject({
+      input: { creatorId: '90210', title: 'Moss and Marrow' },
+    });
+    await moss.getByRole('button', { name: 'Remove Moss and Marrow from favorites' }).click();
+    await expect(
+      moss.getByRole('button', { name: 'Add Moss and Marrow to favorites' }),
+    ).toBeVisible();
+    // Watched already: it stops without a word, having nothing of its own.
+    const quiet = rows.filter({ hasText: 'Aster Vale' });
+    await quiet.getByRole('button', { name: 'Stop watching Aster Vale' }).click();
+    await page
+      .getByRole('dialog', { name: 'Stop watching Aster Vale?' })
+      .getByRole('button', { name: 'Remove' })
+      .click();
+    await expect(quiet.getByRole('button', { name: 'Watch Aster Vale' })).toBeVisible();
+    await answer(page, { add_favorite: { fail: 'the disk is full' } });
+    await moss.getByRole('button', { name: 'Add Moss and Marrow to favorites' }).click();
+    await expect(page.locator('.toast.error')).toContainText('The disk is full.');
+
+    await moss.getByRole('button', { name: 'Hide Moss and Marrow from lists' }).click();
+    await expect(rows).toHaveCount(count - 1);
+    // Said, with a way back.
+    const told = page.locator('.toast').filter({ hasText: 'is hidden from the lists' });
+    await told.getByRole('button', { name: 'Undo' }).click();
+    await expect(rows).toHaveCount(count);
+    await answer(page, { hide_creator: { fail: 'the disk is full' } });
+    await moss.getByRole('button', { name: 'Hide Moss and Marrow from lists' }).click();
+    await expect(rows).toHaveCount(count);
   });
 
   test('shows only the last answer, however late the one before comes', async ({ page }) => {
@@ -1006,9 +1167,9 @@ test('a tag shows and downloads only the posts with it', async ({ page }) => {
   await expect(toast(page, 'Aster Vale #Fan Art')).toBeVisible();
   expect((await calls(page, 'add_watch')).at(-1)).toMatchObject({ tag: 'Fan Art' });
   await page.getByRole('button', { name: 'Watching' }).filter({ visible: true }).click();
-  expect((await calls(page, 'remove_watch')).at(-1)).toEqual({
-    keys: ['patreon:48151623?fan art'],
-  });
+  await expect
+    .poll(async () => (await calls(page, 'remove_watch')).at(-1))
+    .toEqual({ keys: ['patreon:48151623?fan art'] });
   // All of them are one button away: the page opened before is still there.
   await tagged.getByRole('button', { name: 'Show all posts' }).click();
   await expect(tagged.filter({ visible: true })).toHaveCount(0);
@@ -1153,3 +1314,71 @@ for (const size of [null, { width: 900, height: 600 }]) {
     expect(found).toEqual([]);
   });
 }
+
+test.describe('hidden creators', () => {
+  const hidden = { service: 'patreon', creatorId: '48151623', name: 'Aster Vale', at: 1 };
+
+  test('are hidden from their page, and listed in Settings to bring back', async ({ page }) => {
+    await show(page);
+    await page.getByRole('button', { name: 'Hide Aster Vale from lists' }).click();
+    await expect(page.getByText('Hidden from the search and post lists.')).toBeVisible();
+    await page.getByRole('button', { name: 'Show Aster Vale in lists again' }).click();
+    await expect(page.getByText('Hidden from the search and post lists.')).toHaveCount(0);
+    await page.getByRole('button', { name: 'Hide Aster Vale from lists' }).click();
+    await expect(page.getByText('Hidden from the search and post lists.')).toBeVisible();
+    await menu(page, 'settings');
+    const section = page.locator('#s-hidden');
+    await expect(section.getByRole('listitem')).toContainText('Aster Vale');
+    await answer(page, { show_creator: { fail: 'the disk is full' } });
+    await section.getByRole('button', { name: /^Show again/ }).click();
+    await expect(page.locator('.toast.error')).toBeVisible();
+    await usual(page, 'show_creator');
+    await section.getByRole('button', { name: /^Show again/ }).click();
+    await expect(section).toContainText('No creator is hidden.');
+  });
+
+  test('have no posts in the lists, and none downloaded from them', async ({ page }) => {
+    const other = { ...POSTS[0], id: '600', creatorId: '90210', service: 'fanbox', title: 'Echo' };
+    await answer(page, {
+      list_hidden: { value: [hidden] },
+      get_recent_posts: { value: { posts: [...POSTS, other], downloaded: [], full: false } },
+      get_settings: { patch: { postView: 'list' } },
+    });
+    await page.goto('/');
+    await page.locator('.linkbar input').fill('https://pawchive.pw/posts?q=a');
+    await page.locator('.linkbar input').press('Enter');
+    const list = page.locator('section.listing');
+    await expect(page.getByRole('option')).toHaveCount(1);
+    await expect(list).toContainText('5 posts of hidden creators are left out');
+    await list.getByRole('button', { name: 'Select all' }).click();
+    await page
+      .locator('footer.bar')
+      .getByRole('button', { name: /^Download 1 post/ })
+      .click();
+    await expect.poll(() => queued(page)).toMatchObject([{ refs: [{ postId: '600' }] }]);
+    // What the search finds is downloaded whoever made it, which it says.
+    await page.getByRole('button', { name: 'Download the results', exact: true }).click();
+    await expect(page.getByRole('dialog')).toContainText(
+      'This also takes posts of creators you have hidden.',
+    );
+  });
+
+  test('are not named as other accounts', async ({ page }) => {
+    const moss = { service: 'fanbox', creatorId: '90210', name: 'Moss', at: 1 };
+    await show(page, { list_hidden: { value: [moss] } });
+    await expect(page.getByRole('heading', { name: 'Aster Vale' })).toBeVisible();
+    await expect(page.locator('.linked')).toHaveCount(0);
+  });
+
+  test('a star with a note is not removed without asking', async ({ page }) => {
+    await show(page);
+    await page.getByRole('button', { name: 'Remove from favorites' }).click();
+    const asked = page.getByRole('dialog', { name: 'Remove 1 favorite?' });
+    await asked.getByRole('button', { name: 'Cancel' }).click();
+    expect(await calls(page, 'remove_favorites')).toEqual([]);
+    await expect(page.getByRole('button', { name: 'Remove from favorites' })).toBeVisible();
+    await page.getByRole('button', { name: 'Remove from favorites' }).click();
+    await asked.getByRole('button', { name: 'Remove' }).click();
+    await expect(page.getByRole('button', { name: 'Add to favorites' })).toBeVisible();
+  });
+});
