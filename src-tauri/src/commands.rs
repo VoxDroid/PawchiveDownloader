@@ -1086,6 +1086,9 @@ pub fn import_backup<Rt: Runtime>(
                 w.options.download_dir = None;
             }
             if !entries.iter().any(|e| e.key == w.key) {
+                // Put on the list now: a stop that waited in the browser
+                // since before the restore does not take it off again.
+                w.added_at = now_ms();
                 entries.push(w);
                 report.watch += 1;
             }
@@ -1633,8 +1636,7 @@ pub fn add_watch(
 
 #[tauri::command(async)]
 pub fn remove_watch(core: State<'_, Core_>, keys: Vec<String>) -> R<()> {
-    core.watcher
-        .update(|entries| entries.retain(|e| !keys.contains(&e.key)))
+    core.watcher.remove(&keys)
 }
 
 #[tauri::command(async)]
@@ -2951,6 +2953,9 @@ mod tests {
             .unwrap();
         let args = json!({ "service": "patreon@kemono", "creatorId": "1", "name": "Aster" });
         rig.ok("add_watch", args);
+        let watcher = &rig.core.watcher;
+        watcher.update(|entries| entries[0].added_at = 1).unwrap();
+        let waited = Some(now_ms() - 1);
         let star = json!({ "service": "patreon@kemono", "creatorId": "1", "title": "Aster" });
         rig.ok("add_favorite", json!({ "input": star }));
         let library = rusqlite::Connection::open(rig.core.data_dir.join("library.db")).unwrap();
@@ -2976,6 +2981,12 @@ mod tests {
         }
         rig.ok("move_creators", go);
         assert_eq!(rig.ok("list_watch", json!({}))[0]["key"], "patreon:1");
+        // Neither a stop nor a watch that waited in the browser since before
+        // undoes the move.
+        assert_eq!(watcher.set_aside("patreon:1", waited), Ok(false));
+        let old = watcher.add_chosen("patreon@kemono", "1", None, "Aster", waited);
+        assert_eq!(old, Ok(false));
+        assert_eq!(len(&rig.ok("list_watch", json!({}))), 1);
     }
 
     #[test]
@@ -3490,6 +3501,7 @@ mod tests {
         let proxy = json!({ "mode": "custom", "url": "http://127.0.0.1:8123" });
         backup["settings"]["proxy"] = proxy.clone();
         backup["watch"][0]["options"]["downloadDir"] = json!(text(&new.dir.path().join("a-file")));
+        backup["watch"][0]["addedAt"] = json!(1);
         // An entry that is in it twice counts once.
         for list in ["favorites", "history"] {
             let first = backup[list][0].clone();
@@ -3500,6 +3512,7 @@ mod tests {
         // (The test rig itself connects directly.)
         new.core.settings.write().proxy = Default::default();
         let announced = events(&new.app, "settings");
+        let waited = Some(now_ms() - 1);
         let report = new.ok("import_backup", json!({ "path": text(&file) }));
         let counted = |watch: u32, favorites: u32, history: u32| {
             json!({ "watch": watch, "favorites": favorites, "history": history,
@@ -3509,6 +3522,9 @@ mod tests {
         assert_eq!(announced.try_recv().unwrap()["theme"], "plum");
         assert_eq!(new.core.settings().download_dir, text(&new.out()));
         assert_eq!(new.core.watcher.list()[0].options.download_dir, None);
+        // A stop that waited in the browser since before the restore.
+        let stopped = new.core.watcher.set_aside("patreon:7", waited);
+        assert_eq!(stopped, Ok(false));
         assert_eq!(new.core.store.list_favorites()[0].title, "Aster");
         let history = new.core.store.list_history();
         assert_eq!(history[0].id, "h1");

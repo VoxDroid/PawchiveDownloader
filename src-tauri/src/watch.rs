@@ -1,12 +1,13 @@
 //! The watchlist: followed creators are checked for new posts on a schedule.
 //! New posts raise a notification and can be queued automatically.
 
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
 use parking_lot::{Mutex, RwLock};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
 
 use crate::jobs::engine::{now_ms, went_by, Engine};
@@ -40,6 +41,21 @@ const LATE_PAGES: u32 = 4;
 const LATE_EVERY_MS: i64 = 24 * 60 * 60 * 1000;
 /// Up to this many posts found late are downloaded without being asked.
 const LATE_AUTO: usize = 25;
+/// How long an entry taken off the list from outside the app is kept aside...
+const KEPT_MS: i64 = 30 * 24 * 60 * 60 * 1000;
+/// ...and where.
+const KEPT_KEY: &str = "watch.kept";
+/// Where it is noted when each was taken off, so that a change that waited in
+/// the browser since before does not bring it back...
+const REMOVED_KEY: &str = "watch.removed";
+/// ...for as long as the extension keeps one waiting.
+const REMOVED_MS: i64 = 90 * 24 * 60 * 60 * 1000;
+
+#[derive(Serialize, Deserialize)]
+struct Kept {
+    at: i64,
+    entry: WatchEntry,
+}
 
 /// What a look for late posts found.
 struct Late {
@@ -112,11 +128,22 @@ impl Watcher {
 
     /// Changes the watchlist under the edit lock.
     pub fn update<R>(&self, f: impl FnOnce(&mut Vec<WatchEntry>) -> R) -> Result<R, String> {
+        self.update_then(f, |_| {})
+    }
+
+    /// Like `update`. `then` runs once the change is saved, still under the
+    /// lock.
+    pub(crate) fn update_then<R>(
+        &self,
+        f: impl FnOnce(&mut Vec<WatchEntry>) -> R,
+        then: impl FnOnce(&R),
+    ) -> Result<R, String> {
         let result = {
             let _guard = self.edit.lock();
             let mut entries = self.store.read_watch()?;
             let result = f(&mut entries);
             self.store.save_watch(&entries)?;
+            then(&result);
             result
         };
         self.changed();
@@ -124,7 +151,7 @@ impl Watcher {
     }
 
     /// Follows a creator, or only their posts with a tag. False when that is
-    /// followed already.
+    /// followed already. One kept aside (see `set_aside`) comes back as it was.
     pub fn add(
         &self,
         service: &str,
@@ -132,18 +159,159 @@ impl Watcher {
         tag: Option<&str>,
         name: &str,
     ) -> Result<bool, String> {
+        self.add_chosen(service, creator_id, tag, name, None)
+    }
+
+    /// Like `add`, for a choice made outside the app at `at`: false, too, when
+    /// it was taken off the list after that.
+    pub fn add_chosen(
+        &self,
+        service: &str,
+        creator_id: &str,
+        tag: Option<&str>,
+        name: &str,
+        at: Option<i64>,
+    ) -> Result<bool, String> {
         // (New messages turn up in any channel of a server: one is followed.)
         if tag.is_none() && is_discord(service) {
             return Ok(false);
         }
         let entry = WatchEntry::new(service, creator_id, tag, name, now_ms());
+        // (A time that is still to come says nothing.)
+        let at = at.filter(|&at| at <= entry.added_at);
+        let keys = [entry.key.clone()];
+        self.update_then(
+            |entries| {
+                if entries.iter().any(|e| e.key == entry.key) {
+                    return Ok(false);
+                }
+                if let Some(at) = at {
+                    let removed = self.removed()?.get(&entry.key).copied();
+                    if removed.is_some_and(|removed| removed > at) {
+                        return Ok(false);
+                    }
+                }
+                // What cannot be read now is not nothing: a bare entry would
+                // take its place.
+                let kept = self.kept()?.into_iter().find(|k| k.entry.key == entry.key);
+                entries.push(match kept {
+                    // Put on the list now, as far as an older stop goes.
+                    // (Nothing shows or checks by this time.)
+                    Some(k) => WatchEntry {
+                        added_at: entry.added_at,
+                        ..k.entry
+                    },
+                    None => entry,
+                });
+                Ok(true)
+            },
+            |added| {
+                if *added == Ok(true) {
+                    let _ = self.forget(&keys);
+                }
+            },
+        )?
+    }
+
+    /// Stops following, asked from outside the app, where nothing could be
+    /// asked first: following it again within KEPT_MS brings back its settings
+    /// and posts. False when it is not followed, or was put on the list after
+    /// `chosen`, when the person asked for this.
+    pub fn set_aside(&self, key: &str, chosen: Option<i64>) -> Result<bool, String> {
         self.update(|entries| {
-            let new = entries.iter().all(|e| e.key != entry.key);
-            if new {
-                entries.push(entry);
+            let Some(place) = entries.iter().position(|e| e.key == key) else {
+                return Ok(false);
+            };
+            let now = now_ms();
+            let chosen = chosen.filter(|&at| at <= now);
+            if chosen.is_some_and(|at| entries[place].added_at > at) {
+                return Ok(false);
             }
-            new
-        })
+            let mut kept = self.kept()?;
+            kept.retain(|k| k.entry.key != key);
+            kept.push(Kept {
+                at: now,
+                entry: entries[place].clone(),
+            });
+            // Kept first: what cannot be kept is not taken off.
+            self.store.set(KEPT_KEY, &kept)?;
+            self.note_removed(&[key.to_string()], chosen.unwrap_or(now))?;
+            entries.remove(place);
+            Ok(true)
+        })?
+    }
+
+    /// Stops following for good, as the app's own pages do: nothing is kept.
+    pub fn remove(&self, keys: &[String]) -> Result<(), String> {
+        self.update_then(
+            |entries| {
+                let listed = entries.iter().map(|e| e.key.clone());
+                let gone: Vec<String> = listed.filter(|k| keys.contains(k)).collect();
+                entries.retain(|e| !keys.contains(&e.key));
+                gone
+            },
+            |gone| {
+                let _ = self.forget(keys);
+                let _ = self.note_removed(gone, now_ms());
+            },
+        )
+        .map(drop)
+    }
+
+    /// The entries kept aside, without those kept long enough.
+    fn kept(&self) -> Result<Vec<Kept>, String> {
+        let list: Option<Vec<serde_json::Value>> = self.store.read_value(KEPT_KEY)?;
+        let now = now_ms();
+        // One that cannot be read must not lose the others.
+        Ok(list
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|v| serde_json::from_value::<Kept>(v).ok())
+            .filter(|k| now - k.at < KEPT_MS)
+            .collect())
+    }
+
+    fn forget(&self, keys: &[String]) -> Result<(), String> {
+        let mut kept = self.kept()?;
+        let before = kept.len();
+        kept.retain(|k| !keys.contains(&k.entry.key));
+        if kept.len() < before {
+            self.store.set(KEPT_KEY, &kept)?;
+        }
+        Ok(())
+    }
+
+    /// When each was taken off the list, without those noted long enough.
+    fn removed(&self) -> Result<BTreeMap<String, i64>, String> {
+        let noted: Option<BTreeMap<String, i64>> = self.store.read_value(REMOVED_KEY)?;
+        let mut noted = noted.unwrap_or_default();
+        let now = now_ms();
+        noted.retain(|_, at| now - *at < REMOVED_MS);
+        Ok(noted)
+    }
+
+    /// Notes that these were taken off the list, by a choice made at `at`.
+    /// Call under the edit lock.
+    pub(crate) fn note_removed(&self, keys: &[String], at: i64) -> Result<(), String> {
+        let mut noted = self.removed()?;
+        noted.extend(keys.iter().map(|k| (k.clone(), at)));
+        self.store.set(REMOVED_KEY, &noted)
+    }
+
+    /// Takes out of the library what was kept or noted long enough.
+    fn tidy(&self) -> Result<(), String> {
+        let _guard = self.edit.lock();
+        let kept = self.kept()?;
+        let all: Option<Vec<serde_json::Value>> = self.store.read_value(KEPT_KEY)?;
+        if all.is_some_and(|all| all.len() > kept.len()) {
+            self.store.set(KEPT_KEY, &kept)?;
+        }
+        let noted = self.removed()?;
+        let all: Option<BTreeMap<String, i64>> = self.store.read_value(REMOVED_KEY)?;
+        if all.is_some_and(|all| all.len() > noted.len()) {
+            self.store.set(REMOVED_KEY, &noted)?;
+        }
+        Ok(())
     }
 
     /// Checks the given creators (all when None).
@@ -363,6 +531,7 @@ impl Watcher {
             _ = cancel.cancelled() => return,
         }
         loop {
+            let _ = self.tidy();
             let minutes = self.settings.read().watch_interval_minutes;
             if minutes > 0 && !self.store.list_watch().is_empty() {
                 let last: i64 = self.store.get("watch.lastRun").unwrap_or(0);
@@ -392,6 +561,9 @@ mod tests {
         rig.core.log.set_level(crate::logs::Level::Debug);
         // The site has no posts page for this creator.
         rig.core.watcher.add("patreon", "7", None, "Aster").unwrap();
+        // (A removal noted long ago: the timer takes it out.)
+        let old = serde_json::json!({ "patreon:9": 1 });
+        rig.core.store.set("watch.removed", &old).unwrap();
         rig.start();
         wait_until("the first check", || {
             rig.core
@@ -410,6 +582,8 @@ mod tests {
             .iter()
             .any(|e| e.message == "Could not check Aster"));
         assert!(rig.core.store.get::<i64>("watch.lastRun").is_some());
+        let noted = rig.core.store.get_raw("watch.removed");
+        assert_eq!(noted, Some(serde_json::json!({})));
     }
 
     /// New posts of a creator set to download by itself are queued, and not
@@ -528,6 +702,151 @@ mod tests {
         assert!(rig.core.watcher.list().is_empty());
         rig.core.store.break_reads("watch", false);
         assert_eq!(rig.core.watcher.list().len(), 1);
+    }
+
+    #[test]
+    fn what_was_kept_aside_is_not_brought_back_after_long_or_after_a_removal() {
+        let rig = rig();
+        let watcher = &rig.core.watcher;
+        let store = &rig.core.store;
+        let follow = |id: &str| watcher.add("patreon", id, None, "Aster").unwrap();
+        let auto = |key: &str| {
+            let list = watcher.list();
+            list.iter().find(|e| e.key == key).unwrap().auto_download
+        };
+        for id in ["7", "8"] {
+            follow(id);
+        }
+        watcher
+            .update(|entries| entries.iter_mut().for_each(|e| e.auto_download = true))
+            .unwrap();
+        assert_eq!(watcher.set_aside("patreon:7", None), Ok(true));
+        assert_eq!(watcher.set_aside("patreon:8", None), Ok(true));
+        assert_eq!(watcher.set_aside("patreon:8", None), Ok(false));
+
+        // Removed in the app: gone for good, also what was kept of it (a
+        // backup can bring an entry back without using what was kept).
+        let kept: serde_json::Value = store.get("watch.kept").unwrap();
+        watcher
+            .update(|entries| {
+                entries.push(serde_json::from_value(kept[0]["entry"].clone()).unwrap())
+            })
+            .unwrap();
+        watcher.remove(&["patreon:7".into()]).unwrap();
+        assert!(follow("7"));
+        assert!(!auto("patreon:7"));
+
+        // The other was not touched by that, until it was kept long enough.
+        let mut kept: serde_json::Value = store.get("watch.kept").unwrap();
+        assert_eq!(kept.as_array().unwrap().len(), 1);
+        kept[0]["at"] = (crate::jobs::engine::now_ms() - super::KEPT_MS).into();
+        store.set("watch.kept", &kept).unwrap();
+        assert!(follow("8"));
+        assert!(!auto("patreon:8"));
+    }
+
+    #[test]
+    fn nothing_is_taken_off_or_replaced_when_it_cannot_be_kept() {
+        let rig = rig();
+        let watcher = &rig.core.watcher;
+        let store = &rig.core.store;
+        watcher.add("patreon", "7", None, "Aster").unwrap();
+        watcher.add("patreon", "8", None, "Birch").unwrap();
+        watcher
+            .update(|entries| entries.iter_mut().for_each(|e| e.auto_download = true))
+            .unwrap();
+        store.refuse("kv");
+        assert!(watcher.set_aside("patreon:7", None).is_err());
+        assert_eq!(watcher.list().len(), 2);
+        store.sql("DROP TRIGGER no_INSERT_kv; DROP TRIGGER no_UPDATE_kv");
+        assert_eq!(watcher.set_aside("patreon:7", None), Ok(true));
+
+        store.break_reads("kv", true);
+        assert!(watcher.set_aside("patreon:8", None).is_err());
+        assert!(watcher.add("patreon", "7", None, "Aster").is_err());
+        assert_eq!(watcher.list().len(), 1);
+        store.break_reads("kv", false);
+        assert_eq!(watcher.add("patreon", "7", None, "Aster"), Ok(true));
+        assert!(watcher.list().iter().all(|e| e.auto_download));
+    }
+
+    /// A change can wait in the browser for weeks: what was done here since
+    /// counts.
+    #[test]
+    fn a_change_that_waited_does_not_overrule_a_newer_choice() {
+        let rig = rig();
+        let watcher = &rig.core.watcher;
+        let now = crate::jobs::engine::now_ms;
+        let add = |at: i64| {
+            let added = watcher.add_chosen("patreon", "7", None, "Aster", Some(at));
+            added.unwrap()
+        };
+        let stop = |at: Option<i64>| watcher.set_aside("patreon:7", at).unwrap();
+        let then = now() - 60_000;
+        assert!(add(then));
+        watcher.update(|e| e[0].added_at = then).unwrap();
+
+        // Put on the list after that stop was chosen: it stays.
+        assert!(!stop(Some(then - 1)));
+        assert_eq!(watcher.list().len(), 1);
+        assert!(stop(Some(then + 10)));
+        // Taken off after that watch was chosen: it stays off.
+        assert!(!add(then + 9));
+        assert!(watcher.list().is_empty());
+        assert!(add(then + 11));
+        // Brought back counts as put on now.
+        assert!(!stop(Some(then + 11)));
+
+        // The same after a removal in the app's own pages.
+        let before = now() - 1;
+        watcher.remove(&["patreon:7".into()]).unwrap();
+        assert!(!add(before));
+        assert!(add(now()));
+
+        // A time that is still to come says nothing: not noted as such.
+        assert!(stop(Some(now() + 60_000)));
+        assert!(add(now()));
+
+        // Without a time, as ever.
+        watcher.update(|e| e[0].added_at = now() + 60_000).unwrap();
+        assert!(stop(None));
+        assert!(watcher.add("patreon", "7", None, "Aster").unwrap());
+    }
+
+    /// Removals are heeded as long as the extension keeps a change waiting,
+    /// and nothing stays in the library for longer than it counts.
+    #[test]
+    fn what_was_kept_or_noted_long_enough_leaves_the_library() {
+        let rig = rig();
+        let watcher = &rig.core.watcher;
+        let store = &rig.core.store;
+        let now = crate::jobs::engine::now_ms;
+        for id in ["7", "8"] {
+            watcher.add("patreon", id, None, "Aster").unwrap();
+            watcher.set_aside(&format!("patreon:{id}"), None).unwrap();
+        }
+        let long_ago = now() - super::REMOVED_MS;
+        let mut kept: serde_json::Value = store.get("watch.kept").unwrap();
+        kept[0]["at"] = long_ago.into();
+        store.set("watch.kept", &kept).unwrap();
+        let mut noted: serde_json::Value = store.get("watch.removed").unwrap();
+        noted["patreon:7"] = long_ago.into();
+        store.set("watch.removed", &noted).unwrap();
+
+        // No longer heeded, even before it is taken out.
+        let waited = Some(long_ago - 1);
+        assert!(watcher
+            .add_chosen("patreon", "7", None, "Aster", waited)
+            .unwrap());
+        for _ in 0..2 {
+            watcher.tidy().unwrap();
+            let kept: serde_json::Value = store.get("watch.kept").unwrap();
+            assert_eq!(kept.as_array().unwrap().len(), 1);
+            assert_eq!(kept[0]["entry"]["key"], "patreon:8");
+            let noted: serde_json::Value = store.get("watch.removed").unwrap();
+            assert_eq!(noted.as_object().unwrap().len(), 1);
+            assert!(noted.get("patreon:8").is_some());
+        }
     }
 
     /// A channel of Discord gets another name, and one more its old one.

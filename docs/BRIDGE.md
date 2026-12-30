@@ -64,9 +64,9 @@ All bodies are JSON. Errors use HTTP status codes with `{ "error": "<code>" }`.
 | `POST /v1/jobs`               | a `JobRequest` (`posts`, `refs` or `creator`, as in `src-tauri/src/jobs/model.rs`) | `{ jobId, duplicate }`                                                                          |
 | `GET /v1/jobs`                |                                                                                    | `JobSummary[]`                                                                                  |
 | `POST /v1/jobs/{id}/{action}` |                                                                                    | `204` (`pause`, `resume`, `cancel`, `retry`, `redownload`)                                      |
-| `POST /v1/watch`              | `{ service, creatorId, name, tag? }`                                               | `{ added }`                                                                                     |
-| `POST /v1/unwatch`            | `{ service, creatorId, tag? }`                                                     | `{ removed }`                                                                                   |
-| `POST /v1/favorites`          | `{ favorites: [{ service, creatorId, postId, title }] }`                           | `{ added }`                                                                                     |
+| `POST /v1/watch`              | `{ service, creatorId, name, tag?, at? }`                                          | `{ added }`                                                                                     |
+| `POST /v1/unwatch`            | `{ service, creatorId, tag?, at? }`                                                | `{ removed }`                                                                                   |
+| `POST /v1/favorites`          | `{ favorites: [{ service, creatorId, postId, title }] }`                           | `{ added, skipped }`                                                                            |
 
 `features` lists what the app can do that its version does not say: `unwatch`
 (`POST /v1/unwatch`) and `favorites` (`POST /v1/favorites`). A missing or empty
@@ -77,14 +77,36 @@ list only of the app it is paired with.
 the entry for the whole creator, and entries for their tags stay; with `tag` it
 is that entry only, the tag compared without regard to case. Downloaded files,
 history and favorites are not touched. `{ removed: false }` means it was not
-watched, which is not an error.
+watched, or was put on the list after `at` (below). Neither is an error.
+
+The extension asks nothing before it unwatches, so the app keeps the entry aside
+for 30 days: watched again in that time, from the extension or in the app, it
+comes back with its folder, filter, format, automatic download and new posts.
+Removing a creator in the app itself keeps none of these. What is kept aside is
+not part of a backup.
+
+A change can wait in the extension until the app runs again, so `watch` and
+`unwatch` take an optional `at`: when the person made the choice, in whole
+milliseconds since 1970. What was chosen in the app after that counts:
+
+- `unwatch` answers `{ removed: false }` and keeps the entry when it was put on
+  the list after `at`: added, brought back, restored from a backup or moved from
+  another site.
+- `watch` answers `{ added: false }` and adds nothing when the same creator or
+  tag was taken off the list after `at`: removed or moved to another site in the
+  app, or unwatched from an extension (then the `at` of that call counts).
+
+For this the app notes which creator or tag was taken off and when, for 90 days,
+as long as the extension keeps a waiting change. The note is not part of a
+backup. Without `at`, or with one that lies in the future, neither call compares
+anything.
 
 `POST /v1/favorites` takes up to 500 entries. `postId: null` is a creator, and
 `title` is their name; otherwise it is a post. Those that are not favorites yet
 are added and counted in `added`; the ones there keep their title, note and
-dates. An entry whose service or ids are not valid is left out, `title` is cut
-at 300 characters (an empty one becomes the id), and more than 500 entries are
-refused (`413 too-many`) with none added.
+dates. An entry whose service or ids are not valid is left out and counted in
+`skipped`, `title` is cut at 300 characters (an empty one becomes the id), and
+more than 500 entries are refused (`413 too-many`) with none added.
 
 The window shows a change to the watchlist or the favorites at once.
 

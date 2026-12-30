@@ -12,8 +12,11 @@ All notable changes to Pawchive Downloader. The format follows
   Vietnamese and Thai. That makes fifteen, all of them complete: the app, its tray and
   its notifications, and the messages of the Android app.
 - **Stop watching from the browser extension**: a creator or tag you unwatch there
-  is unwatched in the app, too. Downloaded files, history and favorites stay. This
+  is unwatched in the app, too. Downloaded files, history and favorites stay, and
+  watched again within 30 days it is back with its settings and new posts. This
   needs an extension that can do it.
+- A change that waited in the browser extension while the app was closed does not
+  undo what you chose in the app since, if the extension says when you chose it.
 - **Your favorites on a site** can be added to the app's favorites from the browser
   extension. Favorites you have already are not changed.
 

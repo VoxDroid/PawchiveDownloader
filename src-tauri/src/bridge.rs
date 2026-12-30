@@ -498,6 +498,10 @@ struct WatchBody {
     tag: Option<String>,
     #[serde(default)]
     name: String,
+    /// When the person chose this in the extension, in ms since 1970. A newer
+    /// choice made in the app counts.
+    #[serde(default)]
+    at: Option<i64>,
 }
 
 /// A creator is a short site name and id; anything else is not one. Also
@@ -533,7 +537,8 @@ async fn watch(State(ctx): State<Ctx>, Json(body): Json<WatchBody>) -> Response 
     } else {
         name
     };
-    match ctx.core.watcher.add(service, creator_id, tag, &name) {
+    let watcher = &ctx.core.watcher;
+    match watcher.add_chosen(service, creator_id, tag, &name, body.at) {
         Ok(added) => {
             ctx.core.lists_changed();
             Json(serde_json::json!({ "added": added })).into_response()
@@ -543,19 +548,16 @@ async fn watch(State(ctx): State<Ctx>, Json(body): Json<WatchBody>) -> Response 
 }
 
 /// Stops watching exactly what is named: the whole creator, or one tag of
-/// theirs. Nothing else goes: no files, no history, no favorites.
+/// theirs. Nothing else goes: no files, no history, no favorites. As nobody
+/// was asked, its settings and posts are kept aside for when it is watched
+/// again.
 async fn unwatch(State(ctx): State<Ctx>, Json(body): Json<WatchBody>) -> Response {
     let (service, creator_id, tag) = match followed(&body) {
         Ok(named) => named,
         Err(why) => return error(StatusCode::BAD_REQUEST, why),
     };
     let key = watch_key(service, creator_id, tag);
-    let removed = ctx.core.watcher.update(|entries| {
-        let before = entries.len();
-        entries.retain(|e| e.key != key);
-        entries.len() < before
-    });
-    match removed {
+    match ctx.core.watcher.set_aside(&key, body.at) {
         Ok(removed) => {
             ctx.core.lists_changed();
             Json(serde_json::json!({ "removed": removed })).into_response()
@@ -601,12 +603,14 @@ fn favorite_of(entry: serde_json::Value, now: i64) -> Option<Favorite> {
 }
 
 /// Adds what is not a favorite yet; the ones there are stay as they are.
+/// `skipped` counts the entries that are none the app takes.
 async fn add_favorites(State(ctx): State<Ctx>, Json(body): Json<FavoritesBody>) -> Response {
     // Taking only the first ones would leave the rest out without a word.
     if body.favorites.len() > MAX_FAVORITES {
         return error(StatusCode::PAYLOAD_TOO_LARGE, "too-many");
     }
     let now = now_ms();
+    let sent = body.favorites.len();
     let found: Vec<Favorite> = body
         .favorites
         .into_iter()
@@ -615,7 +619,8 @@ async fn add_favorites(State(ctx): State<Ctx>, Json(body): Json<FavoritesBody>) 
     match ctx.core.store.add_favorites(&found) {
         Ok(added) => {
             ctx.core.lists_changed();
-            Json(serde_json::json!({ "added": added })).into_response()
+            let skipped = sent - found.len();
+            Json(serde_json::json!({ "added": added, "skipped": skipped })).into_response()
         }
         Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
     }
@@ -963,6 +968,69 @@ mod tests {
         assert_eq!((keys().len(), served.told()), (3, 0));
     }
 
+    /// The extension's button asks nothing: pressed twice by mistake, it must
+    /// not cost a creator's settings and new posts.
+    #[tokio::test]
+    async fn watching_again_brings_back_what_unwatching_took() {
+        let served = Served::new().await;
+        let watcher = &served.core.watcher;
+        watcher.add("patreon", "7", None, "Aster").unwrap();
+        watcher
+            .update(|entries| {
+                let entry = &mut entries[0];
+                entry.added_at = 1;
+                entry.auto_download = true;
+                entry.options.download_dir = Some("Asters own folder".into());
+                entry.options.mode = Some(crate::settings::DownloadMode::Cbz);
+                entry.options.filter = Some(Default::default());
+                entry.seen_ids = vec!["1".into()];
+                entry.new_posts = vec![crate::store::records::NewPost {
+                    id: "2".into(),
+                    title: "Not downloaded yet".into(),
+                    published: None,
+                    files: 3,
+                }];
+                entry.last_checked_at = Some(5);
+                entry.good_at = Some(5);
+            })
+            .unwrap();
+        let before = watcher.list();
+        let named = json!({ "service": "patreon", "creatorId": "7", "name": "Aster" });
+
+        assert_eq!(served.post("unwatch", &named).await.1["removed"], true);
+        assert!(watcher.list().is_empty());
+        // (Nothing there to take away: what was kept is not lost.)
+        assert_eq!(served.post("unwatch", &named).await.1["removed"], false);
+        assert_eq!(served.post("watch", &named).await.1["added"], true);
+        let mut after = watcher.list();
+        // Only since when it counts as on the list is new.
+        assert!(after[0].added_at > 1);
+        after[0].added_at = 1;
+        assert_eq!(after, before);
+    }
+
+    /// A change that waited in the extension says when it was chosen.
+    #[tokio::test]
+    async fn a_change_that_waited_in_the_extension_loses_to_a_newer_choice() {
+        let served = Served::new().await;
+        let watcher = &served.core.watcher;
+        let waited = now_ms() - 60_000;
+        watcher.add("patreon", "7", None, "Aster").unwrap();
+        let named =
+            |at: i64| json!({ "service": "patreon", "creatorId": "7", "name": "Aster", "at": at });
+
+        let answer = served.post("unwatch", &named(waited)).await;
+        assert_eq!(answer, (200, json!({ "removed": false })));
+        assert_eq!(watcher.list().len(), 1);
+        let answer = served.post("unwatch", &named(now_ms())).await;
+        assert_eq!(answer.1["removed"], true);
+        let answer = served.post("watch", &named(waited)).await;
+        assert_eq!(answer, (200, json!({ "added": false })));
+        assert!(watcher.list().is_empty());
+        let answer = served.post("watch", &named(now_ms())).await;
+        assert_eq!(answer.1["added"], true);
+    }
+
     #[tokio::test]
     async fn favorites_from_the_extension_are_added_and_those_there_stay() {
         let served = Served::new().await;
@@ -1001,7 +1069,7 @@ mod tests {
             json!(null),
         ])
         .await;
-        assert_eq!((status, body), (200, json!({ "added": 5 })));
+        assert_eq!((status, body), (200, json!({ "added": 5, "skipped": 7 })));
         assert_eq!(served.told(), 1);
 
         let list = served.core.store.list_favorites();
@@ -1023,14 +1091,23 @@ mod tests {
                 ("p:patreon:11:12", "12"),
             ]
         );
-        assert_eq!(add(vec![post]).await.1, json!({ "added": 0 }));
+        let again = add(vec![post]).await.1;
+        assert_eq!(again, json!({ "added": 0, "skipped": 0 }));
 
         // Too many, or too much, adds nothing.
         let many: Vec<Value> = (0..501).map(|n| creator(&format!("m{n}"), "M")).collect();
         let (status, body) = add(many.clone()).await;
         assert_eq!((status, &body["error"]), (413, &json!("too-many")));
         let heavy = creator("15", &"y".repeat(3_000_000));
-        assert_eq!(add(vec![heavy]).await.0, 413);
+        // (Refused before it is all sent: the connection may break off first.)
+        let sent = served
+            .client
+            .post(format!("{}favorites", served.base))
+            .bearer_auth(&served.token)
+            .json(&json!({ "favorites": [heavy] }))
+            .send()
+            .await;
+        assert!(sent.map_or(true, |answer| answer.status() == 413));
         assert_eq!(served.core.store.list_favorites().len(), 6);
         assert_eq!(add(many[..500].to_vec()).await.1["added"], 500);
 
