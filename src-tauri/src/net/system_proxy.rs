@@ -530,6 +530,9 @@ mod tests {
         // Without `gsettings` there is nothing to read, and on a desktop of
         // another kind nobody asks it.
         assert!(desktop_network("GNOME", |_, _| None, || None).is_none());
+        // Named proxies without a host are none.
+        let bare = |_: &str, key: &str| (key == "mode").then(|| "'manual'".to_string());
+        assert!(chosen_of(false, desktop_network("GNOME", bare, || None)).is_none());
         assert!(read("XFCE", "manual", ["a", "", ""]).is_none());
         assert!(read("", "manual", ["a", "", ""]).is_none());
     }

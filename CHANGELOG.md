@@ -40,7 +40,7 @@ All notable changes to Pawchive Downloader. The format follows
 
 - **Text size and high contrast** in Settings > Appearance. On computers, everything in
   the window can be shown up to twice as large.
-- **A question before a very large download** (500 files, 200 posts or 10 whole
+- **A question before a very large download** (500 files or posts, or 10 whole
   creators). The setting was there before and did nothing; now it can be switched off.
 - **Restore a backup on the first start.** Restoring shows what the file holds and
   asks before it takes over.

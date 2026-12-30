@@ -322,7 +322,7 @@ test.describe('a download', () => {
 
     // A very large one is asked about, with its size, which is known by now.
     const big = { total: 900, done: 0, skipped: 900, already: 900, totalBytes: 3 * 1024 ** 3 };
-    await queue(page, [job('Huge', 'done', big)]);
+    await emit(page, 'jobs', [job('Huge', 'done', big)]);
     const asked = page.getByRole('dialog', { name: 'A very large download' });
     const before = await times(page, 'job_action');
     await act(page, 'Huge', 'Download again');

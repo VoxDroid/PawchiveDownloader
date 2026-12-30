@@ -2551,6 +2551,14 @@ mod tests {
         rig.ok("import_backup", json!({ "path": &file }));
         assert_eq!(told(), [""; 0]);
 
+        // The window shows its content larger along with the setting.
+        rig.ok("update_settings", json!({ "patch": { "textSize": 150 } }));
+        assert_eq!(rig.core.settings().text_size, 150);
+        rig.ok("reset_settings", json!({}));
+        assert_eq!(rig.core.settings().text_size, 100);
+        rig.ok("import_backup", json!({ "path": &file }));
+        let _ = told();
+
         let settings = text(&rig.dir.path().join("settings.json"));
         std::fs::write(&settings, r#"{ "launchAtLogin": false }"#).unwrap();
         rig.ok("import_settings", json!({ "path": settings }));

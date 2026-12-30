@@ -214,6 +214,13 @@ export async function driveApp(exe, base, port) {
     await invoke('fit_window', { small: true, animate: false });
     expect('a window of the right size stays', (await width()) < 760);
 
+    // Larger text takes a larger window along, and gives it back.
+    const usual = await width();
+    await invoke('update_settings', { patch: { textSize: 130 } });
+    await until('the window growing with the text', async () => (await width()) > usual * 1.2);
+    await invoke('update_settings', { patch: { textSize: 100 } });
+    await until('the window as before', async () => (await width()) < usual * 1.1);
+
     // A download under way shows in the tray and on the task bar.
     await invoke('queue_links', {
       text: 'https://pawchive.pw/patreon/user/7/post/1',
