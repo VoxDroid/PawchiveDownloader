@@ -164,7 +164,9 @@ describe('in a plain browser', () => {
   });
 
   it('shows a picture of a site as it is', async () => {
-    const { siteSrc, mediaSrc } = await import('../../src/lib/media');
+    const { siteSrc, keptSrc, mediaSrc } = await import('../../src/lib/media');
+    expect(keptSrc(null)).toBeNull();
+    expect(keptSrc('https://pawchive.pw/a.jpg')).toBe('https://pawchive.pw/a.jpg');
     expect(siteSrc(null)).toBeNull();
     expect(siteSrc('https://pawchive.pw/a.jpg')).toBe('https://pawchive.pw/a.jpg');
     const file = { hash: 'h', demo: { src: 's', thumb: 't' } } as never;
@@ -279,7 +281,11 @@ describe('inside the app', () => {
   });
 
   it('never points the window at a site', async () => {
-    const { mediaSrc, siteSrc } = await import('../../src/lib/media');
+    const { mediaSrc, siteSrc, keptSrc } = await import('../../src/lib/media');
+    // Only what the app has saved of it.
+    expect(keptSrc('https://pawchive.pw/a.jpg')).toBe(
+      'http://pdl-site.localhost/?u=https%3A%2F%2Fpawchive.pw%2Fa.jpg&kept=1',
+    );
     expect(siteSrc('https://pawchive.pw/a b.jpg?x=1&y=2')).toBe(
       'http://pdl-site.localhost/?u=https%3A%2F%2Fpawchive.pw%2Fa%20b.jpg%3Fx%3D1%26y%3D2',
     );

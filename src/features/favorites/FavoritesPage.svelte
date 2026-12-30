@@ -9,7 +9,7 @@
   import type { Favorite, PageRef } from '../../lib/types';
   import { pageUrls } from '../../lib/urls';
   import { app, fmt, t } from '../../ui/state/app.svelte';
-  import { go, openLink } from '../../ui/state/router.svelte';
+  import { go, openLibrary, openLink } from '../../ui/state/router.svelte';
   import { toast } from '../../ui/state/toasts.svelte';
   import Avatar from '../../ui/components/Avatar.svelte';
   import Button from '../../ui/components/Button.svelte';
@@ -346,6 +346,11 @@
           {#if fav.note}<span class="note truncate">{fav.note}</span>{/if}
         </div>
         <div class="actions quiet">
+          <IconButton
+            icon="thumbnails"
+            label={t('library.show')}
+            onclick={() => openLibrary(fav.service, fav.creatorId, fav.postId)}
+          />
           <IconButton
             icon="compass"
             label={t('common.openInBrowse')}

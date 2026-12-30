@@ -644,10 +644,21 @@ test.describe('on a computer', () => {
     await expect(dialog).toHaveCount(0);
     expect(await times(page, 'forget_known')).toBe(0);
 
+    // Where videos and comics were left goes with them; how they play stays.
+    await page.evaluate(() => {
+      localStorage.setItem('pdl.library.videos', '[["hash",300]]');
+      localStorage.setItem('pdl.library.comics', '[["patreon:1:1","/d/1/4.png"]]');
+      localStorage.setItem('pdl.library.playing', '{"volume":0.5}');
+    });
+    const kept = () =>
+      page.evaluate(() =>
+        ['videos', 'comics', 'playing'].map((n) => localStorage.getItem(`pdl.library.${n}`)),
+      );
     await button.click();
     await answer(page, { library_counts: { patch: { files: 0, posts: 0 } } });
     await dialog.getByRole('button', { name: 'Forget' }).click();
     await expect(toast(page, 'Remembered files cleared')).toBeVisible();
+    expect(await kept()).toEqual(['[]', '[]', '{"volume":0.5}']);
     expect(await times(page, 'forget_known')).toBe(1);
     await expect(here).toContainText('0 files and 0 posts');
     await expect(button).toBeDisabled();
@@ -912,4 +923,38 @@ test.describe('inside the app', () => {
     await expect(allow).toHaveCount(0);
     await expect(row.locator('.granted')).toHaveCount(2);
   });
+});
+
+test('the thumbnails are told by size and cleared after a question', async ({ page }) => {
+  await open(page, '/#settings/data', 'Settings');
+  const here = section(page, 'data');
+  await expect(here).toContainText('They take 45.8 MB now.');
+  const clear = here.getByRole('button', { name: 'Clear thumbnails' });
+  const asked = page.getByRole('dialog', { name: 'Clear all thumbnails?' });
+  await clear.click();
+  await asked.getByRole('button', { name: 'Cancel' }).click();
+  await expect(asked).toHaveCount(0);
+  expect(await calls(page, 'clear_thumbnails')).toEqual([]);
+  await answer(page, { clear_thumbnails: { fail: 'the disk is full' } });
+  await clear.click();
+  await asked.getByRole('button', { name: 'Clear thumbnails' }).click();
+  await expect(asked).toHaveCount(0);
+  await expect(toast(page, 'The disk is full.')).toBeVisible();
+  await usual(page, 'clear_thumbnails');
+  await answer(page, { thumbnails_size: { value: 0 } });
+  await clear.click();
+  await asked.getByRole('button', { name: 'Clear thumbnails' }).click();
+  await expect(asked).toHaveCount(0);
+  await expect(toast(page, 'Thumbnails cleared')).toBeVisible();
+  // Nothing left to clear.
+  await expect(clear).toBeDisabled();
+});
+
+test('thumbnails that cannot be measured say so', async ({ page }) => {
+  await answer(page, { thumbnails_size: { fail: 'database is locked' } });
+  await open(page, '/#settings/data', 'Settings');
+  await expect(toast(page, 'database is locked')).toBeVisible();
+  await expect(
+    section(page, 'data').getByRole('button', { name: 'Clear thumbnails' }),
+  ).toBeDisabled();
 });

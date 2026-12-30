@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { browseUrlOf } from '../../lib/urls';
+  import { browseUrlOf, refOfPage } from '../../lib/urls';
   import { describeError, describeFailure, describeUnshown } from '../../ui/state/errors';
   import { onMount } from 'svelte';
   import { fade } from 'svelte/transition';
@@ -7,7 +7,7 @@
   import { stamp } from '../../lib/files';
   import type { HistoryEntry } from '../../lib/types';
   import { pageUrls } from '../../lib/urls';
-  import { go, openLink } from '../../ui/state/router.svelte';
+  import { go, openLibrary, openLink } from '../../ui/state/router.svelte';
   import { app, fmt, t, updateSettings } from '../../ui/state/app.svelte';
   import { exportText } from '../../ui/state/save';
   import { toast } from '../../ui/state/toasts.svelte';
@@ -19,6 +19,7 @@
   import Segmented from '../../ui/components/Segmented.svelte';
   import TextInput from '../../ui/components/TextInput.svelte';
   import PageHeader from '../../ui/layout/PageHeader.svelte';
+  import { forgetListing } from '../library/listing';
 
   let entries = $state<HistoryEntry[] | null>(null);
   let loadError = $state<string | null>(null);
@@ -56,6 +57,8 @@
   let query = $state('');
   let status = $state<'all' | 'done' | 'problems'>('all');
   let clearOpen = $state(false);
+  /** The row about to be removed; the Statistics count it. */
+  let removing = $state<HistoryEntry | null>(null);
   let forgetFiles = $state(false);
   let clearing = $state(false);
   let limit = $state(60);
@@ -135,7 +138,9 @@
     });
   }
 
-  async function remove(entry: HistoryEntry) {
+  async function remove() {
+    const entry = removing!;
+    removing = null;
     try {
       await api.removeHistory([entry.id]);
       entries = entries!.filter((e) => e.id !== entry.id);
@@ -150,6 +155,7 @@
     let ok = false;
     try {
       await api.clearHistory(forgetFiles);
+      if (forgetFiles) forgetListing();
       ok = true;
     } catch (e) {
       toast(describeError(e), 'error');
@@ -304,6 +310,16 @@
             {/if}
           </div>
           <div class="actions quiet">
+            {#if entry.mode !== 'links' && entry.files.done + entry.files.skipped > 0}
+              {@const saved = refOfPage(browseUrlOf(entry.creator, entry.refs))}
+              {#if saved}
+                <IconButton
+                  icon="thumbnails"
+                  label={t('library.show')}
+                  onclick={() => openLibrary(saved.service, saved.creatorId, saved.postId)}
+                />
+              {/if}
+            {/if}
             {#if browseUrlOf(entry.creator, entry.refs)}
               <IconButton
                 icon="compass"
@@ -326,7 +342,7 @@
               icon="trash"
               label={t('common.remove')}
               tipSide="left"
-              onclick={() => remove(entry)}
+              onclick={() => (removing = entry)}
             />
           </div>
           <span class="time faint mono-num" data-tip={fmt.date(entry.finishedAt, true)}>
@@ -344,6 +360,18 @@
     </div>
   {/if}
 {/if}
+
+<Dialog
+  open={removing !== null}
+  title={t('history.removeTitle')}
+  confirmLabel={t('common.remove')}
+  danger
+  onconfirm={remove}
+  oncancel={() => (removing = null)}
+>
+  <p class="selectable">{removing?.title || t('common.untitled')}</p>
+  <p>{t('history.removeBody')}</p>
+</Dialog>
 
 <Dialog
   open={clearOpen}

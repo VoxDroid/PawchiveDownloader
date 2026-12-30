@@ -56,8 +56,10 @@
   import Switch from '../../ui/components/Switch.svelte';
   import TextInput from '../../ui/components/TextInput.svelte';
   import PageHeader from '../../ui/layout/PageHeader.svelte';
+  import { forgetListing } from '../library/listing';
   import SettingRow from '../../ui/layout/SettingRow.svelte';
   import SettingSection from '../../ui/layout/SettingSection.svelte';
+  import ThumbnailRow from './ThumbnailRow.svelte';
   import FilterEditor from '../../ui/layout/FilterEditor.svelte';
   import AddonSettings from './AddonSettings.svelte';
   import BridgeSettings from './BridgeSettings.svelte';
@@ -301,6 +303,7 @@
 
   async function forget() {
     await api.forgetKnown();
+    forgetListing();
     forgetOpen = false;
     counts = await api.counts();
     toast(t('settings.forgotten'), 'success');
@@ -1187,6 +1190,7 @@
         {t('settings.forget')}
       </Button>
     </SettingRow>
+    <ThumbnailRow />
     <SettingRow label={t('settings.reset')} description={t('settings.resetHint')}>
       <Button size="sm" variant="danger" icon="restore" onclick={() => (resetOpen = true)}>
         {t('settings.reset')}

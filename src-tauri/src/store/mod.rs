@@ -17,6 +17,20 @@ use crate::jobs::extract::is_there;
 use crate::jobs::model::{Item, ItemStatus, Job, PostRef};
 use records::{Favorite, HistoryEntry, WatchEntry};
 
+/// The post a file name belongs to, as `of` knows the names.
+fn owner(path: &Path, of: impl Fn(&str) -> Option<String>) -> Option<String> {
+    let key = fold_path(path);
+    let owner = of(&key);
+    // A share can list a name in another spelling than it was saved with
+    // (see jobs/unicode_path.rs).
+    #[cfg(target_os = "macos")]
+    if owner.is_none() && !key.is_ascii() {
+        use unicode_normalization::UnicodeNormalization;
+        return of(&key.nfc().collect::<String>());
+    }
+    owner
+}
+
 pub struct Store {
     conn: Mutex<Connection>,
     /// What can be read again, in a file of its own.
@@ -61,6 +75,12 @@ CREATE TABLE IF NOT EXISTS texts (post TEXT PRIMARY KEY, kinds TEXT NOT NULL) WI
 CREATE TABLE IF NOT EXISTS job_items (n INTEGER PRIMARY KEY AUTOINCREMENT, job TEXT NOT NULL, item TEXT NOT NULL, data TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS job_items_job ON job_items (job);
 ";
+
+/// So that whether a creator has files is not asked of every file: the window
+/// asks it for each creator picture.
+const INDEX: &str = "CREATE INDEX IF NOT EXISTS files_post ON files (post)";
+
+const HAS_FILES_OF: &str = "SELECT 1 FROM files WHERE post >= ?1 AND post < ?2 LIMIT 1";
 
 /// What can be saved with the files of a post.
 pub const TEXT_KINDS: [&str; 6] = ["text", "html", "metadata", "links", "comments", "outside"];
@@ -223,6 +243,8 @@ impl Store {
         conn.pragma_update(None, "journal_mode", "WAL").ok();
         conn.pragma_update(None, "synchronous", "NORMAL")?;
         conn.execute_batch(SCHEMA)?;
+        // (Only for speed: a disk too full for it must not keep the app shut.)
+        let _ = conn.execute_batch(INDEX);
         Ok(Self {
             conn: Mutex::new(conn),
             index: crate::index::Index::in_memory(),
@@ -543,21 +565,23 @@ impl Store {
     /// the file is still there is for the caller to see.
     pub fn owner_of(&self, path: &Path) -> Option<String> {
         let conn = self.conn.lock();
-        let of = |path: &str| {
+        owner(path, |path| {
             conn.prepare_cached("SELECT post FROM names WHERE path = ?1")
                 .and_then(|mut s| s.query_row([path], |r| r.get(0)))
                 .ok()
-        };
-        let key = fold_path(path);
-        let owner = of(&key);
-        // A share can list a name in another spelling than it was saved with
-        // (see jobs/unicode_path.rs).
-        #[cfg(target_os = "macos")]
-        if owner.is_none() && !key.is_ascii() {
-            use unicode_normalization::UnicodeNormalization;
-            return of(&key.nfc().collect::<String>());
+        })
+    }
+
+    /// `owner_of` for many files at once: the names are read once, as asking
+    /// for each of tens of thousands takes much longer.
+    pub fn owners(&self) -> impl Fn(&Path) -> Option<String> {
+        let mut names = HashMap::new();
+        let conn = self.conn.lock();
+        if let Ok(mut stmt) = conn.prepare("SELECT path, post FROM names") {
+            let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get(1)?)));
+            names.extend(rows.into_iter().flatten().flatten());
         }
-        owner
+        move |path: &Path| owner(path, |path| names.get(path).cloned())
     }
 
     /// Remembers that a file name belongs to a post now.
@@ -745,6 +769,17 @@ impl Store {
         copies.retain(|(f, _)| Path::new(&f.path).exists());
         all.append(&mut copies);
         all
+    }
+
+    /// Whether there are files of a creator here.
+    pub fn has_files_of(&self, service: &str, creator_id: &str) -> bool {
+        // (Their posts' keys, which begin so; `;` is the sign after `:`.)
+        let from = format!("{service}:{creator_id}:");
+        let to = format!("{service}:{creator_id};");
+        let conn = self.conn.lock();
+        conn.prepare_cached(HAS_FILES_OF)
+            .and_then(|mut s| s.exists([&from, &to]))
+            .unwrap_or(false)
     }
 
     /// Where a remembered file was saved.
@@ -1117,14 +1152,36 @@ mod tests {
     use super::*;
 
     #[test]
+    fn whether_a_creator_has_files_is_not_asked_of_every_file() {
+        let store = Store::in_memory();
+        let conn = store.conn.lock();
+        let sql = format!("EXPLAIN QUERY PLAN {HAS_FILES_OF}");
+        let plan: String = conn
+            .query_row(&sql, ["a", "b"], |r| r.get("detail"))
+            .unwrap();
+        assert!(plan.contains("USING COVERING INDEX files_post"), "{plan}");
+    }
+
+    #[test]
     #[cfg(target_os = "macos")]
     fn a_name_in_another_spelling_is_the_same_posts() {
         let store = Store::in_memory();
         store.own(Path::new("/d/が.zip"), "p:1:1").unwrap();
         let listed = Path::new("/d/か\u{3099}.zip");
         assert_eq!(store.owner_of(listed).as_deref(), Some("p:1:1"));
+        assert_eq!(store.owners()(listed).as_deref(), Some("p:1:1"));
         assert_eq!(store.owner_of(Path::new("/d/き.zip")), None);
     }
+    #[test]
+    fn a_name_that_cannot_be_read_leaves_the_others() {
+        let store = Store::in_memory();
+        store.own(Path::new("/d/a.zip"), "p:1:1").unwrap();
+        // Read first: rows that are not text.
+        store.sql("INSERT INTO names (path, post) VALUES ('', x'00'), (x'00', 'p')");
+        let owner = store.owners()(Path::new("/d/a.zip"));
+        assert_eq!(owner.as_deref(), Some("p:1:1"));
+    }
+
     impl Store {
         /// Runs SQL on the library, to damage it for a test.
         pub(crate) fn sql(&self, sql: &str) {

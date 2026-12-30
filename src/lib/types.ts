@@ -519,6 +519,12 @@ export interface Gallery {
   videos: number;
   bytes: number;
   missing: number;
+  /** Folders of files that cannot be reached: a drive that is not there. */
+  unreachable?: string[];
+  /** The folders held more than the app looks through. */
+  cut?: boolean;
+  /** Changes when anything else here does. */
+  revision?: string;
 }
 
 /** For each word asked for, the posts that have it in their texts or tags. */
@@ -938,6 +944,8 @@ export interface LibraryCheck {
   checked: number;
   missingFiles: number;
   posts: MissingPost[];
+  /** Folders of missing files that cannot be reached. */
+  unreachable?: string[];
 }
 
 /** What reading every saved file found so far. */

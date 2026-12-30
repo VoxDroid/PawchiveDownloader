@@ -73,6 +73,8 @@ pub struct Core {
     /// Files the last Library scan found in the download folders, by the id
     /// the window asks for them with.
     pub media_index: parking_lot::RwLock<std::collections::HashMap<String, Media>>,
+    /// The Library's listing, as it was read last.
+    pub listing: crate::listing::Listing,
     /// Texts are being read for the search, and those to read after them.
     pub reading: parking_lot::Mutex<Reading>,
     /// The Tools page's file organizer and its current run.
@@ -363,6 +365,7 @@ impl Core {
                 .iter()
                 .map(|s| Arc::new(Directory::for_site(options.data_dir.clone(), *s)))
                 .collect(),
+            listing: crate::listing::Listing::new(&options.data_dir),
             data_dir: options.data_dir,
             settings_unread: unread.is_some(),
             settings_edit: parking_lot::Mutex::new(()),

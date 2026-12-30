@@ -144,7 +144,7 @@ pub fn list(path: &Path) -> std::io::Result<Contents> {
 }
 
 /// A picture or video of the Library: a file, or a piece of an archive.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Media {
     pub path: PathBuf,
     pub piece: Option<Piece>,

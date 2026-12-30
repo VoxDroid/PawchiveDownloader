@@ -1090,7 +1090,10 @@ export function createMockBackend(): Backend {
       bridge = { ...bridge, code: '482917', codeExpiresAt: Date.now() + 120_000 };
       return bridge;
     },
+    library_kept: () => null,
     library_media: () => demoGallery(),
+    thumbnails_size: () => 48_000_000,
+    clear_thumbnails: () => undefined,
     library_search: ({ query, tags }) => {
       const words = fold(String(query)).split(/\s+/).filter(Boolean);
       const stand = (tags ?? {}) as Record<string, string[]>;

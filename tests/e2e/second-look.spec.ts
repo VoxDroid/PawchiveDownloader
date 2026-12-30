@@ -308,6 +308,7 @@ test('the History header follows a removed entry', async ({ page }) => {
   const row = page.locator('article.row').first();
   await row.hover();
   await row.getByRole('button', { name: 'Remove' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Remove' }).click();
   await expect(page.locator('article.row')).toHaveCount(7);
   await page.waitForTimeout(600);
   await expect(page.getByText('7 Downloads')).toBeVisible();

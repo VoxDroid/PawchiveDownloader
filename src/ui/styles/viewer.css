@@ -59,6 +59,10 @@
   padding: 0;
   pointer-events: auto;
 }
+/* The slideshow's choices, and where a video went on from. */
+.viewing.full > .under :is(.slides, .resumed) > * {
+  pointer-events: auto;
+}
 .viewing.full :is(.pager, footer) {
   display: none;
 }

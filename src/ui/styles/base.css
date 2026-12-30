@@ -204,6 +204,7 @@ html.android .pdl-root ::-webkit-scrollbar {
     .lightbox video,
     .tile img,
     .tile video,
+    .picture img,
     .viewer img,
     .viewer video
   ) {
@@ -221,6 +222,7 @@ html.android .pdl-root ::-webkit-scrollbar {
     .link-chip,
     .lightbox .stage,
     .tile,
+    .picture,
     .viewer .stage,
     .viewer .strip button
   ):hover

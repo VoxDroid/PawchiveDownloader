@@ -256,7 +256,16 @@ export const api = {
   exportLogs: (path: string) => call<void>('export_logs', { path }),
 
   openPath: (path: string) => call<void>('open_path', { path }),
-  libraryMedia: () => call<Gallery>('library_media'),
+  /** The listing read last, without looking at the disk. */
+  libraryKept: () => call<Gallery | null>('library_kept'),
+  /**
+   * The Library as it is on disk now; after downloads (`jobs`) only the
+   * folders they saved to are looked at again. Null when it is as `have`.
+   */
+  libraryMedia: (jobs?: string[], have?: string) =>
+    call<Gallery | null>('library_media', { jobs: jobs ?? null, have: have ?? null }),
+  thumbnailsSize: () => call<number>('thumbnails_size'),
+  clearThumbnails: () => call<void>('clear_thumbnails'),
   /** `tags`: the tags found by the computer that each word of `query` stands for. */
   librarySearch: (query: string, tags?: Record<string, string[]>) =>
     call<WordHits>('library_search', { query, tags }),

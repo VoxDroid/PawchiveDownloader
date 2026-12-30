@@ -1,5 +1,6 @@
 import { expect, test, type Page } from './test';
-import { answer, calls, emit, late, usual } from './demo';
+import { answer, calls, emit, inApp, late, usual } from './demo';
+import { toast } from './pages';
 
 const SVG =
   'data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 300"><rect width="400" height="300" fill="teal"/></svg>';
@@ -81,7 +82,7 @@ test('the posts are searched, sorted and kept to one creator or kind', async ({ 
   await page.getByRole('radio', { name: 'Videos' }).click();
   await expect(posts(page)).toHaveCount(2);
   await page.getByRole('radio', { name: 'All', exact: true }).click();
-  const order = page.getByRole('combobox', { name: 'Order' });
+  const order = page.getByRole('combobox', { name: 'Order', exact: true });
   await order.selectOption('oldest');
   await expect(titles(page).first()).toHaveText('Night Market Concept Set');
   await order.selectOption('title');
@@ -116,7 +117,7 @@ test('it works when nothing can be remembered', async ({ page }) => {
       };
   });
   await show(page);
-  await expect(page.getByRole('combobox', { name: 'Order' })).toHaveValue('newest');
+  await expect(page.getByRole('combobox', { name: 'Order', exact: true })).toHaveValue('newest');
   await page.getByRole('radio', { name: 'S', exact: true }).click();
   await expect(page.locator('section.posts')).toHaveAttribute('style', /120px/);
 });
@@ -638,7 +639,7 @@ test('the words and tags of the posts are searched, and shown where they are', a
   await expect(posts(page).getByText('Tags: concept')).toBeVisible();
   // Looked up once: the same posts in another order need no second look.
   const looked = (await calls(page, 'library_found_in')).length;
-  await page.getByRole('combobox', { name: 'Order' }).selectOption('oldest');
+  await page.getByRole('combobox', { name: 'Order', exact: true }).selectOption('oldest');
   await expect(posts(page).getByText('Tags: concept')).toBeVisible();
   expect((await calls(page, 'library_found_in')).length).toBe(looked);
   await search.fill('');
@@ -687,7 +688,7 @@ test('posts are in the order they were posted, those without a day last', async 
     post(4, [media('d')], { posted: null }),
   ];
   await show(page, gallery(list));
-  const order = page.getByRole('combobox', { name: 'Order' });
+  const order = page.getByRole('combobox', { name: 'Order', exact: true });
   await order.selectOption('posted');
   await expect(titles(page)).toHaveText(['Post 3', 'Post 1', 'Post 2', 'Post 4']);
   await expect(posts(page).first()).toContainText('posted May 1, 2026');
@@ -800,7 +801,7 @@ test.describe('far from the time of the site', () => {
   test('a post has the day the site says', async ({ page }) => {
     const posted = Date.parse('2026-05-01T23:30:00Z');
     await show(page, gallery([post(1, [media('a')], { posted })]));
-    await page.getByRole('combobox', { name: 'Order' }).selectOption('posted');
+    await page.getByRole('combobox', { name: 'Order', exact: true }).selectOption('posted');
     await expect(posts(page).first()).toContainText('posted May 1, 2026');
   });
 });
@@ -811,4 +812,630 @@ test('a picture in a comic shows the comic in its folder', async ({ page }) => {
   await open(page, 'a');
   await viewer(page).getByRole('button', { name: 'Show in folder' }).click();
   expect((await calls(page, 'reveal_path')).at(-1)).toMatchObject({ path: '/d/Set.cbz' });
+});
+
+// ------------------------------------------------------ a drive that is away
+
+test('with its drive away the library says so instead of being empty', async ({ page }) => {
+  await show(page, gallery([], { missing: 3, unreachable: ['E:/Art', 'F:/More'] }));
+  await expect(page.getByText('The folder cannot be reached')).toBeVisible();
+  await expect(page.getByText('E:/Art, F:/More')).toBeVisible();
+  await expect(page.getByText('Your library is empty')).toHaveCount(0);
+  const before = (await calls(page, 'library_media')).length;
+  await page.locator('.empty').getByRole('button', { name: 'Retry' }).click();
+  await expect.poll(async () => (await calls(page, 'library_media')).length).toBe(before + 1);
+});
+
+test('what is left out is said above the posts, or above an empty page', async ({ page }) => {
+  const some = gallery([post(1, [media('a')])], {
+    missing: 2,
+    unreachable: ['E:/Art'],
+    cut: true,
+  });
+  await show(page, some);
+  await expect(page.getByRole('alert').first()).toContainText('Cannot reach E:/Art');
+  await expect(page.getByRole('alert').last()).toContainText('first 500,000 files');
+  await expect(page.getByRole('button', { name: '2 files are no longer on disk' })).toBeVisible();
+  // Deleted, with every folder there: empty, and said why.
+  await answer(page, gallery([], { missing: 2 }));
+  await page.getByRole('button', { name: 'Refresh' }).click();
+  await expect(page.getByText('Your library is empty')).toBeVisible();
+  await expect(page.getByRole('button', { name: '2 files are no longer on disk' })).toBeVisible();
+});
+
+// ------------------------------------------------------------ kept listings
+
+test('the listing of the last time is there at once, and then corrected', async ({ page }) => {
+  const old = gallery([post(1, [media('old')])], { revision: 'r1' });
+  await answer(page, { library_kept: { value: old.library_media.value } });
+  await page.goto('/#help');
+  const come = await late(page, 'library_media', gallery([post(2, [media('new')])]).library_media);
+  await page.evaluate(() => (location.hash = '#library'));
+  await expect(titles(page)).toHaveText(['Post 1']);
+  await expect(page.getByRole('button', { name: 'Refresh' })).toHaveAttribute('aria-busy', 'true');
+  await come();
+  await expect(titles(page)).toHaveText(['Post 2']);
+  // It said what it had, and nothing new comes: it stays.
+  await answer(page, { library_media: { value: null } });
+  await page.getByRole('button', { name: 'Refresh' }).click();
+  await expect(titles(page)).toHaveText(['Post 2']);
+});
+
+test('a new creator asked for is waited for, not said to be missing', async ({ page }) => {
+  const old = gallery([post(1, [media('old')])], { revision: 'r1' });
+  await answer(page, { library_kept: { value: old.library_media.value } });
+  await page.goto('/#help');
+  const theirs = { creatorKey: 'patreon:2', creatorId: '2', key: 'patreon:2:2' };
+  const next = gallery([post(2, [media('new')], theirs), post(1, [media('old')])]);
+  Object.assign(next.library_media.value.creators[0]!, { key: 'patreon:2', creatorId: '2' });
+  const come = await late(page, 'library_media', next.library_media);
+  await page.evaluate(async () => {
+    const router = await import('/src/ui/state/router.svelte.ts' as string);
+    router.openLibrary('patreon', '2');
+  });
+  await expect(page.locator('.posts .loading')).toBeVisible();
+  await expect(page.locator('.posts .empty')).toHaveCount(0);
+  await come();
+  await expect(titles(page)).toHaveText(['Post 2']);
+  await expect(page.locator('.posts .loading')).toHaveCount(0);
+});
+
+test('forgotten files are not shown from the listing the window held', async ({ page }) => {
+  await show(page, gallery([post(1, [media('old')])], { revision: 'r1' }));
+  await expect(titles(page)).toHaveText(['Post 1']);
+  await page.goto('/#settings');
+  await page.locator('#s-data').getByRole('button', { name: 'Forget' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Forget' }).click();
+  await expect(toast(page, 'Remembered files cleared')).toBeVisible();
+  const come = await late(page, 'library_media', gallery([]).library_media);
+  await page.evaluate(() => (location.hash = '#library'));
+  await expect(page).toHaveTitle(/^Library/);
+  await expect(titles(page)).toHaveCount(0);
+  await come();
+  await expect(page.getByText('Your library is empty')).toBeVisible();
+});
+
+test('without a listing of the last time it waits for the disk', async ({ page }) => {
+  await show(page, { library_kept: { fail: 'unreadable' } });
+  await expect(posts(page)).toHaveCount(4);
+  // An empty one of the last time is not shown ahead of the disk.
+  await page.goto('/#help');
+  await answer(page, { library_kept: { value: gallery([]).library_media.value } });
+  await page.reload();
+  const come = await late(page, 'library_media', gallery([post(1, [media('a')])]).library_media);
+  await page.evaluate(() => (location.hash = '#library'));
+  await expect(page).toHaveTitle(/^Library/);
+  await expect(page.getByText('Your library is empty')).toHaveCount(0);
+  await come();
+  await expect(titles(page)).toHaveText(['Post 1']);
+});
+
+test('after a download it says which, so only its folders are read', async ({ page }) => {
+  // (The demo's own downloads stand still.)
+  await show(page, { list_jobs: { value: [] } });
+  await expect(posts(page)).toHaveCount(4);
+  const job = (id: string) => ({
+    id,
+    title: id,
+    status: 'done',
+    finishedAt: 5,
+    stats: { total: 1, done: 1, failed: 0, skipped: 0, cancelled: 0, active: 0 },
+    speed: 0,
+    current: [],
+  });
+  const asked = async () => (await calls(page, 'library_media')).at(-1)?.jobs;
+  expect(await asked()).toBeNull();
+  await emit(page, 'jobs', [job('a')]);
+  await expect.poll(asked).toEqual(['a']);
+  // Two that end while one is read are asked for together.
+  const come = await late(page, 'library_media', { value: null });
+  await emit(page, 'jobs', [job('a'), job('b')]);
+  await emit(page, 'jobs', [job('a'), job('b'), job('c')]);
+  await emit(page, 'jobs', [job('a'), job('b'), job('c'), job('d')]);
+  await usual(page, 'library_media');
+  await come();
+  await expect.poll(asked).toEqual(['c', 'd']);
+});
+
+// ----------------------------------------------------- jumping and finding
+
+const monthly = () => {
+  // Three posts a month, last added first.
+  const list = Array.from({ length: 60 }, (_, n) =>
+    post(n, [media(`file ${n}.png`)], {
+      at: Date.UTC(2026, 11, 28) - Math.floor(n / 3) * 2_592_000_000 - n,
+      posted: Date.UTC(2026, 11 - Math.floor(n / 3), 10, 12),
+    }),
+  );
+  return gallery(list);
+};
+
+test('the list is jumped to a month, and goes back up from there', async ({ page }) => {
+  await show(page, monthly());
+  const order = page.getByRole('combobox', { name: 'Order', exact: true });
+  await order.selectOption('posted');
+  const jump = page.getByRole('combobox', { name: 'Jump to month' });
+  await jump.selectOption('2026-03');
+  await expect(titles(page).first()).toHaveText('Post 27');
+  await expect(titles(page).first()).toBeInViewport();
+  await expect(jump).toHaveValue('');
+  const earlier = page.getByRole('button', { name: 'Show earlier posts' });
+  await earlier.click();
+  await expect(titles(page).first()).toHaveText('Post 11');
+  await earlier.click();
+  await expect(titles(page).first()).toHaveText('Post 0');
+  await expect(earlier).toHaveCount(0);
+  // A month near the end: the rest comes as it is scrolled to.
+  await jump.selectOption('2025-06');
+  await expect(titles(page).first()).toHaveText('Post 54');
+  await expect(titles(page)).toHaveCount(6);
+  // Another order starts at the top; one that is not by a day has no months.
+  await order.selectOption('size');
+  await expect(jump).toHaveCount(0);
+  await expect(earlier).toHaveCount(0);
+});
+
+test('the largest posts and the creators come in the order asked for', async ({ page }) => {
+  const list = [
+    post(1, [media('a', { size: 10 })]),
+    post(2, [media('b', { size: 900 })], { creatorKey: 'patreon:2', creatorName: 'Abel' }),
+  ];
+  const answers = gallery(list);
+  const creator = answers.library_media.value.creators[0]!;
+  answers.library_media.value.creators.push({
+    ...creator,
+    key: 'patreon:2',
+    creatorId: '2',
+    name: 'Abel',
+    bytes: 90_000,
+    images: 9,
+  });
+  await show(page, answers);
+  await page.getByRole('combobox', { name: 'Order', exact: true }).selectOption('size');
+  await expect(titles(page)).toHaveText(['Post 2', 'Post 1']);
+  const names = page.getByRole('complementary', { name: 'Creators' }).locator('strong');
+  await expect(names).toHaveText(['All creators', 'Someone', 'Abel']);
+  const order = page.getByRole('combobox', { name: 'Order of creators' });
+  for (const by of ['name', 'size', 'files']) {
+    await order.selectOption(by);
+    await expect(names).toHaveText(['All creators', 'Abel', 'Someone']);
+  }
+  await page.reload();
+  await expect(order).toHaveValue('files');
+});
+
+test('file names are searched, and the files found are named', async ({ page }) => {
+  const list = [
+    post(
+      1,
+      ['one', 'two', 'three', 'four'].map((n) => media(`moss ${n}.png`)),
+    ),
+    post(2, [media('other.png')]),
+  ];
+  await show(page, { ...gallery(list), library_search: { value: { words: [], posts: [] } } });
+  const search = page.getByRole('textbox', { name: 'Search names, tags and texts' });
+  await search.fill('moss');
+  await expect(titles(page)).toHaveText(['Post 1']);
+  await expect(posts(page)).toContainText(
+    'File names: moss one.png, moss two.png, moss three.png, …',
+  );
+  await search.fill('post other');
+  await expect(titles(page)).toHaveText(['Post 2']);
+  await expect(posts(page)).toContainText('File names: other.png');
+});
+
+// ------------------------------------------------- coming from other pages
+
+test('other pages lead to what there is of a creator or a post', async ({ page }) => {
+  await answer(page, gallery(Array.from({ length: 40 }, (_, n) => post(n, [media(`f${n}`)]))));
+  await page.goto('/#favorites');
+  const ask = (creator: string, id: string | null = null) =>
+    page.evaluate(
+      async ([c, i]) => {
+        const router = await import('/src/ui/state/router.svelte.ts' as string);
+        router.openLibrary('patreon', c, i);
+      },
+      [creator, id] as const,
+    );
+  await ask('1', '35');
+  await expect(page).toHaveTitle(/^Library/);
+  await expect(page.locator('.current h2')).toHaveText('Someone');
+  await expect(titles(page).filter({ hasText: /^Post 35$/ })).toBeInViewport();
+  await page.goto('/#help');
+  await ask('404');
+  await expect(page.getByText('Nothing of this creator here yet')).toBeVisible();
+  await page.getByRole('button', { name: 'Show the whole Library' }).click();
+  await expect(posts(page)).toHaveCount(16);
+});
+
+test('each of those pages has the button', async ({ page }) => {
+  const press = async (hash: string, within?: string) => {
+    await page.goto(`/${hash}`);
+    // (The queue is asked for as the app starts.)
+    if (hash === '#downloads') await page.reload();
+    const where = within ? page.locator(within).first() : page.locator('main');
+    await where.getByRole('button', { name: 'Show in Library' }).first().click();
+    await expect(page).toHaveTitle(/^Library/);
+    await expect(page.locator('.current, .empty').first()).toBeVisible();
+  };
+  await press('#favorites');
+  await press('#history');
+  await press('#stats', '.rank');
+  await answer(page, {
+    list_jobs: {
+      value: [
+        {
+          id: 'done',
+          title: 'A download',
+          status: 'done',
+          mode: 'individual',
+          finishedAt: 5,
+          stats: { total: 1, done: 1, failed: 0, skipped: 0, cancelled: 0, active: 0, bytes: 1 },
+          speed: 0,
+          current: [],
+          browseUrl: 'https://pawchive.pw/patreon/user/48151623',
+        },
+      ],
+    },
+  });
+  await press('#downloads');
+  await page.goto('/#browse');
+  await page.evaluate(async () => {
+    const router = await import('/src/ui/state/router.svelte.ts' as string);
+    router.openLink('https://pawchive.pw/patreon/user/48151623');
+  });
+  await page.locator('.hero-actions').getByRole('button', { name: 'Show in Library' }).click();
+  await expect(page.locator('.current h2')).toHaveText('Aster Vale');
+});
+
+test('a creator is followed, and checked for new posts, from the Library', async ({ page }) => {
+  await show(page, { list_watch: { value: [] } });
+  const creators = page.getByRole('complementary', { name: 'Creators' });
+  await creators.getByRole('button', { name: /Aster Vale/ }).click();
+  const header = page.locator('.current');
+  const watch = header.getByRole('button', { name: 'Watch', exact: true });
+  await answer(page, { add_watch: { fail: 'the disk is full' } });
+  await watch.click();
+  await expect(toast(page, 'The disk is full.')).toBeVisible();
+  await usual(page, 'add_watch');
+  await watch.click();
+  expect((await calls(page, 'add_watch')).at(-1)).toMatchObject({
+    service: 'patreon',
+    creatorId: '48151623',
+    name: 'Aster Vale',
+  });
+  const check = header.getByRole('button', { name: 'Check for new posts' });
+  await answer(page, { check_watch: { value: { found: 2, failed: 0 } } });
+  await check.click();
+  expect((await calls(page, 'check_watch')).at(-1)?.keys).toEqual(['patreon:48151623']);
+  await expect(toast(page, 'Found 2 new posts')).toBeVisible();
+  await answer(page, { check_watch: { value: { found: 0, failed: 0 } } });
+  await check.click();
+  await expect(toast(page, 'No new posts')).toBeVisible();
+  await answer(page, { check_watch: { value: { found: 0, failed: 1 } } });
+  await check.click();
+  await expect(toast(page, /Could not check 1 creator/)).toBeVisible();
+  await answer(page, { check_watch: { fail: 'database is locked' } });
+  await check.click();
+  await expect(toast(page, 'database is locked')).toBeVisible();
+  await answer(page, { check_watch: { value: { found: 1, failed: 0 } } });
+  await check.click();
+  await toast(page, 'Found 1 new post').getByRole('button', { name: 'Watchlist' }).click();
+  await expect(page).toHaveTitle(/^Watchlist/);
+  // Followed already: the button leads to the Watchlist.
+  const entry = {
+    key: 'patreon:48151623',
+    service: 'patreon',
+    creatorId: '48151623',
+    name: 'Aster Vale',
+    addedAt: 1,
+    lastCheckedAt: null,
+    seenIds: [],
+    newPosts: [],
+    error: null,
+    autoDownload: false,
+  };
+  await answer(page, { list_watch: { value: [entry] } });
+  await page.goto('/#library');
+  await header.getByRole('button', { name: 'Watching' }).click();
+  await expect(page).toHaveTitle(/^Watchlist/);
+});
+
+test('creator pictures are only asked for as they are saved', async ({ page }) => {
+  const asked: string[] = [];
+  page.on('request', (request) => {
+    if (request.url().includes('?u=')) asked.push(decodeURIComponent(request.url()));
+  });
+  await inApp(page);
+  await page.goto('/#library');
+  await expect.poll(() => asked.filter((url) => url.includes('/icons/')).length).toBeGreaterThan(0);
+  expect(asked.filter((url) => url.includes('/icons/') && !url.endsWith('&kept=1'))).toEqual([]);
+});
+
+// ------------------------------------------------------ coming back to place
+
+test('closing the viewer goes to the file it was left at', async ({ page }) => {
+  const list = Array.from({ length: 60 }, (_, n) => post(n, [media(`file ${n}`)]));
+  await show(page, gallery(list));
+  const tile = (n: number) => page.getByRole('button', { name: `file ${n}`, exact: true });
+  await tile(0).click();
+  // Round to the last one, far down the list.
+  await page.keyboard.press('ArrowLeft');
+  await page.keyboard.press('Escape');
+  await expect(tile(59)).toBeFocused();
+  await expect(tile(59)).toBeInViewport();
+  // And back up: what is above was not drawn.
+  await tile(59).click();
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('Escape');
+  await expect(tile(1)).toBeFocused();
+  await expect(tile(1)).toBeInViewport();
+  // A few further than is drawn: the list grows to there.
+  await tile(1).click();
+  for (let i = 0; i < 20; i += 1) await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('Escape');
+  await expect(tile(21)).toBeFocused();
+  await expect(titles(page).first()).toHaveText('Post 0');
+  // Where it was opened, nothing moves.
+  await tile(21).click();
+  await page.keyboard.press('Escape');
+  await expect(tile(21)).toBeFocused();
+});
+
+test('a comic goes on at the picture it was left at', async ({ page }) => {
+  const pages = Array.from({ length: 10 }, (_, i) => media(`page ${i + 1}`));
+  await show(page, gallery([post(1, pages), post(2, [media('single')])]));
+  const goOn = page.getByRole('button', { name: /Continue at picture/ });
+  await expect(goOn).toHaveCount(0);
+  await open(page, 'page 1');
+  for (let i = 0; i < 3; i += 1) await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('Escape');
+  await expect(goOn).toHaveText('Continue at picture 4');
+  await page.reload();
+  await goOn.click();
+  await expect(viewer(page)).toHaveAccessibleName('page 4');
+  // Read to the end, there is nothing to go on with.
+  for (let i = 0; i < 6; i += 1) await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('Escape');
+  await expect(goOn).toHaveCount(0);
+});
+
+// ------------------------------------------------- how videos are played
+
+/** A long video that is still on its way: it has not failed. */
+async function longVideo(page: Page) {
+  const src = 'https://n1.pawchive.pw/data/long.mp4';
+  await page.route(src, () => {});
+  await page.addInitScript(() => {
+    Object.defineProperty(HTMLMediaElement.prototype, 'duration', { get: () => 600 });
+  });
+  const clip = media('clip', { kind: 'video', demo: { src } });
+  await show(page, gallery([post(1, [clip, media('still')])]));
+}
+const video = (page: Page) => viewer(page).locator('video');
+const now = <K extends 'currentTime' | 'volume' | 'muted' | 'playbackRate'>(page: Page, key: K) =>
+  video(page).evaluate((el, k) => (el as HTMLVideoElement)[k], key);
+
+test('a video is skipped through and turned up and down by keys', async ({ page }) => {
+  await longVideo(page);
+  await open(page, 'clip');
+  await expect(viewer(page).locator('footer')).toContainText('J and L skip 10 seconds');
+  await page.keyboard.press('l');
+  await page.keyboard.press('Shift+ArrowRight');
+  expect(await now(page, 'currentTime')).toBe(20);
+  await page.keyboard.press('j');
+  await page.keyboard.press('Shift+ArrowLeft');
+  await page.keyboard.press('Shift+ArrowLeft');
+  expect(await now(page, 'currentTime')).toBe(0);
+  await page.keyboard.press('L');
+  await page.keyboard.press('Home');
+  expect(await now(page, 'currentTime')).toBe(0);
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('ArrowDown');
+  expect(await now(page, 'volume')).toBe(0.8);
+  await page.keyboard.press('m');
+  expect(await now(page, 'muted')).toBe(true);
+  await page.keyboard.press('ArrowUp');
+  expect(await now(page, 'muted')).toBe(false);
+  await page.keyboard.press('m');
+  await video(page).evaluate((el) => ((el as HTMLVideoElement).playbackRate = 1.5));
+  // The next one is played the same way, also after a new start.
+  await expect
+    .poll(() => page.evaluate(() => localStorage.getItem('pdl.library.playing')))
+    .toContain('1.5');
+  await page.reload();
+  await open(page, 'clip');
+  expect([
+    await now(page, 'volume'),
+    await now(page, 'muted'),
+    await now(page, 'playbackRate'),
+  ]).toEqual([0.9, true, 1.5]);
+  // Left and Right are still for the next file, where these keys do nothing.
+  await page.keyboard.press('ArrowRight');
+  await expect(viewer(page)).toHaveAccessibleName('still');
+  await page.keyboard.press('m');
+  await expect(viewer(page).locator('footer')).not.toContainText('J and L');
+});
+
+test('a long video goes on where it was left', async ({ page }) => {
+  await longVideo(page);
+  const places = () => page.evaluate(() => localStorage.getItem('pdl.library.videos'));
+  await open(page, 'clip');
+  const at = async (second: number) => {
+    await video(page).evaluate((el, s) => {
+      (el as HTMLVideoElement).currentTime = s;
+      el.dispatchEvent(new Event('timeupdate'));
+    }, second);
+  };
+  await at(300);
+  // (Not every second is written down.)
+  await at(301);
+  expect(await places()).toBe('[["clip",300]]');
+  await page.keyboard.press('Escape');
+  await expect(viewer(page)).toHaveCount(0);
+  await open(page, 'clip');
+  await video(page).dispatchEvent('loadedmetadata');
+  expect(await now(page, 'currentTime')).toBe(300);
+  const said = viewer(page).getByRole('status').filter({ hasText: 'Continued at 5:00' });
+  await expect(said).toBeVisible();
+  await said.getByRole('button', { name: 'Start over' }).click();
+  expect(await now(page, 'currentTime')).toBe(0);
+  await expect(said).toHaveCount(0);
+  // Played to its end, it starts from the beginning the next time.
+  await at(200);
+  await video(page).dispatchEvent('ended');
+  expect(await places()).toBe('[]');
+  await page.keyboard.press('Escape');
+  await expect(viewer(page)).toHaveCount(0);
+  await open(page, 'clip');
+  await video(page).dispatchEvent('loadedmetadata');
+  expect(await now(page, 'currentTime')).toBe(0);
+  // One left past an hour says the hours.
+  await page.evaluate(() => {
+    Object.defineProperty(HTMLMediaElement.prototype, 'duration', { get: () => 9000 });
+    localStorage.setItem('pdl.library.videos', '[["clip",3725]]');
+  });
+  await video(page).dispatchEvent('loadedmetadata');
+  await expect(viewer(page)).toContainText('Continued at 1:02:05');
+});
+
+test('a video that still plays while its viewer fades is no fault', async ({ page }) => {
+  await longVideo(page);
+  await open(page, 'clip');
+  // (Events of the video, after the viewer was closed and before it is gone.)
+  const still = await page.evaluate(async () => {
+    const el = document.querySelector<HTMLVideoElement>('[role=dialog] video')!;
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    await Promise.resolve();
+    el.currentTime = 100;
+    el.dispatchEvent(new Event('timeupdate'));
+    el.dispatchEvent(new Event('loadedmetadata'));
+    return el.isConnected;
+  });
+  expect(still).toBe(true);
+  await expect(viewer(page)).toHaveCount(0);
+});
+
+test('the slideshow goes at the pace and in the order chosen', async ({ page }) => {
+  await page.clock.install();
+  const files = ['one', 'two', 'three', 'four'].map((n) => media(n));
+  await show(page, gallery([post(1, files)]));
+  await page.clock.runFor(1000);
+  await open(page, 'one');
+  await page.clock.runFor(1000);
+  const pace = viewer(page).getByRole('radiogroup', { name: 'Seconds per picture' });
+  await expect(pace).toHaveCount(0);
+  await page.keyboard.press('Space');
+  await pace.getByRole('radio', { name: '2 s' }).click();
+  await page.clock.runFor(2500);
+  await expect(viewer(page)).toHaveAccessibleName('two');
+  // The arrows on the choice change the pace, not the picture.
+  await pace.focus();
+  await page.keyboard.press('ArrowRight');
+  await expect(pace.getByRole('radio', { name: '4 s' })).toBeChecked();
+  await expect(viewer(page)).toHaveAccessibleName('two');
+  const shuffle = viewer(page).getByRole('button', { name: 'Shuffle' });
+  await shuffle.click();
+  await expect(shuffle).toHaveAttribute('aria-pressed', 'true');
+  // Every other one once before any comes again.
+  const seen = new Set<string>(['two']);
+  let now = 'two';
+  for (let i = 0; i < 3; i += 1) {
+    // (The next picture is waited for, then its time begins.)
+    await expect(viewer(page).locator('.zoom img')).toBeVisible();
+    await page.clock.runFor(4200);
+    await expect(viewer(page)).not.toHaveAccessibleName(now);
+    now = (await viewer(page).getAttribute('aria-label'))!;
+    seen.add(now);
+  }
+  expect([...seen].sort()).toEqual(['four', 'one', 'three', 'two']);
+  // Chosen once, it stays.
+  await page.keyboard.press('Escape');
+  await page.reload();
+  await open(page, 'one');
+  await viewer(page)
+    .locator('header')
+    .getByRole('button', { name: /^Slideshow/ })
+    .click();
+  await expect(pace.getByRole('radio', { name: '4 s' })).toBeChecked();
+  await expect(shuffle).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('in full screen the choices of the slideshow can be pressed', async ({ page }) => {
+  await show(page, gallery([post(1, [media('one'), media('two')])]));
+  await open(page, 'one');
+  await page.keyboard.press('f');
+  await expect(viewer(page)).toHaveClass(/full/);
+  await page.keyboard.press('Space');
+  await viewer(page).getByRole('radio', { name: '8 s' }).click();
+  await expect(viewer(page).getByRole('radio', { name: '8 s' })).toBeChecked();
+  await page.keyboard.press('f');
+});
+
+test('asked again while it reads, or left meanwhile, it does what was asked', async ({ page }) => {
+  await answer(page, { list_jobs: { value: [] } });
+  await page.goto('/#help');
+  const job = (id: string) => ({
+    id,
+    title: id,
+    status: 'done',
+    finishedAt: 5,
+    stats: { total: 1, done: 1, failed: 0, skipped: 0, cancelled: 0, active: 0 },
+    speed: 0,
+    current: [],
+  });
+  const asked = async () => (await calls(page, 'library_media')).map((c) => c.jobs);
+  // A download ends while the listing of the last time is still being read:
+  // the look at everything that follows it is not left out.
+  const kept = await late(page, 'library_kept', { value: null });
+  const come = await late(page, 'library_media', { patch: {} });
+  await page.evaluate(() => (location.hash = '#library'));
+  await expect(page).toHaveTitle(/^Library/);
+  await emit(page, 'jobs', [job('a')]);
+  await expect.poll(asked).toEqual([['a']]);
+  await kept();
+  await usual(page, 'library_media');
+  await come();
+  await expect.poll(asked).toEqual([['a'], null]);
+  await expect(posts(page)).toHaveCount(4);
+
+  // Left while the listing of the last time is on its way: nothing is read
+  // for a page that is gone.
+  await page.goto('/#help');
+  await page.reload();
+  const slow = await late(page, 'library_kept', { value: null });
+  await page.evaluate(() => (location.hash = '#library'));
+  await expect(page).toHaveTitle(/^Library/);
+  await page.evaluate(() => (location.hash = '#help'));
+  await expect(page).toHaveTitle(/^Help/);
+  await slow();
+  await page.waitForTimeout(200);
+  expect(await calls(page, 'library_media')).toEqual([]);
+
+  // Left during the first look at the disk: the next page is not moved.
+  const first = await late(page, 'library_media', gallery([post(1, [media('a')])]).library_media);
+  await page.evaluate(() => (location.hash = '#library'));
+  await expect.poll(async () => (await calls(page, 'library_media')).length).toBe(1);
+  await page.evaluate(() => (location.hash = '#help'));
+  await expect(page).toHaveTitle(/^Help/);
+  await first();
+  await page.waitForTimeout(200);
+});
+
+test('far down the list only what is around the file is drawn', async ({ page }) => {
+  const list = Array.from({ length: 200 }, (_, n) => post(n, [media(`file ${n}`)]));
+  await answer(page, gallery(list));
+  await page.goto('/#help');
+  await expect(page).toHaveTitle(/^Help/);
+  // (What is followed cannot be read: the Library does without it.)
+  await answer(page, { list_watch: { fail: 'database is locked' } });
+  await page.evaluate(() => (location.hash = '#library'));
+  await page.getByRole('button', { name: 'file 0', exact: true }).click();
+  await page.keyboard.press('ArrowLeft');
+  await page.keyboard.press('Escape');
+  const last = page.getByRole('button', { name: 'file 199', exact: true });
+  await expect(last).toBeFocused();
+  await expect(titles(page).first()).toHaveText('Post 199');
+  await expect(page.getByRole('button', { name: 'Show earlier posts' })).toBeVisible();
 });
