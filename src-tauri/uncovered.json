@@ -36,6 +36,11 @@
   },
   {
     "file": "src/app.rs",
+    "code": "notification.on_action(move |done| clicked(",
+    "why": "Needs a click on a real notification; what it does is tested by itself."
+  },
+  {
+    "file": "src/app.rs",
     "code": "menu_action(app, event.id().as_ref())",
     "why": "Needs a click on the real tray icon; what it does is tested by itself."
   },
