@@ -350,10 +350,8 @@
           {#if post.published}
             <span class="part">{fmt.date(post.published)}<span class="sep">/</span></span>
           {/if}
-          <span class="part">
-            {t('post.files', { count: post.files.length })}<span class="sep">/</span>
-          </span>
-          <span class="part">
+          <span class="part">{t('post.files', { count: post.files.length })}</span>
+          <span class="part follow-part">
             <FollowButtons
               who={{ service: post.service, creatorId: post.creatorId, name: creatorName }}
               watched={creatorMarks.watched}
@@ -637,6 +635,9 @@
   }
   .part {
     white-space: nowrap;
+  }
+  .follow-part {
+    margin-inline-start: 10px;
   }
   /* With large text a date alone can be as wide as the screen. */
   :global(.phone) .part {
