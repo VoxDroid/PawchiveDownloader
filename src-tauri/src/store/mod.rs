@@ -477,9 +477,19 @@ impl Store {
     pub fn move_copy(&self, from: &Path, to: &Path) -> Result<()> {
         let conn = self.conn.lock();
         let paths = [from, to].map(|p| native(&p.to_string_lossy()));
-        for table in ["file_copies", "outside"] {
-            let update = format!("UPDATE OR REPLACE {table} SET path = ?2 WHERE path = ?1");
-            conn.execute(&update, paths.clone()).map_err(err)?;
+        let update = "UPDATE OR REPLACE file_copies SET path = ?2 WHERE path = ?1";
+        conn.execute(update, paths.clone()).map_err(err)?;
+        // An outside file may be noted in another spelling: where case does
+        // not tell files apart, that is this one too.
+        let [from, to] = paths;
+        let sql = "SELECT DISTINCT path FROM outside WHERE path = ?1 COLLATE NOCASE";
+        let mut stmt = conn.prepare_cached(sql).map_err(err)?;
+        let noted = stmt.query_map([&from], |r| r.get::<_, String>(0));
+        let noted: Vec<String> = noted.map_err(err)?.filter_map(|r| r.ok()).collect();
+        let same = |p: &&String| fold_path(Path::new(p)) == fold_path(Path::new(&from));
+        for noted in noted.iter().filter(same) {
+            let update = "UPDATE OR REPLACE outside SET path = ?2 WHERE path = ?1";
+            conn.execute(update, [noted, &to]).map_err(err)?;
         }
         Ok(())
     }

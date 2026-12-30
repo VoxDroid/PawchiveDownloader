@@ -342,6 +342,13 @@ mod tests {
         store.move_copy(old, new).unwrap();
         let moved = native(&new.to_string_lossy());
         assert_eq!(paths("f"), std::slice::from_ref(&moved));
+        // Named in another spelling: the same file on Windows and macOS.
+        let (spelled, on) = (Path::new("/d/B.png"), Path::new("/d/c.png"));
+        store.move_copy(spelled, on).unwrap();
+        let any_case = cfg!(any(windows, target_os = "macos", target_os = "android"));
+        let at = if any_case { on } else { new };
+        assert_eq!(paths("f"), [native(&at.to_string_lossy())]);
+        store.move_copy(at, new).unwrap();
         // Known on another site as the same creator's.
         store.copy_marks("patreon:7", "patreon@kemono:7").unwrap();
         assert_eq!(paths("f").len(), 2);
