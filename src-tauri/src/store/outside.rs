@@ -53,13 +53,20 @@ impl Store {
         // (By the path as each was noted: where case tells names apart,
         // another spelling is another file.)
         for (other, noted) in self.noted_at(Path::new(&path), file) {
-            self.conn
-                .lock()
-                .execute(
+            let conn = self.conn.lock();
+            // (A link with a file that is not noted any more is not through.)
+            conn.execute(
+                "DELETE FROM outside WHERE (post, file) IN
+                 (SELECT post, link FROM outside WHERE path = ?1 AND file = ?2)",
+                [&noted, &other],
+            )
+            .and_then(|_| {
+                conn.execute(
                     "DELETE FROM outside WHERE path = ?1 AND file = ?2",
                     [&noted, &other],
                 )
-                .map_err(err)?;
+            })
+            .map_err(err)?;
         }
         self.put_outside(post, file, &path, size, at, "", 0, &link_row(link))
     }
@@ -367,6 +374,39 @@ mod tests {
         assert!(through("", 99) && !through("", 100));
         store.forget_link(post, &link).unwrap();
         assert!(!store.has_link(post, &link) && !through("", 1));
+    }
+
+    /// A link one of whose files another took the place of, or that was
+    /// forgotten, is not through any more.
+    #[test]
+    fn a_link_is_not_through_once_a_note_of_its_files_is_taken_out() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("pack.zip");
+        std::fs::write(&path, b"abc").unwrap();
+        let store = Store::in_memory();
+        let link = "l".to_string();
+        let (first, second) = ("patreon:7:1", "patreon:7:2");
+        let through = |post: &str| store.outside_complete(post, &[&link], "", 0);
+        let had = |post: &str, file: &str| {
+            store
+                .record_outside(post, &link, file, &path, 3, 1)
+                .unwrap();
+            store.record_link(post, &link, "", 0, 1).unwrap();
+        };
+        had(first, "Mega:h1");
+        had(second, "Mega:h1");
+        assert!(through(first) && through(second));
+        // The first fetched a new upload over it.
+        had(first, "Mega:h2");
+        assert!(through(first) && !through(second));
+        // Something else took the name.
+        had(second, "Mega:h2");
+        store.forget_files_at(&path).unwrap();
+        assert!(!through(first) && !through(second));
+        // What cannot be taken out is told.
+        had(first, "Mega:h1");
+        store.refuse_updates("outside");
+        assert!(store.forget_files_at(&path).is_err());
     }
 
     #[test]

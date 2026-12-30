@@ -546,6 +546,10 @@ impl Store {
     pub fn forget_files_at(&self, path: &Path) -> Result<()> {
         let conn = self.conn.lock();
         let path = path.to_string_lossy();
+        // (A link with a file that is not noted any more is not through.)
+        let links = "DELETE FROM outside WHERE (post, file) IN
+                     (SELECT post, link FROM outside WHERE path IN (?1, ?2))";
+        conn.execute(links, [&*path, &native(&path)]).map_err(err)?;
         for table in ["files", "file_copies", "outside"] {
             let forget = format!("DELETE FROM {table} WHERE path IN (?1, ?2)");
             conn.execute(&forget, [&*path, &native(&path)])
