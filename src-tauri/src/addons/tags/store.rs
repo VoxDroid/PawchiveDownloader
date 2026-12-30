@@ -321,7 +321,11 @@ fn note(conn: &Connection, (id, post, mark): Place, content: &str) -> Result<()>
 fn noted(conn: &Connection) -> Result<Vec<[String; 4]>> {
     let sql = "SELECT id, post, mark, content FROM pictures";
     read(conn, sql, [], |r| {
-        Ok([r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?])
+        let mut file = <[String; 4]>::default();
+        for (column, cell) in file.iter_mut().enumerate() {
+            *cell = r.get(column)?;
+        }
+        Ok(file)
     })
 }
 
@@ -604,5 +608,10 @@ mod tests {
         assert!(store.of_posts(&["p"], &[id(0)]).is_empty());
         assert!(!store.has_tags());
         assert!(store.record(("a", "p", "m"), "c", &tags(1), false).is_err());
+        // A note that is not text is said, not passed over.
+        let conn = store.conn().unwrap();
+        conn.execute_batch("INSERT INTO pictures VALUES ('a', 'p', 'm', x'00')")
+            .unwrap();
+        assert!(store.known().is_err());
     }
 }

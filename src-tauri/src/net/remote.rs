@@ -64,10 +64,15 @@ fn picture(kind: String, body: Vec<u8>) -> Served {
 /// The address in a request of the window: `?u=<address>`, and only one of
 /// the sites, over https.
 fn wanted(query: Option<&str>) -> Option<String> {
+    of_a_site(query).map(|(_, url)| url.into())
+}
+
+/// `wanted`, with the site it is of.
+fn of_a_site(query: Option<&str>) -> Option<(Site, url::Url)> {
     let (_, address) = url::form_urlencoded::parse(query?.as_bytes()).find(|(k, _)| k == "u")?;
     let url = url::Url::parse(&address).ok()?;
-    let site = url.host_str().and_then(Site::from_host);
-    (url.scheme() == "https" && site.is_some()).then(|| url.into())
+    let site = url.host_str().and_then(Site::from_host)?;
+    (url.scheme() == "https").then_some((site, url))
 }
 
 // The pictures of the creators whose files are here are saved, so that the
@@ -82,11 +87,9 @@ pub fn only_saved(query: Option<&str>) -> bool {
 /// The creator whose picture is asked for: `/icons/<service>/<id>` of a site.
 /// The service names its site, as everywhere in the library.
 pub fn creator_of_icon(query: Option<&str>) -> Option<(String, String)> {
-    let url = url::Url::parse(&wanted(query)?).ok()?;
-    let mut parts = url.path_segments()?;
-    let (Some("icons"), Some(service), Some(id), None) =
-        (parts.next(), parts.next(), parts.next(), parts.next())
-    else {
+    let (site, url) = of_a_site(query)?;
+    let parts: Vec<&str> = url.path().split('/').collect();
+    let ["", "icons", service, id] = parts[..] else {
         return None;
     };
     let plain = |text: &str| {
@@ -94,7 +97,6 @@ pub fn creator_of_icon(query: Option<&str>) -> Option<(String, String)> {
             .decode_utf8_lossy()
             .into_owned()
     };
-    let site = url.host_str().and_then(Site::from_host)?;
     Some((qualify(site, &plain(service)), plain(id)))
 }
 

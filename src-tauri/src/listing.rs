@@ -112,8 +112,8 @@ impl Listing {
 fn thumbnails(dir: &Path) -> impl Iterator<Item = (PathBuf, String, u64)> {
     let entries = std::fs::read_dir(dir).into_iter().flatten().flatten();
     entries.filter_map(|entry| {
-        let name = entry.file_name();
-        let id = name.to_str()?.strip_suffix(".jpg")?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let id = name.strip_suffix(".jpg")?;
         // (Only what the app made: nothing else in the folder is touched.)
         let id = gallery::is_hash(id).then(|| id.to_string())?;
         let size = entry.metadata().map_or(0, |m| m.len());
@@ -221,6 +221,11 @@ mod tests {
         let next = listing.now(&store, &folder, None);
         assert_ne!(next.revision, first.revision);
         assert_eq!(names(&listing.kept().unwrap()), ["one.png", "two.png"]);
+        // With where its files are unreadable it is no listing either.
+        let file = dir.path().join("listing.json");
+        let whole = std::fs::read_to_string(&file).unwrap();
+        write(&file, &format!("?{whole}"));
+        assert!(listing.kept().is_none());
         listing.forget();
         assert!(listing.kept().is_none());
         // What cannot be read is no listing.

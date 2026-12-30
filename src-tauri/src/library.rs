@@ -398,6 +398,32 @@ mod tests {
         h
     }
 
+    /// Where Android, macOS and Linux put drives that can be taken out.
+    #[test]
+    fn drives_are_known_by_the_paths_of_their_files() {
+        for (file, drive) in [
+            ("/Volumes/Disk/a/b.png", Some("/Volumes/Disk")),
+            ("/mnt/usb/b.png", Some("/mnt/usb")),
+            ("/storage/1A2B-3C4D/b.png", Some("/storage/1A2B-3C4D")),
+            (
+                "/storage/emulated/0/Download/b.png",
+                Some("/storage/emulated/0"),
+            ),
+            ("/media/ann/Disk/b.png", Some("/media/ann/Disk")),
+            ("/run/media/ann/Disk/b.png", Some("/run/media/ann/Disk")),
+            // The drive itself, and what cannot be taken out.
+            ("/mnt/usb", None),
+            ("/home/ann/b.png", None),
+            ("/run/user/b.png", None),
+            ("pictures/b.png", None),
+            ("/", None),
+            ("", None),
+        ] {
+            let drive = drive.map(PathBuf::from);
+            assert_eq!(drive_of(Path::new(file)), drive, "{file:?}");
+        }
+    }
+
     /// Loose files, a ZIP of two, one of a single file, a comic, and one in a
     /// folder of its own: each comes back as it was.
     #[test]

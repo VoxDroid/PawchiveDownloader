@@ -1457,6 +1457,24 @@ pub mod tests {
     }
 
     #[test]
+    fn a_drive_that_is_not_there_is_named() {
+        let away = if cfg!(windows) {
+            let gone = |l: &char| std::fs::metadata(format!("{l}:\\")).is_err();
+            format!("{}:\\pdl", ('D'..='Z').rev().find(gone).unwrap())
+        } else {
+            "/mnt/pdl-not-there/pdl".to_string()
+        };
+        let store = Store::in_memory();
+        let file = Path::new(&away).join("a.png");
+        store
+            .record_file("h1", "patreon:7:1", &file.to_string_lossy(), 1)
+            .unwrap();
+        let gallery = of_library(&store, away.clone());
+        assert_eq!(gallery.missing, 1);
+        assert_eq!(gallery.unreachable, [away]);
+    }
+
+    #[test]
     fn names_posts_and_creators_from_history_or_folders() {
         let dir = tempfile::tempdir().unwrap();
         let aster = dir.path().join("Pawchive/Aster Vale (patreon)");

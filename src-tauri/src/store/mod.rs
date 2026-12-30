@@ -1136,6 +1136,16 @@ mod tests {
         assert_eq!(store.owners()(listed).as_deref(), Some("p:1:1"));
         assert_eq!(store.owner_of(Path::new("/d/き.zip")), None);
     }
+    #[test]
+    fn a_name_that_cannot_be_read_leaves_the_others() {
+        let store = Store::in_memory();
+        store.own(Path::new("/d/a.zip"), "p:1:1").unwrap();
+        // Read first: rows that are not text.
+        store.sql("INSERT INTO names (path, post) VALUES ('', x'00'), (x'00', 'p')");
+        let owner = store.owners()(Path::new("/d/a.zip"));
+        assert_eq!(owner.as_deref(), Some("p:1:1"));
+    }
+
     impl Store {
         /// Runs SQL on the library, to damage it for a test.
         pub(crate) fn sql(&self, sql: &str) {
