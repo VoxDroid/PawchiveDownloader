@@ -257,6 +257,17 @@ test('the history is cleared after a question, with the files forgotten if ticke
   await expect(dialog(page)).toHaveCount(0);
 });
 
+test('without the tick, clearing the history forgets nothing of the files', async ({ page }) => {
+  await open(page, '/#history', 'History');
+  await page.evaluate(() => localStorage.setItem('pdl.library.videos', '[["hash",300]]'));
+  await clear(page).click();
+  await answer(page, { list_history: { value: [] } });
+  await dialog(page).getByRole('button', { name: 'Clear history' }).click();
+  await expect(toast(page, 'History cleared')).toBeVisible();
+  expect(await calls(page, 'clear_history')).toEqual([{ alsoKnownFiles: false }]);
+  expect(await page.evaluate(() => localStorage.getItem('pdl.library.videos'))).toContain('300');
+});
+
 test('a history that cannot be cleared says why', async ({ page }) => {
   await open(page, '/#history', 'History');
   await answer(page, { clear_history: { fail: 'the disk is full' } });
