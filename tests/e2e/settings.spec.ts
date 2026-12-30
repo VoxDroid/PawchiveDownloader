@@ -644,10 +644,21 @@ test.describe('on a computer', () => {
     await expect(dialog).toHaveCount(0);
     expect(await times(page, 'forget_known')).toBe(0);
 
+    // Where videos and comics were left goes with them; how they play stays.
+    await page.evaluate(() => {
+      localStorage.setItem('pdl.library.videos', '[["hash",300]]');
+      localStorage.setItem('pdl.library.comics', '[["patreon:1:1","/d/1/4.png"]]');
+      localStorage.setItem('pdl.library.playing', '{"volume":0.5}');
+    });
+    const kept = () =>
+      page.evaluate(() =>
+        ['videos', 'comics', 'playing'].map((n) => localStorage.getItem(`pdl.library.${n}`)),
+      );
     await button.click();
     await answer(page, { library_counts: { patch: { files: 0, posts: 0 } } });
     await dialog.getByRole('button', { name: 'Forget' }).click();
     await expect(toast(page, 'Remembered files cleared')).toBeVisible();
+    expect(await kept()).toEqual(['[]', '[]', '{"volume":0.5}']);
     expect(await times(page, 'forget_known')).toBe(1);
     await expect(here).toContainText('0 files and 0 posts');
     await expect(button).toBeDisabled();

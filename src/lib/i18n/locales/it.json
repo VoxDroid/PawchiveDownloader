@@ -692,7 +692,7 @@
   "settings.thumbsCleared": "Miniature cancellate",
   "settings.forget": "Dimentica",
   "settings.forgetTitle": "Dimenticare i file scaricati?",
-  "settings.forgetBody": "I file non verranno più saltati né segnati come salvati. I file sul disco e la cronologia non vengono toccati. La Libreria dimentica anche i tag e i titoli completi forniti dal sito.",
+  "settings.forgetBody": "I file non verranno più saltati né segnati come salvati. I file sul disco e la cronologia non vengono toccati. La Libreria dimentica anche i tag e i titoli completi forniti dal sito. Viene dimenticato anche dove eri arrivato in video e fumetti.",
   "settings.forgotten": "Elenco dei file memorizzati svuotato",
   "settings.exported": "Impostazioni salvate in un file",
   "settings.resetHint": "Cronologia, seguiti, preferiti, componenti aggiuntivi e cartella dei download vengono mantenuti.",

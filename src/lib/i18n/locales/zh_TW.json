@@ -635,7 +635,7 @@
   "settings.thumbsCleared": "已清除縮圖",
   "settings.forget": "忘記",
   "settings.forgetTitle": "要忘記已下載的檔案嗎？",
-  "settings.forgetBody": "之後不會再略過這些檔案，也不會標示為已儲存。磁碟上的檔案和歷史紀錄不受影響。媒體庫也會忘記網站提供的標籤和完整標題。",
+  "settings.forgetBody": "之後不會再略過這些檔案，也不會標示為已儲存。磁碟上的檔案和歷史紀錄不受影響。媒體庫也會忘記網站提供的標籤和完整標題。影片和漫畫看到哪裡，也會一併忘記。",
   "settings.forgotten": "已清除記住的檔案",
   "settings.exported": "設定已儲存到檔案",
   "settings.resetHint": "歷史紀錄、追蹤清單、我的最愛、附加元件和下載資料夾會保留。",

@@ -635,7 +635,7 @@
   "settings.thumbsCleared": "섬네일을 지웠습니다",
   "settings.forget": "잊기",
   "settings.forgetTitle": "다운로드한 파일을 잊을까요?",
-  "settings.forgetBody": "파일이 더 이상 건너뛰어지거나 저장됨으로 표시되지 않습니다. 디스크의 파일과 기록은 그대로입니다. 라이브러리는 사이트에서 받은 태그와 전체 제목도 잊습니다.",
+  "settings.forgetBody": "파일이 더 이상 건너뛰어지거나 저장됨으로 표시되지 않습니다. 디스크의 파일과 기록은 그대로입니다. 라이브러리는 사이트에서 받은 태그와 전체 제목도 잊습니다. 동영상과 만화를 어디까지 봤는지도 잊습니다.",
   "settings.forgotten": "기억된 파일을 지웠습니다",
   "settings.exported": "설정을 파일로 저장했습니다",
   "settings.resetHint": "기록, 관심 목록, 즐겨찾기, 애드온, 다운로드 폴더는 유지됩니다.",

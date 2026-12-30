@@ -135,7 +135,7 @@
   "settings.thumbsCleared": "缩略图已清除",
   "settings.forget": "忘记",
   "settings.forgetTitle": "忘记已下载的文件？",
-  "settings.forgetBody": "这些文件将不再被跳过或标记为已保存。磁盘上的文件和历史记录不受影响。媒体库也会忘记网站提供的标签和完整标题。",
+  "settings.forgetBody": "这些文件将不再被跳过或标记为已保存。磁盘上的文件和历史记录不受影响。媒体库也会忘记网站提供的标签和完整标题。视频和漫画看到哪里了，也会一并忘记。",
   "settings.forgotten": "已清除记住的文件",
   "settings.exported": "设置已保存到文件",
   "settings.resetHint": "历史记录、关注列表、收藏、插件和下载文件夹会保留。",

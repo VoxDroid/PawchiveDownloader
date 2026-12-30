@@ -692,7 +692,7 @@
   "settings.thumbsCleared": "Vorschaubilder gelöscht",
   "settings.forget": "Vergessen",
   "settings.forgetTitle": "Heruntergeladene Dateien vergessen?",
-  "settings.forgetBody": "Dateien werden nicht mehr übersprungen oder als gespeichert markiert. Deine Dateien auf der Festplatte und der Verlauf bleiben unberührt. Auch die Tags und vollen Titel der Website vergisst die Bibliothek.",
+  "settings.forgetBody": "Dateien werden nicht mehr übersprungen oder als gespeichert markiert. Deine Dateien auf der Festplatte und der Verlauf bleiben unberührt. Auch die Tags und vollen Titel der Website vergisst die Bibliothek. Auch wo du bei Videos und Comics stehen geblieben bist, wird vergessen.",
   "settings.forgotten": "Gemerkte Dateien gelöscht",
   "settings.exported": "Einstellungen in eine Datei gespeichert",
   "settings.resetHint": "Verlauf, Beobachtungsliste, Favoriten, Add-ons und Download-Ordner bleiben erhalten.",

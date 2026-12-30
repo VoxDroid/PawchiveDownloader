@@ -141,7 +141,7 @@
   "settings.thumbsCleared": "Miniaturas borradas",
   "settings.forget": "Olvidar",
   "settings.forgetTitle": "¿Olvidar los archivos descargados?",
-  "settings.forgetBody": "Los archivos dejarán de omitirse y de marcarse como guardados. Tus archivos en disco y tu historial no se tocan. La biblioteca también olvida las etiquetas y los títulos completos que dio el sitio.",
+  "settings.forgetBody": "Los archivos dejarán de omitirse y de marcarse como guardados. Tus archivos en disco y tu historial no se tocan. La biblioteca también olvida las etiquetas y los títulos completos que dio el sitio. También se olvida dónde te quedaste en los vídeos y cómics.",
   "settings.forgotten": "Archivos recordados borrados",
   "settings.exported": "Ajustes guardados en un archivo",
   "settings.resetHint": "Se conservan el historial, la lista de seguimiento, los favoritos, los complementos y la carpeta de descargas.",

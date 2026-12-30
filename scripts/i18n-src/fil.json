@@ -642,7 +642,7 @@
   "settings.thumbsCleared": "Na-clear ang mga thumbnail",
   "settings.forget": "Kalimutan",
   "settings.forgetTitle": "Kalimutan ang mga na-download na file?",
-  "settings.forgetBody": "Hindi na lalaktawan o mamarkahang na-save ang mga file. Hindi gagalawin ang mga file sa disk mo at ang history mo. Kakalimutan din ng Library ang mga tag at buong pamagat na galing sa site.",
+  "settings.forgetBody": "Hindi na lalaktawan o mamarkahang na-save ang mga file. Hindi gagalawin ang mga file sa disk mo at ang history mo. Kakalimutan din ng Library ang mga tag at buong pamagat na galing sa site. Kakalimutan din kung saan ka huminto sa mga video at comic.",
   "settings.forgotten": "Na-clear ang mga natatandaang file",
   "settings.exported": "Na-save ang settings sa file",
   "settings.resetHint": "Mananatili ang history, watchlist, mga paborito, mga add-on at download folder.",

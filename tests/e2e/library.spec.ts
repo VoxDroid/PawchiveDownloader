@@ -861,6 +861,40 @@ test('the listing of the last time is there at once, and then corrected', async 
   await expect(titles(page)).toHaveText(['Post 2']);
 });
 
+test('a new creator asked for is waited for, not said to be missing', async ({ page }) => {
+  const old = gallery([post(1, [media('old')])], { revision: 'r1' });
+  await answer(page, { library_kept: { value: old.library_media.value } });
+  await page.goto('/#help');
+  const theirs = { creatorKey: 'patreon:2', creatorId: '2', key: 'patreon:2:2' };
+  const next = gallery([post(2, [media('new')], theirs), post(1, [media('old')])]);
+  Object.assign(next.library_media.value.creators[0]!, { key: 'patreon:2', creatorId: '2' });
+  const come = await late(page, 'library_media', next.library_media);
+  await page.evaluate(async () => {
+    const router = await import('/src/ui/state/router.svelte.ts' as string);
+    router.openLibrary('patreon', '2');
+  });
+  await expect(page.locator('.posts .loading')).toBeVisible();
+  await expect(page.locator('.posts .empty')).toHaveCount(0);
+  await come();
+  await expect(titles(page)).toHaveText(['Post 2']);
+  await expect(page.locator('.posts .loading')).toHaveCount(0);
+});
+
+test('forgotten files are not shown from the listing the window held', async ({ page }) => {
+  await show(page, gallery([post(1, [media('old')])], { revision: 'r1' }));
+  await expect(titles(page)).toHaveText(['Post 1']);
+  await page.goto('/#settings');
+  await page.locator('#s-data').getByRole('button', { name: 'Forget' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Forget' }).click();
+  await expect(toast(page, 'Remembered files cleared')).toBeVisible();
+  const come = await late(page, 'library_media', gallery([]).library_media);
+  await page.evaluate(() => (location.hash = '#library'));
+  await expect(page).toHaveTitle(/^Library/);
+  await expect(titles(page)).toHaveCount(0);
+  await come();
+  await expect(page.getByText('Your library is empty')).toBeVisible();
+});
+
 test('without a listing of the last time it waits for the disk', async ({ page }) => {
   await show(page, { library_kept: { fail: 'unreadable' } });
   await expect(posts(page)).toHaveCount(4);
@@ -1264,6 +1298,23 @@ test('a long video goes on where it was left', async ({ page }) => {
   });
   await video(page).dispatchEvent('loadedmetadata');
   await expect(viewer(page)).toContainText('Continued at 1:02:05');
+});
+
+test('a video that still plays while its viewer fades is no fault', async ({ page }) => {
+  await longVideo(page);
+  await open(page, 'clip');
+  // (Events of the video, after the viewer was closed and before it is gone.)
+  const still = await page.evaluate(async () => {
+    const el = document.querySelector<HTMLVideoElement>('[role=dialog] video')!;
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    await Promise.resolve();
+    el.currentTime = 100;
+    el.dispatchEvent(new Event('timeupdate'));
+    el.dispatchEvent(new Event('loadedmetadata'));
+    return el.isConnected;
+  });
+  expect(still).toBe(true);
+  await expect(viewer(page)).toHaveCount(0);
 });
 
 test('the slideshow goes at the pace and in the order chosen', async ({ page }) => {

@@ -56,6 +56,7 @@
   import Switch from '../../ui/components/Switch.svelte';
   import TextInput from '../../ui/components/TextInput.svelte';
   import PageHeader from '../../ui/layout/PageHeader.svelte';
+  import { forgetListing } from '../library/listing';
   import SettingRow from '../../ui/layout/SettingRow.svelte';
   import SettingSection from '../../ui/layout/SettingSection.svelte';
   import ThumbnailRow from './ThumbnailRow.svelte';
@@ -302,6 +303,7 @@
 
   async function forget() {
     await api.forgetKnown();
+    forgetListing();
     forgetOpen = false;
     counts = await api.counts();
     toast(t('settings.forgotten'), 'success');

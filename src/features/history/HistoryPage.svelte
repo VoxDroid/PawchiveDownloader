@@ -19,6 +19,7 @@
   import Segmented from '../../ui/components/Segmented.svelte';
   import TextInput from '../../ui/components/TextInput.svelte';
   import PageHeader from '../../ui/layout/PageHeader.svelte';
+  import { forgetListing } from '../library/listing';
 
   let entries = $state<HistoryEntry[] | null>(null);
   let loadError = $state<string | null>(null);
@@ -154,6 +155,7 @@
     let ok = false;
     try {
       await api.clearHistory(forgetFiles);
+      if (forgetFiles) forgetListing();
       ok = true;
     } catch (e) {
       toast(describeError(e), 'error');

@@ -692,7 +692,7 @@
   "settings.thumbsCleared": "Miniaturas limpas",
   "settings.forget": "Esquecer",
   "settings.forgetTitle": "Esquecer os arquivos baixados?",
-  "settings.forgetBody": "Os arquivos não serão mais pulados nem marcados como salvos. Seus arquivos no disco e o histórico não são alterados. A biblioteca também esquece as tags e os títulos completos que o site deu.",
+  "settings.forgetBody": "Os arquivos não serão mais pulados nem marcados como salvos. Seus arquivos no disco e o histórico não são alterados. A biblioteca também esquece as tags e os títulos completos que o site deu. Onde você parou nos vídeos e quadrinhos também é esquecido.",
   "settings.forgotten": "Arquivos lembrados apagados",
   "settings.exported": "Configurações salvas em um arquivo",
   "settings.resetHint": "Histórico, lista de acompanhamento, favoritos, complementos e pasta de downloads são mantidos.",

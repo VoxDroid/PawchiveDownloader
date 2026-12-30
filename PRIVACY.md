@@ -85,9 +85,9 @@ download folder. Keep it to yourself.
 
 ## Removing your data
 
-Settings > Data lets you forget remembered files (the list, thumbnails and
-creator pictures made from them go too) and clear the thumbnails, and History lets you clear
-the history. Settings > Add-ons removes an add-on and the tags it found.
+Settings > Data lets you forget remembered files (the list, thumbnails,
+creator pictures and the places you left videos and comics at go too) and clear the
+thumbnails, and History lets you clear the history, and forget the files with it. Settings > Add-ons removes an add-on and the tags it found.
 Uninstalling the app and deleting its data folder, its log
 folder and the folder of its web view (on Windows the last two are in
 `%LOCALAPPDATA%\io.github.voxdroid.pawchivedownloader`) removes everything it

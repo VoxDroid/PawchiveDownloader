@@ -635,7 +635,7 @@
   "settings.thumbsCleared": "Đã xóa ảnh thu nhỏ",
   "settings.forget": "Quên",
   "settings.forgetTitle": "Quên các tệp đã tải?",
-  "settings.forgetBody": "Các tệp sẽ không còn bị bỏ qua hay đánh dấu là đã lưu. Tệp trên ổ đĩa và lịch sử không bị đụng đến. Thư viện cũng quên các thẻ và tiêu đề đầy đủ do trang web cung cấp.",
+  "settings.forgetBody": "Các tệp sẽ không còn bị bỏ qua hay đánh dấu là đã lưu. Tệp trên ổ đĩa và lịch sử không bị đụng đến. Thư viện cũng quên các thẻ và tiêu đề đầy đủ do trang web cung cấp. Vị trí bạn đang xem dở trong video và truyện tranh cũng bị quên.",
   "settings.forgotten": "Đã xóa danh sách tệp ghi nhớ",
   "settings.exported": "Đã lưu cài đặt ra tệp",
   "settings.resetHint": "Lịch sử, danh sách theo dõi, mục yêu thích, tiện ích bổ sung và thư mục tải xuống được giữ lại.",

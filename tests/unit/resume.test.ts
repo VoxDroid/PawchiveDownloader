@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   comicPlaces,
   drawn,
+  forgetPlaces,
   noteComic,
   notePlaying,
   noteSlides,
@@ -45,6 +46,15 @@ describe('where it was left', () => {
     expect(comicPlaces().size).toBe(300);
     expect(comicPlaces().has('p4')).toBe(false);
     expect(comicPlaces().has('p5')).toBe(true);
+  });
+
+  it('is forgotten with the record of the files, how they play is not', () => {
+    noteVideo('a', 100, 600);
+    noteComic('p', '/c/3', 2, 10);
+    notePlaying({ volume: 0.3, muted: true, speed: 1.5 });
+    forgetPlaces();
+    expect([videoPlace('a'), comicPlaces().size]).toEqual([undefined, 0]);
+    expect(readPlaying().volume).toBe(0.3);
   });
 
   it('is nothing when what was written cannot be read or written', () => {

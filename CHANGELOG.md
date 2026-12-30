@@ -39,6 +39,7 @@ All notable changes to Pawchive Downloader. The format follows
   were in it, and forgetting missing files asks first.
 - Blur did not cover the pictures on the PDF page.
 - Thumbnails of deleted pictures stayed in the app's data. They are removed now.
+- Forgetting downloaded files also forgets where videos and comics were left.
 - Removing or clearing History also changes Statistics; the app says so, and asks
   before a single download is removed.
 - Closing the viewer goes to the picture you reached, not to where you opened it.

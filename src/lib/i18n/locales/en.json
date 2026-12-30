@@ -692,7 +692,7 @@
   "settings.thumbsCleared": "Thumbnails cleared",
   "settings.forget": "Forget",
   "settings.forgetTitle": "Forget downloaded files?",
-  "settings.forgetBody": "Files will no longer be skipped or marked as saved. Your files on disk and your history are not touched. The Library also forgets the tags and full titles the site gave.",
+  "settings.forgetBody": "Files will no longer be skipped or marked as saved. Your files on disk and your history are not touched. The Library also forgets the tags and full titles the site gave. It also forgets where videos and comics were left.",
   "settings.forgotten": "Remembered files cleared",
   "settings.exported": "Settings saved to a file",
   "settings.resetHint": "History, watchlist, favorites, add-ons and the download folder are kept.",

@@ -68,6 +68,15 @@ export function noteComic(post: string, path: string, at: number, of: number): v
   note(COMICS, post, at < of - 1 ? path : null);
 }
 
+/**
+ * Forgets where videos and comics were left, with the record of the files: the
+ * places name posts and paths. How they are played stays.
+ */
+export function forgetPlaces(): void {
+  write(VIDEOS, []);
+  write(COMICS, []);
+}
+
 /** How videos are played, for the next one. */
 export interface Playing {
   volume: number;

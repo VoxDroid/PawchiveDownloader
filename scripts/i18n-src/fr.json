@@ -141,7 +141,7 @@
   "settings.thumbsCleared": "Miniatures effacées",
   "settings.forget": "Oublier",
   "settings.forgetTitle": "Oublier les fichiers téléchargés ?",
-  "settings.forgetBody": "Les fichiers ne seront plus ignorés ni marqués comme enregistrés. Vos fichiers sur le disque et votre historique ne sont pas touchés. La bibliothèque oublie aussi les tags et les titres complets donnés par le site.",
+  "settings.forgetBody": "Les fichiers ne seront plus ignorés ni marqués comme enregistrés. Vos fichiers sur le disque et votre historique ne sont pas touchés. La bibliothèque oublie aussi les tags et les titres complets donnés par le site. L'endroit où vous vous étiez arrêté dans les vidéos et les BD est aussi oublié.",
   "settings.forgotten": "Fichiers mémorisés effacés",
   "settings.exported": "Paramètres enregistrés dans un fichier",
   "settings.resetHint": "L'historique, la liste de suivi, les favoris, les modules et le dossier de téléchargement sont conservés.",

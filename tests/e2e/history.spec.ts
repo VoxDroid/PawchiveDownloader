@@ -246,23 +246,28 @@ test('the history is cleared after a question, with the files forgotten if ticke
 
   await clear(page).click();
   await dialog(page).getByRole('checkbox').click();
+  await page.evaluate(() => localStorage.setItem('pdl.library.videos', '[["hash",300]]'));
   await answer(page, { list_history: { value: [] } });
   await clickTwice(dialog(page).getByRole('button', { name: 'Clear history' }));
   await expect(toast(page, 'History cleared')).toBeVisible();
   await expect(page.getByRole('heading', { name: 'No history yet' })).toBeVisible();
   expect(await calls(page, 'clear_history')).toEqual([{ alsoKnownFiles: true }]);
+  // With the files go the places videos were left at.
+  expect(await page.evaluate(() => localStorage.getItem('pdl.library.videos'))).toBe('[]');
   await expect(dialog(page)).toHaveCount(0);
 });
 
 test('a history that cannot be cleared says why', async ({ page }) => {
   await open(page, '/#history', 'History');
   await answer(page, { clear_history: { fail: 'the disk is full' } });
+  await page.evaluate(() => localStorage.setItem('pdl.library.videos', '[["hash",300]]'));
   await clear(page).click();
   await dialog(page).getByRole('button', { name: 'Clear history' }).click();
   await expect(toast(page, 'The disk is full.')).toBeVisible();
   await expect(toast(page, 'History cleared')).toHaveCount(0);
   await expect(rows(page)).toHaveCount(8);
   expect(await last(page, 'clear_history')).toEqual({ alsoKnownFiles: false });
+  expect(await page.evaluate(() => localStorage.getItem('pdl.library.videos'))).toContain('300');
 });
 
 test('with nothing listed or remembered there is nothing to clear', async ({ page }) => {
