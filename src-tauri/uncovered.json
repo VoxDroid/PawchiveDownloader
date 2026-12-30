@@ -18,6 +18,11 @@
     "why": "Needs a system without a folder for app data."
   },
   {
+    "file": "src/lib.rs",
+    "code": "app::sync_autostart(&handle, &core);",
+    "why": "Only a finished build may write the real entry for starting at sign-in; what it decides is tested by itself."
+  },
+  {
     "file": "src/app.rs",
     "function": "fn tray_menu<R: Runtime>",
     "only": "?",

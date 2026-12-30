@@ -201,10 +201,8 @@ pub fn run() {
                 let h = handle.clone();
                 tauri::async_runtime::spawn(async move {
                     tokio::time::sleep(std::time::Duration::from_secs(4)).await;
-                    if app::waits_in_tray(start_hidden) {
-                        return;
-                    }
-                    if let Some(w) = h.get_webview_window("main") {
+                    let waits = app::waits_in_tray(start_hidden);
+                    if let (false, Some(w)) = (waits, h.get_webview_window("main")) {
                         if !w.is_visible().unwrap_or(true) {
                             app::show_main(&h);
                         }
