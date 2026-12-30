@@ -25,6 +25,9 @@ where there is one, for text that would be wrong there (the tray, the
 computer, a folder picker). Variants follow the same rules as other messages
 and need a translation in every language.
 
+A `.macos` variant works the same way for text about the menu bar and the Dock.
+The app writes Cmd for Ctrl (and Strg) on a Mac by itself.
+
 ## Plural forms
 
 In a source file, a message with a count is written once:
