@@ -2218,7 +2218,7 @@ pub fn undo(core: &Core, progress: impl Fn(u32)) -> Result<Report, String> {
     let (unmarked, still): (Vec<String>, Vec<String>) = marked
         .into_iter()
         .partition(|post| back_posts.contains(post.as_str()));
-    let _ = core.store.forget_files(&[], &unmarked);
+    let _ = core.store.unmark_posts(&unmarked);
     // The folders the run made go again, once empty; innermost first.
     made.sort_by_key(|d| std::cmp::Reverse(d.components().count()));
     made.dedup();
@@ -5845,7 +5845,18 @@ mod tests {
         let path_of = |bytes: &[u8]| core.store.path_of(&sha(bytes)).map(PathBuf::from);
         assert_eq!(path_of(b"one"), Some(out.join("Posts").join("1.png")));
         assert_eq!(path_of(b"two"), Some(out.join("Posts").join("2.png")));
+        // What was saved from a link of the second post is not undone.
+        let linked = out.join("linked.bin");
+        write(&linked, b"linked");
+        core.store
+            .record_outside("patreon:7:2", "l", "Mega:1", &linked, 6, 1)
+            .unwrap();
+        core.store
+            .record_link("patreon:7:2", "l", "", 0, 1)
+            .unwrap();
         Organizer::start_undo(&core).unwrap().await;
+        let link = "l".to_string();
+        assert!(core.store.outside_complete("patreon:7:2", &[&link], "", 0));
         assert!(out.join("old/second.png").exists());
         assert_eq!(path_of(b"one"), Some(out.join("Posts").join("1.png")));
         assert_eq!(path_of(b"two"), None);

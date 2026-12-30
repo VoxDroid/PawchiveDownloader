@@ -356,6 +356,9 @@ mod tests {
         store.forget_files_at(Path::new(&moved)).unwrap();
         assert!(paths("f").is_empty() && paths("g").len() == 2);
         note("patreon:7:1", "f", old);
+        // A damaged file of the post set aside says nothing of its links.
+        store.forget_saved(&[], &["patreon:7:1".into()]).unwrap();
+        assert_eq!(paths("f").len(), 1);
         store.forget_files(&[], &["patreon:7:1".into()]).unwrap();
         assert!(paths("f").is_empty());
         assert_eq!(paths("g").len(), 2);

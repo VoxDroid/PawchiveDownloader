@@ -827,7 +827,14 @@ impl Store {
     /// their creators counts as complete then.
     pub fn forget_files(&self, hashes: &[String], posts: &[String]) -> Result<()> {
         let hashes = hashes.iter().map(String::as_str);
-        self.forget(&["DELETE FROM files WHERE hash = ?1"], hashes, posts, false)
+        let what = ["DELETE FROM files WHERE hash = ?1"];
+        self.forget(&what, hashes, posts, false, true)
+    }
+
+    /// Takes back the "downloaded" mark of some posts (an Organize run was
+    /// undone). What is noted of their outside files still holds.
+    pub fn unmark_posts(&self, posts: &[String]) -> Result<()> {
+        self.forget(&[], [], posts, false, false)
     }
 
     /// The same for all that is saved at a path (as it was written down, maybe
@@ -840,7 +847,9 @@ impl Store {
         // (Texts are in an archive, but beside a file, where they stay.)
         let archive = |p: &String| p.ends_with(".zip") || p.ends_with(".cbz");
         let texts_stay = !paths.iter().any(archive);
-        self.forget(&all, paths.iter().map(String::as_str), posts, texts_stay)
+        // (One file of a post says nothing of those behind its links.)
+        let paths = paths.iter().map(String::as_str);
+        self.forget(&all, paths, posts, texts_stay, false)
     }
 
     /// All of it or nothing.
@@ -850,6 +859,7 @@ impl Store {
         of: impl IntoIterator<Item = &'a str>,
         posts: &[String],
         texts_stay: bool,
+        links_too: bool,
     ) -> Result<()> {
         let mut conn = self.conn.lock();
         let tx = conn.transaction().map_err(err)?;
@@ -886,8 +896,10 @@ impl Store {
                 .map_err(err)?;
             for k in posts {
                 marks.execute([k]).map_err(err)?;
-                tx.execute("DELETE FROM outside WHERE post = ?1", [k])
-                    .map_err(err)?;
+                if links_too {
+                    tx.execute("DELETE FROM outside WHERE post = ?1", [k])
+                        .map_err(err)?;
+                }
                 if let Some(p) = PostRef::from_key(k) {
                     let of = serde_json::json!([p.service, p.creator_id]).to_string();
                     let of = format!("whole:{},", of.trim_end_matches(']'));
