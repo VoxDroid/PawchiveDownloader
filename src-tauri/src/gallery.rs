@@ -13,7 +13,7 @@
 //! anything else on the computer.
 
 use std::cell::RefCell;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -211,6 +211,8 @@ pub struct Look {
     pub texts: Vec<Found>,
     /// There was more than a look goes through.
     pub cut: bool,
+    /// Folders that are there and could not be read.
+    pub unread: Vec<PathBuf>,
 }
 
 impl Look {
@@ -262,21 +264,25 @@ impl Look {
     /// before: where a download has saved. Blocking.
     pub fn again(&mut self, folders: Vec<PathBuf>) {
         let inside: HashSet<String> = folders.iter().map(|f| fold_path(f)).collect();
-        let stays = |f: &Found| {
-            let path = fold_path(&f.path);
+        let below = |path: &Path| {
+            let path = fold_path(path);
             let mut at = path.as_str();
             while let Some((folder, _)) = at.rsplit_once('/') {
                 if inside.contains(folder) {
-                    return false;
+                    return true;
                 }
                 at = folder;
             }
-            true
+            false
         };
+        let stays = |f: &Found| !below(&f.path);
         self.media.retain(stays);
         self.archives.retain(stays);
         self.texts.retain(stays);
+        self.unread
+            .retain(|folder| !inside.contains(&fold_path(folder)) && !below(folder));
         let new = look(&roots(folders));
+        self.unread.extend(new.unread);
         self.media.extend(new.media);
         self.archives.extend(new.archives);
         self.texts.extend(new.texts);
@@ -351,8 +357,15 @@ fn look_within(roots: &[PathBuf], mut budget: usize) -> Look {
             if !visited.insert(fold_path(&dir)) {
                 continue;
             }
-            let Ok(entries) = std::fs::read_dir(&dir) else {
-                continue;
+            let entries = match std::fs::read_dir(&dir) {
+                Ok(entries) => entries,
+                Err(e) => {
+                    // (One deleted since it was listed holds nothing.)
+                    if e.kind() != std::io::ErrorKind::NotFound {
+                        out.unread.push(dir);
+                    }
+                    continue;
+                }
             };
             for entry in entries.flatten() {
                 if budget == 0 {
@@ -367,7 +380,7 @@ fn look_within(roots: &[PathBuf], mut budget: usize) -> Look {
                 let kind = entry.file_type().ok();
                 let path = entry.path();
                 if kind.is_some_and(|k| k.is_dir()) {
-                    if depth < SCAN_DEPTH {
+                    if depth < SCAN_DEPTH && !of_the_system(&path) {
                         stack.push((path, depth + 1));
                     }
                 } else if kind.is_some_and(|k| k.is_file()) {
@@ -399,6 +412,19 @@ fn look_within(roots: &[PathBuf], mut budget: usize) -> Look {
         }
     }
     out
+}
+
+/// A folder of the system's own, which the app may not read and never saves
+/// in. A download folder that is a whole drive has some.
+fn of_the_system(folder: &Path) -> bool {
+    let name = name_of(folder).to_ascii_lowercase();
+    match name.as_str() {
+        "system volume information" | "$recycle.bin" | "lost+found" => true,
+        "data" | "obb" => folder
+            .parent()
+            .is_some_and(|p| name_of(p).eq_ignore_ascii_case("android")),
+        _ => false,
+    }
 }
 
 /// A path as a comparable string: one kind of slash, and any case where the
@@ -999,6 +1025,8 @@ pub fn of_look(
         .into_iter()
         .map(|w| (w.service, w.creator_id, w.name))
         .collect();
+    let archives = look.archives.iter().map(|a| fold_path(&a.path));
+    let archives: HashSet<String> = archives.collect();
     look.open_archives(&store.index);
     let sizes = Sizes::of(&look);
     look.own(&files, store.owners());
@@ -1022,14 +1050,33 @@ pub fn of_look(
     };
     let mut gallery = build_with(&files, history, &known, found, size_of);
     name_posts(&mut gallery, &store.index.details());
-    let ours = download_folders(store, download_dir);
-    let mut lost: Vec<&Path> = gallery.lost.iter().map(Path::new).collect();
+    let mut ours = download_folders(store, download_dir);
+    // (Each download into a chosen folder names it again.)
+    ours.sort();
+    ours.dedup();
+    let mut lost: BTreeSet<PathBuf> = gallery.lost.iter().map(PathBuf::from).collect();
+    // A comic or ZIP that is gone is not listed as lost: it is no picture.
+    let records = files.iter().map(|(f, _)| Path::new(&f.path));
+    let gone = records.filter(|p| inside::is_archive(p) && !archives.contains(&fold_path(p)));
+    lost.extend(gone.map(Path::to_path_buf));
+    // Folders that downloads saved in and that are not there now: what else
+    // was in them is not known. (One that was only deleted is not named: what
+    // it was in can still be read.)
+    let saved_in = history.iter().filter(|h| !h.folder.is_empty());
+    let saved_in: BTreeSet<&Path> = saved_in.map(|h| Path::new(&h.folder)).collect();
+    let not_there = saved_in.into_iter().filter(|f| away(f) || !f.is_dir());
+    lost.extend(not_there.map(|f| f.join("any")));
     // (Of a drive that is not there nothing is known, so it is asked for too.)
     let usual = Path::new(download_dir).join("any");
     if away(&usual) {
-        lost.push(&usual);
+        lost.insert(usual);
     }
-    gallery.unreachable = unreachable(lost, &ours);
+    gallery.unreachable = unreachable(lost.iter().map(PathBuf::as_path), &ours);
+    let unread = look.unread.iter();
+    let unread = unread.map(|f| f.to_string_lossy().into_owned());
+    gallery.unreachable.extend(unread);
+    gallery.unreachable.sort();
+    gallery.unreachable.dedup();
     gallery.cut = look.cut;
     gallery.sizes = sizes;
     gallery
@@ -1472,6 +1519,112 @@ pub mod tests {
         let gallery = of_library(&store, away.clone());
         assert_eq!(gallery.missing, 1);
         assert_eq!(gallery.unreachable, [away]);
+    }
+
+    #[test]
+    fn a_folder_that_is_gone_is_named_also_without_a_loose_file_in_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let usual = dir.path().join("dl");
+        std::fs::create_dir_all(&usual).unwrap();
+        let text = |p: &Path| p.to_string_lossy().into_owned();
+        // A folder chosen for a creator, and not there now.
+        let own = dir.path().join("comics");
+        let saved = |folder: &Path| {
+            let mut entry = HistoryEntry::sample("h", 1);
+            entry.asked.download_dir = Some(text(&own));
+            entry.folder = text(folder);
+            entry
+        };
+        let unreachable = |store: &Store| of_library(store, text(&usual)).unreachable;
+        // It held only a comic, which is no picture the Library counts.
+        let store = Store::in_memory();
+        store.add_history(&saved(&own.join("A (patreon)"))).unwrap();
+        let comic = own.join("A (patreon)/set.cbz");
+        store
+            .record_file("h1", "patreon:7:1", &text(&comic), 1)
+            .unwrap();
+        assert_eq!(unreachable(&store), [text(&own)]);
+        // Only files the library has no record of.
+        let store = Store::in_memory();
+        store.add_history(&saved(&own.join("A (patreon)"))).unwrap();
+        assert_eq!(unreachable(&store), [text(&own)]);
+        // There again, and the folder in it only deleted: nothing is out of reach.
+        std::fs::create_dir_all(&own).unwrap();
+        assert!(unreachable(&store).is_empty());
+        // The same for one deleted from the usual download folder.
+        let store = Store::in_memory();
+        let mut entry = saved(&usual.join("B (patreon)"));
+        entry.asked.download_dir = None;
+        store.add_history(&entry).unwrap();
+        assert!(unreachable(&store).is_empty());
+    }
+
+    #[test]
+    fn a_comic_on_a_drive_that_is_not_there_names_it() {
+        let away = if cfg!(windows) {
+            let gone = |l: &char| std::fs::metadata(format!("{l}:\\")).is_err();
+            format!("{}:\\", ('D'..='Z').rev().find(gone).unwrap())
+        } else {
+            "/mnt/pdl-not-there".to_string()
+        };
+        let dir = tempfile::tempdir().unwrap();
+        // No History says where downloads went: the record alone does.
+        let store = Store::in_memory();
+        let comic = Path::new(&away).join("comics/set.zip");
+        store
+            .record_file("h1", "patreon:7:1", &comic.to_string_lossy(), 1)
+            .unwrap();
+        let gallery = of_library(&store, dir.path().to_string_lossy().into_owned());
+        assert_eq!(gallery.unreachable.len(), 1);
+        assert_eq!(Path::new(&gallery.unreachable[0]), Path::new(&away));
+    }
+
+    #[test]
+    fn folders_that_cannot_be_read_are_noted_and_named() {
+        let dir = tempfile::tempdir().unwrap();
+        // (A file in place of a folder cannot be read as one, on every system;
+        // one that is not there at all holds nothing.)
+        let closed = dir.path().join("closed");
+        std::fs::write(&closed, "x").unwrap();
+        let mut seen = look(&[closed.clone(), dir.path().join("none")]);
+        assert_eq!(seen.unread, std::slice::from_ref(&closed));
+        // A download elsewhere leaves it noted; one in it, or in the folder it
+        // is in, looks again.
+        seen.again(vec![dir.path().join("other")]);
+        assert_eq!(seen.unread, std::slice::from_ref(&closed));
+        let gallery = of_look(&Store::in_memory(), "", &[], seen.clone());
+        assert_eq!(gallery.unreachable, [closed.to_string_lossy()]);
+        let mut under = seen.clone();
+        under.again(vec![dir.path().to_path_buf()]);
+        assert!(under.unread.is_empty());
+        std::fs::remove_file(&closed).unwrap();
+        std::fs::create_dir(&closed).unwrap();
+        seen.again(vec![closed]);
+        assert!(seen.unread.is_empty());
+    }
+
+    #[test]
+    fn the_systems_own_folders_are_not_looked_into() {
+        let dir = tempfile::tempdir().unwrap();
+        let own = [
+            "System Volume Information",
+            "$RECYCLE.BIN",
+            "lost+found",
+            "Android/data",
+            "Android/obb",
+        ];
+        for folder in own.iter().chain(&["data", "Android/media"]) {
+            let folder = dir.path().join(folder);
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(folder.join("a.png"), "a").unwrap();
+        }
+        let found = scan(&[dir.path().to_path_buf()]);
+        let mut found: Vec<&Path> = found
+            .iter()
+            .map(|f| f.path.parent().unwrap().strip_prefix(dir.path()).unwrap())
+            .collect();
+        found.sort();
+        assert_eq!(found, [Path::new("Android/media"), Path::new("data")]);
     }
 
     #[test]

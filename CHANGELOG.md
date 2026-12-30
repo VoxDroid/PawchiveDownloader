@@ -35,7 +35,8 @@ All notable changes to Pawchive Downloader. The format follows
 - "Download them again" forgot the missing files before it looked at the folder, so
   with a drive unplugged the record of them was lost. The folders are checked first.
 - With its drive unplugged the Library said it was empty. It says now which folder
-  cannot be reached, and forgetting missing files asks first.
+  cannot be reached, also when only comics, ZIPs or files it has no record of
+  were in it, and forgetting missing files asks first.
 - Blur did not cover the pictures on the PDF page.
 - Thumbnails of deleted pictures stayed in the app's data. They are removed now.
 - Removing or clearing History also changes Statistics; the app says so, and asks

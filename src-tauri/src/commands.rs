@@ -4313,6 +4313,33 @@ mod tests {
         assert_eq!(rig.ok("library_media", json!({}))["unreachable"], json!([]));
     }
 
+    /// With a drive away, the thumbnails of what was on it stay, also when it
+    /// held only comics, which are no pictures the Library counts.
+    #[test]
+    fn thumbnails_stay_while_a_folder_with_comics_is_away() {
+        let rig = rig();
+        let away = rig.dir.path().join("away");
+        let mut entry = crate::store::records::HistoryEntry::sample("h", 1);
+        entry.asked.download_dir = Some(text(&away));
+        entry.folder = text(&away.join("A (patreon)"));
+        rig.core.store.add_history(&entry).unwrap();
+        rig.core
+            .store
+            .record_file("h1", "patreon:7:1", &text(&away.join("set.cbz")), 1)
+            .unwrap();
+        let thumbs = rig.core.data_dir.join("thumbs");
+        std::fs::create_dir_all(&thumbs).unwrap();
+        let thumb = thumbs.join(format!("{}.jpg", "a".repeat(64)));
+        std::fs::write(&thumb, "1").unwrap();
+        let gallery = rig.ok("library_media", json!({}));
+        assert_eq!(gallery["unreachable"], json!([text(&away)]));
+        assert!(thumb.exists());
+        // There again, and nothing in it: that picture is gone for good.
+        std::fs::create_dir_all(&away).unwrap();
+        rig.ok("library_media", json!({}));
+        assert!(!thumb.exists());
+    }
+
     /// The listing is there at once the next time, with its pictures, and is
     /// sent again only when it changed. Thumbnails go with their pictures and
     /// with what was forgotten.
