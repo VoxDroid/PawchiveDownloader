@@ -107,6 +107,8 @@ export type PageRef =
       tag?: string | null;
     }
   | { kind: 'listing'; offset: number; query: string | null; site?: SiteId }
+  /** A share on an outside host (Mega, Google Drive...), by itself. */
+  | { kind: 'share' }
   | { kind: 'other' };
 
 export interface ParsedLink {
@@ -121,6 +123,41 @@ export interface PostView {
   favorite: boolean;
   /** Whether the site can have older versions of it. */
   mayHaveOlder: boolean;
+  /** The outside links the app can download from. */
+  downloadable: string[];
+}
+
+/** A file behind a shared link, to pick from. */
+export interface LinkFile {
+  id: string;
+  /** With its folders; empty when the host only says it with the file. */
+  name: string;
+  size: number | null;
+  /** Whether the file filters of the settings let it through. */
+  wanted: boolean;
+}
+
+export interface LinkListing {
+  host: string;
+  title: string | null;
+  files: LinkFile[];
+  /** It has more than could be listed. */
+  cut: boolean;
+  /** A Dropbox folder comes as one ZIP. */
+  zipped: boolean;
+  /** What a locked link gave when it was opened. */
+  opened: string | null;
+}
+
+/** A file behind the link of a download, as it stands. */
+export interface SharedFile {
+  id: string;
+  name: string;
+  size: number | null;
+  state: 'waiting' | 'active' | 'done' | 'saved' | 'left-out' | 'exists' | 'failed' | 'not-tried';
+  error?: string | null;
+  /** Left out by the user. */
+  skipped: boolean;
 }
 
 /** An earlier state of a post that was edited or taken in again. */
@@ -454,7 +491,15 @@ export type JobStatus =
   'resolving' | 'queued' | 'running' | 'paused' | 'done' | 'failed' | 'cancelled';
 export type ItemStatus = 'pending' | 'active' | 'done' | 'failed' | 'skipped' | 'cancelled';
 export type SkipReason =
-  'duplicate' | 'preview-only' | 'no-relay' | 'exists' | 'empty' | 'size' | 'gone';
+  | 'duplicate'
+  | 'preview-only'
+  | 'no-relay'
+  | 'exists'
+  | 'empty'
+  | 'size'
+  | 'gone'
+  | 'left-out'
+  | 'browser';
 export type JobAction =
   'pause' | 'resume' | 'cancel' | 'retry' | 'redownload' | 'remove' | 'top' | 'up' | 'down';
 
@@ -638,9 +683,22 @@ export interface JobOverrides {
   downloadDir?: string;
   /** Replaces the filter from the settings. */
   filter?: PostFilter;
+  /** Only these of the posts' outside links. */
+  onlyLinks?: string[];
+  /** Only these files behind them, picked by hand. */
+  linkFiles?: string[];
+  /** What a locked link gave when its password was typed. */
+  openedLink?: string;
 }
 
 export type JobRequest =
+  | {
+      kind: 'link';
+      url: string;
+      /** What the share is called, when it is known. */
+      title?: string | null;
+      options?: JobOverrides;
+    }
   | {
       kind: 'search';
       site: SiteId;
@@ -683,6 +741,8 @@ export interface JobStats {
   skipped: number;
   /** Skipped because they were downloaded before and are still there. */
   already?: number;
+  /** Links only a web browser can open (counted as skipped, too). */
+  browser?: number;
   cancelled: number;
   active: number;
   bytes: number;
@@ -725,7 +785,7 @@ export interface JobSummary {
 
 export interface ItemView {
   id: string;
-  kind: 'file' | 'text' | 'zip';
+  kind: 'file' | 'text' | 'zip' | 'link' | 'browser';
   label: string;
   path: string;
   target: string | null;
@@ -740,6 +800,10 @@ export interface ItemView {
   creatorId: string;
   postId: string;
   building: boolean;
+  /** The outside link it is for. */
+  link?: string | null;
+  /** How the files behind that link are. */
+  files?: { total: number; done: number; failed: number } | null;
 }
 
 export interface BatchResult {

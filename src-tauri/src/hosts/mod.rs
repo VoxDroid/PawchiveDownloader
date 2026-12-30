@@ -1,20 +1,25 @@
 //! Downloads from the file hosts creators share links to: Mega, Google Drive,
 //! Dropbox, Pixeldrain, MediaFire and plain file links.
 //!
-//! `resolve` turns a share link into the files behind it (a folder link
-//! gives many); each comes with a direct URL, and Mega files with the key to
-//! decrypt them, which never leaves this computer.
+//! `list` turns a share link into the files behind it (a folder link gives
+//! many); each comes with a direct URL, or for a Mega folder with what is
+//! needed to ask for one, and Mega files with the key to decrypt them, which
+//! never leaves this computer.
 
 pub mod mega;
 
 use std::sync::LazyLock;
+use std::time::{Duration, Instant};
 
+use parking_lot::Mutex;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
 use url::Url;
 
 use crate::pawchive::client::{describe, read_capped};
+use crate::pawchive::normalize::category_of;
+use crate::pawchive::types::FileCategory;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -44,10 +49,80 @@ impl Host {
     }
 }
 
+/// What a share link has.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Listing {
+    /// What the share is called, when the host says.
+    pub title: Option<String>,
+    pub files: Vec<HostFile>,
+    /// It has more than could be listed: what is here is not all of it.
+    pub cut: bool,
+}
+
+/// How long a listing is good for without asking again, and how many are kept.
+const KEPT_FOR: Duration = Duration::from_secs(5 * 60);
+const MOST_KEPT: usize = 4;
+
+/// What the file picker listed. One listing is at work at a time, so that
+/// closing the picker or asking anew ends it, and each is kept a few minutes,
+/// so that reopening or downloading does not ask the host again.
+#[derive(Default)]
+pub struct Listings {
+    at_work: Mutex<Option<(u64, CancellationToken)>>,
+    kept: Mutex<Vec<(String, Instant, Listing)>>,
+}
+
+impl Listings {
+    /// Ends the listing at work and begins the one called `id`.
+    pub fn start(&self, id: u64) -> CancellationToken {
+        let cancel = CancellationToken::new();
+        let before = self.at_work.lock().replace((id, cancel.clone()));
+        if let Some((_, before)) = before {
+            before.cancel();
+        }
+        cancel
+    }
+
+    /// Ends the listing `id`, when it is still the one at work.
+    pub fn cancel(&self, id: u64) {
+        if let Some((_, cancel)) = self.at_work.lock().as_ref().filter(|(at, _)| *at == id) {
+            cancel.cancel();
+        }
+    }
+
+    pub fn keep(&self, link: &str, listing: &Listing) {
+        let mut kept = self.kept.lock();
+        kept.retain(|(l, at, _)| l != link && at.elapsed() < KEPT_FOR);
+        if kept.len() == MOST_KEPT {
+            kept.remove(0);
+        }
+        kept.push((link.to_string(), Instant::now(), listing.clone()));
+    }
+
+    /// What was listed a moment ago, for the picker opened again.
+    pub fn kept(&self, link: &str) -> Option<Listing> {
+        let kept = self.kept.lock();
+        let found = kept
+            .iter()
+            .find(|(l, at, _)| l == link && at.elapsed() < KEPT_FOR);
+        found.map(|(_, _, listing)| listing.clone())
+    }
+
+    /// The same for the download, once: a later try asks the host again.
+    pub fn take(&self, link: &str) -> Option<Listing> {
+        let found = self.kept(link);
+        self.kept.lock().retain(|(l, _, _)| l != link);
+        found
+    }
+}
+
 /// One file behind a share link.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HostFile {
+    /// What the host calls this file, the same whichever link leads to it.
+    #[serde(default)]
+    pub id: String,
     pub name: String,
     pub url: String,
     #[serde(default)]
@@ -69,6 +144,9 @@ pub struct HostFile {
     /// download, and what was asked for is not complete without it.
     #[serde(skip)]
     pub refused: Option<HostError>,
+    /// The address is still to be asked for (Mega folders).
+    #[serde(skip)]
+    pub ask: Option<mega::Node>,
 }
 
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
@@ -83,6 +161,12 @@ pub enum HostError {
     /// trying again cannot help.
     #[error("the key in the Mega link does not open its files")]
     WrongKey,
+    /// A locked Mega link: it opens with its password only.
+    #[error("the link needs a password")]
+    Password,
+    /// A Drive folder that shows nothing to who is not signed in.
+    #[error("Google Drive did not show the folder: it is private or empty")]
+    Private,
     #[error("{0}")]
     Network(String),
     #[error("cancelled")]
@@ -189,12 +273,48 @@ pub fn is_public_http_url(link: &str) -> bool {
     matches!(url.scheme(), "http" | "https") && is_public_host(&url)
 }
 
-static FILE_EXT_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
-        r"(?i)\.(zip|rar|7z|png|jpe?g|gif|webp|mp4|webm|mkv|mov|mp3|wav|flac|pdf|psd|clip|txt)$",
-    )
-    .unwrap()
-});
+/// Whether an address ends in the ending of a kind of file the app knows.
+/// (A web page, or what a program answers, is none to have.)
+pub(crate) fn ends_like_a_file(path: &str) -> bool {
+    let ext = path.rsplit_once('.').map_or("", |(_, ext)| ext);
+    let ext = ext.to_ascii_lowercase();
+    !matches!(ext.as_str(), "html" | "htm" | "xml" | "json" | "md")
+        && category_of(&ext) != FileCategory::Other
+}
+
+/// Every link to an outside host in free text that the app can download
+/// from, each once: what people paste into the app.
+pub fn share_links(text: &str) -> Vec<String> {
+    static LINK_RE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r#"(?i)\bhttps?://[^\s<>"'`]+|\b(?:www\.)?(?:mega\.nz|mega\.co\.nz|mega\.io|drive\.google\.com|docs\.google\.com|dropbox\.com|pixeldrain\.com|mediafire\.com)/[^\s<>"'`]+"#,
+        )
+        .unwrap()
+    });
+    let mut out: Vec<String> = Vec::new();
+    for found in LINK_RE.find_iter(text) {
+        let found = found
+            .as_str()
+            .trim_end_matches(['.', ',', ';', ':', '!', '?', ')', ']', '>']);
+        let link = if found.contains("://") {
+            found.to_string()
+        } else {
+            format!("https://{found}")
+        };
+        // (The sites' own pages and files are no outside share.)
+        let of_a_site = Url::parse(&link)
+            .ok()
+            .and_then(|u| u.host_str().map(crate::pawchive::urls::is_site_host));
+        if of_a_site == Some(false)
+            && is_public_http_url(&link)
+            && detect(&link).is_some()
+            && !out.contains(&link)
+        {
+            out.push(link);
+        }
+    }
+    out
+}
 
 /// Which host a link belongs to, when the app can download from it.
 pub fn detect(link: &str) -> Option<Host> {
@@ -226,7 +346,7 @@ pub fn detect(link: &str) -> Option<Host> {
     if in_domain("mediafire.com") && (path.contains("/file/") || path.contains("/view/")) {
         return Some(Host::Mediafire);
     }
-    if in_domain("catbox.moe") || FILE_EXT_RE.is_match(path) {
+    if in_domain("catbox.moe") || ends_like_a_file(path) {
         return Some(Host::Direct);
     }
     None
@@ -335,6 +455,13 @@ async fn text(
     cancel: &CancellationToken,
 ) -> Result<String, HostError> {
     let response = send(request, cancel).await?;
+    body(response, cancel).await
+}
+
+async fn body(
+    response: reqwest::Response,
+    cancel: &CancellationToken,
+) -> Result<String, HostError> {
     tokio::select! {
         r = read_capped(response, LONGEST_ANSWER) => r
             .map_err(|e| HostError::Network(describe(&e)))?
@@ -364,39 +491,50 @@ const ORIGINS: Origins<'static> = Origins {
     mega_api: mega::API,
 };
 
-/// The files behind a share link.
+/// The files behind a share link, each with its address. (A download asks
+/// for the addresses one at a time; this is how the live tests look.)
 pub async fn resolve(
     http: &reqwest::Client,
     link: &str,
     cancel: &CancellationToken,
 ) -> Result<Vec<HostFile>, HostError> {
-    resolve_at(&ORIGINS, http, link, cancel).await
+    let files = list(http, link, cancel).await?.files;
+    mega::addresses(http, files, cancel).await
 }
 
-async fn resolve_at(
+/// What is behind a share link.
+pub async fn list(
+    http: &reqwest::Client,
+    link: &str,
+    cancel: &CancellationToken,
+) -> Result<Listing, HostError> {
+    list_at(&ORIGINS, http, link, cancel).await
+}
+
+async fn list_at(
     at: &Origins<'_>,
     http: &reqwest::Client,
     link: &str,
     cancel: &CancellationToken,
-) -> Result<Vec<HostFile>, HostError> {
+) -> Result<Listing, HostError> {
     let url = Url::parse(link).map_err(|_| HostError::Unsupported)?;
     let host = detect(link).ok_or(HostError::Unsupported)?;
+    let one = |file: HostFile| Listing {
+        files: vec![file],
+        ..Listing::default()
+    };
     match host {
-        Host::Mega => mega::resolve_at(at.mega_api, http, link, cancel).await,
+        Host::Mega => mega::list_at(at.mega_api, http, link, cancel).await,
         Host::Drive => drive(at, http, &url, cancel).await,
-        Host::Dropbox => Ok(vec![dropbox(&url)]),
+        Host::Dropbox => Ok(one(dropbox(&url))),
         Host::Pixeldrain => pixeldrain(at, http, &url, cancel).await,
-        Host::Mediafire => mediafire(http, &url, cancel).await,
-        Host::Direct => Ok(vec![HostFile {
+        Host::Mediafire => Ok(one(mediafire(http, &url, cancel).await?)),
+        Host::Direct => Ok(one(HostFile {
+            id: link.to_string(),
             name: last_segment(&url),
             url: link.to_string(),
-            size: None,
-            folder: String::new(),
-            headers: vec![],
-            mega: None,
-            guessed_name: false,
-            refused: None,
-        }]),
+            ..HostFile::default()
+        })),
     }
 }
 
@@ -426,14 +564,12 @@ fn dropbox(url: &Url) -> HostFile {
         last_segment(url)
     };
     HostFile {
+        // (The same share whatever else its link asks for.)
+        id: url.path().to_string(),
         name,
         url: direct.to_string(),
-        size: None,
-        folder: String::new(),
-        headers: vec![],
-        mega: None,
         guessed_name: is_folder,
-        refused: None,
+        ..HostFile::default()
     }
 }
 
@@ -442,102 +578,160 @@ async fn pixeldrain(
     http: &reqwest::Client,
     url: &Url,
     cancel: &CancellationToken,
-) -> Result<Vec<HostFile>, HostError> {
+) -> Result<Listing, HostError> {
     let (is_list, id) = pixeldrain_id(url).ok_or(HostError::Unsupported)?;
     let file = |id: &str, name: &str, size: Option<u64>| HostFile {
+        id: id.to_string(),
         name: name.to_string(),
         url: format!("https://pixeldrain.com/api/file/{id}?download"),
         size,
-        folder: String::new(),
-        headers: vec![],
-        mega: None,
-        guessed_name: false,
-        refused: None,
+        ..HostFile::default()
     };
     if is_list {
         let v = json(http.get(format!("{}/api/list/{id}", at.pixeldrain)), cancel).await?;
         let files = v["files"].as_array().cloned().unwrap_or_default();
-        return Ok(files
-            .iter()
-            .take(MOST_FILES)
-            .filter_map(|f| {
-                let id = f["id"].as_str()?;
-                Some(file(
-                    id,
-                    f["name"].as_str().unwrap_or(id),
-                    f["size"].as_u64(),
-                ))
-            })
-            .collect());
+        return Ok(Listing {
+            title: v["title"].as_str().map(str::to_string),
+            cut: files.len() > MOST_FILES,
+            files: files
+                .iter()
+                .take(MOST_FILES)
+                .filter_map(|f| {
+                    let id = f["id"].as_str()?;
+                    Some(file(
+                        id,
+                        f["name"].as_str().unwrap_or(id),
+                        f["size"].as_u64(),
+                    ))
+                })
+                .collect(),
+        });
     }
     let info = json(
         http.get(format!("{}/api/file/{id}/info", at.pixeldrain)),
         cancel,
     )
     .await?;
-    Ok(vec![file(
-        &id,
-        info["name"].as_str().unwrap_or(&id),
-        info["size"].as_u64(),
-    )])
+    Ok(Listing {
+        files: vec![file(
+            &id,
+            info["name"].as_str().unwrap_or(&id),
+            info["size"].as_u64(),
+        )],
+        ..Listing::default()
+    })
 }
 
-/// A share with more files than this is cut there.
-const MOST_FILES: usize = 2000;
+/// A share with more files than this is cut there, and says so.
+pub const MOST_FILES: usize = 10_000;
+/// So are folders inside folders, and so many folders of one share.
+const DEEPEST: u8 = 20;
+const MOST_FOLDERS: u32 = 1000;
+
+/// The page of one Drive folder. A folder that is not shared with everyone
+/// answers with a refusal, or sends to the sign-in page.
+async fn folder_page(
+    request: reqwest::RequestBuilder,
+    cancel: &CancellationToken,
+) -> Result<String, HostError> {
+    let response = match send(request, cancel).await {
+        Err(HostError::Refused(why)) if why == "HTTP 401" || why == "HTTP 403" => {
+            return Err(HostError::Private)
+        }
+        other => other?,
+    };
+    if response.url().host_str() == Some("accounts.google.com") {
+        return Err(HostError::Private);
+    }
+    body(response, cancel).await
+}
 
 async fn drive(
     at: &Origins<'_>,
     http: &reqwest::Client,
     url: &Url,
     cancel: &CancellationToken,
-) -> Result<Vec<HostFile>, HostError> {
+) -> Result<Listing, HostError> {
+    let one = |file: HostFile| Listing {
+        files: vec![file],
+        ..Listing::default()
+    };
     if let Some(id) = drive_file_id(url) {
-        return Ok(vec![drive_file(&id, resource_key(url), None, "")]);
+        return Ok(one(drive_file(&id, resource_key(url), None, "")));
     }
     if let Some((export, _)) = google_doc(url.as_str()) {
         let mut doc = drive_file("", None, None, "");
+        doc.id = export.clone();
         doc.url = export;
-        return Ok(vec![doc]);
+        return Ok(one(doc));
     }
+    static TITLE_RE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?s)<title>([^<]*)</title>").unwrap());
     let folder = drive_folder_id(url).ok_or(HostError::Unsupported)?;
-    let mut out = Vec::new();
+    let mut found = Listing::default();
     let mut queue = vec![(folder, resource_key(url), String::new(), 0u8)];
+    let mut asked = 0;
     while let Some((id, key, path, depth)) = queue.pop() {
-        let html = text(
-            http.get(format!(
-                "{}/embeddedfolderview?id={id}{}",
-                at.drive,
-                with_key(key)
-            )),
-            cancel,
-        )
-        .await?;
-        for entry in drive_folder_entries(&html) {
-            match entry {
-                DriveEntry::File { id, key, name } => {
-                    out.push(drive_file(&id, key, Some(name), &path))
-                }
+        if asked == MOST_FOLDERS {
+            found.cut = true;
+            break;
+        }
+        asked += 1;
+        let request = http.get(format!(
+            "{}/embeddedfolderview?id={id}{}",
+            at.drive,
+            with_key(key)
+        ));
+        let html = match folder_page(request, cancel).await {
+            // One folder inside that is closed: the rest is not all.
+            Err(HostError::Private) if depth > 0 => {
+                found.cut = true;
+                continue;
+            }
+            other => other?,
+        };
+        let entries = drive_folder_entries(&html);
+        if depth == 0 {
+            // (Nothing to tell a folder nobody may see from an empty one.)
+            if entries.is_empty() {
+                return Err(HostError::Private);
+            }
+            found.title = TITLE_RE
+                .captures(&html)
+                .map(|c| html_unescape(c[1].trim()))
+                .filter(|t| !t.is_empty());
+        }
+        for entry in entries {
+            let file = match entry {
+                DriveEntry::File { id, key, name } => drive_file(&id, key, Some(name), &path),
                 DriveEntry::Doc { url, name } => {
                     let mut doc = drive_file("", None, Some(name), &path);
+                    doc.id = url.clone();
                     doc.url = url;
-                    out.push(doc);
+                    doc
                 }
-                DriveEntry::Folder { id, key, name } if depth < 4 => {
-                    let sub = if path.is_empty() {
-                        name
+                DriveEntry::Folder { id, key, name } => {
+                    if depth < DEEPEST {
+                        let sub = if path.is_empty() {
+                            name
+                        } else {
+                            format!("{path}/{name}")
+                        };
+                        queue.push((id, key, sub, depth + 1));
                     } else {
-                        format!("{path}/{name}")
-                    };
-                    queue.push((id, key, sub, depth + 1));
+                        found.cut = true;
+                    }
+                    continue;
                 }
-                DriveEntry::Folder { .. } => {}
+            };
+            if found.files.len() == MOST_FILES {
+                found.cut = true;
+                return Ok(found);
             }
-            if out.len() >= MOST_FILES {
-                return Ok(out);
-            }
+            found.files.push(file);
         }
     }
-    Ok(out)
+    Ok(found)
 }
 
 /// The key that some files and folders shared before 2021 also need: without
@@ -556,6 +750,7 @@ fn with_key(key: Option<String>) -> String {
 
 fn drive_file(id: &str, key: Option<String>, name: Option<String>, folder: &str) -> HostFile {
     HostFile {
+        id: id.to_string(),
         // Named from the server's answer when the listing did not say.
         name: name.unwrap_or_default(),
         // confirm=t skips the "cannot scan for viruses" page of large files.
@@ -563,12 +758,8 @@ fn drive_file(id: &str, key: Option<String>, name: Option<String>, folder: &str)
             "https://drive.usercontent.google.com/download?id={id}&export=download&confirm=t{}",
             with_key(key)
         ),
-        size: None,
         folder: folder.to_string(),
-        headers: vec![],
-        mega: None,
-        guessed_name: false,
-        refused: None,
+        ..HostFile::default()
     }
 }
 
@@ -627,7 +818,7 @@ async fn mediafire(
     http: &reqwest::Client,
     url: &Url,
     cancel: &CancellationToken,
-) -> Result<Vec<HostFile>, HostError> {
+) -> Result<HostFile, HostError> {
     let html = text(http.get(url.as_str()), cancel).await?;
     static BUTTON_RE: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r#"(?s)id="downloadButton"[^>]*href="(https?://download[^"]+)""#).unwrap()
@@ -646,21 +837,62 @@ async fn mediafire(
     let name = Url::parse(&link)
         .map(|u| last_segment(&u).replace('+', " "))
         .unwrap_or_else(|_| "download".into());
-    Ok(vec![HostFile {
+    // The address of a file has its own key: "/file/<key>/<name>/file".
+    let id = url.path_segments().and_then(|mut s| s.nth(1));
+    Ok(HostFile {
+        id: id.unwrap_or_default().to_string(),
         name,
         url: link,
-        size: None,
-        folder: String::new(),
-        headers: vec![],
-        mega: None,
         guessed_name: true,
-        refused: None,
-    }])
+        ..HostFile::default()
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// One listing at work, and each kept for the picker and one download.
+    #[test]
+    fn a_listing_is_ended_by_the_next_and_kept_for_a_download() {
+        let listings = Listings::default();
+        let first = listings.start(1);
+        let second = listings.start(2);
+        assert!(first.is_cancelled() && !second.is_cancelled());
+        listings.cancel(1);
+        assert!(!second.is_cancelled());
+        listings.cancel(2);
+        assert!(second.is_cancelled());
+
+        let named = |title: &str| Listing {
+            title: Some(title.into()),
+            ..Listing::default()
+        };
+        for n in 0..=MOST_KEPT {
+            listings.keep(&n.to_string(), &named("old"));
+        }
+        assert_eq!(listings.kept("0"), None);
+        listings.keep("1", &named("new"));
+        assert_eq!(listings.kept("1"), Some(named("new")));
+        assert_eq!(listings.kept("2"), Some(named("old")));
+        assert_eq!(listings.take("1"), Some(named("new")));
+        assert_eq!(listings.take("1"), None);
+    }
+
+    /// Every ending the app knows as a kind of file, and no web page.
+    #[test]
+    fn takes_the_endings_of_the_files_the_app_knows() {
+        for ext in [
+            "zip", "rar", "7z", "tar", "gz", "cbz", "avi", "m4v", "wmv", "m4a", "ogg", "aac",
+            "docx", "epub", "png", "JPEG", "psd", "clip", "txt", "pdf",
+        ] {
+            assert!(ends_like_a_file(&format!("/a/pack.{ext}")), "{ext}");
+        }
+        for path in ["/page.html", "/a.htm", "/feed.xml", "/api.json", "/read.md"] {
+            assert!(!ends_like_a_file(path), "{path}");
+        }
+        assert!(!ends_like_a_file("/about") && !ends_like_a_file("/v1.2/about"));
+    }
 
     #[test]
     fn detects_supported_hosts() {
@@ -889,6 +1121,24 @@ mod tests {
             .await;
     }
 
+    /// The files behind a link with all their addresses.
+    async fn resolve_at(
+        at: &Origins<'_>,
+        http: &reqwest::Client,
+        link: &str,
+        cancel: &CancellationToken,
+    ) -> Result<Vec<HostFile>, HostError> {
+        match detect(link) {
+            Some(Host::Mega) => mega::resolve_at(at.mega_api, http, link, cancel).await,
+            _ => Ok(list_at(at, http, link, cancel).await?.files),
+        }
+    }
+
+    async fn listed(server: &MockServer, link: &str) -> Result<Listing, HostError> {
+        let cancel = CancellationToken::new();
+        list_at(&local(&server.uri()), &client(), link, &cancel).await
+    }
+
     async fn files_of(server: &MockServer, link: &str) -> Result<Vec<HostFile>, HostError> {
         let cancel = CancellationToken::new();
         resolve_at(&local(&server.uri()), &client(), link, &cancel).await
@@ -997,6 +1247,26 @@ mod tests {
         assert_eq!(disposition_name("inline"), None);
     }
 
+    #[test]
+    fn finds_the_links_of_outside_hosts_in_pasted_text() {
+        let text = "Here: https://mega.nz/folder/AbCd#k-_ and mega.nz/#P!abc, \
+            (https://drive.google.com/drive/folders/1AbCdEfGhIjK?usp=sharing). \
+            www.dropbox.com/scl/fi/x/a.zip?dl=0 https://example.com/pack.zip \
+            https://mega.nz/folder/AbCd#k-_ https://twitter.com/x \
+            https://pawchive.pw/data/a.zip http://127.0.0.1/a.zip";
+        assert_eq!(
+            share_links(text),
+            [
+                "https://mega.nz/folder/AbCd#k-_",
+                "https://mega.nz/#P!abc",
+                "https://drive.google.com/drive/folders/1AbCdEfGhIjK?usp=sharing",
+                "https://www.dropbox.com/scl/fi/x/a.zip?dl=0",
+                "https://example.com/pack.zip",
+            ]
+        );
+        assert!(share_links("plain words").is_empty());
+    }
+
     #[tokio::test]
     async fn pixeldrain_files_and_lists() {
         let server = MockServer::start().await;
@@ -1012,7 +1282,7 @@ mod tests {
             &server,
             "/api/list/set",
             200,
-            r#"{"files":[{"id":"f1","name":"1.png","size":3},{"name":"no id"},{"id":"f2"}]}"#,
+            r#"{"title":"Pack","files":[{"id":"f1","name":"1.png","size":3},{"name":"no id"},{"id":"f2"}]}"#,
         )
         .await;
         serves(&server, "/api/list/none", 200, "{}").await;
@@ -1031,6 +1301,10 @@ mod tests {
         assert_eq!(names(&set), ["/1.png", "/f2"]);
         assert_eq!(set[0].url, "https://pixeldrain.com/api/file/f1?download");
         assert_eq!(set[0].size, Some(3));
+        let whole = listed(&server, "https://pixeldrain.com/l/set")
+            .await
+            .unwrap();
+        assert_eq!((whole.title.as_deref(), whole.cut), (Some("Pack"), false));
         let none = files_of(&server, "https://pixeldrain.com/l/none").await;
         assert_eq!(none, Ok(vec![]));
     }
@@ -1136,51 +1410,116 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn walks_a_drive_folder_to_a_limited_depth() {
+    async fn walks_a_drive_folder_to_a_limited_depth_and_says_when_it_stops() {
         let server = MockServer::start().await;
-        // Folders inside folders, six deep, a file in each.
-        for i in 0..6 {
-            let body = entry("file/d", &format!("file{i}"), &format!("{i}.png"))
-                + &entry(
-                    "drive/folders",
-                    &format!("folder000{}", i + 1),
-                    &format!("d{}", i + 1),
-                );
-            drive_folder(&server, &format!("folder000{i}"), body).await;
+        let deepest = usize::from(DEEPEST);
+        // Folders inside folders, a file in each.
+        for i in 0..=deepest + 1 {
+            let mut inside = entry(
+                "drive/folders",
+                &format!("folder{:04}", i + 1),
+                &format!("d{}", i + 1),
+            );
+            if i == deepest + 1 {
+                inside.clear();
+            }
+            let file = entry("file/d", &format!("file{i}"), &format!("{i}.png"));
+            let title = "<title>Set &amp; more</title>";
+            let body = format!("{title}{file}{inside}");
+            drive_folder(&server, &format!("folder{i:04}"), body).await;
         }
-        let found = files_of(&server, "https://drive.google.com/drive/folders/folder0000")
-            .await
-            .unwrap();
-        assert_eq!(
-            names(&found),
-            [
-                "/0.png",
-                "d1/1.png",
-                "d1/d2/2.png",
-                "d1/d2/d3/3.png",
-                "d1/d2/d3/d4/4.png"
-            ]
-        );
-        assert!(found[0].url.contains("download?id=file0&"));
+        let link = "https://drive.google.com/drive/folders/folder0000";
+        let found = listed(&server, link).await.unwrap();
+        assert_eq!(found.title.as_deref(), Some("Set & more"));
+        assert_eq!(found.files.len(), deepest + 1);
+        assert!(found.cut, "what is deeper was left out, and that is said");
+        assert_eq!(found.files[1].folder, "d1");
+        assert_eq!(found.files[1].id, "file1");
+        assert!(found.files[0].url.contains("download?id=file0&"));
+        // From one level further down all of it is within reach.
+        let link = "https://drive.google.com/drive/folders/folder0001";
+        let all = listed(&server, link).await.unwrap();
+        assert!(!all.cut);
+        assert_eq!(all.files.len(), deepest + 1);
     }
 
     #[tokio::test]
-    async fn a_huge_drive_folder_stops_at_two_thousand_files() {
+    async fn a_huge_drive_folder_stops_at_the_most_and_says_so() {
         let server = MockServer::start().await;
-        let body: String = (0..2001)
+        let body: String = (0..=MOST_FILES)
             .map(|i| entry("file/d", &format!("f{i}"), "x.png"))
             .collect();
         drive_folder(&server, "folder0000", body).await;
         let link = "https://drive.google.com/drive/folders/folder0000";
-        assert_eq!(files_of(&server, link).await.unwrap().len(), 2000);
+        let found = listed(&server, link).await.unwrap();
+        assert_eq!((found.files.len(), found.cut), (MOST_FILES, true));
         // A single file is not looked up at all.
         let one = files_of(&server, "https://drive.google.com/file/d/1AbCdEfGhIjK")
             .await
             .unwrap();
         assert_eq!(one[0].name, "");
+        assert_eq!(one[0].id, "1AbCdEfGhIjK");
         assert_eq!(server.received_requests().await.unwrap().len(), 1);
         let gone = "https://drive.google.com/drive/folders/folder9999";
         assert_eq!(files_of(&server, gone).await, Err(HostError::NotFound));
+    }
+
+    #[tokio::test]
+    async fn folders_without_end_are_not_followed_for_ever() {
+        let server = MockServer::start().await;
+        // Every folder has two inside: more than will ever be asked for.
+        let body = entry("drive/folders", "folderAAAAAA", "a")
+            + &entry("drive/folders", "folderBBBBBB", "b");
+        serves(&server, "/embeddedfolderview", 200, &body).await;
+        let link = "https://drive.google.com/drive/folders/folder0000";
+        let found = listed(&server, link).await.unwrap();
+        assert!(found.cut);
+        let asked = server.received_requests().await.unwrap().len();
+        assert_eq!(asked, MOST_FOLDERS as usize);
+    }
+
+    /// A folder that shows nothing to who is not signed in is no empty one.
+    #[tokio::test]
+    async fn a_private_drive_folder_is_said_to_be() {
+        let server = MockServer::start().await;
+        let inner = entry("file/d", "file1234567", "a.png")
+            + &entry("drive/folders", "closed00000", "Closed");
+        drive_folder(&server, "folder0000", inner).await;
+        drive_folder(&server, "nothing0000", "<html>Sign in</html>".into()).await;
+        for (id, status) in [("closed00000", 403), ("denied00000", 401)] {
+            Mock::given(path("/embeddedfolderview"))
+                .and(query_param("id", id))
+                .respond_with(ResponseTemplate::new(status))
+                .mount(&server)
+                .await;
+        }
+        let of = |id: &str| format!("https://drive.google.com/drive/folders/{id}");
+        for id in ["nothing0000", "denied00000"] {
+            let found = listed(&server, &of(id)).await;
+            assert_eq!(found, Err(HostError::Private), "{id}");
+        }
+        // One folder inside that is closed: the rest comes, and it is said.
+        let found = listed(&server, &of("folder0000")).await.unwrap();
+        assert_eq!((found.files.len(), found.cut), (1, true));
+        // Sent to the sign-in page. (The local server is the proxy, so it
+        // answers for Google.)
+        let server = MockServer::start().await;
+        Mock::given(path("/embeddedfolderview"))
+            .respond_with(
+                ResponseTemplate::new(302)
+                    .insert_header("location", "http://accounts.google.com/signin"),
+            )
+            .mount(&server)
+            .await;
+        serves(&server, "/signin", 200, "<html>Sign in</html>").await;
+        let http = reqwest::Client::builder()
+            .proxy(reqwest::Proxy::all(server.uri()).unwrap())
+            .build()
+            .unwrap();
+        let at = local("http://drive.google.com");
+        let cancel = CancellationToken::new();
+        let found = list_at(&at, &http, &of("folder0000"), &cancel).await;
+        assert_eq!(found, Err(HostError::Private));
     }
 
     /// Old shares open only with the key their link carries, in the folder
@@ -1238,7 +1577,7 @@ mod tests {
             .mount(&server)
             .await;
         let link = "https://drive.google.com/drive/folders/folder5678";
-        assert_eq!(files_of(&server, link).await, Ok(vec![]));
+        assert_eq!(files_of(&server, link).await, Err(HostError::Private));
     }
 
     #[tokio::test]
@@ -1331,5 +1670,6 @@ mod tests {
         let key = "A".repeat(43);
         let link = format!("https://mega.nz/file/abc#{key}");
         assert_eq!(files_of(&server, &link).await, Err(HostError::NotFound));
+        assert_eq!(listed(&server, &link).await, Err(HostError::NotFound));
     }
 }

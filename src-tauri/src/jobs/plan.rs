@@ -291,13 +291,18 @@ fn plan_file(
 }
 
 fn base_item(post: &Post, id: String, label: String, path: String, kind: ItemKind) -> Item {
+    let post = PostRef {
+        service: post.service.clone(),
+        creator_id: post.creator_id.clone(),
+        post_id: post.id.clone(),
+    };
+    new_item(post, id, label, path, kind)
+}
+
+fn new_item(post: PostRef, id: String, label: String, path: String, kind: ItemKind) -> Item {
     Item {
         id,
-        post: PostRef {
-            service: post.service.clone(),
-            creator_id: post.creator_id.clone(),
-            post_id: post.id.clone(),
-        },
+        post,
         label,
         path,
         target: None,
@@ -317,6 +322,7 @@ fn base_item(post: &Post, id: String, label: String, path: String, kind: ItemKin
         force: false,
         date: None,
         sizes: None,
+        shared: Shared::default(),
         kind,
     }
 }
@@ -432,7 +438,15 @@ pub fn plan_known(
     let sizes = options.filter.sizes().filter(|_| file_indexes.is_none());
     for item in &mut items {
         item.date = date_of(post, options);
-        item.sizes = sizes.filter(|_| !item.fallback);
+        item.sizes = match item.kind {
+            // The sizes are about the files behind a link, unless those were
+            // picked by hand: which of the post's own were says nothing.
+            ItemKind::External { .. } => options
+                .filter
+                .sizes()
+                .filter(|_| item.shared.pick.is_none()),
+            _ => sizes.filter(|_| !item.fallback),
+        };
     }
     items
 }
@@ -478,7 +492,7 @@ fn text_kind(name: &str) -> Option<&'static str> {
 pub fn texts_of(item: &Item) -> Vec<&'static str> {
     match &item.kind {
         ItemKind::Comments { .. } => vec!["comments"],
-        ItemKind::External { .. } => vec!["outside"],
+        ItemKind::External { .. } | ItemKind::Browser { .. } => vec!["outside"],
         ItemKind::Zip { entries, .. } => {
             let texts = entries.iter().filter(|e| e.text.is_some());
             texts.filter_map(|e| text_kind(&e.name)).collect()
@@ -763,8 +777,26 @@ fn plan_items(
         let hosts: Vec<Option<crate::hosts::Host>> =
             post.links.iter().map(|l| crate::hosts::detect(l)).collect();
         let mut seen: HashMap<&str, usize> = HashMap::new();
+        let asked = |link: &String| {
+            options
+                .only_links
+                .as_ref()
+                .is_none_or(|only| only.contains(link))
+        };
         for (n, link) in post.links.iter().enumerate() {
             let Some(host) = hosts[n] else {
+                if asked(link) {
+                    let mut item = base_item(
+                        post,
+                        format!("{}:link:{n}", post.id),
+                        short_link(link),
+                        in_folder("links.txt"),
+                        ItemKind::Browser { url: link.clone() },
+                    );
+                    item.status = ItemStatus::Skipped;
+                    item.skip_reason = Some(SkipReason::Browser);
+                    outside.push(item);
+                }
                 continue;
             };
             // Several links of one host each get a folder of their own: two
@@ -778,6 +810,10 @@ fn plan_items(
             } else {
                 format!("{base}/{}", host.name())
             };
+            // (Its folder is the same as with all the links of the post.)
+            if !asked(link) {
+                continue;
+            }
             let mut item = base_item(
                 post,
                 format!("{}:link:{n}", post.id),
@@ -789,6 +825,7 @@ fn plan_items(
                 },
             );
             item.passwords = post.passwords.clone();
+            item.shared = shared_of(link, options);
             outside.push(item);
         }
     }
@@ -886,6 +923,53 @@ fn plan_items(
     items.extend(older);
     items.extend(outside);
     items
+}
+
+/// What was said of this link when its download was asked for.
+fn shared_of(link: &str, options: &JobOptions) -> Shared {
+    let opened = options.opened_link.clone();
+    Shared {
+        pick: options.link_files.clone(),
+        unlocked: opened.filter(|_| crate::hosts::mega::is_locked(link)),
+        ..Shared::default()
+    }
+}
+
+/// The item of a shared link that is downloaded by itself, into a folder of
+/// its own named after the share. None for a link the app cannot download.
+pub fn link_item(url: &str, title: Option<&str>, options: &JobOptions) -> Option<Item> {
+    let host = crate::hosts::detect(url)?;
+    let id = hex::encode(&Sha256::digest(url.as_bytes())[..8]);
+    // Without a name of its own: the end of its address.
+    let end = url.split(['?', '#']).next().unwrap_or_default();
+    let end = end
+        .trim_end_matches('/')
+        .rsplit('/')
+        .next()
+        .unwrap_or_default();
+    let name = title
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+        .unwrap_or(end);
+    let name = sanitize_segment(name, &id);
+    let kind = ItemKind::External {
+        url: url.to_string(),
+        host,
+    };
+    let post = PostRef {
+        service: LINK_SERVICE.into(),
+        creator_id: host.name().into(),
+        post_id: id,
+    };
+    let label = format!("{}: {}", host.name(), short_link(url));
+    let path = format!("Links/{}/{name}", host.name());
+    let mut item = new_item(post, "link".into(), label, path, kind);
+    item.shared = shared_of(url, options);
+    item.sizes = options
+        .filter
+        .sizes()
+        .filter(|_| item.shared.pick.is_none());
+    Some(item)
 }
 
 /// `mega.nz/folder/AbCd...` for labels.
@@ -1034,6 +1118,7 @@ pub fn announcements_item(options: &JobOptions, creator: &CreatorInfo, now_ms: i
         force: false,
         date: None,
         sizes: None,
+        shared: Shared::default(),
         kind: ItemKind::Announcements {
             name: creator.name.clone(),
         },
@@ -1576,7 +1661,7 @@ mod tests {
         // Some files are left: an archive, and the links beside it.
         let items = plan_post(&p, None, &opts, None, &HashSet::new(), 0);
         assert_eq!(items[0].kind_name(), "zip");
-        let link = items.last().unwrap();
+        let link = &items[1];
         assert_eq!(
             link.path,
             "Pawchive/9 (patreon)/9 - 2026-01-02 T [1] - links/Pixeldrain"
@@ -1585,7 +1670,13 @@ mod tests {
             link.label,
             format!("Pixeldrain: pixeldrain.com/u/{}...", "x".repeat(29))
         );
-        assert_eq!(items.len(), 2);
+        // What only a browser can open is listed, with nothing to fetch.
+        let browser = &items[2];
+        assert_eq!(
+            (browser.kind_name(), browser.status, browser.skip_reason),
+            ("browser", ItemStatus::Skipped, Some(SkipReason::Browser))
+        );
+        assert_eq!(items.len(), 3);
         // All there already: each file says so and no archive is planned.
         let texts = crate::store::TEXT_KINDS.map(str::to_string).into();
         let items = plan_known(&p, None, &opts, None, &known, &texts, 0);

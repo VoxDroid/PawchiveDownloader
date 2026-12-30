@@ -80,6 +80,8 @@ const cut = (page: Page, part = '#app') =>
           found.push(`${words.slice(0, 40)} (${Math.round(by)}px, ${el.className || el.tagName})`);
           break;
         }
+        // What is laid over the page, such as a dialog, is not cut by it.
+        if (style.position === 'fixed') break;
       }
     }
     return [...new Set(found)];
@@ -301,6 +303,123 @@ for (const language of LOCALES) {
         .evaluate((el: HTMLElement) => el.click());
       await expect(page.locator('.viewer .found')).toBeVisible();
       await note('viewer', '.viewer .found');
+      await page.keyboard.press('Escape');
+    }
+    expect(wrong).toEqual([]);
+  });
+}
+
+/** Items of a download with everything an outside link can add to them. */
+const LINKED = [
+  { id: 'locked', status: 'failed', error: 'the link needs a password', link: 'https://mega.nz/' },
+  {
+    id: 'folder',
+    status: 'failed',
+    error: 'Google Drive did not show the folder: it is private or empty',
+    files: { total: 500, done: 123, failed: 7 },
+  },
+  { id: 'browser', status: 'skipped', kind: 'browser', skipReason: 'browser' },
+  { id: 'left', status: 'skipped', skipReason: 'left-out' },
+].map((more) => ({
+  kind: 'link',
+  label: `Mega: mega.nz/folder/${more.id}`,
+  path: 'Links/Mega',
+  target: null,
+  bytes: 0,
+  totalBytes: 0,
+  attempts: 0,
+  error: null,
+  skipReason: null,
+  fallback: false,
+  building: false,
+  service: 'link',
+  creatorId: 'Mega',
+  postId: '1',
+  ...more,
+}));
+
+for (const language of LOCALES) {
+  test(`shared links and their files fit: ${language}`, async ({ page }) => {
+    test.setTimeout(400_000);
+    const words = JSON.parse(
+      readFileSync(`src/lib/i18n/locales/${language}.json`, 'utf8'),
+    ) as Record<string, string>;
+    const button = (key: string) => page.getByRole('button', { name: words[key]!, exact: true });
+    const job = {
+      id: 'links',
+      title: 'Links',
+      subtitle: '',
+      creator: null,
+      status: 'failed',
+      mode: 'individual',
+      createdAt: 0,
+      startedAt: null,
+      finishedAt: 0,
+      postCount: 0,
+      stats: {
+        total: 4,
+        done: 0,
+        failed: 2,
+        skipped: 2,
+        browser: 1,
+        cancelled: 0,
+        active: 0,
+        bytes: 0,
+        totalBytes: 0,
+        partial: 0,
+      },
+      scan: null,
+      error: null,
+      speed: 0,
+      current: [],
+      folder: 'Links',
+    };
+    await answer(page, { list_jobs: { value: [job] }, job_items: { value: LINKED } });
+    const untried = { size: 1_048_576, state: 'not-tried', error: null, skipped: false };
+    await answer(page, {
+      item_files: { value: [{ id: 'n', name: 'set/forest-01.png', ...untried }] },
+    });
+    const wrong: string[] = [];
+    await answer(page, { storage_access: { value: true }, link_access: { value: true } });
+    const places = [
+      ...WINDOWS.map((w) => ({ ...w, larger: 1, query: `layout=${w.layout}` })),
+      ...PHONES.map((p) => ({ ...p, query: 'platform=android' })),
+    ];
+    for (const { query, width, height, larger } of places) {
+      const note = async (id: string, part = 'main') => {
+        await still(page);
+        if (larger > 1) await enlarge(page, larger);
+        for (const found of await cut(page, part))
+          wrong.push(`${query} ${width} x${larger} ${id}: ${found}`);
+      };
+      await page.setViewportSize({ width, height });
+      await page.goto(`/?${query}&lang=${language}`);
+      await openIn(page, 'https://mega.nz/folder/demo#k');
+      await expect(page.getByRole('checkbox').first()).toBeVisible();
+      await note('share');
+      await openIn(page, 'https://drive.google.com/drive/folders/1AbCdEfGhIjK');
+      await expect(page.getByText(words['share.noSizes']!)).toBeVisible();
+      await note('drive');
+      await openIn(page, 'https://mega.nz/#P!demo');
+      await expect(button('share.unlock')).toBeVisible();
+      await note('locked');
+      await openIn(page, `${CREATOR}/post/175580008`);
+      await page.locator('.view:not([hidden]) .tabs [role="radio"]').nth(2).click();
+      await note('links');
+      await button('share.choose').first().click();
+      await expect(page.getByRole('dialog').getByRole('checkbox').first()).toBeVisible();
+      await note('choose', '[role="dialog"]');
+      await page.keyboard.press('Escape');
+      await page.evaluate(() => (location.hash = 'downloads'));
+      await page.locator('.details-toggle button').last().click();
+      await expect(page.locator('.details .item').first()).toBeVisible();
+      await note('items');
+      await button('downloads.files').click();
+      await expect(page.getByRole('dialog').locator('.file').first()).toBeVisible();
+      await note('files', '[role="dialog"]');
+      await page.keyboard.press('Escape');
+      await button('downloads.enterPassword').click();
+      await note('password', '[role="dialog"]');
       await page.keyboard.press('Escape');
     }
     expect(wrong).toEqual([]);

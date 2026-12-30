@@ -722,3 +722,163 @@ test('on Android there is nothing to do when done', async ({ page }) => {
   await open(page, '/?platform=android#downloads', 'Downloads');
   await expect(page.getByRole('combobox', { name: 'When done' })).toHaveCount(0);
 });
+
+test.describe('outside links of a download', () => {
+  const locked = file('locked', 'failed', {
+    kind: 'link',
+    label: 'Mega: mega.nz/',
+    service: 'link',
+    link: 'https://mega.nz/#P!demo',
+    error: 'the link needs a password',
+  });
+  const folder = file('folder', 'failed', {
+    kind: 'link',
+    label: 'Mega: mega.nz/folder/a',
+    error: 'HTTP 404',
+    files: { total: 5, done: 2, failed: 1 },
+  });
+  const all = file('all', 'done', {
+    kind: 'link',
+    label: 'Pixeldrain: pixeldrain.com/l/a',
+    files: { total: 2, done: 2, failed: 0 },
+  });
+  const browser = file('browser', 'skipped', {
+    kind: 'browser',
+    label: 'gofile.io/d/a',
+    skipReason: 'browser',
+    link: 'https://gofile.io/d/a',
+  });
+  // A direct link that turned out to be a web page.
+  const webPage = file('web', 'skipped', {
+    kind: 'link',
+    label: 'Direct: example.org/File:Cat.jpg',
+    skipReason: 'browser',
+    link: 'https://example.org/wiki/File:Cat.jpg',
+  });
+  const files = (page: Page) => page.getByRole('dialog', { name: 'Files' });
+  const row = (page: Page, name: string) => files(page).locator('.file').filter({ hasText: name });
+  const password = (page: Page) => page.getByRole('dialog', { name: 'Enter password' });
+
+  test.beforeEach(async ({ page }) => {
+    await page.addInitScript(() => {
+      const w = window as unknown as { opened: string[] };
+      w.opened = [];
+      window.open = (url) => (w.opened.push(String(url)), null);
+    });
+    await queue(
+      page,
+      [job('links', 'failed', { total: 4, failed: 2, skipped: 1, browser: 1 })],
+      [locked, folder, all, browser, webPage],
+    );
+  });
+
+  test('say how many need a browser, and open them there', async ({ page }) => {
+    await expect(card(page, 'links')).toContainText('1 link needs a browser');
+    await expect(card(page, 'links')).not.toContainText('1 skipped');
+    await show(page, 'links').click();
+    await expect(item(page, 'gofile.io')).toContainText('Needs a web browser');
+    await item(page, 'gofile.io').getByRole('button', { name: 'Open in your browser' }).click();
+    expect(await page.evaluate(() => (window as unknown as { opened: string[] }).opened)).toEqual([
+      'https://gofile.io/d/a',
+    ]);
+    await item(page, 'File:Cat').getByRole('button', { name: 'Open in your browser' }).click();
+    expect(await page.evaluate(() => (window as unknown as { opened: string[] }).opened)).toContain(
+      'https://example.org/wiki/File:Cat.jpg',
+    );
+    await expect(item(page, 'mega.nz/folder')).toContainText('2 of 5 files');
+    await expect(item(page, 'pixeldrain')).toContainText('2 of 2 files');
+    await expect(item(page, 'locked with a password')).toHaveCount(1);
+  });
+
+  test('list their files, each to skip or retry', async ({ page }) => {
+    await show(page, 'links').click();
+    const list = [
+      ['done', false],
+      ['active', false],
+      ['waiting', false],
+      ['left-out', false],
+      ['left-out', true],
+      ['saved', false],
+      ['exists', false],
+      ['failed', false],
+      ['not-tried', false],
+    ].map(([state, skipped], i) => ({
+      id: `f${i}`,
+      name: `${state}-${i}.png`,
+      size: i ? 1_048_576 : null,
+      state,
+      error: state === 'failed' ? 'HTTP 404' : null,
+      skipped,
+    }));
+    await answer(page, { item_files: { value: list } });
+    await item(page, 'mega.nz/folder').getByRole('button', { name: 'Files' }).click();
+    for (const [name, words] of [
+      ['done-0', 'Done'],
+      ['active-1', 'Downloading'],
+      ['waiting-2', 'Waiting'],
+      ['left-out-3', 'Left out'],
+      ['saved-5', 'Already downloaded'],
+      ['exists-6', 'A file with this name already exists'],
+      ['failed-7', 'Not on the server (HTTP 404)'],
+      ['not-tried-8', 'Not downloaded'],
+    ])
+      await expect(row(page, name!)).toContainText(words!);
+    await expect(row(page, 'done-0').getByRole('button')).toHaveCount(0);
+    await expect(row(page, 'left-out-3').getByRole('button')).toHaveCount(0);
+    await expect(row(page, 'not-tried-8').getByRole('button')).toHaveCount(2);
+    await row(page, 'active-1').getByRole('button', { name: 'Skip this file' }).click();
+    await expect
+      .poll(() => last(page, 'skip_file'))
+      .toEqual({ jobId: 'links', itemId: 'folder', fileId: 'f1' });
+    await row(page, 'left-out-4').getByRole('button', { name: 'Retry' }).click();
+    await expect.poll(async () => (await last(page, 'retry_file'))?.fileId).toBe('f4');
+    await answer(page, { retry_file: { fail: 'the disk is full' } });
+    await row(page, 'failed-7').getByRole('button', { name: 'Retry' }).click();
+    await expect(toast(page, 'The disk is full.')).toBeVisible();
+    // A list that cannot be read for a moment stays as it was.
+    await answer(page, { item_files: { fail: 'busy' } });
+    await page.waitForTimeout(900);
+    await expect(row(page, 'done-0')).toBeVisible();
+    await files(page).getByRole('button', { name: 'Close' }).click();
+    await expect(files(page)).toHaveCount(0);
+    await answer(page, { item_files: { value: [] } });
+    await item(page, 'pixeldrain').getByRole('button', { name: 'Files' }).click();
+    await expect(files(page)).toContainText('Loading');
+  });
+
+  test('a locked one is opened with a typed password', async ({ page }) => {
+    await show(page, 'links').click();
+    const ask = item(page, 'locked with').getByRole('button', { name: 'Enter password' });
+    await ask.click();
+    const field = password(page).getByLabel('Password', { exact: true });
+    const unlock = password(page).getByRole('button', { name: 'Unlock' });
+    await expect(field).toBeFocused();
+    await unlock.click();
+    expect(await times(page, 'unlock_item')).toBe(0);
+    await field.fill('wrong');
+    await unlock.click();
+    await expect(password(page).getByRole('alert')).toHaveText(
+      'That password does not open the link.',
+    );
+    await field.fill('forest2026');
+    await field.press('Enter');
+    await expect(password(page)).toHaveCount(0);
+    expect(await last(page, 'unlock_item')).toEqual({
+      jobId: 'links',
+      itemId: 'locked',
+      password: 'forest2026',
+    });
+    // Asked again, the field is empty; closed, nothing is sent.
+    await ask.click();
+    await expect(field).toHaveValue('');
+    await password(page).getByRole('button', { name: 'Cancel' }).click();
+    await expect(password(page)).toHaveCount(0);
+    expect(await times(page, 'unlock_item')).toBe(2);
+  });
+
+  test('a link by itself is listed by its address when it failed', async ({ page }) => {
+    const list = await saved(page, () => button(page, 'Export failed').click());
+    expect(list.text).toContain('https://mega.nz/#P!demo\tMega: mega.nz/\t');
+    expect(list.text).toContain('https://pawchive.pw/patreon/user/48151623/post/7\t');
+  });
+});

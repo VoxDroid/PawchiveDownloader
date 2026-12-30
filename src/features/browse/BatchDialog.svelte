@@ -37,15 +37,18 @@
         other = 0;
         return;
       }
-      // Addresses of other sites are said, not just left out.
-      other = [...text.matchAll(/https?:\/\/[^\s"'<>]+/gi)].filter(
-        ([l]) => !mentionsSite(l),
-      ).length;
       void api
         .parseLinks(text)
         .catch(() => [])
         .then((links) => {
-          parsed = links.filter((l) => l.ref.kind === 'post' || l.ref.kind === 'creator');
+          const shares = links.filter((l) => l.ref.kind === 'share').map((l) => l.url);
+          // Addresses of other sites are said, not just left out.
+          other = [...text.matchAll(/https?:\/\/[^\s"'<>]+/gi)].filter(
+            ([l]) => !mentionsSite(l) && !shares.some((url) => l.startsWith(url)),
+          ).length;
+          parsed = links.filter(
+            (l) => l.ref.kind === 'post' || l.ref.kind === 'creator' || l.ref.kind === 'share',
+          );
           searches = links.some((l) => l.ref.kind === 'listing');
           useless = links.filter((l) => l.ref.kind === 'other').length;
         });
@@ -58,6 +61,7 @@
 
   const posts = $derived(parsed.filter((l) => l.ref.kind === 'post').length);
   const creators = $derived(parsed.filter((l) => l.ref.kind === 'creator').length);
+  const shared = $derived(parsed.filter((l) => l.ref.kind === 'share').length);
 
   async function importFile() {
     const path = await pickFile(t('batch.importTitle'), [
@@ -128,6 +132,9 @@
       {#if parsed.length}
         <span class="count"><Icon name="account" />{t('batch.creators', { count: creators })}</span>
         <span class="count"><Icon name="document" />{t('batch.posts', { count: posts })}</span>
+        {#if shared}<span class="count">
+            <Icon name="link" />{t('batch.links', { count: shared })}
+          </span>{/if}
       {:else}
         {t('batch.none')}
       {/if}

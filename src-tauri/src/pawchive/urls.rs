@@ -175,6 +175,9 @@ pub enum PageRef {
         site: Site,
     },
     Other,
+    /// A share on an outside host (Mega, Google Drive and the like), pasted
+    /// by itself.
+    Share,
 }
 
 fn parse_offset(value: Option<String>) -> u32 {
@@ -342,7 +345,7 @@ pub fn all_links(text: &str) -> Vec<(String, PageRef)> {
                     query.clone().unwrap_or_default()
                 )
             }
-            PageRef::Other => format!("o:{link}"),
+            PageRef::Other | PageRef::Share => format!("o:{link}"),
         };
         if seen.insert(key) {
             out.push((link.to_string(), parsed));

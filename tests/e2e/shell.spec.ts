@@ -121,6 +121,7 @@ test.describe('links from outside', () => {
       { file: 'nothing', type: 'application/zip' },
       { file: CREATOR, type: 'image/png' },
       { file: CREATOR, big: true },
+      { file: 'x', type: 'image/png', text: 'https://example.com/cat.jpg' },
     ]) {
       expect(await drop(file)).toBe(true);
       await expect(source.getByText('In 2 posts on Pawchive')).toBeVisible();
@@ -132,6 +133,9 @@ test.describe('links from outside', () => {
     await page.keyboard.press('Escape');
     await drop({ text: CREATOR });
     await expect(aster(page)).toBeVisible();
+    // A link straight to a file, on any server, opens as a shared link.
+    await drop({ text: 'https://example.com/sets/pack.zip' });
+    await expect(page.getByRole('heading', { name: 'Forest layers' })).toBeVisible();
   });
 
   test('the drop hint shows while something is over the window', async ({ page }) => {

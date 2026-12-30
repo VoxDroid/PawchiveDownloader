@@ -8,10 +8,12 @@
     placeholder?: string;
     label: string;
     icon?: IconName;
-    type?: 'text' | 'search' | 'date' | 'url' | 'number' | 'time';
+    type?: 'text' | 'search' | 'date' | 'url' | 'number' | 'time' | 'password';
     invalid?: boolean;
     mono?: boolean;
     clearable?: boolean;
+    /** Where the typing starts when its dialog opens. */
+    focus?: boolean;
     min?: string;
     max?: string;
     oninput?: (value: string) => void;
@@ -28,6 +30,7 @@
     invalid = false,
     mono = false,
     clearable = false,
+    focus = false,
     min,
     max,
     oninput,
@@ -51,6 +54,7 @@
     {max}
     aria-label={label}
     aria-invalid={invalid}
+    data-focus={focus || undefined}
     spellcheck="false"
     autocomplete="off"
     bind:value

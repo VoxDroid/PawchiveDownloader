@@ -1,6 +1,14 @@
 import { errorText } from '../../lib/api';
-import { archiveLacks } from '../../lib/failures';
+import { archiveLacks, HOST_WORDS } from '../../lib/failures';
 import { t } from './app.svelte';
+
+const HOST_ERRORS: Record<string, string> = {
+  password: 'error.needsPassword',
+  drivePrivate: 'error.drivePrivate',
+  driveRefused: 'error.driveRefused',
+  dropboxPage: 'error.dropboxPage',
+  cutShare: 'error.cutShare',
+};
 
 /** A line of the history, "file: error", with the error in plain words. */
 export function describeFailure(line: string): string {
@@ -47,6 +55,11 @@ export function describeError(error: unknown): string {
   if (raw === 'the key in the Mega link does not open its files') return t('error.megaKey');
   if (raw === 'the host gives this file only to a browser') return t('error.onlyBrowser');
   if (raw.startsWith("Mega's free transfer quota is used up")) return t('error.megaQuota');
+  const host = HOST_WORDS[raw];
+  if (host) return t(HOST_ERRORS[host]!);
+  if (raw === 'password-needed') return t('error.needsPassword');
+  if (raw === 'password-wrong') return t('error.passwordWrong');
+  if (raw === 'link-gone') return t('error.linkGone');
   if (raw.startsWith('internal error')) return t('error.internal');
   if (raw === 'timed out') return t('error.timeout');
   if (raw === 'could not connect') return t('error.unreachable');

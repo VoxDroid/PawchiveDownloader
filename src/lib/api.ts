@@ -14,6 +14,8 @@ import type {
   CreatorView,
   Favorite,
   FoundIn,
+  LinkListing,
+  SharedFile,
   Gallery,
   HistoryEntry,
   ItemView,
@@ -216,6 +218,17 @@ export const api = {
   cancelWhenDone: () => call<void>('cancel_when_done'),
   clearFinished: () => call<void>('clear_finished'),
   retryItem: (jobId: string, itemId: string) => call<void>('retry_item', { jobId, itemId }),
+  /** What is behind a shared link. The password is used and not kept. */
+  listLink: (url: string, password: string | null, passwords: string[], id: number) =>
+    call<LinkListing>('list_link', { url, password, passwords, id }),
+  cancelListing: (id: number) => call<void>('cancel_listing', { id }),
+  itemFiles: (jobId: string, itemId: string) => call<SharedFile[]>('item_files', { jobId, itemId }),
+  skipFile: (jobId: string, itemId: string, fileId: string) =>
+    call<void>('skip_file', { jobId, itemId, fileId }),
+  retryFile: (jobId: string, itemId: string, fileId: string) =>
+    call<void>('retry_file', { jobId, itemId, fileId }),
+  unlockItem: (jobId: string, itemId: string, password: string) =>
+    call<void>('unlock_item', { jobId, itemId, password }),
 
   listHistory: () => call<HistoryEntry[]>('list_history'),
   removeHistory: (ids: string[]) => call<void>('remove_history', { ids }),

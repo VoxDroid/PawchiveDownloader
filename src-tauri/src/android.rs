@@ -421,6 +421,7 @@ impl OpenedLinks {
                 crate::pawchive::urls::extract_links(&text)
                     .into_iter()
                     .map(|(link, _)| link)
+                    .chain(crate::hosts::share_links(&text))
                     .take(200),
             );
         }

@@ -20,6 +20,7 @@
   import Avatar from '../../ui/components/Avatar.svelte';
   import Button from '../../ui/components/Button.svelte';
   import Chip from '../../ui/components/Chip.svelte';
+  import Dialog from '../../ui/components/Dialog.svelte';
   import Empty from '../../ui/components/Empty.svelte';
   import Icon from '../../ui/components/Icon.svelte';
   import IconButton from '../../ui/components/IconButton.svelte';
@@ -28,6 +29,7 @@
   import DownloadBar from './DownloadBar.svelte';
   import { queueJob } from './queue';
   import FileTile from './FileTile.svelte';
+  import SharePicker, { type Picked } from './SharePicker.svelte';
   import OlderVersions from './OlderVersions.svelte';
   import Lightbox from './Lightbox.svelte';
   import { rememberRecent } from './batch.svelte';
@@ -81,26 +83,6 @@
   const text = $derived(htmlToText(view!.post.contentHtml));
   const outside = $derived(view!.post.links ?? []);
   const passwords = $derived(view!.post.passwords ?? []);
-  const FILE_EXT_RE =
-    /\.(zip|rar|7z|png|jpe?g|gif|webp|mp4|webm|mkv|mov|mp3|wav|flac|pdf|psd|clip|txt)$/i;
-  /** Hosts the app can download from (the Rust side decides for real). */
-  const canDownload = (url: string) => {
-    try {
-      const parsed = new URL(url);
-      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
-      const host = parsed.hostname.replace(/^www\./, '').toLowerCase();
-      return (
-        /(^|\.)(mega\.(nz|co\.nz|io)|dropbox\.com|pixeldrain\.com|mediafire\.com|catbox\.moe)$/i.test(
-          host,
-        ) ||
-        host === 'db.tt' ||
-        /^(drive|docs|drive\.usercontent)\.google\.com$/i.test(host) ||
-        FILE_EXT_RE.test(parsed.pathname)
-      );
-    } catch {
-      return false;
-    }
-  };
   const hostOf = (url: string) => {
     try {
       return new URL(url).hostname.replace(/^www\./, '');
@@ -116,17 +98,33 @@
     toast(t('common.copied'), 'success', { duration: 1400 });
   }
 
-  /** Downloads the files behind one outside link into the post's folder. */
-  async function downloadLink(post: Post, url: string) {
-    await queueJob(
+  /** The link whose files are being picked, in a dialog. */
+  let choosing = $state<string | null>(null);
+
+  /**
+   * Downloads the files behind one outside link into the post's folder: all
+   * the filters let through, or those picked.
+   */
+  async function downloadLink(post: Post, url: string, picked?: Picked) {
+    // A locked link is opened in the dialog first.
+    if (!picked && url.includes('#P!')) {
+      choosing = url;
+      return;
+    }
+    const queued = await queueJob(
       {
         kind: 'posts',
         title: post.title || post.id,
         creator: view?.creator
           ? { service: view.creator.service, id: view.creator.id, name: view.creator.name }
           : null,
-        posts: [{ post: { ...post, links: [url] }, fileIndexes: [] }],
+        posts: [{ post, fileIndexes: [] }],
         options: {
+          // (All its links stay with the post, so this one's folder is the
+          // same as when the whole post is downloaded.)
+          onlyLinks: [url],
+          ...(picked?.files ? { linkFiles: picked.files } : {}),
+          ...(picked?.opened ? { openedLink: picked.opened } : {}),
           downloadLinks: true,
           saveContent: 'none',
           saveMetadata: false,
@@ -137,6 +135,7 @@
       },
       t('toast.queuedLink'),
     );
+    if (queued) choosing = null;
   }
 
   async function copyOne(value: string) {
@@ -482,13 +481,21 @@
             <Icon name="link" />
             <span class="host">{hostOf(url)}</span>
             <span class="url truncate selectable" data-tip={url}>{url}</span>
-            {#if canDownload(url)}
+            {#if view.downloadable.includes(url)}
+              <IconButton
+                size="sm"
+                icon="list"
+                label={t('share.choose')}
+                onclick={() => (choosing = url)}
+              />
               <IconButton
                 size="sm"
                 icon="download"
                 label={t('post.downloadLink')}
                 onclick={() => downloadLink(post, url)}
               />
+            {:else}
+              <span class="only-browser">{t('link.needsBrowser')}</span>
             {/if}
             <IconButton
               size="sm"
@@ -499,7 +506,7 @@
             <IconButton
               size="sm"
               icon="external"
-              label={t('browse.openSite')}
+              label={t('link.openBrowser')}
               tipSide="left"
               onclick={() => openUrl(url)}
             />
@@ -530,6 +537,21 @@
     {:else}
       <Empty compact icon="text" title={t('post.noText')} />
     {/if}
+
+    <Dialog
+      open={choosing !== null}
+      title={t('share.choose')}
+      width={620}
+      oncancel={() => (choosing = null)}
+    >
+      {#if choosing}
+        {@const url = choosing}
+        <div class="chooser">
+          <p class="choosing truncate selectable" data-tip={url}>{url}</p>
+          <SharePicker {url} {passwords} ondownload={(picked) => downloadLink(post, url, picked)} />
+        </div>
+      {/if}
+    </Dialog>
 
     <Lightbox
       files={viewable}
@@ -652,10 +674,13 @@
     display: grid;
     gap: 6px;
   }
+  /* The signs go below the address where there is no room beside it. */
   .links li {
     display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
     align-items: center;
-    gap: 10px;
+    gap: 4px 10px;
     min-width: 0;
     padding: 8px 0;
   }
@@ -665,7 +690,7 @@
     font-size: var(--fs-sm);
   }
   .links .url {
-    flex: 1;
+    flex: 1 1 160px;
     min-width: 0;
     color: var(--text-dim);
     font-size: var(--fs-sm);
@@ -820,6 +845,21 @@
     grid-template-columns: repeat(auto-fill, minmax(188px, 1fr));
     gap: 3px;
     margin: 0 calc(-1 * var(--pad, 0px));
+  }
+  .only-browser {
+    flex: none;
+    font-size: var(--fs-sm);
+    color: var(--warning);
+  }
+  .chooser {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+    min-width: 0;
+  }
+  .choosing {
+    margin: 0;
+    font-size: var(--fs-sm);
   }
   .text-actions {
     display: flex;

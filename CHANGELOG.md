@@ -20,6 +20,18 @@ All notable changes to Pawchive Downloader. The format follows
   volume, M mutes.
 - The slideshow can go faster or slower and shuffle.
 - Settings shows how much room the Library's thumbnails take, and can clear them.
+- **Choose the files of a shared folder.** Before a Mega, Google Drive or Pixeldrain
+  folder is downloaded you can see its files and tick the ones you want, with their
+  sizes where the host says them (Google Drive does not). In Downloads each file of a
+  link can be followed, skipped or tried again. A Dropbox folder comes as one ZIP, so
+  its files cannot be chosen.
+- **Paste a shared link by itself.** A Mega, Google Drive, Dropbox, Pixeldrain,
+  MediaFire or direct file link opens in Browse, and can be queued among many links.
+- Mega links locked with a password are downloaded, with a password the post gives or
+  one you type. The password is not saved. This is for Mega only: Dropbox and others
+  ask for a password on their own page, so open those in your browser.
+- "Notice copied links" also sees copied Mega, Google Drive, Dropbox, Pixeldrain and
+  MediaFire links.
 - **Add-ons: AI tags for the Library** (computers). Settings has a new part,
   Add-ons. After you press Get, your computer looks at saved pictures and gives
   them simple tags, such as hair color or scenery, so the Library's search
@@ -53,6 +65,25 @@ All notable changes to Pawchive Downloader. The format follows
 - Closing the viewer goes to the picture you reached, not to where you opened it.
 - The Library asked the sites for creator pictures. It shows only saved ones now,
   kept when you download or look at a creator whose files you have.
+- Your file filters (kinds, endings and names) did nothing for files from Mega, Google
+  Drive and other hosts. They apply to them now.
+- A folder linked under many posts was downloaded once for each. It is fetched once
+  now, a file you deleted is fetched again, and a backup carries that record along.
+  Links you downloaded before this version are looked at once more, to note their
+  files, and one you have moved away is downloaded again. A link its host says is
+  gone, locked or closed is not asked about with every download.
+- Links only a web browser can open (GoFile, MediaFire folders and others) were left
+  out without a word. A download lists them now, and the post page no longer offers to
+  download them.
+- A shared folder with more than 2,000 files or deeply nested folders lost files and
+  still said it was done. Up to 10,000 are listed now, and a folder that is still cut
+  short says so.
+- A private Google Drive folder ended as "Nothing to save", and a file over its
+  download limit blamed the site. Both are failures that say why now.
+- A link straight to a file on a server of its own was neither downloaded nor listed.
+  One that turns out to be a web page is listed to open in your browser.
+- One link downloaded from the Links tab was fetched again with the whole post, into
+  another folder.
 - **Large videos and archives on Pawchive were left out without a word.** The site
   has them for some weeks only, with a link instead of a place of their own. They are
   listed and downloaded now. (A video that breaks off starts
@@ -81,7 +112,8 @@ All notable changes to Pawchive Downloader. The format follows
   a link to a file inside such a folder was skipped as empty.
 - One file that Mega would not give made a whole shared folder fail, or was left
   out without a word. The other files are saved now, and the download says why it
-  is not complete.
+  is not complete. On other hosts, too, one file that fails no longer stops the ones
+  after it.
 - When Mega's free transfer limit was used up, a download gave up after an hour
   or two. It waits for the limit to reset now, without fetching the archives it
   has unpacked again. After changing your connection, pause and resume to try

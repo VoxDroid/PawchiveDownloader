@@ -1,6 +1,6 @@
 import type { Backend } from './api';
 import pkg from '../../package.json';
-import { watchKey } from './urls';
+import { mentionsLink, mentionsSite, watchKey } from './urls';
 import { fold } from './tags';
 import { PRESETS, PRESET_NAMES, type Preset } from './layout';
 import {
@@ -33,6 +33,8 @@ import {
   type JobRequest,
   type JobSummary,
   type LogEntry,
+  type LinkListing,
+  type SharedFile,
   type Post,
   type PostFile,
   type BridgeStatus,
@@ -196,6 +198,24 @@ function makePost(creator: Creator, n: number): Post {
     passwords: n % 4 === 0 ? ['forest2026'] : [],
   };
 }
+
+/** The files of the demo's shared folder, as a download of it stands. */
+const DEMO_SHARE: SharedFile[] = (
+  [
+    ['cover.png', 2_400_000, 'done'],
+    ['set/forest-01.png', 8_100_000, 'active'],
+    ['set/forest-02.png', 7_900_000, 'waiting'],
+    ['set/forest-layers.psd', 94_000_000, 'left-out'],
+    ['notes.txt', 1_200, 'failed'],
+  ] as Array<[string, number, SharedFile['state']]>
+).map(([name, size, state], i) => ({
+  id: `f${i}`,
+  name,
+  size,
+  state,
+  error: state === 'failed' ? 'the host gives this file only to a browser' : null,
+  skipped: false,
+}));
 
 const POSTS = new Map<string, Post[]>(
   CREATORS.map((c) => [
@@ -820,8 +840,9 @@ export function createMockBackend(): Backend {
       const seen = new Set<string>();
       return String(text)
         .split(/\s+/)
-        .filter((l) => /(pawchive\.pw|kemono\.(cr|su|party)|coomer\.(st|su|party))\//i.test(l))
+        .filter((l) => mentionsLink(l))
         .map((url) => {
+          if (!mentionsSite(url)) return { url, ref: { kind: 'share' } };
           const site = /kemono\./i.test(url) ? 'kemono' : /coomer\./i.test(url) ? 'coomer' : null;
           const qualify = (service: string) => (site ? `${service}@${site}` : service);
           const m = /\/([\w-]+)\/(?:user|server)\/([\w.-]+)(?:\/post\/([\w.-]+)|\/(\d+))?\/?$/.exec(
@@ -858,7 +879,9 @@ export function createMockBackend(): Backend {
           return { url, ref: { kind: 'other' } };
         })
         .filter((link) => {
-          const key = link.ref.kind === 'other' ? link.url : JSON.stringify(link.ref);
+          const key = ['other', 'share'].includes(link.ref.kind!)
+            ? link.url
+            : JSON.stringify(link.ref);
           if (seen.has(key)) return false;
           seen.add(key);
           return true;
@@ -874,6 +897,7 @@ export function createMockBackend(): Backend {
         known: post.files.slice(0, 2).map((f) => f.hash as string),
         favorite: false,
         mayHaveOlder: true,
+        downloadable: (post.links ?? []).filter((l) => mentionsLink(l)),
       } satisfies PostView;
     },
     get_older_posts: ({ postId }) => {
@@ -988,13 +1012,15 @@ export function createMockBackend(): Backend {
       const id = `j${Date.now()}`;
       queued.set(signature, id);
       const title =
-        r.kind === 'posts'
-          ? (r.title ?? 'Post')
-          : r.kind === 'refs'
-            ? (r.title ?? `${r.refs.length} posts`)
-            : r.kind === 'search'
-              ? `"${r.query}"`
-              : (CREATORS.find((c) => c.id === r.creatorId)?.name ?? r.creatorId);
+        r.kind === 'link'
+          ? (r.title ?? r.url)
+          : r.kind === 'posts'
+            ? (r.title ?? 'Post')
+            : r.kind === 'refs'
+              ? (r.title ?? `${r.refs.length} posts`)
+              : r.kind === 'search'
+                ? `"${r.query}"`
+                : (CREATORS.find((c) => c.id === r.creatorId)?.name ?? r.creatorId);
       jobs = [
         ...jobs,
         summary({
@@ -1452,6 +1478,34 @@ export function createMockBackend(): Backend {
       emit('jobs', jobs);
     },
     retry_item: () => undefined,
+    list_link: ({ url, password, passwords }) => {
+      const locked = String(url).includes('#P!');
+      const tries = [password, ...(passwords as string[])];
+      if (locked && !tries.includes('forest2026'))
+        throw password ? 'password-wrong' : 'password-needed';
+      // (Google Drive does not say the sizes beforehand.)
+      const drive = String(url).includes('drive.google.com');
+      return {
+        host: drive ? 'Google Drive' : 'Mega',
+        title: 'Forest layers',
+        files: DEMO_SHARE.map(({ id, name, size }) => ({
+          id,
+          name,
+          size: drive ? null : size,
+          wanted: !name.endsWith('.psd'),
+        })),
+        cut: false,
+        zipped: false,
+        opened: locked ? 'https://mega.nz/folder/demo#k' : null,
+      } satisfies LinkListing;
+    },
+    cancel_listing: () => undefined,
+    item_files: () => DEMO_SHARE,
+    skip_file: () => undefined,
+    retry_file: () => undefined,
+    unlock_item: ({ password }) => {
+      if (password !== 'forest2026') throw 'password-wrong';
+    },
     list_history: () => history,
     remove_history: () => undefined,
     clear_history: () => undefined,
