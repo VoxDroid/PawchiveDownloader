@@ -16,7 +16,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::logs::Logger;
 use crate::naming::template::parse_date;
-use crate::net::limiter::Cancelled;
+use crate::net::limiter::{is_transient_status, Cancelled};
 use crate::net::throttle::Throttle;
 use crate::pawchive::client::{ApiError, PawchiveClient, Repeats};
 use crate::pawchive::discord::is_discord;
@@ -5321,6 +5321,12 @@ fn says_no(why: &FetchError) -> bool {
     }
 }
 
+/// Whether an answer with this status would be the same at once: a refusal
+/// that neither says to wait nor that the server is in trouble.
+fn stays(status: u16) -> bool {
+    (400..500).contains(&status) && !is_transient_status(status)
+}
+
 /// Until when a link that ended like this is not asked about again (0: until
 /// it is tried again by hand). None for what may pass by itself.
 fn settled_until(why: &FetchError, now: i64) -> Option<i64> {
@@ -5328,6 +5334,7 @@ fn settled_until(why: &FetchError, now: i64) -> Option<i64> {
     let says = |e: HostError, words: &str| e.to_string() == words;
     match why {
         FetchError::Status(404 | 410) => Some(0),
+        FetchError::Status(s) if stays(*s) => Some(now + DAY_MS),
         FetchError::Unusable(w) if w == NEEDS_PASSWORD || says(HostError::WrongKey, w) => Some(0),
         FetchError::Unusable(_) => Some(now + LOOK_AGAIN_MS),
         // (Google's limit on downloads of a file passes within a day.)
@@ -5461,7 +5468,12 @@ fn unresolved(error: crate::hosts::HostError) -> Result<Outcome, FetchError> {
         e @ HostError::Private => Err(FetchError::Host(e.to_string())),
         // A link Mega has closed or taken down: not trouble that passes.
         HostError::Refused(m) if m == crate::hosts::mega::DENIED => Err(FetchError::Host(m)),
-        HostError::Refused(m) | HostError::Network(m) => Err(FetchError::Network(m)),
+        HostError::Refused(m) => {
+            let status = m.strip_prefix("HTTP ").and_then(|s| s.parse().ok());
+            let status = status.filter(|s| stays(*s));
+            Err(status.map_or(FetchError::Network(m), FetchError::Status))
+        }
+        HostError::Network(m) => Err(FetchError::Network(m)),
     }
 }
 
@@ -10530,6 +10542,40 @@ mod tests {
         engine.retry_item("e", "quota.png");
         engine.retry_item("e", "asked.png");
         assert!(lifted("e"));
+    }
+
+    /// An answer asking again at once would not change is not asked for again
+    /// for a day; a server in trouble or one that says to wait is.
+    #[tokio::test]
+    async fn an_answer_that_stays_is_left_alone_for_a_day() {
+        use crate::hosts::HostError;
+        let listed = |why: &str| {
+            let ended = unresolved(HostError::Refused(why.into())).err();
+            settled_until(&ended.unwrap(), 0)
+        };
+        for why in ["HTTP 400", "HTTP 401", "HTTP 403", "HTTP 405", "HTTP 451"] {
+            assert_eq!(listed(why), Some(DAY_MS), "{why}");
+        }
+        let passing = ["HTTP 408", "HTTP 425", "HTTP 429", "HTTP 500", "HTTP 509"];
+        for why in passing
+            .into_iter()
+            .chain(["unexpected answer", "HTTP nothing"])
+        {
+            assert_eq!(listed(why), None, "{why}");
+        }
+        assert_eq!(settled_until(&FetchError::Status(404), 0), Some(0));
+        assert_eq!(settled_until(&FetchError::Status(503), 0), None);
+        // The same for a file the host answers so for.
+        let rig = rig().await;
+        rig.on("/1", ResponseTemplate::new(451)).await;
+        let file = hosted("a.txt", &format!("{}/1", rig.server.uri()));
+        assert_eq!(save(&rig, vec![file]).await, "failed Status(451)");
+        let link = "https://mega.nz/folder/x#k".to_string();
+        let through = |at| {
+            let store = &rig.core.store;
+            store.outside_complete("patreon:7:1", &[&link], "", at)
+        };
+        assert!(through(now_ms()) && !through(now_ms() + 2 * DAY_MS));
     }
 
     #[tokio::test]
