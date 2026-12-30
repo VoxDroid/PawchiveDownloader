@@ -94,6 +94,20 @@ pub struct SearchResult {
     pub size: usize,
     /// When the list was fetched (epoch ms).
     pub fetched_at: i64,
+    /// Sites asked for whose list could not be had.
+    pub failed: Vec<Site>,
+}
+
+/// What is looked for in the lists.
+pub struct Query<'a> {
+    pub query: &'a str,
+    pub service: Option<&'a str>,
+    pub sort: Sort,
+    /// Matches passed over: the ones shown already.
+    pub offset: usize,
+    pub limit: usize,
+    /// Creators left out (`service:id`).
+    pub hidden: &'a HashSet<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Default)]
@@ -304,6 +318,8 @@ impl Directory {
             .collect()
     }
 
+    /// One list searched from its start.
+    #[cfg(test)]
     pub fn search(
         &self,
         query: &str,
@@ -311,45 +327,57 @@ impl Directory {
         sort: Sort,
         limit: usize,
     ) -> SearchResult {
-        let guard = self.loaded.read();
-        let Some(loaded) = guard.as_ref() else {
-            return SearchResult {
-                creators: vec![],
-                total: 0,
-                size: 0,
-                fetched_at: 0,
-            };
-        };
-        let query = fold(query.trim());
-        let mut hits: Vec<(u8, usize)> = loaded
-            .entries
-            .iter()
-            .enumerate()
-            .filter(|(_, e)| service.is_none_or(|s| split_service(&e.service).1 == s))
-            .filter_map(|(i, e)| rank(&loaded.folded[i], e, &query).map(|r| (r, i)))
-            .collect();
-        let entries = &loaded.entries;
-        hits.sort_by(|(ra, a), (rb, b)| {
-            let (ea, eb) = (&entries[*a], &entries[*b]);
-            match sort {
-                Sort::Relevance => ra.cmp(rb).then(eb.favorited.cmp(&ea.favorited)),
-                Sort::Favorited => eb.favorited.cmp(&ea.favorited),
-                Sort::Updated => eb.updated.cmp(&ea.updated),
-                Sort::Name => loaded.folded[*a].cmp(&loaded.folded[*b]),
-            }
-        });
-        let total = hits.len();
-        let creators = hits
-            .into_iter()
-            .take(limit.clamp(1, MAX_RESULTS))
-            .map(|(_, i)| hit(&entries[i]))
-            .collect();
-        SearchResult {
-            creators,
-            total,
-            size: entries.len(),
-            fetched_at: loaded.fetched_at,
-        }
+        search_in(
+            &[self],
+            &Query {
+                query,
+                service,
+                sort,
+                offset: 0,
+                limit,
+                hidden: &HashSet::new(),
+            },
+        )
+    }
+}
+
+/// Searches the lists that are loaded, as one.
+pub fn search_in(lists: &[&Directory], wanted: &Query) -> SearchResult {
+    let guards: Vec<_> = lists.iter().map(|d| d.loaded.read()).collect();
+    let loaded: Vec<&Loaded> = guards.iter().filter_map(|g| g.as_ref()).collect();
+    let query = fold(wanted.query.trim());
+    let shown = |e: &Entry| {
+        wanted
+            .service
+            .is_none_or(|s| split_service(&e.service).1 == s)
+            && (wanted.hidden.is_empty()
+                || !wanted.hidden.contains(&format!("{}:{}", e.service, e.id)))
+    };
+    let mut hits: Vec<(u8, &Entry, &String)> = loaded
+        .iter()
+        .flat_map(|l| l.entries.iter().zip(l.folded.iter()))
+        .filter(|(e, _)| shown(e))
+        .filter_map(|(e, name)| rank(name, e, &query).map(|r| (r, e, name)))
+        .collect();
+    hits.sort_by(|(ra, a, an), (rb, b, bn)| match wanted.sort {
+        Sort::Relevance => ra.cmp(rb).then(b.favorited.cmp(&a.favorited)),
+        Sort::Favorited => b.favorited.cmp(&a.favorited),
+        Sort::Updated => b.updated.cmp(&a.updated),
+        Sort::Name => an.cmp(bn),
+    });
+    let total = hits.len();
+    let creators = hits
+        .into_iter()
+        .skip(wanted.offset)
+        .take(wanted.limit.clamp(1, MAX_RESULTS))
+        .map(|(_, e, _)| hit(e))
+        .collect();
+    SearchResult {
+        creators,
+        total,
+        size: loaded.iter().map(|l| l.entries.len()).sum(),
+        fetched_at: loaded.iter().map(|l| l.fetched_at).min().unwrap_or(0),
+        failed: Vec::new(),
     }
 }
 

@@ -143,6 +143,9 @@ pub struct WatchEntry {
     /// When older pages were last looked through for such posts.
     #[serde(default)]
     pub late_checked_at: Option<i64>,
+    /// When the site was last asked whether it has such posts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asked_at: Option<i64>,
     /// Came from another site, and was not checked on this one yet.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub moved: bool,
@@ -157,6 +160,9 @@ pub struct WatchOptions {
     pub mode: Option<crate::settings::DownloadMode>,
     /// Which new posts and files to take.
     pub filter: Option<crate::jobs::filter::PostFilter>,
+    /// Only these kinds of files (none: the ones Settings name).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub categories: Option<Vec<crate::pawchive::types::FileCategory>>,
 }
 
 /// `service:creator`, or `service:creator?tag`. A site takes a tag however it
@@ -188,6 +194,7 @@ impl WatchEntry {
             options: WatchOptions::default(),
             updated_seen: None,
             late_checked_at: None,
+            asked_at: None,
             moved: false,
         }
     }
@@ -227,6 +234,7 @@ impl WatchEntry {
         self.good_at = None;
         self.updated_seen = None;
         self.late_checked_at = None;
+        self.asked_at = None;
         self.moved = true;
     }
 
@@ -301,12 +309,7 @@ impl WatchEntry {
             .iter()
             // `insert` also drops a post the site lists twice.
             .filter(|p| known.insert(&p.id))
-            .map(|p| NewPost {
-                id: p.id.clone(),
-                title: p.title.clone(),
-                published: p.published.clone(),
-                files: u32::try_from(p.files.len()).unwrap_or(u32::MAX),
-            })
+            .map(new_post)
             .collect()
     }
 
@@ -327,11 +330,35 @@ impl WatchEntry {
         self.seen_ids = ids;
     }
 
+    /// Takes posts seen before as new again, and says how many.
+    pub fn take_as_new(&mut self, posts: &[Post]) -> usize {
+        let new: HashSet<&String> = self.new_posts.iter().map(|p| &p.id).collect();
+        let mut unique = HashSet::new();
+        let found: Vec<NewPost> = posts
+            .iter()
+            .filter(|p| !new.contains(&p.id) && unique.insert(&p.id))
+            .map(new_post)
+            .collect();
+        self.remember(posts, &found);
+        // Newest first, as a check leaves them.
+        self.new_posts.sort_by(|a, b| b.published.cmp(&a.published));
+        found.len()
+    }
+
     pub fn mark_seen(&mut self, ids: Option<&[String]>) {
         match ids {
             None => self.new_posts.clear(),
             Some(ids) => self.new_posts.retain(|p| !ids.contains(&p.id)),
         }
+    }
+}
+
+fn new_post(p: &Post) -> NewPost {
+    NewPost {
+        id: p.id.clone(),
+        title: p.title.clone(),
+        published: p.published.clone(),
+        files: u32::try_from(p.files.len()).unwrap_or(u32::MAX),
     }
 }
 
@@ -356,6 +383,9 @@ pub struct Favorite {
     pub creator_id: String,
     #[serde(default)]
     pub post_id: Option<String>,
+    /// Of a creator: only the posts with this tag.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tag: Option<String>,
     pub title: String,
     #[serde(default)]
     pub creator_name: Option<String>,
@@ -366,14 +396,20 @@ pub struct Favorite {
     pub last_downloaded_at: Option<i64>,
 }
 
+/// `c:service:creator`, or `c:service:creator?tag` (see `watch_key`).
+pub fn creator_key(service: &str, creator_id: &str, tag: Option<&str>) -> String {
+    format!("c:{}", watch_key(service, creator_id, tag))
+}
+
 impl Favorite {
     pub fn creator(service: &str, creator_id: &str, name: &str, now: i64) -> Self {
         Self {
-            key: format!("c:{service}:{creator_id}"),
+            key: creator_key(service, creator_id, None),
             kind: FavoriteKind::Creator,
             service: service.into(),
             creator_id: creator_id.into(),
             post_id: None,
+            tag: None,
             title: name.into(),
             creator_name: Some(name.into()),
             note: String::new(),
@@ -382,10 +418,18 @@ impl Favorite {
         }
     }
 
+    /// A creator's favorite narrowed to a tag, when one is given.
+    pub fn tagged(mut self, tag: Option<&str>) -> Self {
+        let tag = tag.map(str::trim).filter(|t| !t.is_empty());
+        self.key = creator_key(&self.service, &self.creator_id, tag);
+        self.tag = tag.map(str::to_string);
+        self
+    }
+
     /// The same creator on another site, with the note and dates.
     pub fn on(&self, service: &str) -> Self {
         Self {
-            key: format!("c:{service}:{}", self.creator_id),
+            key: creator_key(service, &self.creator_id, self.tag.as_deref()),
             service: service.into(),
             ..self.clone()
         }
@@ -405,6 +449,7 @@ impl Favorite {
             service: service.into(),
             creator_id: creator_id.into(),
             post_id: Some(post_id.into()),
+            tag: None,
             title: title.into(),
             creator_name: creator_name.map(str::to_string),
             note: String::new(),
@@ -414,9 +459,14 @@ impl Favorite {
     }
 
     pub fn url(&self) -> String {
-        match &self.post_id {
-            Some(p) => crate::pawchive::urls::page::post(&self.service, &self.creator_id, p),
-            None => crate::pawchive::urls::page::creator(&self.service, &self.creator_id),
+        use crate::pawchive::urls::{enc, page};
+        match (&self.post_id, &self.tag) {
+            (Some(p), _) => page::post(&self.service, &self.creator_id, p),
+            (None, Some(tag)) => {
+                let creator = page::creator(&self.service, &self.creator_id);
+                format!("{creator}?tag={}", enc(tag))
+            }
+            (None, None) => page::creator(&self.service, &self.creator_id),
         }
     }
 }
@@ -441,6 +491,33 @@ mod tests {
         }];
         let names: Vec<_> = entry.named().map(|c| c.name.as_str()).collect();
         assert_eq!(names, ["Aster", "Histy"]);
+    }
+
+    /// Posts seen before can be taken as new again, each once and the newest
+    /// first.
+    #[test]
+    fn posts_are_taken_as_new_again() {
+        let mut entry = WatchEntry::new("s", "1", None, "C", 0);
+        entry.apply_check(&posts(&["3", "2", "1"]), 1);
+        let mut again = posts(&["3", "2", "2"]);
+        again[0].published = Some("2026-01-03".into());
+        again[1].published = Some("2026-01-02".into());
+        assert_eq!(entry.take_as_new(&again), 2);
+        assert_eq!(entry.take_as_new(&again), 0);
+        let new: Vec<&str> = entry.new_posts.iter().map(|p| p.id.as_str()).collect();
+        assert_eq!(new, ["3", "2"]);
+        assert!(entry.knows(&"1".to_string()));
+    }
+
+    #[test]
+    fn a_favorite_of_a_tag_keeps_it_on_another_site() {
+        let whole = Favorite::creator("patreon", "7", "Cat", 0);
+        let tagged = whole.clone().tagged(Some(" WIP "));
+        assert_eq!(tagged.key, "c:patreon:7?wip");
+        assert_eq!(tagged.on("patreon@kemono").key, "c:patreon@kemono:7?wip");
+        assert_eq!(tagged.url(), "https://pawchive.pw/patreon/user/7?tag=WIP");
+        assert_eq!(whole.clone().tagged(Some("  ")), whole);
+        assert_eq!(whole.clone().tagged(None), whole);
     }
 
     #[test]

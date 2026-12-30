@@ -422,10 +422,26 @@ fn culture_of(shell: &std::path::Path) -> String {
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
 
+/// The number of the notification about new posts, by which a click on it is
+/// told apart.
+const NEW_POSTS_ID: i32 = 7001;
+
 pub fn notify<R: Runtime>(app: &AppHandle<R>, title: &str, body: &str) {
+    show_notification(app, title, body, None);
+}
+
+/// Tells of new posts. On a computer, a click on it opens the watchlist.
+pub fn notify_new_posts<R: Runtime>(app: &AppHandle<R>, title: &str, body: &str) {
+    show_notification(app, title, body, Some(NEW_POSTS_ID));
+}
+
+fn show_notification<R: Runtime>(app: &AppHandle<R>, title: &str, body: &str, id: Option<i32>) {
     // Not `app.notification()`, which panics without the plugin (tests).
     if let Some(notification) = app.try_state::<Notification<R>>() {
-        let message = notification.builder().title(title).body(body);
+        let mut message = notification.builder().title(title).body(body);
+        if let Some(id) = id {
+            message = message.id(id);
+        }
         #[cfg(target_os = "android")]
         let message = {
             use tauri_plugin_notification::Channel;
@@ -436,6 +452,25 @@ pub fn notify<R: Runtime>(app: &AppHandle<R>, title: &str, body: &str) {
             message.channel_id("messages").icon("ic_stat_download")
         };
         let _ = message.show();
+    }
+}
+
+/// Brings up the watchlist when the notification about new posts is clicked.
+/// (Windows reports a click only while the notification is on screen.)
+#[cfg(desktop)]
+pub fn watch_notification_clicks<R: Runtime>(app: &AppHandle<R>) {
+    if let Some(notification) = app.try_state::<Notification<R>>() {
+        let app = app.clone();
+        let _ =
+            notification.on_action(move |done| clicked(&app, done.notification().map(|n| n.id())));
+    }
+}
+
+#[cfg(desktop)]
+fn clicked<R: Runtime>(app: &AppHandle<R>, id: Option<i32>) {
+    if id == Some(NEW_POSTS_ID) {
+        show_main(app);
+        emit(app, "open-watch", &());
     }
 }
 
@@ -1479,6 +1514,37 @@ mod tests {
         assert!(left.is_err(), "the mock runtime cannot exit");
         assert!(rig.core.cancel.is_cancelled());
         QUITTING.store(false, Ordering::Relaxed);
+    }
+
+    #[cfg(desktop)]
+    #[test]
+    fn a_click_on_the_new_posts_notification_opens_the_watchlist() {
+        use tauri::test::{mock_builder, mock_context, noop_assets};
+        let app = mock_builder()
+            .plugin(tauri_plugin_notification::init())
+            .build(mock_context(noop_assets()))
+            .unwrap();
+        let handle = app.handle();
+        let window = window(&app);
+        let opened = events(&app, "open-watch");
+        watch_notification_clicks(handle);
+        // Another notification says nothing about new posts.
+        for other in [None, Some(NEW_POSTS_ID + 1)] {
+            clicked(handle, other);
+        }
+        assert!(opened.try_recv().is_err());
+        clicked(handle, Some(NEW_POSTS_ID));
+        assert!(opened.recv_timeout(std::time::Duration::from_secs(5)).is_ok());
+        drop(window);
+    }
+
+    /// Without the plugin, as here, telling of new posts does nothing.
+    #[cfg(desktop)]
+    #[test]
+    fn new_posts_are_told_of_only_with_a_notification_plugin() {
+        let app = app();
+        notify_new_posts(app.handle(), "title", "body");
+        watch_notification_clicks(app.handle());
     }
 
     #[cfg(desktop)]

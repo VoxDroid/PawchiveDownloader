@@ -579,6 +579,9 @@ struct FavoriteBody {
     creator_id: String,
     #[serde(default)]
     post_id: Option<String>,
+    /// Of a creator: only the posts with this tag.
+    #[serde(default)]
+    tag: Option<String>,
     #[serde(default)]
     title: String,
 }
@@ -598,7 +601,14 @@ fn favorite_of(entry: serde_json::Value, now: i64) -> Option<Favorite> {
     };
     Some(match post_id {
         Some(post_id) => Favorite::post(service, creator_id, post_id, title, None, now),
-        None => Favorite::creator(service, creator_id, title, now),
+        None => {
+            // A tag cut short would be another tag.
+            let tag = body.tag.as_deref().map(str::trim);
+            if tag.is_some_and(|t| t.chars().count() > 200) {
+                return None;
+            }
+            Favorite::creator(service, creator_id, title, now).tagged(tag)
+        }
     })
 }
 
@@ -1029,6 +1039,17 @@ mod tests {
         assert!(watcher.list().is_empty());
         let answer = served.post("watch", &named(now_ms())).await;
         assert_eq!(answer.1["added"], true);
+    }
+
+    #[test]
+    fn a_favorite_of_one_tag_stays_of_that_tag() {
+        let entry = |tag: String| {
+            let body = json!({ "service": "patreon", "creatorId": "7", "title": "Cat", "tag": tag });
+            favorite_of(body, 1)
+        };
+        assert_eq!(entry("Art".into()).unwrap().key, "c:patreon:7?art");
+        // A tag cut short would be another tag.
+        assert!(entry("x".repeat(201)).is_none());
     }
 
     #[tokio::test]
