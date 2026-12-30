@@ -114,7 +114,7 @@ test.describe('on a computer', () => {
       ['Retries per file', '10', 'maxRetries', 10],
       ['If a file already exists', 'overwrite', 'conflictAction', 'overwrite'],
       ['Preview-only files', 'thumbnail', 'previewOnly', 'thumbnail'],
-      ['Unpack ZIP archives', 'keep', 'extractArchives', 'keep'],
+      ['Unpack archives', 'keep', 'extractArchives', 'keep'],
       ['Post text', 'both', 'saveContent', 'both'],
     ];
     for (const [name, option, key, value] of selects) {
@@ -957,4 +957,46 @@ test('thumbnails that cannot be measured say so', async ({ page }) => {
   await expect(
     section(page, 'data').getByRole('button', { name: 'Clear thumbnails' }),
   ).toBeDisabled();
+});
+
+test('archive passwords are added, shown and removed after a question', async ({ page }) => {
+  await open(page, '/#settings/downloads', 'Settings');
+  const list = page.locator('.passwords li');
+  const field = page.getByLabel('New password', { exact: true });
+  const add = page.getByRole('button', { name: 'Add password' });
+  await expect(list).toHaveText(['••••••••']);
+  await expect(add).toBeDisabled();
+  await field.press('Enter');
+  await field.fill('kitty');
+  await add.click();
+  await expect(field).toHaveValue('');
+  await expect(list).toHaveCount(2);
+  expect(await last(page, 'add_archive_password')).toEqual({ password: 'kitty' });
+  await page.getByRole('checkbox', { name: 'Show passwords' }).click();
+  await expect(list).toHaveText(['forest2026', 'kitty']);
+  // Asked first; kept when the answer is no.
+  const question = page.getByRole('dialog', { name: 'Remove this password?' });
+  const remove = list.filter({ hasText: 'kitty' }).getByRole('button', {
+    name: 'Remove this password',
+  });
+  await remove.click();
+  await question.getByRole('button', { name: 'Cancel' }).click();
+  await expect(list).toHaveCount(2);
+  await remove.click();
+  await question.getByRole('button', { name: 'Remove' }).click();
+  await expect(list).toHaveText(['forest2026']);
+  // A full list says so, and what was typed stays.
+  await answer(page, { add_archive_password: { fail: 'too-many-passwords' } });
+  await field.fill('more');
+  await field.press('Enter');
+  await expect(toast(page, 'The list is full.')).toBeVisible();
+  await expect(field).toHaveValue('more');
+  await answer(page, { archive_passwords: { value: [] } });
+  await usual(page, 'add_archive_password');
+  await add.click();
+  await expect(page.getByText('No passwords saved.')).toBeVisible();
+  // A list that cannot be read says so.
+  await answer(page, { archive_passwords: { fail: 'the disk is full' } });
+  await page.reload();
+  await expect(toast(page, 'The disk is full.')).toBeVisible();
 });

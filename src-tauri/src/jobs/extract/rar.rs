@@ -2,6 +2,8 @@
 //! in them: where it goes and every byte written is the app's doing.
 
 use std::io::{self, Write};
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::path::Path;
 
 use rars::{Archive, ArchiveReadOptions, ArchiveReader, Error, ErrorKind};
 
@@ -26,6 +28,16 @@ pub(super) fn open(set: &Set, password: Option<&str>) -> Result<Vec<Archive>, Er
     parts
         .map(|part| ArchiveReader::read_path_with_options(part, options(password)))
         .collect()
+}
+
+/// Whether the part says that another follows. (With locked names only
+/// unpacking can tell.)
+pub(super) fn goes_on(part: &Path) -> bool {
+    catch_unwind(AssertUnwindSafe(|| {
+        let archive = ArchiveReader::read_path_with_options(part, options(None));
+        archive.is_ok_and(|a| a.has_next_volume() == Some(true))
+    }))
+    .unwrap_or(false)
 }
 
 /// The files of the whole set, each once.

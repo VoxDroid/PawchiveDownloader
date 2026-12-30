@@ -127,18 +127,22 @@ impl Engine {
         // (Saved without the ending of an archive, it is left as it is.)
         extract::part_of(&target.file_name()?.to_string_lossy())?;
         let name = original(item, target);
-        let mut files = vec![(name.clone(), target.to_path_buf())];
         let state = self.state.lock();
         let job = state.jobs.iter().find(|j| j.id == job_id);
         let others = job.into_iter().flat_map(|j| &j.items);
-        for other in others.filter(|i| i.post == item.post && i.id != item.id) {
-            let at = other.target.as_deref().map(Path::new);
-            // (Whole once it has its own name.)
-            if let Some(at) = at.filter(|at| at.is_file() && !part_path(at).exists()) {
-                files.push((original(other, at), at.to_path_buf()));
-            }
-        }
+        let others: Vec<(String, PathBuf)> = others
+            .filter(|i| i.post == item.post && i.id != item.id)
+            .filter_map(|i| {
+                let at = Path::new(i.target.as_deref()?);
+                Some((original(i, at), at.to_path_buf()))
+            })
+            .collect();
         drop(state);
+        // (Looked at without the queue held: a drive can be slow to answer.)
+        // One is whole once it has its own name.
+        let whole = |(_, at): &(String, PathBuf)| at.is_file() && !part_path(at).exists();
+        let mut files = vec![(name.clone(), target.to_path_buf())];
+        files.extend(others.into_iter().filter(whole));
         for (name, path) in extract::neighbors(target) {
             if !files.iter().any(|(_, there)| *there == path) {
                 files.push((name, path));
@@ -175,7 +179,11 @@ impl Engine {
     }
 
     /// Unpacks `set` when its turn comes. None when it was unpacked already.
-    async fn unpack_in_turn(&self, set: &Set, want: Want) -> Option<Result<PathBuf, Why>> {
+    pub(super) async fn unpack_in_turn(
+        &self,
+        set: &Set,
+        want: Want,
+    ) -> Option<Result<PathBuf, Why>> {
         let stopped = async {
             while !(want.stop)() {
                 tokio::time::sleep(Duration::from_millis(50)).await;
@@ -187,8 +195,10 @@ impl Engine {
         };
         let size = size_of(set);
         let first = set.parts[0].clone();
-        let before = self.unpacking.done.lock().get(&first) == Some(&size);
-        if before && set.folder().is_dir() {
+        let before = self.unpacking.done.lock().get(&first).copied();
+        // (Also when its parts have been deleted since.)
+        let gone = set.parts.iter().any(|p| !p.exists());
+        if before.is_some_and(|done| done == size || gone) && set.folder().is_dir() {
             return None;
         }
         let run = set.clone();
@@ -370,16 +380,17 @@ impl Engine {
         }
         let engine = Arc::clone(self);
         let (job_id, password) = (job_id.to_string(), password.filter(|p| !p.is_empty()));
+        let run = me.clone();
         let spawned = self.spawn(async move {
             engine
                 .unpack_left(&job_id, &item, &options, password, remember, &progress)
                 .await;
-            engine.unpacking.runs.lock().remove(&me);
+            engine.unpacking.runs.lock().remove(&run);
             engine.save();
             engine.changed();
         });
         if spawned.is_none() {
-            self.unpacking.runs.lock().clear();
+            self.unpacking.runs.lock().remove(&me);
             return Err("could not start".into());
         }
         self.changed();

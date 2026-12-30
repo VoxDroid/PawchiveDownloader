@@ -428,3 +428,162 @@ fn common(out: &Path, name: &str) -> PathBuf {
     }
     panic!("{name} was not saved");
 }
+
+#[tokio::test]
+async fn an_archive_unpacked_once_is_not_asked_for_again() {
+    let rig = rig().await;
+    let target = rig.out().join("A/set.zip");
+    put(&target, &zip_bytes(None));
+    let set = crate::jobs::extract::set_of(&target).unwrap();
+    let engine = &rig.core.engine;
+    let want = crate::jobs::extract::Want::default;
+    let first = engine.unpack_in_turn(&set, want()).await;
+    assert!(matches!(first, Some(Ok(_))), "{first:?}");
+    // Its parts can be gone by the time the other asks.
+    std::fs::remove_file(&target).unwrap();
+    assert_eq!(engine.unpack_in_turn(&set, want()).await, None);
+    // Without its folder it is unpacked anew (and fails: it is gone).
+    std::fs::remove_dir_all(rig.out().join("A/set")).unwrap();
+    let again = engine.unpack_in_turn(&set, want()).await;
+    assert!(matches!(again, Some(Err(_))), "{again:?}");
+}
+
+/// Without the app's runtime nothing can run: it says so.
+#[test]
+fn unpacking_again_needs_the_app_running() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = core_at(dir.path(), "http://127.0.0.1:9");
+    let mut i = file("set.zip", None);
+    i.unpack = vec![Left {
+        path: "set.zip".into(),
+        why: LeftWhy::Stopped,
+        part: None,
+    }];
+    queue(&core, "j", vec![i]);
+    let asked = core.engine.unpack_again("j", "set.zip", None, false);
+    assert_eq!(asked, Err("could not start".into()));
+    assert!(!core.engine.is_unpacking());
+}
+
+/// An entry of a ZIP with a thumbnail beside it.
+fn pictured(name: &str, full: &str, thumbnail: &str) -> ZipEntry {
+    let url = |at: &str| format!("https://n1.pawchive.pw/{at}");
+    let mut e = entry(name, Some(&url(full)));
+    e.source.as_mut().unwrap().thumbnail = Some(url(thumbnail));
+    e
+}
+
+#[tokio::test]
+async fn a_thumbnail_takes_the_place_of_a_file_in_an_archive() {
+    let rig = rig().await;
+    rig.serve("/small", b"small picture").await;
+    rig.on("/lost", ResponseTemplate::new(404)).await;
+    rig.on("/busy", ResponseTemplate::new(503)).await;
+    rig.on("/patreon/user/7/post/1", ResponseTemplate::new(404))
+        .await;
+    let mut gone = pictured("gone.png", "never", "small");
+    gone.hash = Some(sha(b"gone"));
+    let mut lost = pictured("lost-too.png", "never", "lost");
+    lost.hash = Some(sha(b"gone too"));
+    let entries = vec![
+        pictured("a.png", "lost", "small"),
+        pictured("b.png", "busy", "small"),
+        gone,
+        lost,
+        pictured("c.png", "lost", "lost"),
+    ];
+    let now = now_ms();
+    let item = zip("z.zip", entries);
+    for hash in [sha(b"gone"), sha(b"gone too")] {
+        let key = on_site(&item.post, &hash);
+        rig.core
+            .store
+            .mark_gone(&key, now, now - GONE_FOR_MS)
+            .unwrap();
+    }
+    queue(&rig.core, "j", vec![item]);
+    rig.core.engine.state.lock().jobs[0]
+        .options
+        .thumbnail_fallback = true;
+    let told = run(&rig.core, "j", "z.zip").await;
+    // Only the one with neither is missing.
+    assert!(told.contains("c.png") && !told.contains("a.png"), "{told}");
+    let file = std::fs::File::open(rig.out().join("A/z.zip")).unwrap();
+    let mut made = zip::ZipArchive::new(file).unwrap();
+    let mut names: Vec<String> = made.file_names().map(|n| n.unwrap().into_owned()).collect();
+    names.sort();
+    assert_eq!(
+        names,
+        ["a_preview.png", "b_preview.png", "gone_preview.png"]
+    );
+    let mut small = String::new();
+    std::io::Read::read_to_string(&mut made.by_name("a_preview.png").unwrap(), &mut small).unwrap();
+    assert_eq!(small, "small picture");
+    // And the item says so.
+    let item = item_of(&rig.core, "j", "z.zip");
+    assert!(item.fallback);
+    let ItemKind::Zip { entries, .. } = &item.kind else {
+        unreachable!()
+    };
+    assert!(entries[0].preview && entries[0].name == "a_preview.png");
+}
+
+#[tokio::test]
+async fn cancelled_while_a_thumbnail_is_fetched_it_stops() {
+    let rig = rig().await;
+    let cancel = CancellationToken::new();
+    cancel.cancel();
+    let entry = pictured("a.png", "lost", "small");
+    let staging = rig.out();
+    let asked = rig
+        .core
+        .engine
+        .thumbnail_entry(
+            &entry,
+            "https://n1.pawchive.pw/small",
+            &staging,
+            &Progress::new(),
+            &cancel,
+        )
+        .await;
+    assert!(matches!(asked, Err(FetchError::Cancelled)), "{asked:?}");
+}
+
+#[tokio::test]
+async fn only_what_goes_to_a_full_drive_is_held_up() {
+    let rig = rig().await;
+    rig.serve("/x", b"picture").await;
+    for (job, folder) in [("full", "one"), ("free", "two")] {
+        let url = "https://n1.pawchive.pw/x";
+        let mut i = file("x.png", None);
+        if let ItemKind::File { source, .. } = &mut i.kind {
+            source.url = Some(url.into());
+        }
+        queue(&rig.core, job, vec![i]);
+        let mut state = rig.core.engine.state.lock();
+        let job = state.jobs.iter_mut().find(|j| j.id == job).unwrap();
+        job.options.download_dir = rig.dir.path().join(folder).to_string_lossy().into_owned();
+    }
+    let full = rig.core.engine.job("full").unwrap().options.download_dir;
+    let engine = &rig.core.engine;
+    let hold = |others| Hold::Disk {
+        free: 1,
+        need: 2,
+        folder: full.clone(),
+        full: vec![full.clone()],
+        others,
+    };
+    engine.set_hold(Some(hold(false)));
+    engine.pump();
+    assert_eq!(engine.active_count(), 0);
+    engine.set_hold(Some(hold(true)));
+    engine.pump();
+    assert_eq!(
+        item_of(&rig.core, "full", "x.png").status,
+        ItemStatus::Pending
+    );
+    assert_ne!(
+        item_of(&rig.core, "free", "x.png").status,
+        ItemStatus::Pending
+    );
+}

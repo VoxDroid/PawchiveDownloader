@@ -49,6 +49,15 @@ All notable changes to Pawchive Downloader. The format follows
   undo what you chose in the app since.
 - **Your favorites on a site** can be added to the app's favorites from the browser
   extension. Favorites you have already are not changed.
+- **7z and RAR archives are unpacked, too**, built in on computers and phones, also
+  split into parts (`.part1.rar`, `.r00`, `.7z.001`, `.zip.001`, `.z01`), once all
+  parts are there. A part that is missing is named.
+- A locked archive says so in Downloads and asks for its password, which you can
+  have remembered. Settings lists those you keep; they stay on your device and are
+  not in backups.
+- **Tools > Unpack archives** unpacks archives you have already, from the download
+  folder, another folder or chosen files, and keeps them or puts them in the
+  Recycle Bin.
 
 ### Fixed
 
@@ -146,6 +155,14 @@ All notable changes to Pawchive Downloader. The format follows
   opens the app's settings now.
 - On Android, the settings and the help now say that the app has to be open for
   downloads that wait for the download window or for disk space.
+- A locked or damaged archive looked finished; only the log said it was not
+  unpacked.
+- Unpacking can be followed and stopped, leaves nothing behind when it fails, and
+  looks at the free space first.
+- Unpacked files get the date of the post, like other files.
+- One full drive held up every download. Only those going to it wait now.
+- With ZIP or comic as the format, a smaller picture now takes the place of one
+  that cannot be had, as the thumbnail setting says.
 
 ## [2.6.0] - 2026-12-29
 

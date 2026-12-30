@@ -546,7 +546,8 @@ fn install_crash_reporter(dir: std::path::PathBuf) {
         );
         let _ = std::fs::create_dir_all(&dir);
         let _ = std::fs::write(
-            dir.join(format!("crash-{}.txt", now.format("%Y%m%d-%H%M%S"))),
+            // (To the millisecond: two tasks can fail at once.)
+            dir.join(format!("crash-{}.txt", now.format("%Y%m%d-%H%M%S-%3f"))),
             text,
         );
         default_hook(info);

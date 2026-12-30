@@ -42,8 +42,8 @@
     return done;
   }
 
+  // (With nothing typed the button is off, and Enter does nothing.)
   async function add() {
-    if (!typed) return;
     if (await change(() => api.addArchivePassword(typed))) typed = '';
   }
 

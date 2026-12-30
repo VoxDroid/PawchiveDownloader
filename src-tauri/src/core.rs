@@ -1280,6 +1280,32 @@ mod tests {
     }
 
     #[test]
+    fn only_what_goes_to_a_full_drive_waits() {
+        let mut s = Settings::default();
+        s.download_dir = "a".into();
+        s.min_free_space_mb = 1;
+        let free =
+            |f: &str| (f != "nowhere").then_some(if f.starts_with('b') { 1 << 30 } else { 1 });
+        let folders = |f: &[&str]| f.iter().map(|f| f.to_string()).collect::<Vec<_>>();
+        let told = |dirs: &[&str]| match full_among(&s, &folders(dirs), &free) {
+            Some(Hold::Disk {
+                full,
+                others,
+                folder,
+                ..
+            }) => (full, others, folder),
+            other => panic!("{other:?}"),
+        };
+        let none: &[&str] = &[];
+        assert_eq!(told(none), (folders(&["a"]), false, "a".into()));
+        assert_eq!(told(&["a", "c"]), (folders(&["a", "c"]), false, "a".into()));
+        assert_eq!(told(&["a", "b"]), (folders(&["a"]), true, "a".into()));
+        assert_eq!(told(&["nowhere"]), (folders(&["a"]), true, "a".into()));
+        s.download_dir = "b".into();
+        assert_eq!(full_among(&s, &folders(&["b2"]), &free), None);
+    }
+
+    #[test]
     fn nothing_downloads_while_files_are_being_moved() {
         let rig = rig();
         rig.creator();

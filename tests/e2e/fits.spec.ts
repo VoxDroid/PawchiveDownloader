@@ -320,6 +320,17 @@ const LINKED = [
   },
   { id: 'browser', status: 'skipped', kind: 'browser', skipReason: 'browser' },
   { id: 'left', status: 'skipped', skipReason: 'left-out' },
+  {
+    id: 'packed',
+    status: 'done',
+    left: { path: 'Links/Mega/set.zip', why: 'wrongPassword' },
+  },
+  {
+    id: 'parts',
+    status: 'done',
+    left: { path: 'Links/Mega/set.part1.rar', why: 'missing', part: 'set.part2.rar' },
+  },
+  { id: 'unpacking', status: 'done', unpacking: true, bytes: 40_000_000, totalBytes: 90_000_000 },
 ].map((more) => ({
   kind: 'link',
   label: `Mega: mega.nz/folder/${more.id}`,
@@ -362,6 +373,7 @@ for (const language of LOCALES) {
         failed: 2,
         skipped: 2,
         browser: 1,
+        packed: 2,
         cancelled: 0,
         active: 0,
         bytes: 0,
@@ -418,9 +430,20 @@ for (const language of LOCALES) {
       await expect(page.getByRole('dialog').locator('.file').first()).toBeVisible();
       await note('files', '[role="dialog"]');
       await page.keyboard.press('Escape');
-      await button('downloads.enterPassword').click();
-      await note('password', '[role="dialog"]');
-      await page.keyboard.press('Escape');
+      // The first is the locked link's, the last the locked archive's.
+      for (const which of ['first', 'last'] as const) {
+        await button('downloads.enterPassword')[which]().click();
+        await note(`password ${which}`, '[role="dialog"]');
+        await page.keyboard.press('Escape');
+      }
+      // The archives found in the download folder.
+      await page.evaluate(() => (location.hash = 'tools'));
+      await button('unpack.downloads').click();
+      await expect(page.getByRole('region', { name: words['unpack.title']! })).toContainText(
+        'sketch-pack',
+      );
+      await button('unpack.selectAll').click();
+      await note('unpack');
     }
     expect(wrong).toEqual([]);
   });

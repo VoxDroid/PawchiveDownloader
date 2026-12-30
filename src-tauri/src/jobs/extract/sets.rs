@@ -258,20 +258,20 @@ fn wants_more(set: &Set, last: &Part) -> Option<String> {
     let next = |n: u32| Some(last.name_of(n));
     match (set.split, set.kind) {
         (Split::RarPart | Split::RarOld, _) => {
-            // (With locked names only unpacking can tell.)
-            let archive = rars::ArchiveReader::read_path(set.parts.last()?).ok()?;
-            let more = archive.has_next_volume() == Some(true);
-            more.then(|| next(last.number + 1)).flatten()
+            let more = super::rar::goes_on(set.parts.last()?);
+            more.then(|| next(last.number.saturating_add(1))).flatten()
         }
         (Split::Numbered, Kind::SevenZ) => {
             let there: u64 = set.parts.iter().filter_map(|p| size_of(p)).sum();
             let short = seven_size(&set.parts[0]).is_some_and(|whole| there < whole);
-            short.then(|| next(last.number + 1)).flatten()
+            short.then(|| next(last.number.saturating_add(1))).flatten()
         }
         // Its list of files is at its end.
         (Split::Numbered, _) => {
             let ends = has_zip_end(set.parts.last()?);
-            (!ends).then(|| next(last.number + 1)).flatten()
+            (!ends)
+                .then(|| next(last.number.saturating_add(1)))
+                .flatten()
         }
         // Its end says on which disk it is: the parts before it.
         (Split::Spanned, _) => {

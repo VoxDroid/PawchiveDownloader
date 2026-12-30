@@ -95,6 +95,15 @@ texts and archives that make it up.
   already is read first: only what it lacks is fetched, and it is written anew
   with what it has. An archive that lacks files is a failed item, so Retry
   completes it.
+- `extract/` unpacks ZIP (the `zip` crate), 7z (`sevenz-rust2`) and RAR
+  (`rars`), also split into parts, into a folder next to the archive. The
+  libraries only read: every path is cleaned and every byte written by the app,
+  into a folder of its own that moves into place once all of it is there.
+  Nothing replaces a file or follows a link, and size, entries, memory and free
+  space are bounded. `engine/unpacking.rs` runs it after a download, one archive
+  at a time, and notes on the item why one is still packed; `unpack.rs` is the
+  tool that unpacks by hand. Passwords the user keeps are in the database, apart
+  from the settings, so no backup has them.
 
 - Two jobs are never at the same post or file at the same time (unless they are
   to fetch again what is there): the second waits, and then finds it saved.

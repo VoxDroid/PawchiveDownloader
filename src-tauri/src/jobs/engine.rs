@@ -4313,6 +4313,15 @@ impl Engine {
                     entries[i] = instead;
                     fetched_bytes += size;
                     ok = true;
+                } else if gone && item.auto_retries == 0 {
+                    // (As one without a thumbnail: saved without it.)
+                    self.log.info(format!(
+                        "{} is not on the site any more: {} is saved without it",
+                        entry.name, item.label
+                    ));
+                    unwanted.insert(i);
+                    why = SkipReason::Gone;
+                    ok = true;
                 } else {
                     self.log.warn(
                         format!("Left {} out of {}", entry.name, item.label),

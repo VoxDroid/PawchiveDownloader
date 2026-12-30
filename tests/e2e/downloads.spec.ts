@@ -364,6 +364,10 @@ test.describe('the bar above the pages', () => {
     const disk = { kind: 'disk', free: 1024 ** 3, need: 5 * 1024 ** 3, folder: DIR };
     await emit(page, 'queue', status({ hold: disk }));
     await expect(bar(page)).toContainText(/only 1\.00 GB free .* \(keeping 5\.00 GB\)/);
+    // With other drives free, only what goes to this one waits.
+    await emit(page, 'queue', status({ hold: { ...disk, others: true } }));
+    await expect(bar(page)).toContainText(`Downloads to ${DIR} wait`);
+    await expect(bar(page)).toContainText('Others go on.');
     await bar(page).getByRole('button', { name: 'Change' }).click();
     await expect(page).toHaveURL(/#settings\/downloads$/);
     // Nothing waits: nothing to say.
@@ -880,5 +884,75 @@ test.describe('outside links of a download', () => {
     const list = await saved(page, () => button(page, 'Export failed').click());
     expect(list.text).toContain('https://mega.nz/#P!demo\tMega: mega.nz/\t');
     expect(list.text).toContain('https://pawchive.pw/patreon/user/48151623/post/7\t');
+  });
+});
+
+test.describe('archives that are still packed', () => {
+  const left = (why: string, part?: string) => ({ path: `${DIR}\\${why}.zip`, why, part });
+  const locked = file('locked', 'done', { left: left('locked') });
+  const wrong = file('wrong', 'done', { left: left('wrongPassword') });
+  const missing = file('missing', 'done', { left: left('missing', 'set.part2.rar') });
+  const stopped = file('stopped', 'done', { left: left('stopped') });
+  const running = file('running', 'done', { unpacking: true, bytes: 40, totalBytes: 100 });
+  const password = (page: Page) => page.getByRole('dialog', { name: 'Enter password' });
+  const all = [locked, wrong, missing, stopped, running];
+
+  test.beforeEach(async ({ page }) => {
+    await queue(page, [job('set', 'done', { total: 5, done: 5, packed: 4 })], all);
+    await show(page, 'set').click();
+  });
+
+  test('say why, and are unpacked with a password or again', async ({ page }) => {
+    await expect(card(page, 'set')).toContainText('4 archives not unpacked');
+    await expect(item(page, 'locked')).toContainText('Archive locked: it needs a password');
+    await expect(item(page, 'wrong')).toContainText('That password did not open the archive');
+    await expect(item(page, 'missing')).toContainText('Not unpacked: set.part2.rar is missing');
+    await expect(item(page, 'stopped')).toContainText('Unpacking was stopped');
+
+    await item(page, 'locked').getByRole('button', { name: 'Enter password' }).click();
+    const field = password(page).getByLabel('Password', { exact: true });
+    await expect(field).toBeFocused();
+    await field.fill('kitty');
+    await password(page).getByRole('checkbox', { name: 'Remember this password' }).click();
+    await password(page).getByRole('button', { name: 'Unpack' }).click();
+    await expect(password(page)).toHaveCount(0);
+    expect(await last(page, 'unpack_item')).toEqual({
+      jobId: 'set',
+      itemId: 'locked',
+      password: 'kitty',
+      remember: true,
+    });
+    // One that did not open it can be typed again, unticked.
+    await item(page, 'wrong').getByRole('button', { name: 'Enter password' }).click();
+    await field.fill('other');
+    await field.press('Enter');
+    await expect.poll(async () => (await last(page, 'unpack_item'))?.remember).toBe(false);
+
+    await item(page, 'missing').getByRole('button', { name: 'Unpack again' }).click();
+    await expect
+      .poll(() => last(page, 'unpack_item'))
+      .toEqual({ jobId: 'set', itemId: 'missing', password: null, remember: false });
+    await answer(page, { unpack_item: { fail: 'not-found' } });
+    await item(page, 'stopped').getByRole('button', { name: 'Unpack again' }).click();
+    await expect(toast(page, 'The site does not have this page.')).toBeVisible();
+    await item(page, 'locked').getByRole('button', { name: 'Enter password' }).click();
+    await field.fill('kitty');
+    await field.press('Enter');
+    await expect(password(page).getByRole('alert')).toContainText('does not have this page');
+  });
+
+  test('show how far they are, and can be stopped', async ({ page }) => {
+    await expect(item(page, 'running')).toContainText('Unpacking');
+    await expect(item(page, 'running')).toContainText('40 B / 100 B');
+    // It is followed, although the download is over.
+    const before = await times(page, 'job_items');
+    await expect.poll(() => times(page, 'job_items')).toBeGreaterThan(before + 1);
+    await item(page, 'running').getByRole('button', { name: 'Stop unpacking' }).click();
+    await expect
+      .poll(() => last(page, 'stop_unpacking'))
+      .toEqual({ jobId: 'set', itemId: 'running' });
+    await answer(page, { stop_unpacking: { fail: 'the disk is full' } });
+    await item(page, 'running').getByRole('button', { name: 'Stop unpacking' }).click();
+    await expect(toast(page, 'The disk is full.')).toBeVisible();
   });
 });

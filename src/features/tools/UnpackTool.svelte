@@ -28,13 +28,15 @@
   let password = $state('');
   let remember = $state(false);
   let after = $state<'keep' | 'bin'>('keep');
-  /** The folder typed on Android, which has no folder picker. */
-  let typed = $state<string | null>(null);
+  /** Android has no folder picker: the folder is typed. */
+  let typing = $state(false);
+  let typed = $state('');
   let asking = $state(false);
   let timer: ReturnType<typeof setTimeout> | undefined;
   let left = false;
 
-  const archives = $derived(status?.archives ?? []);
+  // (Only asked about once a status is there.)
+  const archives = $derived(status!.archives);
   const looking = $derived(status?.phase === 'looking');
   const working = $derived(status?.phase === 'working');
   const busy = $derived(looking || working || asking);
@@ -99,9 +101,13 @@
     if (files.length) await find(files, true);
   }
 
+  function typeFolder() {
+    [typed, typing] = [app.settings.downloadDir, true];
+  }
+
   async function findTyped() {
-    const folder = typed?.trim();
-    typed = null;
+    const folder = typed.trim();
+    typing = false;
     if (folder) await find([folder]);
   }
 
@@ -162,7 +168,7 @@
       {t('unpack.downloads')}
     </Button>
     {#if isAndroid()}
-      <Button icon="folderOpen" disabled={busy} onclick={() => (typed = app.settings.downloadDir)}>
+      <Button icon="folderOpen" disabled={busy} onclick={typeFolder}>
         {t('unpack.otherFolder')}
       </Button>
     {:else}
@@ -272,11 +278,11 @@
 </section>
 
 <Dialog
-  open={typed !== null}
+  open={typing}
   title={t('unpack.otherFolder')}
   confirmLabel={t('unpack.folder')}
   onconfirm={findTyped}
-  oncancel={() => (typed = null)}
+  oncancel={() => (typing = false)}
 >
   <form
     onsubmit={(e) => {
@@ -284,12 +290,7 @@
       void findTyped();
     }}
   >
-    <TextInput
-      label={t('unpack.otherFolder')}
-      mono
-      focus
-      bind:value={() => typed ?? '', (v) => (typed = v)}
-    />
+    <TextInput label={t('unpack.otherFolder')} mono focus bind:value={typed} />
   </form>
 </Dialog>
 
