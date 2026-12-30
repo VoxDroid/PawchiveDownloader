@@ -36,8 +36,8 @@
     "publisher": "VoxDroid",
     "copyright": "Copyright (c) 2026 VoxDroid",
     "category": "Utility",
-    "shortDescription": "Download from Pawchive",
-    "longDescription": "Pawchive Downloader downloads posts, attachments and whole creators from Pawchive with resumable transfers, ZIP archives, a watchlist and polite rate limits.",
+    "shortDescription": "Download from Pawchive, Kemono and Coomer",
+    "longDescription": "Pawchive Downloader downloads posts, attachments and whole creators from Pawchive, Kemono and Coomer, with resumable transfers, ZIP and comic archives, a watchlist, an offline library, proxy and Tor support and polite rate limits.",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
@@ -60,13 +60,19 @@
           "German",
           "French",
           "Italian",
-          "Vietnamese"
+          "Vietnamese",
+          "Indonesian",
+          "Thai"
         ],
+        "customLanguageFiles": {
+          "Indonesian": "nsis/Indonesian.nsh",
+          "Thai": "nsis/Thai.nsh"
+        },
         "displayLanguageSelector": false
       }
     },
     "macOS": {
-      "minimumSystemVersion": "10.15"
+      "minimumSystemVersion": "11.0"
     },
     "linux": {
       "deb": { "depends": [] }

@@ -1,7 +1,7 @@
 [package]
 name = "pawchive-downloader"
 version = "2.6.0"
-description = "Desktop app for downloading from Pawchive"
+description = "Download from Pawchive, Kemono and Coomer"
 authors = ["VoxDroid"]
 license = "MIT"
 repository = "https://github.com/VoxDroid/PawchiveDownloader"

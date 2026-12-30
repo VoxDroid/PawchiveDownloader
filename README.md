@@ -234,7 +234,7 @@ The screenshots use the app's demo data.
 
 ## Getting the app
 
-- **Official build:** installers for Windows (setup, MSI and portable), macOS (universal DMG for Apple Silicon and Intel), Linux (AppImage, deb, rpm) and Android (APK for 64-bit and 32-bit ARM phones and tablets) are on [Ko-fi](https://ko-fi.com/izeno).
+- **Official build:** installers for Windows (setup, MSI and portable), macOS (universal DMG for Apple Silicon and Intel), Linux (AppImage, deb, rpm) and Android (APK for 64-bit and 32-bit ARM phones and tablets) are on [Ko-fi](https://ko-fi.com/izeno). The macOS app needs macOS 11 (Big Sur) or newer, with its system updates: older web engines cannot draw the app's colors.
 - **Build it yourself:** free, see [below](#building-it-yourself) (and [Android](#android) for the APK).
 
 The desktop installers are not code-signed yet: Windows SmartScreen and macOS Gatekeeper ask for confirmation the first time. On Windows choose **More info > Run anyway**; on macOS try to open the app, then press **Open Anyway** in **System Settings > Privacy & Security** (macOS 14 and older: right-click the app and choose **Open**).
