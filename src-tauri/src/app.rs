@@ -529,7 +529,8 @@ pub fn settings_changed<R: Runtime>(app: &AppHandle<R>, previous: &Settings, nex
 /// Puts the entry for starting at sign-in in step with the setting when the
 /// app starts. It can be left over from before a reset, be missing on a new
 /// computer, or name a program that was moved or replaced since. An entry that
-/// is right is left alone: it may have been switched off in the system.
+/// is right is left alone, and so is one switched off in the system: writing
+/// it anew would switch it on again.
 #[cfg(desktop)]
 pub fn sync_autostart<R: Runtime>(app: &AppHandle<R>, core: &Core) {
     // An AppImage is named by its own file, not by where it unpacked itself.
@@ -541,9 +542,11 @@ pub fn sync_autostart<R: Runtime>(app: &AppHandle<R>, core: &Core) {
     // (A Mac's entry names the program by its real path.)
     #[cfg(target_os = "macos")]
     let program = program.map(|p| p.canonicalize().unwrap_or(p));
-    let entry = autostart_entry(&app.package_info().name);
-    let wanted = core.settings().launch_at_login;
-    let fix = program.and_then(|p| autostart_fix(wanted, entry.as_deref(), &p.to_string_lossy()));
+    let name = &app.package_info().name;
+    let entry = autostart_entry(name);
+    let (wanted, off) = (core.settings().launch_at_login, switched_off(name));
+    let fix =
+        program.and_then(|p| autostart_fix(wanted, entry.as_deref(), &p.to_string_lossy(), off));
     if let Some(on) = fix {
         set_autostart(app, on);
     }
@@ -552,13 +555,42 @@ pub fn sync_autostart<R: Runtime>(app: &AppHandle<R>, core: &Core) {
 /// Whether to write the entry anew or to remove it; None leaves it. Only an
 /// entry of this very program is removed: another copy keeps its own.
 #[cfg(desktop)]
-fn autostart_fix(wanted: bool, entry: Option<&str>, program: &str) -> Option<bool> {
+fn autostart_fix(wanted: bool, entry: Option<&str>, program: &str, off: bool) -> Option<bool> {
     let ours = entry.is_some_and(|e| e.contains(program));
+    // (A Linux desktop writes into the entry that it is off.)
+    let off = off
+        || entry.is_some_and(|e| {
+            e.lines()
+                .any(|l| matches!(l.trim(), "Hidden=true" | "X-GNOME-Autostart-enabled=false"))
+        });
     match (wanted, ours) {
-        (true, false) => Some(true),
+        (true, false) if !off => Some(true),
         (false, true) => Some(false),
         _ => None,
     }
+}
+
+/// Whether Windows has the entry of `name` switched off (Task Manager, or
+/// Settings > Apps > Startup). It keeps that beside the entry.
+#[cfg(windows)]
+fn switched_off(name: &str) -> bool {
+    use windows_registry::{CURRENT_USER, LOCAL_MACHINE};
+    const NOTES: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
+    [CURRENT_USER, LOCAL_MACHINE].iter().any(|root| {
+        let note = root.open(NOTES).and_then(|key| key.get_value(name));
+        says_off(note.as_deref().unwrap_or_default())
+    })
+}
+
+/// Windows' note: it ends in the time the entry was switched off, or in zeros.
+#[cfg(windows)]
+fn says_off(note: &[u8]) -> bool {
+    note.len() >= 8 && note[note.len() - 8..].iter().any(|b| *b != 0)
+}
+
+#[cfg(all(desktop, not(windows)))]
+fn switched_off(_name: &str) -> bool {
+    false
 }
 
 /// The system's entry for starting `name` at sign-in, where there is one. Read
@@ -888,7 +920,8 @@ pub fn tell_update<R: Runtime>(app: &AppHandle<R>, core: &Core, info: &UpdateInf
         return;
     };
     let told = core.store.get::<String>(TOLD_KEY);
-    if core.settings().notifications == "none" || told.as_ref() == Some(latest) {
+    // (Not a problem, so not with "Only problems"; About shows it anyway.)
+    if core.settings().notifications != "all" || told.as_ref() == Some(latest) {
         return;
     }
     seam!(
@@ -1463,10 +1496,14 @@ mod tests {
         assert_eq!(heard.try_iter().count(), 2, "the window hears every look");
         tell(&found("v2.1.0"));
         assert_eq!(*told.lock(), ["2.0.0", "2.1.0"]);
-        // With notifications off nothing is said, and it is not held as told.
-        set(&rig.core, |s| s.notifications = "none".into());
-        tell(&found("v3.0.0"));
-        set(&rig.core, |s| s.notifications = "errors".into());
+        // With notifications off or only for problems nothing is said, and it is
+        // not held as told.
+        for quiet in ["none", "errors"] {
+            set(&rig.core, |s| s.notifications = quiet.into());
+            tell(&found("v3.0.0"));
+        }
+        assert_eq!(*told.lock(), ["2.0.0", "2.1.0"]);
+        set(&rig.core, |s| s.notifications = "all".into());
         tell(&found("v3.0.0"));
         assert_eq!(*told.lock(), ["2.0.0", "2.1.0", "3.0.0"]);
     }
@@ -1486,7 +1523,9 @@ mod tests {
     #[cfg(desktop)]
     #[test]
     fn the_sign_in_entry_is_put_in_step_at_start() {
-        let fix = |wanted, entry: Option<&str>| autostart_fix(wanted, entry, "/apps/new/pdl");
+        let with =
+            |wanted, entry: Option<&str>, off| autostart_fix(wanted, entry, "/apps/new/pdl", off);
+        let fix = |wanted, entry| with(wanted, entry, false);
         let ours = Some("Exec=/apps/new/pdl --minimized");
         let other = Some("Exec=/apps/old/pdl --minimized");
         // Right as it is: left alone, also when the system has it switched off.
@@ -1498,6 +1537,16 @@ mod tests {
         // Left over from before a reset; another copy keeps its own.
         assert_eq!(fix(false, ours), Some(false));
         assert_eq!(fix(false, other), None);
+        // Switched off in the system: not written anew, which would switch it
+        // on again. Removing our own goes on.
+        assert_eq!(with(true, other, true), None);
+        assert_eq!(with(true, None, true), None);
+        assert_eq!(with(false, ours, true), Some(false));
+        for line in ["Hidden=true", "X-GNOME-Autostart-enabled=false"] {
+            let off = format!("[Desktop Entry]\nExec=/apps/old/pdl\n{line}\n");
+            let fixed = autostart_fix(true, Some(&off), "/apps/new/pdl", false);
+            assert_eq!(fixed, None, "{line}");
+        }
 
         // No entry of the test app is on any computer: it is written when
         // wanted, which the mock app can only say.
@@ -1528,6 +1577,17 @@ mod tests {
     #[test]
     fn a_missing_entry_is_no_entry() {
         assert_eq!(autostart_entry("Pawchive Downloader test entry"), None);
+        assert!(!switched_off("Pawchive Downloader test entry"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_notes_beside_an_entry_when_it_was_switched_off() {
+        assert!(!says_off(&[]));
+        assert!(!says_off(&[2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]));
+        assert!(says_off(&[
+            3, 0, 0, 0, 0x5e, 0x1a, 0x44, 0x9c, 0x0b, 0x5a, 0xdc, 1
+        ]));
     }
 
     #[cfg(desktop)]
