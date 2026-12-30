@@ -4919,6 +4919,14 @@ mod tests {
         rig.start();
         rig.ok("add_archive_password", json!({ "password": "secret" }));
         assert_eq!(rig.ok("archive_passwords", json!({})), json!(["secret"]));
+        // Neither a backup nor the settings file takes it along.
+        let dir = tempfile::tempdir().unwrap();
+        for command in ["export_backup", "export_settings"] {
+            let file = dir.path().join(format!("{command}.json"));
+            rig.ok(command, json!({ "path": file.to_string_lossy() }));
+            let written = std::fs::read_to_string(&file).unwrap();
+            assert!(!written.contains("secret"), "{written}");
+        }
         assert_eq!(
             rig.fail("add_archive_password", json!({ "password": "" })),
             "not-a-password"

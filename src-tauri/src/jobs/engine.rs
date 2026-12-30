@@ -2988,9 +2988,9 @@ impl Engine {
         if let Some(target) = self.saved_before(item, options).await {
             self.drop_part(job_id, item, options);
             let bytes = std::fs::metadata(&target).map_or(0, |m| m.len());
-            self.maybe_extract(job_id, &target, item, options, cancel, progress)
-                .await?;
-            return Ok(Outcome::Done { target, bytes });
+            return self
+                .saved_file(job_id, target, bytes, item, options, cancel, progress)
+                .await;
         }
         let Some(target) = self.ensure_target(job_id, item, options).await else {
             // A file of that name is there already. When it is this very
@@ -3024,9 +3024,9 @@ impl Engine {
             };
             if same {
                 let bytes = std::fs::metadata(&target).map(|m| m.len()).unwrap_or(0);
-                self.maybe_extract(job_id, &target, item, options, cancel, progress)
-                    .await?;
-                return Ok(Outcome::Done { target, bytes });
+                return self
+                    .saved_file(job_id, target, bytes, item, options, cancel, progress)
+                    .await;
             }
             self.drop_target(job_id, &item.id, &target);
             let mut fresh = item.clone();
@@ -3052,9 +3052,9 @@ impl Engine {
                     return Err(FetchError::Size);
                 }
                 finish(&part, &target).await?;
-                self.maybe_extract(job_id, &target, item, options, cancel, progress)
-                    .await?;
-                return Ok(Outcome::Done { target, bytes });
+                return self
+                    .saved_file(job_id, target, bytes, item, options, cancel, progress)
+                    .await;
             }
         }
         let mut source = source.clone();
@@ -3095,6 +3095,22 @@ impl Engine {
             return Ok(Outcome::Skipped(SkipReason::Exists));
         }
         finish(&part, &target).await?;
+        self.saved_file(job_id, target, bytes, item, options, cancel, progress)
+            .await
+    }
+
+    /// A file that is saved: unpacked when that is asked for, and done.
+    #[allow(clippy::too_many_arguments)]
+    async fn saved_file(
+        &self,
+        job_id: &str,
+        target: PathBuf,
+        bytes: u64,
+        item: &Item,
+        options: &JobOptions,
+        cancel: &CancellationToken,
+        progress: &Arc<Progress>,
+    ) -> Result<Outcome, FetchError> {
         self.maybe_extract(job_id, &target, item, options, cancel, progress)
             .await?;
         Ok(Outcome::Done { target, bytes })

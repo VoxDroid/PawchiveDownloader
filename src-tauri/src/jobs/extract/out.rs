@@ -197,11 +197,17 @@ fn place_among(part: &Path, out: &Path, names: u32) -> io::Result<()> {
 
 fn same_content(a: &Path, b: &Path) -> io::Result<bool> {
     let (mut a, mut b) = (fs::File::open(a)?, fs::File::open(b)?);
-    let (left, there) = (a.metadata()?.len(), b.metadata()?);
-    if !there.is_file() || there.len() != left {
+    let size = |file: &fs::File| {
+        file.metadata()
+            .ok()
+            .filter(|m| m.is_file())
+            .map(|m| m.len())
+    };
+    let (left, there) = (size(&a), size(&b));
+    if left.is_none() || left != there {
         return Ok(false);
     }
-    same_bytes(&mut a, &mut b, left)
+    same_bytes(&mut a, &mut b, left.unwrap_or_default())
 }
 
 /// Whether the next `left` bytes of both are the same.
@@ -278,8 +284,10 @@ impl Out {
 
     /// Takes back all that was written, for another try.
     pub(super) fn reset(&mut self) -> Result<(), Why> {
-        fs::remove_dir_all(&self.staging).map_err(disk)?;
-        fs::create_dir(&self.staging).map_err(disk)?;
+        let emptied = fs::remove_dir_all(&self.staging);
+        emptied
+            .and_then(|()| fs::create_dir(&self.staging))
+            .map_err(disk)?;
         self.folders.clear();
         self.files.clear();
         self.entries = 0;

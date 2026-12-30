@@ -47,9 +47,9 @@ fn is_link(entry: &ArchiveEntry) -> bool {
 
 fn changed(entry: &ArchiveEntry) -> Option<i64> {
     let at = SystemTime::from(entry.last_modified_date);
-    let since = at.duration_since(SystemTime::UNIX_EPOCH).ok()?;
-    let at = i64::try_from(since.as_millis()).ok()?;
-    entry.has_last_modified_date.then_some(at)
+    let since = at.duration_since(SystemTime::UNIX_EPOCH).ok();
+    let at = since.and_then(|since| i64::try_from(since.as_millis()).ok());
+    at.filter(|_| entry.has_last_modified_date)
 }
 
 pub(super) fn unpack(set: &Set, password: Option<&str>, out: &mut Out) -> Result<(), Why> {
@@ -67,15 +67,16 @@ pub(super) fn unpack(set: &Set, password: Option<&str>, out: &mut Out) -> Result
     let sizes = archive.files.iter().map(|f| f.size);
     out.declare(sizes.fold(0, u64::saturating_add), archive.files.len())?;
     let read = reader.for_each_entries(|entry, content| {
-        let made = if entry.is_anti_item || is_link(entry) {
-            Ok(())
-        } else if entry.is_directory {
-            out.folder(&entry.name)
-        } else {
+        // (A link is never made, and an anti item only says to delete.)
+        let wanted = (!entry.is_anti_item && !is_link(entry)).then_some(entry);
+        let made = wanted.map_or(Ok(()), |entry| {
+            if entry.is_directory {
+                return out.folder(&entry.name);
+            }
             out.file(&entry.name, changed(entry)).and_then(|sink| {
                 sink.map_or(Ok(()), |mut sink| io::copy(content, &mut sink).map(|_| ()))
             })
-        };
+        });
         made.map_err(Error::from).map(|()| true)
     });
     read.map_err(|e| {

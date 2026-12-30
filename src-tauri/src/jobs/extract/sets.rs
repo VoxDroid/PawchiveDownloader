@@ -56,7 +56,7 @@ pub fn part_of(name: &str) -> Option<Part> {
         }
         _ => {
             let letter = ext.get(..1)?;
-            let rest = ext.get(1..)?;
+            let rest = &ext[1..];
             match (letter, number(rest)) {
                 ("z", Some(n)) if rest.len() >= 2 && n > 0 => {
                     part(Kind::Zip, Split::Spanned, head.len(), n - 1, rest.len())
@@ -245,8 +245,8 @@ fn complete(mut set: Set) -> Set {
     }
     if set.missing.is_none() {
         let next = set.parts.last().and_then(|last| {
-            let part = part_of(&last.file_name()?.to_string_lossy())?;
-            wants_more(&set, &part)
+            let name = last.file_name().unwrap_or_default().to_string_lossy();
+            part_of(&name).and_then(|part| wants_more(&set, &part, last))
         });
         set.missing = next;
     }
@@ -254,11 +254,12 @@ fn complete(mut set: Set) -> Set {
 }
 
 /// The name of the part after the last one, when the archive goes on there.
-fn wants_more(set: &Set, last: &Part) -> Option<String> {
+/// `path` is the last part there, and `last` what its name says.
+fn wants_more(set: &Set, last: &Part, path: &Path) -> Option<String> {
     let next = |n: u32| Some(last.name_of(n));
     match (set.split, set.kind) {
         (Split::RarPart | Split::RarOld, _) => {
-            let more = super::rar::goes_on(set.parts.last()?);
+            let more = super::rar::goes_on(path);
             more.then(|| next(last.number.saturating_add(1))).flatten()
         }
         (Split::Numbered, Kind::SevenZ) => {
@@ -268,14 +269,14 @@ fn wants_more(set: &Set, last: &Part) -> Option<String> {
         }
         // Its list of files is at its end.
         (Split::Numbered, _) => {
-            let ends = has_zip_end(set.parts.last()?);
+            let ends = has_zip_end(path);
             (!ends)
                 .then(|| next(last.number.saturating_add(1)))
                 .flatten()
         }
         // Its end says on which disk it is: the parts before it.
         (Split::Spanned, _) => {
-            let disks = zip_disk(set.parts.last()?)?;
+            let disks = zip_disk(path)?;
             let there = u32::try_from(set.parts.len()).unwrap_or(u32::MAX) - 1;
             (disks > there).then(|| next(there)).flatten()
         }
@@ -296,19 +297,26 @@ fn size_of(path: &Path) -> Option<u64> {
 fn seven_size(first: &Path) -> Option<u64> {
     let mut head = [0; 32];
     fs::File::open(first).ok()?.read_exact(&mut head).ok()?;
-    let le = |at: usize| Some(u64::from_le_bytes(head[at..at + 8].try_into().ok()?));
-    head.starts_with(b"7z\xbc\xaf\x27\x1c").then_some(())?;
-    32u64.checked_add(le(12)?)?.checked_add(le(20)?)
+    let le = |at: usize| {
+        let mut word = [0; 8];
+        word.copy_from_slice(&head[at..at + 8]);
+        u64::from_le_bytes(word)
+    };
+    let sized = head.starts_with(b"7z\xbc\xaf\x27\x1c");
+    let whole = 32u64.checked_add(le(12));
+    whole.and_then(|w| w.checked_add(le(20))).filter(|_| sized)
 }
 
 /// The end of a file, and how far into the file it begins.
 fn tail(path: &Path, most: u64) -> Option<Vec<u8>> {
-    let mut file = fs::File::open(path).ok()?;
-    let len = file.metadata().ok()?.len();
-    file.seek(SeekFrom::Start(len.saturating_sub(most))).ok()?;
+    let len = size_of(path).unwrap_or(0);
     let mut bytes = Vec::new();
-    file.take(most).read_to_end(&mut bytes).ok()?;
-    Some(bytes)
+    let read = fs::File::open(path).and_then(|mut file| {
+        let from = SeekFrom::Start(len.saturating_sub(most));
+        let there = file.seek(from);
+        there.and_then(|_| file.take(most).read_to_end(&mut bytes))
+    });
+    read.ok().map(|_| bytes)
 }
 
 /// Where the closing record of a ZIP starts in `bytes`, its end.

@@ -26,67 +26,75 @@ fn broken() -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, "not a split ZIP archive")
 }
 
-fn le(bytes: &[u8], at: usize, len: usize) -> io::Result<u64> {
-    let part = bytes.get(at..at + len).ok_or_else(broken)?;
+fn le(bytes: &[u8], at: usize, len: usize) -> u64 {
+    let part = at.checked_add(len).and_then(|end| bytes.get(at..end));
     let mut all = [0; 8];
-    all[..len].copy_from_slice(part);
-    Ok(u64::from_le_bytes(all))
+    if let Some(part) = part {
+        all[..len].copy_from_slice(part);
+    }
+    u64::from_le_bytes(all)
+}
+
+/// Up to `len` bytes from `at`: what is not there is left out.
+fn bytes_at(all: &mut Joined, at: u64, len: u64) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    let from = all.seek(SeekFrom::Start(at));
+    let _ = from.and_then(|_| all.take(len).read_to_end(&mut bytes));
+    bytes
 }
 
 /// `.z01`, `.z02`... and `.zip` as one archive. Its list of files says where
 /// each is by disk and place on it; the list is written anew, by place in the
 /// parts joined.
 fn spanned(set: &Set) -> io::Result<Joined> {
+    let mut all = Joined::of(&set.parts)?;
+    let sizes = set
+        .parts
+        .iter()
+        .map(|p| fs::metadata(p).map_or(0, |m| m.len()));
+    let sizes: Vec<u64> = sizes.collect();
     let mut starts = Vec::new();
     let mut total = 0u64;
-    for part in &set.parts {
+    for size in &sizes {
         starts.push(total);
-        total += fs::metadata(part)?.len();
+        total += size;
     }
-    let mut all = Joined::of(&set.parts)?;
     let start_of = |disk: u64| -> io::Result<u64> {
         let disk = usize::try_from(disk).map_err(|_| broken())?;
         starts.get(disk).copied().ok_or_else(broken)
     };
     let tail_from = total.saturating_sub(ZIP_END + 20);
-    let mut tail = Vec::new();
-    all.seek(SeekFrom::Start(tail_from))?;
-    all.read_to_end(&mut tail)?;
+    let tail = bytes_at(&mut all, tail_from, ZIP_END + 20);
     let end = zip_end(&tail).ok_or_else(broken)?;
     // Where the list is: its disk, its place there, its size.
-    let mut disk = le(&tail, end + 6, 2)?;
-    let mut size = le(&tail, end + 12, 4)?;
-    let mut offset = le(&tail, end + 16, 4)?;
+    let mut disk = le(&tail, end + 6, 2);
+    let mut size = le(&tail, end + 12, 4);
+    let mut offset = le(&tail, end + 16, 4);
     let locator = end
         .checked_sub(20)
         .filter(|at| tail[*at..].starts_with(b"PK\x06\x07"));
     if let Some(locator) = locator {
-        let at = start_of(le(&tail, locator + 4, 4)?)?;
-        let at = at
-            .checked_add(le(&tail, locator + 8, 8)?)
-            .ok_or_else(broken)?;
-        let mut record = [0; 56];
-        all.seek(SeekFrom::Start(at))?;
-        all.read_exact(&mut record)?;
-        disk = le(&record, 20, 4)?;
-        size = le(&record, 40, 8)?;
-        offset = le(&record, 48, 8)?;
+        let at = start_of(le(&tail, locator + 4, 4))?;
+        let at = at.saturating_add(le(&tail, locator + 8, 8));
+        // (One that is cut short reads as zeros: an empty list.)
+        let record = bytes_at(&mut all, at, 56);
+        disk = le(&record, 20, 4);
+        size = le(&record, 40, 8);
+        offset = le(&record, 48, 8);
     }
     let list_at = start_of(disk)?.checked_add(offset).ok_or_else(broken)?;
     // (Far more than the most entries with long names.)
     if size > 256 * 1024 * 1024 || list_at.saturating_add(size) > total {
         return Err(broken());
     }
-    let mut list = vec![0; size as usize];
-    all.seek(SeekFrom::Start(list_at))?;
-    all.read_exact(&mut list)?;
+    let list = bytes_at(&mut all, list_at, size);
     let (list, count) = relisted(&list, &start_of)?;
 
     let mut joined = Joined::default();
     let mut left = list_at;
-    for part in &set.parts {
+    for (part, size) in set.parts.iter().zip(&sizes) {
         joined.add_file(part, left)?;
-        left = left.saturating_sub(fs::metadata(part)?.len());
+        left = left.saturating_sub(*size);
     }
     let listed = list.len() as u64;
     let mut close = list;
@@ -115,8 +123,7 @@ fn relisted(list: &[u8], start_of: &dyn Fn(u64) -> io::Result<u64>) -> io::Resul
     let (mut out, mut count, mut at) = (Vec::new(), 0u64, 0);
     while list.get(at..at + 4) == Some(b"PK\x01\x02") {
         let head = list.get(at..at + 46).ok_or_else(broken)?;
-        let [name, extra, comment] =
-            [28, 30, 32].map(|field| le(head, field, 2).unwrap_or(0) as usize);
+        let [name, extra, comment] = [28, 30, 32].map(|field| le(head, field, 2) as usize);
         let next_record = at + 46 + name + extra + comment;
         let rest = list.get(at + 46..next_record).ok_or_else(broken)?;
         let (name_bytes, rest) = rest.split_at(name);
@@ -125,30 +132,30 @@ fn relisted(list: &[u8], start_of: &dyn Fn(u64) -> io::Result<u64>) -> io::Resul
         // each only when its own place in the head says so.
         let (mut kept, mut large, mut i) = (Vec::new(), &[][..], 0);
         while i + 4 <= extra_bytes.len() {
-            let len = le(extra_bytes, i + 2, 2)? as usize;
+            let len = le(extra_bytes, i + 2, 2) as usize;
             let field = extra_bytes.get(i..i + 4 + len).ok_or_else(broken)?;
-            match le(field, 0, 2)? {
+            match le(field, 0, 2) {
                 1 => large = &field[4..],
                 _ => kept.extend_from_slice(field),
             }
             i += 4 + len;
         }
         let mut from = 0;
-        let mut next = |full: bool, len: usize, small: u64| -> io::Result<u64> {
+        let mut next = |full: bool, len: usize, small: u64| -> u64 {
             if !full {
-                return Ok(small);
+                return small;
             }
             let value = le(large, from, len);
             from += len;
             value
         };
-        let sizes = [24, 20].map(|field| le(head, field, 4).unwrap_or(0));
-        let unpacked = next(sizes[0] == 0xffff_ffff, 8, sizes[0])?;
-        let packed = next(sizes[1] == 0xffff_ffff, 8, sizes[1])?;
-        let place = le(head, 42, 4)?;
-        let place = next(place == 0xffff_ffff, 8, place)?;
-        let disk = le(head, 34, 2)?;
-        let disk = next(disk == 0xffff, 4, disk)?;
+        let sizes = [24, 20].map(|field| le(head, field, 4));
+        let unpacked = next(sizes[0] == 0xffff_ffff, 8, sizes[0]);
+        let packed = next(sizes[1] == 0xffff_ffff, 8, sizes[1]);
+        let place = le(head, 42, 4);
+        let place = next(place == 0xffff_ffff, 8, place);
+        let disk = le(head, 34, 2);
+        let disk = next(disk == 0xffff, 4, disk);
         let place = start_of(disk)?.checked_add(place).ok_or_else(broken)?;
         let mut values = Vec::new();
         for (full, value) in [(sizes[0], unpacked), (sizes[1], packed)] {
@@ -158,7 +165,8 @@ fn relisted(list: &[u8], start_of: &dyn Fn(u64) -> io::Result<u64>) -> io::Resul
         }
         values.extend_from_slice(&place.to_le_bytes());
         let extra = kept.len() + 4 + values.len();
-        let extra = u16::try_from(extra).map_err(|_| broken())?;
+        // (Too long a one, and the list cannot be read.)
+        let extra = u16::try_from(extra).unwrap_or(u16::MAX);
         let mut head = head.to_vec();
         head[30..32].copy_from_slice(&extra.to_le_bytes());
         head[34..36].copy_from_slice(&[0, 0]);
@@ -210,11 +218,13 @@ pub(super) fn why(error: ZipError) -> Why {
 
 /// When a file was last changed, as the archive says it: in local time.
 fn changed(entry: &zip::read::ZipFile<'_, Box<dyn Source>>) -> Option<i64> {
-    let at = entry.last_modified()?;
-    let [month, day, hour, minute, second] =
-        [at.month(), at.day(), at.hour(), at.minute(), at.second()].map(u32::from);
-    let local = chrono::Local.with_ymd_and_hms(at.year().into(), month, day, hour, minute, second);
-    local.earliest().map(|at| at.timestamp_millis())
+    entry.last_modified().and_then(|at| {
+        let [month, day, hour, minute, second] =
+            [at.month(), at.day(), at.hour(), at.minute(), at.second()].map(u32::from);
+        let day = (at.year().into(), month, day);
+        let local = chrono::Local.with_ymd_and_hms(day.0, day.1, day.2, hour, minute, second);
+        local.earliest().map(|at| at.timestamp_millis())
+    })
 }
 
 pub(super) fn unpack(set: &Set, password: Option<&str>, out: &mut Out) -> Result<(), Why> {

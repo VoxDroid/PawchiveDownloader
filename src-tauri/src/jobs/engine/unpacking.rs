@@ -125,7 +125,7 @@ impl Engine {
     /// files of its post were saved as, and those beside it.
     fn set_of_item(&self, job_id: &str, item: &Item, target: &Path) -> Option<Set> {
         // (Saved without the ending of an archive, it is left as it is.)
-        extract::part_of(&target.file_name()?.to_string_lossy())?;
+        extract::part_of(&target.file_name().unwrap_or_default().to_string_lossy())?;
         let name = original(item, target);
         let state = self.state.lock();
         let job = state.jobs.iter().find(|j| j.id == job_id);
@@ -189,9 +189,12 @@ impl Engine {
                 tokio::time::sleep(Duration::from_millis(50)).await;
             }
         };
-        let _turn = tokio::select! {
-            turn = self.unpacking.turn.lock() => turn,
-            _ = stopped => return Some(Err(Why::Stopped)),
+        let turn = tokio::select! {
+            turn = self.unpacking.turn.lock() => Some(turn),
+            _ = stopped => None,
+        };
+        let Some(_turn) = turn else {
+            return Some(Err(Why::Stopped));
         };
         let size = size_of(set);
         let first = set.parts[0].clone();

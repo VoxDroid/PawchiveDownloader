@@ -17,7 +17,7 @@ use crate::jobs::model::LeftWhy;
 /// So many archives are listed; a folder can have more.
 const LISTED: usize = if cfg!(test) { 20 } else { 2000 };
 /// And so many files are looked at.
-const LOOKED_AT: usize = 500_000;
+const LOOKED_AT: usize = if cfg!(test) { 100 } else { 500_000 };
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]

@@ -42,7 +42,7 @@ impl Joined {
     /// Adds a file, or its first `most` bytes.
     pub(super) fn add_file(&mut self, path: &std::path::Path, most: u64) -> io::Result<()> {
         let file = fs::File::open(path)?;
-        let len = file.metadata()?.len().min(most);
+        let len = file.metadata().map_or(0, |m| m.len()).min(most);
         self.pieces.push(Piece::File(file, len));
         Ok(())
     }
@@ -66,18 +66,16 @@ impl Read for Joined {
                 let most = usize::try_from(end - self.at).unwrap_or(usize::MAX);
                 let most = buf.len().min(most);
                 let read = match piece {
-                    Piece::File(file, _) => {
-                        file.seek(SeekFrom::Start(within))?;
-                        file.read(&mut buf[..most])?
-                    }
+                    Piece::File(file, _) => file
+                        .seek(SeekFrom::Start(within))
+                        .and_then(|_| file.read(&mut buf[..most])),
                     Piece::Bytes(bytes) => {
                         let from = within as usize;
                         buf[..most].copy_from_slice(&bytes[from..from + most]);
-                        most
+                        Ok(most)
                     }
                 };
-                self.at += read as u64;
-                return Ok(read);
+                return read.inspect(|read| self.at += *read as u64);
             }
             start = end;
         }
