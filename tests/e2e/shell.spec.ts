@@ -432,3 +432,54 @@ test('the menu of the small window works with the keys, and Browse leads home', 
   await link('Browse').click();
   await expect(page.getByRole('heading', { name: 'Drop a link on me' })).toBeVisible();
 });
+
+test('a newer version found while running is marked, also for screen readers', async ({ page }) => {
+  await page.goto('/?layout=standard');
+  const nav = page.locator('nav').first();
+  await expect(nav.locator('.badge.ok')).toHaveCount(0);
+  await emit(page, 'update', { latest: '9.0.0', available: true, error: null });
+  await nav.getByRole('button', { name: 'More' }).click();
+  await expect(
+    nav.getByRole('link', { name: /About.*Version 9\.0\.0 is available/ }),
+  ).toBeVisible();
+});
+
+test('a Mac names Cmd in the tips of the menu', async ({ page }) => {
+  await page.goto('/?platform=macos&layout=standard');
+  await expect(page.getByRole('button', { name: 'Collapse sidebar' })).toHaveAttribute(
+    'data-tip',
+    /⌘B/,
+  );
+});
+
+test('with letters twice the size no word of the side menu is cut', async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 700 });
+  await answer(page, { storage_access: { value: true }, link_access: { value: true } });
+  await page.goto('/?platform=android&lang=de');
+  const nav = page.locator('.layout > nav');
+  await expect(nav.locator('.label').first()).toBeVisible();
+  const narrow = (await nav.boundingBox())!.width;
+  // As Android's text size does it: every text grows, and nothing else.
+  await page.evaluate(() => {
+    for (const el of document.querySelectorAll<HTMLElement>(
+      '.layout, .layout > nav :is(a, button)',
+    ))
+      el.style.setProperty('font-size', '30px', 'important');
+  });
+  await expect.poll(async () => (await nav.boundingBox())!.width).toBeGreaterThan(narrow);
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const range = document.createRange();
+        const menu = document.querySelector('.layout > nav')!.getBoundingClientRect();
+        return [...document.querySelectorAll<HTMLElement>('.layout > nav .label')]
+          .filter((label) => {
+            range.selectNodeContents(label);
+            const words = range.getBoundingClientRect();
+            return words.width > 0 && words.right > menu.right + 0.5;
+          })
+          .map((label) => label.textContent);
+      }),
+    )
+    .toEqual([]);
+});

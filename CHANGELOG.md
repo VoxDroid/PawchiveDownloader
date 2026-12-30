@@ -50,7 +50,42 @@ All notable changes to Pawchive Downloader. The format follows
 - **Your favorites on a site** can be added to the app's favorites from the browser
   extension. Favorites you have already are not changed.
 
+- **Text size and high contrast** in Settings > Appearance. On computers, everything in
+  the window can be shown up to twice as large.
+- **A question before a very large download** (500 files or posts, 10 whole
+  creators, or 5 GB where the size is known). From Batch and Favorites a whole creator
+  counts as one. The setting was there before and did nothing; now it can be switched off.
+- **Restore a backup on the first start.** Restoring shows what the file holds and
+  asks before it takes over. On the first start it takes over at once, and names the
+  download folder when the backup brought another one.
+- The app looks for a newer version now and then while it runs, and says it once in a
+  notification, unless those are limited to problems or off. About links to what is new.
+- On a Linux desktop the proxy set in GNOME, Cinnamon, MATE or KDE is used. On Android
+  the settings say that the system's proxy is not used.
+- Help has topics on backup, History, Discord servers, updates, uninstalling,
+  appearance, the keyboard and what differs on Android.
+- Settings > Keyboard shortcuts lists the keys of the picture and video viewers.
+- "Link list" can be the default download format, and the Logs page opens the log
+  folder.
+- The Windows setup speaks Indonesian and Thai, too. The Linux app brings letters for
+  Thai, Arabic, Hebrew and Hindi.
+- On macOS, shortcuts show Cmd, and texts speak of the menu bar.
+
 ### Fixed
+
+- Reset settings removed your proxy or Tor setting without a word. It stays now.
+- After a reset or a restored backup, "Start when you sign in" and the language of the
+  tray menu could differ from what the app really did.
+- The schedule's time fields were the browser's own. They are the app's now.
+- Pale grey text was hard to read on darker panels in some themes and looks.
+- Some error messages, also in the Organize tool, showed in English in every language.
+- With letters twice the size, words in the side menu were cut off.
+- Linux: started for the tray on a desktop without one, the app stayed invisible.
+  Without systemd, sleep, shut down and keeping awake are now said not to work.
+- macOS: a click on the Dock icon brings a closed window back.
+- macOS 11 is needed now: on older versions the app's colors could not be drawn.
+- The descriptions of the packages named only Pawchive.
+- A tall window could not be made to fit a small or much enlarged screen.
 
 - "Download them again" forgot the missing files before it looked at the folder, so
   with a drive unplugged the record of them was lost. The folders are checked first.

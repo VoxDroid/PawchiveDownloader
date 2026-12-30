@@ -4,7 +4,7 @@
   import { fade } from 'svelte/transition';
   import { api } from '../../lib/api';
   import type { PageRef } from '../../lib/types';
-  import { app, fmt, t, updateSettings, isAndroid } from '../../ui/state/app.svelte';
+  import { app, fmt, t, updateSettings, isAndroid, shortcut } from '../../ui/state/app.svelte';
   import { browse, openLink } from '../../ui/state/router.svelte';
   import { toast } from '../../ui/state/toasts.svelte';
   import Button from '../../ui/components/Button.svelte';
@@ -399,7 +399,7 @@
       variant="ghost"
       icon="playlistPlus"
       onclick={() => batch.show()}
-      title="Ctrl+Shift+B"
+      title={shortcut('Shift+B')}
     >
       {t('browse.batch')}
     </Button>

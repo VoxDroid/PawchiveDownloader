@@ -276,6 +276,13 @@
             name: view.creator.name,
           }),
       sampleFile(chosen ?? posts),
+      // The picked posts and their files, or all the creator has, as the site
+      // counts them. How many a narrowed download finds is not known before.
+      chosen
+        ? { posts: chosen.length, files: chosen.reduce((n, p) => n + p.files.length, 0) }
+        : narrowed
+          ? {}
+          : { posts: view.creator.postCount ?? posts.length },
     );
     if (queued) selected = new Set();
     busy = false;

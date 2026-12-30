@@ -85,6 +85,8 @@ pub struct Core {
     pub cancel: CancellationToken,
     fast_timing: bool,
     pub awake: KeepAwake,
+    /// When a newer version was last looked for.
+    pub looked: crate::updates::Looked,
     after: parking_lot::Mutex<After>,
     /// Access to shared storage was missing when last asked (Android).
     storage_missing: AtomicBool,
@@ -378,6 +380,7 @@ impl Core {
             cancel,
             fast_timing: options.fast_timing,
             awake: KeepAwake::default(),
+            looked: Default::default(),
             bridge: Arc::new(crate::bridge::Bridge::default()),
             after: Default::default(),
             storage_missing: Default::default(),

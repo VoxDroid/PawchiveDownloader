@@ -15,6 +15,7 @@
   import IconButton from '../../ui/components/IconButton.svelte';
   import Spinner from '../../ui/components/Spinner.svelte';
   import PageHeader from '../../ui/layout/PageHeader.svelte';
+  import { confirmLarge } from '../../ui/state/largeJob.svelte';
 
   let stats = $state<LibraryStats | null>(null);
   let report = $state<LibraryCheck | null>(null);
@@ -78,7 +79,13 @@
 
   async function repair(redownload: boolean) {
     asked = null;
+    const posts = report!.posts;
+    const files = posts.reduce((n, p) => n + p.count, 0);
     repairing = true;
+    if (redownload && !(await confirmLarge({ posts: posts.length, files }))) {
+      repairing = false;
+      return;
+    }
     try {
       const jobId = await api.repairLibrary(report!.posts, redownload);
       toast(

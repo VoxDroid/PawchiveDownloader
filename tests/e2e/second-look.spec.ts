@@ -337,11 +337,15 @@ test('a backup that is too large is not called "not a backup"', async ({ page })
   await start(page, { hash: 'settings' });
   await pick(page, 'C:/x/backup.json');
   await answer(page, { import_backup: { fail: 'too-large' } });
-  await page.getByRole('button', { name: 'Restore', exact: true }).click();
+  const restore = async () => {
+    await page.getByRole('button', { name: 'Restore', exact: true }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Restore' }).click();
+  };
+  await restore();
   await page.waitForTimeout(700);
   await expect(page.locator('.toast')).toContainText('too big to restore');
   await answer(page, { import_backup: { fail: 'the disk is full' } });
-  await page.getByRole('button', { name: 'Restore', exact: true }).click();
+  await restore();
   await expect(toasts(page).filter({ hasText: 'The disk is full' })).toBeVisible();
 });
 

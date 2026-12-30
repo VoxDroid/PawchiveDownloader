@@ -67,12 +67,13 @@ const ORIGIN = 'https://pawchive.pw';
 /** The demo shows the app's real version (screenshots, the About page). */
 const VERSION = pkg.version;
 const HUES = [258, 205, 152, 32, 340, 188, 280, 12];
-/** `?platform=android` shows the phone layout in a browser. */
-const PLATFORM =
-  typeof location !== 'undefined' &&
-  new URLSearchParams(location.search).get('platform') === 'android'
-    ? 'android'
-    : 'windows';
+/** `?platform=android` shows the phone layout in a browser, `macos` and
+ * `linux` what differs there. */
+const PLATFORM = (() => {
+  const asked =
+    typeof location !== 'undefined' && new URLSearchParams(location.search).get('platform');
+  return asked === 'android' || asked === 'macos' || asked === 'linux' ? asked : 'windows';
+})();
 
 function art(seed: number, label = ''): string {
   const h = HUES[seed % HUES.length] as number;
@@ -802,6 +803,7 @@ export function createMockBackend(): Backend {
       channel: 'official',
       lastCrash: null,
       setupPending,
+      powerControl: true,
     }),
     finish_setup: () => {
       setupPending = false;
@@ -816,7 +818,12 @@ export function createMockBackend(): Backend {
       return settings;
     },
     reset_settings: () =>
-      (settings = { ...DEFAULT_SETTINGS, downloadDir: settings.downloadDir, onboarded: true }),
+      (settings = {
+        ...DEFAULT_SETTINGS,
+        downloadDir: settings.downloadDir,
+        proxy: settings.proxy,
+        onboarded: true,
+      }),
     check_proxy_url: ({ url }) =>
       /^(https?|socks5h?):\/\/[^/]+/.test(String(url)) ? null : 'invalid',
     check_connection: async ({ proxy }) => {
@@ -1591,6 +1598,7 @@ export function createMockBackend(): Backend {
     clear_logs: () => undefined,
     export_logs: () => undefined,
     export_backup: () => ({ outside: 0, gone: 0 }),
+    peek_backup: () => ({ watch: 2, favorites: 3, history: 5, files: 40, found: 0, posts: 0 }),
     import_backup: () => ({ watch: 0, favorites: 0, history: 0, files: 0, found: 0, posts: 0 }),
     open_path: () => undefined,
     reveal_path: () => true,

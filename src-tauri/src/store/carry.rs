@@ -630,7 +630,7 @@ impl Store {
     /// All of it or nothing.
     pub fn restore_library(&self, rows: &LibraryRows, dir: &Path) -> Result<Restored> {
         let all = || rows.files.iter().chain(&rows.copies);
-        let places: HashSet<Place> = all().map(|f| (&*f.0, f.4)).collect();
+        let places = rows.places();
         // (Looked for before the library is held.)
         let found = files_at(dir, places.iter().copied().collect());
         let shared: HashSet<Place> = rows.outside.iter().map(|f| (&*f.0, f.3)).collect();
@@ -756,12 +756,26 @@ fn restore_outside(
 }
 
 impl LibraryRows<'_> {
+    /// The files it names: each place under the download folder once.
+    fn places(&self) -> HashSet<Place<'_>> {
+        let all = self.files.iter().chain(&self.copies);
+        all.map(|f| (&*f.0, f.4)).collect()
+    }
+
+    /// The same with the files of shared links.
+    fn all_places(&self) -> HashSet<Place<'_>> {
+        let shared = self.outside.iter().map(|f| (&*f.0, f.3));
+        self.places().into_iter().chain(shared).collect()
+    }
+
+    /// How many downloaded files it names.
+    pub fn named(&self) -> usize {
+        self.all_places().len()
+    }
+
     /// How many of the files are at their places under this folder.
     pub fn found_under(&self, dir: &Path) -> usize {
-        let all = self.files.iter().chain(&self.copies);
-        let shared = self.outside.iter().map(|f| (&*f.0, f.3));
-        let places: HashSet<Place> = all.map(|f| (&*f.0, f.4)).chain(shared).collect();
-        let found = files_at(dir, places.into_iter().collect());
+        let found = files_at(dir, self.all_places().into_iter().collect());
         found.values().flatten().count()
     }
 }
@@ -1327,6 +1341,7 @@ mod tests {
         let text = row("1");
         let rows: LibraryRows = serde_json::from_str(&text).unwrap();
         assert_eq!(rows.found_under(dir.path()), 1);
+        assert!(rows.named() >= 1);
         assert_eq!(rows.found_under(&dir.path().join("none")), 0);
     }
 

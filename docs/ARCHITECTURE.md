@@ -204,8 +204,9 @@ addresses.
 answer, sorts what comes back into a few plain problems, and looks for SOCKS
 and HTTP proxies on the usual local ports (Tor, Tor Browser, common VPN
 programs). While Tor or a proxy of your own is set, what it finds is not tried
-on the sites. **`net/system_proxy.rs`** reads the proxy set in Windows and
-macOS.
+on the sites. **`net/system_proxy.rs`** reads the proxy set in Windows, macOS
+and a Linux desktop (`gsettings` on GNOME and its relatives, `kioslaverc` on
+KDE). Android's is not read.
 
 **`watch.rs`** checks followed creators on the interval from Settings; the
 first good check of a creator only records a baseline (also after checks that
@@ -259,7 +260,10 @@ so and tries again after a pause that grows up to about an hour.
 **`app.rs`** is the desktop shell: the tray menu, close-to-tray, notifications
 (translated into every language on the Rust side), taskbar progress and a
 loop that pushes job summaries to the interface about four times a second
-while anything changes.
+while anything changes. Every change of settings ends in its
+`settings_changed`, which moves along the sign-in entry, the tray menu and the
+size of the window's content. It also looks for a newer version about twice a
+day while the app runs (`updates.rs`).
 
 **`android.rs`** is the Android shell, with its Kotlin half in
 `src-tauri/gen/android/app/src/main/java/.../`: `ShellPlugin` (a Tauri plugin
@@ -297,9 +301,10 @@ icon is drawn the same way every time, and `looks.ts` says how each look
 draws icons and the waving cat, keeping the drawings in a cache. The page
 styles are in `styles/looks.css`, CSS tokens set on `data-look`, and the
 drawings take their colors from them; Standard (the default) is the plain
-theme and accent. The font has no Japanese, Korean or Chinese; the system's does,
-except on some Linuxes, so `vite.config.ts` adds one to the Linux app only
-(`src/ui/fonts/cjk.woff2`, made by `scripts/subset-cjk.py`).
+theme and accent. The font has no Japanese, Korean, Chinese, Thai, Arabic,
+Hebrew or Devanagari; the system's does, except on some Linuxes, so
+`vite.config.ts` adds them to the Linux app only (`src/ui/fonts/`, made by
+`scripts/subset-cjk.py` and `scripts/subset-scripts.py`).
 `src/features/` holds one folder per page. State lives in small rune stores in
 `src/ui/state/`.
 

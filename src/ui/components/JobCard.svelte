@@ -10,6 +10,7 @@
   import { refOfPage } from '../../lib/urls';
   import IconButton from './IconButton.svelte';
   import Progress from './Progress.svelte';
+  import { confirmLarge } from '../state/largeJob.svelte';
 
   interface Props {
     job: JobSummary;
@@ -62,6 +63,10 @@
   );
 
   async function act(action: JobAction) {
+    if (action === 'redownload') {
+      const { total: files, totalBytes: bytes } = job.stats;
+      if (!(await confirmLarge({ posts: job.postCount, files, bytes }))) return;
+    }
     try {
       await api.jobAction(job.id, action);
     } catch (error) {

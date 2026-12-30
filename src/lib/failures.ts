@@ -57,7 +57,7 @@ export function failureKind(message: string): FailureKind {
   if (error.startsWith("Mega's free transfer quota is used up")) return 'megaQuota';
   if (error === 'the key in the Mega link does not open its files') return 'megaKey';
   if (error === 'the host gives this file only to a browser') return 'onlyBrowser';
-  return HOST_WORDS[error] ?? 'other';
+  return Object.hasOwn(HOST_WORDS, error) ? HOST_WORDS[error]! : 'other';
 }
 
 /** The reasons behind the failed items, the most frequent first. */

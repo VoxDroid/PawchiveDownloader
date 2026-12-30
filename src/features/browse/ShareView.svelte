@@ -10,7 +10,7 @@
 
   let title = $state<string | null>(null);
 
-  async function download({ files, opened, title, folder }: Picked) {
+  async function download({ files, opened, title, folder, size }: Picked) {
     await queueJob(
       {
         kind: 'link',
@@ -24,6 +24,8 @@
         },
       },
       t('toast.queuedLink'),
+      null,
+      size,
     );
   }
 </script>

@@ -21,6 +21,7 @@
   import Segmented from '../../ui/components/Segmented.svelte';
   import TextInput from '../../ui/components/TextInput.svelte';
   import PageHeader from '../../ui/layout/PageHeader.svelte';
+  import { confirmLarge } from '../../ui/state/largeJob.svelte';
 
   let items = $state<Favorite[] | null>(null);
   let loadError = $state<string | null>(null);
@@ -144,6 +145,9 @@
   }
 
   async function queue(keys: string[]) {
+    // (A creator's key starts with `c:`: everything they posted.)
+    const creators = keys.filter((k) => k.startsWith('c:')).length;
+    if (!(await confirmLarge({ creators, posts: keys.length - creators }))) return;
     try {
       const jobs = await api.queueFavorites(keys);
       toast(t('favorites.queued', { count: jobs.length }), 'success', {

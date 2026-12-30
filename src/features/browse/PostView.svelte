@@ -134,6 +134,8 @@
         },
       },
       t('toast.queuedLink'),
+      null,
+      picked?.size,
     );
     if (queued) choosing = null;
   }

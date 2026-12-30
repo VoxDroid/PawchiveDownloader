@@ -1,7 +1,8 @@
-//! The proxy set in Windows or macOS. reqwest reads it too, but takes the
-//! common per-protocol form of Windows (`http=a:1;https=b:2`) for one broken
-//! address and never sees a SOCKS proxy of macOS, and then connects directly,
-//! so the app reads it itself.
+//! The proxy set in Windows, macOS or a Linux desktop (GNOME and its
+//! relatives, KDE). reqwest reads Windows too, but takes the common
+//! per-protocol form (`http=a:1;https=b:2`) for one broken address, never sees
+//! a SOCKS proxy of macOS and reads nothing of a Linux desktop, and then
+//! connects directly, so the app reads it itself. Android's proxy is not read.
 
 /// What the system says about the proxy.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -113,9 +114,9 @@ fn only_script(environment: bool, settings: Option<Internet>) -> bool {
     !environment && settings.is_some_and(|s| proxy_in(&s).is_none() && !s.script.trim().is_empty())
 }
 
-/// What the Network settings of macOS hold about proxies: host and port of
-/// each kind that is switched on.
-#[cfg(any(target_os = "macos", test))]
+/// What the network settings of macOS or a Linux desktop hold about proxies:
+/// host and port of each kind that is switched on.
+#[cfg(any(target_os = "macos", target_os = "linux", test))]
 #[derive(Default)]
 struct Network {
     https: Option<(String, Option<i32>)>,
@@ -128,7 +129,7 @@ struct Network {
 /// The proxy for the sites, chosen as on Windows: the https one, then SOCKS,
 /// then http. An error is an entry that cannot be used: nothing may go around
 /// it.
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "macos", target_os = "linux", test))]
 fn proxy_of(network: &Network) -> Option<Result<SystemProxy, String>> {
     let kinds = [
         (&network.https, "http"),
@@ -153,7 +154,7 @@ fn proxy_of(network: &Network) -> Option<Result<SystemProxy, String>> {
     Some(super::http::validate_proxy_url(&url).map(|()| SystemProxy { url, except }))
 }
 
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "macos", target_os = "linux", test))]
 fn chosen_of(environment: bool, network: Option<Network>) -> Option<Result<SystemProxy, String>> {
     if environment {
         return None;
@@ -161,10 +162,136 @@ fn chosen_of(environment: bool, network: Option<Network>) -> Option<Result<Syste
     proxy_of(&network?)
 }
 
-/// Whether a setup script is all that macOS has.
-#[cfg(any(target_os = "macos", test))]
+/// Whether a setup script is all there is.
+#[cfg(any(target_os = "macos", target_os = "linux", test))]
 fn only_script_of(environment: bool, network: Option<Network>) -> bool {
     !environment && network.is_some_and(|n| proxy_of(&n).is_none() && n.script)
+}
+
+/// The proxy settings of the desktop named by `XDG_CURRENT_DESKTOP`, as
+/// Chromium reads them: with `gsettings` on GNOME and its relatives, from
+/// `kioslaverc` on KDE. None on any other desktop.
+#[cfg(any(target_os = "linux", test))]
+fn desktop_network(
+    desktop: &str,
+    gsettings: impl Fn(&str, &str) -> Option<String>,
+    kioslaverc: impl FnOnce() -> Option<String>,
+) -> Option<Network> {
+    let is = |names: &[&str]| {
+        desktop
+            .split(':')
+            .any(|d| names.iter().any(|n| d.eq_ignore_ascii_case(n)))
+    };
+    const GNOMES: [&str; 8] = [
+        "GNOME",
+        "Unity",
+        "Cinnamon",
+        "X-Cinnamon",
+        "MATE",
+        "Budgie",
+        "Pantheon",
+        "Deepin",
+    ];
+    if is(&["KDE"]) {
+        kde_network(&kioslaverc()?)
+    } else if is(&GNOMES) {
+        gnome_network(gsettings)
+    } else {
+        None
+    }
+}
+
+/// `gsettings` writes texts in quotes and lists in brackets.
+#[cfg(any(target_os = "linux", test))]
+fn gnome_network(gsettings: impl Fn(&str, &str) -> Option<String>) -> Option<Network> {
+    let text = |schema: &str, key: &str| {
+        let value = gsettings(schema, key)?;
+        Some(value.trim().trim_matches('\'').to_string())
+    };
+    const PROXY: &str = "org.gnome.system.proxy";
+    let entry = |kind: &str| {
+        let schema = format!("{PROXY}.{kind}");
+        let port = text(&schema, "port").and_then(|p| p.parse().ok());
+        Some((text(&schema, "host")?, port.filter(|p| *p > 0)))
+    };
+    match text(PROXY, "mode")?.as_str() {
+        "manual" => Some(Network {
+            https: entry("https"),
+            socks: entry("socks"),
+            http: entry("http"),
+            except: text(PROXY, "ignore-hosts")
+                .unwrap_or_default()
+                .split(['[', ']', ',', '\'', ' '])
+                .filter(|h| !h.is_empty() && *h != "@as")
+                .map(str::to_string)
+                .collect(),
+            script: false,
+        }),
+        "auto" => Some(Network {
+            script: true,
+            ..Network::default()
+        }),
+        _ => None,
+    }
+}
+
+/// The `[Proxy Settings]` of KDE. `ProxyType` 1 names the proxies, 2 and 3
+/// leave the choice to a script.
+#[cfg(any(target_os = "linux", test))]
+fn kde_network(file: &str) -> Option<Network> {
+    let mut lines = file.lines().map(str::trim);
+    lines.find(|l| *l == "[Proxy Settings]")?;
+    let values: Vec<(&str, &str)> = lines
+        .take_while(|l| !l.starts_with('['))
+        .filter_map(|l| l.split_once('='))
+        .collect();
+    let value = |name: &str| values.iter().find(|(k, _)| *k == name).map(|(_, v)| *v);
+    // (The list then names the only hosts that take the proxy: not the sites.)
+    if value("ReversedException") == Some("true") {
+        return None;
+    }
+    // `http://host 8080`, or with the port after a colon.
+    let entry = |name: &str| {
+        let mut parts = value(name)?.split_whitespace();
+        let host = parts.next()?.trim_end_matches('/').to_string();
+        Some((host, parts.next().and_then(|p| p.parse().ok())))
+    };
+    match value("ProxyType")? {
+        "1" => Some(Network {
+            https: entry("httpsProxy"),
+            // (KDE writes `socks://`, which means SOCKS 5.)
+            socks: entry("socksProxy").map(|(h, p)| (h.replace("socks://", "socks5h://"), p)),
+            http: entry("httpProxy"),
+            except: value("NoProxyFor")
+                .unwrap_or_default()
+                .split(',')
+                .map(str::to_string)
+                .collect(),
+            script: false,
+        }),
+        "2" | "3" => Some(Network {
+            script: true,
+            ..Network::default()
+        }),
+        _ => None,
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn network_settings() -> Option<Network> {
+    let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
+    let gsettings = |schema: &str, key: &str| {
+        let said = std::process::Command::new("gsettings")
+            .args(["get", schema, key])
+            .output()
+            .ok()?;
+        said.status
+            .success()
+            .then(|| String::from_utf8_lossy(&said.stdout).into_owned())
+    };
+    desktop_network(&desktop, gsettings, || {
+        std::fs::read_to_string(dirs::config_dir()?.join("kioslaverc")).ok()
+    })
 }
 
 /// Reads the settings; only reads, nothing is ever changed.
@@ -220,19 +347,18 @@ fn network_settings() -> Option<Network> {
     }
 }
 
-/// None when the system has no proxy or the environment decides. Systems other
-/// than Windows and macOS are left to reqwest.
+/// None when the system has no proxy or the environment decides.
 #[cfg(windows)]
 pub fn read() -> Option<Result<SystemProxy, String>> {
     chosen(environment_decides(), settings_at(INTERNET_SETTINGS))
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub fn read() -> Option<Result<SystemProxy, String>> {
     chosen_of(environment_decides(), network_settings())
 }
 
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 pub fn read() -> Option<Result<SystemProxy, String>> {
     let _ = environment_decides;
     None
@@ -245,11 +371,11 @@ pub fn uses_script() -> bool {
     {
         only_script(environment_decides(), settings_at(INTERNET_SETTINGS))
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     {
         only_script_of(environment_decides(), network_settings())
     }
-    #[cfg(not(any(windows, target_os = "macos")))]
+    #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
     false
 }
 
@@ -372,10 +498,87 @@ mod tests {
         assert!(!only_script_of(false, None));
     }
 
-    /// Only reads: the settings of this computer are never changed.
-    #[cfg(target_os = "macos")]
     #[test]
-    fn reads_the_settings_of_this_mac() {
+    fn reads_the_proxy_of_a_gnome_desktop() {
+        let gnome = |mode: &'static str, hosts: [&'static str; 3]| {
+            move |schema: &str, key: &str| {
+                let at = ["https", "socks", "http"]
+                    .iter()
+                    .position(|k| schema.ends_with(&format!(".{k}")));
+                Some(match (at, key) {
+                    (None, "mode") => format!("'{mode}'\n"),
+                    (None, _) => "['localhost', '127.0.0.0/8', 'corp.example']\n".into(),
+                    (Some(i), "host") => format!("'{}'\n", hosts[i]),
+                    (Some(i), _) => format!("{i}\n"),
+                })
+            }
+        };
+        let read =
+            |desktop: &str, mode, hosts| desktop_network(desktop, gnome(mode, hosts), || None);
+        let url = |network: Option<Network>| {
+            chosen_of(false, network).map(|r| r.map(|p| (p.url, p.except)))
+        };
+        let except = "localhost,127.0.0.0/8,corp.example".to_string();
+        // Port 0 is none.
+        let all = read("ubuntu:GNOME", "manual", ["secure", "tunnel", "plain"]);
+        assert_eq!(url(all), Some(Ok(("http://secure".into(), except.clone()))));
+        let socks = read("X-Cinnamon", "manual", ["", "tunnel", "plain"]);
+        assert_eq!(url(socks), Some(Ok(("socks5h://tunnel:1".into(), except))));
+        let script = read("MATE", "auto", ["", "", ""]);
+        assert!(only_script_of(false, script));
+        assert!(read("Budgie:GNOME", "none", ["a", "", ""]).is_none());
+        // Without `gsettings` there is nothing to read, and on a desktop of
+        // another kind nobody asks it.
+        assert!(desktop_network("GNOME", |_, _| None, || None).is_none());
+        // Named proxies without a host are none.
+        let bare = |_: &str, key: &str| (key == "mode").then(|| "'manual'".to_string());
+        assert!(chosen_of(false, desktop_network("GNOME", bare, || None)).is_none());
+        assert!(read("XFCE", "manual", ["a", "", ""]).is_none());
+        assert!(read("", "manual", ["a", "", ""]).is_none());
+    }
+
+    #[test]
+    fn reads_the_proxy_of_a_kde_desktop() {
+        let read = |file: &str| desktop_network("KDE", |_, _| None, || Some(file.to_string()));
+        let url = |file: &str| chosen_of(false, read(file)).map(|r| r.map(|p| (p.url, p.except)));
+        let file = |body: &str| format!("[Other]\nProxyType=0\n[Proxy Settings]\n{body}\n[Next]\n");
+        let manual = "ProxyType=1\nhttpProxy=http://plain 3\nNoProxyFor=localhost,corp.example";
+        assert_eq!(
+            url(&file(manual)),
+            Some(Ok((
+                "http://plain:3".into(),
+                "localhost,corp.example".into()
+            )))
+        );
+        for (line, address) in [
+            ("httpsProxy=http://secure:8080", "http://secure:8080"),
+            ("socksProxy=socks://tunnel 1080", "socks5h://tunnel:1080"),
+            ("socksProxy=tunnel 1080", "socks5h://tunnel:1080"),
+            ("httpProxy=http://plain/ 80", "http://plain:80"),
+        ] {
+            let read = url(&file(&format!("ProxyType=1\n{line}")));
+            assert_eq!(read, Some(Ok((address.into(), String::new()))), "{line}");
+        }
+        for script in ["ProxyType=2", "ProxyType=3"] {
+            assert!(only_script_of(false, read(&file(script))), "{script}");
+        }
+        for none in [
+            "ProxyType=0\nhttpProxy=http://plain 3",
+            "ProxyType=4",
+            "httpProxy=http://plain 3",
+            "ProxyType=1\nReversedException=true\nhttpProxy=http://plain 3",
+            "ProxyType=1\nhttpProxy=",
+        ] {
+            assert_eq!(url(&file(none)), None, "{none}");
+        }
+        assert!(read("[Other]\n").is_none());
+        assert!(desktop_network("KDE", |_, _| None, || None).is_none());
+    }
+
+    /// Only reads: the settings of this computer are never changed.
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[test]
+    fn reads_the_settings_of_this_computer_without_windows() {
         let environment = environment_decides();
         assert_eq!(read(), chosen_of(environment, network_settings()));
         let script = only_script_of(environment, network_settings());

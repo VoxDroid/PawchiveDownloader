@@ -1,8 +1,42 @@
-/* Japanese, Korean and Chinese for a Linux without such a font (see
-   vite.config.ts, which adds this to the Linux app only). */
+/* Japanese, Korean, Chinese, Thai, Arabic, Hebrew and Devanagari for a Linux
+   without such fonts (see vite.config.ts, which adds this to the Linux app
+   only). */
 @font-face {
   font-family: 'PDL CJK';
   src: url('../fonts/cjk.woff2') format('woff2');
   font-weight: 500;
   font-display: block;
+}
+
+@font-face {
+  font-family: 'PDL Scripts';
+  src: url('../fonts/thai.woff2') format('woff2');
+  font-weight: 500;
+  font-display: block;
+  unicode-range: U+0E00-0E7F, U+200C-200D, U+25CC;
+}
+
+@font-face {
+  font-family: 'PDL Scripts';
+  src: url('../fonts/arabic.woff2') format('woff2');
+  font-weight: 500;
+  font-display: block;
+  unicode-range:
+    U+0600-06FF, U+0750-077F, U+08A0-08FF, U+200C-200F, U+25CC, U+FB50-FDFF, U+FE70-FEFF;
+}
+
+@font-face {
+  font-family: 'PDL Scripts';
+  src: url('../fonts/hebrew.woff2') format('woff2');
+  font-weight: 500;
+  font-display: block;
+  unicode-range: U+0590-05FF, U+200C-200F, U+25CC, U+FB1D-FB4F;
+}
+
+@font-face {
+  font-family: 'PDL Scripts';
+  src: url('../fonts/devanagari.woff2') format('woff2');
+  font-weight: 500;
+  font-display: block;
+  unicode-range: U+0900-097F, U+200C-200D, U+25CC, U+A8E0-A8FF;
 }

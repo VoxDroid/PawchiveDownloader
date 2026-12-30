@@ -6,6 +6,7 @@ import { go } from '../../ui/state/router.svelte';
 import { toast } from '../../ui/state/toasts.svelte';
 import { askMediaDown, type MediaChoice } from '../../ui/state/mediaPrompt.svelte';
 import { siteName, siteOf } from '../../lib/urls';
+import { confirmLarge, type JobSize } from '../../ui/state/largeJob.svelte';
 
 /**
  * Queues a download and tells the user what happened: queued, already in
@@ -17,7 +18,10 @@ export async function queueJob(
   queuedMessage: string,
   /** A file URL of the download, to check its media server first. */
   sample?: string | null,
+  /** How much it is, where the request alone does not say. */
+  size: JobSize = sizeOf(request),
 ): Promise<boolean> {
+  if (!(await confirmLarge(size))) return false;
   const showQueue = { label: t('nav.downloads'), run: () => go('downloads') };
   // (For a list of addresses the media servers need not answer.)
   if (sample && request.options?.mode !== 'links') {
@@ -38,6 +42,24 @@ export async function queueJob(
   } catch (e) {
     toast(t('toast.queueFailed', { error: describeError(e) }), 'error');
     return false;
+  }
+}
+
+/** What a request names: picked files, posts, or the results looked at. */
+function sizeOf(request: JobRequest): JobSize {
+  switch (request.kind) {
+    case 'posts': {
+      const picked = request.posts.map((p) => p.fileIndexes?.length ?? p.post.files.length);
+      return { posts: picked.length, files: picked.reduce((sum, n) => sum + n, 0) };
+    }
+    case 'refs':
+      return { posts: request.refs.length };
+    // (Told with the request: by its picker, or its dialog asked just now.)
+    case 'link':
+    case 'search':
+      return {};
+    case 'creator':
+      return { posts: request.postIds?.length };
   }
 }
 

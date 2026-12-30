@@ -244,6 +244,8 @@ export const FILE_CATEGORIES: readonly FileCategory[] = [
   'text',
   'other',
 ];
+export const TEXT_SIZES = [100, 115, 130, 150, 175, 200] as const;
+
 export const WATCH_INTERVALS = [0, 60, 180, 360, 720, 1440] as const;
 export const MAX_CONCURRENCY = 5;
 
@@ -325,6 +327,9 @@ export interface Settings {
   look: Look;
   accent: string;
   reduceMotion: 'auto' | 'on' | 'off';
+  /** Text and controls in percent (computers; Android follows its system). */
+  textSize: number;
+  highContrast: boolean;
   /** The four parts of the layout; the presets are in lib/layout.ts. */
   sideMenu: boolean;
   /** Preview and download options beside the posts instead of below them. */
@@ -406,6 +411,8 @@ export const DEFAULT_SETTINGS: Readonly<Settings> = Object.freeze({
   look: 'standard',
   accent: ACCENTS[0],
   reduceMotion: 'auto',
+  textSize: 100,
+  highContrast: false,
   sideMenu: false,
   detailsPanel: false,
   downloadList: false,
@@ -1085,6 +1092,8 @@ export interface AppInfo {
   setupPending?: boolean;
   /** Where a library that could not be read was moved at start. */
   damagedLibrary?: string | null;
+  /** Keeping awake, sleep and shut down can work (a Linux needs systemd). */
+  powerControl?: boolean;
 }
 
 export interface TemplatePreview {

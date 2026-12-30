@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { errorText } from '../../src/lib/api';
 import {
@@ -178,5 +179,58 @@ describe('a tag of a creator', () => {
     expect(withTag('Aster', 'WIP')).toBe('Aster #WIP');
     expect(isDiscord('discord@kemono')).toBe(true);
     expect(isDiscord('patreon')).toBe(false);
+  });
+});
+
+describe('the installers and packages', () => {
+  const config = JSON.parse(readFileSync('src-tauri/tauri.conf.json', 'utf8')) as {
+    bundle: {
+      shortDescription: string;
+      longDescription: string;
+      windows: { nsis: { languages: string[]; customLanguageFiles: Record<string, string> } };
+      macOS: { minimumSystemVersion: string };
+    };
+  };
+
+  it('set up Windows in every language NSIS has', () => {
+    // NSIS has no Filipino: that setup is in English.
+    const NSIS: Partial<Record<(typeof LOCALES)[number], string>> = {
+      en: 'English',
+      ja: 'Japanese',
+      ko: 'Korean',
+      zh_CN: 'SimpChinese',
+      zh_TW: 'TradChinese',
+      es: 'Spanish',
+      pt_BR: 'PortugueseBR',
+      ru: 'Russian',
+      de: 'German',
+      fr: 'French',
+      it: 'Italian',
+      id: 'Indonesian',
+      vi: 'Vietnamese',
+      th: 'Thai',
+    };
+    const { languages, customLanguageFiles } = config.bundle.windows.nsis;
+    expect([...languages].sort()).toEqual(
+      LOCALES.filter((l) => l !== 'fil')
+        .map((l) => NSIS[l])
+        .sort(),
+    );
+    // Tauri brings no words of its own for these two.
+    const keys = (file: string) =>
+      [...readFileSync(`src-tauri/${file}`, 'utf8').matchAll(/^LangString (\w+) /gm)].map(
+        (m) => m[1],
+      );
+    const thai = keys(customLanguageFiles.Thai!);
+    expect(thai).toHaveLength(21);
+    expect(keys(customLanguageFiles.Indonesian!)).toEqual(thai);
+  });
+
+  it('name all three sites, and ask for a macOS that can draw the colors', () => {
+    const { shortDescription, longDescription, macOS } = config.bundle;
+    for (const text of [shortDescription, longDescription])
+      for (const site of ['Pawchive', 'Kemono', 'Coomer']) expect(text).toContain(site);
+    // Safari 16.2 draws color-mix(); macOS 10.15 stops before it.
+    expect(Number(macOS.minimumSystemVersion.split('.')[0])).toBeGreaterThanOrEqual(11);
   });
 });

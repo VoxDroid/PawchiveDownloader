@@ -13,6 +13,7 @@
   import type { LinkListing } from '../../lib/types';
   import { app, fmt, isAndroid, t } from '../../ui/state/app.svelte';
   import { describeError } from '../../ui/state/errors';
+  import type { JobSize } from '../../ui/state/largeJob.svelte';
   import Button from '../../ui/components/Button.svelte';
   import Checkbox from '../../ui/components/Checkbox.svelte';
   import Empty from '../../ui/components/Empty.svelte';
@@ -29,6 +30,8 @@
     opened: string | null;
     title: string | null;
     folder: string | null;
+    /** How much that is, as far as the host says. */
+    size: JobSize;
   }
 
   interface Props {
@@ -117,6 +120,7 @@
       opened: listing!.opened,
       title: listing!.title,
       folder,
+      size: { files: chosen.length, bytes: size },
     });
     busy = false;
   }
