@@ -3559,6 +3559,16 @@ impl Engine {
                 .ok_or_else(|| FetchError::Disk(format!("no free name for {name}")))?;
             used.insert(fold(&relative));
             if theirs_stays {
+                // Noted, so that the link is looked at again once it is gone.
+                let at = folder.join(&relative);
+                let size = f.size.unwrap_or(0);
+                let noted = ident.as_deref().map(|file| {
+                    self.store
+                        .record_kept(&post, link, file, &at, size, now_ms())
+                });
+                if let Some(Err(e)) = noted {
+                    self.log.warn("Could not remember an outside file", Some(e));
+                }
                 exist += 1;
                 self.tell_file(me, i, FileState::Exists, None);
                 continue;
@@ -8775,6 +8785,36 @@ mod tests {
         rig.core.engine.state.lock().jobs[2].created_at = now_ms() + 1000;
         assert_eq!(save_of(&rig, "3", files()).await, "done 7");
         assert!(there(&rig, "A/p3/Links/b.zip"));
+    }
+
+    /// A file left out because another has its name is not had: once that one
+    /// is gone the link is looked at again, and it is never taken for it.
+    #[tokio::test]
+    async fn a_link_with_a_name_in_the_way_is_looked_at_again_once_it_is_free() {
+        let rig = rig().await;
+        rig.serve("/1", b"fetched").await;
+        rig.core.settings.write().conflict_action = ConflictAction::Skip;
+        let store = &rig.core.store;
+        let other = rig.out().join("A/Links/a.txt");
+        put(&other, b"else");
+        store.own(&other, "patreon:7:1").unwrap();
+        // (What else is noted there stays.)
+        store
+            .record_outside("patreon:7:9", "l", "Mega:old", &other, 4, 1)
+            .unwrap();
+        let mut file = shared(&rig, "a.txt", "1", "/1");
+        file.size = Some(7);
+        let link = "https://mega.nz/folder/x#k".to_string();
+        let through = || store.outside_complete("patreon:7:1", &[&link], "", 0);
+        assert_eq!(save(&rig, vec![file.clone()]).await, "skipped Exists");
+        assert!(through());
+        assert!(store.outside_places("Mega:1").is_empty());
+        assert_eq!(store.outside_places("Mega:old").len(), 1);
+        std::fs::remove_file(&other).unwrap();
+        assert!(!through());
+        assert_eq!(save(&rig, vec![file]).await, "done 7");
+        assert_eq!(std::fs::read(&other).unwrap(), b"fetched");
+        assert!(through());
     }
 
     /// Of a Dropbox or plain link no size is told: asked for again, or to be

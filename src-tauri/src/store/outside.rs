@@ -10,6 +10,10 @@
 //! and not to be asked about again; its path is empty. Its `mark` stands for
 //! the filters or picks that left files out (empty when none were), and
 //! `until` is when to look again after all (0: not by itself).
+//!
+//! One whose `file` starts with `kept:` says that a file of the link was not
+//! fetched because another has its name, the one at its path. It is no place
+//! the file is at, only why the link is looked at again once that is gone.
 
 use std::path::Path;
 
@@ -60,6 +64,21 @@ impl Store {
         self.put_outside(post, file, &path, size, at, "", 0, &link_row(link))
     }
 
+    /// Notes that a file of a post's link was left out because another file
+    /// has its name, at `path`. What is noted there stays.
+    pub fn record_kept(
+        &self,
+        post: &str,
+        link: &str,
+        file: &str,
+        path: &Path,
+        size: u64,
+        at: i64,
+    ) -> Result<()> {
+        let (file, path) = (format!("kept:{file}"), native(&path.to_string_lossy()));
+        self.put_outside(post, &file, &path, size, at, "", 0, &link_row(link))
+    }
+
     /// The other files that are noted as saved at `path`.
     pub fn others_at(&self, path: &Path, file: &str) -> Vec<String> {
         let noted = self.noted_at(path, file).into_iter();
@@ -70,7 +89,8 @@ impl Store {
     fn noted_at(&self, path: &Path, file: &str) -> Vec<(String, String)> {
         let path = native(&path.to_string_lossy());
         let conn = self.conn.lock();
-        let sql = "SELECT file, path FROM outside WHERE path = ?1 COLLATE NOCASE AND file <> ?2";
+        let sql = "SELECT file, path FROM outside WHERE path = ?1 COLLATE NOCASE AND file <> ?2
+                   AND file NOT LIKE 'kept:%'";
         // (The path matched as text: it can be read.)
         let row = |r: &rusqlite::Row| {
             let noted = r.get::<_, String>(1).unwrap_or_default();
