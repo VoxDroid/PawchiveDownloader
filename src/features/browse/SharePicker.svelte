@@ -151,7 +151,7 @@
       <p class="note"><Icon name="info" />{t('share.noSizes')}</p>
     {/if}
     <div class="tools">
-      <span class="mono-num">
+      <span class="count mono-num">
         {t('post.selected', { count: chosen.length, total: files.length })}
         {#if size}<span class="faint">{fmt.bytes(size)}</span>{/if}
       </span>
@@ -212,6 +212,7 @@
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     min-width: 0;
+    container-type: inline-size;
   }
   .loading {
     display: flex;
@@ -310,7 +311,34 @@
   }
   .folder {
     display: inline-block;
-    max-width: min(60vw, 320px);
+    max-width: min(80vw, 320px);
     vertical-align: bottom;
+  }
+  /* Little room: the count above its buttons, and why a file is left out
+     below its name instead of in place of it. */
+  @container (max-width: 520px) {
+    .tools {
+      margin-inline-start: 4px;
+    }
+    .count {
+      flex: 1 0 100%;
+    }
+    .spacer {
+      display: none;
+    }
+    .file {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      gap: 0 12px;
+      align-content: center;
+    }
+    .size {
+      grid-area: 1 / 2 / span 2;
+    }
+    .filtered {
+      grid-area: 2 / 1;
+      padding-inline-start: 29px;
+      line-height: 1.2;
+    }
   }
 </style>
