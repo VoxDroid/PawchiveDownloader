@@ -711,6 +711,7 @@
   "about.privacyBody": "Tanpa akun, pelacakan, atau analitik. Setelan, riwayat, dan log Anda tetap ada di folder aplikasi di komputer ini. Aplikasi hanya tersambung ke Pawchive, Kemono, dan Coomer, ke penyedia file dari tautan yang Anda unduh, ke huggingface.co saat Anda menekan Dapatkan untuk sebuah pengaya, dan, jika diaktifkan, ke GitHub untuk memeriksa pembaruan.",
   "about.sitesTitle": "Kemono dan Coomer saat ini",
   "about.sitesBody": "Kemono tidak punya postingan baru sejak April 2026 dan Coomer sejak Oktober 2025, dan server berkasnya sering tidak menjawab. Unduhan dari keduanya bisa gagal atau hanya menghasilkan gambar yang lebih kecil (per Desember 2026).",
+  "about.licenses": "Lisensi komponen yang kami pakai",
   "about.credits": "Font: JetBrains Mono Nerd Font, Noto Sans CJK (SIL Open Font License 1.1). Dibuat dengan Tauri, Rust, dan Svelte.",
   "about.updates": "Pembaruan",
   "about.updatesBody": "Cari versi yang lebih baru.",

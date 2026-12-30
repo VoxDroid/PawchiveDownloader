@@ -767,6 +767,7 @@
   "about.privacyBody": "Nessun account, tracciamento o statistica sull'uso. Le impostazioni, la cronologia e i log restano nella cartella dell'app su questo computer. L'app si connette solo a Pawchive, Kemono e Coomer, ai siti che ospitano i file dei link che scarichi, a huggingface.co quando premi Ottieni per un componente aggiuntivo e, se attivato, a GitHub per cercare aggiornamenti.",
   "about.sitesTitle": "Kemono e Coomer oggi",
   "about.sitesBody": "Kemono non ha nuovi post da aprile 2026 e Coomer da ottobre 2025, e i loro server dei file spesso non rispondono. I download da questi due possono fallire o dare solo immagini più piccole (a dicembre 2026).",
+  "about.licenses": "Licenze dei componenti che usiamo",
   "about.credits": "Font: JetBrains Mono Nerd Font, Noto Sans CJK (SIL Open Font License 1.1). Realizzato con Tauri, Rust e Svelte.",
   "about.updates": "Aggiornamenti",
   "about.updatesBody": "Cerca una versione più recente.",

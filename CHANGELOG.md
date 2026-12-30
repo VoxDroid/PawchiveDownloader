@@ -70,6 +70,9 @@ All notable changes to Pawchive Downloader. The format follows
 - The Windows setup speaks Indonesian and Thai, too. The Linux app brings letters for
   Thai, Arabic, Hebrew and Hindi.
 - On macOS, shortcuts show Cmd, and texts speak of the menu bar.
+- About lists the licenses of the parts inside the app.
+- About and Help say that Kemono and Coomer have had no new posts for a long time
+  and that their file servers often do not answer.
 
 ### Fixed
 

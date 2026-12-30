@@ -767,6 +767,7 @@
   "about.privacyBody": "Keine Konten, kein Tracking, keine Analysen. Einstellungen, Verlauf und Protokolle bleiben im Ordner der App auf diesem Computer. Verbindungen gibt es nur zu Pawchive, Kemono und Coomer, zu den Hostern der Links, die du herunterlädst, zu huggingface.co, wenn du für ein Add-on auf Holen drückst, und, falls aktiviert, zu GitHub für die Update-Prüfung.",
   "about.sitesTitle": "Kemono und Coomer zurzeit",
   "about.sitesBody": "Kemono hat seit April 2026 keine neuen Beiträge, Coomer keine seit Oktober 2025, und ihre Dateiserver antworten oft nicht. Downloads von diesen beiden können fehlschlagen oder nur kleinere Bilder liefern (Stand Dezember 2026).",
+  "about.licenses": "Lizenzen der verwendeten Bausteine",
   "about.credits": "Schriften: JetBrains Mono Nerd Font, Noto Sans CJK (SIL Open Font License 1.1). Gebaut mit Tauri, Rust und Svelte.",
   "about.updates": "Updates",
   "about.updatesBody": "Nach einer neueren Version suchen.",

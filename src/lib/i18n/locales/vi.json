@@ -706,6 +706,7 @@
   "about.privacyBody": "Không tài khoản, không theo dõi, không thu thập số liệu. Cài đặt, lịch sử và nhật ký nằm trong thư mục của ứng dụng trên máy tính này. Ứng dụng chỉ kết nối đến Pawchive, Kemono và Coomer, đến máy chủ tệp của các liên kết được tải, đến huggingface.co khi bạn bấm Tải về cho một tiện ích và, nếu bật, đến GitHub để kiểm tra cập nhật.",
   "about.sitesTitle": "Kemono và Coomer hiện nay",
   "about.sitesBody": "Kemono không có bài mới từ tháng 4 năm 2026, Coomer từ tháng 10 năm 2025, và máy chủ tệp của họ thường không trả lời. Tải từ hai trang này có thể thất bại hoặc chỉ được ảnh nhỏ hơn (tính đến tháng 12 năm 2026).",
+  "about.licenses": "Giấy phép của các thành phần được dùng",
   "about.credits": "Phông chữ: JetBrains Mono Nerd Font, Noto Sans CJK (SIL Open Font License 1.1). Xây dựng bằng Tauri, Rust và Svelte.",
   "about.updates": "Cập nhật",
   "about.updatesBody": "Tìm phiên bản mới hơn.",

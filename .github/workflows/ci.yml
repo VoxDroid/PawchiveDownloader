@@ -38,6 +38,8 @@ jobs:
         run: pnpm typecheck
       - name: Translations
         run: pnpm lint:locales
+      - name: Licenses of the parts
+        run: pnpm lint:licenses
 
   frontend:
     name: Interface tests (${{ matrix.os }})

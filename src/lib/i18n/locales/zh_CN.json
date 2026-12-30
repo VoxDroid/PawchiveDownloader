@@ -706,6 +706,7 @@
   "about.privacyBody": "没有账户、跟踪或统计分析。设置、历史记录和日志都保存在这台电脑上的应用文件夹中。只会连接 Pawchive、Kemono、Coomer、你所下载链接的网盘、为插件按下“获取”时的 huggingface.co，以及在开启时用于检查更新的 GitHub。",
   "about.sitesTitle": "Kemono 和 Coomer 现状",
   "about.sitesBody": "Kemono 自 2026 年 4 月起、Coomer 自 2025 年 10 月起没有新帖子，它们的文件服务器经常没有响应。从这两个站点下载可能会失败，或者只能得到较小的图片（截至 2026 年 12 月）。",
+  "about.licenses": "所用组件的许可证",
   "about.credits": "字体：JetBrains Mono Nerd Font, Noto Sans CJK（SIL Open Font License 1.1）。使用 Tauri、Rust 和 Svelte 构建。",
   "about.updates": "更新",
   "about.updatesBody": "检查是否有新版本。",

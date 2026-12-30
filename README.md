@@ -351,6 +351,7 @@ pnpm app:dev        # run the app with hot reload
 pnpm dev            # only the interface, in a browser, on demo data
 pnpm check          # lint, format, types, translations, interface tests
 pnpm test:rust      # Rust unit and integration tests
+pnpm licenses       # write the list of parts and their licenses (after a dependency changes)
 pnpm test:rust:coverage  # the same, and all of the code must be reached (Windows)
 pnpm test:e2e       # interface tests in a browser (Playwright)
 pnpm test:coverage  # interface tests that must reach every line and branch
@@ -397,7 +398,7 @@ src/                  Svelte 5 interface
   ui/                 components, layout, theme, hand-drawn looks, state
   lib/                bridge to Rust, demo backend, translations, helpers
 tests/                Vitest unit and component tests, Playwright UI tests
-scripts/              font subsetting, app icon rendering, translations, screenshots
+scripts/              font subsetting, app icon rendering, translations, license list, screenshots
 docs/                 architecture, extension bridge, translating, screenshots
 ```
 
@@ -420,4 +421,4 @@ This project is not affiliated with Pawchive. Creators rely on their supporters:
 
 ## License
 
-[MIT](LICENSE) © VoxDroid
+[MIT](LICENSE) © VoxDroid. The app's About page lists the licenses of the parts inside it.
