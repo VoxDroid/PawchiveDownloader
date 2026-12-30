@@ -189,7 +189,7 @@ impl Watcher {
                     return Ok(false);
                 }
                 if let Some(at) = at {
-                    let removed = self.removed()?.get(&entry.key).copied();
+                    let removed = self.removed()?.0.get(&entry.key).copied();
                     if removed.is_some_and(|removed| removed > at) {
                         return Ok(false);
                     }
@@ -265,15 +265,23 @@ impl Watcher {
 
     /// The entries kept aside, without those kept long enough.
     fn kept(&self) -> Result<Vec<Kept>, String> {
-        let list: Option<Vec<serde_json::Value>> = self.store.read_value(KEPT_KEY)?;
+        Ok(self.all_kept()?.0)
+    }
+
+    /// Like `kept`, and whether the library holds more than those.
+    fn all_kept(&self) -> Result<(Vec<Kept>, bool), String> {
+        let all: Option<Vec<serde_json::Value>> = self.store.read_value(KEPT_KEY)?;
+        let all = all.unwrap_or_default();
+        let count = all.len();
         let now = now_ms();
         // One that cannot be read must not lose the others.
-        Ok(list
-            .unwrap_or_default()
+        let kept: Vec<Kept> = all
             .into_iter()
             .filter_map(|v| serde_json::from_value::<Kept>(v).ok())
             .filter(|k| now - k.at < KEPT_MS)
-            .collect())
+            .collect();
+        let more = count > kept.len();
+        Ok((kept, more))
     }
 
     fn forget(&self, keys: &[String]) -> Result<(), String> {
@@ -286,20 +294,23 @@ impl Watcher {
         Ok(())
     }
 
-    /// When each was taken off the list, without those noted long enough.
-    fn removed(&self) -> Result<BTreeMap<String, i64>, String> {
-        let noted: Option<BTreeMap<String, i64>> = self.store.read_value(REMOVED_KEY)?;
-        let mut noted = noted.unwrap_or_default();
+    /// When each was taken off the list, without those noted long enough; and
+    /// whether the library holds more than those.
+    fn removed(&self) -> Result<(BTreeMap<String, i64>, bool), String> {
+        let all: Option<BTreeMap<String, i64>> = self.store.read_value(REMOVED_KEY)?;
+        let mut noted = all.unwrap_or_default();
+        let count = noted.len();
         let now = now_ms();
         // (Noted at a time still to come: the clock was wrong then.)
         noted.retain(|_, at| (0..REMOVED_MS).contains(&(now - *at)));
-        Ok(noted)
+        let more = count > noted.len();
+        Ok((noted, more))
     }
 
     /// Notes that these were taken off the list, by a choice made at `at`.
     /// Call under the edit lock.
     pub(crate) fn note_removed(&self, keys: &[String], at: i64) -> Result<(), String> {
-        let mut noted = self.removed()?;
+        let mut noted = self.removed()?.0;
         noted.extend(keys.iter().map(|k| (k.clone(), at)));
         self.store.set(REMOVED_KEY, &noted)
     }
@@ -307,14 +318,12 @@ impl Watcher {
     /// Takes out of the library what was kept or noted long enough.
     fn tidy(&self) -> Result<(), String> {
         let _guard = self.edit.lock();
-        let kept = self.kept()?;
-        let all: Option<Vec<serde_json::Value>> = self.store.read_value(KEPT_KEY)?;
-        if all.is_some_and(|all| all.len() > kept.len()) {
+        let (kept, more) = self.all_kept()?;
+        if more {
             self.store.set(KEPT_KEY, &kept)?;
         }
-        let noted = self.removed()?;
-        let all: Option<BTreeMap<String, i64>> = self.store.read_value(REMOVED_KEY)?;
-        if all.is_some_and(|all| all.len() > noted.len()) {
+        let (noted, more) = self.removed()?;
+        if more {
             self.store.set(REMOVED_KEY, &noted)?;
         }
         Ok(())
@@ -774,6 +783,67 @@ mod tests {
         store.break_reads("kv", false);
         assert_eq!(watcher.add("patreon", "7", None, "Aster"), Ok(true));
         assert!(watcher.list().iter().all(|e| e.auto_download));
+    }
+
+    /// Each of the two notes can fail by itself: what is asked then fails with
+    /// it, or goes on where the note only helps.
+    #[test]
+    fn a_note_that_cannot_be_read_or_kept_is_said() {
+        let rig = rig();
+        let watcher = &rig.core.watcher;
+        let store = &rig.core.store;
+        let add = |id: &str| watcher.add_chosen("patreon", id, None, "Aster", Some(5));
+        let spoil = |key: &str| {
+            store.set(key, &0).unwrap();
+            store.sql(&format!("UPDATE kv SET value = X'00' WHERE key = '{key}'"));
+        };
+        let mend = |key: &str| store.sql(&format!("DELETE FROM kv WHERE key = '{key}'"));
+        assert_eq!(add("7"), Ok(true));
+
+        spoil("watch.removed");
+        assert!(add("8").is_err());
+        assert!(watcher.set_aside("patreon:7", None).is_err());
+        assert_eq!(watcher.list().len(), 1);
+        assert!(watcher.tidy().is_err());
+        mend("watch.removed");
+
+        spoil("watch.kept");
+        assert!(watcher.tidy().is_err());
+        // Taken off for good all the same.
+        assert_eq!(watcher.remove(&["patreon:7".into()]), Ok(()));
+        assert!(watcher.list().is_empty());
+        mend("watch.kept");
+
+        // What is over cannot be taken out: first one, then the other.
+        assert_eq!(add("9"), Ok(true));
+        let aside = |at: i64| {
+            let entry = &watcher.list()[0];
+            serde_json::json!([{ "at": at, "entry": entry }])
+        };
+        let writes = |fail: bool| match fail {
+            true => store.refuse("kv"),
+            false => store.sql(
+                "DROP TRIGGER no_INSERT_kv; DROP TRIGGER no_UPDATE_kv; DROP TRIGGER no_DELETE_kv",
+            ),
+        };
+        for (key, old) in [
+            ("watch.kept", aside(1)),
+            ("watch.removed", serde_json::json!({ "patreon:8": 1 })),
+        ] {
+            store.set(key, &old).unwrap();
+            writes(true);
+            assert!(watcher.tidy().is_err());
+            writes(false);
+            assert_eq!(watcher.tidy(), Ok(()));
+        }
+
+        // Taken off for good, though what was kept of it stays for now.
+        store
+            .set("watch.kept", &aside(crate::jobs::engine::now_ms()))
+            .unwrap();
+        writes(true);
+        assert_eq!(watcher.remove(&["patreon:9".into()]), Ok(()));
+        assert!(watcher.list().is_empty());
     }
 
     /// A change can wait in the browser for weeks: what was done here since
