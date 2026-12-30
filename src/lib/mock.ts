@@ -1516,8 +1516,10 @@ export function createMockBackend(): Backend {
     set_watch_auto: ({ key, on }) => {
       watch = watch.map((w) => (w.key === key ? { ...w, autoDownload: Boolean(on) } : w));
     },
-    mark_watch_seen: ({ key }) => {
-      watch = watch.map((w) => (!key || w.key === key ? { ...w, newPosts: [] } : w));
+    mark_watch_seen: ({ key, ids }) => {
+      const gone = ids as string[] | null | undefined;
+      const left = (w: WatchEntry) => (gone ? w.newPosts.filter((p) => !gone.includes(p.id)) : []);
+      watch = watch.map((w) => (!key || w.key === key ? { ...w, newPosts: left(w) } : w));
       emit('watch', {
         newCount: watch.reduce((n, w) => n + w.newPosts.length, 0),
         checking: false,

@@ -556,12 +556,12 @@
   open={asking !== null}
   title={asking?.what === 'seen'
     ? t('watch.markAllTitle', { count: asking.posts })
-    : t('watch.downloadAllTitle', { count: asking?.posts ?? 0 })}
+    : t('watch.downloadAllTitle', { count: Number(asking?.posts) })}
   confirmLabel={asking?.what === 'seen' ? t('watch.markAllSeen') : t('watch.downloadAllNew')}
   onconfirm={() => doAll(asking!)}
   oncancel={() => (asking = null)}
 >
-  <p>{t('watch.allFrom', { count: asking?.creators ?? 0 })}</p>
+  <p>{t('watch.allFrom', { count: Number(asking?.creators) })}</p>
   <p>{asking?.what === 'seen' ? t('watch.markAllBody') : t('watch.downloadAllBody')}</p>
 </Dialog>
 

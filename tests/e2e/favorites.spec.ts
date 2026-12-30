@@ -324,25 +324,34 @@ test('a creator is watched from the list, and a starred post watches its creator
   await expect(brush.getByRole('button', { name: 'Watch Lumen Studio' })).toBeVisible();
 });
 
-test('a starred post without its creator name is watched under the name', async ({ page }) => {
-  const nameless = {
-    key: 'p:patreon:777001:2',
-    kind: 'post',
-    service: 'patreon',
-    creatorId: '777001',
-    postId: '2',
-    title: 'Sketches',
-    creatorName: null,
-    note: '',
-    addedAt: 0,
-    lastDownloadedAt: null,
-  };
-  await answer(page, { list_favorites: { value: [nameless] } });
-  await page.reload();
-  await row(page, 'Sketches').getByRole('button', { name: 'Watch 777001' }).click();
-  await expect(toast(page, 'Watching Lumen Studio')).toBeVisible();
-  expect(await last(page, 'add_watch')).toMatchObject({ name: 'Lumen Studio' });
-});
+for (const [found, name] of [
+  [true, 'Lumen Studio'],
+  [false, '777001'],
+] as const) {
+  const under = found ? 'the name' : 'its number, without an answer';
+  test(`a starred post without its creator name is watched under ${under}`, async ({ page }) => {
+    const nameless = {
+      key: 'p:patreon:777001:2',
+      kind: 'post',
+      service: 'patreon',
+      creatorId: '777001',
+      postId: '2',
+      title: 'Sketches',
+      creatorName: null,
+      note: '',
+      addedAt: 0,
+      lastDownloadedAt: null,
+    };
+    await answer(page, {
+      list_favorites: { value: [nameless] },
+      ...(found ? {} : { get_creator: { fail: 'timed out' } }),
+    });
+    await page.reload();
+    await row(page, 'Sketches').getByRole('button', { name: 'Watch 777001' }).click();
+    await expect(toast(page, `Watching ${name}`)).toBeVisible();
+    expect(await last(page, 'add_watch')).toMatchObject({ name });
+  });
+}
 
 test('a star on a tag keeps to the tag', async ({ page }) => {
   await linkField(page).fill(`${SITE}/patreon/user/777001?tag=ink`);
@@ -362,4 +371,14 @@ test('a star on a tag keeps to the tag', async ({ page }) => {
   await linkField(page).fill(`${SITE}/patreon/user/777001?tag=Ink`);
   await add(page).click();
   await expect(toast(page, 'already')).toBeVisible();
+});
+
+test('a star on a Discord channel keeps it by its name', async ({ page }) => {
+  const channels = [{ id: '11', name: 'art' }];
+  const creator = { id: '9', service: 'discord@kemono', name: 'Den', channels };
+  await answer(page, { get_creator: { value: { creator, watched: false, favorite: false } } });
+  await linkField(page).fill('https://kemono.cr/discord/server/9/11');
+  await add(page).click();
+  await expect(toast(page, 'Added 1 favorite')).toBeVisible();
+  expect(await last(page, 'add_favorite')).toMatchObject({ input: { tag: 'art' } });
 });

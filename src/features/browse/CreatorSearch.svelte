@@ -111,7 +111,8 @@
 
   const keyOf = (c: CreatorHit) => `${c.service}:${c.id}`;
   /** Without those hidden since they were found. */
-  const shown = $derived(result?.creators.filter((c) => !isHidden(c.service, c.id)) ?? []);
+  // (Both are read only once there is a result.)
+  const shown = $derived(result!.creators.filter((c) => !isHidden(c.service, c.id)));
 
   async function loadMore() {
     const id = run;
@@ -163,7 +164,7 @@
     refreshing = false;
   }
 
-  const left = $derived(result ? Math.max(0, result.total - result.creators.length) : 0);
+  const left = $derived(Math.max(0, result!.total - result!.creators.length));
 
   function open(c: CreatorHit) {
     openLink(c.url);

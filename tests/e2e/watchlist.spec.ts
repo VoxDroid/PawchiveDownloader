@@ -703,6 +703,7 @@ test('single new posts are picked to download or to mark as seen', async ({ page
   await expect(toast(page, 'The folder does not take files.')).toBeVisible();
   await usual(page, 'mark_watch_seen');
   await mark.click();
+  await expect(aster.getByRole('listitem')).toHaveCount(1);
   await expect
     .poll(() => last(page, 'mark_watch_seen'))
     .toEqual({

@@ -1,5 +1,4 @@
 <script lang="ts">
-  import Button from '../../ui/components/Button.svelte';
   import IconButton from '../../ui/components/IconButton.svelte';
   import { t } from '../../ui/state/app.svelte';
   import { isDiscord, withTag } from '../../lib/urls';
@@ -11,8 +10,6 @@
     watched,
     favorite,
     onchange,
-    /** The watch button says what it does, where there is room for words. */
-    worded = false,
     /** A post page has a star of its own: the creator's is another sign. */
     post = false,
   }: {
@@ -20,7 +17,6 @@
     watched: boolean;
     favorite: boolean;
     onchange: (next: { watched: boolean; favorite: boolean }) => void;
-    worded?: boolean;
     post?: boolean;
   } = $props();
 
@@ -49,24 +45,12 @@
 <span class="follow">
   <!-- A whole server of Discord cannot be watched, only a channel. -->
   {#if who.tag || !isDiscord(who.service)}
-    {#if worded}
-      <Button
-        size="sm"
-        variant={watched ? 'subtle' : 'secondary'}
-        icon={watched ? 'bellRing' : 'bell'}
-        title={watchLabel}
-        onclick={watch}
-      >
-        {t(watched ? 'creator.watching' : 'creator.watch')}
-      </Button>
-    {:else}
-      <IconButton
-        icon={watched ? 'bellRing' : 'bell'}
-        active={watched}
-        label={watchLabel}
-        onclick={watch}
-      />
-    {/if}
+    <IconButton
+      icon={watched ? 'bellRing' : 'bell'}
+      active={watched}
+      label={watchLabel}
+      onclick={watch}
+    />
   {/if}
   <IconButton
     icon={post ? 'account' : favorite ? 'star' : 'starOutline'}

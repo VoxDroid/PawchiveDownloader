@@ -1,5 +1,6 @@
 import { expect, test, type Page } from './test';
 import { answer, calls, emit, late, pick, usual, menu } from './demo';
+import { clickTwice } from './pages';
 import { DEFAULT_SETTINGS } from '../../src/lib/types';
 
 const CREATOR = 'https://pawchive.pw/patreon/user/48151623';
@@ -1065,10 +1066,14 @@ test.describe('the creator search', () => {
   });
 
   test('shows the results when the lists of the app cannot be read', async ({ page }) => {
-    await search(page, 'aster', {
+    await page.goto('/');
+    await expect(page.locator('.linkbar input')).toBeVisible();
+    await answer(page, {
       list_watch: { fail: 'database is locked' },
       list_hidden: { fail: 'database is locked' },
     });
+    await page.locator('.linkbar input').fill('aster');
+    await page.locator('.linkbar input').press('Enter');
     await expect(results(page).getByRole('button', { name: 'Watch Aster Vale' })).toBeVisible();
   });
 
@@ -1078,10 +1083,12 @@ test.describe('the creator search', () => {
     await expect(rows.first()).toBeVisible();
     const count = await rows.count();
     const moss = rows.filter({ hasText: 'Moss and Marrow' });
-    await moss.getByRole('button', { name: 'Add Moss and Marrow to favorites' }).click();
+    // A second press while the first is under way does nothing.
+    await clickTwice(moss.getByRole('button', { name: 'Add Moss and Marrow to favorites' }));
     await expect(
       moss.getByRole('button', { name: 'Remove Moss and Marrow from favorites' }),
     ).toBeVisible();
+    expect((await calls(page, 'add_favorite')).length).toBe(1);
     expect((await calls(page, 'add_favorite')).at(-1)).toMatchObject({
       input: { creatorId: '90210', title: 'Moss and Marrow' },
     });
@@ -1097,9 +1104,14 @@ test.describe('the creator search', () => {
       .getByRole('button', { name: 'Remove' })
       .click();
     await expect(quiet.getByRole('button', { name: 'Watch Aster Vale' })).toBeVisible();
+    await clickTwice(quiet.getByRole('button', { name: 'Watch Aster Vale' }));
+    await expect(quiet.getByRole('button', { name: 'Stop watching Aster Vale' })).toBeVisible();
+    expect((await calls(page, 'add_watch')).length).toBe(1);
     await answer(page, { add_favorite: { fail: 'the disk is full' } });
     await moss.getByRole('button', { name: 'Add Moss and Marrow to favorites' }).click();
     await expect(page.locator('.toast.error')).toContainText('The disk is full.');
+    await page.locator('.toast.error .close').click();
+    await expect(page.locator('.toast.error')).toHaveCount(0);
 
     await moss.getByRole('button', { name: 'Hide Moss and Marrow from lists' }).click();
     await expect(rows).toHaveCount(count - 1);
@@ -1109,6 +1121,7 @@ test.describe('the creator search', () => {
     await expect(rows).toHaveCount(count);
     await answer(page, { hide_creator: { fail: 'the disk is full' } });
     await moss.getByRole('button', { name: 'Hide Moss and Marrow from lists' }).click();
+    await expect(page.locator('.toast.error')).toContainText('The disk is full.');
     await expect(rows).toHaveCount(count);
   });
 
@@ -1389,4 +1402,15 @@ test.describe('hidden creators', () => {
     await asked.getByRole('button', { name: 'Remove' }).click();
     await expect(page.getByRole('button', { name: 'Add to favorites' })).toBeVisible();
   });
+});
+
+test('a star on a tag page is of that tag', async ({ page }) => {
+  await show(page);
+  await page.locator('.linkbar input').fill(`${CREATOR}?tag=ink`);
+  await page.locator('.linkbar input').press('Enter');
+  await expect(page.locator('.tagged')).toBeVisible();
+  const view = page.locator('.view:not([hidden])');
+  await view.getByRole('button', { name: 'Add to favorites' }).click();
+  await expect(view.getByRole('button', { name: 'Remove from favorites' })).toBeVisible();
+  expect((await calls(page, 'add_favorite')).at(-1)).toMatchObject({ input: { tag: 'ink' } });
 });

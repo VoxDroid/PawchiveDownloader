@@ -752,5 +752,6 @@ test('the creator of a post can be watched, starred and hidden from there', asyn
   await expect(page.getByRole('button', { name: 'Stop watching 48151623' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Remove 48151623 from favorites' })).toBeVisible();
   await page.getByRole('button', { name: 'Hide 48151623 from lists' }).click();
-  await expect(page.getByRole('button', { name: 'Show 48151623 in lists again' })).toBeVisible();
+  await page.getByRole('button', { name: 'Show 48151623 in lists again' }).click();
+  await expect(page.getByRole('button', { name: 'Hide 48151623 from lists' })).toBeVisible();
 });
