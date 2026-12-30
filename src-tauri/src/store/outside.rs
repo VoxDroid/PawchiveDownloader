@@ -159,6 +159,17 @@ impl Store {
         found.unwrap_or_default()
     }
 
+    /// Whether a file noted of any link of a post is not there any more.
+    pub fn lost_outside(&self, post: &str) -> bool {
+        let conn = self.conn.lock();
+        let sql = "SELECT path FROM outside WHERE post = ?1 AND path <> ''";
+        let lost = conn.prepare_cached(sql).and_then(|mut s| {
+            let mut rows = s.query_map([post], |r| r.get::<_, String>(0))?;
+            Ok(rows.any(|path| path.is_ok_and(|p| !is_there(Path::new(&p)))))
+        });
+        lost.unwrap_or(false)
+    }
+
     /// Takes back what was noted of a link: it is being looked at anew.
     pub fn forget_link(&self, post: &str, link: &str) -> Result<()> {
         self.conn

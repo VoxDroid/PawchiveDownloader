@@ -2204,7 +2204,8 @@ impl Engine {
 
     /// Adds the links to file hosts and the passwords in a post's comments to
     /// those of the post, when asked for. A post that was downloaded before is
-    /// not looked at again.
+    /// not looked at again, unless a file of its links is gone: the link, or
+    /// its password, may be in the comments.
     async fn with_comment_links(
         &self,
         mut post: Post,
@@ -2213,7 +2214,11 @@ impl Engine {
     ) -> Result<Post, ApiError> {
         let key = post_key(&post.service, &post.creator_id, &post.id);
         let again = options.mode == DownloadMode::Links || !options.skip_downloaded;
-        if !options.comment_links || !again && !self.store.known_posts(&[key]).is_empty() {
+        let had = |key: &String| {
+            let keys = std::slice::from_ref(key);
+            !self.store.known_posts(keys).is_empty() && !self.store.lost_outside(key)
+        };
+        if !options.comment_links || !again && had(&key) {
             return Ok(post);
         }
         let comments = self
@@ -10887,6 +10892,39 @@ mod tests {
         let is_link =
             |i: &&Item| matches!(&i.kind, ItemKind::External { url, .. } if url.ends_with("/xyz"));
         assert_eq!(job.items.iter().filter(is_link).count(), 1);
+    }
+
+    /// The link to a deleted file may be in the comments only, so they are
+    /// read again for a downloaded post that lost a file of its links.
+    #[tokio::test]
+    async fn comments_are_read_again_for_a_post_that_lost_a_file_of_a_link() {
+        let rig = rig().await;
+        let link = "https://pixeldrain.com/u/xyz";
+        rig.on(
+            "/api/v1/patreon/user/7/post/1/comments",
+            ResponseTemplate::new(200).set_body_json(json!([{ "id": "c", "content": link }])),
+        )
+        .await;
+        let store = &rig.core.store;
+        store.record_post("patreon:7:1", "One", 1).unwrap();
+        let file = rig.out().join("a.png");
+        put(&file, b"a");
+        store
+            .record_outside("patreon:7:1", link, "Pixeldrain:xyz", &file, 1, 1)
+            .unwrap();
+        let mut options = options_of(&rig.core);
+        options.comment_links = true;
+        let links = || async {
+            let cancel = CancellationToken::new();
+            let post = post("7", "1", "One");
+            let read = rig.core.engine.with_comment_links(post, &options, &cancel);
+            read.await.unwrap().links
+        };
+        // All there: nothing is asked.
+        assert!(links().await.is_empty());
+        assert!(rig.server.received_requests().await.unwrap().is_empty());
+        std::fs::remove_file(&file).unwrap();
+        assert_eq!(links().await, [link]);
     }
 
     #[test]
