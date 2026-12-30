@@ -37,7 +37,8 @@ All notable changes to Pawchive Downloader. The format follows
 - A folder linked under many posts was downloaded once for each. It is fetched once
   now, a file you deleted is fetched again, and a backup carries that record along.
   Links you downloaded before this version are looked at once more, to note their
-  files. A link that cannot work is not asked about with every download.
+  files, and one you have moved away is downloaded again. A link that cannot work
+  is not asked about with every download.
 - Links only a web browser can open (GoFile, MediaFire folders and others) were left
   out without a word. A download lists them now, and the post page no longer offers to
   download them.
