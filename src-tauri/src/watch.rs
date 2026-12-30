@@ -176,9 +176,12 @@ impl Watcher {
         if tag.is_none() && is_discord(service) {
             return Ok(false);
         }
-        let entry = WatchEntry::new(service, creator_id, tag, name, now_ms());
+        let now = now_ms();
         // (A time that is still to come says nothing.)
-        let at = at.filter(|&at| at <= entry.added_at);
+        let at = at.filter(|&at| at <= now);
+        // From when it was chosen, not from when it arrives: a stop chosen in
+        // between is the newer choice.
+        let entry = WatchEntry::new(service, creator_id, tag, name, at.unwrap_or(now));
         let keys = [entry.key.clone()];
         self.update_then(
             |entries| {
@@ -195,7 +198,7 @@ impl Watcher {
                 // take its place.
                 let kept = self.kept()?.into_iter().find(|k| k.entry.key == entry.key);
                 entries.push(match kept {
-                    // Put on the list now, as far as an older stop goes.
+                    // Put on the list anew, as far as an older stop goes.
                     // (Nothing shows or checks by this time.)
                     Some(k) => WatchEntry {
                         added_at: entry.added_at,
@@ -224,7 +227,9 @@ impl Watcher {
             };
             let now = now_ms();
             let chosen = chosen.filter(|&at| at <= now);
-            if chosen.is_some_and(|at| entries[place].added_at > at) {
+            // (Added at a time still to come: the clock was wrong then.)
+            let added = entries[place].added_at;
+            if chosen.is_some_and(|at| added > at && added <= now) {
                 return Ok(false);
             }
             let mut kept = self.kept()?;
@@ -286,7 +291,8 @@ impl Watcher {
         let noted: Option<BTreeMap<String, i64>> = self.store.read_value(REMOVED_KEY)?;
         let mut noted = noted.unwrap_or_default();
         let now = now_ms();
-        noted.retain(|_, at| now - *at < REMOVED_MS);
+        // (Noted at a time still to come: the clock was wrong then.)
+        noted.retain(|_, at| (0..REMOVED_MS).contains(&(now - *at)));
         Ok(noted)
     }
 
@@ -784,7 +790,6 @@ mod tests {
         let stop = |at: Option<i64>| watcher.set_aside("patreon:7", at).unwrap();
         let then = now() - 60_000;
         assert!(add(then));
-        watcher.update(|e| e[0].added_at = then).unwrap();
 
         // Put on the list after that stop was chosen: it stays.
         assert!(!stop(Some(then - 1)));
@@ -794,8 +799,15 @@ mod tests {
         assert!(!add(then + 9));
         assert!(watcher.list().is_empty());
         assert!(add(then + 11));
-        // Brought back counts as put on now.
-        assert!(!stop(Some(then + 11)));
+        // Brought back counts from when that was chosen, not from when it got
+        // here: a stop chosen meanwhile is the newer choice.
+        assert!(!stop(Some(then + 10)));
+        assert!(stop(Some(then + 12)));
+        assert!(add(then + 13));
+        // Brought back in the app counts from now.
+        assert!(stop(Some(then + 14)));
+        assert!(watcher.add("patreon", "7", None, "Aster").unwrap());
+        assert!(!stop(Some(then + 15)));
 
         // The same after a removal in the app's own pages.
         let before = now() - 1;
@@ -808,9 +820,16 @@ mod tests {
         assert!(add(now()));
 
         // Without a time, as ever.
-        watcher.update(|e| e[0].added_at = now() + 60_000).unwrap();
         assert!(stop(None));
         assert!(watcher.add("patreon", "7", None, "Aster").unwrap());
+
+        // The clock was ahead when it was put on or taken off, and is right
+        // again: such a time must not stand in the way until it comes.
+        let ahead = now() + 60_000;
+        watcher.update(|e| e[0].added_at = ahead).unwrap();
+        assert!(stop(Some(now())));
+        watcher.note_removed(&["patreon:7".into()], ahead).unwrap();
+        assert!(add(now()));
     }
 
     /// Removals are heeded as long as the extension keeps a change waiting,

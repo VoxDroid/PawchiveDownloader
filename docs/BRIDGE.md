@@ -91,7 +91,7 @@ milliseconds since 1970. What was chosen in the app after that counts:
 
 - `unwatch` answers `{ removed: false }` and keeps the entry when it was put on
   the list after `at`: added, brought back, restored from a backup or moved from
-  another site.
+  another site. One put there by `watch` counts from the `at` of that call.
 - `watch` answers `{ added: false }` and adds nothing when the same creator or
   tag was taken off the list after `at`: removed or moved to another site in the
   app, or unwatched from an extension (then the `at` of that call counts).
