@@ -102,6 +102,8 @@
   let gallery = $state.raw<Gallery | null>(null);
   let error = $state<string | null>(null);
   let loading = $state(false);
+  /** The disk has been looked at since the page was opened. */
+  let looked = $state(false);
   let creator = $state<string>(last.creator);
   let kind = $state<Kind>(last.kind as Kind);
   let sort = $state<Sort>(remembered('pdl.library.sort', 'newest', SORTS));
@@ -144,6 +146,7 @@
       error = describeError(e);
     } finally {
       loading = false;
+      looked = true;
     }
     if (again) {
       const more = again;
@@ -672,15 +675,20 @@
         </header>
       {/if}
 
-      {#if creator !== 'all' && !current && !loading}
-        <Empty
-          compact
-          icon="thumbnails"
-          title={t('library.nothingOfTitle')}
-          body={t('library.nothingOfBody')}
-        >
-          <Button onclick={() => (creator = 'all')}>{t('library.showAll')}</Button>
-        </Empty>
+      {#if creator !== 'all' && !current}
+        <!-- (A new creator is not in the listing of the last time.) -->
+        {#if loading || !looked}
+          <div class="loading"><Spinner size={22} /></div>
+        {:else}
+          <Empty
+            compact
+            icon="thumbnails"
+            title={t('library.nothingOfTitle')}
+            body={t('library.nothingOfBody')}
+          >
+            <Button onclick={() => (creator = 'all')}>{t('library.showAll')}</Button>
+          </Empty>
+        {/if}
       {:else if posts.length === 0}
         <Empty compact icon="search" title={t('library.noMatch')} body={t('library.noMatchBody')} />
       {/if}

@@ -114,16 +114,18 @@
     resumed = null;
     noted = 0;
   });
+  // (A closing viewer fades: its video still plays then, with no file.)
   function known() {
-    const at = videoPlace(file!.hash);
+    if (!file) return;
+    const at = videoPlace(file.hash);
     if (!at || !(video!.duration >= LONG_VIDEO) || at >= video!.duration) return;
     video!.currentTime = noted = at;
     resumed = at;
   }
   function progress() {
-    if (Math.abs(video!.currentTime - noted) < 3) return;
+    if (!file || Math.abs(video!.currentTime - noted) < 3) return;
     noted = video!.currentTime;
-    noteVideo(file!.hash, noted, video!.duration);
+    noteVideo(file.hash, noted, video!.duration);
   }
   function startOver() {
     video!.currentTime = 0;
