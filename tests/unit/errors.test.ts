@@ -51,6 +51,10 @@ describe('describeError', () => {
       ['password-needed', /locked with a password/],
       ['password-wrong', /does not open the link/],
       ['link-gone', /gone or private/],
+      ['unpack-busy', /already/],
+      ['organizing', /being organized/],
+      ['folder-missing', /cannot be reached/],
+      ['too-many-passwords', /list is full/],
     ] as const)
       expect(describeError(code), code).toMatch(text);
   });

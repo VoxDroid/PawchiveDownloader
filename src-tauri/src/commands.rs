@@ -3721,6 +3721,12 @@ mod tests {
         assert_eq!(rig.fail("list_link", asked), "password-needed");
         let typed = json!({ "url": shut, "password": "nope", "passwords": [], "id": 1 });
         assert_eq!(rig.fail("list_link", typed), "password-wrong");
+        // The right one is tried on the archives of the link, too.
+        let (shut, open) = crate::hosts::mega::locked_link(false, "hunter2", false);
+        let listing = crate::hosts::Listing::default();
+        rig.core.engine.listings.keep(&open, &listing);
+        let right = json!({ "url": shut, "password": "hunter2", "passwords": [], "id": 1 });
+        assert_eq!(rig.ok("list_link", right)["opened"], open.as_str());
 
         let made = rig.ok(
             "create_job",
@@ -4905,6 +4911,49 @@ mod tests {
         let odd = json!([{ "post": "not-a-post", "hashes": [] }]);
         assert_eq!(repair(&odd, true), Value::Null);
         assert_eq!(len(&rig.ok("list_jobs", json!({}))), 1);
+    }
+
+    #[test]
+    fn archives_are_found_unpacked_and_their_passwords_kept() {
+        let rig = rig();
+        rig.start();
+        rig.ok("add_archive_password", json!({ "password": "secret" }));
+        assert_eq!(rig.ok("archive_passwords", json!({})), json!(["secret"]));
+        assert_eq!(
+            rig.fail("add_archive_password", json!({ "password": "" })),
+            "not-a-password"
+        );
+        rig.ok("remove_archive_password", json!({ "password": "secret" }));
+        assert_eq!(rig.ok("archive_passwords", json!({})), json!([]));
+        let gone = json!({ "jobId": "none", "itemId": "none", "remember": false });
+        assert_eq!(rig.fail("unpack_item", gone.clone()), "not-found");
+        rig.ok("stop_unpacking", gone);
+
+        let folder = PathBuf::from(&rig.core.settings().download_dir);
+        let missing = json!({ "paths": [] });
+        std::fs::remove_dir_all(&folder).ok();
+        assert_eq!(rig.fail("unpack_find", missing.clone()), "folder-missing");
+        std::fs::create_dir_all(&folder).unwrap();
+        let archive =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/archives/plain.7z");
+        std::fs::copy(archive, folder.join("a.7z")).unwrap();
+        let status = || rig.ok("unpack_status", json!({}));
+        assert_eq!(status()["phase"], "idle");
+        let start = json!({ "ids": [0], "remember": false, "recycle": false });
+        assert_eq!(rig.fail("unpack_start", start.clone()), "unpack-busy");
+        assert!(rig.core.unpack.begin_look());
+        assert_eq!(rig.fail("unpack_find", missing.clone()), "unpack-busy");
+        rig.core.unpack.look(&[]);
+        rig.ok("unpack_find", missing);
+        wait_until("the look", || status()["phase"] == "ready");
+        assert_eq!(status()["archives"][0]["name"], "a.7z");
+        // Not while files are being moved.
+        rig.core.organizer.set_moving(true);
+        assert_eq!(rig.fail("unpack_start", start.clone()), "organizing");
+        rig.core.organizer.set_moving(false);
+        rig.ok("unpack_start", start);
+        rig.ok("unpack_stop", json!({}));
+        wait_until("the run", || status()["phase"] == "ready");
     }
 
     #[test]

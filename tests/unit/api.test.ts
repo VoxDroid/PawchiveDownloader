@@ -104,9 +104,13 @@ describe('in a plain browser', () => {
     const { watchMaximized, windowAction } = await import('../../src/lib/window');
     expect(await pickFolder('t')).toBeNull();
     expect(await pickFile('t', [])).toBeNull();
+    const { pickFiles } = await import('../../src/lib/api');
+    expect(await pickFiles('t', [])).toEqual([]);
     // A UI test can say what a dialog would answer.
     vi.stubGlobal('__demo', { pick: 'C:\\picked' });
     expect(await pickFolder('t')).toBe('C:\\picked');
+    vi.stubGlobal('__demo', { pick: 'C:\\a|C:\\b' });
+    expect(await pickFiles('t', [])).toEqual(['C:\\a', 'C:\\b']);
     vi.unstubAllGlobals();
     expect(await pickSavePath('t', 'n', [])).toBeNull();
     await windowAction('close');
@@ -232,6 +236,9 @@ describe('inside the app', () => {
     opened.mockResolvedValue(null);
     expect(await lib.pickFolder('t')).toBeNull();
     expect(await lib.pickFile('t', [])).toBeNull();
+    expect(await lib.pickFiles('t', [])).toEqual([]);
+    opened.mockResolvedValue(['C:\\x', 'C:\\y']);
+    expect(await lib.pickFiles('t', [])).toEqual(['C:\\x', 'C:\\y']);
     opened.mockResolvedValue('C:\\x');
   });
 

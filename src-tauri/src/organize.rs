@@ -2489,7 +2489,8 @@ impl Organizer {
         if android {
             return Err("desktop-only".into());
         }
-        if core.organizer.status.lock().phase.busy() {
+        // (Nothing is moved away from under an archive being unpacked.)
+        if core.organizer.status.lock().phase.busy() || core.unpacking() {
             return Err("busy".into());
         }
         // Another run's hold is not one to go back to.

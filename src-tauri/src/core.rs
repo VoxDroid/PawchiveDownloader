@@ -502,7 +502,7 @@ impl Core {
     }
 
     /// Whether archives are unpacked outside of a download.
-    fn unpacking(&self) -> bool {
+    pub(crate) fn unpacking(&self) -> bool {
         self.engine.is_unpacking() || self.unpack.busy()
     }
 
