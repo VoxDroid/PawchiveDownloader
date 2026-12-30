@@ -22,7 +22,7 @@
   import QueueBanner from './ui/components/QueueBanner.svelte';
   import SetupScreen from './features/setup/SetupScreen.svelte';
   import { needsSetup, setup, startSetup } from './ui/state/setup.svelte';
-  import { mentionsLink } from './lib/urls';
+  import { mentionsFile, mentionsLink, mentionsSite } from './lib/urls';
   import Tooltip from './ui/components/Tooltip.svelte';
   import { fitText } from './ui/actions/fitText';
   import MediaDownDialog from './ui/components/MediaDownDialog.svelte';
@@ -222,7 +222,10 @@
     // Pictures can have an address inside that has nothing to do with them.
     const media = /^(image|video|audio)\//.test(file?.type ?? '');
     if (!text && file && !media && file.size < 4 * 1024 * 1024) text = await file.text();
-    const links = text.split(/\s+/).filter((l) => mentionsLink(l));
+    // A picture dragged from a web page is here itself: the address of its file
+    // on some server says less than the picture does.
+    const itself = (l: string) => media && mentionsFile(l) && !mentionsSite(l);
+    const links = text.split(/\s+/).filter((l) => mentionsLink(l) && !itself(l));
     if (links.length === 1) openLink(links[0] as string);
     else if (links.length > 1) batch.show(links.join('\n'));
     else if (file) {

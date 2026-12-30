@@ -769,6 +769,10 @@ test.describe('a shared link pasted by itself', () => {
     // Without a title and sizes nothing is made up.
     await download(page).click();
     await expect.poll(() => last(page)).toMatchObject({ request: { title: null } });
+    await expect(view(page)).not.toContainText('Google Drive does not say');
+    await answer(page, listing({ host: 'Google Drive', files }));
+    await open(page, 'https://drive.google.com/drive/folders/2AbCdEfGhIjK');
+    await expect(view(page)).toContainText('Google Drive does not say how large its files are');
   });
 
   test('a locked link asks for its password', async ({ page }) => {

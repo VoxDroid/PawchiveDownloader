@@ -1,3 +1,8 @@
+<script lang="ts" module>
+  /** Tells one listing from another, to end the one nobody waits for. */
+  let lookups = 0;
+</script>
+
 <script lang="ts">
   /**
    * The files behind a shared link, with their sizes, to choose from before
@@ -57,12 +62,14 @@
   let picked = $state(new Set<string>());
   let folder = $state<string | null>(null);
   let busy = $state(false);
+  let lookup = 0;
 
   async function load(typed: string | null) {
+    lookup = ++lookups;
     loading = true;
     error = null;
     try {
-      const found = await api.listLink(url, typed, $state.snapshot(passwords));
+      const found = await api.listLink(url, typed, $state.snapshot(passwords), lookup);
       listing = found;
       locked = null;
       password = '';
@@ -78,7 +85,11 @@
     }
   }
 
-  onMount(() => load(null));
+  onMount(() => {
+    void load(null);
+    // (Closed while it still looks: that stops.)
+    return () => void api.cancelListing(lookup);
+  });
 
   const files = $derived(listing?.files ?? []);
   const chosen = $derived(files.filter((f) => picked.has(f.id)));
@@ -136,6 +147,9 @@
   {:else}
     {#if listing.cut}<p class="note warning"><Icon name="warning" />{t('share.cut')}</p>{/if}
     {#if listing.zipped}<p class="note"><Icon name="info" />{t('share.zipped')}</p>{/if}
+    {#if listing.host === 'Google Drive'}
+      <p class="note"><Icon name="info" />{t('share.noSizes')}</p>
+    {/if}
     <div class="tools">
       <span class="mono-num">
         {t('post.selected', { count: chosen.length, total: files.length })}

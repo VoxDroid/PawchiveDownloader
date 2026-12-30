@@ -112,7 +112,12 @@ Outside links are listed first (`hosts::list`) and their files fetched one by
 one; a Mega folder is asked for a file's address only when its turn comes.
 Every file saved is noted in the table `outside` by what its host calls it, so a
 share under many posts is fetched once. The record never stands for a file that
-is not there: it is looked for first, and a deleted one is fetched again.
+is not there: it is looked for first, and a deleted one is fetched again. A name
+noted for one file is never taken for another of the same share. A post's link is
+also noted as a whole once it is through, with a mark of the filters or picks
+that left files out, so that it is listed again only when they change; one that
+cannot work (a wrong key, a closed folder) is noted the same way, some of them
+for a week only. The backup carries both.
 
 What is saved with the files of a post (its text, web page, metadata, links,
 comments, outside links) is in the table `texts`, by post and not by path: a

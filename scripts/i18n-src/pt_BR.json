@@ -401,7 +401,7 @@
   "settings.autoRetryHint": "Arquivos com falha voltam sozinhos para a fila depois de um tempo, até três vezes. Servidores fora do ar costumam ter voltado.",
   "settings.afterMinutes": ["Após {count} minuto", "Após {count} minutos"],
   "settings.watchClipboard": "Detectar links copiados",
-  "settings.watchClipboardHint": "Ao copiar um link do Pawchive, Kemono ou Coomer em qualquer lugar, o app oferece abri-lo. A área de transferência só é lida neste computador.",
+  "settings.watchClipboardHint": "Ao copiar um link do Pawchive, Kemono ou Coomer, ou do Mega, Google Drive, Dropbox, Pixeldrain ou MediaFire, o app oferece abri-lo. A área de transferência só é lida neste computador.",
   "settings.privateNotifications": "Notificações privadas",
   "settings.privateNotificationsHint": "As notificações só mostram contagens, nunca títulos ou nomes de criadores.",
   "settings.blurPreviews": "Desfocar prévias",
@@ -1240,8 +1240,9 @@
   "share.listing": "Vendo o que o link tem",
   "share.failed": "Não foi possível listar os arquivos",
   "share.empty": "Não há nada para baixar aqui",
-  "share.cut": "Nem todos os arquivos puderam ser listados: a pasta é grande demais ou parte dela é privada.",
+  "share.cut": "Nem todos os arquivos puderam ser listados: a pasta é grande demais ou parte dela não pode ser aberta.",
   "share.zipped": "O Dropbox envia uma pasta como um único ZIP, por isso os arquivos não podem ser listados um a um.",
+  "share.noSizes": "O Google Drive não informa o tamanho dos arquivos antes de baixá-los.",
   "share.filtered": "Deixado de fora pelos seus filtros",
   "share.unnamed": "O nome é conhecido ao baixar",
   "share.locked": "Este link está protegido por senha.",
@@ -1252,5 +1253,6 @@
   "share.waiting": "Aguardando",
   "share.active": "Baixando",
   "share.done": "Concluído",
-  "share.leftOut": "Deixado de fora"
+  "share.leftOut": "Deixado de fora",
+  "share.notTried": "Não baixado"
 }

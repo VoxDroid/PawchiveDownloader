@@ -154,7 +154,7 @@ export interface SharedFile {
   id: string;
   name: string;
   size: number | null;
-  state: 'waiting' | 'active' | 'done' | 'saved' | 'left-out' | 'exists' | 'failed';
+  state: 'waiting' | 'active' | 'done' | 'saved' | 'left-out' | 'exists' | 'failed' | 'not-tried';
   error?: string | null;
   /** Left out by the user. */
   skipped: boolean;

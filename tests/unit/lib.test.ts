@@ -134,9 +134,21 @@ describe('sites', () => {
       'https://www.dropbox.com/s/a/b.zip',
       'https://pixeldrain.com/l/x',
       'https://pawchive.pw/patreon/user/1',
+      'https://example.com/sets/pack.zip',
+      'get https://example.com/a.EPUB, then',
+      'https://example.com/movie.m4v?key=1',
+      'https://files.catbox.moe/abc',
     ])
       expect(mentionsLink(link), link).toBe(true);
-    expect(mentionsLink('https://example.com/pack')).toBe(false);
+    for (const text of [
+      'https://example.com/pack',
+      'https://example.com/page.html',
+      'https://example.zip',
+      'http://asset.localhost/C%3A/a.png',
+      'http://127.0.0.1:1420/a.png',
+      'pack.zip',
+    ])
+      expect(mentionsLink(text), text).toBe(false);
   });
 });
 

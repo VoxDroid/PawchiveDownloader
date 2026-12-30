@@ -888,7 +888,7 @@
   "settings.autoRetryHint": "ไฟล์ที่ไม่สำเร็จจะกลับเข้าคิวเองหลังผ่านไปสักพัก สูงสุดสามครั้ง ถึงตอนนั้นเซิร์ฟเวอร์ที่ล่มมักกลับมาใช้ได้แล้ว",
   "settings.afterMinutes": "หลังจาก {count} นาที",
   "settings.watchClipboard": "ตรวจจับลิงก์ที่คัดลอก",
-  "settings.watchClipboardHint": "เมื่อคุณคัดลอกลิงก์ Pawchive, Kemono หรือ Coomer จากที่ไหนก็ตาม แอปจะถามว่าจะเปิดไหม แอปอ่านคลิปบอร์ดบนคอมพิวเตอร์เครื่องนี้เท่านั้น",
+  "settings.watchClipboardHint": "เมื่อคุณคัดลอกลิงก์ Pawchive, Kemono หรือ Coomer หรือลิงก์ Mega, Google Drive, Dropbox, Pixeldrain หรือ MediaFire แอปจะถามว่าจะเปิดไหม แอปอ่านคลิปบอร์ดบนคอมพิวเตอร์เครื่องนี้เท่านั้น",
   "settings.privateNotifications": "การแจ้งเตือนแบบส่วนตัว",
   "settings.privateNotificationsHint": "การแจ้งเตือนแสดงแค่จำนวน ไม่มีชื่อเรื่องของโพสต์หรือชื่อครีเอเตอร์",
   "settings.blurPreviews": "เบลอภาพตัวอย่าง",
@@ -1660,8 +1660,9 @@
   "share.listing": "กำลังดูว่าลิงก์มีอะไรบ้าง",
   "share.failed": "แสดงรายการไฟล์ไม่ได้",
   "share.empty": "ไม่มีอะไรให้ดาวน์โหลดที่นี่",
-  "share.cut": "แสดงรายการไฟล์ได้ไม่ครบ โฟลเดอร์ใหญ่เกินไปหรือบางส่วนเป็นส่วนตัว",
+  "share.cut": "แสดงรายการไฟล์ได้ไม่ครบ โฟลเดอร์ใหญ่เกินไปหรือบางส่วนเปิดไม่ได้",
   "share.zipped": "Dropbox ส่งโฟลเดอร์มาเป็น ZIP ไฟล์เดียว จึงแสดงไฟล์ทีละรายการไม่ได้",
+  "share.noSizes": "Google Drive ไม่บอกขนาดไฟล์ก่อนดาวน์โหลด",
   "share.filtered": "ถูกตัวกรองของคุณข้าม",
   "share.unnamed": "จะรู้ชื่อเมื่อดาวน์โหลด",
   "share.locked": "ลิงก์นี้ล็อกด้วยรหัสผ่าน",
@@ -1672,5 +1673,6 @@
   "share.waiting": "รออยู่",
   "share.active": "กำลังดาวน์โหลด",
   "share.done": "เสร็จแล้ว",
-  "share.leftOut": "ข้ามไป"
+  "share.leftOut": "ข้ามไป",
+  "share.notTried": "ไม่ได้ดาวน์โหลด"
 }

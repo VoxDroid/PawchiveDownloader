@@ -219,8 +219,9 @@ export const api = {
   clearFinished: () => call<void>('clear_finished'),
   retryItem: (jobId: string, itemId: string) => call<void>('retry_item', { jobId, itemId }),
   /** What is behind a shared link. The password is used and not kept. */
-  listLink: (url: string, password: string | null, passwords: string[]) =>
-    call<LinkListing>('list_link', { url, password, passwords }),
+  listLink: (url: string, password: string | null, passwords: string[], id: number) =>
+    call<LinkListing>('list_link', { url, password, passwords, id }),
+  cancelListing: (id: number) => call<void>('cancel_listing', { id }),
   itemFiles: (jobId: string, itemId: string) => call<SharedFile[]>('item_files', { jobId, itemId }),
   skipFile: (jobId: string, itemId: string, fileId: string) =>
     call<void>('skip_file', { jobId, itemId, fileId }),

@@ -918,7 +918,7 @@
   "settings.autoRetryHint": "I file non riusciti tornano da soli in coda dopo un po', fino a tre volte. Spesso nel frattempo i server che non funzionavano sono tornati attivi.",
   "settings.afterMinutes": ["Dopo {count} minuto", "Dopo {count} minuti"],
   "settings.watchClipboard": "Rileva i link copiati",
-  "settings.watchClipboardHint": "Quando copi un link Pawchive, Kemono o Coomer in qualsiasi programma, l'app propone di aprirlo. Gli appunti vengono letti solo su questo computer.",
+  "settings.watchClipboardHint": "Quando copi un link di Pawchive, Kemono o Coomer, oppure di Mega, Google Drive, Dropbox, Pixeldrain o MediaFire, l'app propone di aprirlo. Gli appunti vengono letti solo su questo computer.",
   "settings.privateNotifications": "Notifiche riservate",
   "settings.privateNotificationsHint": "Le notifiche mostrano solo i numeri, mai i titoli dei post o i nomi dei creator.",
   "settings.blurPreviews": "Sfoca le anteprime",
@@ -1747,8 +1747,9 @@
   "share.listing": "Lettura del contenuto del link",
   "share.failed": "Impossibile elencare i file",
   "share.empty": "Qui non c’è niente da scaricare",
-  "share.cut": "Non è stato possibile elencare tutti i file: la cartella è troppo grande o in parte privata.",
+  "share.cut": "Non è stato possibile elencare tutti i file: la cartella è troppo grande o una parte non si può aprire.",
   "share.zipped": "Dropbox invia una cartella come un unico ZIP, quindi i suoi file non si possono elencare uno per uno.",
+  "share.noSizes": "Google Drive non dice quanto sono grandi i suoi file prima di scaricarli.",
   "share.filtered": "Escluso dai tuoi filtri",
   "share.unnamed": "Il nome si conosce durante il download",
   "share.locked": "Questo link è protetto da password.",
@@ -1759,5 +1760,6 @@
   "share.waiting": "In attesa",
   "share.active": "Download in corso",
   "share.done": "Fatto",
-  "share.leftOut": "Escluso"
+  "share.leftOut": "Escluso",
+  "share.notTried": "Non scaricato"
 }

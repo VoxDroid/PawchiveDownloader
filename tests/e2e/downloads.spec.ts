@@ -748,6 +748,13 @@ test.describe('outside links of a download', () => {
     skipReason: 'browser',
     link: 'https://gofile.io/d/a',
   });
+  // A direct link that turned out to be a web page.
+  const webPage = file('web', 'skipped', {
+    kind: 'link',
+    label: 'Direct: example.org/File:Cat.jpg',
+    skipReason: 'browser',
+    link: 'https://example.org/wiki/File:Cat.jpg',
+  });
   const files = (page: Page) => page.getByRole('dialog', { name: 'Files' });
   const row = (page: Page, name: string) => files(page).locator('.file').filter({ hasText: name });
   const password = (page: Page) => page.getByRole('dialog', { name: 'Enter password' });
@@ -761,7 +768,7 @@ test.describe('outside links of a download', () => {
     await queue(
       page,
       [job('links', 'failed', { total: 4, failed: 2, skipped: 1, browser: 1 })],
-      [locked, folder, all, browser],
+      [locked, folder, all, browser, webPage],
     );
   });
 
@@ -774,6 +781,10 @@ test.describe('outside links of a download', () => {
     expect(await page.evaluate(() => (window as unknown as { opened: string[] }).opened)).toEqual([
       'https://gofile.io/d/a',
     ]);
+    await item(page, 'File:Cat').getByRole('button', { name: 'Open in your browser' }).click();
+    expect(await page.evaluate(() => (window as unknown as { opened: string[] }).opened)).toContain(
+      'https://example.org/wiki/File:Cat.jpg',
+    );
     await expect(item(page, 'mega.nz/folder')).toContainText('2 of 5 files');
     await expect(item(page, 'pixeldrain')).toContainText('2 of 2 files');
     await expect(item(page, 'locked with a password')).toHaveCount(1);
@@ -790,6 +801,7 @@ test.describe('outside links of a download', () => {
       ['saved', false],
       ['exists', false],
       ['failed', false],
+      ['not-tried', false],
     ].map(([state, skipped], i) => ({
       id: `f${i}`,
       name: `${state}-${i}.png`,
@@ -808,10 +820,12 @@ test.describe('outside links of a download', () => {
       ['saved-5', 'Already downloaded'],
       ['exists-6', 'A file with this name already exists'],
       ['failed-7', 'Not on the server (HTTP 404)'],
+      ['not-tried-8', 'Not downloaded'],
     ])
       await expect(row(page, name!)).toContainText(words!);
     await expect(row(page, 'done-0').getByRole('button')).toHaveCount(0);
     await expect(row(page, 'left-out-3').getByRole('button')).toHaveCount(0);
+    await expect(row(page, 'not-tried-8').getByRole('button')).toHaveCount(2);
     await row(page, 'active-1').getByRole('button', { name: 'Skip this file' }).click();
     await expect
       .poll(() => last(page, 'skip_file'))

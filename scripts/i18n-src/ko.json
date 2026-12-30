@@ -386,7 +386,7 @@
   "settings.autoRetryHint": "실패한 파일은 잠시 후 자동으로 대기열에 돌아갑니다(최대 3회). 그동안 서버가 복구되는 경우가 많습니다.",
   "settings.afterMinutes": "{count}분 후",
   "settings.watchClipboard": "복사한 링크 감지",
-  "settings.watchClipboardHint": "어디서든 Pawchive, Kemono, Coomer 링크를 복사하면 열지 물어봅니다. 클립보드는 이 컴퓨터에서만 읽습니다.",
+  "settings.watchClipboardHint": "Pawchive, Kemono, Coomer 링크나 Mega, Google Drive, Dropbox, Pixeldrain, MediaFire 링크를 복사하면 열지 물어봅니다. 클립보드는 이 컴퓨터에서만 읽습니다.",
   "settings.privateNotifications": "비공개 알림",
   "settings.privateNotificationsHint": "알림에 개수만 표시하고 게시물 제목이나 크리에이터 이름은 표시하지 않습니다.",
   "settings.blurPreviews": "미리보기 흐리게",
@@ -1159,8 +1159,9 @@
   "share.listing": "링크의 내용을 확인하는 중",
   "share.failed": "파일 목록을 가져오지 못했습니다",
   "share.empty": "여기에는 받을 것이 없습니다",
-  "share.cut": "모든 파일을 목록에 담지 못했습니다. 폴더가 너무 크거나 일부가 비공개입니다.",
+  "share.cut": "모든 파일을 목록에 담지 못했습니다. 폴더가 너무 크거나 일부를 열 수 없습니다.",
   "share.zipped": "Dropbox는 폴더를 ZIP 하나로 보내므로 파일을 하나씩 나열할 수 없습니다.",
+  "share.noSizes": "Google Drive는 다운로드하기 전에는 파일 크기를 알려 주지 않습니다.",
   "share.filtered": "필터로 제외됨",
   "share.unnamed": "이름은 받을 때 알 수 있습니다",
   "share.locked": "이 링크는 비밀번호로 잠겨 있습니다.",
@@ -1171,5 +1172,6 @@
   "share.waiting": "대기 중",
   "share.active": "받는 중",
   "share.done": "완료",
-  "share.leftOut": "제외됨"
+  "share.leftOut": "제외됨",
+  "share.notTried": "다운로드하지 않음"
 }

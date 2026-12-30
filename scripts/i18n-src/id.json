@@ -888,7 +888,7 @@
   "settings.autoRetryHint": "File yang gagal masuk antrean lagi dengan sendirinya setelah beberapa saat, sampai tiga kali. Server yang tadinya mati sering sudah aktif lagi saat itu.",
   "settings.afterMinutes": "Setelah {count} menit",
   "settings.watchClipboard": "Kenali tautan yang disalin",
-  "settings.watchClipboardHint": "Saat Anda menyalin tautan Pawchive, Kemono, atau Coomer di mana saja, aplikasi menawarkan untuk membukanya. Papan klip hanya dibaca di komputer ini.",
+  "settings.watchClipboardHint": "Saat Anda menyalin tautan Pawchive, Kemono, atau Coomer, atau tautan Mega, Google Drive, Dropbox, Pixeldrain, atau MediaFire, aplikasi menawarkan untuk membukanya. Papan klip hanya dibaca di komputer ini.",
   "settings.privateNotifications": "Notifikasi privat",
   "settings.privateNotificationsHint": "Notifikasi hanya menampilkan jumlah, tidak pernah judul postingan atau nama kreator.",
   "settings.blurPreviews": "Buramkan pratinjau",
@@ -1660,8 +1660,9 @@
   "share.listing": "Melihat isi tautan",
   "share.failed": "File tidak bisa didaftar",
   "share.empty": "Tidak ada yang bisa diunduh di sini",
-  "share.cut": "Tidak semua file bisa didaftar: foldernya terlalu besar, atau sebagiannya pribadi.",
+  "share.cut": "Tidak semua file bisa didaftar: foldernya terlalu besar, atau sebagiannya tidak bisa dibuka.",
   "share.zipped": "Dropbox mengirim folder sebagai satu ZIP, jadi filenya tidak bisa didaftar satu per satu.",
+  "share.noSizes": "Google Drive tidak memberi tahu ukuran filenya sebelum diunduh.",
   "share.filtered": "Dilewati oleh filtermu",
   "share.unnamed": "Nama diketahui saat diunduh",
   "share.locked": "Tautan ini dikunci dengan kata sandi.",
@@ -1672,5 +1673,6 @@
   "share.waiting": "Menunggu",
   "share.active": "Mengunduh",
   "share.done": "Selesai",
-  "share.leftOut": "Dilewati"
+  "share.leftOut": "Dilewati",
+  "share.notTried": "Tidak diunduh"
 }

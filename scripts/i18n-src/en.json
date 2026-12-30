@@ -401,7 +401,7 @@
   "settings.autoRetryHint": "Failed files go back in the queue by themselves after a while, up to three times. Servers that were down are often back by then.",
   "settings.afterMinutes": ["After {count} minute", "After {count} minutes"],
   "settings.watchClipboard": "Notice copied links",
-  "settings.watchClipboardHint": "When you copy a Pawchive, Kemono or Coomer link anywhere, the app offers to open it. The clipboard is only read on this computer.",
+  "settings.watchClipboardHint": "When you copy a Pawchive, Kemono or Coomer link, or one of Mega, Google Drive, Dropbox, Pixeldrain or MediaFire, the app offers to open it. The clipboard is only read on this computer.",
   "settings.privateNotifications": "Private notifications",
   "settings.privateNotificationsHint": "Notifications show only counts, never post titles or creator names.",
   "settings.blurPreviews": "Blur previews",
@@ -1231,8 +1231,9 @@
   "share.listing": "Looking at what the link has",
   "share.failed": "Could not list the files",
   "share.empty": "There is nothing to download here",
-  "share.cut": "Not all files could be listed: the folder is too large, or part of it is private.",
+  "share.cut": "Not all files could be listed: the folder is too large, or part of it cannot be opened.",
   "share.zipped": "Dropbox sends a folder as one ZIP, so its files cannot be listed one by one.",
+  "share.noSizes": "Google Drive does not say how large its files are before they are downloaded.",
   "share.filtered": "Left out by your filters",
   "share.unnamed": "Name known when it downloads",
   "share.locked": "This link is locked with a password.",
@@ -1243,5 +1244,6 @@
   "share.waiting": "Waiting",
   "share.active": "Downloading",
   "share.done": "Done",
-  "share.leftOut": "Left out"
+  "share.leftOut": "Left out",
+  "share.notTried": "Not downloaded"
 }

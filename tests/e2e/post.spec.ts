@@ -751,13 +751,14 @@ test('the files behind a link are picked before they are downloaded', async ({ p
   const choose = page.getByRole('button', { name: 'Choose files' });
   await choose.click();
   await expect(chooser.getByText('4 of 5 selected')).toBeVisible();
-  expect((await calls(page, 'list_link')).at(-1)).toEqual({
-    url: link,
-    password: null,
-    passwords: ['fox'],
-  });
+  const listed = (await calls(page, 'list_link')).at(-1);
+  expect(listed).toMatchObject({ url: link, password: null, passwords: ['fox'] });
   await chooser.getByRole('button', { name: 'Cancel' }).click();
   await expect(chooser).toHaveCount(0);
+  // Closed, the listing of this picker is ended.
+  await expect
+    .poll(async () => (await calls(page, 'cancel_listing')).at(-1))
+    .toEqual({ id: listed!.id });
   expect(await calls(page, 'create_job')).toEqual([]);
   await choose.click();
   await chooser.getByRole('checkbox', { name: /cover/ }).click();

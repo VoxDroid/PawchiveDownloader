@@ -466,7 +466,7 @@
                               onclick={() => askPassword(job.id, item.id)}
                             />
                           {/if}
-                          {#if item.kind === 'browser'}
+                          {#if item.kind === 'browser' || item.skipReason === 'browser'}
                             <IconButton
                               size="sm"
                               icon="external"

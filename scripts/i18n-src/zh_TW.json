@@ -888,7 +888,7 @@
   "settings.autoRetryHint": "失敗的檔案過一段時間後會自動回到佇列，最多三次。故障的伺服器到那時通常已經恢復。",
   "settings.afterMinutes": "{count} 分鐘後",
   "settings.watchClipboard": "偵測複製的連結",
-  "settings.watchClipboardHint": "當你在任何地方複製 Pawchive、Kemono 或 Coomer 連結時，應用程式會詢問要不要開啟。剪貼簿只在這台電腦上讀取。",
+  "settings.watchClipboardHint": "複製 Pawchive、Kemono、Coomer，或 Mega、Google Drive、Dropbox、Pixeldrain、MediaFire 連結時，應用程式會詢問要不要開啟。剪貼簿只在這台電腦上讀取。",
   "settings.privateNotifications": "隱藏通知內容",
   "settings.privateNotificationsHint": "通知只顯示數量，絕不顯示貼文標題或創作者名稱。",
   "settings.blurPreviews": "模糊預覽",
@@ -1660,8 +1660,9 @@
   "share.listing": "正在查看連結內容",
   "share.failed": "無法列出檔案",
   "share.empty": "這裡沒有可下載的內容",
-  "share.cut": "無法列出所有檔案：資料夾太大，或有一部分是私人的。",
+  "share.cut": "無法列出所有檔案：資料夾太大，或有一部分打不開。",
   "share.zipped": "Dropbox 會把整個資料夾打包成一個 ZIP，所以無法逐一列出檔案。",
+  "share.noSizes": "Google Drive 在下載前不會告知檔案大小。",
   "share.filtered": "被你的篩選條件排除",
   "share.unnamed": "下載時才知道檔名",
   "share.locked": "這個連結有密碼保護。",
@@ -1672,5 +1673,6 @@
   "share.waiting": "等待中",
   "share.active": "下載中",
   "share.done": "完成",
-  "share.leftOut": "已排除"
+  "share.leftOut": "已排除",
+  "share.notTried": "未下載"
 }

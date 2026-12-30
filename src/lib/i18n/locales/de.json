@@ -956,7 +956,7 @@
   "settings.afterMinutes_one": "Nach {count} Minute",
   "settings.afterMinutes_other": "Nach {count} Minuten",
   "settings.watchClipboard": "Kopierte Links erkennen",
-  "settings.watchClipboardHint": "Wenn du irgendwo einen Link von Pawchive, Kemono oder Coomer kopierst, bietet die App an, ihn zu öffnen. Die Zwischenablage wird nur auf diesem Computer gelesen.",
+  "settings.watchClipboardHint": "Wenn du einen Link von Pawchive, Kemono oder Coomer oder von Mega, Google Drive, Dropbox, Pixeldrain oder MediaFire kopierst, bietet die App an, ihn zu öffnen. Die Zwischenablage wird nur auf diesem Computer gelesen.",
   "settings.privateNotifications": "Private Benachrichtigungen",
   "settings.privateNotificationsHint": "Benachrichtigungen zeigen nur Anzahlen, nie Beitragstitel oder Namen von Creators.",
   "settings.blurPreviews": "Vorschauen weichzeichnen",
@@ -1778,8 +1778,9 @@
   "share.listing": "Inhalt des Links wird gelesen",
   "share.failed": "Die Dateien konnten nicht aufgelistet werden",
   "share.empty": "Hier gibt es nichts herunterzuladen",
-  "share.cut": "Nicht alle Dateien konnten aufgelistet werden: Der Ordner ist zu groß oder teilweise privat.",
+  "share.cut": "Nicht alle Dateien konnten aufgelistet werden: Der Ordner ist zu groß, oder ein Teil lässt sich nicht öffnen.",
   "share.zipped": "Dropbox schickt einen Ordner als eine ZIP-Datei, daher lassen sich seine Dateien nicht einzeln auflisten.",
+  "share.noSizes": "Google Drive verrät vor dem Herunterladen nicht, wie groß seine Dateien sind.",
   "share.filtered": "Von deinen Filtern ausgelassen",
   "share.unnamed": "Name wird beim Herunterladen bekannt",
   "share.locked": "Dieser Link ist mit einem Passwort geschützt.",
@@ -1790,5 +1791,6 @@
   "share.waiting": "Wartet",
   "share.active": "Wird geladen",
   "share.done": "Fertig",
-  "share.leftOut": "Ausgelassen"
+  "share.leftOut": "Ausgelassen",
+  "share.notTried": "Nicht heruntergeladen"
 }

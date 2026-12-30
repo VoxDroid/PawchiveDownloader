@@ -887,7 +887,7 @@
   "settings.autoRetryHint": "Tệp lỗi tự quay lại hàng đợi sau một lúc, tối đa ba lần. Máy chủ đang ngừng thường đã hoạt động lại khi đó.",
   "settings.afterMinutes_other": "Sau {count} phút",
   "settings.watchClipboard": "Nhận biết liên kết đã sao chép",
-  "settings.watchClipboardHint": "Khi sao chép liên kết Pawchive, Kemono hoặc Coomer ở bất kỳ đâu, ứng dụng sẽ đề nghị mở. Bộ nhớ tạm chỉ được đọc trên máy tính này.",
+  "settings.watchClipboardHint": "Khi sao chép liên kết Pawchive, Kemono, Coomer, Mega, Google Drive, Dropbox, Pixeldrain hoặc MediaFire, ứng dụng sẽ đề nghị mở. Bộ nhớ tạm chỉ được đọc trên máy tính này.",
   "settings.privateNotifications": "Thông báo kín đáo",
   "settings.privateNotificationsHint": "Thông báo chỉ hiện số lượng, không bao giờ hiện tiêu đề bài đăng hay tên nhà sáng tạo.",
   "settings.blurPreviews": "Làm mờ bản xem trước",
@@ -1660,8 +1660,9 @@
   "share.listing": "Đang xem nội dung liên kết",
   "share.failed": "Không thể liệt kê các tệp",
   "share.empty": "Không có gì để tải ở đây",
-  "share.cut": "Không liệt kê được hết tệp: thư mục quá lớn hoặc một phần là riêng tư.",
+  "share.cut": "Không liệt kê được hết tệp: thư mục quá lớn hoặc một phần không mở được.",
   "share.zipped": "Dropbox gửi cả thư mục thành một tệp ZIP, nên không thể liệt kê từng tệp.",
+  "share.noSizes": "Google Drive không cho biết dung lượng tệp trước khi tải về.",
   "share.filtered": "Bị bộ lọc của bạn bỏ qua",
   "share.unnamed": "Tên sẽ biết khi tải",
   "share.locked": "Liên kết này được khóa bằng mật khẩu.",
@@ -1672,5 +1673,6 @@
   "share.waiting": "Đang chờ",
   "share.active": "Đang tải",
   "share.done": "Xong",
-  "share.leftOut": "Đã bỏ qua"
+  "share.leftOut": "Đã bỏ qua",
+  "share.notTried": "Chưa tải về"
 }

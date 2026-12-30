@@ -48,6 +48,7 @@
     'left-out': 'skip',
     exists: 'skip',
     failed: 'error',
+    'not-tried': 'skip',
   };
 
   function words(file: SharedFile): string {
@@ -66,6 +67,8 @@
         return t('skip.exists');
       case 'failed':
         return describeError(file.error);
+      case 'not-tried':
+        return t('share.notTried');
     }
   }
 </script>
@@ -89,7 +92,7 @@
               <span class="state truncate" data-tip={words(file)}>{words(file)}</span>
             </div>
             <span class="size mono-num">{file.size === null ? '' : fmt.bytes(file.size)}</span>
-            {#if file.state === 'failed' || file.skipped}
+            {#if file.state === 'failed' || file.state === 'not-tried' || file.skipped}
               <IconButton
                 size="sm"
                 icon="retry"
@@ -98,7 +101,7 @@
                 onclick={() => change(api.retryFile, file)}
               />
             {/if}
-            {#if !file.skipped && ['waiting', 'active', 'failed'].includes(file.state)}
+            {#if !file.skipped && ['waiting', 'active', 'failed', 'not-tried'].includes(file.state)}
               <IconButton
                 size="sm"
                 icon="close"

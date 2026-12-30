@@ -1480,13 +1480,15 @@ export function createMockBackend(): Backend {
       const tries = [password, ...(passwords as string[])];
       if (locked && !tries.includes('forest2026'))
         throw password ? 'password-wrong' : 'password-needed';
+      // (Google Drive does not say the sizes beforehand.)
+      const drive = String(url).includes('drive.google.com');
       return {
-        host: 'Mega',
+        host: drive ? 'Google Drive' : 'Mega',
         title: 'Forest layers',
         files: DEMO_SHARE.map(({ id, name, size }) => ({
           id,
           name,
-          size,
+          size: drive ? null : size,
           wanted: !name.endsWith('.psd'),
         })),
         cut: false,
@@ -1494,6 +1496,7 @@ export function createMockBackend(): Backend {
         opened: locked ? 'https://mega.nz/folder/demo#k' : null,
       } satisfies LinkListing;
     },
+    cancel_listing: () => undefined,
     item_files: () => DEMO_SHARE,
     skip_file: () => undefined,
     retry_file: () => undefined,

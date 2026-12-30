@@ -956,7 +956,7 @@
   "settings.afterMinutes_one": "Pagkalipas ng {count} minuto",
   "settings.afterMinutes_other": "Pagkalipas ng {count} minuto",
   "settings.watchClipboard": "Pansinin ang mga nakopyang link",
-  "settings.watchClipboardHint": "Kapag kumopya ka ng link ng Pawchive, Kemono o Coomer kahit saan, iaalok ng app na buksan ito. Sa computer na ito lang binabasa ang clipboard.",
+  "settings.watchClipboardHint": "Kapag kumopya ka ng link ng Pawchive, Kemono o Coomer, o ng Mega, Google Drive, Dropbox, Pixeldrain o MediaFire, iaalok ng app na buksan ito. Sa computer na ito lang binabasa ang clipboard.",
   "settings.privateNotifications": "Pribadong notification",
   "settings.privateNotificationsHint": "Bilang lang ang ipinapakita ng notification, hindi kailanman ang pamagat ng post o pangalan ng creator.",
   "settings.blurPreviews": "I-blur ang mga preview",
@@ -1778,8 +1778,9 @@
   "share.listing": "Tinitingnan ang laman ng link",
   "share.failed": "Hindi mailista ang mga file",
   "share.empty": "Walang mada-download dito",
-  "share.cut": "Hindi nailista ang lahat ng file: masyadong malaki ang folder, o pribado ang isang bahagi nito.",
+  "share.cut": "Hindi nailista ang lahat ng file: masyadong malaki ang folder, o may bahaging hindi mabuksan.",
   "share.zipped": "Ipinapadala ng Dropbox ang folder bilang isang ZIP, kaya hindi mailista nang isa-isa ang mga file nito.",
+  "share.noSizes": "Hindi sinasabi ng Google Drive kung gaano kalaki ang mga file nito bago i-download.",
   "share.filtered": "Hindi isinama ng mga filter mo",
   "share.unnamed": "Malalaman ang pangalan kapag dina-download",
   "share.locked": "Naka-lock ng password ang link na ito.",
@@ -1790,5 +1791,6 @@
   "share.waiting": "Naghihintay",
   "share.active": "Dina-download",
   "share.done": "Tapos na",
-  "share.leftOut": "Hindi isinama"
+  "share.leftOut": "Hindi isinama",
+  "share.notTried": "Hindi na-download"
 }

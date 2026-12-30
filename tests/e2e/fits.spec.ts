@@ -375,6 +375,10 @@ for (const language of LOCALES) {
       folder: 'Links',
     };
     await answer(page, { list_jobs: { value: [job] }, job_items: { value: LINKED } });
+    const untried = { size: 1_048_576, state: 'not-tried', error: null, skipped: false };
+    await answer(page, {
+      item_files: { value: [{ id: 'n', name: 'set/forest-01.png', ...untried }] },
+    });
     const wrong: string[] = [];
     await answer(page, { storage_access: { value: true }, link_access: { value: true } });
     const places = [
@@ -393,6 +397,9 @@ for (const language of LOCALES) {
       await openIn(page, 'https://mega.nz/folder/demo#k');
       await expect(page.getByRole('checkbox').first()).toBeVisible();
       await note('share');
+      await openIn(page, 'https://drive.google.com/drive/folders/1AbCdEfGhIjK');
+      await expect(page.getByText(words['share.noSizes']!)).toBeVisible();
+      await note('drive');
       await openIn(page, 'https://mega.nz/#P!demo');
       await expect(button('share.unlock')).toBeVisible();
       await note('locked');
