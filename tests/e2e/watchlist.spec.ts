@@ -187,7 +187,7 @@ test('a link that cannot be read or saved adds nothing', async ({ page }) => {
   await usual(page, 'parse_links');
   await linkField(page).fill('https://example.com/');
   await button(page, 'Watch').click();
-  await expect(toast(page, 'That is not a Pawchive creator or post link')).toBeVisible();
+  await expect(toast(page, 'That is not a Pawchive, Kemono or Coomer creator or post link')).toBeVisible();
   await expect(page.getByRole('article')).toHaveCount(2);
 });
 

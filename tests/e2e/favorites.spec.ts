@@ -126,7 +126,7 @@ test('a link that is there already, or none at all, adds nothing', async ({ page
   await expect(linkField(page)).toHaveValue('');
   await linkField(page).fill('https://example.com/nothing');
   await add(page).click();
-  await expect(toast(page, 'No Pawchive post or creator links found.')).toBeVisible();
+  await expect(toast(page, 'No Pawchive, Kemono or Coomer post or creator links found.')).toBeVisible();
   await expect(linkField(page)).toHaveValue('https://example.com/nothing');
   expect(await times(page, 'add_favorite')).toBe(0);
 

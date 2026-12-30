@@ -140,7 +140,7 @@ test.describe('the link field', () => {
       await field(page).fill('');
       await expect(page.locator('.linkbar.invalid')).toHaveCount(0);
     }
-    await expect(page.getByText('That is not a Pawchive post').first()).toBeVisible();
+    await expect(page.getByText('That is not a Pawchive, Kemono or Coomer link').first()).toBeVisible();
     await expect(home(page)).toBeVisible();
   });
 
@@ -453,12 +453,12 @@ test.describe('the batch', () => {
 
   test('finds no links in other text, nor when they cannot be read', async ({ page }) => {
     await text(page).fill('nothing here');
-    await expect(dialog(page)).toContainText('No Pawchive links found yet');
+    await expect(dialog(page)).toContainText('No Pawchive, Kemono or Coomer links found yet');
     await text(page).fill(CREATOR);
     await expect(queue(page)).toBeEnabled();
     await answer(page, { parse_links: { fail: 'busy' } });
     await text(page).fill(OTHER);
-    await expect(dialog(page)).toContainText('No Pawchive links found yet');
+    await expect(dialog(page)).toContainText('No Pawchive, Kemono or Coomer links found yet');
   });
 });
 
