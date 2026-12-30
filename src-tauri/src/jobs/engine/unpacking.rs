@@ -109,7 +109,7 @@ impl Engine {
     }
 
     /// Those to try, in order: the post's, the link's, the user's own.
-    fn passwords_for(&self, item: &Item) -> Vec<String> {
+    pub(super) fn passwords_for(&self, item: &Item) -> Vec<String> {
         let typed = item.shared.unlocked.as_ref();
         let typed = typed.and_then(|link| self.unpacking.typed.lock().get(link).cloned());
         let mut all = item.passwords.clone();
@@ -306,6 +306,29 @@ impl Engine {
             .await
     }
 
+    /// For a file of a link that was here already: saved, but not unpacked
+    /// yet (after a pause, or a locked one).
+    pub(super) async fn extract_left(
+        &self,
+        me: &str,
+        target: &Path,
+        item: &Item,
+        options: &JobOptions,
+        cancel: &CancellationToken,
+        progress: &Arc<Progress>,
+    ) -> Result<(), FetchError> {
+        if !target.is_file() || extract::folder_for(target).is_dir() {
+            return Ok(());
+        }
+        self.extract_shared(me, target, item, options, cancel, progress)
+            .await
+    }
+
+    /// Tells whoever listens that something new is in `path`.
+    pub fn saved(&self, path: &Path) {
+        self.hooks.read().saved(path);
+    }
+
     /// Whether an archive is being unpacked for an item that is over.
     pub fn is_unpacking(&self) -> bool {
         !self.unpacking.runs.lock().is_empty()
@@ -412,7 +435,9 @@ impl Engine {
                 }
                 (Some(_), Err(Why::Locked)) => self.with_item(job_id, &item.id, |i| {
                     let wrong = i.unpack.iter_mut().find(|l| l.path == left.path);
-                    wrong.into_iter().for_each(|l| l.why = LeftWhy::WrongPassword);
+                    wrong
+                        .into_iter()
+                        .for_each(|l| l.why = LeftWhy::WrongPassword);
                 }),
                 _ => {}
             }
@@ -422,7 +447,12 @@ impl Engine {
     /// Stops the unpacking for an item; what was downloaded stays.
     pub fn stop_unpacking(&self, job_id: &str, item_id: &str) {
         let me = key(job_id, item_id);
-        let active = self.state.lock().active.get(&me).map(|a| Arc::clone(&a.progress));
+        let active = self
+            .state
+            .lock()
+            .active
+            .get(&me)
+            .map(|a| Arc::clone(&a.progress));
         let running = active.or_else(|| self.unpacking.progress_of(&me));
         if let Some(progress) = running {
             progress.stop_unpack.store(true, Ordering::Relaxed);

@@ -1,0 +1,430 @@
+//! Unpacking what is downloaded: passwords, parts, pauses and notes.
+
+use super::*;
+use crate::jobs::model::{Left, LeftWhy};
+use std::io::Write;
+
+/// A ZIP with one file, locked with `password` when there is one.
+fn zip_bytes(password: Option<&str>) -> Vec<u8> {
+    let mut w = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let mut options = zip::write::SimpleFileOptions::default();
+    if let Some(p) = password {
+        options = options.with_aes_encryption(zip::AesMode::Aes256, p);
+    }
+    w.start_file("in.txt", options).unwrap();
+    w.write_all(b"inside").unwrap();
+    w.finish().unwrap().into_inner()
+}
+
+fn archive_bytes(name: &str) -> Vec<u8> {
+    let at = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/archives");
+    std::fs::read(at.join(name)).unwrap()
+}
+
+/// A file item of the site's name `name`, served by the rig with `body`.
+async fn served(rig: &Rig, name: &str, body: &[u8]) -> Item {
+    rig.serve(&format!("/{name}"), body).await;
+    let url = format!("https://n1.pawchive.pw/{name}");
+    item(
+        name,
+        ItemKind::File {
+            source: source(&url, name),
+            hash: None,
+            category: FileCategory::Archive,
+        },
+    )
+}
+
+/// A job that unpacks, with these items.
+fn unpacking_job(rig: &Rig, items: Vec<Item>, how: &str) {
+    queue(&rig.core, "j", items);
+    let mut state = rig.core.engine.state.lock();
+    state.jobs[0].options.extract_archives = how.into();
+}
+
+/// Downloads an item of the job and writes down what came of it.
+async fn fetch(rig: &Rig, id: &str) {
+    let done = run(&rig.core, "j", id).await;
+    assert!(done.starts_with("done"), "{done}");
+    let target = rig.out().join(item_of(&rig.core, "j", id).path);
+    let mut state = rig.core.engine.state.lock();
+    let item = find_item_mut(&mut state, "j", id).unwrap();
+    item.status = ItemStatus::Done;
+    item.target = item
+        .target
+        .take()
+        .or(Some(target.to_string_lossy().into_owned()));
+}
+
+fn left_of(rig: &Rig, id: &str) -> Vec<(LeftWhy, Option<String>)> {
+    let left = item_of(&rig.core, "j", id).unpack;
+    left.into_iter().map(|l| (l.why, l.part)).collect()
+}
+
+async fn through(rig: &Rig) {
+    tokio::time::timeout(Duration::from_secs(30), async {
+        while rig.core.engine.is_unpacking() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap();
+}
+
+fn said(rig: &Rig, start: &str) -> usize {
+    let log = rig.core.log.entries();
+    log.iter().filter(|e| e.message.starts_with(start)).count()
+}
+
+#[tokio::test]
+async fn a_locked_archive_waits_for_a_password_that_is_typed() {
+    let rig = rig().await;
+    let locked = served(&rig, "set.zip", &zip_bytes(Some("kitty"))).await;
+    unpacking_job(&rig, vec![locked, file("a.png", None)], "keep");
+    fetch(&rig, "set.zip").await;
+    assert_eq!(left_of(&rig, "set.zip"), [(LeftWhy::Locked, None)]);
+    let view = rig.core.engine.items("j");
+    assert_eq!(view[0].left.as_ref().unwrap().why, LeftWhy::Locked);
+    assert!(!view[0].unpacking);
+    let job = rig.core.engine.job("j").unwrap();
+    assert_eq!(compute_stats(&job.items).packed, 1);
+    assert!(!rig.out().join("A/set").exists());
+
+    let engine = &rig.core.engine;
+    for unknown in [("j", "a.png"), ("j", "none"), ("none", "set.zip")] {
+        let asked = engine.unpack_again(unknown.0, unknown.1, None, false);
+        assert_eq!(asked, Err("not-found".into()));
+    }
+    let wrong = Some("wrong".to_string());
+    engine.unpack_again("j", "set.zip", wrong, true).unwrap();
+    through(&rig).await;
+    assert_eq!(left_of(&rig, "set.zip"), [(LeftWhy::WrongPassword, None)]);
+    assert!(engine.saved_passwords().is_empty());
+
+    let right = Some("kitty".to_string());
+    engine
+        .unpack_again("j", "set.zip", right.clone(), true)
+        .unwrap();
+    // (Asked twice while it runs, once is enough.)
+    engine.unpack_again("j", "set.zip", right, true).ok();
+    through(&rig).await;
+    assert!(left_of(&rig, "set.zip").is_empty());
+    assert_eq!(engine.saved_passwords(), ["kitty"]);
+    assert_eq!(
+        std::fs::read(rig.out().join("A/set/in.txt")).unwrap(),
+        b"inside"
+    );
+    // The password is nowhere but in its list.
+    let log = serde_json::to_string(&rig.core.log.entries()).unwrap();
+    let job = serde_json::to_string(&engine.job("j").unwrap()).unwrap();
+    assert!(
+        !log.contains("kitty") && !job.contains("kitty"),
+        "{log} {job}"
+    );
+}
+
+#[tokio::test]
+async fn the_passwords_of_the_post_the_link_and_the_list_are_tried() {
+    let rig = rig().await;
+    let engine = &rig.core.engine;
+    engine.add_password("mine").unwrap();
+    engine.add_password("mine").unwrap();
+    assert_eq!(engine.saved_passwords(), ["mine"]);
+    let mut items = Vec::new();
+    for (name, password) in [("post.zip", "posted"), ("own.zip", "mine")] {
+        let mut i = served(&rig, name, &zip_bytes(Some(password))).await;
+        i.passwords = vec!["posted".into()];
+        items.push(i);
+    }
+    unpacking_job(&rig, items, "delete");
+    for name in ["post.zip", "own.zip"] {
+        fetch(&rig, name).await;
+        assert!(left_of(&rig, name).is_empty(), "{name}");
+        assert!(!rig.out().join("A").join(name).exists());
+    }
+    assert!(rig.out().join("A/post/in.txt").exists());
+    assert!(rig.out().join("A/own/in.txt").exists());
+
+    // One typed for a locked link is tried on its archives, and not saved.
+    let mut linked = item(
+        "Links",
+        ItemKind::External {
+            url: "https://mega.nz/#P!x".into(),
+            host: crate::hosts::Host::Mega,
+        },
+    );
+    linked.shared.unlocked = Some("https://mega.nz/file/a#b".into());
+    engine.remember_link_password("https://mega.nz/file/a#b", "typed");
+    linked.passwords = vec!["posted".into()];
+    let tried = engine.passwords_for(&linked);
+    assert_eq!(tried, ["posted", "typed", "mine"]);
+
+    engine.remove_password("mine").unwrap();
+    assert!(engine.saved_passwords().is_empty());
+    assert_eq!(engine.add_password(""), Err("not-a-password".into()));
+    assert!(engine.add_password(&"x".repeat(1001)).is_err());
+    for n in 0..100 {
+        engine.add_password(&format!("p{n}")).unwrap();
+    }
+    assert_eq!(
+        engine.add_password("more"),
+        Err("too-many-passwords".into())
+    );
+}
+
+#[tokio::test]
+async fn a_password_list_that_cannot_be_read_is_not_written_over() {
+    let rig = rig().await;
+    let engine = &rig.core.engine;
+    engine.add_password("kept").unwrap();
+    rig.core.store.break_reads("kv", true);
+    assert!(engine.add_password("new").is_err());
+    assert!(engine.remove_password("kept").is_err());
+    rig.core.store.break_reads("kv", false);
+    assert_eq!(engine.saved_passwords(), ["kept"]);
+}
+
+#[tokio::test]
+async fn parts_from_several_files_of_a_post_are_unpacked_once() {
+    let rig = rig().await;
+    let mut items = Vec::new();
+    for n in 1..=3 {
+        let name = format!("split.part{n}.rar");
+        let mut i = served(&rig, &name, &archive_bytes(&name)).await;
+        // As the app names them: each with a number of its own.
+        i.path = format!("A/0{n}_{name}");
+        items.push(i);
+    }
+    unpacking_job(&rig, items, "delete");
+    // The last first: the parts before it are missing.
+    fetch(&rig, "split.part3.rar").await;
+    let missing = Some("split.part1.rar".to_string());
+    assert_eq!(
+        left_of(&rig, "split.part3.rar"),
+        [(LeftWhy::Missing, missing)]
+    );
+    fetch(&rig, "split.part1.rar").await;
+    let missing = Some("split.part2.rar".to_string());
+    assert_eq!(
+        left_of(&rig, "split.part1.rar"),
+        [(LeftWhy::Missing, missing)]
+    );
+    fetch(&rig, "split.part2.rar").await;
+    for n in 1..=3 {
+        assert!(left_of(&rig, &format!("split.part{n}.rar")).is_empty());
+        assert!(!rig.out().join(format!("A/0{n}_split.part{n}.rar")).exists());
+    }
+    assert!(rig.out().join("A/split/hello.txt").exists());
+    assert_eq!(said(&rig, "Unpacked "), 1);
+}
+
+#[tokio::test]
+async fn parts_saved_under_other_names_are_known_by_the_site_names() {
+    let rig = rig().await;
+    let mut items = Vec::new();
+    for n in 1..=3 {
+        let name = format!("split.part{n}.rar");
+        let mut i = served(&rig, &name, &archive_bytes(&name)).await;
+        i.path = format!("A/{n}.rar");
+        items.push(i);
+    }
+    unpacking_job(&rig, items, "delete");
+    for n in 1..=3 {
+        fetch(&rig, &format!("split.part{n}.rar")).await;
+    }
+    assert!(rig.out().join("A/1/hello.txt").exists());
+    // One folder does not stand for all of them: they stay.
+    assert!((1..=3).all(|n| rig.out().join(format!("A/{n}.rar")).exists()));
+    // Asked again by another part, it is unpacked no more.
+    let options = rig.core.engine.job("j").unwrap().options;
+    let item = item_of(&rig.core, "j", "split.part2.rar");
+    let target = rig.out().join("A/2.rar");
+    unpack_saved(&rig.core, &target, &item, &options).await;
+    assert_eq!(said(&rig, "Unpacked "), 1);
+}
+
+#[tokio::test]
+async fn a_file_saved_without_the_ending_of_an_archive_stays_as_it_is() {
+    let rig = rig().await;
+    let mut i = served(&rig, "set.zip", &zip_bytes(None)).await;
+    i.path = "A/1".into();
+    unpacking_job(&rig, vec![i], "keep");
+    fetch(&rig, "set.zip").await;
+    assert!(left_of(&rig, "set.zip").is_empty());
+    assert_eq!(std::fs::read_dir(rig.out().join("A")).unwrap().count(), 1);
+}
+
+/// An entry of the queue as if a transfer were at work on it.
+fn at_work(core: &Core, id: &str, stop: Option<Stop>, progress: &Arc<Progress>) {
+    let item = item_of(core, "j", id);
+    let work = Work::of("j", &item, Lane::Regular);
+    core.engine.state.lock().active.insert(
+        key("j", id),
+        Active {
+            cancel: CancellationToken::new(),
+            stop,
+            progress: Arc::clone(progress),
+            label: item.label,
+            work,
+        },
+    );
+}
+
+#[tokio::test]
+async fn a_pause_leaves_the_unpacking_for_later_and_a_stop_notes_it() {
+    let rig = rig().await;
+    let target = rig.out().join("A/set.zip");
+    put(&target, &zip_bytes(None));
+    unpacking_job(&rig, vec![file("set.zip", None)], "keep");
+    let engine = &rig.core.engine;
+    let options = engine.job("j").unwrap().options;
+    let i = item_of(&rig.core, "j", "set.zip");
+    let cancelled = CancellationToken::new();
+    cancelled.cancel();
+    let run = |progress: Arc<Progress>| {
+        let (i, options, cancel) = (i.clone(), options.clone(), cancelled.clone());
+        let (engine, target) = (Arc::clone(engine), target.clone());
+        async move {
+            engine
+                .maybe_extract("j", &target, &i, &options, &cancel, &progress)
+                .await
+        }
+    };
+    // Paused, or the app closing: the item waits and unpacks then.
+    for stop in [None, Some(Stop::Pause)] {
+        let progress = Progress::new();
+        at_work(&rig.core, "set.zip", stop, &progress);
+        let again = run(progress).await;
+        assert!(matches!(again, Err(FetchError::Cancelled)), "{again:?}");
+        assert!(left_of(&rig, "set.zip").is_empty());
+    }
+    // Cancelled: it is not run again, and says it is still packed.
+    let progress = Progress::new();
+    at_work(&rig.core, "set.zip", Some(Stop::Cancel), &progress);
+    run(progress).await.unwrap();
+    assert_eq!(left_of(&rig, "set.zip"), [(LeftWhy::Stopped, None)]);
+    assert!(!rig.out().join("A/set").exists());
+
+    // Stopped by hand, the download itself goes on.
+    let progress = Progress::new();
+    at_work(&rig.core, "set.zip", None, &progress);
+    progress.unpacking.store(true, Ordering::Relaxed);
+    progress.unpacked.store(3, Ordering::Relaxed);
+    progress.unpack_total.store(6, Ordering::Relaxed);
+    let view = &engine.items("j")[0];
+    assert!(view.unpacking);
+    assert_eq!((view.bytes, view.total_bytes), (3, 6));
+    engine.stop_unpacking("j", "set.zip");
+    engine.stop_unpacking("j", "none");
+    assert!(progress.stop_unpack.load(Ordering::Relaxed));
+    let options = engine.job("j").unwrap().options;
+    let token = CancellationToken::new();
+    engine
+        .maybe_extract("j", &target, &i, &options, &token, &progress)
+        .await
+        .unwrap();
+    assert_eq!(left_of(&rig, "set.zip"), [(LeftWhy::Stopped, None)]);
+    assert!(!progress.unpacking.load(Ordering::Relaxed));
+}
+
+#[tokio::test]
+async fn one_archive_is_unpacked_at_a_time_and_waiting_can_be_stopped() {
+    let rig = rig().await;
+    let target = rig.out().join("A/set.zip");
+    put(&target, &zip_bytes(None));
+    unpacking_job(&rig, vec![file("set.zip", None)], "keep");
+    let engine = &rig.core.engine;
+    let turn = engine.unpack_turn();
+    let held = turn.lock().await;
+    let mut left = item_of(&rig.core, "j", "set.zip");
+    left.unpack = vec![Left {
+        path: target.to_string_lossy().into_owned(),
+        why: LeftWhy::Stopped,
+        part: None,
+    }];
+    engine.state.lock().jobs[0].items[0] = left;
+    engine.unpack_again("j", "set.zip", None, false).unwrap();
+    assert!(engine.is_unpacking() && engine.items("j")[0].unpacking);
+    engine.stop_unpacking("j", "set.zip");
+    through(&rig).await;
+    assert_eq!(left_of(&rig, "set.zip"), [(LeftWhy::Stopped, None)]);
+    drop(held);
+    engine.unpack_again("j", "set.zip", None, false).unwrap();
+    through(&rig).await;
+    assert!(left_of(&rig, "set.zip").is_empty());
+    assert!(rig.out().join("A/set/in.txt").exists());
+}
+
+#[tokio::test]
+async fn what_is_left_packed_forgets_an_archive_that_is_gone() {
+    let rig = rig().await;
+    let missing = rig.out().join("A/x.part2.rar");
+    put(&missing, &archive_bytes("split.part2.rar"));
+    let mut i = file("x.part2.rar", None);
+    i.status = ItemStatus::Done;
+    i.unpack = vec![Left {
+        path: missing.to_string_lossy().into_owned(),
+        why: LeftWhy::Missing,
+        part: Some("x.part1.rar".into()),
+    }];
+    unpacking_job(&rig, vec![i], "keep");
+    let engine = &rig.core.engine;
+    // Still missing: said again.
+    engine
+        .unpack_again("j", "x.part2.rar", None, false)
+        .unwrap();
+    through(&rig).await;
+    let part = Some("x.part1.rar".to_string());
+    assert_eq!(left_of(&rig, "x.part2.rar"), [(LeftWhy::Missing, part)]);
+    std::fs::remove_file(&missing).unwrap();
+    engine
+        .unpack_again("j", "x.part2.rar", None, false)
+        .unwrap();
+    through(&rig).await;
+    assert!(left_of(&rig, "x.part2.rar").is_empty());
+}
+
+#[tokio::test]
+async fn a_full_drive_and_damage_are_noted() {
+    let rig = rig().await;
+    let locked = served(&rig, "bad.zip", b"not a zip").await;
+    unpacking_job(&rig, vec![locked], "keep");
+    fetch(&rig, "bad.zip").await;
+    assert_eq!(left_of(&rig, "bad.zip"), [(LeftWhy::Damaged, None)]);
+    put(&rig.out().join("A/bad.zip"), &zip_bytes(None));
+    rig.core.settings.write().min_free_space_mb = u32::MAX;
+    let engine = &rig.core.engine;
+    engine.unpack_again("j", "bad.zip", None, false).unwrap();
+    through(&rig).await;
+    assert_eq!(left_of(&rig, "bad.zip"), [(LeftWhy::NoRoom, None)]);
+}
+
+#[tokio::test]
+async fn an_archive_of_a_link_that_was_not_unpacked_is_on_the_next_try() {
+    let rig = rig().await;
+    rig.serve("/a", &zip_bytes(None)).await;
+    let mut options = options_of(&rig.core);
+    options.extract_archives = "keep".into();
+    rig.core.settings.write().extract_archives = "keep".into();
+    let url = format!("{}/a", rig.server.uri());
+    let done = save(&rig, vec![hosted("a.zip", &url)]).await;
+    assert!(done.starts_with("done"), "{done}");
+    let folder = common(&rig.out(), "a.zip");
+    assert!(folder.join("a/in.txt").exists());
+    std::fs::remove_dir_all(folder.join("a")).unwrap();
+    save(&rig, vec![hosted("a.zip", &url)]).await;
+    assert!(folder.join("a/in.txt").exists());
+}
+
+/// The folder a file of a link was saved in.
+fn common(out: &Path, name: &str) -> PathBuf {
+    let mut left = vec![out.to_path_buf()];
+    while let Some(next) = left.pop() {
+        if next.join(name).is_file() {
+            return next;
+        }
+        let below = std::fs::read_dir(next).into_iter().flatten().flatten();
+        left.extend(below.map(|e| e.path()).filter(|p| p.is_dir()));
+    }
+    panic!("{name} was not saved");
+}

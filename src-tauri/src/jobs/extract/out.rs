@@ -367,7 +367,10 @@ impl Out {
         let free = (0..500).map(|n| numbered(&wanted, n));
         let free = free.into_iter().find(|p| fs::symlink_metadata(p).is_err());
         let path = free.ok_or_else(|| io::Error::other("no free name for an unpacked file"))?;
-        let new = fs::File::options().write(true).create_new(true).open(&path)?;
+        let new = fs::File::options()
+            .write(true)
+            .create_new(true)
+            .open(&path)?;
         Ok((new, path))
     }
 

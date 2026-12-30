@@ -47,12 +47,17 @@ pub enum Hold {
     /// Outside the download window; it opens at this time (epoch ms).
     #[serde(rename_all = "camelCase")]
     Schedule { opens_at: i64 },
-    /// The download drive is nearly full.
+    /// A drive downloads go to is nearly full.
     #[serde(rename_all = "camelCase")]
     Disk {
         free: u64,
         need: u64,
         folder: String,
+        /// The download folders on full drives.
+        #[serde(skip)]
+        full: Vec<String>,
+        /// Downloads to other drives go on.
+        others: bool,
     },
     /// Downloaded files are being organized (or put back).
     Organizing,
@@ -2282,9 +2287,17 @@ impl Engine {
 
     /// Starts as many pending items as the concurrency setting allows.
     pub fn pump(self: &Arc<Self>) {
-        if self.shutdown.is_cancelled() || self.hold.read().is_some() {
+        if self.shutdown.is_cancelled() {
             return;
         }
+        // Where only some drives are full, only what goes there waits.
+        let full = match &*self.hold.read() {
+            None => Vec::new(),
+            Some(Hold::Disk {
+                full, others: true, ..
+            }) => full.clone(),
+            Some(_) => return,
+        };
         let concurrency = self.settings.read().concurrency.max(1) as usize;
         let mut guard = self.state.lock();
         let state = &mut *guard;
@@ -2333,7 +2346,8 @@ impl Engine {
                 continue;
             }
             let stop_at = (running + limit).min(concurrency);
-            'jobs: for job in state.jobs.iter_mut().filter(|j| runnable(j)) {
+            let room = |j: &&mut Job| runnable(j) && !full.contains(&j.options.download_dir);
+            'jobs: for job in state.jobs.iter_mut().filter(room) {
                 let looking = job.request.is_some() && !broke_off(job);
                 // run_older needs the results of this post's relay downloads
                 // to avoid fetching the same file again from a revision.
@@ -3426,11 +3440,8 @@ impl Engine {
                 done += p.size;
                 self.note_outside(&post, link, ident.as_deref(), path, p.size, p.at);
                 self.tell_file(me, i, FileState::Saved, None);
-                // (Saved, but not unpacked: a pause, or a locked one.)
-                if !super::extract::folder_for(path).is_dir() {
-                    self.extract_shared(me, path, item, options, cancel, progress)
-                        .await?;
-                }
+                self.extract_left(me, path, item, options, cancel, progress)
+                    .await?;
                 continue;
             }
             let other = places
@@ -3535,6 +3546,8 @@ impl Engine {
                 done += bytes;
                 self.note_outside(&post, link, ident.as_deref(), &target, bytes, now_ms());
                 self.tell_file(me, i, FileState::Saved, None);
+                self.extract_left(me, &target, item, options, cancel, progress)
+                    .await?;
                 continue;
             }
             // Too many failed in a row: the rest waits for another try. (What
@@ -4150,7 +4163,10 @@ impl Engine {
                 reason = Some(e);
             }
         };
-        for (i, entry) in entries.iter().enumerate() {
+        // (Where a thumbnail takes the place of a file, its entry is that.)
+        let mut entries = entries.to_vec();
+        for i in 0..entries.len() {
+            let entry = &entries[i].clone();
             let Some(source) = &entry.source else {
                 continue;
             };
@@ -4188,11 +4204,14 @@ impl Engine {
                     continue;
                 }
             }
-            if entry
-                .hash
+            // Its thumbnail can stand in, where one is wanted.
+            let smaller = source
+                .thumbnail
                 .as_ref()
-                .is_some_and(|h| !item.force && self.gone(&item.post, h))
-            {
+                .filter(|_| options.thumbnail_fallback && !entry.preview);
+            let gone =
+                (entry.hash.as_ref()).is_some_and(|h| !item.force && self.gone(&item.post, h));
+            if gone && smaller.is_none() {
                 // Found out by this very download, it is one that failed.
                 if item.auto_retries > 0 {
                     because(FetchError::Status(404));
@@ -4211,26 +4230,23 @@ impl Engine {
             let mut source = source.clone();
             progress.base.store(fetched_bytes, Ordering::Relaxed);
             let mut attempt = 0;
-            let ok = loop {
+            let got = loop {
+                if gone {
+                    break Err(FetchError::Status(404));
+                }
                 let url = match self.source_url(&item.post, &source, cancel).await {
                     Ok(Some(u)) => {
                         self.link_found(job_id, &item.id);
                         u
                     }
-                    Ok(None) => {
-                        because(FetchError::Status(404));
-                        break false;
-                    }
+                    Ok(None) => break Err(FetchError::Status(404)),
                     Err(FetchError::Cancelled) => return Err(FetchError::Cancelled),
                     Err(e) if e.retryable() && attempt < max_retries => {
                         attempt += 1;
                         sleep_cancel(self.client.limiter.backoff(attempt), cancel).await?;
                         continue;
                     }
-                    Err(e) => {
-                        because(e);
-                        break false;
-                    }
+                    Err(e) => break Err(e),
                 };
                 if permit.is_none() {
                     permit = Some(self.client.limiter.acquire(&url, cancel).await?);
@@ -4254,12 +4270,12 @@ impl Engine {
                 match result {
                     Ok(size) => {
                         fetched_bytes += size;
-                        break true;
+                        break Ok(());
                     }
                     Err(FetchError::Cancelled) => return Err(FetchError::Cancelled),
                     Err(FetchError::Size) => {
                         unwanted.insert(i);
-                        break true;
+                        break Ok(());
                     }
                     // It waits in the queue like any other, where it is in
                     // nobody's way. What is here already stays.
@@ -4275,22 +4291,46 @@ impl Engine {
                     }
                     Err(e) => {
                         self.note_gone(&item.post, &source, entry.hash.as_deref(), &e);
-                        self.log.warn(
-                            format!("Left {} out of {}", entry.name, item.label),
-                            Some(e.to_string()),
-                        );
-                        because(e);
-                        break false;
+                        break Err(e);
                     }
                 }
             };
+            let mut ok = got.is_ok();
+            if let Err(e) = got {
+                let thumbnail = smaller.filter(|_| e.missing() || e.retryable());
+                let instead = match thumbnail {
+                    Some(url) => {
+                        self.thumbnail_entry(entry, url, &staging, progress, cancel)
+                            .await?
+                    }
+                    None => None,
+                };
+                if let Some((instead, size)) = instead {
+                    self.log.warn(
+                        format!("Saving the thumbnail of {} instead", entry.name),
+                        Some(e.to_string()),
+                    );
+                    entries[i] = instead;
+                    fetched_bytes += size;
+                    ok = true;
+                } else {
+                    self.log.warn(
+                        format!("Left {} out of {}", entry.name, item.label),
+                        Some(e.to_string()),
+                    );
+                    because(e);
+                }
+            }
             status[i] = (ok, !ok);
+            let now = &entries[i];
             self.with_item(job_id, &item.id, |it| {
                 if let ItemKind::Zip { entries, .. } = &mut it.kind {
                     if let Some(e) = entries.get_mut(i) {
+                        e.clone_from(now);
                         e.fetched = ok;
                         e.failed = !ok;
                     }
+                    it.fallback |= now.preview && !entry.preview;
                 }
             });
             self.version.fetch_add(1, Ordering::Relaxed);
@@ -4442,6 +4482,41 @@ impl Engine {
             None if left_out => Outcome::Skipped(why),
             None => Outcome::Skipped(SkipReason::Exists),
         })
+    }
+
+    /// The thumbnail of a file of an archive, fetched to stand in for it: its
+    /// entry and size, or None when that fails too.
+    async fn thumbnail_entry(
+        &self,
+        entry: &ZipEntry,
+        url: &str,
+        staging: &Path,
+        progress: &Arc<Progress>,
+        cancel: &CancellationToken,
+    ) -> Result<Option<(ZipEntry, u64)>, FetchError> {
+        let mut instead = entry.clone();
+        instead.name = preview_path(&entry.name);
+        instead.hash = None;
+        instead.preview = true;
+        if let Some(source) = &mut instead.source {
+            source.url = source.thumbnail.take();
+            source.relay = false;
+        }
+        let part = staged(staging, &instead, "part");
+        self.client.limiter.pace(url, cancel).await?;
+        let name = preview_path(&entry.name);
+        let fetched = self
+            .fetcher
+            .fetch_sized(url, &part, &name, None, progress, cancel)
+            .await;
+        match fetched {
+            Ok(size) => {
+                finish(&part, &staged(staging, &instead, "bin")).await?;
+                Ok(Some((instead, size)))
+            }
+            Err(FetchError::Cancelled) => Err(FetchError::Cancelled),
+            Err(_) => Ok(None),
+        }
     }
 
     /// The archive of this item, where it was made right before the app was
@@ -12541,6 +12616,8 @@ mod tests {
         let out = rig.out().to_string_lossy().into_owned();
         crate::seam::testing::at(name, out, move |_| panic!("broke: {name}"))
     }
+
+    mod unpacking;
 
     fn logged(core: &Core, message: &str) -> bool {
         core.log.entries().iter().any(|e| e.message == message)

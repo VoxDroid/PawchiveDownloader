@@ -77,7 +77,11 @@ fn listing(folder: &Path) -> Vec<String> {
 /// That the folder holds what the made archives hold.
 fn holds_the_files(folder: &Path, what: &str) {
     assert_eq!(fs::read(folder.join("hello.txt")).unwrap(), HELLO, "{what}");
-    assert_eq!(fs::read(folder.join("dir/表紙.txt")).unwrap(), INSIDE, "{what}");
+    assert_eq!(
+        fs::read(folder.join("dir/表紙.txt")).unwrap(),
+        INSIDE,
+        "{what}"
+    );
     let noise = fs::read(folder.join("noise.bin")).unwrap();
     assert_eq!(noise.len(), 5000, "{what}");
     assert_eq!(
@@ -192,11 +196,19 @@ fn the_older_kinds_of_rar_are_read() {
     // Its last part is gone: the first says that it goes on.
     fs::remove_file(dir.path().join("multivol_oldnaming_rar300.r00")).unwrap();
     let set = set_of(&dir.path().join("multivol_oldnaming_rar300.rar")).unwrap();
-    assert_eq!(set.missing.as_deref(), Some("multivol_oldnaming_rar300.r00"));
+    assert_eq!(
+        set.missing.as_deref(),
+        Some("multivol_oldnaming_rar300.r00")
+    );
 
     for (name, password, file, length) in [
         ("rar4_header_encrypted.rar", "password", "file1.txt", 6),
-        ("rar4_unicode_name_encrypted.rar", "test", "新建文本文档.txt", 10),
+        (
+            "rar4_unicode_name_encrypted.rar",
+            "test",
+            "新建文本文档.txt",
+            10,
+        ),
         ("readme_154_password.rar", "password", "README.md", 4198),
         ("SOLID.RAR", "", "SOLID2.TXT", 13800),
         ("stored_rar70.rar", "", "first.bin", 4096),
@@ -211,7 +223,10 @@ fn the_older_kinds_of_rar_are_read() {
         assert_eq!(read.len(), length, "{name}");
     }
     let dir = with(&["old/algorithm_version_2.rar"]);
-    let unknown = run(&dir.path().join("algorithm_version_2.rar"), &Want::default());
+    let unknown = run(
+        &dir.path().join("algorithm_version_2.rar"),
+        &Want::default(),
+    );
     assert!(matches!(unknown, Err(Why::Damaged(_))), "{unknown:?}");
     assert_eq!(listing(dir.path()), ["algorithm_version_2.rar"]);
 }
@@ -225,7 +240,13 @@ fn names_that_try_to_leave_the_folder_stay_inside() {
         fs::rename(dir.path().join(name), inner.join(name)).unwrap();
         let folder = run(&inner.join(name), &Want::default()).unwrap();
         // Nothing beside the folder and the archive, and nothing above them.
-        assert_eq!(listing(dir.path()).iter().filter(|n| !n.starts_with("in/hostile/")).count(), 3);
+        assert_eq!(
+            listing(dir.path())
+                .iter()
+                .filter(|n| !n.starts_with("in/hostile/"))
+                .count(),
+            3
+        );
         let made = listing(&folder);
         assert!(made.iter().any(|n| n.ends_with("_CON.txt")), "{made:?}");
         assert!(made.iter().any(|n| n.ends_with("abs.txt")), "{made:?}");
@@ -266,12 +287,21 @@ fn what_is_in_the_folder_as_a_link_is_left_alone() {
     std::os::unix::fs::symlink(&away, dir.path().join("a/sub")).unwrap();
     extract_zip(&archive, &[]).unwrap();
     assert!(listing(&away).is_empty());
-    assert_eq!(fs::read(dir.path().join("a/sub (1)/a.txt")).unwrap(), b"new");
+    assert_eq!(
+        fs::read(dir.path().join("a/sub (1)/a.txt")).unwrap(),
+        b"new"
+    );
 }
 
 #[test]
 fn a_damaged_or_cut_off_archive_leaves_nothing() {
-    for name in ["plain.rar", "plain.7z", "solid.rar", "names.rar", "split.zip.001"] {
+    for name in [
+        "plain.rar",
+        "plain.7z",
+        "solid.rar",
+        "names.rar",
+        "split.zip.001",
+    ] {
         let dir = with(&[name]);
         let archive = dir.path().join(name);
         let whole = fs::read(&archive).unwrap();
@@ -303,7 +333,10 @@ fn a_fault_in_a_reader_stays_with_one_archive() {
     let set = set_of(&dir.path().join("plain.rar")).unwrap();
     assert!(look(&set).damaged);
     let failed = unpack(&set, &Want::default());
-    assert_eq!(failed, Err(Why::Damaged("the archive cannot be read".into())));
+    assert_eq!(
+        failed,
+        Err(Why::Damaged("the archive cannot be read".into()))
+    );
     assert_eq!(listing(dir.path()), ["plain.rar"]);
 }
 
@@ -320,7 +353,11 @@ fn stopping_leaves_nothing() {
         });
         let seen = Arc::clone(&written);
         want.stop = Arc::new(move || seen.load(Ordering::SeqCst) > 0);
-        assert_eq!(run(&dir.path().join(name), &want), Err(Why::Stopped), "{name}");
+        assert_eq!(
+            run(&dir.path().join(name), &want),
+            Err(Why::Stopped),
+            "{name}"
+        );
         assert_eq!(listing(dir.path()), [name]);
     }
     // Before anything is written, too.
@@ -351,7 +388,13 @@ fn a_full_drive_is_seen_before_and_while_unpacking() {
         ..Want::default()
     };
     let failed = run(&archive, &want);
-    assert_eq!(failed, Err(Why::NoRoom { need: 5138, free: 5000 }));
+    assert_eq!(
+        failed,
+        Err(Why::NoRoom {
+            need: 5138,
+            free: 5000
+        })
+    );
     assert_eq!(listing(dir.path()), ["plain.7z"]);
     // What the list says fits, but the drive fills up meanwhile.
     let want = Want {
@@ -438,7 +481,10 @@ fn files_get_the_day_of_the_post_or_that_of_the_archive() {
     let folder = extract_zip(&archive, &[]).unwrap();
     let kept = chrono::DateTime::from_timestamp_millis(modified(&folder.join("old.txt")));
     let kept = kept.unwrap().with_timezone(&chrono::Local);
-    assert_eq!(kept.format("%Y-%m-%d %H:%M:%S").to_string(), "2019-03-04 12:30:10");
+    assert_eq!(
+        kept.format("%Y-%m-%d %H:%M:%S").to_string(),
+        "2019-03-04 12:30:10"
+    );
     assert!(modified(&folder.join("none.txt")) > start);
 }
 
@@ -456,7 +502,14 @@ fn an_archive_is_added_to_a_folder_that_is_there() {
         assert_eq!(fs::read(folder.join("hello (1).txt")).unwrap(), HELLO);
         assert_eq!(
             listing(&folder),
-            ["dir", "dir/表紙.txt", "hello (1).txt", "hello.txt", "noise (1).bin", "noise.bin"]
+            [
+                "dir",
+                "dir/表紙.txt",
+                "hello (1).txt",
+                "hello.txt",
+                "noise (1).bin",
+                "noise.bin"
+            ]
         );
     }
 }
@@ -583,7 +636,10 @@ fn folders_are_made_and_problems_are_reported() {
     }
     // The same inside one archive (all three are one name here).
     let both = dir.path().join("both.zip");
-    zip_of(&both, &[("a_", b"file"), ("a_/b.txt", b"inside"), ("a?", b"more")]);
+    zip_of(
+        &both,
+        &[("a_", b"file"), ("a_/b.txt", b"inside"), ("a?", b"more")],
+    );
     let folder = extract_zip(&both, &[]).unwrap();
     assert_eq!(listing(&folder), ["a_", "a_ (1)", "a_ (1)/b.txt", "a_ (2)"]);
     // A folder where a file goes: the file goes next to it.
@@ -714,7 +770,13 @@ fn only_the_folder_of_an_archive_stands_for_it() {
 #[test]
 fn a_file_that_cannot_be_written_stops_the_unpacking() {
     for name in ["plain.rar", "plain.7z", "split.zip.001"] {
-        let dir = with(&["plain.rar", "plain.7z", "split.zip.001", "split.zip.002", "split.zip.003"]);
+        let dir = with(&[
+            "plain.rar",
+            "plain.7z",
+            "split.zip.001",
+            "split.zip.002",
+            "split.zip.003",
+        ]);
         let _step = crate::seam::testing::at("unpack", dir.path().display(), |staging| {
             fs::remove_dir_all(staging).unwrap();
         });
@@ -730,7 +792,10 @@ fn what_each_reason_says() {
         (Why::Locked, "it needs a password that was not given"),
         (Why::Missing("a.r00".into()), "the part a.r00 is missing"),
         (
-            Why::NoRoom { need: 3 << 20, free: 1 << 20 },
+            Why::NoRoom {
+                need: 3 << 20,
+                free: 1 << 20,
+            },
             "not enough room on the drive: 3 MB needed, 1 MB free",
         ),
         (Why::Stopped, "stopped"),
@@ -740,10 +805,23 @@ fn what_each_reason_says() {
         assert_eq!(why.to_string(), said);
     }
     let io = io::Error::other("x");
-    assert_eq!(zipped::why(zip::result::ZipError::Io(io)), Why::Damaged("i/o error: x".into()));
-    assert_eq!(zipped::why(zip::result::ZipError::InvalidPassword), Why::Locked);
-    let missing = zip::result::ZipError::UnsupportedArchive(zip::result::ZipError::PASSWORD_REQUIRED);
+    assert_eq!(
+        zipped::why(zip::result::ZipError::Io(io)),
+        Why::Damaged("i/o error: x".into())
+    );
+    assert_eq!(
+        zipped::why(zip::result::ZipError::InvalidPassword),
+        Why::Locked
+    );
+    let missing =
+        zip::result::ZipError::UnsupportedArchive(zip::result::ZipError::PASSWORD_REQUIRED);
     assert_eq!(zipped::why(missing), Why::Locked);
-    let memory = sevenz_rust2::Error::MaxMemLimited { max_kb: 1, actaul_kb: 2 };
-    assert_eq!(seven::why(memory), Why::Damaged("needs too much memory".into()));
+    let memory = sevenz_rust2::Error::MaxMemLimited {
+        max_kb: 1,
+        actaul_kb: 2,
+    };
+    assert_eq!(
+        seven::why(memory),
+        Why::Damaged("needs too much memory".into())
+    );
 }

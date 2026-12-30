@@ -213,15 +213,21 @@ pub fn neighbors(path: &Path) -> Vec<(String, PathBuf)> {
 
 /// The archive the file at `path` is (a part of), with the parts beside it.
 pub fn set_of(path: &Path) -> Option<Set> {
+    set_in(path, &neighbors(path))
+}
+
+/// `set_of`, with the files beside it read already.
+pub fn set_in(path: &Path, neighbors: &[(String, PathBuf)]) -> Option<Set> {
     let name = path.file_name()?.to_string_lossy();
     let part = part_of(&name)?;
-    let set = set_among(&name, &neighbors(path));
+    let set = set_among(&name, neighbors);
     // Where another file of its name won its place (or it is gone), it
     // stands for itself.
     let holds = |set: &Set| set.parts.iter().any(|p| p == path);
-    Some(set.filter(holds).unwrap_or_else(|| {
-        complete(build(&part, vec![(part.clone(), path.to_path_buf())]))
-    }))
+    Some(
+        set.filter(holds)
+            .unwrap_or_else(|| complete(build(&part, vec![(part.clone(), path.to_path_buf())]))),
+    )
 }
 
 /// Where the numbers of the parts give no gap, what is in them can still tell
@@ -229,7 +235,10 @@ pub fn set_of(path: &Path) -> Option<Set> {
 fn complete(mut set: Set) -> Set {
     // A `.zip` that is on the first disk is whole, whatever lies beside it.
     if set.split == Split::Spanned && set.parts.len() > 1 {
-        let zip = set.parts.last().filter(|p| is_zip(p) && zip_disk(p) == Some(0));
+        let zip = set
+            .parts
+            .last()
+            .filter(|p| is_zip(p) && zip_disk(p) == Some(0));
         if let Some(zip) = zip.cloned() {
             (set.parts, set.missing) = (vec![zip], None);
         }
@@ -358,8 +367,19 @@ mod tests {
             assert_eq!(read(name), (kind, split, stem.into(), n), "{name}");
         }
         for name in [
-            "a", "a.txt", "a.cbz", "a.001", "a.tar.001", "a.z0", "a.z00", "a.r1", "a.zip.000",
-            "a.zip.01", "001", "a.é", "a.",
+            "a",
+            "a.txt",
+            "a.cbz",
+            "a.001",
+            "a.tar.001",
+            "a.z0",
+            "a.z00",
+            "a.r1",
+            "a.zip.000",
+            "a.zip.01",
+            "001",
+            "a.é",
+            "a.",
         ] {
             assert_eq!(part_of(name), None, "{name}");
         }
@@ -375,7 +395,10 @@ mod tests {
                 .collect();
             gather(&target, &files).missing
         };
-        assert_eq!(missing("a.part02.rar", &["a.part02.rar"]).unwrap(), "a.part01.rar");
+        assert_eq!(
+            missing("a.part02.rar", &["a.part02.rar"]).unwrap(),
+            "a.part01.rar"
+        );
         assert_eq!(
             missing("a.part1.rar", &["a.part1.rar", "a.part3.rar"]).unwrap(),
             "a.part2.rar"
@@ -385,7 +408,10 @@ mod tests {
         assert_eq!(missing("a.z02", &["a.z02", "a.zip"]).unwrap(), "a.z01");
         assert_eq!(missing("a.z01", &["a.z01"]).unwrap(), "a.zip");
         assert_eq!(missing("a.zip.002", &["a.zip.002"]).unwrap(), "a.zip.001");
-        assert_eq!(missing("a.7z.003", &["a.7z.001", "a.7z.003"]).unwrap(), "a.7z.002");
+        assert_eq!(
+            missing("a.7z.003", &["a.7z.001", "a.7z.003"]).unwrap(),
+            "a.7z.002"
+        );
         assert_eq!(missing("a.zip", &["a.zip"]), None);
         for (n, name) in [(101, "a.s00"), (1, "a.r00"), (0, "a.rar")] {
             assert_eq!(part_of("a.rar").unwrap().name_of(n), name);
@@ -396,7 +422,10 @@ mod tests {
     #[test]
     fn parts_numbered_by_the_app_belong_together() {
         let set = |target: &str, names: &[&str]| {
-            let files: Vec<_> = names.iter().map(|n| (part_of(n).unwrap(), n.into())).collect();
+            let files: Vec<_> = names
+                .iter()
+                .map(|n| (part_of(n).unwrap(), n.into()))
+                .collect();
             let set = gather(&part_of(target).unwrap(), &files);
             let parts: Vec<String> = set.parts.iter().map(|p| p.display().to_string()).collect();
             (parts.join(" "), set.missing)
@@ -405,7 +434,10 @@ mod tests {
             "02_Set.part2.rar",
             &["02_Set.part2.rar", "01_set.part1.rar", "x.part1.rar"],
         );
-        assert_eq!((parts.as_str(), missing), ("01_set.part1.rar 02_Set.part2.rar", None));
+        assert_eq!(
+            (parts.as_str(), missing),
+            ("01_set.part1.rar 02_Set.part2.rar", None)
+        );
         // Two of one place: which belongs is not to be guessed.
         let (parts, missing) = set(
             "02_a.part2.rar",

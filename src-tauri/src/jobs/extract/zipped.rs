@@ -57,10 +57,14 @@ fn spanned(set: &Set) -> io::Result<Joined> {
     let mut disk = le(&tail, end + 6, 2)?;
     let mut size = le(&tail, end + 12, 4)?;
     let mut offset = le(&tail, end + 16, 4)?;
-    let locator = end.checked_sub(20).filter(|at| tail[*at..].starts_with(b"PK\x06\x07"));
+    let locator = end
+        .checked_sub(20)
+        .filter(|at| tail[*at..].starts_with(b"PK\x06\x07"));
     if let Some(locator) = locator {
         let at = start_of(le(&tail, locator + 4, 4)?)?;
-        let at = at.checked_add(le(&tail, locator + 8, 8)?).ok_or_else(broken)?;
+        let at = at
+            .checked_add(le(&tail, locator + 8, 8)?)
+            .ok_or_else(broken)?;
         let mut record = [0; 56];
         all.seek(SeekFrom::Start(at))?;
         all.read_exact(&mut record)?;
@@ -98,7 +102,9 @@ fn spanned(set: &Set) -> io::Result<Joined> {
     close.extend_from_slice(b"PK\x06\x07\0\0\0\0");
     close.extend_from_slice(&(list_at + listed).to_le_bytes());
     close.extend_from_slice(&1u32.to_le_bytes());
-    close.extend_from_slice(b"PK\x05\x06\0\0\0\0\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\0\0");
+    close.extend_from_slice(
+        b"PK\x05\x06\0\0\0\0\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\0\0",
+    );
     joined.add_bytes(close);
     Ok(joined)
 }

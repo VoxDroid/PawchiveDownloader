@@ -78,8 +78,10 @@ pub(super) fn unpack(set: &Set, password: Option<&str>, out: &mut Out) -> Result
         };
         made.map_err(Error::from).map(|()| true)
     });
-    read.map_err(|e| out.why().unwrap_or_else(|| match encrypted {
-        true => Why::Locked,
-        false => why(e),
-    }))
+    read.map_err(|e| {
+        out.why().unwrap_or_else(|| match encrypted {
+            true => Why::Locked,
+            false => why(e),
+        })
+    })
 }

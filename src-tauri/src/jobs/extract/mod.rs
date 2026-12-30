@@ -10,11 +10,11 @@ use std::sync::Arc;
 mod joined;
 mod out;
 mod rar;
-mod seven;
 mod sets;
+mod seven;
 mod zipped;
 
-pub use sets::{neighbors, part_of, set_among, set_of, Part, Set};
+pub use sets::{neighbors, part_of, set_among, set_in, set_of, Part, Set};
 
 /// Stops archives that unpack to absurd sizes (zip bombs).
 const MAX_TOTAL: u64 = 64 * 1024 * 1024 * 1024;

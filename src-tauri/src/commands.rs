@@ -1707,6 +1707,7 @@ pub async fn list_link(
     let opened = if crate::hosts::mega::is_locked(&url) {
         let typed = password.is_some();
         let locked = url.clone();
+        let written = password.clone();
         // (Deliberately slow to work out.)
         let open = tokio::task::spawn_blocking(move || {
             let mut tries = password.iter().chain(&passwords);
@@ -1718,7 +1719,12 @@ pub async fn list_link(
         } else {
             "password-needed"
         };
-        Some(open.ok_or(why)?)
+        let open = open.ok_or(why)?;
+        // (Its archives may be locked with it, too.)
+        if let Some(password) = written {
+            core.engine.remember_link_password(&open, &password);
+        }
+        Some(open)
     } else {
         None
     };
@@ -1811,6 +1817,94 @@ pub fn unlock_item(
     password: String,
 ) -> R<()> {
     core.engine.unlock_item(&job_id, &item_id, &password)
+}
+
+// ------------------------------------------------------------------ archives
+
+/// Unpacks again what is left packed of a download: with the typed password,
+/// which `remember` keeps when it fits, or with those that are known.
+#[tauri::command(async)]
+pub fn unpack_item(
+    core: State<'_, Core_>,
+    job_id: String,
+    item_id: String,
+    password: Option<String>,
+    remember: bool,
+) -> R<()> {
+    core.engine
+        .unpack_again(&job_id, &item_id, password, remember)
+}
+
+#[tauri::command(async)]
+pub fn stop_unpacking(core: State<'_, Core_>, job_id: String, item_id: String) {
+    core.engine.stop_unpacking(&job_id, &item_id);
+}
+
+/// The passwords the user keeps for archives, to see and remove them.
+#[tauri::command(async)]
+pub fn archive_passwords(core: State<'_, Core_>) -> Vec<String> {
+    core.engine.saved_passwords()
+}
+
+#[tauri::command(async)]
+pub fn add_archive_password(core: State<'_, Core_>, password: String) -> R<()> {
+    core.engine.add_password(&password)
+}
+
+#[tauri::command(async)]
+pub fn remove_archive_password(core: State<'_, Core_>, password: String) -> R<()> {
+    core.engine.remove_password(&password)
+}
+
+/// Looks for archives in these folders and among these files; the status
+/// follows. Without any, in the download folder.
+#[tauri::command]
+pub async fn unpack_find(core: State<'_, Core_>, paths: Vec<String>) -> R<()> {
+    let mut paths: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
+    if paths.is_empty() {
+        paths.push(core.settings().download_dir.into());
+    }
+    if !paths.iter().any(|p| p.exists()) {
+        return Err("folder-missing".into());
+    }
+    if !core.unpack.begin_look() {
+        return Err("unpack-busy".into());
+    }
+    let core = Arc::clone(&core);
+    tauri::async_runtime::spawn_blocking(move || core.unpack.look(&paths));
+    Ok(())
+}
+
+#[tauri::command(async)]
+pub fn unpack_status(core: State<'_, Core_>) -> crate::unpack::Status {
+    core.unpack.status()
+}
+
+#[tauri::command]
+pub async fn unpack_start(
+    core: State<'_, Core_>,
+    ids: Vec<u32>,
+    password: Option<String>,
+    remember: bool,
+    recycle: bool,
+) -> R<()> {
+    // (Files that are being moved must stay where they are.)
+    if core.organizer.moving() {
+        return Err("organizing".into());
+    }
+    if !core.unpack.begin(&ids) {
+        return Err("unpack-busy".into());
+    }
+    let core = Arc::clone(&core);
+    tauri::async_runtime::spawn_blocking(move || {
+        core.unpack.run(&core, password, remember, recycle);
+    });
+    Ok(())
+}
+
+#[tauri::command(async)]
+pub fn unpack_stop(core: State<'_, Core_>) {
+    core.unpack.stop();
 }
 
 // ------------------------------------------------------------------ history
