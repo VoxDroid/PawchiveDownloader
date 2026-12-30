@@ -1351,6 +1351,7 @@
   "error.unsupported": "Le ricerche non si possono mettere in coda qui. Apri il link in Esplora, poi premi \"Scarica i risultati\".",
   "links.notAdded_one": "Impossibile aggiungere {count} link: {error}",
   "links.notAdded_other": "Impossibile aggiungere {count} link. Primo problema: {error}",
+  "links.unsupported": "Non è un link di Pawchive, Kemono o Coomer.",
   "jobs.nothingNew_one": "Niente di nuovo: il file è già nella cartella dei download.",
   "jobs.nothingNew_other": "Niente di nuovo: tutti i {count} file sono già nella cartella dei download.",
   "source.empty": "Questo file è vuoto, quindi non si può capire da dove viene.",

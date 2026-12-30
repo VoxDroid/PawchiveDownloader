@@ -1256,6 +1256,7 @@
   "posts.notFound": "Không tìm thấy bài đăng nào",
   "error.unsupported": "Không thể đưa kết quả tìm kiếm vào hàng đợi ở đây. Mở liên kết trong Duyệt rồi bấm Tải kết quả.",
   "links.notAdded_other": "Không thêm được {count} liên kết. Lỗi đầu tiên: {error}",
+  "links.unsupported": "Đó không phải liên kết của Pawchive, Kemono hay Coomer.",
   "jobs.nothingNew_other": "Không có gì mới: {count} tệp đã có sẵn trong thư mục tải xuống.",
   "source.empty": "Tệp này trống nên không thể biết nó từ đâu.",
   "batch.useless_other": "{count} liên kết không dẫn đến bài đăng hay nhà sáng tạo nào",

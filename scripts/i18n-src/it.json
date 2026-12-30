@@ -1312,6 +1312,7 @@
     "Impossibile aggiungere {count} link: {error}",
     "Impossibile aggiungere {count} link. Primo problema: {error}"
   ],
+  "links.unsupported": "Non è un link di Pawchive, Kemono o Coomer.",
   "jobs.nothingNew": [
     "Niente di nuovo: il file è già nella cartella dei download.",
     "Niente di nuovo: tutti i {count} file sono già nella cartella dei download."

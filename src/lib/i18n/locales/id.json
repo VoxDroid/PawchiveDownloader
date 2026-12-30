@@ -1256,6 +1256,7 @@
   "posts.notFound": "Pencarian tidak menemukan postingan",
   "error.unsupported": "Pencarian tidak bisa dimasukkan antrean di sini. Buka tautannya di Jelajahi, lalu tekan Unduh hasil.",
   "links.notAdded_other": "{count} tautan tidak bisa ditambahkan. Masalah pertama: {error}",
+  "links.unsupported": "Itu bukan tautan Pawchive, Kemono, atau Coomer.",
   "jobs.nothingNew_other": "Tidak ada yang baru: semua file ({count}) sudah ada di folder unduhan Anda.",
   "source.empty": "File ini kosong, jadi tidak bisa diketahui asalnya.",
   "batch.useless_other": "{count} tautan tidak mengarah ke postingan atau kreator mana pun",

@@ -1351,6 +1351,7 @@
   "error.unsupported": "Suchen lassen sich hier nicht einreihen. Öffne den Link unter Durchsuchen und drücke „Ergebnisse herunterladen“.",
   "links.notAdded_one": "{count} Link konnte nicht hinzugefügt werden: {error}",
   "links.notAdded_other": "{count} Links konnten nicht hinzugefügt werden. Erstes Problem: {error}",
+  "links.unsupported": "Das ist kein Link von Pawchive, Kemono oder Coomer.",
   "jobs.nothingNew_one": "Nichts Neues: Die Datei ist schon im Download-Ordner.",
   "jobs.nothingNew_other": "Nichts Neues: Alle {count} Dateien sind schon im Download-Ordner.",
   "source.empty": "Diese Datei ist leer, also verrät nichts, woher sie kommt.",

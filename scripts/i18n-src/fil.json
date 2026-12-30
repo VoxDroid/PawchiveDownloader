@@ -1264,6 +1264,7 @@
     "{count} link ang hindi naidagdag: {error}",
     "{count} link ang hindi naidagdag. Unang problema: {error}"
   ],
+  "links.unsupported": "Hindi iyan link ng Pawchive, Kemono o Coomer.",
   "jobs.nothingNew": "Walang bago: nasa download folder mo na ang {count} file.",
   "source.empty": "Walang laman ang file na ito, kaya hindi malalaman kung saan ito galing.",
   "batch.useless": "{count} link ang walang pinupuntahang post o creator",

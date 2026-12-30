@@ -1351,6 +1351,7 @@
   "error.unsupported": "Hindi maipipila dito ang mga search. Buksan ang link sa Browse, tapos pindutin ang \"I-download ang mga resulta\".",
   "links.notAdded_one": "{count} link ang hindi naidagdag: {error}",
   "links.notAdded_other": "{count} link ang hindi naidagdag. Unang problema: {error}",
+  "links.unsupported": "Hindi iyan link ng Pawchive, Kemono o Coomer.",
   "jobs.nothingNew_one": "Walang bago: nasa download folder mo na ang {count} file.",
   "jobs.nothingNew_other": "Walang bago: nasa download folder mo na ang {count} file.",
   "source.empty": "Walang laman ang file na ito, kaya hindi malalaman kung saan ito galing.",

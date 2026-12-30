@@ -1351,6 +1351,7 @@
   "error.unsupported": "Les recherches ne peuvent pas être mises en file ici. Ouvrez le lien dans Explorer, puis appuyez sur « Télécharger les résultats ».",
   "links.notAdded_one": "{count} lien n'a pas pu être ajouté : {error}",
   "links.notAdded_other": "{count} liens n'ont pas pu être ajoutés. Premier problème : {error}",
+  "links.unsupported": "Ce n'est pas un lien Pawchive, Kemono ou Coomer.",
   "jobs.nothingNew_one": "Rien de nouveau : le fichier est déjà dans le dossier de téléchargement.",
   "jobs.nothingNew_other": "Rien de nouveau : les {count} fichiers sont déjà dans le dossier de téléchargement.",
   "source.empty": "Ce fichier est vide : rien n'indique d'où il vient.",

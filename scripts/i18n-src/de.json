@@ -814,6 +814,7 @@
     "{count} Link konnte nicht hinzugefügt werden: {error}",
     "{count} Links konnten nicht hinzugefügt werden. Erstes Problem: {error}"
   ],
+  "links.unsupported": "Das ist kein Link von Pawchive, Kemono oder Coomer.",
   "jobs.nothingNew": [
     "Nichts Neues: Die Datei ist schon im Download-Ordner.",
     "Nichts Neues: Alle {count} Dateien sind schon im Download-Ordner."

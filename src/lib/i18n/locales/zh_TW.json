@@ -1256,6 +1256,7 @@
   "posts.notFound": "搜尋沒有找到任何貼文",
   "error.unsupported": "搜尋結果無法從這裡加入佇列。請在「瀏覽」中開啟連結，然後按「下載搜尋結果」。",
   "links.notAdded_other": "有 {count} 個連結無法新增。第一個問題：{error}",
+  "links.unsupported": "這不是 Pawchive、Kemono 或 Coomer 的連結。",
   "jobs.nothingNew_other": "沒有新內容：全部 {count} 個檔案原本就在下載資料夾裡。",
   "source.empty": "這個檔案是空的，無法得知它從哪裡來。",
   "batch.useless_other": "有 {count} 個連結沒有指向任何貼文或創作者",

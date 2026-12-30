@@ -114,9 +114,12 @@
       })
       .catch((e) => (failedToStart = describeError(e)));
     const off = onOpenLinks((text) => {
-      const lines = text.split(/\s+/).filter(Boolean);
-      if (lines.length === 1) openLink(lines[0] as string);
-      else batch.show(text);
+      // (Android hands over an empty one when what was shared has no link
+      // of the sites.)
+      const links = text.split(/\s+/).filter((l) => mentionsSite(l));
+      if (links.length === 1) openLink(links[0] as string);
+      else if (links.length) batch.show(text);
+      else toast(t('links.unsupported'), 'warning');
     });
     return off;
   });
@@ -228,6 +231,8 @@
     else if (file) {
       go('tools');
       void findSource(file);
+    } else if (/:\/\/|www\.|\.[a-z]{2,}\//i.test(text)) {
+      toast(t('links.unsupported'), 'warning');
     }
   }
 

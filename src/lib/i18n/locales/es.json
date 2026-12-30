@@ -1351,6 +1351,7 @@
   "error.unsupported": "Las búsquedas no se pueden poner en cola aquí. Abre el enlace en Explorar y pulsa Descargar los resultados.",
   "links.notAdded_one": "No se pudo añadir {count} enlace: {error}",
   "links.notAdded_other": "No se pudieron añadir {count} enlaces. Primer problema: {error}",
+  "links.unsupported": "Eso no es un enlace de Pawchive, Kemono o Coomer.",
   "jobs.nothingNew_one": "Nada nuevo: el archivo ya está en tu carpeta de descargas.",
   "jobs.nothingNew_other": "Nada nuevo: los {count} archivos ya están en tu carpeta de descargas.",
   "source.empty": "Este archivo está vacío, así que nada indica de dónde es.",

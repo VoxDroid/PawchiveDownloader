@@ -802,6 +802,7 @@
     "Não foi possível adicionar {count} link: {error}",
     "Não foi possível adicionar {count} links. Primeiro problema: {error}"
   ],
+  "links.unsupported": "Isso não é um link do Pawchive, Kemono ou Coomer.",
   "jobs.nothingNew": [
     "Nada novo: o arquivo já está na sua pasta de downloads.",
     "Nada novo: os {count} arquivos já estão na sua pasta de downloads."

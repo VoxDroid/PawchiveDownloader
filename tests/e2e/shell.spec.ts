@@ -73,6 +73,10 @@ test.describe('links from outside', () => {
     await page.keyboard.press('Escape');
     await emit(page, 'open-links', CREATOR);
     await expect(aster(page)).toBeVisible();
+    // Android hands over nothing when what was shared has no link to open.
+    await emit(page, 'open-links', '');
+    await expect(page.getByText('That is not a Pawchive, Kemono or Coomer link.')).toBeVisible();
+    await expect(aster(page)).toBeVisible();
   });
 
   test('links copied elsewhere are offered', async ({ page }) => {
@@ -113,6 +117,12 @@ test.describe('links from outside', () => {
     expect(await drop({ nothing: true })).toBe(true);
     expect(await drop({})).toBe(true);
     expect(await drop({ text: 'no links here' })).toBe(true);
+    await expect(home(page)).toBeVisible();
+    // Plain words are no link; an address of another site is said to be one.
+    const unsupported = page.getByText('That is not a Pawchive, Kemono or Coomer link.');
+    await expect(unsupported).toHaveCount(0);
+    await drop({ text: 'https://example.com/post/1' });
+    await expect(unsupported).toBeVisible();
     await expect(home(page)).toBeVisible();
     // What has no links in it is a file to find the post of, and what a
     // picture says about itself is no link.

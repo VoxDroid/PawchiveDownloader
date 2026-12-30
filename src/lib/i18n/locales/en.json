@@ -1351,6 +1351,7 @@
   "error.unsupported": "Searches cannot be queued here. Open the link in Browse, then press Download the results.",
   "links.notAdded_one": "{count} link could not be added: {error}",
   "links.notAdded_other": "{count} links could not be added. First problem: {error}",
+  "links.unsupported": "That is not a Pawchive, Kemono or Coomer link.",
   "jobs.nothingNew_one": "Nothing new: the file is already in your download folder.",
   "jobs.nothingNew_other": "Nothing new: all {count} files are already in your download folder.",
   "source.empty": "This file is empty, so nothing can tell where it is from.",
