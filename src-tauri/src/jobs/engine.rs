@@ -3692,26 +3692,26 @@ impl Engine {
                     let wanted = target.with_file_name(sanitize_segment(&real, "file"));
                     // Another file already under that name is kept: this one
                     // is numbered. Only the same file from an earlier try
-                    // (same size) is replaced.
-                    let free = (0..10_000)
-                        .map(|n| super::transfer::numbered(&wanted, n))
-                        .find(|p| {
-                            let mut state = self.state.lock();
-                            let ours = p == &target
-                                || !(used.contains(&fold(p.strip_prefix(&folder).unwrap_or(p)))
-                                    || state.held_by_another(p, me)
-                                    || self.whose(&state, p, me, item, root) == Whose::Theirs);
-                            let take = ours
-                                && std::fs::symlink_metadata(p)
-                                    .map_or(true, |m| m.is_file() && m.len() == bytes);
-                            if take {
-                                self.take(&mut state, p, me, item);
-                            }
-                            take
-                        });
-                    if let Some(free) = free {
-                        used.insert(fold(free.strip_prefix(&folder).unwrap_or(&free)));
-                        target = free;
+                    // (same size) is replaced, and one nobody knows only by
+                    // the very same bytes.
+                    for n in 0..10_000 {
+                        let p = super::transfer::numbered(&wanted, n);
+                        let meta = std::fs::symlink_metadata(&p).ok();
+                        let sized = meta.as_ref().map(|m| m.is_file() && m.len() == bytes);
+                        // (Read outside the lock: it can be large.)
+                        let same = sized == Some(true) && same_content(&p, &part).await;
+                        let mut state = self.state.lock();
+                        let whose = self.whose(&state, &p, me, item, root);
+                        let ours = p == target
+                            || !(used.contains(&fold(p.strip_prefix(&folder).unwrap_or(&p)))
+                                || state.held_by_another(&p, me)
+                                || whose == Whose::Theirs);
+                        if ours && sized != Some(false) && (same || whose != Whose::Unknown) {
+                            self.take(&mut state, &p, me, item);
+                            used.insert(fold(p.strip_prefix(&folder).unwrap_or(&p)));
+                            target = p;
+                            break;
+                        }
                     }
                 }
             }
@@ -10147,6 +10147,33 @@ mod tests {
             b"someone else's file"
         );
         assert_eq!(std::fs::read(at("real (1).txt")).unwrap(), b"fetched");
+    }
+
+    /// A file of the user under the name the server gives, as large as the new
+    /// one: only its bytes say whether it is the same.
+    #[tokio::test]
+    async fn a_name_the_server_gives_replaces_an_unknown_file_only_by_the_same_bytes() {
+        for action in [ConflictAction::Skip, ConflictAction::Uniquify] {
+            for (mine, second) in [(b"my own!", Some("fetched")), (b"fetched", None)] {
+                let rig = rig().await;
+                rig.on(
+                    "/drive",
+                    ResponseTemplate::new(200)
+                        .insert_header("content-disposition", "attachment; filename=\"real.txt\"")
+                        .set_body_bytes(b"fetched".to_vec()),
+                )
+                .await;
+                rig.core.settings.write().conflict_action = action;
+                let at = |name: &str| rig.out().join("A/Links").join(name);
+                put(&at("real.txt"), mine);
+                let mut file = hosted("guess", &format!("{}/drive", rig.server.uri()));
+                file.guessed_name = true;
+                assert_eq!(save(&rig, vec![file]).await, "done 7");
+                assert_eq!(std::fs::read(at("real.txt")).unwrap(), mine, "{action:?}");
+                let numbered = std::fs::read_to_string(at("real (1).txt")).ok();
+                assert_eq!(numbered.as_deref(), second, "{action:?}");
+            }
+        }
     }
 
     #[tokio::test]

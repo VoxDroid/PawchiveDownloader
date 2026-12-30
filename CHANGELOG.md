@@ -67,6 +67,8 @@ All notable changes to Pawchive Downloader. The format follows
   kept when you download or look at a creator whose files you have.
 - Your file filters (kinds, endings and names) did nothing for files from Mega, Google
   Drive and other hosts. They apply to them now.
+- A file of yours could be overwritten by one from Google Drive, Dropbox or MediaFire
+  of the same name and size. Only the very same file is replaced now.
 - A folder linked under many posts was downloaded once for each. It is fetched once
   now, a file you deleted is fetched again, and a backup carries that record along.
   Links you downloaded before this version are looked at once more, to note their
