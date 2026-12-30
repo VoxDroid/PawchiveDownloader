@@ -1036,6 +1036,11 @@ mod tests {
         });
         assert!(matches!(first, Err(ApiError::Cancelled)), "{first:?}");
         assert!(matches!(second, Err(ApiError::Cancelled)), "{second:?}");
+        // Also while another waits in front of it.
+        let held = client.background_turn.lock().await;
+        let behind = waiting().await;
+        assert!(matches!(behind, Err(ApiError::Cancelled)), "{behind:?}");
+        drop(held);
     }
 
     #[tokio::test]

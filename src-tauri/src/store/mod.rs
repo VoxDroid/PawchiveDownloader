@@ -295,10 +295,11 @@ impl Store {
         let value = text.map(|t| serde_json::from_str::<T>(&t).map_err(err));
         let mut value = value.transpose()?.unwrap_or_default();
         let result = change(&mut value);
-        let text = serde_json::to_string(&value).map_err(err)?;
-        conn.execute("INSERT INTO kv (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value", params![key, text])
-            .map_err(err)?;
-        Ok(result)
+        let kept = serde_json::to_string(&value).map_err(err).and_then(|text| {
+            conn.execute("INSERT INTO kv (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value", params![key, text])
+                .map_err(err)
+        });
+        kept.map(|_| result)
     }
 
     // ----------------------------------------------------------------- jobs

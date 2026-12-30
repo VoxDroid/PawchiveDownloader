@@ -438,8 +438,7 @@ pub fn notify_new_posts<R: Runtime>(app: &AppHandle<R>, title: &str, body: &str)
 fn show_notification<R: Runtime>(app: &AppHandle<R>, title: &str, body: &str, id: Option<i32>) {
     // Not `app.notification()`, which panics without the plugin (tests).
     if let Some(notification) = app.try_state::<Notification<R>>() {
-        let message = notification.builder().title(title).body(body);
-        let message = numbered(message, id);
+        let message = numbered(notification.builder().title(title).body(body), id);
         #[cfg(target_os = "android")]
         let message = {
             use tauri_plugin_notification::Channel;

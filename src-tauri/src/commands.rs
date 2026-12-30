@@ -3515,7 +3515,11 @@ mod tests {
         assert_eq!(rig.ok("queue_watch_all", seen.clone()), 2);
         assert_eq!(left(), ["5"]);
         assert_eq!(len(&rig.ok("list_jobs", json!({}))), 2);
-        assert_eq!(rig.ok("queue_watch_all", seen), 0);
+        assert_eq!(rig.ok("queue_watch_all", seen.clone()), 0);
+        let good = rig.core.settings().download_dir;
+        rig.core.settings.write().download_dir = blocked_folder(&rig);
+        assert!(!rig.fail("queue_watch_all", seen).is_empty());
+        rig.core.settings.write().download_dir = good;
 
         let since = json!({ "key": "nobody", "day": "2026-11-02" });
         assert_eq!(rig.fail("check_watch_since", since), "not-found");
@@ -4050,6 +4054,13 @@ mod tests {
         assert_eq!(stopped, Ok(false));
         assert_eq!(new.core.store.list_favorites()[0].title, "Aster");
         assert_eq!(crate::hidden::list(&new.core.store)[0].name, "Birch");
+        // A list of the hidden that cannot be read is not written over.
+        let broken = rig();
+        broken.core.store.set("creators.hidden", &0).unwrap();
+        broken.ok("list_hidden", json!({}));
+        assert!(broken
+            .invoke("import_backup", json!({ "path": text(&file) }))
+            .is_err());
         let history = new.core.store.list_history();
         assert_eq!(history[0].id, "h1");
         assert_eq!(history[1].asked.download_dir, None);

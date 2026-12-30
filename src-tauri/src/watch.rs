@@ -1092,6 +1092,27 @@ mod tests {
     }
 
     #[test]
+    fn a_creator_taken_off_while_a_day_is_looked_up_is_not_found() {
+        let rig = rig();
+        rig.core.watcher.add("patreon", "7", None, "Aster").unwrap();
+        let core = std::sync::Arc::downgrade(&rig.core);
+        block(
+            wiremock::Mock::given(wiremock::matchers::path("/api/v1/patreon/user/7/posts"))
+                .respond_with(move |_: &wiremock::Request| {
+                    let core = core.upgrade().unwrap();
+                    core.watcher.update(|entries| entries.clear()).unwrap();
+                    wiremock::ResponseTemplate::new(200).set_body_json(serde_json::json!([]))
+                })
+                .mount(&rig.server),
+        );
+        let since = rig
+            .core
+            .watcher
+            .since("patreon:7", "2026-11-01", &rig.core.cancel);
+        assert_eq!(block(since), Err("not-found".to_string()));
+    }
+
+    #[test]
     fn a_watchlist_that_cannot_be_read_is_not_changed() {
         let rig = rig();
         rig.core.watcher.add("patreon", "7", None, "Aster").unwrap();
