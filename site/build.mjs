@@ -949,7 +949,6 @@ async function comparePage(loc) {
   const k = c.comparePage;
   const tr = (s) => (loc.code === 'en' ? s : (k.t[s] ?? content.en.comparePage.t[s] ?? s));
   const date = longDate(loc, CHECKED);
-  const toolByCol = TOOLS.map((t) => t);
 
   const cell = (raw) => {
     const stand = /^\*\*.*\*\*$/.test(raw);
@@ -964,13 +963,16 @@ async function comparePage(loc) {
     if (/^Partly\b/.test(v)) return `<td class="p note${cls}"><i></i>${md(text)}</td>`;
     return `<td class="note${cls}">${md(text)}</td>`;
   };
-  const head = toolByCol
-    .map((t) =>
-      t.self
-        ? `<th scope="col" class="self">${esc(c.compare.thisApp)}</th>`
-        : `<th scope="col"><a href="${t.url}" rel="noopener">${esc(t.name)}</a></th>`,
-    )
-    .join('');
+  // Each table names its own programs: the Android one has others.
+  const links = [...TOOLS, ...COMPARISON.tools];
+  const head = (names) =>
+    names
+      .map((name, i) =>
+        i === 0
+          ? `<th scope="col" class="self">${esc(c.compare.thisApp)}</th>`
+          : `<th scope="col"><a href="${links.find((t) => t.name === name).url}" rel="noopener">${esc(name)}</a></th>`,
+      )
+      .join('');
 
   const sections = COMPARISON.sections
     .map((sec) => {
@@ -988,7 +990,7 @@ async function comparePage(loc) {
 ${sec.lead.map((p) => `<p class="lead small">${md(tr(p))}</p>`).join('')}
 <div class="table-wrap" tabindex="0" role="region" aria-labelledby="${sec.id}-h">
 <table class="cmp">
-<thead><tr><td></td>${head}</tr></thead>
+<thead><tr><td></td>${head(sec.head)}</tr></thead>
 <tbody>${sec.rows.map((r) => `<tr><th scope="row">${md(tr(r.label))}</th>${r.cells.map(cell).join('')}</tr>`).join('')}</tbody>
 </table>
 </div>

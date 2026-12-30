@@ -3,7 +3,7 @@
 // on the date below. Keep the two in step. y = yes, p = partly, n = neither the
 // project's documentation nor its code showed it; anything else is shown as
 // written.
-export const CHECKED = '2026-12-26';
+export const CHECKED = '2026-12-31';
 
 export const TOOLS = [
   { name: 'Pawchive Downloader', self: true },
@@ -18,7 +18,7 @@ export const TOOLS = [
 export const ROWS = [
   ['kind', ['app', 'desktop', 'cliweb', 'desktop', 'desktop', 'cli']],
   ['download', ['6.7 MB', '392 MB', '44 MB', '18 + 131 MB', '15 + 120 MB', '23 MB']],
-  ['release', ['2.6.0', '1.5.5', '1.1.0', '2.2.0', '10.01', '1.32.23']],
+  ['release', ['2.7.0', '1.5.5', '1.1.0', '2.2.0', '10.01', '1.32.23']],
   ['kemonoCoomer', ['y', 'off', 'n', 'n', 'y', 'y']],
   ['resume', ['y', 'y', 'y', 'y', 'y', 'y']],
   ['sha', ['y', 'p', 'n', 'p', 'p', 'n']],
@@ -32,5 +32,5 @@ export const ROWS = [
   ['organize', ['y', 'y', 'p', 'n', 'n', 'n']],
   ['backup', ['y', 'p', 'n', 'n', 'n', 'n']],
   ['extension', ['y', 'n', 'n', 'n', 'n', 'n']],
-  ['languages', ['9', '14', '7', '10', '10', '1']],
+  ['languages', ['15', '14', '7', '10', '10', '1']],
 ];

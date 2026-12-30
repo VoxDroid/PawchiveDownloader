@@ -48,7 +48,7 @@ It is the successor of [KemonoDownloader](#coming-from-kemonodownloader), and it
 | ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
 | **3 sites**            | Pawchive, Kemono (Discord servers, too) and Coomer, with old kemono.su and coomer.su links still opening                            |
 | **5 outside hosts**    | Mega (decrypted locally), Google Drive, Dropbox, Pixeldrain and MediaFire, and links straight to a file on hosts such as catbox.moe |
-| **6.7 MB**             | the Windows installer download (8.7 MB portable); native installers for Windows, macOS (universal) and Linux                        |
+| **6.7 MB**             | the Windows installer download (8.7 MB portable) as 2.6.0; native installers for Windows, macOS (universal) and Linux               |
 | **Android too**        | the same app on phones and tablets, with a phone layout and downloads that go on in the background                                  |
 | **Files verified**     | files from the sites that carry a SHA-256 are checked against it, and interrupted downloads resume ([not all can](#features))       |
 | **Never stuck**        | dead media servers detected in seconds, thumbnails as a fallback, failed files retried later                                        |
@@ -58,7 +58,7 @@ It is the successor of [KemonoDownloader](#coming-from-kemonodownloader), and it
 | **15 languages**       | English, Filipino, Japanese, Korean, Chinese, Spanish, Portuguese, Russian, German, French, Italian, Indonesian, Vietnamese, Thai   |
 | **Over 1,500 tests**   | Rust engine and interface on Windows, macOS and Linux, end-to-end on Linux, for every change                                        |
 
-How it compares with the other Pawchive, Kemono and Coomer downloaders (checked again on 26 December 2026): [docs/COMPARISON.md](docs/COMPARISON.md).
+How it compares with the other Pawchive, Kemono and Coomer downloaders (checked again on 31 December 2026): [docs/COMPARISON.md](docs/COMPARISON.md).
 
 ## Coming from KemonoDownloader
 
