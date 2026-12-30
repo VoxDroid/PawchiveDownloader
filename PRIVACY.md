@@ -85,8 +85,9 @@ download folder. Keep it to yourself.
   paired extension. Web pages cannot use it.
 - **The clipboard** is read only if you turn on copied links, and only on
   this computer.
-- **GitHub** (`api.github.com`): once at start if "Check for updates" is on, and
-  when you press "Check now" on the About page, to read the newest published release of the source repository.
+- **GitHub** (`api.github.com`): at start and then about twice a day while the app
+  runs, if "Check for updates" is on, and when you press "Check now" on the About page,
+  to read the newest published release of the source repository.
 - **Ko-fi and GitHub pages** open in your browser only when you click a link
   to them.
 
@@ -95,7 +96,10 @@ download folder. Keep it to yourself.
 Settings > Data lets you forget remembered files (the list, thumbnails,
 creator pictures and the places you left videos and comics at go too) and clear the
 thumbnails, and History lets you clear the history, and forget the files with it. Settings > Add-ons removes an add-on and the tags it found.
-Uninstalling the app and deleting its data folder, its log
-folder and the folder of its web view (on Windows the last two are in
-`%LOCALAPPDATA%\io.github.voxdroid.pawchivedownloader`) removes everything it
-stored. On Android uninstalling is enough. Your downloads stay.
+Uninstalling the app and deleting its folders removes everything it stored. Turn
+off "Start when you sign in" first. The folders are named
+`io.github.voxdroid.pawchivedownloader`: on Windows in `%APPDATA%` and
+`%LOCALAPPDATA%`, on macOS in `~/Library/Application Support`, `~/Library/Logs`,
+`~/Library/Caches` and `~/Library/WebKit`, on Linux in `~/.local/share`,
+`~/.config` and `~/.cache`. A portable copy keeps everything in its own folder. On
+Android uninstalling is enough. Your downloads stay.
