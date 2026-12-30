@@ -432,7 +432,14 @@ pub fn notify<R: Runtime>(app: &AppHandle<R>, title: &str, body: &str) {
 
 /// Tells of new posts. On a computer, a click on it opens the watchlist.
 pub fn notify_new_posts<R: Runtime>(app: &AppHandle<R>, title: &str, body: &str) {
-    show_notification(app, title, body, Some(NEW_POSTS_ID));
+    let id = new_posts_id(cfg!(target_os = "android"));
+    show_notification(app, title, body, id);
+}
+
+/// A phone has no click to tell apart, and would replace the news of the check
+/// before with a notification of the same number.
+fn new_posts_id(phone: bool) -> Option<i32> {
+    (!phone).then_some(NEW_POSTS_ID)
 }
 
 fn show_notification<R: Runtime>(app: &AppHandle<R>, title: &str, body: &str, id: Option<i32>) {
@@ -1553,6 +1560,12 @@ mod tests {
             .recv_timeout(std::time::Duration::from_secs(5))
             .is_ok());
         drop(window);
+    }
+
+    #[test]
+    fn a_phone_keeps_the_news_of_the_check_before() {
+        assert_eq!(new_posts_id(true), None);
+        assert_eq!(new_posts_id(false), Some(NEW_POSTS_ID));
     }
 
     /// Without the plugin, as here, telling of new posts does nothing.

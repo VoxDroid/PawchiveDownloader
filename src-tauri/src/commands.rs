@@ -598,6 +598,7 @@ pub async fn search_creators(
     refresh: Option<bool>,
     site: Option<Site>,
     all: Option<bool>,
+    ready: Option<bool>,
 ) -> R<crate::pawchive::directory::SearchResult> {
     let cancel = CancellationToken::new();
     let sites = match all.unwrap_or(false) {
@@ -606,23 +607,41 @@ pub async fn search_creators(
     };
     let (core, cancel, now) = (&core, &cancel, now_ms());
     let refresh = refresh.unwrap_or(false);
-    let loads = sites.into_iter().map(|site| async move {
-        let directory = core.directory(site);
-        let loaded = directory.ensure(&core.client, now, refresh, cancel).await;
-        (site, loaded)
-    });
     let (mut lists, mut failed, mut error) = (Vec::new(), Vec::new(), None);
-    for (site, loaded) in interactive(join_all(loads)).await {
-        match loaded {
-            Ok(()) => lists.push(core.directory(site).as_ref()),
-            Err(e) => {
+    let mut pending = Vec::new();
+    // Only what is there already: the page shows it while the rest is fetched.
+    if ready.unwrap_or(false) {
+        for site in sites {
+            let directory = core.directory(site);
+            let failure = directory.failure(now);
+            if directory.load_disk() {
+                lists.push(directory.as_ref());
+            } else if let Some(e) = failure {
                 failed.push(site);
                 error.get_or_insert(e);
+            }
+            if directory.due(now) {
+                pending.push(site);
+            }
+        }
+    } else {
+        let loads = sites.into_iter().map(|site| async move {
+            let directory = core.directory(site);
+            let loaded = directory.ensure(&core.client, now, refresh, cancel).await;
+            (site, loaded)
+        });
+        for (site, loaded) in interactive(join_all(loads)).await {
+            match loaded {
+                Ok(()) => lists.push(core.directory(site).as_ref()),
+                Err(e) => {
+                    failed.push(site);
+                    error.get_or_insert(e);
+                }
             }
         }
     }
     // One site that is down does not hide the creators of the others.
-    if let (true, Some(e)) = (lists.is_empty(), error) {
+    if let (true, Some(e)) = (lists.is_empty() && pending.is_empty(), error) {
         return Err(api(e));
     }
     let query: String = query.chars().take(200).collect();
@@ -639,6 +658,7 @@ pub async fn search_creators(
         },
     );
     result.failed = failed;
+    result.pending = pending;
     Ok(result)
 }
 
@@ -1021,6 +1041,8 @@ pub async fn move_creators(
 ) -> R<crate::moving::Moved> {
     let cancel = CancellationToken::new();
     let directory = core.directory(to);
+    // (Pressed by someone: a site that failed a while ago is asked again.)
+    directory.forget_failure();
     interactive(directory.ensure(&core.client, now_ms(), false, &cancel))
         .await
         .map_err(api)?;
@@ -2106,27 +2128,44 @@ pub async fn import_favorites<Rt: Runtime>(
         last = Some(found.len());
         found.push(fav);
     }
-    name_favorites(&core, &mut found).await;
+    // Saved first, with what the file says: a site that is slow or down must
+    // not hold the import back, or lose it when the app is closed.
+    let mut unnamed = Vec::new();
+    for fav in &mut found {
+        if untitled(fav) || fav.kind == FavoriteKind::Post {
+            unnamed.push(fav.key.clone());
+        }
+        if fav.kind == FavoriteKind::Post {
+            if fav.title.is_empty() {
+                fav.title = fav.post_id.clone().unwrap_or_default();
+            }
+        } else if untitled(fav) {
+            fav.title = fav.creator_id.clone();
+            fav.creator_name = Some(fav.title.clone());
+        }
+    }
     let added = core.store.add_favorites(&found);
-    Ok(added.map_err(|e| e.to_string())? as u32)
+    let added = added.map_err(|e| e.to_string())? as u32;
+    found.retain(|f| unnamed.contains(&f.key));
+    tauri::async_runtime::spawn(name_favorites(Arc::clone(&core), found));
+    Ok(added)
+}
+
+/// A creator favorite without a name of its own: nothing, or only the number.
+fn untitled(f: &Favorite) -> bool {
+    let number = match &f.tag {
+        Some(tag) => format!("{} #{tag}", f.creator_id),
+        None => f.creator_id.clone(),
+    };
+    f.kind == FavoriteKind::Creator
+        && (f.title.is_empty() || f.title == f.creator_id || f.title == number)
 }
 
 /// Gives imported favorites the creators' names, from the sites' creator
-/// lists (one request a site at most, none when the list is here). A title
-/// that is only the number is none.
-async fn name_favorites(core: &Core, favorites: &mut [Favorite]) {
+/// lists (one request a site at most, none when the list is here).
+async fn name_favorites(core: Arc<Core>, favorites: Vec<Favorite>) {
     let person = |f: &Favorite| format!("{}:{}", f.service, f.creator_id);
-    let untitled = |f: &Favorite| {
-        let number = match &f.tag {
-            Some(tag) => format!("{} #{tag}", f.creator_id),
-            None => f.creator_id.clone(),
-        };
-        f.title.is_empty() || f.title == f.creator_id || f.title == number
-    };
-    let nameless = favorites
-        .iter()
-        .filter(|f| f.kind == FavoriteKind::Post || untitled(f));
-    let wanted: HashSet<String> = nameless.map(person).collect();
+    let wanted: HashSet<String> = favorites.iter().map(person).collect();
     let mut names = HashMap::new();
     let cancel = core.cancel.child_token();
     for site in Site::ALL {
@@ -2142,18 +2181,23 @@ async fn name_favorites(core: &Core, favorites: &mut [Favorite]) {
         let _ = interactive(directory.ensure(&core.client, now_ms(), false, &cancel)).await;
         names.extend(directory.names_of(&wanted));
     }
-    for fav in favorites {
-        let name = names.get(&person(fav)).filter(|n| !n.trim().is_empty());
-        if fav.kind == FavoriteKind::Post {
-            fav.creator_name = name.cloned();
-            if fav.title.is_empty() {
-                fav.title = fav.post_id.clone().unwrap_or_default();
+    for fav in &favorites {
+        let Some(name) = names.get(&person(fav)).filter(|n| !n.trim().is_empty()) else {
+            continue;
+        };
+        // As it is stored by now: one removed stays removed, and a name typed
+        // meanwhile stays.
+        let _ = core.store.edit_favorite(&fav.key, |stored| {
+            if stored.kind == FavoriteKind::Creator {
+                if stored.title != fav.title {
+                    return;
+                }
+                stored.title = name.clone();
             }
-        } else if untitled(fav) {
-            fav.title = name.unwrap_or(&fav.creator_id).clone();
-            fav.creator_name = Some(fav.title.clone());
-        }
+            stored.creator_name = Some(name.clone());
+        });
     }
+    core.lists_changed();
 }
 
 // --------------------------------------------------------------------- logs
@@ -3236,7 +3280,13 @@ mod tests {
 
         block(rig.server.reset());
         let back = json!({ "from": "pawchive", "to": "kemono", "apply": false });
-        assert_eq!(rig.fail("move_creators", back), "not-found");
+        assert_eq!(rig.fail("move_creators", back.clone()), "not-found");
+        // Pressed again, the site is asked again.
+        rig.serve(
+            "/api/v1/creators",
+            json!([{ "id": "5", "name": "A", "service": "patreon" }]),
+        );
+        rig.ok("move_creators", back);
     }
 
     /// A full disk, say, in the middle of it: the move can be done again, and
@@ -3334,6 +3384,25 @@ mod tests {
         let all = rig.ok("search_creators", json!({ "query": "aster", "all": true }));
         assert_eq!(all["total"], 2);
         assert_eq!(all["failed"], json!(["kemono", "coomer"]));
+        // What is there is given at once, and no site is asked: a failed one
+        // is not asked again for a while, whoever searches.
+        let asked = || block(rig.server.received_requests()).unwrap().len();
+        let before = asked();
+        let ready = json!({ "query": "aster", "all": true, "ready": true });
+        let here = rig.ok("search_creators", ready.clone());
+        assert_eq!(
+            (here["total"].as_u64(), len(&here["pending"])),
+            (Some(2), 0)
+        );
+        assert_eq!(here["failed"], json!(["kemono", "coomer"]));
+        rig.ok("search_creators", json!({ "query": "aster", "all": true }));
+        assert_eq!(asked(), before);
+        for site in [Site::Pawchive, Site::Kemono, Site::Coomer] {
+            rig.core.directory(site).forget_failure();
+        }
+        let here = rig.ok("search_creators", ready);
+        assert_eq!(here["pending"], json!(["kemono", "coomer"]));
+        assert_eq!((here["total"].as_u64(), asked()), (Some(2), before));
         rig.serve(
             "/api/v1/creators",
             json!([{ "id": "9", "name": "Aster Roe", "service": "onlyfans", "favorited": 7 }]),
@@ -3436,6 +3505,55 @@ mod tests {
         });
     }
 
+    /// The favorites are there as soon as they are imported, however long the
+    /// site takes; its names are filled in afterwards, and only where nothing
+    /// was done in the meantime.
+    #[test]
+    fn imported_favorites_are_saved_before_their_names_are_asked_for() {
+        let rig = rig();
+        let creators = json!([
+            { "id": "7", "name": "Aster Vale", "service": "patreon" },
+            { "id": "8", "name": "Birch", "service": "patreon" },
+            { "id": "9", "name": "Cedar", "service": "patreon" },
+        ]);
+        let answer = wiremock::ResponseTemplate::new(200)
+            .set_body_json(creators)
+            .set_delay(std::time::Duration::from_secs(5));
+        block(
+            wiremock::Mock::given(wiremock::matchers::path("/api/v1/creators"))
+                .respond_with(answer)
+                .mount(&rig.server),
+        );
+        let named = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let told = Arc::clone(&named);
+        rig.core.set_on_lists(Arc::new(move || {
+            told.store(true, std::sync::atomic::Ordering::Relaxed)
+        }));
+        let file = rig.dir.path().join("list.txt");
+        let lines = [7, 8, 9].map(|id| format!("https://pawchive.pw/patreon/user/{id}"));
+        std::fs::write(&file, lines.join("\n")).unwrap();
+        assert_eq!(
+            rig.ok("import_favorites", json!({ "path": text(&file) })),
+            3
+        );
+        let titles = || {
+            let all = rig.core.store.list_favorites();
+            let mut titles: Vec<String> = all.into_iter().map(|f| f.title).collect();
+            titles.sort();
+            titles
+        };
+        assert_eq!(titles(), ["7", "8", "9"]);
+        rig.ok(
+            "update_favorite",
+            json!({ "key": "c:patreon:8", "title": "Mine", "note": "" }),
+        );
+        rig.ok("remove_favorites", json!({ "keys": ["c:patreon:9"] }));
+        wait_until("the names", || {
+            named.load(std::sync::atomic::Ordering::Relaxed)
+        });
+        assert_eq!(titles(), ["Aster Vale", "Mine"]);
+    }
+
     /// A list of bare links gets the creators' names from the site's list.
     #[test]
     fn imported_links_get_the_names_of_their_creators() {
@@ -3453,10 +3571,18 @@ mod tests {
             "https://pawchive.pw/patreon/user/7/post/2\tMine",
         ];
         std::fs::write(&file, lines.join("\n")).unwrap();
+        let named_now = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let told = Arc::clone(&named_now);
+        rig.core.set_on_lists(Arc::new(move || {
+            told.store(true, std::sync::atomic::Ordering::Relaxed)
+        }));
         assert_eq!(
             rig.ok("import_favorites", json!({ "path": text(&file) })),
             5
         );
+        wait_until("the names", || {
+            named_now.load(std::sync::atomic::Ordering::Relaxed)
+        });
         let mut found: Vec<(String, Option<String>)> = rig
             .core
             .store

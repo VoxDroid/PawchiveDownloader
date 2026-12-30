@@ -2,7 +2,7 @@
 //! New posts raise a notification and can be queued automatically.
 
 use std::collections::{BTreeMap, HashSet};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -91,10 +91,15 @@ pub struct Watcher {
     log: Arc<Logger>,
     notify: RwLock<Option<Notify>>,
     on_change: RwLock<Option<OnChange>>,
+    /// One check of all at a time.
     running: tokio::sync::Mutex<()>,
+    /// One check of picked creators at a time. It does not wait for a check
+    /// of all, which can take an hour while downloads run.
+    picked: tokio::sync::Mutex<()>,
     /// Serialises edits so a check cannot overwrite a concurrent change.
     edit: Mutex<()>,
-    pub checking: AtomicBool,
+    /// How many checks are under way.
+    checking: AtomicUsize,
 }
 
 impl Watcher {
@@ -114,8 +119,9 @@ impl Watcher {
             notify: RwLock::new(None),
             on_change: RwLock::new(None),
             running: tokio::sync::Mutex::new(()),
+            picked: tokio::sync::Mutex::new(()),
             edit: Mutex::new(()),
-            checking: AtomicBool::new(false),
+            checking: AtomicUsize::new(0),
         })
     }
 
@@ -345,14 +351,23 @@ impl Watcher {
         Ok(())
     }
 
+    /// Whether a check is under way.
+    pub fn is_checking(&self) -> bool {
+        self.checking.load(Ordering::Relaxed) > 0
+    }
+
     /// Checks the given creators (all when None).
     pub async fn check(
         &self,
         keys: Option<Vec<String>>,
         cancel: &CancellationToken,
     ) -> CheckReport {
-        let _running = self.running.lock().await;
-        self.checking.store(true, Ordering::Relaxed);
+        let lock = match keys {
+            Some(_) => &self.picked,
+            None => &self.running,
+        };
+        let _running = lock.lock().await;
+        self.checking.fetch_add(1, Ordering::Relaxed);
         self.changed();
         let mut targets: Vec<WatchEntry> = self
             .store
@@ -455,7 +470,7 @@ impl Watcher {
         if keys.is_none() && !cancel.is_cancelled() {
             let _ = self.store.set("watch.lastRun", &now_ms());
         }
-        self.checking.store(false, Ordering::Relaxed);
+        self.checking.fetch_sub(1, Ordering::Relaxed);
         self.changed();
         report
     }
@@ -766,6 +781,24 @@ mod tests {
         assert_eq!(check().found, 0);
     }
 
+    /// A check of all can take very long; one of a picked creator does not
+    /// wait for it, and the app still says that a check is going on.
+    #[test]
+    fn a_picked_creator_is_checked_while_all_are() {
+        let rig = rig();
+        rig.serve("/api/v1/patreon/user/7/posts", serde_json::json!([]));
+        let watcher = &rig.core.watcher;
+        watcher.add("patreon", "7", None, "Aster").unwrap();
+        let cancel = rig.core.cancel.child_token();
+        let report = block(async {
+            let _all = watcher.running.lock().await;
+            let picked = watcher.check(Some(vec!["patreon:7".into()]), &cancel);
+            tokio::time::timeout(std::time::Duration::from_secs(20), picked).await
+        });
+        assert_eq!(report.expect("it waited for the check of all").checked, 1);
+        assert!(!watcher.is_checking());
+    }
+
     /// The app is closed in the middle of a check: what was found so far is in
     /// the queue, since it no longer counts as new.
     #[test]
@@ -797,7 +830,7 @@ mod tests {
                 std::thread::sleep(std::time::Duration::from_millis(10));
             }
             let queued = rig.core.engine.summaries().len();
-            let going_on = watcher.checking.load(std::sync::atomic::Ordering::Relaxed);
+            let going_on = watcher.is_checking();
             cancel.cancel();
             assert_eq!((queued, going_on), (1, true));
         });

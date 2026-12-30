@@ -148,6 +148,8 @@ export const api = {
       refresh?: boolean;
       /** Every site instead of `site`. */
       all?: boolean;
+      /** With `all`: only the lists that are there already. */
+      ready?: boolean;
     } = {},
   ) =>
     call<CreatorSearchResult>('search_creators', {
@@ -159,6 +161,7 @@ export const api = {
       refresh: options.refresh ?? null,
       site: options.site ?? null,
       all: options.all ?? null,
+      ready: options.ready ?? null,
     }),
   listHidden: () => call<HiddenCreator[]>('list_hidden'),
   hideCreator: (service: string, creatorId: string, name: string) =>

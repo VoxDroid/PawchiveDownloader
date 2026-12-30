@@ -11,15 +11,16 @@ All notable changes to Pawchive Downloader. The format follows
 - **A faster watchlist**: a check needs fewer requests (whether a site added
   posts late is asked once a day per creator) and looks at two creators at a
   time, still never more than one new request a second. Downloads and the pages
-  you open go first.
+  you open go first, and checking one creator does not wait for a check of all.
 - On the watchlist: download all new posts or mark them all seen, pick single new
   posts, keep a creator to some kinds of files, and show the posts from a day on
   as new again.
 - **Hide creators** from the creator search, recent posts and post searches.
   Settings lists them to bring them back.
-- The creator search looks through all three sites at once, loads more than the
-  first 120, and watches, stars or hides creators from the results. Post pages and
-  Favorites have these buttons too.
+- The creator search looks through all three sites at once, showing what it has
+  while other lists are still fetched. It loads more than the first 120, and
+  watches, stars or hides creators from the results. Post pages and Favorites have
+  these buttons too.
 - A star on a tag's page keeps only that tag. Exported favorites keep their notes.
 - Recent posts and site searches can be filtered like a creator's posts, and a
   search can load all its results.

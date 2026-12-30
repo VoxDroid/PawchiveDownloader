@@ -25,6 +25,7 @@
 
   let entries = $state<WatchEntry[] | null>(null);
   let checking = $state<string | null>(null);
+  let checkingAll = $state(false);
   let link = $state('');
   let adding = $state(false);
   let importing = $state(false);
@@ -224,9 +225,11 @@
   });
 
   async function check(key?: string) {
-    // (All can be asked for while one is looked at.)
-    if (checking !== null) return;
-    checking = key ?? 'all';
+    // One at a time, but one creator can be looked at while all are: a check
+    // of all can take long while downloads run.
+    if (checking !== null || (!key && checkingAll)) return;
+    if (key) checking = key;
+    else checkingAll = true;
     try {
       const { found, failed } = await api.checkWatch(key ? [key] : undefined);
       if (found > 0) toast(t('watch.foundNew', { count: found }), 'success');
@@ -237,7 +240,8 @@
     } catch (e) {
       toast(describeError(e), 'error');
     } finally {
-      checking = null;
+      if (key) checking = null;
+      else checkingAll = false;
     }
   }
 
@@ -312,7 +316,7 @@
     <Button
       variant="primary"
       icon="sync"
-      loading={checking === 'all' || app.watchChecking}
+      loading={checkingAll || app.watchChecking}
       disabled={!entries?.length}
       onclick={() => check()}
     >

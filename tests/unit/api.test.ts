@@ -76,6 +76,7 @@ describe('the bridge to the Rust side', () => {
         refresh: null,
         site: null,
         all: null,
+        ready: null,
       },
       { offset: 0, query: null, site: 'pawchive' },
       { text: 'x', options: null },

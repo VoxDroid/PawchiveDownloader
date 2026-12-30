@@ -81,6 +81,8 @@ export interface CreatorSearchResult {
   fetchedAt: number;
   /** Sites asked for whose list could not be had. */
   failed?: SiteId[];
+  /** Sites whose list is still to be fetched, when only what is there was asked. */
+  pending?: SiteId[];
 }
 
 /** A creator left out of the lists of the sites. */

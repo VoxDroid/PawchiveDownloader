@@ -359,6 +359,16 @@ test('all are not checked while one is', async ({ page }) => {
   await expect(toast(page, 'No new posts')).toBeVisible();
 });
 
+test('one creator can be checked while all are', async ({ page }) => {
+  await open(page, '/#watchlist', 'Watchlist');
+  const done = await late(page, 'check_watch', { value: { checked: 1, found: 0, failed: 0 } });
+  await button(page, 'Check all now').click();
+  await card(page, 'Moss and Marrow').getByRole('button', { name: 'Check now' }).click();
+  await expect.poll(() => times(page, 'check_watch')).toBe(2);
+  await done();
+  await expect(toast(page, 'No new posts').first()).toBeVisible();
+});
+
 test('a list that cannot be read at first offers to try again', async ({ page }) => {
   // The app reads the list once at start too: fail only the page's own read.
   await open(page, '/#help', 'Help');

@@ -85,7 +85,8 @@
 
   const ask = (offset: number, refresh: boolean) =>
     api.searchCreators(query, {
-      ...(site === 'all' ? { all: true } : { site }),
+      // Of all sites, the lists that are there: none is waited for.
+      ...(site === 'all' ? { all: true, ready: true } : { site }),
       service: service || null,
       sort,
       limit: PAGE,
@@ -93,19 +94,57 @@
       refresh,
     });
   let loadingMore = $state(false);
+  /** Lists of some sites are still on the way. */
+  let coming = $state(false);
+
+  /** What is there is shown at once, and the other sites are added as their
+   * lists arrive. */
+  async function everySite(id: number, refresh: boolean) {
+    let late: SiteId[] = SITES.map((s) => s.id);
+    if (!refresh) {
+      const first = await ask(0, false);
+      if (id !== run) return;
+      late = first.pending ?? [];
+      // (Without any list yet there is nothing to show.)
+      if (first.size || !late.length) result = first;
+    }
+    coming = late.length > 0;
+    let waiting = late.length;
+    let asked = 0;
+    await Promise.all(
+      late.map(async (one) => {
+        // Asked for alone, to have its list: it is searched with the others.
+        await api.searchCreators('', { site: one, limit: 1, refresh }).catch(() => {});
+        waiting -= 1;
+        if (id !== run) return;
+        const turn = ++asked;
+        try {
+          const next = await ask(0, false);
+          if (id === run && turn === asked && (next.size || !waiting)) result = next;
+        } catch (e) {
+          // Only the last one can say that no list came at all.
+          if (!waiting) throw e;
+        }
+      }),
+    );
+  }
 
   async function search(refresh = false) {
     const id = ++run;
     loading = true;
     loadingMore = false;
+    coming = false;
     error = null;
     try {
-      const found = await ask(0, refresh);
-      if (id === run) result = found;
+      if (site === 'all') await everySite(id, refresh);
+      else {
+        const found = await ask(0, refresh);
+        if (id === run) result = found;
+      }
     } catch (e) {
       if (id === run) error = describeError(e);
     } finally {
-      if (id === run) loading = false;
+      if (id === run) loading = coming = false;
     }
   }
 
@@ -262,15 +301,26 @@
     </p>
   {/if}
 
+  {#if coming && result}
+    <p class="faint coming" role="status">
+      <Spinner size={14} />
+      <span>{t('search.loadingList')}</span>
+    </p>
+  {/if}
+
   {#if error}
-    <LoadError title={t('search.failed')} {error} onretry={() => search()} />
+    <!-- (Asking for the lists again: a failed one is remembered for a while.) -->
+    <LoadError title={t('search.failed')} {error} onretry={() => search(true)} />
   {:else if !result}
     <div class="loading">
       <Spinner />
       <span class="faint">{t('search.loadingList')}</span>
     </div>
   {:else if shown.length === 0}
-    <Empty icon="account" title={t('search.none')} body={t('search.noneHint')} />
+    <!-- (Not "no one" while a list that may have them is on the way.) -->
+    {#if !coming}
+      <Empty icon="account" title={t('search.none')} body={t('search.noneHint')} />
+    {/if}
   {:else}
     <ul class="list" class:dim={loading}>
       {#each shown as c, i (`${c.service}:${c.id}:${i}`)}
@@ -308,7 +358,7 @@
         </li>
       {/each}
     </ul>
-    {#if left}
+    {#if left && !coming}
       <div class="more">
         <Button size="sm" icon="plus" loading={loadingMore} onclick={loadMore}>
           {t('search.loadMore', { count: fmt.number(left) })}
@@ -390,6 +440,11 @@
   .list li :global(.follow) {
     flex: none;
     margin-right: var(--pad, 0px);
+  }
+  .coming {
+    display: flex;
+    align-items: center;
+    gap: 8px;
   }
   .notice {
     display: flex;

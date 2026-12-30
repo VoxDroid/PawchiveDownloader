@@ -460,11 +460,7 @@ fn wire<R: Runtime>(handle: &tauri::AppHandle<R>, core: &Arc<Core>) {
     core.watcher.set_on_change(Arc::new(move |count| {
         let checking = watch_handle
             .try_state::<Arc<Core>>()
-            .map(|c| {
-                c.watcher
-                    .checking
-                    .load(std::sync::atomic::Ordering::Relaxed)
-            })
+            .map(|c| c.watcher.is_checking())
             .unwrap_or(false);
         app::emit(
             &watch_handle,

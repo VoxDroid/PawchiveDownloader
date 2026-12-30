@@ -960,8 +960,11 @@ test.describe('the creator search', () => {
     await results(page).getByRole('combobox', { name: 'Service' }).selectOption('patreon');
     await results(page).getByRole('button', { name: 'Fetch the creator list again' }).click();
     await expect
+      .poll(async () => (await calls(page, 'search_creators')).filter((c) => c.refresh))
+      .toMatchObject([{ site: 'pawchive' }, { site: 'kemono' }, { site: 'coomer' }]);
+    await expect
       .poll(async () => (await calls(page, 'search_creators')).at(-1))
-      .toMatchObject({ sort: 'name', service: 'patreon', refresh: true });
+      .toMatchObject({ sort: 'name', service: 'patreon', ready: true });
     await results(page).getByRole('listitem').first().locator('button.row').click();
     await expect(page.getByRole('heading', { name: 'Aster Vale' })).toBeVisible();
   });
@@ -1123,6 +1126,75 @@ test.describe('the creator search', () => {
     await moss.getByRole('button', { name: 'Hide Moss and Marrow from lists' }).click();
     await expect(page.locator('.toast.error')).toContainText('The disk is full.');
     await expect(rows).toHaveCount(count);
+  });
+
+  /** Answers the search one way each time it is asked, the last way for good. */
+  const inTurn = (page: Page, answers: Row[]) =>
+    page.evaluate((list) => {
+      type Held = { release: () => void; __demo: { answers: Row } };
+      const w = window as unknown as Held;
+      const wait = new Promise<void>((done) => (w.release = done));
+      let at = 0;
+      Object.defineProperty((w.__demo.answers ??= {}), 'search_creators', {
+        configurable: true,
+        enumerable: true,
+        get: () => {
+          const next = list[Math.min(at++, list.length - 1)]!;
+          return next.held ? { ...next, wait } : next;
+        },
+      });
+    }, answers);
+  const release = (page: Page) =>
+    page.evaluate(() => (window as unknown as { release: () => void }).release());
+  const lists = (names: string[], pending: string[] = []) => ({
+    value: {
+      creators: names.map((name, i) => hit({ id: String(i + 1), name, iconUrl: null })),
+      total: names.length + (names.length ? 3 : 0),
+      fetchedAt: null,
+      size: names.length,
+      pending,
+    },
+  });
+  const order = (page: Page) => results(page).getByRole('combobox', { name: 'Order' });
+  const onTheWay = (page: Page) =>
+    results(page).getByRole('status').filter({ hasText: 'creator list' });
+
+  test('shows the lists that are there, and adds the others as they come', async ({ page }) => {
+    await search(page, 'a');
+    const items = results(page).getByRole('listitem');
+    await expect(items.first()).toBeVisible();
+    const first = lists(['First'], ['coomer']);
+    // What is there, the fetch of the one that is not, and both together.
+    await inTurn(page, [first, { ...first, held: true }, lists(['First', 'Second'])]);
+    await order(page).selectOption('name');
+    await expect(items).toContainText(['First']);
+    await expect(onTheWay(page)).toBeVisible();
+    await expect(results(page).getByRole('button', { name: /^Load more/ })).toHaveCount(0);
+    await release(page);
+    await expect(items).toContainText(['First', 'Second']);
+    await expect(onTheWay(page)).toHaveCount(0);
+    await expect(results(page).getByRole('button', { name: /^Load more/ })).toBeVisible();
+  });
+
+  test('waits for the other lists before saying there is no one', async ({ page }) => {
+    await search(page, 'a');
+    await expect(results(page).getByRole('listitem').first()).toBeVisible();
+    const none = lists([], ['kemono', 'coomer']);
+    const failed = { fail: 'timed out' };
+    // Nothing here yet; one list fails at once, the other is slow to fail.
+    await inTurn(page, [none, failed, { ...failed, held: true }, failed]);
+    await order(page).selectOption('name');
+    await expect(onTheWay(page)).toBeVisible();
+    await expect(page.getByText('No creator by that name')).toHaveCount(0);
+    await expect(page.getByText('The creator list could not be loaded')).toHaveCount(0);
+    await release(page);
+    await expect(page.getByText('The creator list could not be loaded')).toBeVisible();
+    // Trying again asks every site again, though they just failed.
+    await usual(page, 'search_creators');
+    await page.getByRole('button', { name: 'Retry' }).click();
+    await expect(results(page).getByRole('listitem').first()).toBeVisible();
+    const again = (await calls(page, 'search_creators')).filter((c) => c.refresh);
+    expect(again).toMatchObject([{ site: 'pawchive' }, { site: 'kemono' }, { site: 'coomer' }]);
   });
 
   test('shows only the last answer, however late the one before comes', async ({ page }) => {
@@ -1356,6 +1428,20 @@ test.describe('hidden creators', () => {
     await usual(page, 'show_creator');
     await section.getByRole('button', { name: /^Show again/ }).click();
     await expect(section).toContainText('No creator is hidden.');
+  });
+
+  test('leave the button counting what it takes when a ticked one is hidden', async ({ page }) => {
+    await answer(page, { get_settings: { patch: { postView: 'list' } } });
+    await page.goto('/');
+    await page.locator('.linkbar input').fill('https://pawchive.pw/posts');
+    await page.locator('.linkbar input').press('Enter');
+    await page.getByRole('option').first().click();
+    await expect(go(page)).toBeEnabled();
+    await page.getByRole('option').nth(1).dblclick();
+    await page.getByRole('button', { name: /^Hide .* from lists/ }).click();
+    await page.keyboard.press('Alt+ArrowLeft');
+    await expect(page.locator('section.listing')).toContainText('of hidden creators are left out');
+    await expect(go(page)).toBeDisabled();
   });
 
   test('have no posts in the lists, and none downloaded from them', async ({ page }) => {

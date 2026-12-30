@@ -74,6 +74,9 @@
   /** Without the posts of hidden creators. */
   const visible = $derived(posts.filter((p) => !isHidden(p.service, p.creatorId)));
   const shown = $derived(visible.filter((p) => passes(filter, p, downloaded)));
+  /** The ticked ones that can be downloaded: a creator may have been hidden
+   * since, and the button must count what it takes. */
+  const picked = $derived(visible.filter((p) => selected.has(keyOf(p))));
   let loadingAll = $state(false);
   let stopAll = false;
   // Bumped when the list starts over: an answer for an earlier site or
@@ -150,9 +153,9 @@
 
   /** Nothing is picked and nothing filtered out: the button is for what the
    * search finds. */
-  const found = $derived(posts.length && !selected.size && !activeFilters ? applied : null);
+  const found = $derived(posts.length && !picked.length && !activeFilters ? applied : null);
   /** Nothing is picked: the button is for what the filters leave. */
-  const matching = $derived(!selected.size && activeFilters > 0 && shown.length > 0);
+  const matching = $derived(!picked.length && activeFilters > 0 && shown.length > 0);
 
   onMount(() => {
     void loadHidden();
@@ -170,7 +173,7 @@
 
   async function download(options: JobOverrides) {
     busy = true;
-    const chosen = selected.size ? visible.filter((p) => selected.has(keyOf(p))) : shown;
+    const chosen = picked.length ? picked : shown;
     const refs = chosen.map((p) => ({ service: p.service, creatorId: p.creatorId, postId: p.id }));
     const queued = await queueJob(
       { kind: 'refs', title: t('selection.jobTitle', { count: refs.length }), refs, options },
@@ -321,8 +324,8 @@
       ? t('listing.downloadAll')
       : matching
         ? t('creator.downloadMatching')
-        : t('selection.download', { count: selected.size })}
-    disabled={!found && !matching && selected.size === 0}
+        : t('selection.download', { count: picked.length })}
+    disabled={!found && !matching && !picked.length}
     {busy}
     ondownload={(options) => (found ? (asked = { query: found, options }) : download(options))}
   />

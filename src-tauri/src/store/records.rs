@@ -331,8 +331,9 @@ impl WatchEntry {
     }
 
     /// Takes the `wanted` ones of the posts just read as new again, seen
-    /// before or not, and says how many. The others count as seen: a creator
-    /// not checked yet must not have them turn up as new later.
+    /// before or not, and says how many. Of a creator not checked yet the
+    /// others count as seen: they must not turn up as new later. After a
+    /// check they stay as they were, or one posted since would never be told.
     pub fn take_as_new(&mut self, read: &[Post], wanted: impl Fn(&Post) -> bool) -> usize {
         let new: HashSet<&String> = self.new_posts.iter().map(|p| &p.id).collect();
         let mut unique = HashSet::new();
@@ -341,7 +342,17 @@ impl WatchEntry {
             .filter(|p| wanted(p) && !new.contains(&p.id) && unique.insert(&p.id))
             .map(new_post)
             .collect();
-        self.remember(read, &found);
+        if self.good_at.is_none() && self.seen_ids.is_empty() {
+            self.remember(read, &found);
+        } else {
+            let ids: HashSet<&String> = found.iter().map(|p| &p.id).collect();
+            let taken: Vec<Post> = read
+                .iter()
+                .filter(|p| ids.contains(&p.id))
+                .cloned()
+                .collect();
+            self.remember(&taken, &found);
+        }
         // Newest first, as a check leaves them.
         self.new_posts.sort_by(|a, b| b.published.cmp(&a.published));
         found.len()
@@ -509,6 +520,15 @@ mod tests {
         let new: Vec<&str> = entry.new_posts.iter().map(|p| p.id.as_str()).collect();
         assert_eq!(new, ["3", "2"]);
         assert!(entry.knows(&"1".to_string()));
+
+        // Checked before: a post nobody was told of yet stays untold, whatever
+        // day is picked, and the next check finds it.
+        let mut checked = WatchEntry::new("s", "1", None, "C", 0);
+        checked.apply_check(&posts(&["1"]), 1);
+        let read = posts(&["3", "2", "1"]);
+        assert_eq!(checked.take_as_new(&read, |p| p.id == "3"), 1);
+        let found = checked.apply_check(&read, 2);
+        assert_eq!(found.iter().map(|p| &p.id[..]).collect::<Vec<_>>(), ["2"]);
 
         // Not checked yet: what is older than asked for is not new later.
         let mut fresh = WatchEntry::new("s", "1", None, "C", 0);
