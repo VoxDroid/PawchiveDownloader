@@ -818,9 +818,9 @@ test.describe('unpacking archives', () => {
     await expect(row(page, 'e.zip')).toContainText('e.z01 is missing');
     await expect(box(page)).toContainText('There are more.');
     await expect(box(page).getByRole('button', { name: 'Select none' })).toHaveCount(0);
-    await usual(page, 'unpack_status');
     await press(page, 'Stop');
     await expect.poll(() => times(page, 'unpack_stop')).toBe(1);
+    await usual(page, 'unpack_status');
   });
 
   test('looking, finding nothing and failures are said', async ({ page }) => {

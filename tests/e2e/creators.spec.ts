@@ -1253,8 +1253,13 @@ test.describe('the creator search', () => {
     const two = ['kemono', 'coomer'];
     const held = { ...lists([]), held: true };
     // The one list there brings nothing while the other is on the way.
+    const asked = async () => (await calls(page, 'search_creators')).length;
+    const before = await asked();
     await inTurn(page, [lists([], two), lists([]), held, lists([]), lists(['Found'])]);
     await order(page).selectOption('name');
+    // (What was asked, the two lists, and what there is after the first.)
+    await expect.poll(asked).toBe(before + 4);
+    await page.waitForTimeout(150);
     await expect(onTheWay(page)).toBeVisible();
     await expect(page.getByText('No creator by that name')).toHaveCount(0);
     await release(page);
