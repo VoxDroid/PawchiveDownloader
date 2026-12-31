@@ -47,20 +47,13 @@ export async function queueJob(
 
 /** What a request names: picked files, posts, or the results looked at. */
 function sizeOf(request: JobRequest): JobSize {
-  switch (request.kind) {
-    case 'posts': {
-      const picked = request.posts.map((p) => p.fileIndexes?.length ?? p.post.files.length);
-      return { posts: picked.length, files: picked.reduce((sum, n) => sum + n, 0) };
-    }
-    case 'refs':
-      return { posts: request.refs.length };
-    // (Told with the request: by its picker, or its dialog asked just now.)
-    case 'link':
-    case 'search':
-      return {};
-    case 'creator':
-      return { posts: request.postIds?.length };
+  if (request.kind === 'refs') return { posts: request.refs.length };
+  if (request.kind === 'posts') {
+    const picked = request.posts.map((p) => p.fileIndexes!.length);
+    return { posts: picked.length, files: picked.reduce((sum, n) => sum + n, 0) };
   }
+  // (The others say it with the request, or their own dialog asked just now.)
+  return {};
 }
 
 /** Hosts found reachable lately, so every click does not check again. */

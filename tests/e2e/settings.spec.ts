@@ -157,6 +157,18 @@ test.describe('on a computer', () => {
     await expect(own).toHaveValue('{creator}/{title}');
   });
 
+  test('on a phone the times are its own clock, which cannot be emptied', async ({ page }) => {
+    await answer(page, { storage_access: { value: true } });
+    await page.goto('/?platform=android#settings');
+    await toggle(page, 'Download window').click();
+    const start = page.locator('#s-downloads input[type="time"]').first();
+    await start.fill('');
+    await start.press('Tab');
+    await start.fill('02:30');
+    await start.press('Tab');
+    await sends(page, { scheduleStart: '02:30' });
+  });
+
   test('the download window shows its times only while it is on', async ({ page }) => {
     const time = (name: string) => page.getByRole('spinbutton', { name, exact: true });
     await expect(page.getByRole('group', { name: 'Start', exact: true })).toHaveCount(0);
@@ -496,7 +508,11 @@ test.describe('on a computer', () => {
     // The wheel, turned twice in a row: both turns count.
     await bar.hover();
     await page.mouse.wheel(0, 100);
-    await page.mouse.wheel(0, 100);
+    await expect.poll(at).toBe(100);
+    await bar.evaluate((e) => {
+      const turn = () => new WheelEvent('wheel', { deltaY: 50, bubbles: true, cancelable: true });
+      setTimeout(() => (e.dispatchEvent(turn()), e.dispatchEvent(turn())), 300);
+    });
     await expect.poll(at).toBe(200);
     await expect(back).toBeVisible();
     // Sideways, the browser moves it; with Ctrl held it is no turn for the bar.

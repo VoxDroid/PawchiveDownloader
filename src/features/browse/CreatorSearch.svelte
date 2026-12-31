@@ -123,7 +123,7 @@
           if (id === run && turn === asked && (next.size || !waiting)) result = next;
         } catch (e) {
           // Only the last one can say that no list came at all.
-          if (!waiting) throw e;
+          if (turn === asked && !waiting) throw e;
         }
       }),
     );

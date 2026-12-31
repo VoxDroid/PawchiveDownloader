@@ -1222,6 +1222,52 @@ test.describe('the creator search', () => {
     await expect(names).toContainText('Someone');
   });
 
+  test('what comes for a search that was left is dropped', async ({ page }) => {
+    await search(page, 'a');
+    const items = results(page).getByRole('listitem');
+    await expect(items.first()).toBeVisible();
+    const slow = { ...lists(['Too late']), held: true };
+    // Left while the list of a site was on the way.
+    await inTurn(page, [lists(['First'], ['coomer']), slow, lists(['Second'])]);
+    await order(page).selectOption('name');
+    await expect(items).toContainText(['First']);
+    await order(page).selectOption('updated');
+    await expect(items).toContainText(['Second']);
+    await release(page);
+    await expect(onTheWay(page)).toHaveCount(0);
+    await expect(items).toContainText(['Second']);
+    // Left for another site.
+    await inTurn(page, [slow, lists(['Third'])]);
+    await results(page).getByRole('radio', { name: 'Kemono' }).click();
+    await results(page).getByRole('radio', { name: 'Coomer' }).click();
+    await expect(items).toContainText(['Third']);
+    await release(page);
+    await page.waitForTimeout(100);
+    await expect(items).toContainText(['Third']);
+  });
+
+  test('a list that brings nothing or fails is not the last word', async ({ page }) => {
+    await search(page, 'a');
+    const items = results(page).getByRole('listitem');
+    await expect(items.first()).toBeVisible();
+    const two = ['kemono', 'coomer'];
+    const held = { ...lists([]), held: true };
+    // The one list there brings nothing while the other is on the way.
+    await inTurn(page, [lists([], two), lists([]), held, lists([]), lists(['Found'])]);
+    await order(page).selectOption('name');
+    await expect(onTheWay(page)).toBeVisible();
+    await expect(page.getByText('No creator by that name')).toHaveCount(0);
+    await release(page);
+    await expect(items).toContainText(['Found']);
+    // The search after the first list fails, the one after the last does not.
+    const failed = { fail: 'timed out' };
+    await inTurn(page, [lists(['First'], two), lists([]), held, failed, lists(['First', 'Last'])]);
+    await order(page).selectOption('updated');
+    await expect(items).toContainText(['First']);
+    await release(page);
+    await expect(items).toContainText(['First', 'Last']);
+  });
+
   test('says when there is no one, or when the list does not load', async ({ page }) => {
     await search(page, 'zzzzzz');
     await expect(page.getByText('No creator by that name')).toBeVisible();

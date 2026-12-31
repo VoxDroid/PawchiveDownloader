@@ -239,7 +239,7 @@
         ? { posts: chosen.length, files: chosen.reduce((n, p) => n + p.files.length, 0) }
         : narrowed
           ? {}
-          : { posts: view.creator.postCount ?? posts.length },
+          : { posts: view.creator.postCount },
     );
     if (queued) selected = new Set();
     busy = false;

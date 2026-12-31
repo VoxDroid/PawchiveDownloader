@@ -254,7 +254,7 @@
 
   /** Said to screen readers where the badge of a newer version shows. */
   const newer = $derived(
-    app.update?.available ? t('about.updateAvailable', { version: app.update.latest ?? '' }) : '',
+    app.update?.available ? t('about.updateAvailable', { version: app.update.latest! }) : '',
   );
 
   function label(route: Route) {

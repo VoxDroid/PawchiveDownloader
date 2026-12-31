@@ -6,7 +6,8 @@ import { app } from './app.svelte';
 
 export interface JobSize {
   files?: number;
-  posts?: number;
+  /** (Null where the site does not say.) */
+  posts?: number | null;
   /** Whole creators, each with everything they posted. */
   creators?: number;
   /** Known only for what was downloaded before. */
