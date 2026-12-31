@@ -347,7 +347,7 @@ function footer({ loc, c, page, root }) {
   ).join(' ');
   const pages = [
     [`${base}#features`, c.nav.features],
-    [`${base}#film`, c.nav.film],
+    ...(SHOW_FILM ? [[`${base}#film`, c.nav.film]] : []),
     [`${base}#demo`, c.nav.demo],
     [`${base}#layouts`, c.nav.layouts],
     [`${base}#looks`, c.nav.looks],
@@ -546,7 +546,7 @@ ${await art.mascot(l.id, 'mascot')}
 
   const H = (id, title, text) => found(loc, 'home', `#${id}`, title, text);
   H('layouts', c.layouts.title, LAYOUTS.map(([id]) => words(`layout.${id}`)).join(' · '));
-  H('film', c.film.title, c.film.lead);
+  if (SHOW_FILM) H('film', c.film.title, c.film.lead);
   H('start', c.steps.title, c.steps.items.map((x) => x.title).join(' · '));
   H('features', c.features.title, c.features.lead);
   for (const g of c.features.groups) {
@@ -611,13 +611,17 @@ ${layoutShots}
 </div>
 </section>
 
-<section id="film" class="part on-frame" aria-labelledby="film-h">
+${
+  SHOW_FILM
+    ? `<section id="film" class="part on-frame" aria-labelledby="film-h">
 <div class="wrap">
 <h2 id="film-h">${md(c.film.title)}</h2>
 <p class="lead">${md(c.film.lead)}</p>
 <div class="film-grid">${film}</div>
 </div>
-</section>
+</section>`
+    : ''
+}
 
 <section class="part">
 <div class="wrap pitch">
@@ -1335,6 +1339,9 @@ let VOICED = [];
 const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 
 let FILM = { ready: false, chapters: [] };
+/** Off until there is a new film: the one there was made with an older version
+ * and says things that are no longer so. */
+const SHOW_FILM = false;
 const STAMP = Date.now().toString(36);
 
 // ------------------------------------------------------------------ main
@@ -1379,8 +1386,12 @@ for (const f of readdirSync(join(SITE, 'static'))) {
   if (!/\.(css|js)$/.test(f))
     cpSync(join(SITE, 'static', f), join(DIST, 'assets', f), { recursive: true });
 }
-if (existsSync(mediaDir)) cpSync(mediaDir, join(DIST, 'media'), { recursive: true });
-if (FILM.ready) {
+if (existsSync(mediaDir))
+  cpSync(mediaDir, join(DIST, 'media'), {
+    recursive: true,
+    filter: (from) => SHOW_FILM || !from.startsWith(join(mediaDir, 'film')),
+  });
+if (SHOW_FILM && FILM.ready) {
   // Captions for the film in every language, from its cue times and each
   // language's film.cues.
   const stamp = (t) => {

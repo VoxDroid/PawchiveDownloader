@@ -1,6 +1,6 @@
 # The website
 
-The project's site on GitHub Pages: a home page and a guide in the app's nine languages, with a live demo of the real interface and a short film.
+The project's site on GitHub Pages: a home page and a guide in the app's nine languages, with a live demo of the real interface. (Its short film is off until it is made anew: `SHOW_FILM` in `build.mjs`.)
 
 ## Build it
 
