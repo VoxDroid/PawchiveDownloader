@@ -428,6 +428,7 @@ fn archives_past_the_limits_are_not_unpacked() {
         let limits = out::Limits {
             total: limits.0,
             entries: limits.1,
+            ..Default::default()
         };
         let failed = unpack_within(&set, &Want::default(), limits);
         assert_eq!(failed, Err(Why::Damaged(why.into())));
@@ -436,6 +437,7 @@ fn archives_past_the_limits_are_not_unpacked() {
     let limits = out::Limits {
         total: 10,
         entries: 2,
+        ..Default::default()
     };
     unpack_within(&set, &Want::default(), limits).unwrap();
     assert_eq!(fs::read(dir.path().join("big/b.txt")).unwrap(), b"67890");
@@ -1026,6 +1028,7 @@ fn rar_and_7z_past_the_limits_or_cut_short_are_not_unpacked() {
     let small = out::Limits {
         total: 1,
         entries: 1000,
+        ..Default::default()
     };
     for name in ["plain.rar", "plain.7z"] {
         let dir = with(&[name]);
@@ -1074,4 +1077,99 @@ fn a_whole_zip_beside_parts_of_its_name_is_on_its_own() {
     assert_eq!(set_among("x.txt", std::slice::from_ref(&other)), None);
     assert_eq!(set_among("a.zip", std::slice::from_ref(&other)), None);
     assert_eq!(set_in(Path::new(".."), &[]), None);
+}
+
+#[test]
+fn copies_and_hard_links_in_a_rar_become_files_of_their_own() {
+    let dir = with(&["copies.rar"]);
+    let folder = run(&dir.path().join("copies.rar"), &Want::default()).unwrap();
+    for name in ["hello.txt", "dir/again.txt", "linked.txt"] {
+        assert_eq!(fs::read(folder.join(name)).unwrap(), HELLO, "{name}");
+    }
+    // Written out, they count towards the most an archive may bring.
+    let set = set_of(&dir.path().join("copies.rar")).unwrap();
+    let limits = out::Limits {
+        entries: 3,
+        ..Default::default()
+    };
+    let failed = unpack_within(&set, &Want::default(), limits);
+    assert!(matches!(failed, Err(Why::Damaged(_))), "{failed:?}");
+}
+
+/// With locked names, and a file ending where its part does, nothing but the
+/// part itself says that another follows.
+#[test]
+fn a_part_that_says_more_follows_is_not_taken_for_the_last() {
+    let dir = with(&["edge.part1.rar"]);
+    let first = dir.path().join("edge.part1.rar");
+    let missing = Err(Why::Missing("edge.part2.rar".into()));
+    assert_eq!(run(&first, &words(&["secret"])), missing);
+    assert_eq!(listing(dir.path()), ["edge.part1.rar"]);
+    fs::copy(fixture("edge.part2.rar"), dir.path().join("edge.part2.rar")).unwrap();
+    let folder = run(&first, &words(&["secret"])).unwrap();
+    assert_eq!(listing(&folder).len(), 2);
+}
+
+#[test]
+fn trying_a_password_can_be_stopped() {
+    let dir = tempfile::tempdir().unwrap();
+    let archive = dir.path().join("a.zip");
+    make(&archive, Some("kitty"));
+    let want = Want {
+        stop: Arc::new(|| true),
+        // (Were the list of files reached, this would be said instead.)
+        free: |_| Some(0),
+        reserve: 1,
+        ..Want::default()
+    };
+    let folder = dir.path().join("a");
+    let mut out = out::Out::new(&folder, &want, Default::default()).unwrap();
+    let set = set_of(&archive).unwrap();
+    let stopped = zipped::unpack(&set, Some("kitty"), &mut out);
+    assert_eq!(stopped, Err(Why::Stopped));
+}
+
+#[test]
+fn what_is_only_passed_over_in_a_7z_can_be_stopped_too() {
+    let dir = with(&["anti.7z"]);
+    let want = Want {
+        stop: Arc::new(|| true),
+        ..Want::default()
+    };
+    let set = set_of(&dir.path().join("anti.7z")).unwrap();
+    let mut out = out::Out::new(&set.folder(), &want, Default::default()).unwrap();
+    assert_eq!(seven::unpack(&set, None, &mut out), Err(Why::Stopped));
+}
+
+#[test]
+fn what_no_password_could_cause_is_not_blamed_on_it() {
+    use sevenz_rust2::Error;
+    let method = Error::UnsupportedCompressionMethod("zstd".into());
+    let memory = Error::MaxMemLimited {
+        max_kb: 1,
+        actaul_kb: 2,
+    };
+    let version = Error::UnsupportedVersion { major: 1, minor: 0 };
+    for error in [method, memory, version, Error::Unsupported("x".into())] {
+        let why = seven::behind_password(error, true);
+        assert!(matches!(why, Why::Damaged(_)), "{why:?}");
+    }
+    let other = || Error::BadTerminatedUnpackInfo;
+    assert_eq!(seven::behind_password(other(), true), Why::Locked);
+    let plain = seven::behind_password(other(), false);
+    assert!(matches!(plain, Why::Damaged(_)), "{plain:?}");
+}
+
+#[test]
+fn the_dictionaries_of_a_block_count_together() {
+    for name in ["plain.7z", "ppmd.7z"] {
+        let dir = with(&[name]);
+        let set = set_of(&dir.path().join(name)).unwrap();
+        let limits = out::Limits {
+            memory: 1,
+            ..Default::default()
+        };
+        let too_much = Err(Why::Damaged("needs too much memory".into()));
+        assert_eq!(unpack_within(&set, &Want::default(), limits), too_much);
+    }
 }

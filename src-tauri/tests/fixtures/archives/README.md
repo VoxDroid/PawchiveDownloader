@@ -23,6 +23,9 @@ Written by WinRAR 7.13 (`.rar`, `span.z01` + `span.zip`) and 7-Zip 26.01
 | `span.z01`, `span.zip`                         | a ZIP split as PKZIP does it                                         |
 | `ppmd.7z`, `bzip2.7z`, `deflate.7z`, `bcj2.7z` | other methods                                                        |
 | `hostile.7z`, `hostile.rar`                    | names that try to leave the folder, or that Windows keeps for itself |
+| `copies.rar` | a file, a copy of it kept as a reference, and a hard link to it | 
+| `edge.part1.rar`, `.part2.rar` | names locked, in parts, `a.bin` ending exactly where part 1 does |
+| `anti.7z` | one item that only says to delete (written by hand, not by 7-Zip) |
 
 ## `old/`: from the test suite of `rars`
 

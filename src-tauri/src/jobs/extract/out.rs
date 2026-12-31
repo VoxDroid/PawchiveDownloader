@@ -9,8 +9,9 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::Duration;
 
-use super::{Want, Why, MAX_ENTRIES, MAX_TOTAL};
+use super::{Want, Why, MAX_ENTRIES, MAX_TOTAL, MEMORY};
 use crate::jobs::transfer::{numbered, set_date};
 use crate::naming::sanitize::sanitize_segment;
 
@@ -22,6 +23,8 @@ const HALF: &str = ".unpacking-";
 pub(super) struct Limits {
     pub total: u64,
     pub entries: usize,
+    /// For the dictionaries that are needed at once.
+    pub memory: usize,
 }
 
 impl Default for Limits {
@@ -30,6 +33,7 @@ impl Default for Limits {
         Limits {
             total: MAX_TOTAL,
             entries: MAX_ENTRIES,
+            memory: MEMORY,
         }
     }
 }
@@ -184,7 +188,7 @@ fn place_among(part: &Path, out: &Path, names: u32) -> io::Result<()> {
     for n in 0..names {
         let to = numbered(out, n);
         if fs::symlink_metadata(&to).is_err() {
-            return fs::rename(part, &to);
+            return patiently(|| fs::rename(part, &to));
         }
         // (Reads both files: an archive made to have hundreds of files of one
         // name and size would keep it busy for hours.)
@@ -230,6 +234,21 @@ fn same_bytes(a: &mut impl Read, b: &mut impl Read, mut left: u64) -> io::Result
 fn sensible(at: i64) -> bool {
     // (1980-01-02.)
     at > 315_619_200_000 && at < chrono::Utc::now().timestamp_millis() + 2 * 86_400_000
+}
+
+/// Tries again for a few seconds: on Windows a virus scanner or the search
+/// index opens new files for a moment, and then they and their folder cannot
+/// be moved or deleted.
+fn patiently(mut step: impl FnMut() -> io::Result<()>) -> io::Result<()> {
+    for pause in 1..20 {
+        match step() {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => {
+                std::thread::sleep(Duration::from_millis(pause * 20));
+            }
+            done => return done,
+        }
+    }
+    step()
 }
 
 /// Everything one archive brings, on its way into `folder`.
@@ -284,9 +303,9 @@ impl Out {
 
     /// Takes back all that was written, for another try.
     pub(super) fn reset(&mut self) -> Result<(), Why> {
-        let emptied = fs::remove_dir_all(&self.staging);
+        let emptied = patiently(|| fs::remove_dir_all(&self.staging));
         emptied
-            .and_then(|()| fs::create_dir(&self.staging))
+            .and_then(|()| patiently(|| fs::create_dir(&self.staging)))
             .map_err(disk)?;
         self.folders.clear();
         self.files.clear();
@@ -296,9 +315,18 @@ impl Out {
         Ok(())
     }
 
-    /// The most bytes it may bring.
-    pub(super) fn limit(&self) -> u64 {
-        self.room.borrow().limits.total
+    /// The most it may bring.
+    pub(super) fn limits(&self) -> Limits {
+        self.room.borrow().limits
+    }
+
+    /// An error when the user wants it stopped.
+    pub(super) fn go_on(&self) -> io::Result<()> {
+        let mut room = self.room.borrow_mut();
+        if (room.want.stop)() {
+            return Err(room.fail(Why::Stopped));
+        }
+        Ok(())
     }
 
     /// Why the writing was stopped, when it was not the archive.
@@ -326,10 +354,8 @@ impl Out {
         if self.entries > room.limits.entries {
             return Err(room.fail(Why::Damaged("too many entries".into())));
         }
-        if (room.want.stop)() {
-            return Err(room.fail(Why::Stopped));
-        }
-        Ok(())
+        drop(room);
+        self.go_on()
     }
 
     fn fail(&self, error: io::Error) -> io::Error {
@@ -367,6 +393,23 @@ impl Out {
         }))
     }
 
+    /// A file the archive holds only as a copy of, or a hard link to, one
+    /// that came before it: written out as a file of its own, which counts
+    /// like any other.
+    pub(super) fn copy(&mut self, name: &str, date: Option<i64>, of: &str) -> io::Result<()> {
+        let of = entry_path(of);
+        let made = self.files.iter().find(|(at, _)| Some(at) == of.as_ref());
+        let Some(from) = made.map(|(at, _)| self.staging.join(at)) else {
+            let why = "a file it holds only as a copy of another cannot be made";
+            return Err(self.room.borrow_mut().fail(Why::Damaged(why.into())));
+        };
+        let Some(mut sink) = self.file(name, date)? else {
+            return Ok(());
+        };
+        let from = fs::File::open(from).map_err(|e| self.fail(e))?;
+        io::copy(&mut { from }, &mut sink).map(|_| ())
+    }
+
     /// A new file under the first free name: two entries can have one name.
     fn create(&self, relative: &Path) -> io::Result<(fs::File, PathBuf)> {
         let parent = relative.parent().unwrap_or(Path::new(""));
@@ -391,11 +434,23 @@ impl Out {
             }
         }
         // As a whole where the folder is new: there is none, or a whole one.
+        let mut made = false;
         if fs::symlink_metadata(&self.folder).is_err() {
-            fs::rename(&self.staging, &self.folder).map_err(disk)?;
-        } else {
-            self.merge().map_err(disk)?;
+            seam!("unpack-move", self.folder.display());
+            match patiently(|| fs::rename(&self.staging, &self.folder)) {
+                Ok(()) => return Ok(std::mem::take(&mut self.folder)),
+                // (What was put together is gone.)
+                Err(e) if e.kind() == io::ErrorKind::NotFound => return Err(disk(e)),
+                // Something in it is still held: the files go one by one.
+                Err(_) => made = fs::create_dir(&self.folder).is_ok(),
+            }
         }
+        let merged = self.merge();
+        merged.map_err(|e| {
+            // (No half folder: it was made just now.)
+            made.then(|| fs::remove_dir_all(&self.folder));
+            disk(e)
+        })?;
         Ok(std::mem::take(&mut self.folder))
     }
 
@@ -533,12 +588,91 @@ mod tests {
         Out::new(folder, want, limits).unwrap()
     }
 
+    fn write(out: &mut Out, name: &str) {
+        let mut sink = out.file(name, None).unwrap().unwrap();
+        sink.write_all(b"words").unwrap();
+    }
+
+    /// The folder cannot be moved as a whole: the files go into it one by one.
+    #[test]
+    fn a_folder_that_cannot_be_moved_is_filled_file_by_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("a");
+        let mut out = new(&folder, Limits::default(), &Want::default());
+        write(&mut out, "one");
+        let there = folder.clone();
+        let step = move |_: &str| {
+            fs::create_dir_all(&there).unwrap();
+            fs::write(there.join("theirs"), "theirs").unwrap();
+        };
+        let _step = crate::seam::testing::at("unpack-move", folder.display(), step);
+        assert_eq!(out.finish(), Ok(folder.clone()));
+        assert_eq!(fs::read(folder.join("one")).unwrap(), b"words");
+        assert_eq!(fs::read(folder.join("theirs")).unwrap(), b"theirs");
+    }
+
+    /// Windows: a file a scanner holds, which others may or may not move.
+    #[cfg(windows)]
+    fn held(path: &Path, share: u32, for_ms: Option<u64>) -> Option<fs::File> {
+        use std::os::windows::fs::OpenOptionsExt;
+        let file = fs::File::options().read(true).share_mode(share).open(path);
+        let file = file.unwrap();
+        let Some(ms) = for_ms else {
+            return Some(file);
+        };
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(ms));
+            drop(file);
+        });
+        None
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_file_held_for_a_moment_does_not_lose_the_unpacking() {
+        let dir = tempfile::tempdir().unwrap();
+        // Held for a while, held for good, and held so that it cannot move.
+        for (name, share, for_ms, fine) in [
+            ("a", 0, Some(300), true),
+            ("b", 7, None, true),
+            ("c", 1, None, false),
+        ] {
+            let folder = dir.path().join(name);
+            let mut out = new(&folder, Limits::default(), &Want::default());
+            write(&mut out, "one");
+            let _held = held(&out.staging.join("one"), share, for_ms);
+            assert_eq!(out.finish().is_ok(), fine, "{name}");
+            // Never half a folder.
+            assert_eq!(folder.join("one").exists(), fine, "{name}");
+            assert_eq!(folder.exists(), fine, "{name}");
+        }
+        let mut out = new(&dir.path().join("d"), Limits::default(), &Want::default());
+        write(&mut out, "one");
+        // (The sink is gone, the scanner is not.)
+        held(&out.staging.join("one"), 1, Some(300));
+        assert_eq!(out.reset(), Ok(()));
+    }
+
+    #[test]
+    fn a_copy_is_made_only_of_a_file_that_came_before() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("a");
+        let mut out = new(&folder, Limits::default(), &Want::default());
+        write(&mut out, "one");
+        out.copy("two", None, "one").unwrap();
+        out.copy("../three", None, "one").unwrap();
+        assert!(out.copy("four", None, "none").is_err());
+        assert!(matches!(out.why(), Some(Why::Damaged(_))));
+        assert_eq!(fs::read(out.staging.join("two")).unwrap(), b"words");
+    }
+
     #[test]
     fn writing_stops_at_the_limits_and_when_asked() {
         let dir = tempfile::tempdir().unwrap();
         let limits = Limits {
             total: 3,
             entries: 1,
+            ..Default::default()
         };
         let mut out = new(&dir.path().join("a"), limits, &Want::default());
         let mut sink = out.file("one", None).unwrap().unwrap();

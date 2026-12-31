@@ -1,7 +1,7 @@
 //! Reading ZIP archives, whole or split.
 
 use std::fs;
-use std::io::{self, Read, Seek, SeekFrom};
+use std::io::{self, Read, Seek, SeekFrom, Write};
 
 use chrono::TimeZone;
 use zip::result::{ZipError, ZipResult};
@@ -197,6 +197,26 @@ pub(super) fn locked(zip: &mut Zip) -> Option<usize> {
         .map(|(_, _, i)| i)
 }
 
+/// Where the file that tries a password goes: nowhere. Stop and Pause work
+/// while it is read, and it is read no longer than the archive says it is.
+struct Probe<'a> {
+    out: &'a Out,
+    left: u64,
+}
+
+impl Write for Probe<'_> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.out.go_on()?;
+        let left = self.left.checked_sub(buf.len() as u64);
+        self.left = left.ok_or_else(|| io::Error::other("longer than the archive says"))?;
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
 /// Why the archive could not be read, in the words the app has.
 pub(super) fn why(error: ZipError) -> Why {
     match error {
@@ -221,11 +241,11 @@ pub(super) fn unpack(set: &Set, password: Option<&str>, out: &mut Out) -> Result
     let mut zip = open(set).map_err(why)?;
     if let Some(i) = locked(&mut zip) {
         let password = password.ok_or(Why::Locked)?;
-        let read = entry(&mut zip, i, Some(password)).and_then(|f| {
-            let most = out.limit();
-            io::copy(&mut f.take(most), &mut io::sink()).map_err(ZipError::Io)
+        let read = entry(&mut zip, i, Some(password)).and_then(|mut f| {
+            let left = f.size().min(out.limits().total);
+            io::copy(&mut f, &mut Probe { out, left }).map_err(ZipError::Io)
         });
-        read.map_err(|_| Why::Locked)?;
+        read.map_err(|_| out.why().unwrap_or(Why::Locked))?;
     }
     let mut total = 0u64;
     for i in 0..zip.len() {
@@ -253,4 +273,20 @@ pub(super) fn unpack(set: &Set, password: Option<&str>, out: &mut Out) -> Result
         made.map_err(|e| out.why().unwrap_or_else(|| Why::Damaged(e.to_string())))?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_password_is_tried_no_further_than_the_archive_says() {
+        let dir = tempfile::tempdir().unwrap();
+        let want = crate::jobs::extract::Want::default();
+        let out = Out::new(&dir.path().join("a"), &want, Default::default());
+        let out = out.unwrap();
+        let mut probe = Probe { out: &out, left: 3 };
+        assert!(probe.write_all(b"123").is_ok() && probe.flush().is_ok());
+        assert!(probe.write_all(b"4").is_err());
+    }
 }
