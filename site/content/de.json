@@ -65,7 +65,7 @@
         "small": "externe Hoster, Mega wird auf deinem Computer entschlüsselt"
       },
       {
-        "big": "6.7 MB",
+        "big": "8.0 MB",
         "small": "der Download des Windows-Installers"
       },
       {
@@ -596,7 +596,7 @@
     "title": "Du kommst von KemonoDownloader?",
     "lead": "Pawchive Downloader ist der Nachfolger von KemonoDownloader. KemonoDownloader 5.16.0, erschienen am 20. November 2026, ist dessen letzte Version. KemonoDownloader bleibt verfügbar und Open Source, aber neue Funktionen und Anpassungen an die Seiten gibt es nur noch hier.",
     "whyTitle": "Warum eine neue App",
-    "why": "KemonoDownloader ist eine App in Python und PyQt6, die Tab für Tab gewachsen ist. Weil Python und Qt mitgeliefert werden mussten, war sie unter Windows 54 bis 82 MB groß, und Dinge wie Downloads, die einen Neustart überstehen, eine Warteschlange für alles, externe Hoster und eine Beobachtungsliste passten nicht in ihren Aufbau. Also wurde diese hier von Grund auf neu geschrieben, mit einer Download-Engine in Rust und einer Oberfläche in Svelte, in Tauri, und sie ist 6,7 MB groß.",
+    "why": "KemonoDownloader ist eine App in Python und PyQt6, die Tab für Tab gewachsen ist. Weil Python und Qt mitgeliefert werden mussten, war sie unter Windows 54 bis 82 MB groß, und Dinge wie Downloads, die einen Neustart überstehen, eine Warteschlange für alles, externe Hoster und eine Beobachtungsliste passten nicht in ihren Aufbau. Also wurde diese hier von Grund auf neu geschrieben, mit einer Download-Engine in Rust und einer Oberfläche in Svelte, in Tauri, und sie ist 8,0 MB groß.",
     "carriesTitle": "Was bleibt",
     "carries": [
       "Dieselben drei Seiten, und alte Links auf kemono.su und coomer.su öffnen sich weiterhin.",
@@ -1040,7 +1040,7 @@
       "Skip files by size": "Dateien nach Größe überspringen",
       "Smallest only": "Nur Mindestgröße",
       "Kemono has had no new posts since April 2026 and Coomer none since October 2025, and their file servers often do not answer. This holds for every program that downloads from them.": "Kemono hat seit April 2026 keine neuen Beiträge, Coomer keine seit Oktober 2025, und ihre Dateiserver antworten oft nicht. Das gilt für jedes Programm, das von dort lädt.",
-      "6.7 MB zip as 2.6.0": "6,7 MB (ZIP, Stand 2.6.0)",
+      "8.0 MB zip": "8,0 MB (ZIP)",
       "Price": "Preis",
       "Builds sold on Ko-fi; free to build yourself": "Builds auf Ko-fi zu kaufen; selbst bauen ist kostenlos",
       "Free": "Kostenlos",

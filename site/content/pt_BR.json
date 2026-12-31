@@ -65,7 +65,7 @@
         "small": "serviços externos, com o Mega descriptografado no seu computador"
       },
       {
-        "big": "6.7 MB",
+        "big": "8.0 MB",
         "small": "o tamanho do instalador para Windows"
       },
       {
@@ -596,7 +596,7 @@
     "title": "Vindo do KemonoDownloader",
     "lead": "O Pawchive Downloader é o sucessor do KemonoDownloader. O KemonoDownloader 5.16.0, lançado em 20 de novembro de 2026, é a versão final dele. Ele continua disponível e de código aberto, mas recursos novos e atualizações para os sites vêm para cá.",
     "whyTitle": "Por que um app novo",
-    "why": "O KemonoDownloader é um app em Python e PyQt6 que cresceu uma aba de cada vez. Ter que levar Python e Qt junto o deixava com 54 a 82 MB no Windows, e coisas como downloads que sobrevivem a um reinício, uma fila única para tudo, serviços externos e uma lista de acompanhamento não cabiam no design dele. Então este foi escrito do zero, com um motor de download em Rust e uma interface em Svelte no Tauri, e tem 6,7 MB.",
+    "why": "O KemonoDownloader é um app em Python e PyQt6 que cresceu uma aba de cada vez. Ter que levar Python e Qt junto o deixava com 54 a 82 MB no Windows, e coisas como downloads que sobrevivem a um reinício, uma fila única para tudo, serviços externos e uma lista de acompanhamento não cabiam no design dele. Então este foi escrito do zero, com um motor de download em Rust e uma interface em Svelte no Tauri, e tem 8,0 MB.",
     "carriesTitle": "O que continua",
     "carries": [
       "Os mesmos três sites, e os links antigos de kemono.su e coomer.su ainda abrem.",
@@ -1040,7 +1040,7 @@
       "Skip files by size": "Pular arquivos por tamanho",
       "Smallest only": "Só tamanho mínimo",
       "Kemono has had no new posts since April 2026 and Coomer none since October 2025, and their file servers often do not answer. This holds for every program that downloads from them.": "O Kemono não tem posts novos desde abril de 2026 e o Coomer desde outubro de 2025, e os servidores de arquivos deles muitas vezes não respondem. Isso vale para qualquer programa que baixa deles.",
-      "6.7 MB zip as 2.6.0": "6,7 MB (zip, versão 2.6.0)",
+      "8.0 MB zip": "8,0 MB (zip)",
       "Price": "Preço",
       "Builds sold on Ko-fi; free to build yourself": "Versões compiladas à venda no Ko-fi; compilar você mesmo é grátis",
       "Free": "Grátis",

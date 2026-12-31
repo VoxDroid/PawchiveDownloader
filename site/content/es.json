@@ -65,7 +65,7 @@
         "small": "servicios externos, con Mega descifrado en tu equipo"
       },
       {
-        "big": "6.7 MB",
+        "big": "8.0 MB",
         "small": "lo que pesa el instalador de Windows"
       },
       {
@@ -601,7 +601,7 @@
     "title": "Si vienes de KemonoDownloader",
     "lead": "Pawchive Downloader es el sucesor de KemonoDownloader. KemonoDownloader 5.16.0, publicado el 20 de noviembre de 2026, es su última versión. Sigue disponible y es de código abierto, pero las funciones nuevas y las adaptaciones a los sitios llegan aquí.",
     "whyTitle": "Por qué una aplicación nueva",
-    "why": "KemonoDownloader es una aplicación de Python y PyQt6 que fue creciendo pestaña a pestaña. Tener que incluir Python y Qt hacía que ocupara entre 54 y 82 MB en Windows, y cosas como descargas que sobreviven a un reinicio, una sola cola para todo, los servicios externos o una lista de seguimiento no encajaban en su diseño. Así que esta se escribió desde cero, con un motor de descargas en Rust y una interfaz en Svelte sobre Tauri, y ocupa 6,7 MB.",
+    "why": "KemonoDownloader es una aplicación de Python y PyQt6 que fue creciendo pestaña a pestaña. Tener que incluir Python y Qt hacía que ocupara entre 54 y 82 MB en Windows, y cosas como descargas que sobreviven a un reinicio, una sola cola para todo, los servicios externos o una lista de seguimiento no encajaban en su diseño. Así que esta se escribió desde cero, con un motor de descargas en Rust y una interfaz en Svelte sobre Tauri, y ocupa 8,0 MB.",
     "carriesTitle": "Lo que se mantiene",
     "carries": [
       "Los mismos tres sitios, y los enlaces antiguos de kemono.su y coomer.su se siguen abriendo.",
@@ -1045,7 +1045,7 @@
       "Skip files by size": "Omitir archivos por tamaño",
       "Smallest only": "Solo tamaño mínimo",
       "Kemono has had no new posts since April 2026 and Coomer none since October 2025, and their file servers often do not answer. This holds for every program that downloads from them.": "Kemono no tiene publicaciones nuevas desde abril de 2026 y Coomer desde octubre de 2025, y sus servidores de archivos a menudo no responden. Vale para cualquier programa que descargue de ellos.",
-      "6.7 MB zip as 2.6.0": "6,7 MB (zip, versión 2.6.0)",
+      "8.0 MB zip": "8,0 MB (zip)",
       "Price": "Precio",
       "Builds sold on Ko-fi; free to build yourself": "Compilaciones a la venta en Ko-fi; compilarla uno mismo es gratis",
       "Free": "Gratis",
