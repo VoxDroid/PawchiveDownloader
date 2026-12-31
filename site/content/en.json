@@ -65,7 +65,7 @@
         "small": "outside hosts, Mega decrypted on your computer"
       },
       {
-        "big": "6.7 MB",
+        "big": "8.0 MB",
         "small": "the Windows installer download"
       },
       {
@@ -596,7 +596,7 @@
     "title": "Coming from KemonoDownloader",
     "lead": "Pawchive Downloader is the successor of KemonoDownloader. KemonoDownloader 5.16.0, released on 20 November 2026, is its final version. It stays available and open source, but new features and site updates go here.",
     "whyTitle": "Why a new app",
-    "why": "KemonoDownloader is a Python and PyQt6 app that grew one tab at a time. Shipping Python and Qt made it 54 to 82 MB on Windows, and things like downloads that survive a restart, one queue for everything, outside hosts and a watchlist didn't fit its design. So this one was written from scratch, with a Rust download engine and a Svelte interface in Tauri, and it's 6.7 MB.",
+    "why": "KemonoDownloader is a Python and PyQt6 app that grew one tab at a time. Shipping Python and Qt made it 54 to 82 MB on Windows, and things like downloads that survive a restart, one queue for everything, outside hosts and a watchlist didn't fit its design. So this one was written from scratch, with a Rust download engine and a Svelte interface in Tauri, and it's 8.0 MB.",
     "carriesTitle": "What carries over",
     "carries": [
       "The same three sites, and old kemono.su and coomer.su links still open.",

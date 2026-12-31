@@ -65,7 +65,7 @@
         "small": "hébergeurs externes, Mega déchiffré sur votre ordinateur"
       },
       {
-        "big": "6,7 Mo",
+        "big": "8,0 Mo",
         "small": "à télécharger pour l’installateur Windows"
       },
       {
@@ -601,7 +601,7 @@
     "title": "Vous venez de KemonoDownloader ?",
     "lead": "Pawchive Downloader est le successeur de KemonoDownloader. KemonoDownloader 5.16.0, sorti le 20 novembre 2026, en est la dernière version. Il reste disponible et open source, mais les nouvelles fonctions et les adaptations aux sites arrivent ici.",
     "whyTitle": "Pourquoi une nouvelle application",
-    "why": "KemonoDownloader est une application Python et PyQt6 qui a grandi onglet après onglet. Embarquer Python et Qt lui faisait peser de 54 à 82 Mo sous Windows, et des choses comme des téléchargements qui survivent à un redémarrage, une seule file pour tout, les hébergeurs externes ou une liste de suivi n’entraient pas dans sa conception. Celle-ci a donc été écrite de zéro, avec un moteur de téléchargement en Rust et une interface en Svelte dans Tauri, et elle pèse 6,7 Mo.",
+    "why": "KemonoDownloader est une application Python et PyQt6 qui a grandi onglet après onglet. Embarquer Python et Qt lui faisait peser de 54 à 82 Mo sous Windows, et des choses comme des téléchargements qui survivent à un redémarrage, une seule file pour tout, les hébergeurs externes ou une liste de suivi n’entraient pas dans sa conception. Celle-ci a donc été écrite de zéro, avec un moteur de téléchargement en Rust et une interface en Svelte dans Tauri, et elle pèse 8,0 Mo.",
     "carriesTitle": "Ce qui reste",
     "carries": [
       "Les trois mêmes sites, et les anciens liens kemono.su et coomer.su s’ouvrent toujours.",
@@ -1045,7 +1045,7 @@
       "Skip files by size": "Ignorer des fichiers selon leur taille",
       "Smallest only": "Taille minimale seulement",
       "Kemono has had no new posts since April 2026 and Coomer none since October 2025, and their file servers often do not answer. This holds for every program that downloads from them.": "Kemono n’a plus de nouveaux posts depuis avril 2026 et Coomer depuis octobre 2025, et leurs serveurs de fichiers ne répondent souvent pas. Cela vaut pour tout programme qui y télécharge.",
-      "6.7 MB zip as 2.6.0": "6,7 Mo (zip, version 2.6.0)",
+      "8.0 MB zip": "8,0 Mo (zip)",
       "Price": "Prix",
       "Builds sold on Ko-fi; free to build yourself": "Versions compilées vendues sur Ko-fi ; les compiler soi-même est gratuit",
       "Free": "Gratuit",
