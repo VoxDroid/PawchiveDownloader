@@ -46,6 +46,7 @@
     "demo": "Try it in your browser",
     "source": "Read the source",
     "note": "Ready-made installers are on Ko-fi. The source is MIT licensed, so anyone can build it for free.",
+    "sites": "Kemono has had no new posts since April 2026 and Coomer none since October 2025, and their file servers often do not answer. Downloads from these two may fail or bring only smaller pictures (as of December 2026).",
     "shotAlt": "Pawchive Downloader showing a creator's posts"
   },
   "pitch": {
@@ -73,14 +74,14 @@
       },
       {
         "big": "SHA-256",
-        "small": "files from the sites checked against their own hash"
+        "small": "files from the sites checked against their hash, where the site gives one"
       },
       {
         "big": "4",
         "small": "layouts, from one small window to a full table"
       },
       {
-        "big": "9",
+        "big": "15",
         "small": "languages, switchable live"
       },
       {
@@ -239,9 +240,14 @@
             "body": "Files a post shares on Mega, Google Drive, Dropbox, Pixeldrain and MediaFire are downloaded with the post."
           },
           {
+            "icon": "external",
+            "title": "Shared links and folders",
+            "body": "Paste a Mega, Google Drive, Dropbox, Pixeldrain, MediaFire or direct link by itself. Tick the files you want from a Mega, Drive or Pixeldrain folder first. A Mega link locked with a password opens with the post's password or one you type."
+          },
+          {
             "icon": "folderZip",
             "title": "Unpacking",
-            "body": "Downloaded ZIP archives can be unpacked next to themselves, trying the passwords the post mentions. Nothing can be written outside the folder."
+            "body": "Downloaded ZIP, 7z and RAR archives can be unpacked next to themselves, trying the passwords the post mentions and those you keep. Nothing can be written outside the folder."
           },
           {
             "icon": "playlistPlus",
@@ -256,12 +262,12 @@
           {
             "icon": "retry",
             "title": "Resumable",
-            "body": "Files are written as `.part` files and continue with HTTP Range requests after a pause, a dropped connection or a restart."
+            "body": "Files are written as `.part` files and continue with HTTP Range requests after a pause, a dropped connection or a restart. Pawchive's large videos that are there only for some weeks start over."
           },
           {
             "icon": "fileCheck",
             "title": "Checksums",
-            "body": "Every finished file from the sites is checked against the SHA-256 in its address and downloaded again if it doesn't match. Files from outside hosts have no such address; those from Mega are checked against Mega's own MAC."
+            "body": "A finished file from the sites is checked against the SHA-256 in its address and downloaded again if it doesn't match. Pawchive's large videos and archives that are there only for some weeks have none, so they are not checked. Neither are files from outside hosts, except Mega's."
           },
           {
             "icon": "eyeOff",
@@ -332,7 +338,12 @@
           {
             "icon": "grid",
             "title": "Library",
-            "body": "An offline gallery of everything in your download folders, by creator and post, also what is in its ZIPs and comics: slideshow, zoom, full screen, videos with seeking. The search looks into names, tags and the texts of your posts, and what is new is marked. Nothing online."
+            "body": "An offline gallery of everything in your download folders, by creator and post, also what is in its ZIPs and comics: slideshow, zoom, full screen, videos with seeking. The search looks into names, tags and the texts of your posts, and what is new is marked. Nothing online. It keeps its list, so it is there at once when you come back."
+          },
+          {
+            "icon": "image",
+            "title": "AI tags (add-on)",
+            "body": "Optional, on computers only: your computer gives saved pictures simple tags, such as hair color or scenery, that the Library can be searched for. Pictures never leave it."
           },
           {
             "icon": "history",
@@ -412,8 +423,8 @@
         "items": [
           {
             "icon": "language",
-            "title": "Nine languages",
-            "body": "English, Japanese, Korean, Simplified Chinese, Spanish, Brazilian Portuguese, Russian, German and French, switchable live."
+            "title": "Fifteen languages",
+            "body": "The app speaks English, Filipino, Japanese, Korean, Simplified and Traditional Chinese, Spanish, Brazilian Portuguese, Russian, German, French, Italian, Indonesian, Vietnamese and Thai, switchable live."
           },
           {
             "icon": "palette",
@@ -434,6 +445,11 @@
             "icon": "search",
             "title": "Settings search",
             "body": "Find any setting by typing, with Ctrl+F."
+          },
+          {
+            "icon": "eye",
+            "title": "Text size and contrast",
+            "body": "On computers, everything in the window up to twice as large, and a high-contrast choice."
           },
           {
             "icon": "eyeOff",
@@ -473,7 +489,7 @@
         "body": "Links straight to a file on hosts such as catbox.moe."
       }
     ],
-    "passwords": "Passwords a post mentions are saved in `links.txt` and tried when a ZIP is unpacked."
+    "passwords": "Passwords a post mentions are saved in `links.txt` and tried when an archive is unpacked."
   },
   "demo": {
     "title": "Try it right here",
@@ -606,7 +622,9 @@
       "app": "Desktop and Android app",
       "desktop": "Desktop app",
       "cli": "Command line",
-      "cliweb": "Command line and web UI"
+      "cliweb": "Command line and web UI",
+      "paid": "Paid builds, free source",
+      "free": "Free"
     },
     "off": "Turned off for now",
     "rows": {
@@ -626,7 +644,8 @@
       "organize": "Sorts files you already have",
       "backup": "Portable mode and full backup",
       "extension": "Browser extension that hands over downloads",
-      "languages": "Interface languages"
+      "languages": "Interface languages",
+      "price": "Price"
     },
     "fullPage": "See every feature side by side"
   },
@@ -634,7 +653,7 @@
     "title": "Private, and polite to the sites",
     "body": [
       "No accounts, no analytics, no tracking. Settings, history, the watchlist, favorites and logs stay in the app's folder on your device.",
-      "The app connects only to the sites you use, to the file hosts of links you choose to download, and, if you leave the update check on, to GitHub. Mega keys are used on your device and never sent anywhere. \"Where is this from?\" sends the sites only the fingerprint of the file you choose."
+      "The app connects only to the sites you use, to the file hosts of links you choose to download, and, if you leave the update check on, to GitHub. Mega keys are used on your device and never sent anywhere. \"Where is this from?\" sends the sites only the fingerprint of the file you choose. The AI tags add-on is fetched from huggingface.co, only when you press Get."
     ],
     "politeTitle": "Polite by design",
     "polite": "Each site asks clients for at most five downloads at once and one new request per second. The app keeps to both per site, says who it is in its user agent, and when a site answers 429 every request to it waits as long as the site says.",
@@ -708,7 +727,7 @@
       },
       {
         "q": "Can it unpack RAR or 7z archives?",
-        "a": "No, only ZIP. RAR and 7z, converting images and tagging audio are left out on purpose: they change your files or need large extra parts, and dedicated tools do them better."
+        "a": "Yes: ZIP, 7z and RAR, also split into parts and locked with a password. Converting images and tagging audio are left out on purpose: they change your files, and dedicated tools do them better."
       },
       {
         "q": "Hosts that need an account or a captcha?",

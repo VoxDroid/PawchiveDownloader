@@ -4,7 +4,7 @@
   import { fade } from 'svelte/transition';
   import { api } from '../../lib/api';
   import type { PageRef } from '../../lib/types';
-  import { app, fmt, t, updateSettings, isAndroid } from '../../ui/state/app.svelte';
+  import { app, fmt, t, updateSettings, isAndroid, shortcut } from '../../ui/state/app.svelte';
   import { browse, openLink } from '../../ui/state/router.svelte';
   import { toast } from '../../ui/state/toasts.svelte';
   import Button from '../../ui/components/Button.svelte';
@@ -14,8 +14,9 @@
   import CreatorView from './CreatorView.svelte';
   import ListingView from './ListingView.svelte';
   import PostView from './PostView.svelte';
+  import ShareView from './ShareView.svelte';
   import { batch, clearRecent, loadRecent, type RecentLink } from './batch.svelte';
-  import { mentionsSite } from '../../lib/urls';
+  import { creatorListOf, mentionsLink, type SiteId } from '../../lib/urls';
   import { portal } from '../../ui/actions/portal';
   import { isCompact, shell } from '../../ui/state/layout.svelte';
   import Cat from '../../ui/components/Cat.svelte';
@@ -24,7 +25,10 @@
   let { active = true }: { active?: boolean } = $props();
 
   let input = $state(browse.input);
-  type Current = Exclude<PageRef, { kind: 'other' }> | { kind: 'search'; query: string };
+  type Current =
+    | Exclude<PageRef, { kind: 'other' | 'share' }>
+    | { kind: 'share'; url: string }
+    | { kind: 'search'; query: string; site?: SiteId };
   /** One page opened in Browse. Earlier ones stay loaded underneath. */
   interface View {
     id: number;
@@ -71,8 +75,10 @@
         return JSON.stringify(['creator', c.service, c.creatorId, c.query ?? '', c.tag ?? '']);
       case 'listing':
         return `listing/${c.site ?? 'pawchive'}/${c.query ?? ''}`;
+      case 'share':
+        return `share/${c.url}`;
       case 'search':
-        return `search/${c.query}`;
+        return `search/${c.site ?? ''}/${c.query}`;
     }
   }
 
@@ -84,6 +90,8 @@
         return t('browse.crumbCreator');
       case 'listing':
         return c.query ? t('listing.searchTitle', { query: c.query }) : t('browse.recentPosts');
+      case 'share':
+        return t('share.crumb');
       case 'search':
         return c.query ? `"${c.query}"` : t('browse.findCreators');
     }
@@ -102,7 +110,8 @@
   function show(next: Current, text: string, title = '', fresh = true) {
     const key = keyOf(next);
     const at = views.findIndex((v) => keyOf(v.current) === key);
-    if (top && at === views.length - 1) {
+    // (A page searched anew can show what one further back does.)
+    if (top && keyOf(top.current) === key) {
       top.input = text;
       return;
     }
@@ -181,6 +190,13 @@
     }
     const link = links[0];
     if (!link) {
+      // The list of a site's creators is the search here.
+      const list = creatorListOf(value);
+      if (list) {
+        invalid = false;
+        show({ kind: 'search', ...list }, value);
+        return;
+      }
       // Plain words search creators by name; other web addresses are wrong.
       if (/^([a-z][a-z\d+.-]*:\/\/|www\.)|\.[a-z]{2,}\//i.test(value) || value.length > 120) {
         invalid = true;
@@ -193,7 +209,8 @@
     }
     invalid = false;
     input = link.url;
-    show(link.ref as Current, input);
+    const ref = link.ref.kind === 'share' ? { kind: 'share' as const, url: link.url } : link.ref;
+    show(ref as Current, input);
   }
 
   // Links opened from elsewhere (history, favorites, watchlist, drops).
@@ -269,7 +286,7 @@
     const { target } = event;
     if (target instanceof Element && target.closest('input, textarea, [contenteditable]')) return;
     const text = event.clipboardData?.getData('text')?.trim() ?? '';
-    if (!mentionsSite(text)) return;
+    if (!mentionsLink(text)) return;
     event.preventDefault();
     input = text;
     void open(text);
@@ -367,7 +384,7 @@
       oninput={() => (invalid = false)}
       onpaste={(e) => {
         const text = e.clipboardData?.getData('text') ?? '';
-        if (mentionsSite(text)) {
+        if (mentionsLink(text)) {
           e.preventDefault();
           input = text.trim();
           void open(input);
@@ -389,7 +406,7 @@
       variant="ghost"
       icon="playlistPlus"
       onclick={() => batch.show()}
-      title="Ctrl+Shift+B"
+      title={shortcut('Shift+B')}
     >
       {t('browse.batch')}
     </Button>
@@ -445,12 +462,16 @@
 
   {#each views as view, i (view.id)}
     {@const c = view.current}
+    {@const onTop = active && i === views.length - 1}
     <div class="view" tabindex="-1" hidden={i !== views.length - 1}>
-      {#if c.kind === 'post'}
+      {#if c.kind === 'share'}
+        <ShareView url={c.url} ontitle={(title) => (view.title = title)} />
+      {:else if c.kind === 'post'}
         <PostView
           service={c.service}
           creatorId={c.creatorId}
           postId={c.postId}
+          active={onTop}
           ontitle={(title) => (view.title = title)}
         />
       {:else if c.kind === 'creator'}
@@ -459,20 +480,27 @@
           creatorId={c.creatorId}
           initialQuery={c.query}
           tag={c.tag ?? null}
+          active={onTop}
           ontitle={(title) => (view.title = title)}
         />
       {:else if c.kind === 'listing'}
         <ListingView
           initialQuery={c.query}
           initialSite={c.site ?? 'pawchive'}
-          onaddress={(url) => setAddress(view, url)}
+          active={onTop}
+          onaddress={(url, query, site) => {
+            // Back, forward and the trail open the page by this.
+            view.current = { ...c, query, site };
+            setAddress(view, url);
+          }}
         />
       {:else}
         <CreatorSearch
           query={c.query}
+          initialSite={c.site}
           onsearch={compact
             ? (query) => {
-                view.current = { kind: 'search', query };
+                view.current = { ...c, query };
                 setAddress(view, query);
               }
             : undefined}
@@ -822,8 +850,9 @@
     display: flex;
     align-items: center;
     gap: 4px;
-    min-width: 0;
-    flex: 0 1 auto;
+    /* The arrow, the padding and a letter or two; then the start gives way. */
+    min-width: calc(34px + 1.5em);
+    flex: 0 1000 auto;
   }
   .step.fold {
     display: none;
@@ -848,10 +877,10 @@
     color: var(--text);
   }
   .crumb.home {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    flex: none;
+    flex: 0 1 auto;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .crumb.now {
     color: var(--text);
@@ -922,6 +951,9 @@
   .when {
     margin-left: auto;
     flex: none;
+    /* Large letters go on in a second line. */
+    max-width: 60%;
+    text-align: right;
     color: var(--text-dim);
     font-size: var(--fs-sm);
   }

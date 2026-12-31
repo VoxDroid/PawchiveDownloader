@@ -38,6 +38,7 @@
     type Draft,
     type Page,
   } from './plan';
+  import { freshListing, keptListing } from '../library/listing';
   import PdfResult from './PdfResult.svelte';
   import { kept, start } from './start';
 
@@ -45,7 +46,8 @@
   /** From here on one PDF is a trouble for many programs. */
   const HUGE = 500 * 1024 * 1024;
 
-  let gallery = $state<Gallery | null>(null);
+  // (Not watched to the last file: there can be hundreds of thousands.)
+  let gallery = $state.raw<Gallery | null>(null);
   let error = $state<string | null>(null);
   let creator = $state('');
   let drafts = $state<Draft[]>([]);
@@ -84,14 +86,35 @@
     limit = Math.max(MORE, inOrder.findIndex((d) => d.post.key === post) + 1);
   }
 
+  /** The listing there is at once, then what is on the disk now. */
   async function load() {
     error = null;
+    const before = await keptListing();
+    // (Not where what one came for is missing from it: that is a new one.)
+    const wanted = start.post ?? start.creator;
+    const has = (g: Gallery) =>
+      g.posts.some((p) => p.key === wanted || p.creatorKey === wanted) || wanted === null;
+    if (before?.posts.length && has(before) && !left) show(before);
     try {
-      gallery = await api.libraryMedia();
+      const next = await freshListing();
+      if (left || next === gallery) return;
+      if (gallery) renew(next);
+      else show(next);
     } catch (e) {
       error = describeError(e);
-      return;
     }
+  }
+
+  /** The listing changed under the choices made: those are kept. */
+  function renew(next: Gallery) {
+    const picked = $state.snapshot(drafts);
+    gallery = next;
+    if (!creators.some((c) => c.key === creator)) choose(creators[0]?.key ?? '');
+    else drafts = putBack(draftsOf(next, creator, null), picked);
+  }
+
+  function show(first: Gallery) {
+    gallery = first;
     const known = creators.some((c) => c.key === start.creator);
     if (known) choose(start.creator!, start.post);
     else if (creators.some((c) => c.key === kept.creator)) {

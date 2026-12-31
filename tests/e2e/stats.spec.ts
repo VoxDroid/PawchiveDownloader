@@ -118,6 +118,21 @@ test('missing files are listed and downloaded again', async ({ page }) => {
   await expect(page).toHaveURL(/#downloads$/);
 });
 
+test('very many missing files are asked about before they are fetched again', async ({ page }) => {
+  const posts = [{ post: 'patreon:1:1', hashes: ['a'], example: 'D:/Art/1.png', count: 900 }];
+  await answer(page, { check_library: { value: { checked: 900, missingFiles: 900, posts } } });
+  await stats(page);
+  await check(page).click();
+  await again(page).click();
+  const asked = page.getByRole('dialog', { name: 'A very large download' });
+  await expect(asked).toContainText('900 files');
+  await asked.getByRole('button', { name: 'Cancel' }).click();
+  expect(await calls(page, 'repair_library')).toEqual([]);
+  await again(page).click();
+  await asked.getByRole('button', { name: 'Download' }).click();
+  await expect.poll(() => calls(page, 'repair_library')).toHaveLength(1);
+});
+
 test('missing files are only forgotten, fifty of them listed at most', async ({ page }) => {
   const posts = Array.from({ length: 60 }, (_, i) => ({
     post: `patreon:1:${i}`,
@@ -129,7 +144,14 @@ test('missing files are only forgotten, fifty of them listed at most', async ({ 
   await stats(page);
   await check(page).click();
   await expect(missing(page)).toHaveCount(50);
+  // Forgetting asks first.
   await forget(page).click();
+  const asked = page.getByRole('dialog', { name: 'Forget 60 missing files?' });
+  await asked.getByRole('button', { name: 'Cancel' }).click();
+  await expect(asked).toHaveCount(0);
+  expect(await calls(page, 'repair_library')).toEqual([]);
+  await forget(page).click();
+  await asked.getByRole('button', { name: 'Only forget them' }).click();
   const done = toast(page, 'The missing files were forgotten');
   await expect(done).toBeVisible();
   await expect(done.getByRole('button', { name: 'Downloads' })).toHaveCount(0);
@@ -143,7 +165,38 @@ test('a repair that fails keeps the list', async ({ page }) => {
   await check(page).click();
   await answer(page, { repair_library: { fail: 'the disk is full' } });
   await forget(page).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Only forget them' }).click();
   await expect(toast(page, 'The disk is full.')).toBeVisible();
   await expect(missing(page)).toHaveCount(2);
   await expect(again(page)).toBeEnabled();
+  // The files turned up again: the list is out of date.
+  await answer(page, { repair_library: { fail: 'files-back' } });
+  await again(page).click();
+  await expect(toast(page, 'The files are there again. Nothing was forgotten.')).toBeVisible();
+  await expect(missing(page)).toHaveCount(0);
+});
+
+test('a folder that cannot be reached is named, and both choices ask first', async ({ page }) => {
+  const posts = [{ post: 'patreon:1:2', hashes: ['a'], example: 'E:/Art/a.png', count: 1 }];
+  const check7 = { checked: 7, missingFiles: 1, posts, unreachable: ['E:/Art'] };
+  await answer(page, { check_library: { value: check7 } });
+  await stats(page);
+  await check(page).click();
+  await expect(page.getByRole('alert')).toContainText('Cannot reach E:/Art');
+  await again(page).click();
+  const asked = page.getByRole('dialog', { name: 'Download them again?' });
+  await expect(asked).toContainText('Cannot reach E:/Art');
+  await expect(asked).toContainText('may well still be there');
+  await asked.getByRole('button', { name: 'Cancel' }).click();
+  await expect(asked).toHaveCount(0);
+  await forget(page).click();
+  const gone = page.getByRole('dialog', { name: 'Forget 1 missing file?' });
+  await expect(gone).toContainText('Cannot reach E:/Art');
+  await page.keyboard.press('Escape');
+  await expect(gone).toHaveCount(0);
+  expect(await calls(page, 'repair_library')).toEqual([]);
+  await again(page).click();
+  await asked.getByRole('button', { name: 'Download them again' }).click();
+  await expect(toast(page, 'The missing files were queued')).toBeVisible();
+  expect((await last(page, 'repair_library'))?.redownload).toBe(true);
 });

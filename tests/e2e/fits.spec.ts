@@ -1,5 +1,7 @@
+import { readFileSync } from 'node:fs';
 import { expect, test, type Page } from './test';
-import { answer } from './demo';
+import { LOCALES } from '../../src/lib/types';
+import { answer, emit } from './demo';
 
 const PAGES = [
   'browse',
@@ -33,10 +35,10 @@ const PHONES = [
 ];
 
 /** Words that end outside what shows them, without dots to tell so. */
-const cut = (page: Page) =>
-  page.evaluate(() => {
+const cut = (page: Page, part = '#app') =>
+  page.evaluate((part) => {
     const found: string[] = [];
-    const root = document.getElementById('app')!;
+    const root = document.querySelector<HTMLElement>(part)!;
     // What can be pressed is in the window as a whole.
     for (const el of root.querySelectorAll('button, a, input, textarea, [role="switch"]')) {
       const box = el.getBoundingClientRect();
@@ -78,10 +80,12 @@ const cut = (page: Page) =>
           found.push(`${words.slice(0, 40)} (${Math.round(by)}px, ${el.className || el.tagName})`);
           break;
         }
+        // What is laid over the page, such as a dialog, is not cut by it.
+        if (style.position === 'fixed') break;
       }
     }
     return [...new Set(found)];
-  });
+  }, part);
 
 const CREATOR = 'https://pawchive.pw/patreon/user/48151623';
 /** What Browse opens: a creator, a post, the newest posts and a search. */
@@ -129,7 +133,7 @@ const tall = (page: Page) =>
     document.head.append(style);
   });
 
-for (const language of ['en', 'de', 'es', 'fr', 'ja', 'ko', 'pt_BR', 'ru', 'zh_CN']) {
+for (const language of LOCALES) {
   test(`every word fits its window: ${language}`, async ({ page }) => {
     test.setTimeout(400_000);
     // Nothing running: then the foot of the small window has all its links.
@@ -183,7 +187,7 @@ async function enlarge(page: Page, by: number) {
   await page.waitForTimeout(100);
 }
 
-for (const language of ['en', 'de', 'es', 'fr', 'ja', 'ko', 'pt_BR', 'ru', 'zh_CN']) {
+for (const language of LOCALES) {
   test(`every word fits a phone: ${language}`, async ({ page }) => {
     test.setTimeout(400_000);
     await answer(page, { storage_access: { value: true }, link_access: { value: true } });
@@ -209,6 +213,237 @@ for (const language of ['en', 'de', 'es', 'fr', 'ja', 'ko', 'pt_BR', 'ru', 'zh_C
         await openIn(page, link);
         await note(link);
       }
+    }
+    expect(wrong).toEqual([]);
+  });
+}
+
+/** The add-on in the states with the most words and buttons. */
+const ADDON = (state: object, more: object = {}) => [
+  {
+    id: 'ai-tags',
+    version: 1,
+    download: 0,
+    installed: 381_000_000,
+    license: 'Apache-2.0',
+    source: 'huggingface.co',
+    on: true,
+    kept: true,
+    work: null,
+    ...state,
+    ...more,
+  },
+];
+const WORKING = ADDON(
+  { state: 'ready' },
+  { work: { done: 12_000, total: 48_000, failed: 3, waiting: 'downloads' } },
+);
+const ADDON_STATES: Array<[string, ReturnType<typeof ADDON>]> = [
+  [
+    'absent',
+    ADDON({ state: 'absent' }, { download: 378_536_000, installed: 0, kept: false, on: false }),
+  ],
+  ['gone', ADDON({ state: 'paused', done: 1, total: 2, why: 'gone' }, { download: 1 })],
+  ['unwritable', ADDON({ state: 'paused', done: 1, total: 2, why: 'cannotWrite' })],
+  [
+    'offline',
+    ADDON({ state: 'fetching', done: 1, total: 2, offline: true }, { download: 1, kept: false }),
+  ],
+  ['working', WORKING],
+  [
+    'trouble',
+    ADDON({ state: 'ready' }, { work: { done: 1, total: 2, failed: 0, waiting: 'trouble' } }),
+  ],
+  ['damaged', ADDON({ state: 'damaged', why: 'missing' })],
+  ['stuck', ADDON({ state: 'removing', stuck: true })],
+];
+/** The windows of the computer, and the narrowest with letters twice the size. */
+const WITH_ADDON = [
+  ...WINDOWS.map((w) => ({ ...w, larger: 1 })),
+  { layout: 'simple', width: 360, height: 780, larger: 1 },
+  { layout: 'simple', width: 360, height: 780, larger: 2 },
+];
+
+for (const language of LOCALES) {
+  test(`the add-on and its tags fit: ${language}`, async ({ page }) => {
+    test.setTimeout(400_000);
+    await answer(page, { list_jobs: { value: [] }, addons_list: { value: WORKING } });
+    const wrong: string[] = [];
+    for (const { layout, width, height, larger } of WITH_ADDON) {
+      const note = async (id: string, part: string) => {
+        await still(page);
+        if (larger > 1) await enlarge(page, larger);
+        for (const words of await cut(page, part))
+          wrong.push(`${layout} ${width} x${larger} ${id}: ${words}`);
+      };
+      await page.setViewportSize({ width, height });
+      await page.goto(`/?layout=${layout}&lang=${language}#settings`);
+      await expect(page.locator('#s-addons [role="group"]')).toBeVisible();
+      for (const [name, list] of ADDON_STATES) {
+        await emit(page, 'addons', list);
+        await note(name, '#s-addons');
+      }
+      // The question before removing.
+      await emit(page, 'addons', WORKING);
+      await page.locator('#s-addons .buttons button').last().click();
+      await note('remove', '[role="dialog"]');
+      await page.keyboard.press('Escape');
+      // A tag's own name, which the search knows in every language. (Loaded
+      // anew: the row of section names may still be moving.)
+      await page.goto(`/?layout=${layout}&lang=${language}&again#library`);
+      const words = readFileSync(`src/lib/i18n/locales/${language}.json`, 'utf8');
+      const tag = (JSON.parse(words) as Record<string, string>)['aiTag.blue_hair']!;
+      await page.locator('.toolbar .search input').fill(tag);
+      const post = page.locator('article.post').first();
+      await expect(post).toContainText(tag);
+      await note('library', '.posts');
+      await post
+        .locator('.tile')
+        .first()
+        .evaluate((el: HTMLElement) => el.click());
+      await expect(page.locator('.viewer .found')).toBeVisible();
+      await note('viewer', '.viewer .found');
+      await page.keyboard.press('Escape');
+    }
+    expect(wrong).toEqual([]);
+  });
+}
+
+/** Items of a download with everything an outside link can add to them. */
+const LINKED = [
+  { id: 'locked', status: 'failed', error: 'the link needs a password', link: 'https://mega.nz/' },
+  {
+    id: 'folder',
+    status: 'failed',
+    error: 'Google Drive did not show the folder: it is private or empty',
+    files: { total: 500, done: 123, failed: 7 },
+  },
+  { id: 'browser', status: 'skipped', kind: 'browser', skipReason: 'browser' },
+  { id: 'left', status: 'skipped', skipReason: 'left-out' },
+  {
+    id: 'packed',
+    status: 'done',
+    left: { path: 'Links/Mega/set.zip', why: 'wrongPassword' },
+  },
+  {
+    id: 'parts',
+    status: 'done',
+    left: { path: 'Links/Mega/set.part1.rar', why: 'missing', part: 'set.part2.rar' },
+  },
+  { id: 'unpacking', status: 'done', unpacking: true, bytes: 40_000_000, totalBytes: 90_000_000 },
+].map((more) => ({
+  kind: 'link',
+  label: `Mega: mega.nz/folder/${more.id}`,
+  path: 'Links/Mega',
+  target: null,
+  bytes: 0,
+  totalBytes: 0,
+  attempts: 0,
+  error: null,
+  skipReason: null,
+  fallback: false,
+  building: false,
+  service: 'link',
+  creatorId: 'Mega',
+  postId: '1',
+  ...more,
+}));
+
+for (const language of LOCALES) {
+  test(`shared links and their files fit: ${language}`, async ({ page }) => {
+    test.setTimeout(400_000);
+    const words = JSON.parse(
+      readFileSync(`src/lib/i18n/locales/${language}.json`, 'utf8'),
+    ) as Record<string, string>;
+    const button = (key: string) => page.getByRole('button', { name: words[key]!, exact: true });
+    const job = {
+      id: 'links',
+      title: 'Links',
+      subtitle: '',
+      creator: null,
+      status: 'failed',
+      mode: 'individual',
+      createdAt: 0,
+      startedAt: null,
+      finishedAt: 0,
+      postCount: 0,
+      stats: {
+        total: 4,
+        done: 0,
+        failed: 2,
+        skipped: 2,
+        browser: 1,
+        packed: 2,
+        cancelled: 0,
+        active: 0,
+        bytes: 0,
+        totalBytes: 0,
+        partial: 0,
+      },
+      scan: null,
+      error: null,
+      speed: 0,
+      current: [],
+      folder: 'Links',
+    };
+    await answer(page, { list_jobs: { value: [job] }, job_items: { value: LINKED } });
+    const untried = { size: 1_048_576, state: 'not-tried', error: null, skipped: false };
+    await answer(page, {
+      item_files: { value: [{ id: 'n', name: 'set/forest-01.png', ...untried }] },
+    });
+    const wrong: string[] = [];
+    await answer(page, { storage_access: { value: true }, link_access: { value: true } });
+    const places = [
+      ...WINDOWS.map((w) => ({ ...w, larger: 1, query: `layout=${w.layout}` })),
+      ...PHONES.map((p) => ({ ...p, query: 'platform=android' })),
+    ];
+    for (const { query, width, height, larger } of places) {
+      const note = async (id: string, part = 'main') => {
+        await still(page);
+        if (larger > 1) await enlarge(page, larger);
+        for (const found of await cut(page, part))
+          wrong.push(`${query} ${width} x${larger} ${id}: ${found}`);
+      };
+      await page.setViewportSize({ width, height });
+      await page.goto(`/?${query}&lang=${language}`);
+      await openIn(page, 'https://mega.nz/folder/demo#k');
+      await expect(page.getByRole('checkbox').first()).toBeVisible();
+      await note('share');
+      await openIn(page, 'https://drive.google.com/drive/folders/1AbCdEfGhIjK');
+      await expect(page.getByText(words['share.noSizes']!)).toBeVisible();
+      await note('drive');
+      await openIn(page, 'https://mega.nz/#P!demo');
+      await expect(button('share.unlock')).toBeVisible();
+      await note('locked');
+      await openIn(page, `${CREATOR}/post/175580008`);
+      await page.locator('.view:not([hidden]) .tabs [role="radio"]').nth(2).click();
+      await note('links');
+      await button('share.choose').first().click();
+      await expect(page.getByRole('dialog').getByRole('checkbox').first()).toBeVisible();
+      await note('choose', '[role="dialog"]');
+      await page.keyboard.press('Escape');
+      await page.evaluate(() => (location.hash = 'downloads'));
+      await page.locator('.details-toggle button').last().click();
+      await expect(page.locator('.details .item').first()).toBeVisible();
+      await note('items');
+      await button('downloads.files').click();
+      await expect(page.getByRole('dialog').locator('.file').first()).toBeVisible();
+      await note('files', '[role="dialog"]');
+      await page.keyboard.press('Escape');
+      // The first is the locked link's, the last the locked archive's.
+      for (const which of ['first', 'last'] as const) {
+        await button('downloads.enterPassword')[which]().click();
+        await note(`password ${which}`, '[role="dialog"]');
+        await page.keyboard.press('Escape');
+      }
+      // The archives found in the download folder.
+      await page.evaluate(() => (location.hash = 'tools'));
+      await button('unpack.downloads').click();
+      await expect(page.getByRole('region', { name: words['unpack.title']! })).toContainText(
+        'sketch-pack',
+      );
+      await button('unpack.selectAll').click();
+      await note('unpack');
     }
     expect(wrong).toEqual([]);
   });

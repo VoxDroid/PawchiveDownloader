@@ -46,6 +46,7 @@
     "demo": "Im Browser ausprobieren",
     "source": "Quellcode lesen",
     "note": "Fertige Installer gibt es auf Ko-fi. Der Quellcode steht unter der MIT-Lizenz, also kann ihn jeder kostenlos selbst bauen.",
+    "sites": "Kemono hat seit April 2026 keine neuen Beiträge, Coomer keine seit Oktober 2025, und ihre Dateiserver antworten oft nicht. Downloads von diesen beiden können fehlschlagen oder nur kleinere Bilder liefern (Stand Dezember 2026).",
     "shotAlt": "Pawchive Downloader mit den Beiträgen eines Creators"
   },
   "pitch": {
@@ -73,14 +74,14 @@
       },
       {
         "big": "SHA-256",
-        "small": "Dateien von den Seiten werden mit deren eigenem Hash abgeglichen"
+        "small": "Dateien der Seiten mit ihrem Hash geprüft, wo die Seite einen angibt"
       },
       {
         "big": "4",
         "small": "Anordnungen, vom kleinen Fenster bis zur vollen Tabelle"
       },
       {
-        "big": "9",
+        "big": "15",
         "small": "Sprachen, im laufenden Betrieb umschaltbar"
       },
       {
@@ -239,9 +240,14 @@
             "body": "Dateien, die ein Beitrag auf Mega, Google Drive, Dropbox, Pixeldrain und MediaFire teilt, werden mit dem Beitrag heruntergeladen."
           },
           {
+            "icon": "external",
+            "title": "Geteilte Links und Ordner",
+            "body": "Füge einen Link zu Mega, Google Drive, Dropbox, Pixeldrain, MediaFire oder direkt zu einer Datei auch allein ein. Bei Ordnern von Mega, Drive oder Pixeldrain wählst du vorher die Dateien aus. Ein mit Passwort gesperrter Mega-Link öffnet sich mit dem Passwort des Beitrags oder einem eingegebenen."
+          },
+          {
             "icon": "folderZip",
             "title": "Entpacken",
-            "body": "Heruntergeladene ZIP-Archive lassen sich direkt daneben entpacken, mit den Passwörtern, die im Beitrag stehen. Außerhalb des Ordners wird nichts geschrieben."
+            "body": "Heruntergeladene ZIP-, 7z- und RAR-Archive lassen sich direkt daneben entpacken, mit den Passwörtern aus dem Beitrag und deinen eigenen. Außerhalb des Ordners wird nichts geschrieben."
           },
           {
             "icon": "playlistPlus",
@@ -256,12 +262,12 @@
           {
             "icon": "retry",
             "title": "Fortsetzbar",
-            "body": "Dateien werden als `.part`-Dateien geschrieben und nach einer Pause, einem Verbindungsabbruch oder einem Neustart per HTTP-Range-Anfrage fortgesetzt."
+            "body": "Dateien werden als `.part`-Dateien geschrieben und nach einer Pause, einem Verbindungsabbruch oder einem Neustart per HTTP-Range-Anfrage fortgesetzt. Große Videos von Pawchive, die nur einige Wochen verfügbar sind, beginnen von vorn."
           },
           {
             "icon": "fileCheck",
             "title": "Prüfsummen",
-            "body": "Jede fertige Datei von den Seiten wird mit dem SHA-256 in ihrer Adresse verglichen und neu geladen, wenn er nicht passt. Dateien von externen Hostern haben keine solche Adresse; die von Mega werden mit Megas eigenem MAC geprüft."
+            "body": "Eine fertige Datei der Seiten wird mit der SHA-256 in ihrer Adresse verglichen und bei Abweichung neu geladen. Die großen Videos und Archive von Pawchive, die nur einige Wochen verfügbar sind, haben keine und werden nicht geprüft. Dateien externer Hoster auch nicht, außer die von Mega."
           },
           {
             "icon": "eyeOff",
@@ -332,7 +338,12 @@
           {
             "icon": "grid",
             "title": "Bibliothek",
-            "body": "Eine Offline-Galerie mit allem in deinen Download-Ordnern, nach Creator und Beitrag, auch mit dem Inhalt von ZIPs und Comics: Diashow, Zoom, Vollbild, Videos zum Vor- und Zurückspulen. Die Suche schaut in Namen, Tags und die Texte deiner Beiträge, und Neues ist markiert. Nichts davon online."
+            "body": "Eine Offline-Galerie mit allem in deinen Download-Ordnern, nach Creator und Beitrag, auch mit dem Inhalt von ZIPs und Comics: Diashow, Zoom, Vollbild, Videos zum Vor- und Zurückspulen. Die Suche schaut in Namen, Tags und die Texte deiner Beiträge, und Neues ist markiert. Nichts davon online. Sie behält ihre Liste und ist beim nächsten Mal sofort da."
+          },
+          {
+            "icon": "image",
+            "title": "KI-Tags (Zusatz)",
+            "body": "Freiwillig und nur auf Computern: Dein Rechner gibt gespeicherten Bildern einfache Tags wie Haarfarbe oder Landschaft, nach denen die Bibliothek durchsucht werden kann. Die Bilder verlassen ihn nie."
           },
           {
             "icon": "history",
@@ -412,8 +423,8 @@
         "items": [
           {
             "icon": "language",
-            "title": "Neun Sprachen",
-            "body": "Englisch, Japanisch, Koreanisch, vereinfachtes Chinesisch, Spanisch, brasilianisches Portugiesisch, Russisch, Deutsch und Französisch, im laufenden Betrieb umschaltbar."
+            "title": "Fünfzehn Sprachen",
+            "body": "Die App spricht Englisch, Filipino, Japanisch, Koreanisch, vereinfachtes und traditionelles Chinesisch, Spanisch, brasilianisches Portugiesisch, Russisch, Deutsch, Französisch, Italienisch, Indonesisch, Vietnamesisch und Thai, umschaltbar im laufenden Betrieb."
           },
           {
             "icon": "palette",
@@ -434,6 +445,11 @@
             "icon": "search",
             "title": "Einstellungen durchsuchen",
             "body": "Jede Einstellung per Tippen finden, mit Ctrl+F."
+          },
+          {
+            "icon": "eye",
+            "title": "Schriftgröße und Kontrast",
+            "body": "Auf Computern alles im Fenster bis doppelt so groß, dazu ein hoher Kontrast."
           },
           {
             "icon": "eyeOff",
@@ -606,7 +622,9 @@
       "app": "Desktop- und Android-App",
       "desktop": "Desktop-App",
       "cli": "Kommandozeile",
-      "cliweb": "Kommandozeile und Weboberfläche"
+      "cliweb": "Kommandozeile und Weboberfläche",
+      "paid": "Builds kostenpflichtig, Quellcode frei",
+      "free": "Kostenlos"
     },
     "off": "Vorerst abgeschaltet",
     "rows": {
@@ -626,7 +644,8 @@
       "organize": "Sortiert Dateien, die du schon hast",
       "backup": "Portabler Modus und komplette Sicherung",
       "extension": "Browser-Erweiterung, die Downloads an die App übergibt",
-      "languages": "Sprachen der Oberfläche"
+      "languages": "Sprachen der Oberfläche",
+      "price": "Preis"
     },
     "fullPage": "Alle Funktionen nebeneinander ansehen"
   },
@@ -634,7 +653,7 @@
     "title": "Privat und rücksichtsvoll gegenüber den Seiten",
     "body": [
       "Keine Konten, keine Analysen, kein Tracking. Einstellungen, Verlauf, Beobachtungsliste, Favoriten und Protokolle bleiben im Ordner der App auf deinem Gerät.",
-      "Die App verbindet sich nur mit den Seiten, die du nutzt, mit den Dateihostern der Links, die du herunterladen willst, und, wenn du die Update-Prüfung eingeschaltet lässt, mit GitHub. Mega-Schlüssel werden auf deinem Gerät verwendet und nie irgendwohin gesendet. „Woher ist das?“ sendet den Seiten nur den Fingerabdruck der Datei, die du auswählst."
+      "Die App verbindet sich nur mit den Seiten, die du nutzt, mit den Dateihostern der Links, die du herunterladen willst, und, wenn du die Update-Prüfung eingeschaltet lässt, mit GitHub. Mega-Schlüssel werden auf deinem Gerät verwendet und nie irgendwohin gesendet. „Woher ist das?“ sendet den Seiten nur den Fingerabdruck der Datei, die du auswählst. Der Zusatz für KI-Tags wird von huggingface.co geladen, erst wenn du auf Holen drückst."
     ],
     "politeTitle": "Von Haus aus rücksichtsvoll",
     "polite": "Jede Seite bittet Programme, höchstens fünf Downloads gleichzeitig zu starten und eine neue Anfrage pro Sekunde zu senden. Die App hält sich pro Seite an beides, sagt in ihrem User-Agent, wer sie ist, und wenn eine Seite mit 429 antwortet, wartet jede Anfrage dorthin so lange, wie die Seite es verlangt.",
@@ -708,7 +727,7 @@
       },
       {
         "q": "Kann sie RAR- oder 7z-Archive entpacken?",
-        "a": "Nein, nur ZIP. RAR und 7z, Bilder umwandeln und Audio taggen fehlen mit Absicht: Das verändert deine Dateien oder braucht große zusätzliche Komponenten, und spezialisierte Werkzeuge können es besser."
+        "a": "Ja: ZIP, 7z und RAR, auch in Teilen und mit Passwort. Bilder umwandeln und Audio taggen fehlen mit Absicht: Das verändert deine Dateien, und spezialisierte Werkzeuge können es besser."
       },
       {
         "q": "Und Hoster, die ein Konto oder ein Captcha verlangen?",
@@ -822,10 +841,8 @@
     "t": {
       "4": "4",
       "7": "7",
-      "9": "9",
       "10": "10",
       "14": "14",
-      "The tools:": "Die Programme:",
       "desktop app for Windows, macOS and Linux, and an Android app built from the same code.": "Desktop-App für Windows, macOS und Linux, dazu eine Android-App aus demselben Code.",
       "by whyamihere773: Python desktop app for Pawchive, Cum.st, Telegram and other hosts. Its README says Kemono and Coomer support is \"turned off for now\".": "von whyamihere773: Python-Desktop-App für Pawchive, Cum.st, Telegram und andere Hoster. Laut README ist die Unterstützung für Kemono und Coomer „vorerst abgeschaltet“.",
       "command line tool with a web interface, a Python API and an MCP service.": "Kommandozeilen-Tool mit Weboberfläche, Python-API und MCP-Dienst.",
@@ -865,11 +882,9 @@
       "Kemono, Coomer, Pawchive, Bunkr, others": "Kemono, Coomer, Pawchive, Bunkr, weitere",
       "Hundreds": "Hunderte",
       "Latest release": "Neueste Version",
-      "2.6.0, 2026-12-29": "2.6.0, 29.12.2026",
       "1.1.0, 2026-11-30": "1.1.0, 30.11.2026",
       "10.01, 2026-10-12": "10.01, 12.10.2026",
       "License": "Lizenz",
-      "MIT (builds on Ko-fi)": "MIT (Builds auf Ko-fi)",
       "BSD-3-Clause": "BSD-3-Clause",
       "MIT": "MIT",
       "GPL-2.0": "GPL-2.0",
@@ -926,7 +941,7 @@
       "Retry all failed, export failed list": "Alle fehlgeschlagenen wiederholen, Fehlerliste exportieren",
       "Rerun": "Erneut ausführen",
       "Notices dead media servers, falls back to thumbnails": "Erkennt ausgefallene Medienserver, nimmt dann Vorschaubilder",
-      "Unpacks ZIP archives with the post's passwords": "Entpackt ZIP-Archive mit den Passwörtern aus dem Beitrag",
+      "Unpacks ZIP, 7z and RAR archives with the post's passwords": "Entpackt ZIP-, 7z- und RAR-Archive mit den Passwörtern aus dem Beitrag",
       "Yes (zip, rar, 7z)": "Ja (zip, rar, 7z)",
       "Retries failed files later by itself": "Wiederholt fehlgeschlagene Dateien später von selbst",
       "Keeping up and looking back": "Dranbleiben und zurückblicken",
@@ -940,7 +955,6 @@
       "History with download again and CSV": "Verlauf mit erneutem Download und CSV",
       "Statistics": "Statistik",
       "Overview": "Übersicht",
-      "Offline gallery of everything downloaded": "Offline-Galerie aller Downloads",
       "Find deleted or moved files and get them back": "Gelöschte oder verschobene Dateien finden und zurückholen",
       "Sort files you already have, also from other downloaders": "Dateien sortieren, die du schon hast, auch von anderen Downloadern",
       "Crash-safe queue": "Absturzsichere Warteschlange",
@@ -949,7 +963,6 @@
       "Partly (portable)": "Teilweise (portabel)",
       "Browser extension hands downloads to the app": "Browser-Erweiterung übergibt Downloads an die App",
       "The app itself": "Die App selbst",
-      "Native app for Windows, macOS and Linux": "Native App für Windows, macOS und Linux",
       "Tray, start at sign-in, taskbar progress": "Infobereich, Start bei der Anmeldung, Fortschritt in der Taskleiste",
       "Languages": "Sprachen",
       "English": "Englisch",
@@ -957,12 +970,9 @@
       "n/a": "entfällt",
       "Searchable help inside the app": "Durchsuchbare Hilfe in der App",
       "Docs site": "Doku-Website",
-      "**RAR and 7z archives, converting images, tagging audio, AI character recognition.** These change your files or need large extra components; dedicated tools do them better. ZIP archives are unpacked.": "**RAR- und 7z-Archive, Bilder umwandeln, Audio taggen, KI-Figurenerkennung.** Das verändert deine Dateien oder braucht große Zusatzkomponenten; spezialisierte Programme können das besser. ZIP-Archive werden entpackt.",
       "**Hosts that need an account or a captcha** (Bunkr and similar). Their links are still listed and saved to `links.txt`.": "**Hoster, die ein Konto oder ein Captcha verlangen** (Bunkr und ähnliche). Ihre Links werden trotzdem aufgelistet und in `links.txt` gespeichert.",
       "**Signing in.** Everything the app does works without an account, and no password or cookie ever has to be handed to it.": "**Anmelden.** Alles, was die App kann, funktioniert ohne Konto, und du musst ihr nie ein Passwort oder Cookie geben.",
       "11, accents and 6 hand-drawn looks": "11, Akzentfarben und 6 handgezeichnete Stile",
-      "A look at the other tools people use to download from Pawchive (and from Kemono, the site Pawchive is based on), made in November 2026 from each project's own documentation and releases, and checked again on 26 December 2026, this time against their source code too. It shows where Pawchive Downloader stands, where others are ahead, and what it deliberately leaves out.": "Ein Blick auf die anderen Programme, mit denen Leute von Pawchive herunterladen (und von Kemono, der Seite, auf der Pawchive aufbaut), erstellt im November 2026 anhand der Dokumentation und der Releases jedes Projekts und am 26. Dezember 2026 noch einmal geprüft, diesmal auch anhand des Quellcodes. Er zeigt, wo Pawchive Downloader steht, wo andere weiter sind und was er bewusst weglässt.",
-      "Legend: **Yes**, **Partly**, a short note, or **-** when neither the project's documentation nor its code showed it (it may still exist).": "Legende: **Ja**, **Teilweise**, eine kurze Notiz oder **-**, wenn weder die Dokumentation noch der Code des Projekts es gezeigt hat (es kann trotzdem vorhanden sein).",
       "by Yuvi9587: Python desktop app made only for Pawchive, started in November 2026. In the tables it is \"Yuvi9587 Pawchive\".": "von Yuvi9587: Python-Desktop-App nur für Pawchive, im November 2026 gestartet. In den Tabellen heißt sie „Yuvi9587 Pawchive“.",
       "by Yuvi9587: Python desktop app for Kemono, Coomer, Pawchive and more, which also downloads from Mega, Google Drive, Dropbox and GoFile. In the tables it is \"Yuvi9587 Kemono\".": "von Yuvi9587: Python-Desktop-App für Kemono, Coomer, Pawchive und mehr, die auch von Mega, Google Drive, Dropbox und GoFile herunterlädt. In den Tabellen heißt sie „Yuvi9587 Kemono“.",
       "Rust command line tool. Its repository is now archived, so it gets no more updates and has left the tables.": "Kommandozeilen-Tool in Rust. Sein Repository ist jetzt archiviert, es bekommt also keine Updates mehr und steht nicht mehr in den Tabellen.",
@@ -988,7 +998,6 @@
       "Empty files": "Leere Dateien",
       "Make a PDF of saved pictures": "PDF aus gespeicherten Bildern erstellen",
       "Text only": "Nur Text",
-      "6.7 MB zip (21 MB exe)": "6,7 MB ZIP (21 MB EXE)",
       "392 MB zip": "392 MB ZIP",
       "44 MB zip": "44 MB ZIP",
       "18 MB exe + 131 MB `_internal.rar`": "18 MB EXE + 131 MB `_internal.rar`",
@@ -1029,7 +1038,34 @@
       "Server's date": "Datum vom Server",
       "Creators' direct messages": "Direktnachrichten der Creator",
       "Skip files by size": "Dateien nach Größe überspringen",
-      "Smallest only": "Nur Mindestgröße"
+      "Smallest only": "Nur Mindestgröße",
+      "Kemono has had no new posts since April 2026 and Coomer none since October 2025, and their file servers often do not answer. This holds for every program that downloads from them.": "Kemono hat seit April 2026 keine neuen Beiträge, Coomer keine seit Oktober 2025, und ihre Dateiserver antworten oft nicht. Das gilt für jedes Programm, das von dort lädt.",
+      "6.7 MB zip as 2.6.0": "6,7 MB (ZIP, Stand 2.6.0)",
+      "Price": "Preis",
+      "Builds sold on Ko-fi; free to build yourself": "Builds auf Ko-fi zu kaufen; selbst bauen ist kostenlos",
+      "Free": "Kostenlos",
+      "Large videos and archives Pawchive keeps only for some weeks": "Große Videos und Archive, die Pawchive nur einige Wochen anbietet",
+      "Yes, not checksummed": "Ja, ohne Prüfsumme",
+      "Yes: Mega, Drive, Pixeldrain": "Ja: Mega, Drive, Pixeldrain",
+      "Offline gallery of downloaded pictures and videos": "Offline-Galerie der geladenen Bilder und Videos",
+      "Delete files from inside the gallery": "Dateien in der Galerie löschen",
+      "Star or rate single files": "Einzelne Dateien markieren oder bewerten",
+      "Find duplicate or look-alike pictures": "Doppelte oder ähnliche Bilder finden",
+      "Groups look-alikes": "Gruppiert Ähnliche",
+      "Tags or sorts pictures with AI on your computer": "Bilder mit KI auf dem eigenen Rechner taggen oder sortieren",
+      "Simple tags (computers)": "Einfache Tags (Computer)",
+      "Character names (extra install)": "Figurennamen (Zusatzinstallation)",
+      "Characters and tags": "Figuren und Tags",
+      "On Android": "Auf Android",
+      "Two apps made mainly for browsing the sites, from their own pages and releases.": "Zwei Apps vor allem zum Stöbern auf den Seiten, nach ihren eigenen Seiten und Veröffentlichungen.",
+      "Made mainly for": "Vor allem gedacht zum",
+      "Browsing": "Stöbern",
+      "Also runs on computers": "Läuft auch auf Computern",
+      "Sign in with your site account": "Mit dem Konto der Seite anmelden",
+      "Not checked": "Nicht geprüft",
+      "Keeps devices in step (encrypted sync)": "Geräte abgleichen (verschlüsselt)",
+      "**Converting images and tagging audio.** These change your files; dedicated tools do them better.": "**Bilder umwandeln und Audio taggen.** Das ändert deine Dateien; spezielle Programme können es besser.",
+      "**Naming characters or people in pictures.** The optional AI tags add-on only describes harmless things, such as hair color or scenery. It runs on your computer and gives no names, no ratings, and nothing about sex, body shape or age.": "**Figuren oder Personen in Bildern benennen.** Der freiwillige KI-Tag-Zusatz beschreibt nur Harmloses wie Haarfarbe oder Landschaft. Er läuft auf deinem Rechner und nennt keine Namen, keine Einstufungen und nichts über Geschlecht, Körper oder Alter."
     }
   },
   "develop": {

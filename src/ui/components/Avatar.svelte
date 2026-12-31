@@ -4,18 +4,21 @@
    * removed picture, a site that is down), the creator's initials show on a
    * color made from their name, instead of a broken-image symbol.
    */
-  import { siteSrc } from '../../lib/media';
+  import { keptSrc, siteSrc } from '../../lib/media';
   let {
     src,
     name,
     size = 40,
     radius = '10px',
+    kept = false,
   }: {
     src?: string | null;
     name: string;
     /** Width and height in pixels. */
     size?: number;
     radius?: string;
+    /** Only the picture that was saved: the site is not asked. */
+    kept?: boolean;
   } = $props();
 
   let loaded = $state(false);
@@ -50,7 +53,7 @@
     <img
       class="avatar"
       class:loaded
-      src={siteSrc(src)}
+      src={kept ? keptSrc(src) : siteSrc(src)}
       alt=""
       loading="lazy"
       decoding="async"

@@ -6,9 +6,11 @@
   import { describeError } from '../state/errors';
   import { filesDone, fmt, t } from '../state/app.svelte';
   import { toast } from '../state/toasts.svelte';
-  import { openLink } from '../state/router.svelte';
+  import { openLibrary, openLink } from '../state/router.svelte';
+  import { refOfPage } from '../../lib/urls';
   import IconButton from './IconButton.svelte';
   import Progress from './Progress.svelte';
+  import { confirmLarge } from '../state/largeJob.svelte';
 
   interface Props {
     job: JobSummary;
@@ -47,13 +49,24 @@
 
   // Files skipped because they were downloaded before and are still there.
   const already = $derived(s.already ?? 0);
-  const otherSkipped = $derived(Math.max(0, s.skipped - already));
+  // Links only a web browser can open, listed in the items.
+  const browser = $derived(s.browser ?? 0);
+  const otherSkipped = $derived(Math.max(0, s.skipped - already - browser));
   // Nothing new came of it: say why, and offer to fetch them anyway.
   const nothingNew = $derived(
     finished && already > 0 && otherSkipped === 0 && s.done === 0 && s.failed === 0,
   );
 
+  /** Whose files it saved, when they are of one creator. */
+  const saved = $derived(
+    finished && job.mode !== 'links' && s.done + already > 0 ? refOfPage(job.browseUrl) : null,
+  );
+
   async function act(action: JobAction) {
+    if (action === 'redownload') {
+      const { total: files, totalBytes: bytes } = job.stats;
+      if (!(await confirmLarge({ posts: job.postCount, files, bytes }))) return;
+    }
     try {
       await api.jobAction(job.id, action);
     } catch (error) {
@@ -80,6 +93,14 @@
       <span class="percent mono-num">{`${Math.round(progress * 100)}%`}</span>
     {/if}
     <div class="actions">
+      {#if saved}
+        <IconButton
+          size="sm"
+          icon="thumbnails"
+          label={t('library.show')}
+          onclick={() => openLibrary(saved.service, saved.creatorId, saved.postId)}
+        />
+      {/if}
       {#if job.browseUrl}
         <IconButton
           size="sm"
@@ -154,6 +175,8 @@
             {t('jobs.already', { count: already })}
           </span>{/if}
         {#if otherSkipped}<span>{t('jobs.skipped', { count: otherSkipped })}</span>{/if}
+        {#if s.packed}<span class="packed">{t('jobs.packed', { count: s.packed })}</span>{/if}
+        {#if browser}<span class="browser">{t('jobs.browser', { count: browser })}</span>{/if}
         {#if s.bytes > 0}<span>{fmt.bytes(s.bytes)}</span>{/if}
         {#if (job.status === 'running' || job.status === 'resolving') && job.speed > 0}<span
             class="speed"
@@ -270,6 +293,10 @@
   .bad {
     color: var(--danger);
   }
+  .packed {
+    color: var(--warning);
+    font-weight: 700;
+  }
   .scan {
     color: var(--text-faint);
   }
@@ -294,6 +321,9 @@
   }
   .already {
     color: var(--success);
+  }
+  .browser {
+    color: var(--warning);
   }
   .again {
     padding: 0;

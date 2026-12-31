@@ -22,6 +22,7 @@ Linux, Android System WebView on Android) and talks to the core through typed co
                                              |-- naming/          templates, safe file names
                                              |-- store/           SQLite library
                                              |-- gallery.rs       the Library and the pdl-media protocol
+                                             |-- listing.rs       the Library's listing kept, and its thumbnails
                                              |-- inside.rs        pictures in ZIPs and comics
                                              |-- words.rs         the words of saved posts
                                              |-- index.rs         words.db, for the Library's search
@@ -35,6 +36,7 @@ Linux, Android System WebView on Android) and talks to the core through typed co
                                              |-- power.rs         keep awake, free space, sleep, shut down
                                              |-- watch.rs         watchlist scheduler
                                              |-- android.rs       Android shell (with Kotlin in gen/android/)
+                                             |-- addons/          optional extras the user can get: AI tags (tags/)
                                              `-- updates.rs       version check
 ```
 
@@ -45,14 +47,16 @@ file and thumbnail URLs; `client.rs` fetches JSON (Pawchive serves it only to
 requests that send `Accept: text/css`) with retries; `normalize.rs` turns API
 posts into one model, de-duplicating the main file, attachments and inline
 images by content hash; `relay.rs` scrapes the temporary links that post pages
-offer for preview-only files.
+offer for preview-only files and for large videos and archives.
 
 Facts this relies on, verified against the live site:
 
 - Each file has its own media server (`n1` to `n4.pawchive.pw`); the full URL
   is `server + "/data" + path + "?f=" + name`.
 - The file name in the path is the SHA-256 of the content, so downloads can be
-  verified.
+  verified. Large videos and archives that the site keeps only for some weeks
+  have no path, so there is no hash to check them against, and a `/d/` link
+  gives the file only from its beginning.
 - Media servers support HTTP Range requests, so downloads can be resumed.
 - Listings (`/posts?o=`) page by 50 and leave out some attachments (marked
   `deferred`); the full post has them, so creator scans fetch full posts when
@@ -93,6 +97,15 @@ texts and archives that make it up.
   already is read first: only what it lacks is fetched, and it is written anew
   with what it has. An archive that lacks files is a failed item, so Retry
   completes it.
+- `extract/` unpacks ZIP (the `zip` crate), 7z (`sevenz-rust2`) and RAR
+  (`rars`), also split into parts, into a folder next to the archive. The
+  libraries only read: every path is cleaned and every byte written by the app,
+  into a folder of its own that moves into place once all of it is there.
+  Nothing replaces a file or follows a link, and size, entries, memory and free
+  space are bounded. `engine/unpacking.rs` runs it after a download, one archive
+  at a time, and notes on the item why one is still packed; `unpack.rs` is the
+  tool that unpacks by hand. Passwords the user keeps are in the database, apart
+  from the settings, so no backup has them.
 
 - Two jobs are never at the same post or file at the same time (unless they are
   to fetch again what is there): the second waits, and then finds it saved.
@@ -106,6 +119,21 @@ often the larger it is (about 1 GB an hour at most). Meanwhile each item that
 comes to an end is noted by itself in the table `job_items`, and reading the
 queue puts the two together, so a killed app forgets nothing it had saved.
 When the disk is too full to save the queue, downloads wait (`Hold::Disk`).
+
+Outside links are listed first (`hosts::list`) and their files fetched one by
+one; a Mega folder is asked for a file's address only when its turn comes.
+Every file saved is noted in the table `outside` by what its host calls it, so a
+share under many posts is fetched once. The record never stands for a file that
+is not there: it is looked for first, and a deleted one is fetched again. A name
+noted for one file is never taken for another of the same share. A post's link is
+also noted as a whole once it is through, with a mark of the filters or picks
+that left files out, so that it is listed again only when they change; one that
+cannot work (a wrong key, a closed folder) is noted the same way, some of them
+for a day or a week only. What is noted then of files of that link that are not
+there is dropped, so that a deleted file the link cannot give again does not
+have it asked about for ever. Each link of a post is decided by itself, also
+for a post that has no files of its own; files or a link asked for by hand are
+always looked at. The backup carries both.
 
 What is saved with the files of a post (its text, web page, metadata, links,
 comments, outside links) is in the table `texts`, by post and not by path: a
@@ -148,6 +176,14 @@ protocol (`app.rs` registers it). The protocol takes a content hash (recorded
 files) or an id the last scan gave a found file (from its path, size and
 time), never a path, so it can only hand out those files, and only images and
 videos.
+**`listing.rs`** keeps that listing. The window gets the one of the last time
+from `listing.json` at once (`library_kept`), then asks for a new look
+(`library_media`), which answers nothing when the listing did not change. After
+downloads it names them, and only the folders they saved in are read again; the
+rest of the last look, kept in memory, is used. Thumbnails of pictures that are
+not listed any more are removed, unless a folder could not be reached. Pictures
+of creators are saved in `avatars/` when a download or a look at the site brings
+them and their files are here, so the Library asks no site.
 **`inside.rs`** adds what is in archives: those the app made (their entries are
 marked), those whose name ends with a post's id, and every CBZ. Pictures and
 videos are stored in them as they are, so an entry is served as a piece of the
@@ -179,12 +215,16 @@ addresses.
 answer, sorts what comes back into a few plain problems, and looks for SOCKS
 and HTTP proxies on the usual local ports (Tor, Tor Browser, common VPN
 programs). While Tor or a proxy of your own is set, what it finds is not tried
-on the sites. **`net/system_proxy.rs`** reads the proxy set in Windows and
-macOS.
+on the sites. **`net/system_proxy.rs`** reads the proxy set in Windows, macOS
+and a Linux desktop (`gsettings` on GNOME and its relatives, `kioslaverc` on
+KDE). Android's is not read.
 
-**`watch.rs`** checks followed creators on the interval from Settings; the
-first good check of a creator only records a baseline (also after checks that
-failed, so an outage does not turn the whole first page into new posts).
+**`watch.rs`** checks followed creators on the interval from Settings, those
+longest not looked at first and two at a time; the first good check of a creator
+only records a baseline (also after checks that failed, so an outage does not
+turn the whole first page into new posts). Whether a site added posts late is
+asked once a day per creator. A check's requests give way to those of downloads
+and pages, which leave it one turn in ten (`pawchive/client.rs`).
 
 **`health.rs`** reads the files saved from the sites again and compares them
 with their checksums, also inside archives. A file that differs is _changed_
@@ -197,12 +237,47 @@ reads them, `writer.rs` lays out the pages); it only reads the sources.
 **`bridge.rs`** is the browser extension's server on `127.0.0.1`, off until
 turned on in Settings: extension origins and a loopback Host only, a pairing
 code that works once and is withdrawn after five wrong tries, hashed tokens,
-and downloads always into the folder from Settings. See [BRIDGE.md](BRIDGE.md).
+and downloads always into the folder from Settings. It also adds to and takes
+from the watchlist (a change that waited in the browser gives way to a newer one
+made here, and what it takes off is kept aside for 30 days) and adds favorites;
+a `lists` event then makes the open pages read them again. See
+[BRIDGE.md](BRIDGE.md).
+
+**`addons/`** keeps the optional extras. The list is compiled in
+(`list.rs`): each file is pinned by address, size and SHA-256. There is one, AI
+tags, a model of 378 MB (WD ViT tagger v3, from huggingface.co), which is only
+fetched after the user presses Get, with the app's own client (proxy, Tor,
+speed limit) and the same resumable transfer as downloads (`get.rs`). Without
+a connection it waits for one. A Get that failed stays failed until it is
+pressed again; one cut off by closing the app goes on at the next start, for
+the very same file. The state is not stored:
+`mod.rs` reads it from the files (`addons/<id>/`, in the local app data folder,
+or in the data folder of a portable app), from what runs and from the switches
+in the library. Android has no add-ons. A build of the tests, or an app with a
+test origin, never asks the address in the list.
+
+**`addons/tags/`** puts simple tags on saved pictures with a model the user
+fetched (WD ViT tagger v3, one ONNX file, pinned by its hash), worked out in
+the app on a low-priority thread of its own. The calculation (`model.rs`) reads
+the tensors at places compiled in by `scripts/tagger/offsets.mjs`, and
+`filter.rs` is the one way from scores to tags: only the tags of
+`scripts/tagger/allow.txt` can come out, and a picture gets none when in doubt
+(signs of a young character together with anything not clearly harmless, a
+photo, more than one frame, a very long or small picture). The lists are
+turned into output numbers by `scripts/tagger/tables.mjs`; tests see that this
+was done after a change, and pin everything that decides to the rules number.
+The tags are kept in `aitags.db`, by the pictures' contents. A file that
+changed is looked at again, and one whose drive is away keeps its tags. When
+the model does not fit in memory or the tags cannot be saved, `worker.rs` says
+so and tries again after a pause that grows up to about an hour.
 
 **`app.rs`** is the desktop shell: the tray menu, close-to-tray, notifications
-(translated into the nine languages on the Rust side), taskbar progress and a
+(translated into every language on the Rust side), taskbar progress and a
 loop that pushes job summaries to the interface about four times a second
-while anything changes.
+while anything changes. Every change of settings ends in its
+`settings_changed`, which moves along the sign-in entry, the tray menu and the
+size of the window's content. It also looks for a newer version about twice a
+day while the app runs (`updates.rs`).
 
 **`android.rs`** is the Android shell, with its Kotlin half in
 `src-tauri/gen/android/app/src/main/java/.../`: `ShellPlugin` (a Tauri plugin
@@ -240,9 +315,10 @@ icon is drawn the same way every time, and `looks.ts` says how each look
 draws icons and the waving cat, keeping the drawings in a cache. The page
 styles are in `styles/looks.css`, CSS tokens set on `data-look`, and the
 drawings take their colors from them; Standard (the default) is the plain
-theme and accent. The font has no Japanese, Korean or Chinese; the system's does,
-except on some Linuxes, so `vite.config.ts` adds one to the Linux app only
-(`src/ui/fonts/cjk.woff2`, made by `scripts/subset-cjk.py`).
+theme and accent. The font has no Japanese, Korean, Chinese, Thai, Arabic,
+Hebrew or Devanagari; the system's does, except on some Linuxes, so
+`vite.config.ts` adds them to the Linux app only (`src/ui/fonts/`, made by
+`scripts/subset-cjk.py` and `scripts/subset-scripts.py`).
 `src/features/` holds one folder per page. State lives in small rune stores in
 `src/ui/state/`.
 
@@ -265,6 +341,12 @@ notifications, site links), refreshed when the app comes back to the front.
 install (the core marks a new `library.db` as `setupPending`) it asks for the
 language and then the download folder, or on Android the permissions; on
 Android it also comes back while access to files is missing.
+
+The Add-ons part of Settings follows the core's `addons` event:
+`src/lib/addons.ts` says what each state shows. The tags an add-on finds in
+pictures are ids, named by the `aiTag.*` messages, and `src/lib/tags.ts` turns
+the words of a Library search into the ids they stand for. Android shows none
+of it.
 
 Translations are runtime dictionaries in `src/lib/i18n/locales/`, generated
 from compact sources in `scripts/i18n-src/` (see

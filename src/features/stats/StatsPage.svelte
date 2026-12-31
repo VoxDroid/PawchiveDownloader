@@ -1,18 +1,21 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { api } from '../../lib/api';
+  import { api, errorText } from '../../lib/api';
   import { pageUrls, serviceLabel } from '../../lib/urls';
   import type { LibraryCheck, LibraryStats } from '../../lib/types';
   import { app, fmt, t } from '../../ui/state/app.svelte';
-  import { go, openLink } from '../../ui/state/router.svelte';
+  import { go, openLibrary, openLink } from '../../ui/state/router.svelte';
   import { toast } from '../../ui/state/toasts.svelte';
   import { describeError } from '../../ui/state/errors';
   import Button from '../../ui/components/Button.svelte';
+  import Dialog from '../../ui/components/Dialog.svelte';
   import Numbers from '../../ui/components/Numbers.svelte';
   import Empty from '../../ui/components/Empty.svelte';
   import Icon from '../../ui/components/Icon.svelte';
+  import IconButton from '../../ui/components/IconButton.svelte';
   import Spinner from '../../ui/components/Spinner.svelte';
   import PageHeader from '../../ui/layout/PageHeader.svelte';
+  import { confirmLarge } from '../../ui/state/largeJob.svelte';
 
   let stats = $state<LibraryStats | null>(null);
   let report = $state<LibraryCheck | null>(null);
@@ -58,8 +61,31 @@
     }
   }
 
+  /** The folders that cannot be reached, for saying so. */
+  const away = $derived(report?.unreachable?.join(', ') ?? '');
+  /** What is asked to be confirmed: forgetting, or downloading again. */
+  let asked = $state<'forget' | 'again' | null>(null);
+  /** How many files the question is about. */
+  let files = $state(0);
+  // Forgetting asks first; downloading again only while a folder is away, as
+  // the files may well still be in it.
+  const ask = (redownload: boolean) => {
+    if (redownload && !away) void repair(true);
+    else {
+      files = report!.missingFiles;
+      asked = redownload ? 'again' : 'forget';
+    }
+  };
+
   async function repair(redownload: boolean) {
+    asked = null;
+    const posts = report!.posts;
+    const files = posts.reduce((n, p) => n + p.count, 0);
     repairing = true;
+    if (redownload && !(await confirmLarge({ posts: posts.length, files }))) {
+      repairing = false;
+      return;
+    }
     try {
       const jobId = await api.repairLibrary(report!.posts, redownload);
       toast(
@@ -71,6 +97,8 @@
       stats = await api.libraryStats();
     } catch (e) {
       toast(describeError(e), 'error');
+      // The list is out of date: it is checked anew.
+      if (errorText(e) === 'files-back') report = null;
     } finally {
       repairing = false;
     }
@@ -178,6 +206,12 @@
                 <span class="mono-num right">{fmt.bytes(c.bytes)}</span>
                 <span class="mono-num faint">{t('stats.filesCount', { count: c.files })}</span>
               </button>
+              <IconButton
+                icon="thumbnails"
+                label={t('library.show')}
+                tipSide="left"
+                onclick={() => openLibrary(c.service, c.id)}
+              />
             </li>
           {/each}
         </ol>
@@ -218,6 +252,15 @@
             posts: t('library.posts', { count: report.posts.length }),
           })}
         </p>
+        {#if away}
+          <p class="warn away" role="alert">
+            <Icon name="warning" />
+            <span>
+              <strong class="selectable">{t('library.unreachable', { folders: away })}</strong>
+              {t('library.unreachableHint')}
+            </span>
+          </p>
+        {/if}
         <ul class="missing">
           {#each report.posts.slice(0, 50) as p (p.post)}
             <li>
@@ -233,15 +276,10 @@
           {/each}
         </ul>
         <div class="actions">
-          <Button
-            variant="primary"
-            icon="download"
-            loading={repairing}
-            onclick={() => repair(true)}
-          >
+          <Button variant="primary" icon="download" loading={repairing} onclick={() => ask(true)}>
             {t('library.redownload')}
           </Button>
-          <Button variant="ghost" disabled={repairing} onclick={() => repair(false)}>
+          <Button variant="ghost" disabled={repairing} onclick={() => ask(false)}>
             {t('library.forget')}
           </Button>
         </div>
@@ -249,6 +287,23 @@
     {/if}
   </section>
 {/if}
+
+<Dialog
+  open={asked !== null}
+  title={asked === 'again'
+    ? t('library.againAwayTitle')
+    : t('library.forgetMissingTitle', { count: files })}
+  confirmLabel={asked === 'again' ? t('library.redownload') : t('library.forget')}
+  danger
+  onconfirm={() => repair(asked === 'again')}
+  oncancel={() => (asked = null)}
+>
+  {#if away}
+    <p class="away">{t('library.unreachable', { folders: away })}</p>
+    <p>{t('library.awayBody')}</p>
+  {/if}
+  <p>{asked === 'again' ? t('library.againAwayBody') : t('library.forgetMissingBody')}</p>
+</Dialog>
 
 <style>
   .loading {
@@ -357,20 +412,26 @@
     display: grid;
     gap: 2px;
   }
-  .rank button {
-    width: calc(100% + 24px);
+  .rank li {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+  }
+  .rank li > button {
+    flex: 1;
+    min-width: 0;
     display: grid;
     grid-template-columns: 1fr auto auto auto;
     gap: 16px;
     align-items: center;
     padding: 9px 12px;
-    margin: 0 -12px;
+    margin-left: -12px;
     border: 0;
     background: transparent;
     color: var(--text);
     text-align: left;
   }
-  .rank button:hover {
+  .rank li > button:hover {
     background: var(--bg-elev);
   }
   .name {
@@ -434,6 +495,11 @@
   }
   .warn :global(.icon) {
     color: var(--warning);
+    flex: none;
+  }
+  .away {
+    align-items: flex-start;
+    overflow-wrap: anywhere;
   }
   .missing {
     margin: 10px 0 0;

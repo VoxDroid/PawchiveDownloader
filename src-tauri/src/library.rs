@@ -3,7 +3,7 @@
 //! they can be fetched again.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::path::Path;
+use std::path::{Component, Path, PathBuf};
 
 use chrono::{Datelike, TimeZone};
 use serde::{Deserialize, Serialize};
@@ -189,22 +189,39 @@ pub struct LibraryCheck {
     pub checked: usize,
     pub missing_files: usize,
     pub posts: Vec<MissingPost>,
+    /// The folders of missing files that cannot be reached.
+    pub unreachable: Vec<String>,
+}
+
+/// Whether a remembered file is where it was saved.
+fn present(path: &str) -> bool {
+    Path::new(path).is_file() || is_unpacked(Path::new(path))
+}
+
+/// The folders files are downloaded to: the download folder, and the ones
+/// chosen for single downloads and followed creators.
+pub fn download_folders(store: &Store, download_dir: &str) -> Vec<String> {
+    let mut folders = own_folders(store);
+    folders.push(download_dir.to_string());
+    folders
 }
 
 /// Looks for remembered files that are no longer where they were saved.
 /// Blocking: run it off the async threads.
-pub fn check(known: &[KnownFile]) -> LibraryCheck {
+pub fn check(known: &[KnownFile], ours: &[String]) -> LibraryCheck {
     let mut exists: HashMap<&str, bool> = HashMap::new();
     let mut posts: BTreeMap<String, MissingPost> = BTreeMap::new();
     let mut missing_files = 0;
+    let mut gone = Vec::new();
     for f in known {
-        let present = *exists
+        let there = *exists
             .entry(f.path.as_str())
-            .or_insert_with(|| Path::new(&f.path).is_file() || is_unpacked(Path::new(&f.path)));
-        if present {
+            .or_insert_with(|| present(&f.path));
+        if there {
             continue;
         }
         missing_files += 1;
+        gone.push(Path::new(&f.path));
         let entry = posts.entry(f.post.clone()).or_insert_with(|| MissingPost {
             post: f.post.clone(),
             hashes: vec![],
@@ -218,7 +235,80 @@ pub fn check(known: &[KnownFile]) -> LibraryCheck {
         checked: known.len(),
         missing_files,
         posts: posts.into_values().collect(),
+        unreachable: unreachable(gone, ours),
     }
+}
+
+/// Of the files a check found missing, those that still are: one of a drive
+/// that is plugged in again is there, and must not be forgotten.
+pub fn still_missing(store: &Store, posts: Vec<MissingPost>) -> Vec<MissingPost> {
+    let asked: HashSet<(&str, &str)> = posts
+        .iter()
+        .flat_map(|p| p.hashes.iter().map(|h| (p.post.as_str(), h.as_str())))
+        .collect();
+    let back: HashSet<(String, String)> = store
+        .list_known_files()
+        .into_iter()
+        .filter(|f| asked.contains(&(f.post.as_str(), f.hash.as_str())) && present(&f.path))
+        .map(|f| (f.post, f.hash))
+        .collect();
+    posts
+        .into_iter()
+        .filter_map(|mut p| {
+            // (One named without files stays: only its mark is forgotten.)
+            let had = p.hashes.len();
+            let post = p.post.clone();
+            p.hashes
+                .retain(|h| !back.contains(&(post.clone(), h.clone())));
+            p.count = p.hashes.len();
+            (had == 0 || !p.hashes.is_empty()).then_some(p)
+        })
+        .collect()
+}
+
+/// The folders that cannot be reached, of those that files were in: a drive
+/// that is not plugged in, a share that is gone, or access taken away. `ours`
+/// are the folders files are downloaded to; a file in none of them is looked
+/// at by its drive.
+pub fn unreachable<'a>(files: impl IntoIterator<Item = &'a Path>, ours: &[String]) -> Vec<String> {
+    let mut seen = HashSet::new();
+    let mut away = Vec::new();
+    for file in files {
+        let folder = own_folder(ours, file)
+            .map(PathBuf::from)
+            .or_else(|| drive_of(file));
+        let Some(folder) = folder else {
+            continue;
+        };
+        // (Asked once: a share that is gone takes its time to say so.)
+        if seen.insert(folder.clone()) && std::fs::read_dir(&folder).is_err() {
+            away.push(folder.to_string_lossy().into_owned());
+        }
+    }
+    away.sort();
+    away
+}
+
+/// The drive a file is on, where one can be taken out: a drive letter or a
+/// share on Windows, and where Android, macOS and Linux put such drives.
+pub fn drive_of(file: &Path) -> Option<PathBuf> {
+    let parts: Vec<Component> = file.components().collect();
+    let name = |i: usize| parts.get(i).and_then(|c| c.as_os_str().to_str());
+    let take = match parts.first()? {
+        // `D:` and the slash after it.
+        Component::Prefix(_) => 2,
+        Component::RootDir => match name(1)? {
+            "Volumes" | "mnt" => 3,
+            // (The phone's own storage is a level further down.)
+            "storage" if name(2) == Some("emulated") => 4,
+            "storage" => 3,
+            "media" => 4,
+            "run" if name(2) == Some("media") => 5,
+            _ => return None,
+        },
+        _ => return None,
+    };
+    (parts.len() > take).then(|| parts[..take].iter().collect())
 }
 
 /// The downloads that bring missing files back as they were: loose, or in an
@@ -308,6 +398,32 @@ mod tests {
         h
     }
 
+    /// Where Android, macOS and Linux put drives that can be taken out.
+    #[test]
+    fn drives_are_known_by_the_paths_of_their_files() {
+        for (file, drive) in [
+            ("/Volumes/Disk/a/b.png", Some("/Volumes/Disk")),
+            ("/mnt/usb/b.png", Some("/mnt/usb")),
+            ("/storage/1A2B-3C4D/b.png", Some("/storage/1A2B-3C4D")),
+            (
+                "/storage/emulated/0/Download/b.png",
+                Some("/storage/emulated/0"),
+            ),
+            ("/media/ann/Disk/b.png", Some("/media/ann/Disk")),
+            ("/run/media/ann/Disk/b.png", Some("/run/media/ann/Disk")),
+            // The drive itself, and what cannot be taken out.
+            ("/mnt/usb", None),
+            ("/home/ann/b.png", None),
+            ("/run/user/b.png", None),
+            ("pictures/b.png", None),
+            ("/", None),
+            ("", None),
+        ] {
+            let drive = drive.map(PathBuf::from);
+            assert_eq!(drive_of(Path::new(file)), drive, "{file:?}");
+        }
+    }
+
     /// Loose files, a ZIP of two, one of a single file, a comic, and one in a
     /// folder of its own: each comes back as it was.
     #[test]
@@ -332,7 +448,7 @@ mod tests {
         let mut special = entry("5", 2, Some(("9", "Kemo")), 1, 1);
         special.asked.download_dir = Some("/mine/special".into());
         store.add_history(&special).unwrap();
-        let mut posts = check(&store.list_known_files()).posts;
+        let mut posts = check(&store.list_known_files(), &[]).posts;
         // One file of the ZIP is not asked for.
         posts[1].hashes.truncate(1);
         let mut jobs: Vec<_> = again(&store, &posts)
@@ -438,14 +554,14 @@ mod tests {
                 path: gone.to_string_lossy().into(),
             },
         ];
-        let r = check(&known);
+        let r = check(&known, &[]);
         assert_eq!((r.checked, r.missing_files, r.posts.len()), (3, 2, 2));
         assert_eq!(r.posts[0].hashes, ["2"]);
         // A ZIP deleted once it was unpacked is not missing.
         std::fs::create_dir(dir.path().join("pack")).unwrap();
         let mut unpacked = known[..1].to_vec();
         unpacked[0].path = dir.path().join("pack.zip").to_string_lossy().into();
-        assert_eq!(check(&unpacked).missing_files, 0);
+        assert_eq!(check(&unpacked, &[]).missing_files, 0);
     }
 
     #[test]

@@ -6,6 +6,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 use url::Url;
 
+use super::relay::is_relay_url;
 use super::types::*;
 use super::urls::{file_url, hash_from_path, is_site_url, page, qualify, thumbnail_url, Site};
 
@@ -48,8 +49,23 @@ fn has_thumbnail(ext: &str) -> bool {
     )
 }
 
+/// Whether the site has a file only for some weeks: all it tells of it is a
+/// name, and later a link.
+fn is_brief(raw: &RawFile) -> bool {
+    let named = raw.name.as_deref().is_some_and(|n| !n.trim().is_empty());
+    let placed = raw.path.as_deref().is_some_and(|p| !p.is_empty());
+    named && !placed && raw.deferred == Some(true)
+}
+
 fn build_file(site: Site, raw: &RawFile, role: FileRole, index: u32) -> Option<PostFile> {
-    let path = raw.path.clone().filter(|p| !p.is_empty())?;
+    let link = [&raw.temp_download_url, &raw.temp_url];
+    let link = link.into_iter().flatten().find(|u| is_relay_url(u));
+    let path = raw.path.clone().unwrap_or_default();
+    // Large videos and archives have no place on the site: it offers them for
+    // some weeks, with a link only the full post has.
+    if path.is_empty() && !is_brief(raw) {
+        return None;
+    }
     let info = hash_from_path(&path);
     let name = raw
         .name
@@ -78,7 +94,7 @@ fn build_file(site: Site, raw: &RawFile, role: FileRole, index: u32) -> Option<P
             None
         },
         preview_only: url.is_none(),
-        temp_url: raw.temp_url.clone().filter(|_| url.is_none()),
+        temp_url: link.cloned().filter(|_| url.is_none()),
         category: category_of(&ext),
         hash: info.map(|i| i.0),
         name,
@@ -213,6 +229,8 @@ pub fn inline_images(content_html: &str, site: Site) -> Vec<RawFile> {
                 server: None,
                 preview_only: (site == Site::Pawchive).then_some(true),
                 temp_url: None,
+                temp_download_url: None,
+                deferred: None,
             });
             continue;
         }
@@ -234,6 +252,8 @@ pub fn inline_images(content_html: &str, site: Site) -> Vec<RawFile> {
             server: Some(url.origin().ascii_serialization()),
             preview_only: None,
             temp_url: None,
+            temp_download_url: None,
+            deferred: None,
         });
     }
     found
@@ -278,7 +298,7 @@ pub fn normalize_post_on(site: Site, mut raw: RawPost) -> Post {
     if let Some(file) = raw
         .file
         .as_ref()
-        .filter(|f| f.path.as_deref().is_some_and(|p| !p.is_empty()))
+        .filter(|f| is_brief(f) || f.path.as_deref().is_some_and(|p| !p.is_empty()))
     {
         candidates.push((file.clone(), FileRole::File));
     }
@@ -294,17 +314,23 @@ pub fn normalize_post_on(site: Site, mut raw: RawPost) -> Post {
         let Some(file) = build_file(site, &raw_file, role, files.len() as u32 + 1) else {
             continue;
         };
-        let key = file.hash.clone().unwrap_or_else(|| file.path.clone());
+        // (Without a place, by its name and link. The signature in the link is
+        // a new one each time.)
+        let link = file.temp_url.as_deref().and_then(|u| u.split('?').next());
+        let key = match &file.hash {
+            Some(hash) => hash.clone(),
+            None if file.path.is_empty() => format!("{}|{}", file.name, link.unwrap_or_default()),
+            None => file.path.clone(),
+        };
         if !seen.insert(key) {
             continue;
         }
         files.push(file);
     }
-    let incomplete = raw
-        .attachments
-        .iter()
-        .flatten()
-        .any(|a| a.path.as_deref().is_none_or(str::is_empty));
+    let incomplete = raw.attachments.iter().flatten().any(|a| {
+        let link = a.temp_download_url.is_some() || a.temp_url.is_some();
+        !link && a.path.as_deref().is_none_or(str::is_empty)
+    });
     // Each tag once: the post page lists tags by name.
     let mut tag_seen = HashSet::new();
     let tags = tags_of(raw.tags.as_ref())
@@ -490,7 +516,57 @@ mod tests {
             "id": 1, "user": 2, "service": "patreon", "attachments": [{"name": "v.mp4", "deferred": true}]
         })));
         assert!(listed.incomplete);
-        assert!(listed.files.is_empty());
+        // (Listed with its name; the full post has its link.)
+        assert_eq!(listed.files.len(), 1);
+        assert!(listed.files[0].preview_only && listed.files[0].temp_url.is_none());
+    }
+
+    /// Large files Pawchive has for some weeks, as it gives them.
+    #[test]
+    fn files_that_are_there_for_some_weeks_are_files_of_the_post() {
+        let watch = "https://t2.pawchive.pw/v/ab/master.m3u8?e=1&s=x";
+        let video = "https://t2.pawchive.pw/d/ab/clip.mp4?e=1&s=x";
+        let pack = "https://t4.pawchive.pw/f/cd/pack.zip?e=1&s=x";
+        let post = normalize_post(raw(serde_json::json!({
+            "id": 1, "user": 2, "service": "patreon",
+            "file": {"name": "clip.mp4", "deferred": true, "temp_url": watch,
+                "temp_download_url": video},
+            "attachments": [
+                {"name": "clip.mp4", "deferred": true, "temp_url": watch,
+                    "temp_download_url": "https://t2.pawchive.pw/d/ab/clip.mp4?e=2&s=y"},
+                {"name": "clip.mp4", "deferred": true,
+                    "temp_download_url": "https://t2.pawchive.pw/d/ef/clip.mp4?e=1&s=x"},
+                {"name": "pack.zip", "deferred": true, "temp_url": pack},
+                {"name": "only-to-watch.mp4", "deferred": true, "temp_url": watch},
+                {"name": "elsewhere.mp4", "deferred": true,
+                    "temp_download_url": "https://t2.example.com/d/ab/clip.mp4"},
+                {"name": "said nothing.mp4"}, {"name": " ", "deferred": true}
+            ]
+        })));
+        let names: Vec<_> = post.files.iter().map(|f| f.name.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "clip.mp4",
+                "clip.mp4",
+                "pack.zip",
+                "only-to-watch.mp4",
+                "elsewhere.mp4"
+            ]
+        );
+        let links: Vec<_> = post.files.iter().map(|f| f.temp_url.as_deref()).collect();
+        assert_eq!(links[0], Some(video));
+        assert_eq!(links[2], Some(pack));
+        assert_eq!(links[3..], [None, None]);
+        assert!(post
+            .files
+            .iter()
+            .all(|f| f.preview_only && f.path.is_empty()));
+        assert_eq!(post.files[0].category, FileCategory::Video);
+        assert_eq!(
+            (&post.files[0].hash, &post.files[0].thumbnail_url),
+            (&None, &None)
+        );
     }
 
     #[test]

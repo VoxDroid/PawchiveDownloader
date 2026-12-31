@@ -14,6 +14,7 @@ use sha2::{Digest, Sha256};
 use tokio::io::AsyncWriteExt;
 use tokio_util::sync::CancellationToken;
 
+use crate::net::http::{Route, ROUTE};
 use crate::net::limiter::is_transient_status;
 use crate::net::throttle::Throttle;
 use crate::pawchive::client::{describe, PawchiveClient};
@@ -62,6 +63,13 @@ pub enum FetchError {
     /// reported at once, never retried.
     #[error("{0}")]
     Unusable(String),
+    /// An outside host will not give it now: said at once, and may be asked
+    /// for again later.
+    #[error("{0}")]
+    Host(String),
+    /// The server's name for the file is one the filters leave out.
+    #[error("the file is left out by the filters")]
+    Unwanted,
 }
 
 /// How long a site's media servers are skipped after they stop answering.
@@ -75,6 +83,8 @@ impl FetchError {
             | FetchError::Disk(_)
             | FetchError::Internal(_)
             | FetchError::Unusable(_)
+            | FetchError::Host(_)
+            | FetchError::Unwanted
             | FetchError::Size
             | FetchError::Incomplete { .. }
             | FetchError::ServerDown(_) => false,
@@ -92,6 +102,9 @@ impl FetchError {
     }
 }
 
+/// Whether a file of this name is wanted, asked once the server says it.
+pub type NameWanted<'a> = Option<&'a (dyn Fn(&str) -> bool + Sync)>;
+
 /// Live byte counters shared between a transfer and the engine.
 #[derive(Debug, Default)]
 pub struct Progress {
@@ -101,6 +114,14 @@ pub struct Progress {
     pub base: AtomicU64,
     /// All pieces are fetched and the archive is being written.
     pub building: std::sync::atomic::AtomicBool,
+    /// An archive is being unpacked, and how far it is.
+    pub unpacking: std::sync::atomic::AtomicBool,
+    pub unpacked: AtomicU64,
+    pub unpack_total: AtomicU64,
+    /// It only waits for its turn to unpack: it takes no place then.
+    pub queued: std::sync::atomic::AtomicBool,
+    /// The user stopped the unpacking.
+    pub stop_unpack: std::sync::atomic::AtomicBool,
 }
 
 impl Progress {
@@ -312,7 +333,7 @@ impl Fetcher {
         progress: &Progress,
         cancel: &CancellationToken,
     ) -> Result<u64, FetchError> {
-        self.fetch_any(url, part, name, None, sizes, progress, cancel)
+        self.fetch_any(url, part, name, None, sizes, None, progress, cancel)
             .await
             .map(|(bytes, _)| bytes)
     }
@@ -329,10 +350,12 @@ impl Fetcher {
         name: &str,
         headers: &[(String, String)],
         sizes: Option<Sizes>,
+        wanted: NameWanted<'_>,
         progress: &Progress,
         cancel: &CancellationToken,
     ) -> Result<(u64, Option<String>), FetchError> {
-        self.fetch_any(url, part, name, Some(headers), sizes, progress, cancel)
+        let headers = Some(headers);
+        self.fetch_any(url, part, name, headers, sizes, wanted, progress, cancel)
             .await
     }
 
@@ -345,18 +368,19 @@ impl Fetcher {
         // Of an outside host.
         headers: Option<&[(String, String)]>,
         sizes: Option<Sizes>,
+        wanted: NameWanted<'_>,
         progress: &Progress,
         cancel: &CancellationToken,
     ) -> Result<(u64, Option<String>), FetchError> {
         let result = self
-            .fetch_if(url, part, name, headers, sizes, progress, cancel)
+            .fetch_if(url, part, name, headers, sizes, wanted, progress, cancel)
             .await
             // Not every server says it.
             .and_then(|(bytes, offered)| match sizes {
                 Some(s) if bytes > 0 && !s.allow(bytes) => Err(FetchError::Size),
                 _ => Ok((bytes, offered)),
             });
-        if matches!(result, Err(FetchError::Size)) {
+        if matches!(result, Err(FetchError::Size | FetchError::Unwanted)) {
             let _ = tokio::fs::remove_file(part).await;
             progress.total.store(0, Ordering::Relaxed);
             progress.bytes.store(0, Ordering::Relaxed);
@@ -372,6 +396,7 @@ impl Fetcher {
         name: &str,
         outside: Option<&[(String, String)]>,
         sizes: Option<Sizes>,
+        wanted: NameWanted<'_>,
         progress: &Progress,
         cancel: &CancellationToken,
     ) -> Result<(u64, Option<String>), FetchError> {
@@ -380,6 +405,11 @@ impl Fetcher {
         }
         let here = tokio::fs::metadata(part).await.ok();
         let mut existing = here.as_ref().map_or(0, |m| m.len());
+        // (Such a link refuses to go on in the middle: what is there is written
+        // over.)
+        if crate::pawchive::relay::starts_over(url) {
+            existing = 0;
+        }
         let idle = here
             .and_then(|m| m.modified().ok())
             .and_then(|at| at.elapsed().ok())
@@ -407,17 +437,25 @@ impl Fetcher {
                 _ => drop(self.client.limiter.pace(url, cancel).await),
             }
         }
+        // Which media server the site sends this request on to; one that is
+        // down is not gone to at all. (A route of its own: where the size was
+        // asked says nothing of where this one fails.)
+        let route = Route::avoiding(self.client.down_sites());
         let answer = async {
-            match request.send().await {
+            match ROUTE.scope(Arc::clone(&route), request.send()).await {
                 Ok(response) => Ok(response),
-                Err(e) if !e.is_connect() => Err(FetchError::Network(describe(&e))),
+                Err(e) if !e.is_connect() => Err(route
+                    .stopped_before()
+                    .map_or_else(|| FetchError::Network(describe(&e)), FetchError::ServerDown)),
                 // The site answers but its media server does not: that server
                 // is down, which waiting for the network will not fix.
-                Err(_) if self.client.site_answers(url).await => {
-                    self.client.mark_media_down(url, MEDIA_DOWN_FOR);
-                    Err(FetchError::ServerDown(crate::pawchive::client::host_key(
-                        url,
-                    )))
+                Err(e) if self.client.site_answers(url).await => {
+                    let failed =
+                        self.client
+                            .media_server_failed(url, route.sent_to(), MEDIA_DOWN_FOR);
+                    // (The site itself, which answers again: tried again.)
+                    Err(failed
+                        .map_or_else(|| FetchError::Network(describe(&e)), FetchError::ServerDown))
                 }
                 // Nor will it when one outside host is out of reach while the
                 // sites are not.
@@ -448,14 +486,21 @@ impl Fetcher {
         }
         // Media servers never send HTML for a file; when one does it is an
         // error page or a login wall, which must not be saved as the file.
-        let offered =
-            header("content-disposition").and_then(|h| crate::hosts::disposition_name(&h));
+        // (Read from its bytes: Google Drive writes the name in plain UTF-8,
+        // which is no header text to `to_str`.)
+        let offered = headers
+            .get("content-disposition")
+            .and_then(|v| crate::hosts::disposition_name(&String::from_utf8_lossy(v.as_bytes())));
         let html =
             header("content-type").is_some_and(|t| t.to_ascii_lowercase().starts_with("text/html"));
         let lower = name.to_ascii_lowercase();
         let wants_html = lower.ends_with(".html") || lower.ends_with(".htm");
         if html && !wants_html && (200..300).contains(&status) {
             return Err(FetchError::NotAFile);
+        }
+        let refused = |name: &String| wanted.is_some_and(|wanted| !wanted(name));
+        if (200..300).contains(&status) && offered.as_ref().is_some_and(refused) {
+            return Err(FetchError::Unwanted);
         }
         let mut append = false;
         // Of the whole file, where the answer is a piece of it.
@@ -570,8 +615,9 @@ impl Fetcher {
             .header("Accept", "*/*")
             .header("Accept-Encoding", "identity")
             .header("Range", "bytes=0-0");
+        let route = Route::avoiding(self.client.down_sites());
         let answer = tokio::select! {
-            r = request.send() => r,
+            r = ROUTE.scope(route, request.send()) => r,
             _ = cancel.cancelled() => return Err(FetchError::Cancelled),
         };
         let Ok(answer) = answer else {
@@ -961,6 +1007,7 @@ mod tests {
                 "file.bin",
                 &[],
                 None,
+                None,
                 &progress,
                 &CancellationToken::new(),
             )
@@ -1015,10 +1062,49 @@ mod tests {
         let server = answering(rest.set_body_bytes("67890")).await;
         let (progress, cancel) = (Progress::default(), CancellationToken::new());
         let got = fetcher(0)
-            .fetch_with(&server.uri(), &part, "f", &[], None, &progress, &cancel)
+            .fetch_with(
+                &server.uri(),
+                &part,
+                "f",
+                &[],
+                None,
+                None,
+                &progress,
+                &cancel,
+            )
             .await;
         let refused = Err(FetchError::Network("resume refused, starting over".into()));
         assert_eq!(got, refused);
+        assert!(!part.exists());
+    }
+
+    /// A file whose name only the server says is left out before it is
+    /// transferred, and leaves nothing behind.
+    #[tokio::test]
+    async fn a_name_that_is_not_wanted_is_not_downloaded() {
+        let server = answering(
+            wiremock::ResponseTemplate::new(200)
+                .insert_header("content-disposition", "attachment; filename=\"layers.psd\"")
+                .set_body_bytes(b"abc".to_vec()),
+        )
+        .await;
+        let dir = tempfile::tempdir().unwrap();
+        let part = dir.path().join("f.part");
+        let no_psd = |name: &str| !name.ends_with(".psd");
+        let (progress, cancel) = (Progress::default(), CancellationToken::new());
+        let done = fetcher(0)
+            .fetch_with(
+                &server.uri(),
+                &part,
+                "file-1",
+                &[],
+                None,
+                Some(&no_psd),
+                &progress,
+                &cancel,
+            )
+            .await;
+        assert_eq!(done, Err(FetchError::Unwanted));
         assert!(!part.exists());
     }
 
@@ -1090,6 +1176,7 @@ mod tests {
                 "f.bin",
                 &headers,
                 None,
+                None,
                 &progress,
                 &CancellationToken::new(),
             )
@@ -1097,6 +1184,33 @@ mod tests {
         assert_eq!(done, Ok((6, None)));
         assert_eq!(std::fs::read(&part).unwrap(), b"abcdef");
         assert_eq!(progress.get(), (6, 6));
+    }
+
+    #[tokio::test]
+    async fn a_name_written_in_plain_utf8_is_read() {
+        let name = "セット é.zip";
+        let value = format!("attachment; filename=\"{name}\"");
+        let value = reqwest::header::HeaderValue::from_bytes(value.as_bytes()).unwrap();
+        let server = answering(
+            wiremock::ResponseTemplate::new(200)
+                .insert_header("content-disposition", value)
+                .set_body_bytes(b"abc".to_vec()),
+        )
+        .await;
+        let dir = tempfile::tempdir().unwrap();
+        let done = fetcher(0)
+            .fetch_with(
+                &server.uri(),
+                &dir.path().join("f.part"),
+                "file-1",
+                &[],
+                None,
+                None,
+                &Progress::default(),
+                &CancellationToken::new(),
+            )
+            .await;
+        assert_eq!(done, Ok((3, Some(name.to_string()))));
     }
 
     #[tokio::test]
@@ -1121,6 +1235,138 @@ mod tests {
         assert_eq!(get(&f, url, &part).await, down);
         assert!(!FetchError::Unusable("x".into()).retryable());
         assert!(!FetchError::Cancelled.retryable());
+    }
+
+    /// Kemono and Coomer send a file's request on to one of their media
+    /// servers. One that is dead takes its own files with it, not the site's.
+    #[tokio::test]
+    async fn a_dead_server_behind_a_redirect_does_not_block_the_site() {
+        use wiremock::matchers::path;
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+        let (site, live, other) = (
+            MockServer::start().await,
+            MockServer::start().await,
+            MockServer::start().await,
+        );
+        // Nothing listens on the dead one.
+        let dead = "http://127.0.0.1:1";
+        for (at, to) in [
+            ("/dead", format!("{dead}/f.bin")),
+            ("/live", format!("{}/f.bin", live.uri())),
+            ("/other", format!("{}/f.bin", other.uri())),
+        ] {
+            Mock::given(path(at))
+                .respond_with(ResponseTemplate::new(302).insert_header("Location", to.as_str()))
+                .mount(&site)
+                .await;
+        }
+        Mock::given(path("/f.bin"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(b"abc".to_vec()))
+            .mount(&live)
+            .await;
+        // (The app's own client: it is the one that tells where it was sent.)
+        let proxy = crate::net::http::ProxySettings {
+            mode: crate::net::http::ProxyMode::None,
+            ..Default::default()
+        };
+        let mut f = fetcher(0);
+        f.client = Arc::new(PawchiveClient::new(
+            crate::net::http::build_client(&proxy).unwrap(),
+            crate::net::limiter::SiteLimiter::new(5, Duration::ZERO),
+        ));
+        f.client.note_site_ok(&site.uri());
+        let dir = tempfile::tempdir().unwrap();
+        let part = |name: &str| dir.path().join(name);
+        let url = |at: &str| format!("{}{at}", site.uri());
+        let down = Err(FetchError::ServerDown("127.0.0.1:1".into()));
+        assert_eq!(get(&f, &url("/dead"), &part("a")).await, down);
+        assert_eq!(f.client.down_sites(), ["127.0.0.1:1"]);
+        assert_eq!(get(&f, &url("/live"), &part("b")).await, Ok(3));
+        assert_eq!(get(&f, &url("/dead"), &part("c")).await, down);
+        // A server known to be down is not gone to at all, also when the size
+        // is asked for first.
+        f.client.mark_media_down(&other.uri(), MEDIA_DOWN_FOR);
+        let skipped = Err(FetchError::ServerDown(crate::pawchive::client::host_key(
+            &other.uri(),
+        )));
+        assert_eq!(get(&f, &url("/other"), &part("d")).await, skipped);
+        let sizes = Some(Sizes { min: 0, max: 5 });
+        let asked = f
+            .fetch_sized(
+                &url("/other"),
+                &part("e"),
+                "file.bin",
+                sizes,
+                &Progress::default(),
+                &CancellationToken::new(),
+            )
+            .await;
+        assert_eq!(asked, skipped);
+        assert!(other.received_requests().await.unwrap().is_empty());
+        // The site itself refusing once while it answers: tried again, and
+        // never skipped. (Its plain server refuses the https handshake.)
+        let secure = url("/live").replacen("http:", "https:", 1);
+        let failed = get(&f, &secure, &part("g")).await;
+        assert!(matches!(failed, Err(FetchError::Network(_))), "{failed:?}");
+        assert_eq!(f.client.media_down(&secure), None);
+    }
+
+    /// The size is asked first and leads to a media server; the download then
+    /// cannot reach the site at all. That server did nothing wrong.
+    #[tokio::test]
+    async fn a_failed_download_is_not_blamed_on_where_the_size_was_asked() {
+        use std::io::{Read, Write};
+        let node = answering(
+            wiremock::ResponseTemplate::new(206)
+                .insert_header("content-range", "bytes 0-0/3")
+                .set_body_bytes(b"a".to_vec()),
+        )
+        .await;
+        let other = answering(wiremock::ResponseTemplate::new(200)).await;
+        // Sends one request on to the server, then takes no more.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/f.bin", listener.local_addr().unwrap());
+        let to = format!("{}/f.bin", node.uri());
+        std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            drop(listener);
+            let mut request = Vec::new();
+            let mut part = [0u8; 1024];
+            while !request.ends_with(b"\r\n\r\n") {
+                let read = socket.read(&mut part).unwrap();
+                request.extend_from_slice(&part[..read]);
+            }
+            let answer = format!(
+                "HTTP/1.1 302 Found\r\nLocation: {to}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            );
+            socket.write_all(answer.as_bytes()).unwrap();
+        });
+        let proxy = crate::net::http::ProxySettings {
+            mode: crate::net::http::ProxyMode::None,
+            ..Default::default()
+        };
+        let mut f = fetcher(0);
+        f.client = Arc::new(PawchiveClient::new(
+            crate::net::http::build_client(&proxy).unwrap(),
+            crate::net::limiter::SiteLimiter::new(5, Duration::ZERO),
+        ));
+        // The site answered before, and does again.
+        f.client.note_site_ok(&other.uri());
+        let dir = tempfile::tempdir().unwrap();
+        let failed = f
+            .fetch_sized(
+                &url,
+                &dir.path().join("f.part"),
+                "f.bin",
+                Some(Sizes { min: 0, max: 5 }),
+                &Progress::default(),
+                &CancellationToken::new(),
+            )
+            .await;
+        let asked = crate::pawchive::client::host_key(&url);
+        assert_eq!(failed, Err(FetchError::ServerDown(asked.clone())));
+        assert_eq!(f.client.down_sites(), [asked]);
+        assert_eq!(node.received_requests().await.unwrap().len(), 1);
     }
 
     #[tokio::test]

@@ -10,6 +10,7 @@
   import { describeError } from '../../ui/state/errors';
   import { finishSetup, setup } from '../../ui/state/setup.svelte';
   import { toast } from '../../ui/state/toasts.svelte';
+  import { restore, restoreFresh } from '../../ui/state/restore.svelte';
 
   /**
    * The setup screen before the app (see setup.svelte.ts): the language,
@@ -111,6 +112,14 @@
     } finally {
       busy = null;
     }
+  }
+
+  // ------------------------------------------------------------- restore
+
+  // Someone moving from another computer finds the backup here, on the last
+  // page: the folder, or the access to files, is settled by then.
+  async function takeBackup() {
+    if (await restoreFresh()) await finishSetup();
   }
 
   // ---------------------------------------------------------- navigation
@@ -218,6 +227,20 @@
           </li>
         {/each}
       </ul>
+    {/if}
+
+    {#if last && !blocked && app.info?.setupPending}
+      <div class="restore">
+        <p>{t('setup.restoreHint')}</p>
+        <Button
+          variant="secondary"
+          icon="import"
+          loading={restore.busy}
+          onclick={() => void takeBackup()}
+        >
+          {t('setup.restore')}
+        </Button>
+      </div>
     {/if}
 
     <footer class:after={blocked}>
@@ -421,6 +444,18 @@
     color: var(--success);
     font-size: var(--fs-sm);
     font-weight: 600;
+  }
+
+  .restore {
+    display: grid;
+    justify-items: center;
+    gap: 8px;
+    text-align: center;
+  }
+  .restore p {
+    margin: 0;
+    font-size: var(--fs-sm);
+    color: var(--text-dim);
   }
 
   footer {

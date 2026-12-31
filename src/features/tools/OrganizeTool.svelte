@@ -294,8 +294,8 @@
         </p>
         <ul class="paths">
           {#each status.report.failed as [path, reason], i (i)}
-            <li class="truncate" data-tip={`${path}: ${reason}`}>
-              <span class="mono">{path}</span> <span class="faint">{reason}</span>
+            <li class="truncate" data-tip={`${path}: ${describeError(reason)}`}>
+              <span class="mono">{path}</span> <span class="faint">{describeError(reason)}</span>
             </li>
           {/each}
         </ul>
@@ -341,7 +341,7 @@
       <p class="warn">
         <Icon name="warning" />{t('organize.creatorFailed', {
           name: c.name,
-          error: c.error!,
+          error: describeError(c.error!),
         })}
       </p>
     {/each}

@@ -4,7 +4,237 @@ All notable changes to Pawchive Downloader. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [2.7.0] - 2026-12-31
+
+### Added
+
+- **A faster watchlist**: a check needs fewer requests (whether a site added
+  posts late is asked once a day per creator) and looks at two creators at a
+  time, still never more than one new request a second. Downloads and the pages
+  you open go first, and checking one creator does not wait for a check of all.
+- On the watchlist: download all new posts or mark them all seen, pick single new
+  posts, keep a creator to some kinds of files, and show the posts from a day on
+  as new again.
+- **Hide creators** from the creator search, recent posts and post searches.
+  Settings lists them to bring them back.
+- The creator search looks through all three sites at once, showing what it has
+  while other lists are still fetched. It loads more than the first 120, and
+  watches, stars or hides creators from the results. Post pages and Favorites have
+  these buttons too.
+- A star on a tag's page keeps only that tag. Exported favorites keep their notes.
+- Recent posts and site searches can be filtered like a creator's posts, and a
+  search can load all its results.
+- A click on the new-posts notification opens the watchlist (computers; on Windows
+  while the notification is on screen).
+- **The Library keeps its list.** It is there at once when you come back, also after
+  a restart, while the app looks at your folders behind it. After a download only
+  the folders it saved in are read again.
+- In the Library: jump to a month, sort by size, order the creators, search file
+  names, watch a creator and check for new posts.
+- **Show in Library** on finished downloads, History, Statistics, Favorites and
+  creator pages.
+- The viewer remembers the volume, mute and speed of videos, and goes on where a
+  long video or a comic was left. J and L skip 10 seconds, Up and Down change the
+  volume, M mutes.
+- The slideshow can go faster or slower and shuffle.
+- Settings shows how much room the Library's thumbnails take, and can clear them.
+- **Choose the files of a shared folder.** Before a Mega, Google Drive or Pixeldrain
+  folder is downloaded you can see its files and tick the ones you want, with their
+  sizes where the host says them (Google Drive does not). In Downloads each file of a
+  link can be followed, skipped or tried again. A Dropbox folder comes as one ZIP, so
+  its files cannot be chosen.
+- **Paste a shared link by itself.** A Mega, Google Drive, Dropbox, Pixeldrain,
+  MediaFire or direct file link opens in Browse, and can be queued among many links.
+- Mega links locked with a password are downloaded, with a password the post gives or
+  one you type. The password is not saved. This is for Mega only: Dropbox and others
+  ask for a password on their own page, so open those in your browser.
+- "Notice copied links" also sees copied Mega, Google Drive, Dropbox, Pixeldrain and
+  MediaFire links.
+- **Add-ons: AI tags for the Library** (computers). Settings has a new part,
+  Add-ons. After you press Get, your computer looks at saved pictures and gives
+  them simple tags, such as hair color or scenery, so the Library's search
+  finds them, and an open picture shows them. Pictures never leave the
+  computer, nothing is said about sex, body shape or age, and Remove deletes
+  the add-on and its tags.
+- **Six more languages**: Filipino, Traditional Chinese, Italian, Indonesian,
+  Vietnamese and Thai. That makes fifteen, all of them complete: the app, its tray and
+  its notifications, and the messages of the Android app.
+- **Stop watching from the browser extension**: a creator or tag you unwatch there
+  is unwatched in the app, too. Downloaded files, history and favorites stay, and
+  watched again within 30 days it is back with its settings and new posts. This
+  and the next two need version 1.5 of the extension.
+- A change that waited in the browser extension while the app was closed does not
+  undo what you chose in the app since.
+- **Your favorites on a site** can be added to the app's favorites from the browser
+  extension. Favorites you have already are not changed.
+- **7z and RAR archives are unpacked, too**, built in on computers and phones, also
+  split into parts (`.part1.rar`, `.r00`, `.7z.001`, `.zip.001`, `.z01`), once all
+  parts are there. A part that is missing is named.
+  If you chose to delete archives after unpacking, 7z and RAR files go to the
+  Recycle Bin; on Android, which has none, they stay.
+- A locked archive says so in Downloads and asks for its password, which you can
+  have remembered. Settings lists those you keep; they stay on your device and are
+  not in backups.
+- **Tools > Unpack archives** unpacks archives you have already, from the download
+  folder, another folder or chosen files, and keeps them or puts them in the
+  Recycle Bin.
+- **Text size and high contrast** in Settings > Appearance. On computers, everything in
+  the window can be shown up to twice as large.
+- **A question before a very large download** (500 files or posts, 10 whole
+  creators, or 5 GB where the size is known). From Batch and Favorites a whole creator
+  counts as one. The setting was there before and did nothing; now it can be switched off.
+- **Restore a backup on the first start.** Restoring shows what the file holds and
+  asks before it takes over. On the first start it takes over at once, and names the
+  download folder when the backup brought another one.
+- The app looks for a newer version now and then while it runs, and says it once in a
+  notification, unless those are limited to problems or off. About links to what is new.
+- On a Linux desktop the proxy set in GNOME, Cinnamon, MATE or KDE is used. On Android
+  the settings say that the system's proxy is not used.
+- Help has topics on backup, History, Discord servers, updates, uninstalling,
+  appearance, the keyboard and what differs on Android.
+- Settings > Keyboard shortcuts lists the keys of the picture and video viewers.
+- "Link list" can be the default download format, and the Logs page opens the log
+  folder.
+- The Windows setup speaks Indonesian and Thai, too. The Linux app brings letters for
+  Thai, Arabic, Hebrew and Hindi.
+- On macOS, shortcuts show Cmd, and texts speak of the menu bar.
+- About lists the licenses of the parts inside the app.
+- About and Help say that Kemono and Coomer have had no new posts for a long time
+  and that their file servers often do not answer.
+
+### Fixed
+
+- Reset settings removed your proxy or Tor setting without a word. It stays now.
+- After a reset or a restored backup, "Start when you sign in" and the language of the
+  tray menu could differ from what the app really did.
+- The schedule's time fields were the browser's own. They are the app's now.
+- Pale grey text was hard to read on darker panels in some themes and looks.
+- Some error messages, also in the Organize tool, showed in English in every language.
+- With letters twice the size, words in the side menu were cut off.
+- Linux: started for the tray on a desktop without one, the app stayed invisible.
+  Without systemd, sleep, shut down and keeping awake are now said not to work.
+- macOS: a click on the Dock icon brings a closed window back.
+- macOS 11 is needed now: on older versions the app's colors could not be drawn.
+- The descriptions of the packages named only Pawchive.
+- A tall window could not be made to fit a small or much enlarged screen.
+- The watchlist downloaded posts that your rules in Settings say to skip.
+- A large watchlist took long to open.
+- A long watchlist check could halve the speed at which downloads look up posts.
+- A favorite tag from the browser extension's list became the whole creator, and
+  plain lists of links gave imported favorites numbers instead of names.
+- Links to a creator's other pages, or to the list of creators, were refused.
+- A dropped or shared link of another site did nothing; the app says so now.
+- Kemono and Coomer were not named where their links are accepted or their
+  creators searched.
+- "Download them again" forgot the missing files before it looked at the folder, so
+  with a drive unplugged the record of them was lost. The folders are checked first.
+- With its drive unplugged the Library said it was empty. It says now which folder
+  cannot be reached, also when only comics, ZIPs or files it has no record of
+  were in it, and forgetting missing files asks first.
+- Blur did not cover the pictures on the PDF page.
+- Thumbnails of deleted pictures stayed in the app's data. They are removed now.
+- Forgetting downloaded files also forgets where videos and comics were left.
+- Removing or clearing History also changes Statistics; the app says so, and asks
+  before a single download is removed.
+- Closing the viewer goes to the picture you reached, not to where you opened it.
+- The Library asked the sites for creator pictures. It shows only saved ones now,
+  kept when you download or look at a creator whose files you have.
+- Your file filters (kinds, endings and names) did nothing for files from Mega, Google
+  Drive and other hosts. They apply to them now.
+- A file of yours could be overwritten by one from Google Drive, Dropbox or MediaFire
+  of the same name and size. Only the very same file is replaced now.
+- "Download again" kept the old file of a Dropbox or direct link although the link
+  had a newer one. It is fetched again now; without "Overwrite" the old one stays
+  beside it.
+- The key in a shared link, such as a Dropbox one, showed in download names, History
+  and the log. It is left out there now.
+- A folder linked under many posts was downloaded once for each. It is fetched once
+  now, a file you deleted is fetched again, and a backup carries that record along.
+  Links you downloaded before this version are looked at once more, to note their
+  files, and one you have moved away is downloaded again. A link its host says is
+  gone, locked or closed is not asked about with every download.
+- Links only a web browser can open (GoFile, MediaFire folders and others) were left
+  out without a word. A download lists them now, and the post page no longer offers to
+  download them.
+- A shared folder with more than 2,000 files or deeply nested folders lost files and
+  still said it was done. Up to 10,000 are listed now, and a folder that is still cut
+  short says so.
+- A private Google Drive folder ended as "Nothing to save", and a file over its
+  download limit blamed the site. Both are failures that say why now.
+- A link straight to a file on a server of its own was neither downloaded nor listed.
+  One that turns out to be a web page is listed to open in your browser.
+- One link downloaded from the Links tab was fetched again with the whole post, into
+  another folder.
+- **Large videos and archives on Pawchive were left out without a word.** The site
+  has them for some weeks only, with a link instead of a place of their own. They are
+  listed and downloaded now. (A video that breaks off starts
+  over: the site does not let it go on in the middle.)
+- A post the site could not deliver at that moment was passed over, and a new post of
+  the watchlist was never offered again. The download now says that something is
+  missing, and trying again fetches just that.
+- A post whose details could not be read was saved from the listing, with a cut-off
+  text and without some of its files, and counted as complete.
+- When looking through a creator broke off, the files found by then stayed in the
+  queue for ever. They are downloaded now.
+- "Retry failed" no longer starts downloads you paused.
+- A pairing code for the browser extension still worked after the connection was
+  switched off and on again. Switching it withdraws the code now.
+- What the browser extension added to the watchlist showed on an open Watchlist
+  page only after leaving and returning. It shows at once now.
+- A long queue of preview-only files waiting for temporary links could keep
+  other files from downloading. Both kinds of download now make progress,
+  even with only one transfer at a time. Thanks to
+  @k2rr.
+- A Google Drive file with a name in Japanese, Chinese, Korean, Russian or with
+  accents was saved as "file-1", without an ending. It keeps its name now.
+- Google Drive links shared before 2021 failed although they open in a browser.
+  The key in such a link is used now.
+- A Mega link to a folder inside a shared folder downloaded the whole share, and
+  a link to a file inside such a folder was skipped as empty.
+- One file that Mega would not give made a whole shared folder fail, or was left
+  out without a word. The other files are saved now, and the download says why it
+  is not complete. On other hosts, too, one file that fails no longer stops the ones
+  after it.
+- When Mega's free transfer limit was used up, a download gave up after an hour
+  or two. It waits for the limit to reset now, without fetching the archives it
+  has unpacked again. After changing your connection, pause and resume to try
+  at once.
+- One Kemono or Coomer media server that did not answer made every other file of
+  the site fail for five minutes. Only the files on that server do now.
+- On macOS, a SOCKS proxy set in System Settings was ignored and the app
+  connected directly. It goes through it now, also when only the web (HTTP) proxy
+  is set, and the connection check says when a setup script is all there is.
+- Loading settings from a file could switch Tor or your proxy off without saying
+  so. The proxy set in the app stays now.
+- A list opened in a dialog, like the file sizes in the file filters, showed behind it
+  and could not be clicked. Tips show over dialogs, too.
+- "Downloaded" and "opened" marks are up to date on pages you return to, and when a
+  download ends.
+- Recent posts keeps its search and site when you go back and forward. A search or
+  another site no longer resets the download folder, format and filters chosen there.
+- On a Discord server, going back could show a channel in the list that was not the one
+  on screen or downloaded.
+- The slideshow of the Library no longer stops at a video that cannot be played.
+- On Android, shared text that begins with a link and has more lines or words was
+  ignored, or opened the wrong creator. All its links are found now.
+- On Android, "Show in folder" and "Open folder" said the files were moved or deleted
+  when the download folder was on a memory card. They open the folder now.
+- On Android, opening a file on a memory card first copied all of it into the app. It
+  opens at once now.
+- On Android, files that failed because access to files was missing go back in the
+  queue once access is allowed again.
+- On Android 8 to 10, "Allow" did nothing after storage access was refused for good. It
+  opens the app's settings now.
+- On Android, the settings and the help now say that the app has to be open for
+  downloads that wait for the download window or for disk space.
+- A locked or damaged archive looked finished; only the log said it was not
+  unpacked.
+- Unpacking can be followed and stopped, leaves nothing behind when it fails, and
+  looks at the free space first.
+- Unpacked files get the date of the post, like other files.
+- One full drive held up every download. Only those going to it wait now.
+- With ZIP or comic as the format, a smaller picture now takes the place of one
+  that cannot be had, as the thumbnail setting says.
 
 ## [2.6.0] - 2026-12-29
 
@@ -1315,7 +1545,7 @@ The first version of the desktop app, a private test build.
   and component tests, Playwright interface tests; CI on Windows, macOS and
   Linux.
 
-[Unreleased]: https://github.com/VoxDroid/PawchiveDownloader/compare/v2.6.0...HEAD
+[2.7.0]: https://github.com/VoxDroid/PawchiveDownloader/compare/v2.6.0...v2.7.0
 [2.6.0]: https://github.com/VoxDroid/PawchiveDownloader/compare/v2.5.0...v2.6.0
 [2.5.0]: https://github.com/VoxDroid/PawchiveDownloader/compare/v2.4.0...v2.5.0
 [2.4.0]: https://github.com/VoxDroid/PawchiveDownloader/compare/v2.3.0...v2.4.0

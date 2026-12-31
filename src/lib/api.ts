@@ -1,4 +1,5 @@
 import type {
+  AddonInfo,
   FileSource,
   FoundProxy,
   ConnectionReport,
@@ -12,7 +13,10 @@ import type {
   CreatorSort,
   CreatorView,
   Favorite,
+  HiddenCreator,
   FoundIn,
+  LinkListing,
+  SharedFile,
   Gallery,
   HistoryEntry,
   ItemView,
@@ -31,6 +35,7 @@ import type {
   OrganizeStatus,
   RestoreReport,
   ParsedLink,
+  PostMarks,
   PostPage,
   HealthStatus,
   PdfRequest,
@@ -45,6 +50,7 @@ import type {
   WordHits,
   WatchOptions,
   WhenDone,
+  UnpackStatus,
 } from './types';
 import type { SiteId } from './urls';
 
@@ -141,7 +147,12 @@ export const api = {
       service?: string | null;
       sort?: CreatorSort;
       limit?: number;
+      offset?: number;
       refresh?: boolean;
+      /** Every site instead of `site`. */
+      all?: boolean;
+      /** With `all`: only the lists that are there already. */
+      ready?: boolean;
     } = {},
   ) =>
     call<CreatorSearchResult>('search_creators', {
@@ -149,9 +160,17 @@ export const api = {
       service: options.service ?? null,
       sort: options.sort ?? null,
       limit: options.limit ?? null,
+      offset: options.offset ?? null,
       refresh: options.refresh ?? null,
       site: options.site ?? null,
+      all: options.all ?? null,
+      ready: options.ready ?? null,
     }),
+  listHidden: () => call<HiddenCreator[]>('list_hidden'),
+  hideCreator: (service: string, creatorId: string, name: string) =>
+    call<void>('hide_creator', { service, creatorId, name }),
+  showCreator: (service: string, creatorId: string) =>
+    call<void>('show_creator', { service, creatorId }),
   getCreatorPosts: (
     service: string,
     creatorId: string,
@@ -159,6 +178,8 @@ export const api = {
     query: string | null,
     tag: string | null = null,
   ) => call<PostPage>('get_creator_posts', { service, creatorId, offset, query, tag }),
+  /** The marks of posts and files on show as they are now; asks no site. */
+  postMarks: (keys: string[], hashes: string[]) => call<PostMarks>('post_marks', { keys, hashes }),
   getRecentPosts: (offset: number, query: string | null, site: SiteId = 'pawchive') =>
     call<PostPage>('get_recent_posts', { offset, query, site }),
 
@@ -179,6 +200,7 @@ export const api = {
   bridgePair: () => call<BridgeStatus>('bridge_pair'),
   bridgeCancelPairing: () => call<BridgeStatus>('bridge_cancel_pairing'),
   bridgeRevoke: (id: string) => call<BridgeStatus>('bridge_revoke', { id }),
+  peekBackup: (path: string) => call<RestoreReport>('peek_backup', { path }),
   importBackup: (path: string) => call<RestoreReport>('import_backup', { path }),
   libraryStats: () => call<LibraryStats>('library_stats'),
   checkLibrary: () => call<LibraryCheck>('check_library'),
@@ -212,6 +234,30 @@ export const api = {
   cancelWhenDone: () => call<void>('cancel_when_done'),
   clearFinished: () => call<void>('clear_finished'),
   retryItem: (jobId: string, itemId: string) => call<void>('retry_item', { jobId, itemId }),
+  /** What is behind a shared link. The password is used and not kept. */
+  listLink: (url: string, password: string | null, passwords: string[], id: number) =>
+    call<LinkListing>('list_link', { url, password, passwords, id }),
+  cancelListing: (id: number) => call<void>('cancel_listing', { id }),
+  itemFiles: (jobId: string, itemId: string) => call<SharedFile[]>('item_files', { jobId, itemId }),
+  skipFile: (jobId: string, itemId: string, fileId: string) =>
+    call<void>('skip_file', { jobId, itemId, fileId }),
+  retryFile: (jobId: string, itemId: string, fileId: string) =>
+    call<void>('retry_file', { jobId, itemId, fileId }),
+  unlockItem: (jobId: string, itemId: string, password: string) =>
+    call<void>('unlock_item', { jobId, itemId, password }),
+  /** Unpacks again what is left packed, with a typed password or those known. */
+  unpackItem: (jobId: string, itemId: string, password: string | null, remember: boolean) =>
+    call<void>('unpack_item', { jobId, itemId, password, remember }),
+  stopUnpacking: (jobId: string, itemId: string) => call<void>('stop_unpacking', { jobId, itemId }),
+  archivePasswords: () => call<string[]>('archive_passwords'),
+  addArchivePassword: (password: string) => call<void>('add_archive_password', { password }),
+  removeArchivePassword: (password: string) => call<void>('remove_archive_password', { password }),
+  /** Looks for archives; without paths, in the download folder. */
+  unpackFind: (paths: string[]) => call<void>('unpack_find', { paths }),
+  unpackStatus: () => call<UnpackStatus>('unpack_status'),
+  unpackStart: (ids: number[], password: string | null, remember: boolean, recycle: boolean) =>
+    call<void>('unpack_start', { ids, password, remember, recycle }),
+  unpackStop: () => call<void>('unpack_stop'),
 
   listHistory: () => call<HistoryEntry[]>('list_history'),
   removeHistory: (ids: string[]) => call<void>('remove_history', { ids }),
@@ -231,12 +277,20 @@ export const api = {
   checkWatch: (keys?: string[]) => call<CheckReport>('check_watch', { keys: keys ?? null }),
   queueWatchNew: (key: string, ids?: string[]) =>
     call<string | null>('queue_watch_new', { key, ids: ids ?? null }),
+  /** The new posts of several creators, by creator: those shown. */
+  queueWatchAll: (seen: Record<string, string[]>) => call<number>('queue_watch_all', { seen }),
+  markWatchSeenAll: (seen: Record<string, string[]>) => call<void>('mark_watch_seen_all', { seen }),
+  /** Takes the posts from a day on (`2026-11-30`) as new again. */
+  checkWatchSince: (key: string, day: string) =>
+    call<{ found: number; more: boolean }>('check_watch_since', { key, day }),
 
   listFavorites: () => call<Favorite[]>('list_favorites'),
   addFavorite: (input: {
     service: string;
     creatorId: string;
     postId?: string | null;
+    /** Of a creator: only the posts with this tag. */
+    tag?: string | null;
     title: string;
     creatorName?: string | null;
   }) => call<Favorite>('add_favorite', { input }),
@@ -252,10 +306,32 @@ export const api = {
   exportLogs: (path: string) => call<void>('export_logs', { path }),
 
   openPath: (path: string) => call<void>('open_path', { path }),
-  libraryMedia: () => call<Gallery>('library_media'),
-  librarySearch: (query: string) => call<WordHits>('library_search', { query }),
-  libraryFoundIn: (query: string, posts: string[]) =>
-    call<Record<string, FoundIn>>('library_found_in', { query, posts }),
+  /** The listing read last, without looking at the disk. */
+  libraryKept: () => call<Gallery | null>('library_kept'),
+  /**
+   * The Library as it is on disk now; after downloads (`jobs`) only the
+   * folders they saved to are looked at again. Null when it is as `have`.
+   */
+  libraryMedia: (jobs?: string[], have?: string) =>
+    call<Gallery | null>('library_media', { jobs: jobs ?? null, have: have ?? null }),
+  thumbnailsSize: () => call<number>('thumbnails_size'),
+  clearThumbnails: () => call<void>('clear_thumbnails'),
+  /** `tags`: the tags found by the computer that each word of `query` stands for. */
+  librarySearch: (query: string, tags?: Record<string, string[]>) =>
+    call<WordHits>('library_search', { query, tags }),
+  libraryFoundIn: (query: string, posts: string[], tags?: string[]) =>
+    call<Record<string, FoundIn>>('library_found_in', { query, posts, tags }),
+
+  addonsList: () => call<AddonInfo[]>('addons_list'),
+  /** Also resumes a download, repairs and updates. */
+  addonGet: (id: string) => call<void>('addon_get', { id }),
+  addonPause: (id: string) => call<void>('addon_pause', { id }),
+  addonSetOn: (id: string, on: boolean) => call<void>('addon_set_on', { id, on }),
+  /** Also stops a download. */
+  addonRemove: (id: string) => call<void>('addon_remove', { id }),
+  addonWorkPause: (id: string, paused: boolean) => call<void>('addon_work_pause', { id, paused }),
+  /** The tags the computer found in these pictures, by file id. */
+  aiTags: (ids: string[]) => call<Record<string, string[]>>('ai_tags', { ids }),
   openMedia: (hash: string) => call<void>('open_media', { hash }),
   revealPath: (path: string) => call<boolean>('reveal_path', { path }),
   pathExists: (path: string) => call<boolean>('path_exists', { path }),
@@ -306,6 +382,17 @@ export async function pickFolder(title: string, defaultPath?: string): Promise<s
   const { open } = await import('@tauri-apps/plugin-dialog');
   const result = await open({ directory: true, multiple: false, title, defaultPath });
   return typeof result === 'string' ? result : null;
+}
+
+/** Several files at once. */
+export async function pickFiles(
+  title: string,
+  filters: Array<{ name: string; extensions: string[] }>,
+): Promise<string[]> {
+  if (!inTauri) return demoPick()?.split('|') ?? [];
+  const { open } = await import('@tauri-apps/plugin-dialog');
+  const result = await open({ multiple: true, directory: false, title, filters });
+  return Array.isArray(result) ? result : [];
 }
 
 export async function pickFile(

@@ -1,12 +1,18 @@
 import type { Backend } from './api';
 import pkg from '../../package.json';
-import { watchKey } from './urls';
+import { mentionsLink, mentionsSite, watchKey } from './urls';
+import { fold } from './tags';
 import { PRESETS, PRESET_NAMES, type Preset } from './layout';
 import {
+  type AddonInfo,
+  type FoundArchive,
+  type UnpackStatus,
   type HealthStatus,
   type PdfRequest,
   type PdfStatus,
   type OlderPost,
+  type PostMarks,
+  type PostPage,
   type PostView,
   DEFAULT_SETTINGS,
   LOCALES,
@@ -15,6 +21,7 @@ import {
   type Look,
   type Creator,
   type Favorite,
+  type HiddenCreator,
   type FileSource,
   type Gallery,
   type MediaCreator,
@@ -29,6 +36,8 @@ import {
   type JobRequest,
   type JobSummary,
   type LogEntry,
+  type LinkListing,
+  type SharedFile,
   type Post,
   type PostFile,
   type BridgeStatus,
@@ -61,12 +70,13 @@ const ORIGIN = 'https://pawchive.pw';
 /** The demo shows the app's real version (screenshots, the About page). */
 const VERSION = pkg.version;
 const HUES = [258, 205, 152, 32, 340, 188, 280, 12];
-/** `?platform=android` shows the phone layout in a browser. */
-const PLATFORM =
-  typeof location !== 'undefined' &&
-  new URLSearchParams(location.search).get('platform') === 'android'
-    ? 'android'
-    : 'windows';
+/** `?platform=android` shows the phone layout in a browser, `macos` and
+ * `linux` what differs there. */
+const PLATFORM = (() => {
+  const asked =
+    typeof location !== 'undefined' && new URLSearchParams(location.search).get('platform');
+  return asked === 'android' || asked === 'macos' || asked === 'linux' ? asked : 'windows';
+})();
 
 function art(seed: number, label = ''): string {
   const h = HUES[seed % HUES.length] as number;
@@ -193,6 +203,50 @@ function makePost(creator: Creator, n: number): Post {
   };
 }
 
+/** What the demo's download folder holds packed. */
+function demoArchives(): FoundArchive[] {
+  const found = (id: number, name: string, parts: number, more: Partial<FoundArchive>) => ({
+    id,
+    name,
+    path: `C:/Users/you/Downloads/Pawchive/${name}`,
+    size: 48_000_000 * parts,
+    parts,
+    locked: false,
+    damaged: false,
+    unpacked: false,
+    missing: null,
+    step: 'listed' as const,
+    why: null,
+    kept: false,
+    ...more,
+  });
+  return [
+    found(0, 'forest-layers.zip', 1, {}),
+    found(1, 'sketch-pack.part1.rar', 3, { locked: true }),
+    found(2, 'brushes.7z.001', 2, { missing: 'brushes.7z.003' }),
+    found(3, 'old-set.zip', 1, { unpacked: true }),
+    found(4, 'torn.rar', 1, { damaged: true }),
+  ];
+}
+
+/** The files of the demo's shared folder, as a download of it stands. */
+const DEMO_SHARE: SharedFile[] = (
+  [
+    ['cover.png', 2_400_000, 'done'],
+    ['set/forest-01.png', 8_100_000, 'active'],
+    ['set/forest-02.png', 7_900_000, 'waiting'],
+    ['set/forest-layers.psd', 94_000_000, 'left-out'],
+    ['notes.txt', 1_200, 'failed'],
+  ] as Array<[string, number, SharedFile['state']]>
+).map(([name, size, state], i) => ({
+  id: `f${i}`,
+  name,
+  size,
+  state,
+  error: state === 'failed' ? 'the host gives this file only to a browser' : null,
+  skipped: false,
+}));
+
 const POSTS = new Map<string, Post[]>(
   CREATORS.map((c) => [
     c.id,
@@ -240,6 +294,25 @@ const DEMO_WORDS: Array<[string[], string]> = [
   [['concept', 'night'], 'Lanterns, food stalls and rain. The brushes come next week.'],
 ];
 const demoWords = (i: number) => (DEMO_WORDS[i] ?? []).flat().join(' ');
+/** What the computer "found" in the pictures of each post, for a test that has the add-on on. */
+const DEMO_SEEN = [
+  ['forest', 'blue_hair'],
+  ['night'],
+  ['green_eyes', 'hat'],
+  ['lantern', 'rain', 'night'],
+];
+const DEMO_ADDON: AddonInfo = {
+  id: 'ai-tags',
+  version: 1,
+  state: PLATFORM === 'android' ? 'notHere' : 'absent',
+  download: 378_536_000,
+  installed: 0,
+  license: 'Apache-2.0',
+  source: 'huggingface.co',
+  on: false,
+  kept: false,
+  work: null,
+};
 
 function demoGallery(): Gallery {
   const now = Date.now() - 60_000;
@@ -359,6 +432,10 @@ export function createMockBackend(): Backend {
   const aster = CREATORS[0] as Creator;
   const moss = CREATORS[1] as Creator;
 
+  let passwords = ['forest2026'];
+  const idle: UnpackStatus = { phase: 'idle', archives: [], done: 0, total: 0, more: false };
+  let unpack = idle;
+  let unpackWith = false;
   let queue: QueueStatus = {
     hold: null,
     whenDone: 'nothing',
@@ -493,7 +570,6 @@ export function createMockBackend(): Backend {
       name: aster.name,
       addedAt: Date.now() - 864e6,
       lastCheckedAt: Date.now() - 1_800_000,
-      seenIds: [],
       newPosts: [
         {
           id: '175580201',
@@ -518,12 +594,13 @@ export function createMockBackend(): Backend {
       name: moss.name,
       addedAt: Date.now() - 432e6,
       lastCheckedAt: Date.now() - 1_800_000,
-      seenIds: [],
       newPosts: [],
       error: null,
       autoDownload: true,
     },
   ];
+
+  let hidden: HiddenCreator[] = [];
 
   let favorites: Favorite[] = [
     {
@@ -608,6 +685,23 @@ export function createMockBackend(): Backend {
 
   /** Queued requests, to answer a second identical request like the app does. */
   const queued = new Map<string, string>();
+  // What was answered as downloaded and opened, also by a test's own answers,
+  // for when it is asked again.
+  const marked = { downloaded: new Set(), seen: new Set(), known: new Set() };
+  const keyOf = (p: Post) => `${p.service}:${p.creatorId}:${p.id}`;
+  function remember(command: string, answer: unknown) {
+    if (command === 'get_post') {
+      const { post, known } = answer as PostView;
+      marked.seen.add(keyOf(post));
+      for (const hash of known) marked.known.add(hash);
+    } else if (command === 'get_creator_posts' || command === 'get_recent_posts') {
+      const page = answer as PostPage;
+      for (const p of page.posts) {
+        if (page.downloaded.includes(p.id)) marked.downloaded.add(keyOf(p));
+        if (page.seen?.includes(p.id)) marked.seen.add(keyOf(p));
+      }
+    }
+  }
 
   // Running jobs move along so the interface looks alive.
   setInterval(() => {
@@ -742,6 +836,7 @@ export function createMockBackend(): Backend {
       channel: 'official',
       lastCrash: null,
       setupPending,
+      powerControl: true,
     }),
     finish_setup: () => {
       setupPending = false;
@@ -756,7 +851,12 @@ export function createMockBackend(): Backend {
       return settings;
     },
     reset_settings: () =>
-      (settings = { ...DEFAULT_SETTINGS, downloadDir: settings.downloadDir, onboarded: true }),
+      (settings = {
+        ...DEFAULT_SETTINGS,
+        downloadDir: settings.downloadDir,
+        proxy: settings.proxy,
+        onboarded: true,
+      }),
     check_proxy_url: ({ url }) =>
       /^(https?|socks5h?):\/\/[^/]+/.test(String(url)) ? null : 'invalid',
     check_connection: async ({ proxy }) => {
@@ -780,8 +880,9 @@ export function createMockBackend(): Backend {
       const seen = new Set<string>();
       return String(text)
         .split(/\s+/)
-        .filter((l) => /(pawchive\.pw|kemono\.(cr|su|party)|coomer\.(st|su|party))\//i.test(l))
+        .filter((l) => mentionsLink(l))
         .map((url) => {
+          if (!mentionsSite(url)) return { url, ref: { kind: 'share' } };
           const site = /kemono\./i.test(url) ? 'kemono' : /coomer\./i.test(url) ? 'coomer' : null;
           const qualify = (service: string) => (site ? `${service}@${site}` : service);
           const m = /\/([\w-]+)\/(?:user|server)\/([\w.-]+)(?:\/post\/([\w.-]+)|\/(\d+))?\/?$/.exec(
@@ -818,7 +919,9 @@ export function createMockBackend(): Backend {
           return { url, ref: { kind: 'other' } };
         })
         .filter((link) => {
-          const key = link.ref.kind === 'other' ? link.url : JSON.stringify(link.ref);
+          const key = ['other', 'share'].includes(link.ref.kind!)
+            ? link.url
+            : JSON.stringify(link.ref);
           if (seen.has(key)) return false;
           seen.add(key);
           return true;
@@ -834,6 +937,7 @@ export function createMockBackend(): Backend {
         known: post.files.slice(0, 2).map((f) => f.hash as string),
         favorite: false,
         mayHaveOlder: true,
+        downloadable: (post.links ?? []).filter((l) => mentionsLink(l)),
       } satisfies PostView;
     },
     get_older_posts: ({ postId }) => {
@@ -883,12 +987,14 @@ export function createMockBackend(): Backend {
         watched: watch.some(
           (w) => w.key === watchKey(String(service), String(creatorId), tag as string | null),
         ),
-        favorite: favorites.some((f) => f.key === `c:${creator.service}:${creator.id}`),
+        favorite: favorites.some(
+          (f) => f.key === `c:${watchKey(creator.service, creator.id, tag as string | null)}`,
+        ),
       };
     },
     get_linked_accounts: ({ creatorId }) =>
       creatorId === CREATORS[0]?.id ? CREATORS.slice(1, 2) : [],
-    search_creators: ({ query, service, sort }) => {
+    search_creators: ({ query, service, sort, offset, limit }) => {
       const q = String(query ?? '')
         .toLowerCase()
         .replace(/\s+/g, '');
@@ -903,12 +1009,36 @@ export function createMockBackend(): Backend {
         iconUrl: c.iconUrl,
       }));
       const hits = all
+        .filter((c) => !hidden.some((h) => h.service === c.service && h.creatorId === c.id))
         .filter((c) => !service || c.service === service)
         .filter((c) => !q || c.name.toLowerCase().replace(/\s+/g, '').includes(q) || c.id === q);
       if (sort === 'updated') hits.sort((a, b) => b.updated - a.updated);
       else if (sort === 'name') hits.sort((a, b) => a.name.localeCompare(b.name));
       else hits.sort((a, b) => b.favorited - a.favorited);
-      return { creators: hits, total: hits.length, size: 99304, fetchedAt: Date.now() - 3_600_000 };
+      const from = Number(offset ?? 0);
+      return {
+        creators: hits.slice(from, from + Number(limit ?? 60)),
+        total: hits.length,
+        size: 99304,
+        fetchedAt: Date.now() - 3_600_000,
+      };
+    },
+    list_hidden: () => hidden,
+    hide_creator: ({ service, creatorId, name }) => {
+      const same = (h: HiddenCreator) => h.service === service && h.creatorId === creatorId;
+      if (hidden.some(same)) return;
+      hidden = [
+        {
+          service: String(service),
+          creatorId: String(creatorId),
+          name: String(name),
+          at: Date.now(),
+        },
+        ...hidden,
+      ];
+    },
+    show_creator: ({ service, creatorId }) => {
+      hidden = hidden.filter((h) => h.service !== service || h.creatorId !== creatorId);
     },
     get_creator_posts: ({ creatorId, offset, query, tag }) => {
       const list = posts(String(creatorId)).filter(
@@ -923,6 +1053,12 @@ export function createMockBackend(): Backend {
         full: page.length === 50,
       };
     },
+    post_marks: ({ keys, hashes }) =>
+      ({
+        downloaded: (keys as string[]).filter((k) => marked.downloaded.has(k)),
+        seen: (keys as string[]).filter((k) => marked.seen.has(k)),
+        known: (hashes as string[]).filter((h) => marked.known.has(h)),
+      }) satisfies PostMarks,
     get_recent_posts: ({ offset, query }) => {
       const all = CREATORS.flatMap((c) => posts(c.id).slice(0, 20));
       const page = all.slice(Number(offset), Number(offset) + 50);
@@ -942,13 +1078,15 @@ export function createMockBackend(): Backend {
       const id = `j${Date.now()}`;
       queued.set(signature, id);
       const title =
-        r.kind === 'posts'
-          ? (r.title ?? 'Post')
-          : r.kind === 'refs'
-            ? (r.title ?? `${r.refs.length} posts`)
-            : r.kind === 'search'
-              ? `"${r.query}"`
-              : (CREATORS.find((c) => c.id === r.creatorId)?.name ?? r.creatorId);
+        r.kind === 'link'
+          ? (r.title ?? r.url)
+          : r.kind === 'posts'
+            ? (r.title ?? 'Post')
+            : r.kind === 'refs'
+              ? (r.title ?? `${r.refs.length} posts`)
+              : r.kind === 'search'
+                ? `"${r.query}"`
+                : (CREATORS.find((c) => c.id === r.creatorId)?.name ?? r.creatorId);
       jobs = [
         ...jobs,
         summary({
@@ -1044,27 +1182,57 @@ export function createMockBackend(): Backend {
       bridge = { ...bridge, code: '482917', codeExpiresAt: Date.now() + 120_000 };
       return bridge;
     },
+    library_kept: () => null,
     library_media: () => demoGallery(),
-    library_search: ({ query }) => {
-      const words = String(query).toLowerCase().split(/\s+/).filter(Boolean);
+    thumbnails_size: () => 48_000_000,
+    clear_thumbnails: () => undefined,
+    library_search: ({ query, tags }) => {
+      const words = fold(String(query)).split(/\s+/).filter(Boolean);
+      const stand = (tags ?? {}) as Record<string, string[]>;
       const has = (w: string) =>
         demoGallery()
           .posts.map((p) => p.key)
-          .filter((_, i) => demoWords(i).toLowerCase().includes(w));
+          .filter(
+            (_, i) =>
+              demoWords(i).toLowerCase().includes(w) ||
+              DEMO_SEEN[i]?.some((tag) => stand[w]?.includes(tag)),
+          );
       return { words, posts: words.map(has) };
     },
-    library_found_in: ({ query, posts }) => {
-      const words = String(query).toLowerCase().split(/\s+/).filter(Boolean);
+    library_found_in: ({ query, posts, tags: asked }) => {
+      const words = fold(String(query)).split(/\s+/).filter(Boolean);
       const has = (text: string) => words.some((w) => text.toLowerCase().includes(w));
       const all = demoGallery().posts;
       return Object.fromEntries(
         (posts as string[]).map((key) => {
-          const [tags, text] = DEMO_WORDS[all.findIndex((p) => p.key === key)] ?? [[], ''];
-          return [key, { tags: tags.filter(has), text: has(text) ? text : null }];
+          const i = all.findIndex((p) => p.key === key);
+          const [tags, text] = DEMO_WORDS[i] ?? [[], ''];
+          const seen = (DEMO_SEEN[i] ?? []).filter((tag) =>
+            (asked as string[] | undefined)?.includes(tag),
+          );
+          return [key, { tags: tags.filter(has), text: has(text) ? text : null, seen }];
         }),
       );
     },
     open_media: () => null,
+    addons_list: () => [DEMO_ADDON],
+    // Nothing is downloaded in a browser: tests answer with the states.
+    addon_get: () => {
+      throw new Error('demo-only');
+    },
+    addon_pause: () => undefined,
+    addon_set_on: () => undefined,
+    addon_remove: () => undefined,
+    addon_work_pause: () => undefined,
+    ai_tags: ({ ids }) => {
+      const posts = demoGallery().posts;
+      return Object.fromEntries(
+        (ids as string[]).map((id) => {
+          const i = posts.findIndex((p) => p.files.some((f) => f.hash === id));
+          return [id, DEMO_SEEN[i] ?? []];
+        }),
+      );
+    },
     bridge_cancel_pairing: () => {
       bridge = { ...bridge, code: null, codeExpiresAt: null };
       return bridge;
@@ -1376,6 +1544,72 @@ export function createMockBackend(): Backend {
       emit('jobs', jobs);
     },
     retry_item: () => undefined,
+    unpack_item: () => undefined,
+    stop_unpacking: () => undefined,
+    archive_passwords: () => [...passwords],
+    add_archive_password: ({ password }) => {
+      if (!passwords.includes(String(password))) passwords.push(String(password));
+    },
+    remove_archive_password: ({ password }) => {
+      passwords = passwords.filter((p) => p !== password);
+    },
+    unpack_find: () => {
+      unpack = { ...idle, phase: 'looking' };
+    },
+    unpack_status: () => {
+      if (unpack.phase === 'looking')
+        unpack = { ...idle, phase: 'ready', archives: demoArchives() };
+      else if (unpack.phase === 'working') {
+        const at = unpack.archives.find((a) => a.step === 'waiting' || a.step === 'unpacking');
+        if (!at) unpack = { ...unpack, phase: 'ready', done: 0, total: 0 };
+        else if (at.step === 'waiting') at.step = 'unpacking';
+        else {
+          at.step = at.locked && !unpackWith ? 'failed' : 'done';
+          at.why = at.step === 'failed' ? 'locked' : null;
+          at.unpacked = at.step === 'done';
+        }
+      }
+      return structuredClone(unpack);
+    },
+    unpack_start: ({ ids, password }) => {
+      unpackWith = Boolean(password) || passwords.length > 0;
+      for (const archive of unpack.archives)
+        if ((ids as number[]).includes(archive.id)) [archive.step, archive.why] = ['waiting', null];
+      unpack = { ...unpack, phase: 'working', done: 40_000_000, total: 120_000_000 };
+    },
+    unpack_stop: () => {
+      for (const archive of unpack.archives)
+        if (archive.step === 'waiting' || archive.step === 'unpacking') archive.step = 'listed';
+      unpack = { ...unpack, phase: 'ready' };
+    },
+    list_link: ({ url, password, passwords }) => {
+      const locked = String(url).includes('#P!');
+      const tries = [password, ...(passwords as string[])];
+      if (locked && !tries.includes('forest2026'))
+        throw password ? 'password-wrong' : 'password-needed';
+      // (Google Drive does not say the sizes beforehand.)
+      const drive = String(url).includes('drive.google.com');
+      return {
+        host: drive ? 'Google Drive' : 'Mega',
+        title: 'Forest layers',
+        files: DEMO_SHARE.map(({ id, name, size }) => ({
+          id,
+          name,
+          size: drive ? null : size,
+          wanted: !name.endsWith('.psd'),
+        })),
+        cut: false,
+        zipped: false,
+        opened: locked ? 'https://mega.nz/folder/demo#k' : null,
+      } satisfies LinkListing;
+    },
+    cancel_listing: () => undefined,
+    item_files: () => DEMO_SHARE,
+    skip_file: () => undefined,
+    retry_file: () => undefined,
+    unlock_item: ({ password }) => {
+      if (password !== 'forest2026') throw 'password-wrong';
+    },
     list_history: () => history,
     remove_history: () => undefined,
     clear_history: () => undefined,
@@ -1400,7 +1634,6 @@ export function createMockBackend(): Backend {
           name: String(name),
           addedAt: Date.now(),
           lastCheckedAt: null,
-          seenIds: [],
           newPosts: [],
           error: null,
           autoDownload: false,
@@ -1414,8 +1647,10 @@ export function createMockBackend(): Backend {
     set_watch_auto: ({ key, on }) => {
       watch = watch.map((w) => (w.key === key ? { ...w, autoDownload: Boolean(on) } : w));
     },
-    mark_watch_seen: ({ key }) => {
-      watch = watch.map((w) => (!key || w.key === key ? { ...w, newPosts: [] } : w));
+    mark_watch_seen: ({ key, ids }) => {
+      const gone = ids as string[] | null | undefined;
+      const left = (w: WatchEntry) => (gone ? w.newPosts.filter((p) => !gone.includes(p.id)) : []);
+      watch = watch.map((w) => (!key || w.key === key ? { ...w, newPosts: left(w) } : w));
       emit('watch', {
         newCount: watch.reduce((n, w) => n + w.newPosts.length, 0),
         checking: false,
@@ -1423,13 +1658,33 @@ export function createMockBackend(): Backend {
     },
     check_watch: () => ({ checked: watch.length, found: 0, failed: 0 }),
     queue_watch_new: () => 'w1',
+    queue_watch_all: ({ seen }) => Object.values(seen as Record<string, string[]>).flat().length,
+    mark_watch_seen_all: ({ seen }) => {
+      const gone = seen as Record<string, string[]>;
+      watch = watch.map((w) => ({
+        ...w,
+        newPosts: w.newPosts.filter((p) => !gone[w.key]?.includes(p.id)),
+      }));
+      emit('watch', {
+        newCount: watch.reduce((n, w) => n + w.newPosts.length, 0),
+        checking: false,
+      });
+    },
+    check_watch_since: () => ({ found: 0, more: false }),
     list_favorites: () => favorites,
     add_favorite: ({ input }) => {
-      const i = input as { service: string; creatorId: string; postId?: string; title: string };
+      const i = input as {
+        service: string;
+        creatorId: string;
+        postId?: string;
+        tag?: string | null;
+        title: string;
+      };
       const fav: Favorite = {
         key: i.postId
           ? `p:${i.service}:${i.creatorId}:${i.postId}`
-          : `c:${i.service}:${i.creatorId}`,
+          : `c:${watchKey(i.service, i.creatorId, i.tag)}`,
+        tag: i.postId ? null : (i.tag ?? null),
         kind: i.postId ? 'post' : 'creator',
         service: i.service,
         creatorId: i.creatorId,
@@ -1461,6 +1716,7 @@ export function createMockBackend(): Backend {
     clear_logs: () => undefined,
     export_logs: () => undefined,
     export_backup: () => ({ outside: 0, gone: 0 }),
+    peek_backup: () => ({ watch: 2, favorites: 3, history: 5, files: 40, found: 0, posts: 0 }),
     import_backup: () => ({ watch: 0, favorites: 0, history: 0, files: 0, found: 0, posts: 0 }),
     open_path: () => undefined,
     reveal_path: () => true,
@@ -1501,8 +1757,14 @@ export function createMockBackend(): Backend {
       await new Promise((r) => setTimeout(r, 40));
       await own?.wait;
       if (own?.fail) throw own.fail;
-      if (own && 'value' in own) return structuredClone(own.value) as T;
-      return (own?.patch ? { ...(handler(args) as object), ...own.patch } : handler(args)) as T;
+      const answer =
+        own && 'value' in own
+          ? structuredClone(own.value)
+          : own?.patch
+            ? { ...(handler(args) as object), ...own.patch }
+            : handler(args);
+      remember(command, answer);
+      return answer as T;
     },
     async listen<T>(event: string, handler: (payload: T) => void) {
       const set = listeners.get(event) ?? new Set();

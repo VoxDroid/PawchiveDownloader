@@ -1,0 +1,7 @@
+<resources>
+    <string name="webview_title">更新 %1$s</string>
+    <string name="webview_body">Pawchive Downloader 用 %1$s 顯示頁面，需要 %2$d 或更新的版本。這支手機的版本是 %3$s，所以應用程式有些部分會無法使用。請到 Play 商店更新它，再重新開啟應用程式。</string>
+    <string name="webview_too_old">Pawchive Downloader 用 %1$s 顯示頁面，需要 %2$d 或更新的版本。這支手機的版本是 %3$s，無法顯示這些頁面。請到 Play 商店更新它，再重新開啟應用程式。</string>
+    <string name="webview_update">更新</string>
+    <string name="webview_later">暫時不要</string>
+</resources>

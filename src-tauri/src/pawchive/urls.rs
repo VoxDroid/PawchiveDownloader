@@ -115,6 +115,15 @@ pub const PAGE_SIZE: u32 = 50;
 static SERVICE_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)^[a-z0-9_-]{2,32}$").unwrap());
 static ID_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[\w.-]{1,128}$").unwrap());
+/// Pages under a creator's address that are still about that creator.
+const CREATOR_PAGES: [&str; 6] = [
+    "announcements",
+    "links",
+    "linked_accounts",
+    "fancards",
+    "dms",
+    "tags",
+];
 static HASH_FILE_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)^([0-9a-f]{64})(?:\.([a-z0-9]{1,10}))?$").unwrap());
 
@@ -175,6 +184,9 @@ pub enum PageRef {
         site: Site,
     },
     Other,
+    /// A share on an outside host (Mega, Google Drive and the like), pasted
+    /// by itself.
+    Share,
 }
 
 fn parse_offset(value: Option<String>) -> u32 {
@@ -244,13 +256,17 @@ pub fn parse_page_url(input: &str) -> PageRef {
                 post_id: parts[4].clone(),
             };
         }
-        if parts.len() == 3 {
+        // (What a page under the creator's is searched or paged by is its own.)
+        let under = parts
+            .get(3)
+            .is_some_and(|p| CREATOR_PAGES.contains(&p.as_str()));
+        if parts.len() == 3 || under {
             return PageRef::Creator {
                 service,
                 creator_id: creator_id.clone(),
-                offset,
-                query,
-                tag,
+                offset: if under { 0 } else { offset },
+                query: query.filter(|_| !under),
+                tag: tag.filter(|_| !under),
             };
         }
         return PageRef::Other;
@@ -342,13 +358,38 @@ pub fn all_links(text: &str) -> Vec<(String, PageRef)> {
                     query.clone().unwrap_or_default()
                 )
             }
-            PageRef::Other => format!("o:{link}"),
+            PageRef::Other | PageRef::Share => format!("o:{link}"),
         };
         if seen.insert(key) {
             out.push((link.to_string(), parsed));
         }
     }
     out
+}
+
+/// The links the app can open in what was shared with it: of posts, creators,
+/// searches and lists of creators, and shares of the hosts it downloads from.
+/// One empty one when what was shared has no
+/// such link, so that the app can say so.
+pub fn shared_links(texts: &[String]) -> Vec<String> {
+    let lists_creators = |link: &str| {
+        let path = link.split(['?', '#']).next().unwrap_or(link);
+        path.trim_end_matches('/').ends_with("/artists")
+    };
+    let found = |text: &String| {
+        let links = all_links(text).into_iter();
+        let open = links
+            .filter(|(link, page)| *page != PageRef::Other || lists_creators(link))
+            .map(|(link, _)| link);
+        open.chain(crate::hosts::share_links(text))
+            .take(200)
+            .collect::<Vec<_>>()
+    };
+    let mut links: Vec<String> = texts.iter().flat_map(found).collect();
+    if links.is_empty() && !texts.is_empty() {
+        links.push(String::new());
+    }
+    links
 }
 
 /// Page URLs. Services may carry their site (`patreon@kemono`).
@@ -645,6 +686,57 @@ mod tests {
     }
 
     #[test]
+    fn pages_under_a_creator_open_the_creator() {
+        let creator = PageRef::Creator {
+            service: "patreon".into(),
+            creator_id: "1".into(),
+            offset: 0,
+            query: None,
+            tag: None,
+        };
+        for page in [
+            "announcements",
+            "links",
+            "links/new",
+            "linked_accounts",
+            "fancards",
+            "dms?o=50&q=cat&tag=x",
+            "tags",
+        ] {
+            let link = format!("https://pawchive.pw/patreon/user/1/{page}");
+            assert_eq!(parse_page_url(&link), creator, "{link}");
+        }
+    }
+
+    #[test]
+    fn what_is_shared_is_passed_on_or_said_to_hold_nothing() {
+        let shared = |texts: &[&str]| {
+            let texts: Vec<String> = texts.iter().map(|t| t.to_string()).collect();
+            shared_links(&texts)
+        };
+        assert_eq!(
+            shared(&[
+                "see pawchive.pw/patreon/user/1, and https://example.com/x",
+                "https://kemono.cr/artists/?q=cat",
+            ]),
+            [
+                "pawchive.pw/patreon/user/1",
+                "https://kemono.cr/artists/?q=cat"
+            ]
+        );
+        let mega = "https://mega.nz/folder/a#k";
+        assert_eq!(shared(&[&format!("look: {mega}")]), [mega]);
+        for other in [
+            "https://example.com/patreon/user/1",
+            "https://pawchive.pw/about",
+            "just words",
+        ] {
+            assert_eq!(shared(&[other]), [""], "{other}");
+        }
+        assert!(shared(&[]).is_empty());
+    }
+
+    #[test]
     fn extracts_unique_links_from_text() {
         let text = "see https://pawchive.pw/patreon/user/1 and (pawchive.pw/patreon/user/1/post/2).\n\
                     https://pawchive.pw/patreon/user/1\nhttps://kemono.cr/patreon/user/1\nhttps://pawchive.pw/about";
@@ -711,6 +803,8 @@ mod tests {
             server: Some("https://n1.pawchive.pw".into()),
             preview_only: None,
             temp_url: None,
+            temp_download_url: None,
+            deferred: None,
         };
         let p = Site::Pawchive;
         assert_eq!(

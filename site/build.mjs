@@ -347,7 +347,7 @@ function footer({ loc, c, page, root }) {
   ).join(' ');
   const pages = [
     [`${base}#features`, c.nav.features],
-    [`${base}#film`, c.nav.film],
+    ...(SHOW_FILM ? [[`${base}#film`, c.nav.film]] : []),
     [`${base}#demo`, c.nav.demo],
     [`${base}#layouts`, c.nav.layouts],
     [`${base}#looks`, c.nav.looks],
@@ -546,7 +546,7 @@ ${await art.mascot(l.id, 'mascot')}
 
   const H = (id, title, text) => found(loc, 'home', `#${id}`, title, text);
   H('layouts', c.layouts.title, LAYOUTS.map(([id]) => words(`layout.${id}`)).join(' · '));
-  H('film', c.film.title, c.film.lead);
+  if (SHOW_FILM) H('film', c.film.title, c.film.lead);
   H('start', c.steps.title, c.steps.items.map((x) => x.title).join(' · '));
   H('features', c.features.title, c.features.lead);
   for (const g of c.features.groups) {
@@ -584,6 +584,7 @@ ${await header({ loc, c, page, root, home: true })}
 <a class="btn big" href="#demo"><span>${esc(c.hero.demo)}</span></a>
 </div>
 <p class="note">${md(c.hero.note)} <a href="${REPO}">${esc(c.hero.source)}</a></p>
+<p class="note">${md(c.hero.sites)}</p>
 </div>
 <figure class="hero-art">
 <div class="cat" data-mascot>${await art.mascot('standard', 'mascot')}</div>
@@ -610,13 +611,17 @@ ${layoutShots}
 </div>
 </section>
 
-<section id="film" class="part on-frame" aria-labelledby="film-h">
+${
+  SHOW_FILM
+    ? `<section id="film" class="part on-frame" aria-labelledby="film-h">
 <div class="wrap">
 <h2 id="film-h">${md(c.film.title)}</h2>
 <p class="lead">${md(c.film.lead)}</p>
 <div class="film-grid">${film}</div>
 </div>
-</section>
+</section>`
+    : ''
+}
 
 <section class="part">
 <div class="wrap pitch">
@@ -949,7 +954,6 @@ async function comparePage(loc) {
   const k = c.comparePage;
   const tr = (s) => (loc.code === 'en' ? s : (k.t[s] ?? content.en.comparePage.t[s] ?? s));
   const date = longDate(loc, CHECKED);
-  const toolByCol = TOOLS.map((t) => t);
 
   const cell = (raw) => {
     const stand = /^\*\*.*\*\*$/.test(raw);
@@ -964,13 +968,16 @@ async function comparePage(loc) {
     if (/^Partly\b/.test(v)) return `<td class="p note${cls}"><i></i>${md(text)}</td>`;
     return `<td class="note${cls}">${md(text)}</td>`;
   };
-  const head = toolByCol
-    .map((t) =>
-      t.self
-        ? `<th scope="col" class="self">${esc(c.compare.thisApp)}</th>`
-        : `<th scope="col"><a href="${t.url}" rel="noopener">${esc(t.name)}</a></th>`,
-    )
-    .join('');
+  // Each table names its own programs: the Android one has others.
+  const links = [...TOOLS, ...COMPARISON.tools];
+  const tableHead = (names) =>
+    names
+      .map((name, i) =>
+        i === 0
+          ? `<th scope="col" class="self">${esc(c.compare.thisApp)}</th>`
+          : `<th scope="col"><a href="${links.find((t) => t.name === name).url}" rel="noopener">${esc(name)}</a></th>`,
+      )
+      .join('');
 
   const sections = COMPARISON.sections
     .map((sec) => {
@@ -988,7 +995,7 @@ async function comparePage(loc) {
 ${sec.lead.map((p) => `<p class="lead small">${md(tr(p))}</p>`).join('')}
 <div class="table-wrap" tabindex="0" role="region" aria-labelledby="${sec.id}-h">
 <table class="cmp">
-<thead><tr><td></td>${head}</tr></thead>
+<thead><tr><td></td>${tableHead(sec.head)}</tr></thead>
 <tbody>${sec.rows.map((r) => `<tr><th scope="row">${md(tr(r.label))}</th>${r.cells.map(cell).join('')}</tr>`).join('')}</tbody>
 </table>
 </div>
@@ -1332,6 +1339,9 @@ let VOICED = [];
 const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 
 let FILM = { ready: false, chapters: [] };
+/** Off until there is a new film: the one there was made with an older version
+ * and says things that are no longer so. */
+const SHOW_FILM = false;
 const STAMP = Date.now().toString(36);
 
 // ------------------------------------------------------------------ main
@@ -1376,8 +1386,12 @@ for (const f of readdirSync(join(SITE, 'static'))) {
   if (!/\.(css|js)$/.test(f))
     cpSync(join(SITE, 'static', f), join(DIST, 'assets', f), { recursive: true });
 }
-if (existsSync(mediaDir)) cpSync(mediaDir, join(DIST, 'media'), { recursive: true });
-if (FILM.ready) {
+if (existsSync(mediaDir))
+  cpSync(mediaDir, join(DIST, 'media'), {
+    recursive: true,
+    filter: (from) => SHOW_FILM || !from.startsWith(join(mediaDir, 'film')),
+  });
+if (SHOW_FILM && FILM.ready) {
   // Captions for the film in every language, from its cue times and each
   // language's film.cues.
   const stamp = (t) => {

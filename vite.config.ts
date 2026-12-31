@@ -55,8 +55,8 @@ const hoverOnly: PostcssPlugin = {
 
 /**
  * A Linux can be without a font for Japanese, Korean and Chinese, and names in
- * them were empty boxes there. Every other system has its own, so only the
- * Linux app carries one (4 MB).
+ * them were empty boxes there; so too for Thai, Arabic, Hebrew and Devanagari.
+ * Every other system has its own, so only the Linux app carries them (4.1 MB).
  */
 const cjkFont: Plugin = {
   name: 'cjk-font',

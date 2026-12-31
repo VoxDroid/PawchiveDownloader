@@ -50,7 +50,7 @@ test.describe('the start of Browse', () => {
     await page.goto('/?layout=standard');
     const way = (name: string) => page.locator('.ways button').filter({ hasText: name });
     await way('Find creators').click();
-    await expect(now(page)).toHaveText('Creators on Pawchive');
+    await expect(now(page)).toHaveText('Creators on all sites');
     await page.keyboard.press('Alt+ArrowLeft');
     await way('Recent posts').click();
     await expect(now(page)).toHaveText('Recent posts');
@@ -110,7 +110,7 @@ test.describe('the start of Browse', () => {
     await page.goto('/?layout=simple');
     const ways = page.locator('.ways button');
     await ways.filter({ hasText: 'Find creators' }).click();
-    await expect(page.getByText('Creators on Pawchive')).toBeVisible();
+    await expect(page.getByText('Creators on all sites')).toBeVisible();
     // The link field is at the start only, so its keys go there.
     await page.keyboard.press('Control+l');
     await expect(field(page)).toBeFocused();
@@ -140,7 +140,7 @@ test.describe('the link field', () => {
       await field(page).fill('');
       await expect(page.locator('.linkbar.invalid')).toHaveCount(0);
     }
-    await expect(page.getByText('That is not a Pawchive post').first()).toBeVisible();
+    await expect(page.getByText('That is not a link the app can open.').first()).toBeVisible();
     await expect(home(page)).toBeVisible();
   });
 
@@ -291,6 +291,49 @@ test('the trail and the mouse go back and forth through what was opened', async 
   await expect(now(page)).toHaveText('Moss and Marrow');
 });
 
+test('recent posts come back with their search and site, and give way to their address', async ({
+  page,
+}) => {
+  await page.goto('/?layout=standard');
+  await open(page, 'https://pawchive.pw/posts');
+  await expect(now(page)).toHaveText('Recent posts');
+  const list = page.locator('.view:not([hidden]) section.listing');
+  const search = list.getByRole('textbox', { name: 'Search all posts' });
+  const kemono = list.getByRole('radio', { name: 'Kemono' });
+  await kemono.click();
+  await search.fill('sketch');
+  await search.press('Enter');
+  await expect(now(page)).toHaveText('Posts matching "sketch"');
+  const searched = await field(page).inputValue();
+  await page.keyboard.press('Alt+ArrowLeft');
+  await expect(home(page)).toBeVisible();
+  await page.keyboard.press('Alt+ArrowRight');
+  await expect(now(page)).toHaveText('Posts matching "sketch"');
+  await expect(kemono).toBeChecked();
+  await expect(search).toHaveValue('sketch');
+  await expect(field(page)).toHaveValue(searched);
+  // The trail calls it by what it shows.
+  await openAll(page, POST);
+  await expect(page.locator('.trail button.crumb:not(.home)')).toHaveText(
+    'Posts matching "sketch"',
+  );
+  await page.keyboard.press('Alt+ArrowLeft');
+  // The plain address shows the posts without the search.
+  await open(page, 'https://pawchive.pw/posts');
+  await expect(now(page)).toHaveText('Recent posts');
+  await expect(search).toHaveValue('');
+  // With its search cleared, a page is the plain one too: the address of it
+  // stays there, though one further back shows the same.
+  await search.fill('fog');
+  await search.press('Enter');
+  await search.fill('');
+  await search.press('Enter');
+  await expect(now(page)).toHaveText('Recent posts');
+  const pages = await views(page).count();
+  await open(page, 'https://pawchive.pw/posts');
+  await expect(views(page)).toHaveCount(pages);
+});
+
 test('going back at once drops the link that was just being opened', async ({ page }) => {
   await page.goto('/?layout=standard');
   await openAll(page, CREATOR, OTHER);
@@ -328,6 +371,14 @@ test('pages without a name of their own are called by what they are', async ({ p
   await page.getByRole('button', { name: /^Find creators/ }).click();
   await open(page, CREATOR);
   await expect(page.locator('.trail')).toContainText('Find creators');
+});
+
+test('the address of a list of creators opens the search for that site', async ({ page }) => {
+  await page.goto('/?layout=standard');
+  await open(page, 'https://kemono.cr/artists?q=moss');
+  const search = page.locator('section.search');
+  await expect(search.getByRole('heading')).toHaveText('Creators matching "moss"');
+  await expect(search.getByRole('radio', { name: 'Kemono' })).toBeChecked();
 });
 
 test.describe('the batch', () => {
@@ -410,12 +461,12 @@ test.describe('the batch', () => {
 
   test('finds no links in other text, nor when they cannot be read', async ({ page }) => {
     await text(page).fill('nothing here');
-    await expect(dialog(page)).toContainText('No Pawchive links found yet');
+    await expect(dialog(page)).toContainText('No links found yet');
     await text(page).fill(CREATOR);
     await expect(queue(page)).toBeEnabled();
     await answer(page, { parse_links: { fail: 'busy' } });
     await text(page).fill(OTHER);
-    await expect(dialog(page)).toContainText('No Pawchive links found yet');
+    await expect(dialog(page)).toContainText('No links found yet');
   });
 });
 
@@ -626,4 +677,204 @@ test("a phone's paste and queue buttons can be seen on every page", async ({ pag
       await expect.poll(() => contrast(drawn), `${name} on ${address}`).toBeGreaterThanOrEqual(3);
     }
   }
+});
+
+test.describe('a shared link pasted by itself', () => {
+  const SHARE = 'https://mega.nz/folder/demo#k';
+  const view = (page: Page) => page.locator('.view:not([hidden])');
+  const chosen = (page: Page, count: number) =>
+    expect(view(page).getByText(`${count} of 5 selected`)).toBeVisible();
+  const download = (page: Page) => view(page).getByRole('button', { name: /^Download \d/ });
+  const last = async (page: Page) => (await calls(page, 'create_job')).at(-1);
+
+  test.beforeEach(async ({ page }) => {
+    await page.addInitScript(() => {
+      const w = window as unknown as { opened: string[] };
+      w.opened = [];
+      window.open = (url) => (w.opened.push(String(url)), null);
+    });
+    await page.goto('/?layout=standard');
+  });
+
+  test('shows its files with sizes, to pick and download', async ({ page }) => {
+    await open(page, SHARE);
+    await expect(now(page)).toHaveText('Forest layers');
+    // What the filters leave out is not ticked, and says so.
+    await chosen(page, 4);
+    const layers = view(page).getByRole('checkbox', { name: /forest-layers/ });
+    await expect(layers).not.toBeChecked();
+    await expect(view(page).getByText('Left out by your filters')).toBeVisible();
+    await expect(view(page).getByText('89.6 MB')).toBeVisible();
+    await download(page).click();
+    await expect(page.locator('.toast')).toContainText('Queued the files behind the link');
+    expect(await last(page)).toEqual({
+      request: {
+        kind: 'link',
+        url: SHARE,
+        title: 'Forest layers',
+        options: { skipDownloaded: true },
+      },
+    });
+    // Picked by hand, the choice goes along, and where to save it.
+    await layers.press('Space');
+    await chosen(page, 5);
+    await view(page).getByRole('checkbox', { name: /notes/ }).click();
+    await pick(page, 'D:\\Sets');
+    await view(page).getByRole('button', { name: 'Save this download somewhere else' }).click();
+    await expect(view(page).getByRole('button', { name: 'D:\\Sets' })).toBeVisible();
+    // A folder dialog closed without a choice keeps the one there is.
+    await pick(page, '');
+    await view(page).getByRole('button', { name: 'D:\\Sets' }).click();
+    await download(page).click();
+    await expect
+      .poll(() => last(page))
+      .toMatchObject({
+        request: {
+          options: { linkFiles: ['f0', 'f1', 'f2', 'f3'], downloadDir: 'D:\\Sets' },
+        },
+      });
+    await view(page).getByRole('button', { name: 'Select none' }).click();
+    await chosen(page, 0);
+    await expect(download(page)).toBeDisabled();
+    await view(page).getByRole('button', { name: 'Select all' }).click();
+    await chosen(page, 5);
+    await view(page).getByRole('button', { name: 'Open in your browser' }).click();
+    expect(await page.evaluate(() => (window as unknown as { opened: string[] }).opened)).toEqual([
+      SHARE,
+    ]);
+  });
+
+  test('says what could not be listed, and what was not', async ({ page }) => {
+    const listing = (patch: object) => ({
+      list_link: {
+        value: {
+          host: 'Dropbox',
+          title: null,
+          files: [],
+          cut: false,
+          zipped: false,
+          opened: null,
+          ...patch,
+        },
+      },
+    });
+    await answer(page, { list_link: { fail: 'link-gone' } });
+    await open(page, SHARE);
+    await expect(view(page)).toContainText('Could not list the files');
+    await expect(view(page)).toContainText('The file or folder is gone or private.');
+    await answer(page, listing({}));
+    await view(page).getByRole('button', { name: 'Retry' }).click();
+    await expect(view(page)).toContainText('There is nothing to download here');
+    await expect(now(page)).toHaveText('Shared link');
+    const files = [{ id: 'a', name: '', size: null, wanted: true }];
+    await answer(page, listing({ files, cut: true, zipped: true }));
+    await open(page, 'https://drive.google.com/drive/folders/1AbCdEfGhIjK');
+    await expect(view(page)).toContainText('Not all files could be listed');
+    await expect(view(page)).toContainText('Dropbox sends a folder as one ZIP');
+    await expect(view(page).getByRole('checkbox')).toHaveAccessibleName(
+      'Name known when it downloads',
+    );
+    // Without a title and sizes nothing is made up.
+    await download(page).click();
+    await expect.poll(() => last(page)).toMatchObject({ request: { title: null } });
+    await expect(view(page)).not.toContainText('Google Drive does not say');
+    await answer(page, listing({ host: 'Google Drive', files }));
+    await open(page, 'https://drive.google.com/drive/folders/2AbCdEfGhIjK');
+    await expect(view(page)).toContainText('Google Drive does not say how large its files are');
+  });
+
+  test('a locked link asks for its password', async ({ page }) => {
+    await open(page, 'https://mega.nz/#P!demo');
+    await expect(view(page)).toContainText('This link is locked with a password.');
+    const unlock = view(page).getByRole('button', { name: 'Unlock' });
+    const password = view(page).getByLabel('Password', { exact: true });
+    await expect(unlock).toBeDisabled();
+    await password.press('Enter');
+    await password.fill('wrong');
+    await unlock.click();
+    await expect(view(page).getByRole('alert')).toHaveText('That password does not open the link.');
+    await password.fill('forest2026');
+    await password.press('Enter');
+    await chosen(page, 4);
+    await download(page).click();
+    await expect
+      .poll(() => last(page))
+      .toMatchObject({ request: { options: { openedLink: SHARE } } });
+    // The password itself goes with the question only.
+    expect(JSON.stringify(await calls(page, 'create_job'))).not.toContain('forest2026');
+  });
+
+  test('is opened by a paste, and counted among many', async ({ page }) => {
+    await expect(home(page)).toBeVisible();
+    expect(await pasteOn(page, 'main', `look: ${SHARE}`)).toBe(true);
+    await expect(now(page)).toHaveText('Forest layers');
+    await page.keyboard.press('Alt+ArrowLeft');
+    expect(await pasteOn(page, '.linkbar input', SHARE)).toBe(true);
+    await expect(now(page)).toHaveText('Forest layers');
+    await open(page, `${CREATOR} ${SHARE}`);
+    await expect(dialog(page)).toContainText('1 shared link');
+    await expect(dialog(page).getByRole('button', { name: 'Queue 2 links' })).toBeEnabled();
+  });
+});
+
+test.describe('a very large download', () => {
+  const CREATOR = 'https://pawchive.pw/patreon/user/48151623';
+  const asked = (page: Page) => page.getByRole('dialog', { name: 'A very large download' });
+
+  test('of a whole creator is asked about, with its number of posts', async ({ page }) => {
+    const creator = {
+      id: '48151623',
+      service: 'patreon',
+      name: 'Aster Vale',
+      publicId: null,
+      url: CREATOR,
+      iconUrl: '',
+      bannerUrl: '',
+      updated: null,
+      postCount: 900,
+    };
+    await answer(page, { get_creator: { value: { creator, watched: false, favorite: false } } });
+    await page.goto('/?layout=standard');
+    await page.locator('.linkbar input').fill(CREATOR);
+    await page.locator('.linkbar input').press('Enter');
+    const all = page.getByRole('button', { name: /^Download all/ });
+    await all.click();
+    await expect(asked(page)).toContainText('This would download 900 posts.');
+    await expect(asked(page)).toContainText('only while it downloads');
+    await asked(page).getByRole('button', { name: 'Cancel' }).click();
+    await expect(asked(page)).toHaveCount(0);
+    expect(await calls(page, 'create_job')).toEqual([]);
+    await all.click();
+    await asked(page).getByRole('button', { name: 'Download' }).click();
+    await expect.poll(() => calls(page, 'create_job')).toHaveLength(1);
+  });
+
+  test('of a shared folder is asked about, with its size', async ({ page }) => {
+    const files = [{ id: 'a', name: 'all.zip', size: 6 * 1024 ** 3, wanted: true }];
+    const share = { host: 'Mega', title: 'All', files, cut: false, zipped: false, opened: null };
+    await answer(page, { list_link: { value: share } });
+    await page.goto('/?layout=standard');
+    await page.locator('.linkbar input').fill('https://mega.nz/folder/demo#k');
+    await page.locator('.linkbar input').press('Enter');
+    await page.getByRole('button', { name: 'Download 1 file' }).click();
+    await expect(asked(page)).toContainText('6.00 GB');
+    await asked(page).getByRole('button', { name: 'Cancel' }).click();
+    expect(await calls(page, 'create_job')).toEqual([]);
+  });
+
+  test('of many creators at once is asked about', async ({ page }) => {
+    await page.goto('/?layout=standard');
+    await page.keyboard.press('Control+Shift+b');
+    const batch = page.getByRole('dialog', { name: 'Queue many links' });
+    const links = Array.from({ length: 12 }, (_, i) => `https://pawchive.pw/patreon/user/${i + 1}`);
+    await batch.getByRole('textbox').fill(links.join('\n'));
+    const queue = batch.getByRole('button', { name: /^Queue 12/ });
+    await queue.click();
+    await expect(asked(page)).toContainText('12 whole creators');
+    await asked(page).getByRole('button', { name: 'Cancel' }).click();
+    expect(await calls(page, 'queue_links')).toEqual([]);
+    await queue.click();
+    await asked(page).getByRole('button', { name: 'Download' }).click();
+    await expect.poll(() => calls(page, 'queue_links')).toHaveLength(1);
+  });
 });

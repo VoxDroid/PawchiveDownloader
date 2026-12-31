@@ -1,0 +1,7 @@
+<resources>
+    <string name="webview_title">อัปเดต %1$s</string>
+    <string name="webview_body">Pawchive Downloader ใช้ %1$s แสดงหน้าจอ และต้องใช้เวอร์ชัน %2$d ขึ้นไป โทรศัพท์เครื่องนี้มีเวอร์ชัน %3$s แอปบางส่วนจึงจะใช้งานไม่ได้ ให้อัปเดตจาก Play Store แล้วเปิดแอปอีกครั้ง</string>
+    <string name="webview_too_old">Pawchive Downloader ใช้ %1$s แสดงหน้าจอ และต้องใช้เวอร์ชัน %2$d ขึ้นไป โทรศัพท์เครื่องนี้มีเวอร์ชัน %3$s ซึ่งแสดงหน้าจอของแอปไม่ได้ ให้อัปเดตจาก Play Store แล้วเปิดแอปอีกครั้ง</string>
+    <string name="webview_update">อัปเดต</string>
+    <string name="webview_later">ไว้ทีหลัง</string>
+</resources>

@@ -4,6 +4,7 @@
 #[macro_use]
 mod seam;
 
+pub mod addons;
 #[cfg(target_os = "android")]
 pub mod android;
 pub mod app;
@@ -12,11 +13,13 @@ pub mod commands;
 pub mod core;
 pub mod gallery;
 pub mod health;
+pub mod hidden;
 pub mod hosts;
 pub mod index;
 pub mod inside;
 pub mod jobs;
 pub mod library;
+pub mod listing;
 pub mod logs;
 pub mod moving;
 pub mod naming;
@@ -27,6 +30,7 @@ pub mod pdf;
 pub mod power;
 pub mod settings;
 pub mod store;
+pub mod unpack;
 pub mod updates;
 pub mod watch;
 pub mod window;
@@ -154,7 +158,9 @@ pub fn run() {
             let (data_dir, log_dir) = folders(&handle, portable.as_deref())?;
             install_crash_reporter(log_dir.clone());
             let origin = test_origin(cfg!(debug_assertions));
-            let core = open_core(data_dir, &log_dir, origin)
+            let local = handle.path().app_local_data_dir().ok();
+            let addons = addons_folder(local, portable.as_deref(), &data_dir);
+            let core = open_core(data_dir, &log_dir, addons, origin)
                 .map_err(Box::<dyn std::error::Error>::from)?;
             wire(&handle, &core);
             {
@@ -162,6 +168,7 @@ pub fn run() {
                 tauri::async_runtime::spawn(async move { core.start() });
             }
             app::spawn_live_updates(handle.clone(), Arc::clone(&core));
+            app::spawn_update_checks(handle.clone(), Arc::clone(&core), updates::TICK);
             #[cfg(target_os = "android")]
             {
                 android::spawn_service_driver(handle.clone(), Arc::clone(&core));
@@ -180,21 +187,29 @@ pub fn run() {
                         window::start_small(&w);
                     }
                 }
-                app::spawn_clipboard_watch(handle.clone(), Arc::clone(&core));
-                let start_hidden = minimized_arg || core.settings().start_minimized;
-                if !start_hidden {
-                    // The interface shows the window after its first paint;
-                    // this is the fallback should that never happen.
-                    let h = handle.clone();
-                    tauri::async_runtime::spawn(async move {
-                        tokio::time::sleep(std::time::Duration::from_secs(4)).await;
-                        if let Some(w) = h.get_webview_window("main") {
-                            if !w.is_visible().unwrap_or(true) {
-                                app::show_main(&h);
-                            }
-                        }
-                    });
+                if let Some(w) = handle.get_webview_window("main") {
+                    let size = core.settings().text_size;
+                    window::show_at(&w, size, size);
                 }
+                app::spawn_clipboard_watch(handle.clone(), Arc::clone(&core));
+                // (A development build never touches the real entry.)
+                if !cfg!(debug_assertions) {
+                    app::sync_autostart(&handle, &core);
+                }
+                let start_hidden = minimized_arg || core.settings().start_minimized;
+                // The interface shows the window after its first paint; this
+                // is the fallback should that never happen, and should there
+                // be no tray to wait in. (At sign-in a tray takes a moment.)
+                let h = handle.clone();
+                tauri::async_runtime::spawn(async move {
+                    tokio::time::sleep(std::time::Duration::from_secs(4)).await;
+                    let waits = app::waits_in_tray(start_hidden);
+                    if let (false, Some(w)) = (waits, h.get_webview_window("main")) {
+                        if !w.is_visible().unwrap_or(true) {
+                            app::show_main(&h);
+                        }
+                    }
+                });
             }
             #[cfg(mobile)]
             let _ = minimized_arg;
@@ -276,19 +291,31 @@ fn handler<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync
         commands::set_watch_options,
         commands::export_backup,
         commands::bridge_status,
+        commands::library_kept,
         commands::library_media,
+        commands::thumbnails_size,
+        commands::clear_thumbnails,
         commands::library_search,
         commands::library_found_in,
         commands::open_media,
         commands::check_media,
+        commands::addons_list,
+        commands::addon_get,
+        commands::addon_pause,
+        commands::addon_set_on,
+        commands::addon_remove,
+        commands::addon_work_pause,
+        commands::ai_tags,
         commands::bridge_pair,
         commands::bridge_cancel_pairing,
         commands::bridge_revoke,
+        commands::peek_backup,
         commands::import_backup,
         commands::set_when_done,
         commands::cancel_when_done,
         commands::get_creator_posts,
         commands::get_recent_posts,
+        commands::post_marks,
         commands::create_job,
         commands::queue_links,
         commands::list_jobs,
@@ -297,6 +324,21 @@ fn handler<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync
         commands::jobs_action_all,
         commands::clear_finished,
         commands::retry_item,
+        commands::list_link,
+        commands::item_files,
+        commands::skip_file,
+        commands::retry_file,
+        commands::unlock_item,
+        commands::unpack_item,
+        commands::stop_unpacking,
+        commands::archive_passwords,
+        commands::add_archive_password,
+        commands::remove_archive_password,
+        commands::unpack_find,
+        commands::unpack_status,
+        commands::unpack_start,
+        commands::unpack_stop,
+        commands::cancel_listing,
         commands::list_history,
         commands::remove_history,
         commands::clear_history,
@@ -308,6 +350,9 @@ fn handler<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync
         commands::remove_watch,
         commands::set_watch_auto,
         commands::mark_watch_seen,
+        commands::mark_watch_seen_all,
+        commands::queue_watch_all,
+        commands::check_watch_since,
         commands::check_watch,
         commands::queue_watch_new,
         commands::list_favorites,
@@ -317,6 +362,9 @@ fn handler<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync
         commands::queue_favorites,
         commands::export_favorites,
         commands::import_favorites,
+        commands::list_hidden,
+        commands::hide_creator,
+        commands::show_creator,
         commands::get_logs,
         commands::clear_logs,
         commands::export_logs,
@@ -354,6 +402,12 @@ fn test_origin(development: bool) -> Option<String> {
 
 /// Leaving, however it happens, stops the downloads in good order.
 fn on_run_event<R: Runtime>(app: &tauri::AppHandle<R>, event: &tauri::RunEvent) {
+    // A click on the Dock icon, or the app opened again: macOS asks the
+    // running one for its window, which may be hidden in the menu bar.
+    #[cfg(target_os = "macos")]
+    if matches!(event, tauri::RunEvent::Reopen { .. }) {
+        app::show_main(app);
+    }
     if matches!(
         event,
         tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit
@@ -391,6 +445,13 @@ fn folders<R: Runtime>(
     })
 }
 
+/// Where add-ons go: with the program in portable mode, else in the folder
+/// the system does not copy from computer to computer, as they are large.
+fn addons_folder(local: Option<PathBuf>, portable: Option<&Path>, data_dir: &Path) -> PathBuf {
+    let local = local.filter(|_| portable.is_none());
+    local.as_deref().unwrap_or(data_dir).join("addons")
+}
+
 /// Where the system keeps logs, else a folder next to the library.
 fn log_folder(system: Option<PathBuf>, data_dir: &Path) -> PathBuf {
     system.unwrap_or_else(|| data_dir.join("logs"))
@@ -399,8 +460,10 @@ fn log_folder(system: Option<PathBuf>, data_dir: &Path) -> PathBuf {
 fn open_core(
     data_dir: PathBuf,
     log_dir: &Path,
+    addons_dir: PathBuf,
     origin: Option<String>,
 ) -> Result<Arc<Core>, String> {
+    let real = origin.is_none();
     let core = Core::new(CoreOptions {
         data_dir,
         log_file: Some(core::log_file_in(log_dir)),
@@ -408,6 +471,8 @@ fn open_core(
         in_memory: false,
         fast_timing: false,
     })?;
+    core.addons.set_dir(addons_dir);
+    core.addons.use_real_address(real);
     core.log.info(format!(
         "Pawchive Downloader {} started",
         env!("CARGO_PKG_VERSION")
@@ -427,11 +492,7 @@ fn wire<R: Runtime>(handle: &tauri::AppHandle<R>, core: &Arc<Core>) {
     core.watcher.set_on_change(Arc::new(move |count| {
         let checking = watch_handle
             .try_state::<Arc<Core>>()
-            .map(|c| {
-                c.watcher
-                    .checking
-                    .load(std::sync::atomic::Ordering::Relaxed)
-            })
+            .map(|c| c.watcher.is_checking())
             .unwrap_or(false);
         app::emit(
             &watch_handle,
@@ -439,19 +500,29 @@ fn wire<R: Runtime>(handle: &tauri::AppHandle<R>, core: &Arc<Core>) {
             &serde_json::json!({ "newCount": count, "checking": checking }),
         );
     }));
+    let lists_handle = handle.clone();
+    core.set_on_lists(Arc::new(move || app::emit(&lists_handle, "lists", &())));
     let queue_handle = handle.clone();
     core.set_on_queue(Arc::new(move |status| {
         app::emit(&queue_handle, "queue", &status);
     }));
+    let addons_handle = handle.clone();
+    let words_handle = handle.clone();
+    core.addons.listen(
+        move |list| app::emit(&addons_handle, "addons", &list),
+        move || app::emit(&words_handle, "library-words", &()),
+    );
     let quit_handle = handle.clone();
     core.set_on_quit(Arc::new(move || app::quit(&quit_handle)));
     let notify_handle = handle.clone();
     core.watcher.set_notify(Arc::new(move |count, names| {
         if let Some(core) = notify_handle.try_state::<Arc<Core>>() {
             let (title, body) = app::new_posts_text(&core, count, &names);
-            app::notify(&notify_handle, &title, &body);
+            app::notify_new_posts(&notify_handle, &title, &body);
         }
     }));
+    #[cfg(desktop)]
+    app::watch_notification_clicks(handle);
     // Tasks can be started from any thread (menus, commands), so the
     // engine gets the runtime up front.
     let tauri::async_runtime::RuntimeHandle::Tokio(runtime) = tauri::async_runtime::handle();
@@ -496,7 +567,8 @@ fn install_crash_reporter(dir: std::path::PathBuf) {
         );
         let _ = std::fs::create_dir_all(&dir);
         let _ = std::fs::write(
-            dir.join(format!("crash-{}.txt", now.format("%Y%m%d-%H%M%S"))),
+            // (To the millisecond: two tasks can fail at once.)
+            dir.join(format!("crash-{}.txt", now.format("%Y%m%d-%H%M%S-%3f"))),
             text,
         );
         default_hook(info);
@@ -911,6 +983,16 @@ mod tests {
     }
 
     #[test]
+    fn add_ons_go_to_the_local_folder_and_with_a_portable_program() {
+        let data = Path::new("data");
+        let local = || Some(PathBuf::from("local"));
+        let at = |folder: &str| Path::new(folder).join("addons");
+        assert_eq!(addons_folder(local(), None, data), at("local"));
+        assert_eq!(addons_folder(local(), Some(data), data), at("data"));
+        assert_eq!(addons_folder(None, None, data), at("data"));
+    }
+
+    #[test]
     fn a_system_without_a_log_folder_logs_next_to_the_library() {
         let data = Path::new("data");
         assert_eq!(log_folder(None, data), data.join("logs"));
@@ -924,7 +1006,8 @@ mod tests {
         // A file where the library's folder belongs.
         std::fs::write(&data, "").unwrap();
         let logs = dir.path().join("logs");
-        let error = open_core(data, &logs, Some("http://127.0.0.1:9".into()))
+        let addons = dir.path().join("addons");
+        let error = open_core(data, &logs, addons, Some("http://127.0.0.1:9".into()))
             .err()
             .expect("no library, no start");
         assert!(!error.is_empty());
@@ -940,7 +1023,9 @@ mod tests {
             .set("settings", &json!({ "proxy": { "mode": "none" } }))
             .unwrap();
         let logs = dir.path().join("logs");
-        let core = open_core(data.clone(), &logs, Some("http://127.0.0.1:9".into())).unwrap();
+        let addons = dir.path().join("local/addons");
+        let origin = Some("http://127.0.0.1:9".into());
+        let core = open_core(data.clone(), &logs, addons, origin).unwrap();
         assert_eq!(core.data_dir, data);
         let text = std::fs::read_to_string(core::log_file_in(&logs)).unwrap();
         assert!(text.contains(concat!(
@@ -959,6 +1044,7 @@ mod tests {
         let logs = events(&app, "log");
         let queue = events(&app, "queue");
         let watch = events(&app, "watch");
+        let lists = events(&app, "lists");
         wire(app.handle(), &core);
         assert!(app.try_state::<Arc<Core>>().is_some(), "for the commands");
 
@@ -966,6 +1052,8 @@ mod tests {
         assert_eq!(logs.try_recv().unwrap()["message"], "hello window");
         core.set_when_done(power::WhenDone::Quit);
         assert_eq!(queue.try_recv().unwrap()["whenDone"], "quit");
+        core.lists_changed();
+        assert_eq!(lists.try_recv().unwrap(), serde_json::Value::Null);
         core.watcher.add("patreon", "7", None, "Aster").unwrap();
         assert_eq!(
             watch.try_recv().unwrap(),

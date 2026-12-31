@@ -4,7 +4,12 @@
 //! for people who build it themselves). It never downloads or installs
 //! anything.
 
+use std::future::Future;
+use std::time::{Duration, Instant};
+
+use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
+use tokio_util::sync::CancellationToken;
 
 /// Published releases only: a version is tagged before its builds are made
 /// and its release is published, and the app must not announce it before
@@ -13,6 +18,11 @@ pub const RELEASES_API: &str =
     "https://api.github.com/repos/VoxDroid/PawchiveDownloader/releases?per_page=30";
 pub const LATEST_RELEASE_API: &str =
     "https://api.github.com/repos/VoxDroid/PawchiveDownloader/releases/latest";
+/// While the app runs, a newer version is looked for this often.
+pub const EVERY: Duration = Duration::from_secs(12 * 60 * 60);
+/// How often it is asked whether a look is due: a look that got no answer is
+/// tried again after this.
+pub const TICK: Duration = Duration::from_secs(60 * 60);
 pub const SOURCE_PAGE: &str = "https://github.com/VoxDroid/PawchiveDownloader";
 pub const KOFI_PAGE: &str = "https://ko-fi.com/izeno";
 
@@ -90,6 +100,47 @@ pub fn evaluate(current: &str, body: &str) -> UpdateInfo {
     info
 }
 
+/// When a look for a newer version last got an answer.
+#[derive(Default)]
+pub struct Looked(Mutex<Option<Instant>>);
+
+impl Looked {
+    /// Takes note of a look, unless it got no answer.
+    pub fn note(&self, info: &UpdateInfo) {
+        // (No release yet is an answer, too.)
+        if matches!(info.error.as_deref(), None | Some("no-release")) {
+            *self.0.lock() = Some(Instant::now());
+        }
+    }
+
+    fn due(&self, every: Duration) -> bool {
+        self.0.lock().is_none_or(|at| at.elapsed() >= every)
+    }
+}
+
+/// Looks whenever one is due, from the first `tick` on: the window looks by
+/// itself when it opens. Ends with `stop`.
+pub async fn keep_looking<F: Future<Output = UpdateInfo>>(
+    looked: &Looked,
+    (tick, every): (Duration, Duration),
+    stop: &CancellationToken,
+    wanted: impl Fn() -> bool,
+    look: impl Fn() -> F,
+    found: impl Fn(UpdateInfo),
+) {
+    loop {
+        tokio::select! {
+            _ = tokio::time::sleep(tick) => {}
+            _ = stop.cancelled() => return,
+        }
+        if wanted() && looked.due(every) {
+            let info = look().await;
+            looked.note(&info);
+            found(info);
+        }
+    }
+}
+
 pub async fn check(http: &reqwest::Client) -> UpdateInfo {
     check_at(http, RELEASES_API, LATEST_RELEASE_API).await
 }
@@ -143,6 +194,7 @@ async fn check_at(http: &reqwest::Client, releases: &str, latest: &str) -> Updat
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::RefCell;
 
     #[test]
     fn picks_the_newest_published_release() {
@@ -165,6 +217,48 @@ mod tests {
 
     use wiremock::matchers::{header, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    #[tokio::test]
+    async fn looks_again_while_the_app_runs() {
+        use std::cell::Cell;
+        let looked = Looked::default();
+        let stop = CancellationToken::new();
+        let (asked, looks, wanted) = (Cell::new(0), Cell::new(0), Cell::new(false));
+        let answers = RefCell::new(Vec::new());
+        let pace = (Duration::from_millis(1), Duration::from_millis(30));
+        keep_looking(
+            &looked,
+            pace,
+            &stop,
+            || {
+                asked.set(asked.get() + 1);
+                // Switched off at first: nothing is looked up.
+                wanted.set(asked.get() > 2);
+                wanted.get()
+            },
+            || {
+                looks.set(looks.get() + 1);
+                // The first look gets no answer.
+                let error = (looks.get() == 1).then(|| "could not connect".to_string());
+                let info = UpdateInfo {
+                    error,
+                    ..base("1.0.0")
+                };
+                async move { info }
+            },
+            |info| {
+                answers.borrow_mut().push(info.error.is_some());
+                if looks.get() == 3 {
+                    stop.cancel();
+                }
+            },
+        )
+        .await;
+        // A failed look is tried again at the next tick, a good one only
+        // when the time has passed.
+        assert_eq!(*answers.borrow(), [true, false, false]);
+        assert!(asked.get() > 5, "asked often: {}", asked.get());
+    }
 
     #[test]
     fn only_release_builds_call_themselves_official() {

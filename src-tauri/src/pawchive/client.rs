@@ -163,7 +163,16 @@ pub(crate) async fn read_capped(
 tokio::task_local! {
     /// Set while a person waits on the answer (the browse pages).
     static INTERACTIVE: bool;
+    /// Set for work nobody waits on, which lets others ask first.
+    static BACKGROUND: ();
 }
+
+/// While downloads or pages ask too, work in the background gets one turn in
+/// this many.
+const BACKGROUND_SHARE: u32 = 10;
+/// The others count as asking for this many intervals after their last turn
+/// (a download works on an answer before it asks again).
+const STILL_ASKING: u32 = 3;
 
 /// Runs requests a person is waiting on: without a connection they fail after
 /// one quick retry, so the page can say so, instead of waiting for the network
@@ -174,6 +183,12 @@ pub async fn interactive<F: std::future::Future>(f: F) -> F::Output {
 
 fn is_interactive() -> bool {
     INTERACTIVE.try_with(|v| *v).unwrap_or(false)
+}
+
+/// Runs requests that can wait (a check of the watchlist): while downloads and
+/// pages ask the sites too, they go first.
+pub async fn background<F: std::future::Future>(f: F) -> F::Output {
+    BACKGROUND.scope((), f).await
 }
 
 pub type RetryHook = Arc<dyn Fn(&str, u32, Duration, &str) + Send + Sync>;
@@ -189,6 +204,11 @@ pub struct PawchiveClient {
     max_body: usize,
     min_interval: Mutex<Duration>,
     next_call_at: tokio::sync::Mutex<Instant>,
+    /// When a request that others wait for last asked for its turn, and when
+    /// one from the background last had one.
+    turns: Mutex<(Option<Instant>, Option<Instant>)>,
+    /// One request from the background waits for a turn at a time.
+    background_turn: tokio::sync::Mutex<()>,
     on_retry: Option<RetryHook>,
     /// When each site last answered an API request.
     site_ok: Mutex<std::collections::HashMap<String, String>>,
@@ -288,6 +308,25 @@ impl PawchiveClient {
         self.media_down.lock().clear();
     }
 
+    /// A connection for `url` failed although its site answers: remembers the
+    /// media server that did not, the one the site sent the request on to if
+    /// it did, and returns its host. None when that is the very host that just
+    /// answered, which is no server to skip: every file of the site has it.
+    pub fn media_server_failed(
+        &self,
+        url: &str,
+        sent_to: Option<url::Url>,
+        for_how_long: Duration,
+    ) -> Option<String> {
+        let server = sent_to.map_or_else(|| url.to_string(), String::from);
+        let asked = self.site_ok.lock().get(&site_key(url)).cloned();
+        if asked.is_some_and(|home| host_key(&home) == host_key(&self.target(&server))) {
+            return None;
+        }
+        self.mark_media_down(&server, for_how_long);
+        Some(host_key(&server))
+    }
+
     /// Remembers that the media server behind `url` is not answering, so
     /// other files skip the connection timeout for a while. Keyed by host:
     /// thumbnails come from another host of the same site and still work.
@@ -335,6 +374,8 @@ impl PawchiveClient {
             max_body: MAX_BODY,
             min_interval: Mutex::new(Duration::from_millis(1000)),
             next_call_at: tokio::sync::Mutex::new(Instant::now()),
+            turns: Default::default(),
+            background_turn: Default::default(),
             on_retry: None,
             site_ok: Mutex::new(Default::default()),
             media_down: Mutex::new(Default::default()),
@@ -705,7 +746,40 @@ impl PawchiveClient {
         })
     }
 
+    /// Waits with a request from the background while others ask.
+    async fn give_way(
+        &self,
+        cancel: &CancellationToken,
+    ) -> Result<tokio::sync::MutexGuard<'_, ()>, ApiError> {
+        let turn = tokio::select! {
+            guard = self.background_turn.lock() => guard,
+            _ = cancel.cancelled() => return Err(ApiError::Cancelled),
+        };
+        loop {
+            let interval = *self.min_interval.lock();
+            let now = Instant::now();
+            {
+                let mut turns = self.turns.lock();
+                let (asked, went) = *turns;
+                let others = asked.is_some_and(|at| now < at + interval * STILL_ASKING);
+                if !others || went.is_none_or(|at| now >= at + interval * BACKGROUND_SHARE) {
+                    turns.1 = Some(now);
+                    return Ok(turn);
+                }
+            }
+            self.backoff_sleep(interval, cancel).await?;
+        }
+    }
+
+    /// Waits until the next request may start.
     async fn pace(&self, cancel: &CancellationToken) -> Result<(), ApiError> {
+        let _turn = match BACKGROUND.try_with(|_| ()) {
+            Ok(()) => Some(self.give_way(cancel).await?),
+            Err(_) => {
+                self.turns.lock().0 = Some(Instant::now());
+                None
+            }
+        };
         let mut next = tokio::select! {
             guard = self.next_call_at.lock() => guard,
             _ = cancel.cancelled() => return Err(ApiError::Cancelled),
@@ -897,7 +971,9 @@ pub fn describe(error: &reqwest::Error) -> String {
         "connection dropped".into()
     } else {
         let text = error.to_string();
-        text.split(": ").last().unwrap_or(&text).to_string()
+        // (Without the address, which can hold a key.)
+        let text = text.split(" for url (").next().unwrap_or(&text);
+        text.split(": ").last().unwrap_or(text).to_string()
     }
 }
 
@@ -908,6 +984,65 @@ mod tests {
     fn unreachable() -> PawchiveClient {
         PawchiveClient::new(reqwest::Client::new(), SiteLimiter::new(5, Duration::ZERO))
             .with_origin_override("http://127.0.0.1:9")
+    }
+
+    /// A check of the watchlist takes every turn when nobody else asks, and
+    /// one in ten while downloads or pages do.
+    #[tokio::test(start_paused = true)]
+    async fn work_in_the_background_lets_others_go_first() {
+        let client = unreachable();
+        client.configure(0, Duration::from_secs(1));
+        let cancel = CancellationToken::new();
+        let turns = |count: usize| {
+            let (client, cancel) = (&client, &cancel);
+            async move {
+                for _ in 0..count {
+                    client.pace(cancel).await.unwrap();
+                }
+            }
+        };
+        let start = Instant::now();
+        background(turns(4)).await;
+        assert_eq!(start.elapsed(), Duration::from_secs(3));
+
+        let taken = std::sync::atomic::AtomicUsize::new(0);
+        let start = Instant::now();
+        let check = background(async {
+            loop {
+                client.pace(&cancel).await.unwrap();
+                taken.fetch_add(1, Ordering::Relaxed);
+            }
+        });
+        tokio::select! {
+            _ = check => {}
+            _ = turns(20) => {}
+        }
+        let (waited, taken) = (start.elapsed().as_secs(), taken.load(Ordering::Relaxed));
+        // Twenty turns for the others and a few between: never starved.
+        assert!((2..=4).contains(&taken), "{taken}");
+        assert!(waited <= 25, "{waited}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn work_in_the_background_stops_while_it_gives_way() {
+        let client = unreachable();
+        client.configure(0, Duration::from_secs(1));
+        let cancel = CancellationToken::new();
+        let stop = CancellationToken::new();
+        client.pace(&cancel).await.unwrap();
+        client.turns.lock().1 = Some(Instant::now());
+        let waiting = || background(client.pace(&stop));
+        let (first, second, ()) = tokio::join!(waiting(), waiting(), async {
+            sleep(Duration::from_millis(500)).await;
+            stop.cancel();
+        });
+        assert!(matches!(first, Err(ApiError::Cancelled)), "{first:?}");
+        assert!(matches!(second, Err(ApiError::Cancelled)), "{second:?}");
+        // Also while another waits in front of it.
+        let held = client.background_turn.lock().await;
+        let behind = waiting().await;
+        assert!(matches!(behind, Err(ApiError::Cancelled)), "{behind:?}");
+        drop(held);
     }
 
     #[tokio::test]
@@ -1609,6 +1744,10 @@ mod tests {
         assert_eq!(describe(&body.unwrap_err()), "connection dropped");
         let bad = http.get("nonsense").send().await;
         assert_eq!(describe(&bad.unwrap_err()), "builder error");
+        // The address, with the key that may be in it, is never part of it.
+        let ftp = http.get("ftp://127.0.0.1/a?key=secret").send().await;
+        let why = describe(&ftp.unwrap_err());
+        assert!(!why.contains("secret"), "{why}");
     }
 }
 

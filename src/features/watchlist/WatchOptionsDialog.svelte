@@ -2,7 +2,9 @@
   import { api, pickFolder } from '../../lib/api';
   import {
     EMPTY_FILTER,
+    FILE_CATEGORIES,
     type DownloadMode,
+    type FileCategory,
     type PostFilter,
     type WatchEntry,
   } from '../../lib/types';
@@ -16,13 +18,39 @@
   import Segmented from '../../ui/components/Segmented.svelte';
   import Switch from '../../ui/components/Switch.svelte';
   import FilterEditor from '../../ui/layout/FilterEditor.svelte';
+  import Chip from '../../ui/components/Chip.svelte';
+  import DateField from '../../ui/components/DateField.svelte';
 
   interface Props {
     entry: WatchEntry | null;
     onclose: (saved: boolean) => void;
+    /** The entry's new posts changed. */
+    onchanged: () => void;
   }
 
-  let { entry, onclose }: Props = $props();
+  let { entry, onclose, onchanged }: Props = $props();
+
+  let categories = $state<FileCategory[]>([]);
+  const toggle = (c: FileCategory) =>
+    (categories = categories.includes(c)
+      ? categories.filter((other) => other !== c)
+      : FILE_CATEGORIES.filter((other) => other === c || categories.includes(other)));
+
+  let since = $state('');
+  let looking = $state(false);
+  async function lookSince() {
+    looking = true;
+    try {
+      const { found, more } = await api.checkWatchSince(entry!.key, since);
+      toast(t('watch.sinceFound', { count: found }), found ? 'success' : 'info');
+      if (more) toast(t('watch.sinceMore'), 'warning');
+      onchanged();
+    } catch (e) {
+      toast(describeError(e), 'error');
+    } finally {
+      looking = false;
+    }
+  }
 
   let folder = $state<string | null>(null);
   let mode = $state<DownloadMode | 'default'>('default');
@@ -38,6 +66,8 @@
     const o = entry.options ?? {};
     folder = o.downloadDir ?? null;
     mode = o.mode ?? 'default';
+    categories = [...(o.categories ?? [])];
+    since = '';
     useFilter = Boolean(o.filter);
     filter = o.filter ? { ...o.filter } : structuredClone($state.snapshot(app.settings.filter));
   });
@@ -55,6 +85,7 @@
         downloadDir: folder,
         mode: mode === 'default' ? null : mode,
         filter: useFilter ? $state.snapshot(filter) : null,
+        categories: categories.length ? $state.snapshot(categories) : null,
       });
       toast(t('watch.optionsSaved'), 'success', { duration: 1400 });
       loadedFor = null;
@@ -119,6 +150,19 @@
       ]}
     />
   </div>
+  <div class="row">
+    <span class="label">{t('watch.kinds')}</span>
+    <div class="kinds" role="group" aria-label={t('watch.kinds')}>
+      {#each FILE_CATEGORIES as category (category)}
+        <Chip
+          label={t(`category.${category}`)}
+          active={categories.includes(category)}
+          onclick={() => toggle(category)}
+        />
+      {/each}
+    </div>
+    <span class="hint">{t('watch.kindsHint')}</span>
+  </div>
   <label class="row switch">
     <span class="label">{t('watch.ownFilter')}</span>
     <Switch label={t('watch.ownFilter')} checked={useFilter} onchange={(v) => (useFilter = v)} />
@@ -126,6 +170,16 @@
   {#if useFilter}
     <FilterEditor value={filter} onchange={(v) => (filter = v)} />
   {/if}
+  <!-- Done at once, apart from what Save keeps. -->
+  <div class="row since">
+    <span class="label">{t('watch.since')}</span>
+    <div class="folder">
+      <DateField label={t('watch.sinceDay')} bind:value={since} />
+      <Button size="sm" loading={looking} disabled={!since} onclick={lookSince}>
+        {t('watch.sinceGo')}
+      </Button>
+    </div>
+  </div>
 </Dialog>
 
 <style>
@@ -143,6 +197,21 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
+  }
+  .kinds {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 18px;
+  }
+  .hint {
+    font-size: var(--fs-sm);
+    color: var(--text-dim);
+  }
+  .since {
+    margin: 22px 0 0;
+  }
+  .since .folder {
+    flex-wrap: wrap;
   }
   .label {
     font-size: var(--fs-sm);

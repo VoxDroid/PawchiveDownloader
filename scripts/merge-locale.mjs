@@ -2,8 +2,9 @@
 // top of a runtime dictionary in src/lib/i18n/locales/. New and changed
 // messages come from the source; messages for features the desktop app does
 // not have are dropped. Plural messages are written once:
-//   - a string, for languages with a single form (ja, ko, zh_CN)
-//   - [one, other] for en, de, es, pt_BR and fr ("many" reuses "other")
+//   - a string, for languages with a single form (ja, ko, zh_CN, zh_TW, id, vi,
+//     th) and where all forms are the same
+//   - [one, other] for en, de, es, pt_BR, fr, it and fil ("many" reuses "other")
 //   - [one, few, many] for ru ("other", used for fractions, reuses "few")
 // Keys follow the order of en.json, new keys at the end.
 //
@@ -54,7 +55,9 @@ function forms(locale, base, value) {
 }
 
 function merge(locale, enSource) {
-  const current = JSON.parse(readFileSync(new URL(`${locale}.json`, dir), 'utf8'));
+  // (A language that is new has only its source.)
+  const currentUrl = new URL(`${locale}.json`, dir);
+  const current = existsSync(currentUrl) ? JSON.parse(readFileSync(currentUrl, 'utf8')) : {};
   const sourceUrl = new URL(`${locale}.json`, srcDir);
   const source = existsSync(sourceUrl) ? JSON.parse(readFileSync(sourceUrl, 'utf8')) : {};
   const missing = Object.keys(enSource).filter((k) => !(k in source));
@@ -69,7 +72,7 @@ function merge(locale, enSource) {
     result[key] = value;
   }
   for (const [base, value] of Object.entries(source)) {
-    if (Array.isArray(value) || (locale !== 'en' && Array.isArray(enSource[base])))
+    if (Array.isArray(value) || (locale !== 'en' && `${base}_other` in en))
       Object.assign(result, forms(locale, base, value));
     else result[base] = value;
   }

@@ -8,6 +8,7 @@
     isAndroid,
     onOpenLinks,
     overallProgress,
+    shortcut,
     startApp,
     t,
     themeDocument,
@@ -22,10 +23,13 @@
   import QueueBanner from './ui/components/QueueBanner.svelte';
   import SetupScreen from './features/setup/SetupScreen.svelte';
   import { needsSetup, setup, startSetup } from './ui/state/setup.svelte';
-  import { mentionsSite } from './lib/urls';
+  import { mentionsFile, mentionsLink, mentionsSite } from './lib/urls';
   import Tooltip from './ui/components/Tooltip.svelte';
   import { fitText } from './ui/actions/fitText';
   import MediaDownDialog from './ui/components/MediaDownDialog.svelte';
+  import LargeJobDialog from './ui/components/LargeJobDialog.svelte';
+  import RestoreDialogs from './ui/components/RestoreDialogs.svelte';
+  import FollowDialog from './features/browse/FollowDialog.svelte';
   import StatsPage from './features/stats/StatsPage.svelte';
   import PdfPage from './features/pdf/PdfPage.svelte';
   import ToolsPage from './features/tools/ToolsPage.svelte';
@@ -50,6 +54,7 @@
   import { api, on } from './lib/api';
   import { onFullscreen } from './lib/fullscreen';
   import { toast } from './ui/state/toasts.svelte';
+  import { startAddons } from './ui/state/addons.svelte';
 
   themeDocument();
   onFullscreen((on) => (shell.fullscreen = on));
@@ -76,10 +81,13 @@
   onMount(() => {
     startApp()
       .then(async () => {
+        void startAddons();
         await startSetup();
-        const links = app.info!.args.filter((a) => mentionsSite(a));
+        const links = app.info!.args.filter((a) => mentionsLink(a));
         if (links.length === 1) openLink(links[0] as string);
         else if (links.length > 1) batch.show(links.join('\n'));
+        // The notification about new posts was clicked.
+        void on('open-watch', () => go('watchlist'));
         // Links copied anywhere while the clipboard watcher is on.
         void on<string>('clipboard-links', (text) => {
           const links = text.split('\n').filter(Boolean);
@@ -103,15 +111,21 @@
         if (damaged) {
           toast(t('crash.libraryDamaged'), 'warning', {
             duration: 0,
-            action: { label: t('downloads.showInFolder'), run: () => void api.revealPath(damaged) },
+            // (On Android it is in the app's own folder, which nothing can show.)
+            action: isAndroid()
+              ? undefined
+              : { label: t('downloads.showInFolder'), run: () => void api.revealPath(damaged) },
           });
         }
       })
       .catch((e) => (failedToStart = describeError(e)));
     const off = onOpenLinks((text) => {
-      const lines = text.split(/\s+/).filter(Boolean);
-      if (lines.length === 1) openLink(lines[0] as string);
-      else batch.show(text);
+      // (Android hands over an empty one when what was shared has no link
+      // of the sites.)
+      const links = text.split(/\s+/).filter((l) => mentionsLink(l));
+      if (links.length === 1) openLink(links[0] as string);
+      else if (links.length) batch.show(text);
+      else toast(t('browse.invalid'), 'warning');
     });
     return off;
   });
@@ -217,21 +231,31 @@
     // Pictures can have an address inside that has nothing to do with them.
     const media = /^(image|video|audio)\//.test(file?.type ?? '');
     if (!text && file && !media && file.size < 4 * 1024 * 1024) text = await file.text();
-    const links = text.split(/\s+/).filter((l) => mentionsSite(l));
+    // A picture dragged from a web page is here itself: the address of its file
+    // on some server says less than the picture does.
+    const itself = (l: string) => media && mentionsFile(l) && !mentionsSite(l);
+    const links = text.split(/\s+/).filter((l) => mentionsLink(l) && !itself(l));
     if (links.length === 1) openLink(links[0] as string);
     else if (links.length > 1) batch.show(links.join('\n'));
     else if (file) {
       go('tools');
       void findSource(file);
+    } else if (/:\/\/|www\.|\.[a-z]{2,}\//i.test(text)) {
+      toast(t('browse.invalid'), 'warning');
     }
   }
 
   /** A page's name with the key that opens it, if one does (Ctrl+1 to 9). */
   function withShortcut(item: (typeof ROUTES)[number]): string {
     const n = ROUTES.indexOf(item) + 1;
-    const key = n <= 9 ? `Ctrl+${n}` : item.id === 'settings' ? 'Ctrl+,' : '';
+    const key = n <= 9 ? shortcut(String(n)) : item.id === 'settings' ? shortcut(',') : '';
     return key ? `${label(item.id)} (${key})` : label(item.id);
   }
+
+  /** Said to screen readers where the badge of a newer version shows. */
+  const newer = $derived(
+    app.update?.available ? t('about.updateAvailable', { version: app.update.latest! }) : '',
+  );
 
   function label(route: Route) {
     return t(`nav.${route}`);
@@ -469,7 +493,9 @@
     href="#{item.id}"
     class:active={router.route === item.id}
     aria-current={router.route === item.id ? 'page' : undefined}
-    aria-label={icons ? label(item.id) : undefined}
+    aria-label={icons
+      ? [label(item.id), item.id === 'about' ? newer : ''].filter(Boolean).join(', ')
+      : undefined}
     data-tip={icons ? withShortcut(item) : undefined}
     data-tip-side="right"
     onclick={(e) => {
@@ -488,7 +514,7 @@
     {:else if item.id === 'watchlist' && app.watchNew > 0}
       <span class="badge mono-num">{app.watchNew}</span>
     {:else if item.id === 'about' && app.update?.available}
-      <span class="badge ok"><Icon name="update" /></span>
+      <span class="badge ok"><Icon name="update" /><span class="sr-only">{newer}</span></span>
     {/if}
   </a>
 {/snippet}
@@ -540,7 +566,9 @@
               <Icon name="more" />
               <span class="label">{t('nav.more')}</span>
               {#if !restUnfolded && app.update?.available}
-                <span class="badge ok"><Icon name="update" /></span>
+                <span class="badge ok">
+                  <Icon name="update" /><span class="sr-only">{newer}</span>
+                </span>
               {/if}
               <span class="turn" class:open={restUnfolded}><Icon name="chevronDown" /></span>
             </button>
@@ -599,7 +627,7 @@
             onclick={toggleSidebar}
             aria-expanded={!collapsed}
             aria-label={collapsed ? t('nav.expand') : t('nav.collapse')}
-            data-tip={`${collapsed ? t('nav.expand') : t('nav.collapse')} (Ctrl+B)`}
+            data-tip={`${collapsed ? t('nav.expand') : t('nav.collapse')} (${shortcut('B')})`}
           >
             <Icon name={collapsed ? 'chevronRight' : 'chevronLeft'} />
           </button>
@@ -752,7 +780,7 @@
           <span class="pill">
             <Icon name="more" />
             {#if app.update?.available}
-              <span class="badge ok dot"></span>
+              <span class="badge ok dot"><span class="sr-only">{newer}</span></span>
             {/if}
           </span>
           <span class="tab-label" data-fit>{t('nav.more')}</span>
@@ -810,6 +838,9 @@
 <Toaster />
 <Tooltip />
 <MediaDownDialog />
+<LargeJobDialog />
+<RestoreDialogs />
+<FollowDialog />
 
 <style>
   .boot {
@@ -827,6 +858,8 @@
     font-weight: 800;
   }
   .layout {
+    /* Wider with large text (Android's text size), up to a third. */
+    --side-w: clamp(212px, 14em, 34vw);
     display: grid;
     grid-template-columns: var(--side-w) minmax(0, 1fr);
     grid-template-rows: minmax(0, 1fr) auto;

@@ -1,16 +1,16 @@
 <script lang="ts">
   import { serviceLabel } from '../../lib/urls';
   import { describeError } from '../../ui/state/errors';
-  import { onMount } from 'svelte';
   import { flip } from 'svelte/animate';
   import { fade } from 'svelte/transition';
   import { cubicOut } from 'svelte/easing';
   import { api, errorText, pickFile, pickSavePath } from '../../lib/api';
   import { stamp } from '../../lib/files';
   import type { Favorite, PageRef } from '../../lib/types';
-  import { pageUrls } from '../../lib/urls';
-  import { fmt, t } from '../../ui/state/app.svelte';
-  import { go, openLink } from '../../ui/state/router.svelte';
+  import { isDiscord, pageUrls, watchKey } from '../../lib/urls';
+  import { followed, toggleWatch } from '../browse/follow.svelte';
+  import { app, fmt, t } from '../../ui/state/app.svelte';
+  import { go, openLibrary, openLink } from '../../ui/state/router.svelte';
   import { toast } from '../../ui/state/toasts.svelte';
   import Avatar from '../../ui/components/Avatar.svelte';
   import Button from '../../ui/components/Button.svelte';
@@ -22,6 +22,7 @@
   import Segmented from '../../ui/components/Segmented.svelte';
   import TextInput from '../../ui/components/TextInput.svelte';
   import PageHeader from '../../ui/layout/PageHeader.svelte';
+  import { confirmLarge } from '../../ui/state/largeJob.svelte';
 
   let items = $state<Favorite[] | null>(null);
   let loadError = $state<string | null>(null);
@@ -38,7 +39,8 @@
     (items ?? []).filter((f) => {
       if (kind !== 'all' && f.kind !== kind) return false;
       const q = query.trim().toLowerCase();
-      return !q || `${f.title} ${f.creatorName ?? ''} ${f.note}`.toLowerCase().includes(q);
+      const words = `${f.title} ${f.creatorName ?? ''} ${f.tag ?? ''} ${f.note}`;
+      return !q || words.toLowerCase().includes(q);
     }),
   );
 
@@ -47,16 +49,48 @@
   /** Asked before these are removed. */
   let removing = $state<Favorite[]>([]);
 
+  /** The watch keys of the creators followed. */
+  let watched = $state(new Set<string>());
+
+  /** Whom a favorite is of, for following them: of a post, its creator. */
+  const who = (f: Favorite) => ({
+    service: f.service,
+    creatorId: f.creatorId,
+    name: f.creatorName ?? (f.kind === 'creator' ? f.title : f.creatorId),
+    tag: f.tag ?? null,
+  });
+  const isWatched = (f: Favorite) => watched.has(watchKey(f.service, f.creatorId, f.tag));
+
+  async function watch(f: Favorite) {
+    const person = who(f);
+    // A starred post can come without its creator's name.
+    if (!isWatched(f) && f.kind === 'post' && !f.creatorName) {
+      const view = await api.getCreator(f.service, f.creatorId).catch(() => null);
+      if (view) person.name = view.creator.name;
+    }
+    const on = await toggleWatch(person, isWatched(f));
+    const key = watchKey(f.service, f.creatorId, f.tag);
+    const next = new Set(watched);
+    if (on) next.add(key);
+    else next.delete(key);
+    watched = next;
+  }
+
   async function load() {
     try {
       items = await api.listFavorites();
+      watched = (await followed()).watched;
       loadError = null;
     } catch (e) {
       if (items === null) loadError = describeError(e);
       else toast(describeError(e), 'error');
     }
   }
-  onMount(load);
+  // Runs once on open, then whenever the browser extension adds some.
+  $effect(() => {
+    void app.listsChanged;
+    void load();
+  });
 
   /**
    * What the site does not have goes by its number. Without an answer that
@@ -81,7 +115,11 @@
       });
     } else {
       const view = await api.getCreator(service, creatorId).catch(orGone);
-      await api.addFavorite({ service, creatorId, title: view?.creator.name ?? creatorId });
+      // (A link has the id of a Discord channel, the site its name.)
+      const channel = view?.creator.channels?.find((c) => c.id === ref.tag);
+      const tag = channel?.name ?? ref.tag ?? null;
+      const title = view?.creator.name ?? creatorId;
+      await api.addFavorite({ service, creatorId, title, ...(tag ? { tag } : {}) });
     }
   }
 
@@ -107,7 +145,7 @@
         const key =
           ref.kind === 'post'
             ? `p:${ref.service}:${ref.creatorId}:${ref.postId}`
-            : `c:${ref.service}:${ref.creatorId}`;
+            : `c:${watchKey(ref.service, ref.creatorId, ref.tag)}`;
         if (have.has(key)) {
           already += 1;
           continue;
@@ -141,6 +179,9 @@
   }
 
   async function queue(keys: string[]) {
+    // (A creator's key starts with `c:`: everything they posted.)
+    const creators = keys.filter((k) => k.startsWith('c:')).length;
+    if (!(await confirmLarge({ creators, posts: keys.length - creators }))) return;
     try {
       const jobs = await api.queueFavorites(keys);
       toast(t('favorites.queued', { count: jobs.length }), 'success', {
@@ -218,7 +259,7 @@
   function url(f: Favorite) {
     return f.postId
       ? pageUrls.post(f.service, f.creatorId, f.postId)
-      : pageUrls.creator(f.service, f.creatorId);
+      : pageUrls.creator(f.service, f.creatorId, f.tag);
   }
 
   function toggle(key: string) {
@@ -333,6 +374,7 @@
               {fav.kind === 'creator' ? t('favorites.creator') : (fav.creatorName ?? fav.creatorId)}
             </span>
             <span>{serviceLabel(fav.service)}</span>
+            {#if fav.tag}<span>{t('creator.tagged', { tag: fav.tag })}</span>{/if}
             <span>{t('favorites.addedAt', { date: fmt.date(fav.addedAt) })}</span>
             {#if fav.lastDownloadedAt}
               <span>
@@ -344,10 +386,23 @@
         </div>
         <div class="actions quiet">
           <IconButton
+            icon="thumbnails"
+            label={t('library.show')}
+            onclick={() => openLibrary(fav.service, fav.creatorId, fav.postId)}
+          />
+          <IconButton
             icon="compass"
             label={t('common.openInBrowse')}
             onclick={() => openLink(url(fav))}
           />
+          {#if fav.tag || !isDiscord(fav.service)}
+            <IconButton
+              icon={isWatched(fav) ? 'bellRing' : 'bell'}
+              active={isWatched(fav)}
+              label={t(isWatched(fav) ? 'follow.unwatch' : 'follow.watch', { name: who(fav).name })}
+              onclick={() => watch(fav)}
+            />
+          {/if}
           <IconButton
             icon="download"
             label={t('favorites.download')}

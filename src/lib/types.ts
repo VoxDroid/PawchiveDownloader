@@ -79,6 +79,18 @@ export interface CreatorSearchResult {
   total: number;
   size: number;
   fetchedAt: number;
+  /** Sites asked for whose list could not be had. */
+  failed?: SiteId[];
+  /** Sites whose list is still to be fetched, when only what is there was asked. */
+  pending?: SiteId[];
+}
+
+/** A creator left out of the lists of the sites. */
+export interface HiddenCreator {
+  service: string;
+  creatorId: string;
+  name: string;
+  at: number;
 }
 
 export interface Creator {
@@ -107,6 +119,8 @@ export type PageRef =
       tag?: string | null;
     }
   | { kind: 'listing'; offset: number; query: string | null; site?: SiteId }
+  /** A share on an outside host (Mega, Google Drive...), by itself. */
+  | { kind: 'share' }
   | { kind: 'other' };
 
 export interface ParsedLink {
@@ -121,6 +135,41 @@ export interface PostView {
   favorite: boolean;
   /** Whether the site can have older versions of it. */
   mayHaveOlder: boolean;
+  /** The outside links the app can download from. */
+  downloadable: string[];
+}
+
+/** A file behind a shared link, to pick from. */
+export interface LinkFile {
+  id: string;
+  /** With its folders; empty when the host only says it with the file. */
+  name: string;
+  size: number | null;
+  /** Whether the file filters of the settings let it through. */
+  wanted: boolean;
+}
+
+export interface LinkListing {
+  host: string;
+  title: string | null;
+  files: LinkFile[];
+  /** It has more than could be listed. */
+  cut: boolean;
+  /** A Dropbox folder comes as one ZIP. */
+  zipped: boolean;
+  /** What a locked link gave when it was opened. */
+  opened: string | null;
+}
+
+/** A file behind the link of a download, as it stands. */
+export interface SharedFile {
+  id: string;
+  name: string;
+  size: number | null;
+  state: 'waiting' | 'active' | 'done' | 'saved' | 'left-out' | 'exists' | 'failed' | 'not-tried';
+  error?: string | null;
+  /** Left out by the user. */
+  skipped: boolean;
 }
 
 /** An earlier state of a post that was edited or taken in again. */
@@ -152,7 +201,23 @@ export interface PostPage {
 
 // ------------------------------------------------------------------ settings
 
-export const LOCALES = ['en', 'ja', 'ko', 'zh_CN', 'es', 'pt_BR', 'ru', 'de', 'fr'] as const;
+export const LOCALES = [
+  'en',
+  'ja',
+  'ko',
+  'zh_CN',
+  'zh_TW',
+  'es',
+  'pt_BR',
+  'ru',
+  'de',
+  'fr',
+  'it',
+  'fil',
+  'id',
+  'vi',
+  'th',
+] as const;
 export type Locale = (typeof LOCALES)[number];
 export const THEMES = [
   'midnight',
@@ -191,6 +256,8 @@ export const FILE_CATEGORIES: readonly FileCategory[] = [
   'text',
   'other',
 ];
+export const TEXT_SIZES = [100, 115, 130, 150, 175, 200] as const;
+
 export const WATCH_INTERVALS = [0, 60, 180, 360, 720, 1440] as const;
 export const MAX_CONCURRENCY = 5;
 
@@ -272,6 +339,9 @@ export interface Settings {
   look: Look;
   accent: string;
   reduceMotion: 'auto' | 'on' | 'off';
+  /** Text and controls in percent (computers; Android follows its system). */
+  textSize: number;
+  highContrast: boolean;
   /** The four parts of the layout; the presets are in lib/layout.ts. */
   sideMenu: boolean;
   /** Preview and download options beside the posts instead of below them. */
@@ -318,7 +388,7 @@ export interface Settings {
   downloadOutsideLinks: boolean;
   /** Look for such links and passwords in the comments, too. */
   linksInComments: boolean;
-  /** Unpack downloaded ZIPs: keep or delete the ZIP afterwards. */
+  /** Unpack downloaded archives: keep or delete them afterwards. */
   extractArchives: 'off' | 'keep' | 'delete';
   /** Let a paired browser extension hand downloads to the app. */
   bridgeEnabled: boolean;
@@ -353,6 +423,8 @@ export const DEFAULT_SETTINGS: Readonly<Settings> = Object.freeze({
   look: 'standard',
   accent: ACCENTS[0],
   reduceMotion: 'auto',
+  textSize: 100,
+  highContrast: false,
   sideMenu: false,
   detailsPanel: false,
   downloadList: false,
@@ -421,10 +493,14 @@ export function resolveLocale(preference: Settings['language'], uiLanguage: stri
     // A language from an old or edited settings file that the app lacks.
     return (LOCALES as readonly string[]).includes(preference) ? preference : 'en';
   }
-  const lang = uiLanguage.replace('-', '_').toLowerCase();
-  if (lang.startsWith('zh')) return 'zh_CN';
-  if (lang.startsWith('pt')) return 'pt_BR';
-  const base = lang.split('_')[0]!;
+  const [base = '', ...rest] = uiLanguage.toLowerCase().split(/[-_]/);
+  // (The script says more than the place: `zh-Hans-HK` is simplified.)
+  const traditional = rest.includes('hant') || rest.some((r) => ['tw', 'hk', 'mo'].includes(r));
+  if (base === 'zh') return traditional && !rest.includes('hans') ? 'zh_TW' : 'zh_CN';
+  if (base === 'pt') return 'pt_BR';
+  // Older names of the same languages.
+  if (base === 'tl') return 'fil';
+  if (base === 'in') return 'id';
   return (LOCALES as readonly string[]).includes(base) ? (base as Locale) : 'en';
 }
 
@@ -434,7 +510,15 @@ export type JobStatus =
   'resolving' | 'queued' | 'running' | 'paused' | 'done' | 'failed' | 'cancelled';
 export type ItemStatus = 'pending' | 'active' | 'done' | 'failed' | 'skipped' | 'cancelled';
 export type SkipReason =
-  'duplicate' | 'preview-only' | 'no-relay' | 'exists' | 'empty' | 'size' | 'gone';
+  | 'duplicate'
+  | 'preview-only'
+  | 'no-relay'
+  | 'exists'
+  | 'empty'
+  | 'size'
+  | 'gone'
+  | 'left-out'
+  | 'browser';
 export type JobAction =
   'pause' | 'resume' | 'cancel' | 'retry' | 'redownload' | 'remove' | 'top' | 'up' | 'down';
 
@@ -443,7 +527,7 @@ export type WhenDone = 'nothing' | 'quit' | 'sleep' | 'shutdown';
 /** Why new transfers do not start although downloads are queued. */
 export type Hold =
   | { kind: 'schedule'; opensAt: number }
-  | { kind: 'disk'; free: number; need: number; folder: string }
+  | { kind: 'disk'; free: number; need: number; folder: string; others?: boolean }
   | { kind: 'organizing' };
 
 /** An image or video in the Library (files the app downloaded). */
@@ -499,6 +583,12 @@ export interface Gallery {
   videos: number;
   bytes: number;
   missing: number;
+  /** Folders of files that cannot be reached: a drive that is not there. */
+  unreachable?: string[];
+  /** The folders held more than the app looks through. */
+  cut?: boolean;
+  /** Changes when anything else here does. */
+  revision?: string;
 }
 
 /** For each word asked for, the posts that have it in their texts or tags. */
@@ -511,7 +601,50 @@ export interface WordHits {
 export interface FoundIn {
   tags: string[];
   text: string | null;
+  /** Tags the computer found in its pictures, as ids (`aiTag.<id>`). */
+  seen: string[];
 }
+
+/** Why a download of an add-on stopped. */
+export type AddonWhy = 'full' | 'cannotWrite' | 'network' | 'checksum' | 'gone';
+export type AddonDamage = 'files' | 'missing';
+/** Why an add-on's work in the background waits. */
+export type AddonWait = 'paused' | 'downloads' | 'battery' | 'busy' | 'trouble';
+
+export type AddonState =
+  | { state: 'notHere' }
+  | { state: 'absent' }
+  | { state: 'fetching'; done: number; total: number; offline: boolean }
+  | { state: 'paused'; done: number; total: number; why: AddonWhy | null }
+  | { state: 'checking' }
+  | { state: 'ready' }
+  | { state: 'updateThere' }
+  | { state: 'damaged'; why: AddonDamage }
+  | { state: 'removing'; stuck: boolean };
+
+export interface AddonWork {
+  done: number;
+  total: number;
+  failed: number;
+  waiting: AddonWait | null;
+}
+
+/** An optional extra of the app, and where it stands. */
+export type AddonInfo = AddonState & {
+  id: string;
+  version: number;
+  /** Bytes still to fetch. */
+  download: number;
+  /** Bytes on disk now, the tags it found included. */
+  installed: number;
+  license: string;
+  /** The host it is downloaded from. */
+  source: string;
+  on: boolean;
+  /** An installed version or found tags exist. */
+  kept: boolean;
+  work: AddonWork | null;
+};
 
 export interface BridgePairing {
   id: string;
@@ -569,9 +702,22 @@ export interface JobOverrides {
   downloadDir?: string;
   /** Replaces the filter from the settings. */
   filter?: PostFilter;
+  /** Only these of the posts' outside links. */
+  onlyLinks?: string[];
+  /** Only these files behind them, picked by hand. */
+  linkFiles?: string[];
+  /** What a locked link gave when its password was typed. */
+  openedLink?: string;
 }
 
 export type JobRequest =
+  | {
+      kind: 'link';
+      url: string;
+      /** What the share is called, when it is known. */
+      title?: string | null;
+      options?: JobOverrides;
+    }
   | {
       kind: 'search';
       site: SiteId;
@@ -614,11 +760,25 @@ export interface JobStats {
   skipped: number;
   /** Skipped because they were downloaded before and are still there. */
   already?: number;
+  /** Links only a web browser can open (counted as skipped, too). */
+  browser?: number;
+  /** Items with an archive that is still packed. */
+  packed?: number;
   cancelled: number;
   active: number;
   bytes: number;
   totalBytes: number;
   partial: number;
+}
+
+/** What the library knows now about posts and files on show. */
+export interface PostMarks {
+  /** Keys (`service:creator:post`) of the posts downloaded completely. */
+  downloaded: string[];
+  /** Keys of the posts opened before. */
+  seen: string[];
+  /** Hashes of the files downloaded and still there. */
+  known: string[];
 }
 
 export interface JobSummary {
@@ -646,7 +806,7 @@ export interface JobSummary {
 
 export interface ItemView {
   id: string;
-  kind: 'file' | 'text' | 'zip';
+  kind: 'file' | 'text' | 'zip' | 'link' | 'browser';
   label: string;
   path: string;
   target: string | null;
@@ -661,6 +821,53 @@ export interface ItemView {
   creatorId: string;
   postId: string;
   building: boolean;
+  /** The outside link it is for. */
+  link?: string | null;
+  /** How the files behind that link are. */
+  files?: { total: number; done: number; failed: number } | null;
+  /** An archive of it is being unpacked. */
+  unpacking?: boolean;
+  /** The first of its archives that is still packed. */
+  left?: Left | null;
+}
+
+/** Why an archive is still packed. */
+export type LeftWhy =
+  'locked' | 'wrongPassword' | 'missing' | 'damaged' | 'noRoom' | 'stopped' | 'notWritten' | 'gone';
+
+export interface Left {
+  path: string;
+  why: LeftWhy;
+  /** The part that is not there. */
+  part?: string | null;
+}
+
+/** An archive the Unpack tool found, whole or in parts. */
+export interface FoundArchive {
+  id: number;
+  name: string;
+  path: string;
+  size: number;
+  parts: number;
+  locked: boolean;
+  damaged: boolean;
+  /** Its folder is there already. */
+  unpacked: boolean;
+  missing: string | null;
+  step: 'listed' | 'waiting' | 'unpacking' | 'done' | 'failed';
+  why: LeftWhy | null;
+  /** It was to go to the Recycle Bin and could not. */
+  kept: boolean;
+}
+
+export interface UnpackStatus {
+  phase: 'idle' | 'looking' | 'ready' | 'working';
+  archives: FoundArchive[];
+  /** Bytes written of the archive at work, and all it has (0: not known). */
+  done: number;
+  total: number;
+  /** There are more archives than are listed. */
+  more: boolean;
 }
 
 export interface BatchResult {
@@ -710,7 +917,6 @@ export interface WatchEntry {
   name: string;
   addedAt: number;
   lastCheckedAt: number | null;
-  seenIds: string[];
   newPosts: NewPost[];
   error: string | null;
   autoDownload: boolean;
@@ -722,6 +928,8 @@ export interface WatchOptions {
   downloadDir?: string | null;
   mode?: DownloadMode | null;
   filter?: PostFilter | null;
+  /** Only these kinds of files; without it the ones Settings name. */
+  categories?: FileCategory[] | null;
 }
 
 export interface LibraryStats {
@@ -865,6 +1073,8 @@ export interface LibraryCheck {
   checked: number;
   missingFiles: number;
   posts: MissingPost[];
+  /** Folders of missing files that cannot be reached. */
+  unreachable?: string[];
 }
 
 /** What reading every saved file found so far. */
@@ -890,6 +1100,8 @@ export interface Favorite {
   service: string;
   creatorId: string;
   postId: string | null;
+  /** Of a creator: only the posts with this tag. */
+  tag?: string | null;
   title: string;
   creatorName: string | null;
   note: string;
@@ -940,6 +1152,8 @@ export interface AppInfo {
   setupPending?: boolean;
   /** Where a library that could not be read was moved at start. */
   damagedLibrary?: string | null;
+  /** Keeping awake, sleep and shut down can work (a Linux needs systemd). */
+  powerControl?: boolean;
 }
 
 export interface TemplatePreview {

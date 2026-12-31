@@ -3,6 +3,7 @@
     <!-- Asked when the web view is too old for the pages (MainActivity). -->
     <string name="webview_title">Обновите %1$s</string>
     <string name="webview_body">Pawchive Downloader показывает свои страницы через %1$s, и ему нужна версия %2$d или новее. На этом телефоне версия %3$s, поэтому часть приложения не будет работать. Обновите его в Play Маркете и снова откройте приложение.</string>
+    <string name="webview_too_old">Pawchive Downloader показывает страницы с помощью %1$s, нужна версия %2$d или новее. На этом телефоне версия %3$s, она не может их показать. Обновите её в Play Маркете и снова откройте приложение.</string>
     <string name="webview_update">Обновить</string>
     <string name="webview_later">Не сейчас</string>
 </resources>

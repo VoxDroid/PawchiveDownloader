@@ -46,6 +46,7 @@
     "demo": "ブラウザーで試す",
     "source": "ソースを読む",
     "note": "ビルド済みのインストーラーは Ko-fi にあります。ソースは MIT ライセンスなので、誰でも無料でビルドできます。",
+    "sites": "Kemono は 2026 年 4 月から、Coomer は 2025 年 10 月から新しい投稿がなく、ファイルサーバーが応答しないこともよくあります。この 2 サイトからのダウンロードは失敗するか、小さい画像しか取得できないことがあります（2026 年 12 月時点）。",
     "shotAlt": "クリエイターの投稿を表示している Pawchive Downloader"
   },
   "pitch": {
@@ -73,14 +74,14 @@
       },
       {
         "big": "SHA-256",
-        "small": "サイトのファイルはサイト自身のハッシュと照合"
+        "small": "サイトのファイルは、ハッシュがある場合はそれで確認"
       },
       {
         "big": "4",
         "small": "つのレイアウト。小さなウィンドウから本格的な表まで"
       },
       {
-        "big": "9",
+        "big": "15",
         "small": "言語に対応、その場で切り替え"
       },
       {
@@ -239,9 +240,14 @@
             "body": "投稿が Mega、Google Drive、Dropbox、Pixeldrain、MediaFire で共有しているファイルも、投稿と一緒にダウンロードします。"
           },
           {
+            "icon": "external",
+            "title": "共有リンクとフォルダー",
+            "body": "Mega、Google ドライブ、Dropbox、Pixeldrain、MediaFire やファイルへの直接リンクは、単独で貼り付けても開けます。Mega、ドライブ、Pixeldrain のフォルダーは、先にほしいファイルを選べます。パスワード付きの Mega リンクは、投稿のパスワードか入力したもので開きます。"
+          },
+          {
             "icon": "folderZip",
             "title": "展開",
-            "body": "ダウンロードした ZIP 書庫は、投稿に書かれたパスワードを試しながら、すぐ隣に展開できます。フォルダーの外には何も書き込まれません。"
+            "body": "ダウンロードした ZIP、7z、RAR の書庫は、投稿に書かれたパスワードと保存しておいたパスワードを試しながら、すぐ隣に展開できます。フォルダーの外には何も書き込まれません。"
           },
           {
             "icon": "playlistPlus",
@@ -256,12 +262,12 @@
           {
             "icon": "retry",
             "title": "再開できるダウンロード",
-            "body": "ファイルは `.part` ファイルとして書き込まれ、一時停止、接続の切断、再起動のあとも HTTP Range リクエストで続きから再開します。"
+            "body": "ファイルは `.part` ファイルとして書き込まれ、一時停止、接続の切断、再起動のあとも HTTP Range リクエストで続きから再開します。数週間だけ公開される Pawchive の大きな動画は最初からやり直しになります。"
           },
           {
             "icon": "fileCheck",
             "title": "チェックサム",
-            "body": "サイトから完了したファイルはすべて、アドレスに含まれる SHA-256 と照合し、一致しなければもう一度ダウンロードします。外部ホストのファイルにはそのようなアドレスがありませんが、Mega のファイルは Mega 自身の MAC で確認します。"
+            "body": "サイトから保存したファイルは、アドレスの SHA-256 と照合し、違えば取り直します。数週間だけ公開される Pawchive の大きな動画とアーカイブにはそれがないため、確認されません。外部ホストのファイルも、Mega を除いて確認されません。"
           },
           {
             "icon": "eyeOff",
@@ -332,7 +338,12 @@
           {
             "icon": "grid",
             "title": "ライブラリ",
-            "body": "ダウンロードフォルダーにあるものすべてを、クリエイターと投稿ごとに見られるオフラインのギャラリー。ZIP やコミックの中身も表示します。スライドショー、ズーム、全画面表示、シークできる動画再生。検索は名前、タグ、投稿の本文まで調べ、新しいものには印が付きます。ネットには接続しません。"
+            "body": "ダウンロードフォルダーにあるものすべてを、クリエイターと投稿ごとに見られるオフラインのギャラリー。ZIP やコミックの中身も表示します。スライドショー、ズーム、全画面表示、シークできる動画再生。検索は名前、タグ、投稿の本文まで調べ、新しいものには印が付きます。ネットには接続しません。一覧を保持するので、戻ってくるとすぐに表示されます。"
+          },
+          {
+            "icon": "image",
+            "title": "AI タグ（アドオン）",
+            "body": "任意で、パソコンのみ。保存した画像に髪の色や風景などの簡単なタグをパソコンが付け、ライブラリで検索できます。画像が外に出ることはありません。"
           },
           {
             "icon": "history",
@@ -412,8 +423,8 @@
         "items": [
           {
             "icon": "language",
-            "title": "9 言語",
-            "body": "英語、日本語、韓国語、簡体字中国語、スペイン語、ブラジルポルトガル語、ロシア語、ドイツ語、フランス語。再起動せずに切り替えられます。"
+            "title": "15 の言語",
+            "body": "アプリは英語、フィリピノ語、日本語、韓国語、中国語（簡体字と繁体字）、スペイン語、ポルトガル語（ブラジル）、ロシア語、ドイツ語、フランス語、イタリア語、インドネシア語、ベトナム語、タイ語に対応し、その場で切り替えられます。"
           },
           {
             "icon": "palette",
@@ -434,6 +445,11 @@
             "icon": "search",
             "title": "設定の検索",
             "body": "Ctrl+F を押して入力すれば、どの設定でも見つかります。"
+          },
+          {
+            "icon": "eye",
+            "title": "文字の大きさとコントラスト",
+            "body": "パソコンではウィンドウ内のすべてを 2 倍まで大きくでき、高コントラストも選べます。"
           },
           {
             "icon": "eyeOff",
@@ -606,7 +622,9 @@
       "app": "デスクトップと Android のアプリ",
       "desktop": "デスクトップアプリ",
       "cli": "コマンドライン",
-      "cliweb": "コマンドラインと Web 画面"
+      "cliweb": "コマンドラインと Web 画面",
+      "paid": "ビルドは有料、ソースは無料",
+      "free": "無料"
     },
     "off": "現在は停止中",
     "rows": {
@@ -626,7 +644,8 @@
       "organize": "手元のファイルを整理",
       "backup": "ポータブルモードと完全バックアップ",
       "extension": "ダウンロードを引き渡すブラウザー拡張機能",
-      "languages": "インターフェースの言語"
+      "languages": "インターフェースの言語",
+      "price": "価格"
     },
     "fullPage": "すべての機能を並べて見る"
   },
@@ -634,7 +653,7 @@
     "title": "プライバシーを守り、サイトにも優しく",
     "body": [
       "アカウントも、アクセス解析も、トラッキングもありません。設定、履歴、ウォッチリスト、お気に入り、ログは、デバイス上のアプリのフォルダーに残ります。",
-      "アプリが接続するのは、使っているサイト、ダウンロードすると決めたリンクのファイルホスト、そしてアップデートの確認をオンにしている場合は GitHub だけです。Mega のキーはデバイス上で使われ、どこにも送信されません。「これはどこのファイル？」がサイトに送るのは、選んだファイルの指紋だけです。"
+      "アプリが接続するのは、使っているサイト、ダウンロードすると決めたリンクのファイルホスト、そしてアップデートの確認をオンにしている場合は GitHub だけです。Mega のキーはデバイス上で使われ、どこにも送信されません。「これはどこのファイル？」がサイトに送るのは、選んだファイルの指紋だけです。AI タグのアドオンは、「入手」を押したときだけ huggingface.co から取得します。"
     ],
     "politeTitle": "サイトに優しい設計",
     "polite": "各サイトはクライアントに、同時ダウンロードを最大 5 件、新しいリクエストを 1 秒に 1 回までにするよう求めています。アプリはサイトごとにその両方を守り、ユーザーエージェントで名乗り、サイトが 429 を返したときは、そのサイトへのすべてのリクエストがサイトの指定する時間だけ待ちます。",
@@ -708,7 +727,7 @@
       },
       {
         "q": "RAR や 7z の書庫は展開できますか?",
-        "a": "いいえ、ZIP だけです。RAR と 7z、画像の変換、音声のタグ付けはあえて入れていません。ファイルを書き換えたり大きな追加部品が必要になったりするうえ、専用のツールのほうが上手にこなせるからです。"
+        "a": "はい。ZIP、7z、RAR に対応し、分割されたものやパスワード付きのものも展開できます。画像の変換と音声のタグ付けはあえて入れていません。ファイルを書き換えるうえ、専用のツールのほうが上手にこなせるからです。"
       },
       {
         "q": "アカウントや CAPTCHA が必要なホストは?",
@@ -822,10 +841,8 @@
     "t": {
       "4": "4",
       "7": "7",
-      "9": "9",
       "10": "10",
       "14": "14",
-      "The tools:": "比較したツール:",
       "desktop app for Windows, macOS and Linux, and an Android app built from the same code.": "Windows、macOS、Linux 用のデスクトップアプリと、同じコードから作った Android アプリ。",
       "by whyamihere773: Python desktop app for Pawchive, Cum.st, Telegram and other hosts. Its README says Kemono and Coomer support is \"turned off for now\".": "whyamihere773 作。Pawchive、Cum.st、Telegram などのホストに対応した Python 製のデスクトップアプリ。README によると、Kemono と Coomer への対応は「今のところ停止中」です。",
       "command line tool with a web interface, a Python API and an MCP service.": "Web インターフェース、Python API、MCP サービスを備えたコマンドラインツール。",
@@ -865,11 +882,9 @@
       "Kemono, Coomer, Pawchive, Bunkr, others": "Kemono、Coomer、Pawchive、Bunkr ほか",
       "Hundreds": "数百",
       "Latest release": "最新リリース",
-      "2.6.0, 2026-12-29": "2.6.0、2026-12-29",
       "1.1.0, 2026-11-30": "1.1.0、2026-11-30",
       "10.01, 2026-10-12": "10.01、2026-10-12",
       "License": "ライセンス",
-      "MIT (builds on Ko-fi)": "MIT (ビルドは Ko-fi で)",
       "BSD-3-Clause": "BSD-3-Clause",
       "MIT": "MIT",
       "GPL-2.0": "GPL-2.0",
@@ -926,7 +941,7 @@
       "Retry all failed, export failed list": "失敗したものをまとめて再試行、失敗リストの書き出し",
       "Rerun": "再実行",
       "Notices dead media servers, falls back to thumbnails": "落ちたメディアサーバーに気づき、サムネイルで代用",
-      "Unpacks ZIP archives with the post's passwords": "投稿のパスワードで ZIP 書庫を展開",
+      "Unpacks ZIP, 7z and RAR archives with the post's passwords": "投稿のパスワードで ZIP、7z、RAR の書庫を展開",
       "Yes (zip, rar, 7z)": "対応 (zip、rar、7z)",
       "Retries failed files later by itself": "失敗したファイルをあとで自動的に再試行",
       "Keeping up and looking back": "追いかける、振り返る",
@@ -940,7 +955,6 @@
       "History with download again and CSV": "再ダウンロードと CSV に対応した履歴",
       "Statistics": "統計",
       "Overview": "概要",
-      "Offline gallery of everything downloaded": "ダウンロードしたもののオフラインギャラリー",
       "Find deleted or moved files and get them back": "削除や移動されたファイルを見つけて取り戻す",
       "Sort files you already have, also from other downloaders": "手元のファイルを整理 (ほかのダウンローダーのものも)",
       "Crash-safe queue": "クラッシュしても消えないキュー",
@@ -949,7 +963,6 @@
       "Partly (portable)": "一部対応 (ポータブル)",
       "Browser extension hands downloads to the app": "ブラウザー拡張機能からアプリにダウンロードを引き渡す",
       "The app itself": "アプリそのもの",
-      "Native app for Windows, macOS and Linux": "Windows、macOS、Linux のネイティブアプリ",
       "Tray, start at sign-in, taskbar progress": "トレイ、サインイン時に起動、タスクバーの進捗表示",
       "Languages": "言語",
       "English": "英語",
@@ -957,12 +970,9 @@
       "n/a": "該当なし",
       "Searchable help inside the app": "アプリ内で検索できるヘルプ",
       "Docs site": "ドキュメントサイト",
-      "**RAR and 7z archives, converting images, tagging audio, AI character recognition.** These change your files or need large extra components; dedicated tools do them better. ZIP archives are unpacked.": "**RAR と 7z の書庫、画像の変換、音声へのタグ付け、AI によるキャラクター認識。** これらはファイルを書き換えたり、大きな追加コンポーネントが必要になったりします。専用のツールのほうが上手にこなせます。ZIP 書庫は展開します。",
       "**Hosts that need an account or a captcha** (Bunkr and similar). Their links are still listed and saved to `links.txt`.": "**アカウントや CAPTCHA が必要なホスト** (Bunkr など)。リンクは一覧に出し、`links.txt` に保存します。",
       "**Signing in.** Everything the app does works without an account, and no password or cookie ever has to be handed to it.": "**サインイン。** アプリの機能はすべてアカウントなしで使えるので、パスワードや Cookie を渡す必要は一切ありません。",
       "11, accents and 6 hand-drawn looks": "11、アクセントカラーと 6 種の手描きスタイル",
-      "A look at the other tools people use to download from Pawchive (and from Kemono, the site Pawchive is based on), made in November 2026 from each project's own documentation and releases, and checked again on 26 December 2026, this time against their source code too. It shows where Pawchive Downloader stands, where others are ahead, and what it deliberately leaves out.": "Pawchive (と、Pawchive の元になったサイト Kemono) からのダウンロードに使われているほかのツールをまとめました。2026 年 11 月に各プロジェクト自身のドキュメントとリリースをもとに作り、2026 年 12 月 26 日に今度はソースコードも含めてもう一度確認しています。Pawchive Downloader がどんな位置にあり、どこでほかのツールが先を行き、何をあえて入れていないのかがわかります。",
-      "Legend: **Yes**, **Partly**, a short note, or **-** when neither the project's documentation nor its code showed it (it may still exist).": "凡例: **対応**、**一部対応**、短い補足、またはプロジェクトのドキュメントにもコードにも見当たらない場合は **-** (機能自体はあるかもしれません)。",
       "by Yuvi9587: Python desktop app made only for Pawchive, started in November 2026. In the tables it is \"Yuvi9587 Pawchive\".": "Yuvi9587 作。Pawchive 専用の Python 製デスクトップアプリで、2026 年 11 月に始まりました。表では「Yuvi9587 Pawchive」です。",
       "by Yuvi9587: Python desktop app for Kemono, Coomer, Pawchive and more, which also downloads from Mega, Google Drive, Dropbox and GoFile. In the tables it is \"Yuvi9587 Kemono\".": "Yuvi9587 作。Kemono、Coomer、Pawchive などに対応した Python 製のデスクトップアプリで、Mega、Google Drive、Dropbox、GoFile からもダウンロードできます。表では「Yuvi9587 Kemono」です。",
       "Rust command line tool. Its repository is now archived, so it gets no more updates and has left the tables.": "Rust 製のコマンドラインツール。リポジトリはアーカイブされ、今後の更新はないため、表から外しました。",
@@ -988,7 +998,6 @@
       "Empty files": "空のファイル",
       "Make a PDF of saved pictures": "保存した画像から PDF を作る",
       "Text only": "テキストのみ",
-      "6.7 MB zip (21 MB exe)": "zip で 6.7 MB (exe は 21 MB)",
       "392 MB zip": "zip で 392 MB",
       "44 MB zip": "zip で 44 MB",
       "18 MB exe + 131 MB `_internal.rar`": "exe 18 MB + `_internal.rar` 131 MB",
@@ -1029,7 +1038,34 @@
       "Server's date": "サーバーの日付",
       "Creators' direct messages": "クリエイターのダイレクトメッセージ",
       "Skip files by size": "サイズでファイルを除外",
-      "Smallest only": "最小サイズのみ"
+      "Smallest only": "最小サイズのみ",
+      "Kemono has had no new posts since April 2026 and Coomer none since October 2025, and their file servers often do not answer. This holds for every program that downloads from them.": "Kemono は 2026 年 4 月から、Coomer は 2025 年 10 月から新しい投稿がなく、ファイルサーバーが応答しないこともよくあります。ここから取得するどのプログラムでも同じです。",
+      "6.7 MB zip as 2.6.0": "6.7 MB（zip、2.6.0 の場合）",
+      "Price": "価格",
+      "Builds sold on Ko-fi; free to build yourself": "ビルドは Ko-fi で販売、自分でビルドすれば無料",
+      "Free": "無料",
+      "Large videos and archives Pawchive keeps only for some weeks": "Pawchive が数週間だけ公開する大きな動画とアーカイブ",
+      "Yes, not checksummed": "はい（チェックサムなし）",
+      "Yes: Mega, Drive, Pixeldrain": "はい: Mega、ドライブ、Pixeldrain",
+      "Offline gallery of downloaded pictures and videos": "保存した画像と動画のオフラインギャラリー",
+      "Delete files from inside the gallery": "ギャラリー内からファイルを削除",
+      "Star or rate single files": "ファイルに星や評価を付ける",
+      "Find duplicate or look-alike pictures": "重複や似た画像を探す",
+      "Groups look-alikes": "似た画像をまとめる",
+      "Tags or sorts pictures with AI on your computer": "自分のパソコン上の AI で画像をタグ付け・分類",
+      "Simple tags (computers)": "簡単なタグ（パソコン）",
+      "Character names (extra install)": "キャラクター名（追加インストール）",
+      "Characters and tags": "キャラクターとタグ",
+      "On Android": "Android で",
+      "Two apps made mainly for browsing the sites, from their own pages and releases.": "主にサイトを閲覧するための 2 つのアプリ。各アプリのページとリリースに基づきます。",
+      "Made mainly for": "主な目的",
+      "Browsing": "閲覧",
+      "Also runs on computers": "パソコンでも動く",
+      "Sign in with your site account": "サイトのアカウントでサインイン",
+      "Not checked": "未確認",
+      "Keeps devices in step (encrypted sync)": "端末間の同期（暗号化）",
+      "**Converting images and tagging audio.** These change your files; dedicated tools do them better.": "**画像の変換と音声のタグ付け。** ファイルを変えてしまうもので、専用ツールのほうが得意です。",
+      "**Naming characters or people in pictures.** The optional AI tags add-on only describes harmless things, such as hair color or scenery. It runs on your computer and gives no names, no ratings, and nothing about sex, body shape or age.": "**画像のキャラクターや人物の名前付け。** 任意の AI タグアドオンは、髪の色や風景など当たり障りのないことだけを表します。パソコン上で動き、名前や年齢区分、性別・体型・年齢に関することは出しません。"
     }
   },
   "develop": {

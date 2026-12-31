@@ -16,6 +16,15 @@ export function siteSrc(url: string | null | undefined): string | null {
 }
 
 /**
+ * A creator's picture only as the app saved it, with their downloads or while
+ * they were looked up: asking for it reaches no site.
+ */
+export function keptSrc(url: string | null | undefined): string | null {
+  if (!url) return null;
+  return inTauri ? `${siteSrc(url)}&kept=1` : url;
+}
+
+/**
  * Where the window loads a Library file from: the app's `pdl-media`
  * protocol, which serves recorded files by hash only (see gallery.rs).
  */

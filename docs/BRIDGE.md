@@ -3,7 +3,8 @@
 Status: **implemented in the app (2.0.0)**, in `src-tauri/src/bridge.rs`, and
 used by the [Pawchive Downloader browser extension](https://github.com/VoxDroid/PawchiveDownloader-BrowserExtension) in its
 `src/lib/bridge.ts`. This describes how the extension hands downloads to the
-desktop app.
+desktop app, keeps the app's watchlist in step with its own, and hands it
+favorites.
 
 ## Goal
 
@@ -27,11 +28,13 @@ the same everywhere.
   `safari-web-extension://`, `extension://`). A request without one does not come
   from a web page and is let in.
 - Every request but `hello` and `pair` needs `Authorization: Bearer <token>`.
+  Without one the app answers `401` before it reads what was sent.
 
 ## Pairing
 
 1. Settings > Browser extension > **Pair a browser** shows a six-digit code
-   for two minutes (it can be cancelled or renewed). Five wrong codes withdraw
+   for two minutes (it can be cancelled or renewed). Switching the connection
+   off or on withdraws it. Five wrong codes withdraw
    it, so the million possible codes cannot be tried within those minutes by
    another extension or program; a new code starts a new count.
 2. The extension's Settings page asks for the code and calls
@@ -53,15 +56,60 @@ the same everywhere.
 
 All bodies are JSON. Errors use HTTP status codes with `{ "error": "<code>" }`.
 
-| Method and path               | Body                                                                               | Answer                                                                                |
-| ----------------------------- | ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
-| `GET /v1/hello`               |                                                                                    | `{ app, version, paired, proofs }` (no token needed; lets the extension find the app) |
-| `POST /v1/pair`               | `{ code, name }`                                                                   | `{ token }`                                                                           |
-| `POST /v1/unpair`             |                                                                                    | `{ unpaired }` (removes the pairing the token belongs to)                             |
-| `POST /v1/jobs`               | a `JobRequest` (`posts`, `refs` or `creator`, as in `src-tauri/src/jobs/model.rs`) | `{ jobId, duplicate }`                                                                |
-| `GET /v1/jobs`                |                                                                                    | `JobSummary[]`                                                                        |
-| `POST /v1/jobs/{id}/{action}` |                                                                                    | `204` (`pause`, `resume`, `cancel`, `retry`, `redownload`)                            |
-| `POST /v1/watch`              | `{ service, creatorId, name, tag? }`                                               | `{ added }`                                                                           |
+| Method and path               | Body                                                                               | Answer                                                                                          |
+| ----------------------------- | ---------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| `GET /v1/hello`               |                                                                                    | `{ app, version, paired, proofs, features }` (no token needed; lets the extension find the app) |
+| `POST /v1/pair`               | `{ code, name }`                                                                   | `{ token }`                                                                                     |
+| `POST /v1/unpair`             |                                                                                    | `{ unpaired }` (removes the pairing the token belongs to)                                       |
+| `POST /v1/jobs`               | a `JobRequest` (`posts`, `refs` or `creator`, as in `src-tauri/src/jobs/model.rs`) | `{ jobId, duplicate }`                                                                          |
+| `GET /v1/jobs`                |                                                                                    | `JobSummary[]`                                                                                  |
+| `POST /v1/jobs/{id}/{action}` |                                                                                    | `204` (`pause`, `resume`, `cancel`, `retry`, `redownload`)                                      |
+| `POST /v1/watch`              | `{ service, creatorId, name, tag?, at? }`                                          | `{ added }`                                                                                     |
+| `POST /v1/unwatch`            | `{ service, creatorId, tag?, at? }`                                                | `{ removed }`                                                                                   |
+| `POST /v1/favorites`          | `{ favorites: [{ service, creatorId, postId, tag?, title }] }`                     | `{ added, skipped }`                                                                            |
+
+`features` lists what the app can do that its version does not say: `unwatch`
+(`POST /v1/unwatch`) and `favorites` (`POST /v1/favorites`). A missing or empty
+list means neither, and unknown words are ignored. The extension acts on the
+list only of the app it is paired with.
+
+`POST /v1/unwatch` stops watching exactly what it names. Without `tag` that is
+the entry for the whole creator, and entries for their tags stay; with `tag` it
+is that entry only, the tag compared without regard to case. Downloaded files,
+history and favorites are not touched. `{ removed: false }` means it was not
+watched, or was put on the list after `at` (below). Neither is an error.
+
+The extension asks nothing before it unwatches, so the app keeps the entry aside
+for 30 days: watched again in that time, from the extension or in the app, it
+comes back with its folder, filter, format, automatic download and new posts.
+Removing a creator in the app itself keeps none of these. What is kept aside is
+not part of a backup.
+
+A change can wait in the extension until the app runs again, so `watch` and
+`unwatch` take an optional `at`: when the person made the choice, in whole
+milliseconds since 1970. What was chosen in the app after that counts:
+
+- `unwatch` answers `{ removed: false }` and keeps the entry when it was put on
+  the list after `at`: added, brought back, restored from a backup or moved from
+  another site. One put there by `watch` counts from the `at` of that call.
+- `watch` answers `{ added: false }` and adds nothing when the same creator or
+  tag was taken off the list after `at`: removed or moved to another site in the
+  app, or unwatched from an extension (then the `at` of that call counts).
+
+For this the app notes which creator or tag was taken off and when, for 90 days,
+as long as the extension keeps a waiting change. The note is not part of a
+backup. Without `at`, or with one that lies in the future, neither call compares
+anything.
+
+`POST /v1/favorites` takes up to 500 entries. `postId: null` is a creator, and
+`title` is their name; otherwise it is a post. A creator's entry with `tag` is a
+favorite of the posts with that tag only (one over 200 characters is left out). Those that are not favorites yet
+are added and counted in `added`; the ones there keep their title, note and
+dates. An entry whose service or ids are not valid is left out and counted in
+`skipped`, `title` is cut at 300 characters (an empty one becomes the id), and
+more than 500 entries are refused (`413 too-many`) with none added.
+
+The window shows a change to the watchlist or the favorites at once.
 
 Since 2.5.0 the app proves itself. `GET /v1/hello?nonce=<32 to 128 hex
 characters>` adds `proofs` to its answer, one for each paired browser:
@@ -109,13 +157,16 @@ no files). Older versions refuse a request with a mode they do not know.
   when they point at a public `http` or `https` host, so a caller cannot make
   the app fetch something on this computer or the local network. A name is
   judged as it is written, not by the address it leads to.
-- Bodies over 2 MB are refused (`413`). `POST /v1/watch` takes a `service`
-  and `creatorId` of 1 to 100 characters (else `400 bad-creator`) and cuts
-  `name` at 200. A `tag` over 200 is refused (`400 bad-tag`).
+- Bodies over 2 MB are refused (`413`). `POST /v1/watch` and `/v1/unwatch`
+  take a `service` and `creatorId` of 1 to 100 characters (else
+  `400 bad-creator`); a `tag` over 200 is refused (`400 bad-tag`). `watch`
+  cuts `name` at 200. `favorites` checks ids the same way.
 - The bridge is a desktop feature: the Android app never starts it, even
   with the setting on from a computer's backup.
 - Tested end to end in `src-tauri/tests/engine.rs`
-  (`a_paired_browser_extension_can_queue_downloads`).
+  (`a_paired_browser_extension_can_queue_downloads`). The test `ext_contract`
+  there is the app's half of the extension's `tests/unit/bridge-contract.test.ts`:
+  run both at once, with `BRIDGE_CONTRACT_DIR` set to the same empty folder.
 - Rate limits are unaffected: jobs from the extension join the same queue and
   limiter.
 - The extension keeps a "send to app" preference and shows the app's

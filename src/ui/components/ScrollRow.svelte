@@ -20,7 +20,7 @@
   let before = $state(false);
   let after = $state(false);
 
-  function look() {
+  function look(row: HTMLElement) {
     before = row.scrollLeft > 1;
     after = row.scrollLeft < row.scrollWidth - row.clientWidth - 1;
   }
@@ -40,7 +40,7 @@
     // and once the font is there.
     const observer = new ResizeObserver(() => {
       follow();
-      look();
+      look(row);
     });
     observer.observe(row);
     observer.observe(row.firstElementChild!);
@@ -65,7 +65,8 @@
 </script>
 
 <div class="scroll-row">
-  <div class="row" bind:this={row} onscroll={look} {onwheel}>
+  <!-- (A last scroll can be told after the row is gone from here.) -->
+  <div class="row" bind:this={row} onscroll={(e) => look(e.currentTarget)} {onwheel}>
     <div class="items">{@render children()}</div>
   </div>
   <!-- For the mouse only: the keyboard and screen readers go to the items. -->

@@ -224,6 +224,26 @@ test('a favorite removed on Favorites is not still starred in Browse', async ({ 
   ).toHaveCount(0);
 });
 
+test('what the browser extension changes shows in Browse at once', async ({ page }) => {
+  await start(page, {});
+  await openLink(page, CREATOR);
+  const watching = page.getByRole('button', { name: 'Watching' });
+  const starred = page.locator('.hero').getByRole('button', { name: 'Remove from favorites' });
+  await expect(watching).toBeVisible();
+  await expect(starred).toBeVisible();
+  await answer(page, { list_watch: { value: [] }, list_favorites: { value: [] } });
+  await emit(page, 'lists', null);
+  await expect(watching).toHaveCount(0);
+  await expect(starred).toHaveCount(0);
+  // Changed while another page is open, it shows on the way back.
+  await menu(page, 'history');
+  await usual(page, 'list_watch', 'list_favorites');
+  await emit(page, 'lists', null);
+  await menu(page, 'browse');
+  await expect(watching).toBeVisible();
+  await expect(starred).toBeVisible();
+});
+
 test('the marks in Browse stay as they were when nothing can be read', async ({ page }) => {
   await start(page, {});
   await openLink(page, CREATOR);
@@ -288,6 +308,7 @@ test('the History header follows a removed entry', async ({ page }) => {
   const row = page.locator('article.row').first();
   await row.hover();
   await row.getByRole('button', { name: 'Remove' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Remove' }).click();
   await expect(page.locator('article.row')).toHaveCount(7);
   await page.waitForTimeout(600);
   await expect(page.getByText('7 Downloads')).toBeVisible();
@@ -316,11 +337,15 @@ test('a backup that is too large is not called "not a backup"', async ({ page })
   await start(page, { hash: 'settings' });
   await pick(page, 'C:/x/backup.json');
   await answer(page, { import_backup: { fail: 'too-large' } });
-  await page.getByRole('button', { name: 'Restore', exact: true }).click();
+  const restore = async () => {
+    await page.getByRole('button', { name: 'Restore', exact: true }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Restore' }).click();
+  };
+  await restore();
   await page.waitForTimeout(700);
   await expect(page.locator('.toast')).toContainText('too big to restore');
   await answer(page, { import_backup: { fail: 'the disk is full' } });
-  await page.getByRole('button', { name: 'Restore', exact: true }).click();
+  await restore();
   await expect(toasts(page).filter({ hasText: 'The disk is full' })).toBeVisible();
 });
 
@@ -468,7 +493,7 @@ test('the tooltip of the last month stays in the window', async ({ page }) => {
   expect(tip.x + tip.width).toBeLessThanOrEqual(1240);
 });
 
-for (const lang of ['de', 'es', 'fr', 'ja', 'pt_BR', 'ru']) {
+for (const lang of ['de', 'es', 'fil', 'fr', 'id', 'it', 'ja', 'pt_BR', 'ru', 'th', 'vi']) {
   test(`phone ${lang}: the words under the tab icons can be read`, async ({ page }) => {
     await page.setViewportSize({ width: 360, height: 740 });
     await start(page, { lang, ...phone });

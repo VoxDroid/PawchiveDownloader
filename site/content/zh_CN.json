@@ -46,6 +46,7 @@
     "demo": "在浏览器中试用",
     "source": "查看源代码",
     "note": "现成的安装包在 Ko-fi 上提供。源代码采用 MIT 许可证，任何人都可以免费自行构建。",
+    "sites": "Kemono 自 2026 年 4 月起、Coomer 自 2025 年 10 月起没有新帖子，它们的文件服务器经常没有响应。从这两个站点下载可能会失败，或者只能得到较小的图片（截至 2026 年 12 月）。",
     "shotAlt": "Pawchive Downloader 正在显示一位创作者的帖子"
   },
   "pitch": {
@@ -73,14 +74,14 @@
       },
       {
         "big": "SHA-256",
-        "small": "网站文件与网站自己的哈希值核对"
+        "small": "站点文件按其哈希值核对（站点提供时）"
       },
       {
         "big": "4",
         "small": "种布局，从一个小窗口到完整的表格"
       },
       {
-        "big": "9",
+        "big": "15",
         "small": "种语言，可随时切换"
       },
       {
@@ -239,9 +240,14 @@
             "body": "帖子在 Mega、Google Drive、Dropbox、Pixeldrain 和 MediaFire 上分享的文件会和帖子一起下载。"
           },
           {
+            "icon": "external",
+            "title": "分享链接和文件夹",
+            "body": "Mega、Google Drive、Dropbox、Pixeldrain、MediaFire 链接或文件直链也可以单独粘贴。Mega、Drive、Pixeldrain 的文件夹可以先勾选想要的文件。带密码的 Mega 链接可用帖子里的密码或你输入的密码打开。"
+          },
+          {
             "icon": "folderZip",
             "title": "解压",
-            "body": "下载的 ZIP 压缩包可以解压到旁边，并尝试帖子中提到的密码。任何内容都不会写到文件夹之外。"
+            "body": "下载的 ZIP、7z 和 RAR 压缩包可以解压到旁边，并尝试帖子中提到的密码和你保存的密码。任何内容都不会写到文件夹之外。"
           },
           {
             "icon": "playlistPlus",
@@ -256,12 +262,12 @@
           {
             "icon": "retry",
             "title": "断点续传",
-            "body": "文件先写成 `.part` 文件，暂停、断网或重启之后，用 HTTP Range 请求接着下载。"
+            "body": "文件先写成 `.part` 文件，暂停、断网或重启之后，用 HTTP Range 请求接着下载。Pawchive 上只保留几周的大视频会从头下载。"
           },
           {
             "icon": "fileCheck",
             "title": "校验",
-            "body": "从网站下载完的每个文件都会用其地址中的 SHA-256 校验，不一致就重新下载。外部网盘的文件没有这样的地址；Mega 的文件用 Mega 自己的 MAC 校验。"
+            "body": "从站点下载完成的文件会与其地址中的 SHA-256 核对，不一致就重新下载。Pawchive 上只保留几周的大视频和压缩包没有该值，因此不核对。外部网盘的文件也不核对，Mega 除外。"
           },
           {
             "icon": "eyeOff",
@@ -332,7 +338,12 @@
           {
             "icon": "grid",
             "title": "媒体库",
-            "body": "下载文件夹中所有内容的离线图库，按创作者和帖子排列，也包括 ZIP 和漫画里的内容：幻灯片、缩放、全屏，视频可拖动进度。搜索会查找名称、标签和帖子正文，新内容会有标记。全程离线。"
+            "body": "下载文件夹中所有内容的离线图库，按创作者和帖子排列，也包括 ZIP 和漫画里的内容：幻灯片、缩放、全屏，视频可拖动进度。搜索会查找名称、标签和帖子正文，新内容会有标记。全程离线。它会保留列表，回来时立即显示。"
+          },
+          {
+            "icon": "image",
+            "title": "AI 标签（扩展组件）",
+            "body": "可选，仅限电脑：由你的电脑给已保存的图片加上发色、风景等简单标签，资料库可按标签搜索。图片不会离开电脑。"
           },
           {
             "icon": "history",
@@ -412,8 +423,8 @@
         "items": [
           {
             "icon": "language",
-            "title": "九种语言",
-            "body": "英语、日语、韩语、简体中文、西班牙语、巴西葡萄牙语、俄语、德语和法语，可随时切换。"
+            "title": "十五种语言",
+            "body": "应用支持英语、菲律宾语、日语、韩语、简体和繁体中文、西班牙语、巴西葡萄牙语、俄语、德语、法语、意大利语、印尼语、越南语和泰语，可随时切换。"
           },
           {
             "icon": "palette",
@@ -434,6 +445,11 @@
             "icon": "search",
             "title": "搜索设置",
             "body": "按 Ctrl+F，输入文字即可找到任何设置。"
+          },
+          {
+            "icon": "eye",
+            "title": "文字大小和对比度",
+            "body": "在电脑上，窗口内容最大可放大到两倍，并可选择高对比度。"
           },
           {
             "icon": "eyeOff",
@@ -606,7 +622,9 @@
       "app": "桌面和 Android 应用",
       "desktop": "桌面应用",
       "cli": "命令行",
-      "cliweb": "命令行和网页界面"
+      "cliweb": "命令行和网页界面",
+      "paid": "成品付费，源码免费",
+      "free": "免费"
     },
     "off": "暂时关闭",
     "rows": {
@@ -626,7 +644,8 @@
       "organize": "整理已有的文件",
       "backup": "便携模式和完整备份",
       "extension": "把下载交给应用的浏览器扩展",
-      "languages": "界面语言"
+      "languages": "界面语言",
+      "price": "价格"
     },
     "fullPage": "查看所有功能的完整对比"
   },
@@ -634,7 +653,7 @@
     "title": "注重隐私，也对网站友好",
     "body": [
       "没有账户、没有统计分析、没有跟踪。设置、历史记录、关注列表、收藏和日志都保存在你设备上的应用文件夹中。",
-      "应用只会连接你使用的网站、你选择下载的链接所在的网盘，以及在你开启检查更新时连接 GitHub。Mega 密钥只在你的设备上使用，从不发送到任何地方。“这个文件来自哪里？”只会把你所选文件的指纹发送给网站。"
+      "应用只会连接你使用的网站、你选择下载的链接所在的网盘，以及在你开启检查更新时连接 GitHub。Mega 密钥只在你的设备上使用，从不发送到任何地方。“这个文件来自哪里？”只会把你所选文件的指纹发送给网站。AI 标签组件只在你按下“获取”后从 huggingface.co 下载。"
     ],
     "politeTitle": "从设计上就友好",
     "polite": "每个网站都要求客户端最多同时下载五个、每秒最多一个新请求。应用对每个网站都遵守这两条，在 User-Agent 中说明自己的身份；当网站返回 429 时，发往该网站的所有请求都会按网站要求的时间等待。",
@@ -708,7 +727,7 @@
       },
       {
         "q": "能解压 RAR 或 7z 吗？",
-        "a": "不能，只支持 ZIP。RAR 和 7z、图片格式转换、音频标签都是有意不做的：它们会改动你的文件或需要很大的额外组件，专门的工具做得更好。"
+        "a": "能：支持 ZIP、7z 和 RAR，包括分卷和带密码的压缩包。图片格式转换和音频标签是有意不做的：它们会改动你的文件，专门的工具做得更好。"
       },
       {
         "q": "需要账户或验证码的网盘呢？",
@@ -822,10 +841,8 @@
     "t": {
       "4": "4",
       "7": "7",
-      "9": "9",
       "10": "10",
       "14": "14",
-      "The tools:": "这些工具：",
       "desktop app for Windows, macOS and Linux, and an Android app built from the same code.": "适用于 Windows、macOS 和 Linux 的桌面应用，外加用同一份代码构建的 Android 应用。",
       "by whyamihere773: Python desktop app for Pawchive, Cum.st, Telegram and other hosts. Its README says Kemono and Coomer support is \"turned off for now\".": "作者 whyamihere773：支持 Pawchive、Cum.st、Telegram 和其他网站的 Python 桌面应用。它的 README 说 Kemono 和 Coomer 的支持“暂时关闭”。",
       "command line tool with a web interface, a Python API and an MCP service.": "带网页界面、Python API 和 MCP 服务的命令行工具。",
@@ -865,11 +882,9 @@
       "Kemono, Coomer, Pawchive, Bunkr, others": "Kemono、Coomer、Pawchive、Bunkr 等",
       "Hundreds": "数百个",
       "Latest release": "最新版本",
-      "2.6.0, 2026-12-29": "2.6.0，2026-12-29",
       "1.1.0, 2026-11-30": "1.1.0，2026-11-30",
       "10.01, 2026-10-12": "10.01，2026-10-12",
       "License": "许可证",
-      "MIT (builds on Ko-fi)": "MIT（构建版在 Ko-fi 上）",
       "BSD-3-Clause": "BSD-3-Clause",
       "MIT": "MIT",
       "GPL-2.0": "GPL-2.0",
@@ -926,7 +941,7 @@
       "Retry all failed, export failed list": "重试全部失败项，导出失败列表",
       "Rerun": "重新运行",
       "Notices dead media servers, falls back to thumbnails": "发现失效的媒体服务器，改用缩略图",
-      "Unpacks ZIP archives with the post's passwords": "用帖子里的密码解压 ZIP 压缩包",
+      "Unpacks ZIP, 7z and RAR archives with the post's passwords": "用帖子里的密码解压 ZIP、7z 和 RAR 压缩包",
       "Yes (zip, rar, 7z)": "支持（zip、rar、7z）",
       "Retries failed files later by itself": "稍后自动重试失败的文件",
       "Keeping up and looking back": "跟进新内容，回顾旧内容",
@@ -940,7 +955,6 @@
       "History with download again and CSV": "可重新下载、可导出 CSV 的历史记录",
       "Statistics": "统计",
       "Overview": "概览",
-      "Offline gallery of everything downloaded": "已下载内容的离线图库",
       "Find deleted or moved files and get them back": "找出被删除或移动的文件并恢复",
       "Sort files you already have, also from other downloaders": "整理已有的文件，包括其他下载器下的",
       "Crash-safe queue": "崩溃也不会丢的队列",
@@ -949,7 +963,6 @@
       "Partly (portable)": "部分支持（便携）",
       "Browser extension hands downloads to the app": "把下载交给应用的浏览器扩展",
       "The app itself": "应用本身",
-      "Native app for Windows, macOS and Linux": "Windows、macOS 和 Linux 原生应用",
       "Tray, start at sign-in, taskbar progress": "托盘、登录时启动、任务栏进度",
       "Languages": "语言",
       "English": "英语",
@@ -957,12 +970,9 @@
       "n/a": "不适用",
       "Searchable help inside the app": "应用内可搜索的帮助",
       "Docs site": "文档网站",
-      "**RAR and 7z archives, converting images, tagging audio, AI character recognition.** These change your files or need large extra components; dedicated tools do them better. ZIP archives are unpacked.": "**RAR 和 7z 压缩包、图片转换、音频标签、AI 角色识别。** 这些会改动你的文件，或者需要很大的额外组件，专门的工具做得更好。ZIP 压缩包会解压。",
       "**Hosts that need an account or a captcha** (Bunkr and similar). Their links are still listed and saved to `links.txt`.": "**需要账号或验证码的网盘**（Bunkr 之类）。它们的链接仍然会列出来，并保存到 `links.txt`。",
       "**Signing in.** Everything the app does works without an account, and no password or cookie ever has to be handed to it.": "**登录。** 应用的所有功能都不需要账号，也从来不用把密码或 cookie 交给它。",
       "11, accents and 6 hand-drawn looks": "11 种，另有强调色和 6 种手绘风格",
-      "A look at the other tools people use to download from Pawchive (and from Kemono, the site Pawchive is based on), made in November 2026 from each project's own documentation and releases, and checked again on 26 December 2026, this time against their source code too. It shows where Pawchive Downloader stands, where others are ahead, and what it deliberately leaves out.": "这里看看大家用来从 Pawchive（以及 Pawchive 所基于的 Kemono）下载的其他工具。内容于 2026 年 11 月根据各项目自己的文档和发布版本整理，并在 2026 年 12 月 26 日再次核对，这次也查看了源代码。从中可以看出 Pawchive Downloader 处在什么位置、其他工具哪里更强，以及它有意不做哪些事。",
-      "Legend: **Yes**, **Partly**, a short note, or **-** when neither the project's documentation nor its code showed it (it may still exist).": "图例：**支持**、**部分支持**、一句简短说明，或者在项目的文档和代码里都没看到时写 **-**（实际可能仍然有）。",
       "by Yuvi9587: Python desktop app made only for Pawchive, started in November 2026. In the tables it is \"Yuvi9587 Pawchive\".": "作者 Yuvi9587：专为 Pawchive 做的 Python 桌面应用，2026 年 11 月开始。表格里叫“Yuvi9587 Pawchive”。",
       "by Yuvi9587: Python desktop app for Kemono, Coomer, Pawchive and more, which also downloads from Mega, Google Drive, Dropbox and GoFile. In the tables it is \"Yuvi9587 Kemono\".": "作者 Yuvi9587：支持 Kemono、Coomer、Pawchive 等网站的 Python 桌面应用，也能从 Mega、Google Drive、Dropbox 和 GoFile 下载。表格里叫“Yuvi9587 Kemono”。",
       "Rust command line tool. Its repository is now archived, so it gets no more updates and has left the tables.": "用 Rust 写的命令行工具。它的仓库现在已归档，不会再有更新，所以从表格里拿掉了。",
@@ -988,7 +998,6 @@
       "Empty files": "空文件",
       "Make a PDF of saved pictures": "用保存的图片制作 PDF",
       "Text only": "仅文本",
-      "6.7 MB zip (21 MB exe)": "6.7 MB zip（21 MB exe）",
       "392 MB zip": "392 MB zip",
       "44 MB zip": "44 MB zip",
       "18 MB exe + 131 MB `_internal.rar`": "18 MB exe + 131 MB `_internal.rar`",
@@ -1029,7 +1038,34 @@
       "Server's date": "服务器给的日期",
       "Creators' direct messages": "作者的私信",
       "Skip files by size": "按大小跳过文件",
-      "Smallest only": "仅最小值"
+      "Smallest only": "仅最小值",
+      "Kemono has had no new posts since April 2026 and Coomer none since October 2025, and their file servers often do not answer. This holds for every program that downloads from them.": "Kemono 自 2026 年 4 月起、Coomer 自 2025 年 10 月起没有新帖子，它们的文件服务器经常没有响应。任何从它们下载的程序都一样。",
+      "6.7 MB zip as 2.6.0": "6.7 MB（zip，2.6.0 版）",
+      "Price": "价格",
+      "Builds sold on Ko-fi; free to build yourself": "成品在 Ko-fi 出售；自行构建免费",
+      "Free": "免费",
+      "Large videos and archives Pawchive keeps only for some weeks": "Pawchive 只保留几周的大视频和压缩包",
+      "Yes, not checksummed": "是（无校验和）",
+      "Yes: Mega, Drive, Pixeldrain": "是：Mega、Drive、Pixeldrain",
+      "Offline gallery of downloaded pictures and videos": "已下载图片和视频的离线图库",
+      "Delete files from inside the gallery": "在图库中删除文件",
+      "Star or rate single files": "给单个文件加星或评分",
+      "Find duplicate or look-alike pictures": "查找重复或相似的图片",
+      "Groups look-alikes": "归类相似图片",
+      "Tags or sorts pictures with AI on your computer": "用本机 AI 给图片打标签或分类",
+      "Simple tags (computers)": "简单标签（电脑）",
+      "Character names (extra install)": "角色名（需另外安装）",
+      "Characters and tags": "角色和标签",
+      "On Android": "在 Android 上",
+      "Two apps made mainly for browsing the sites, from their own pages and releases.": "两款主要用于浏览站点的应用，依据它们自己的页面和发布版本。",
+      "Made mainly for": "主要用途",
+      "Browsing": "浏览",
+      "Also runs on computers": "也能在电脑上运行",
+      "Sign in with your site account": "用站点账号登录",
+      "Not checked": "未核查",
+      "Keeps devices in step (encrypted sync)": "多设备同步（加密）",
+      "**Converting images and tagging audio.** These change your files; dedicated tools do them better.": "**转换图片和给音频打标签。** 这些会改动你的文件，专门的工具做得更好。",
+      "**Naming characters or people in pictures.** The optional AI tags add-on only describes harmless things, such as hair color or scenery. It runs on your computer and gives no names, no ratings, and nothing about sex, body shape or age.": "**给图片中的角色或人物命名。** 可选的 AI 标签组件只描述无害的内容，例如发色或风景。它在你的电脑上运行，不给出姓名、分级，也不涉及性别、体型或年龄。"
     }
   },
   "develop": {

@@ -73,3 +73,17 @@ describe('app state', () => {
     expect(batch.open).toBe(false);
   });
 });
+
+it('asks the Library for a creator, or one of their posts', async () => {
+  const { go, libraryAsked, openLibrary, router } =
+    await import('../../src/ui/state/router.svelte');
+  openLibrary('patreon', '7');
+  expect([router.route, libraryAsked.creator, libraryAsked.post]).toEqual([
+    'library',
+    'patreon:7',
+    null,
+  ]);
+  openLibrary('fanbox@kemono', '2', '9');
+  expect(libraryAsked.post).toBe('fanbox@kemono:2:9');
+  go('browse');
+});

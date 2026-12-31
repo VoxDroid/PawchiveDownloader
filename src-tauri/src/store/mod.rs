@@ -3,6 +3,7 @@
 //! skip duplicates), the watchlist and favorites.
 
 pub mod carry;
+pub mod outside;
 pub mod records;
 
 use std::collections::{HashMap, HashSet};
@@ -16,6 +17,20 @@ use crate::gallery::fold_path;
 use crate::jobs::extract::is_there;
 use crate::jobs::model::{Item, ItemStatus, Job, PostRef};
 use records::{Favorite, HistoryEntry, WatchEntry};
+
+/// The post a file name belongs to, as `of` knows the names.
+fn owner(path: &Path, of: impl Fn(&str) -> Option<String>) -> Option<String> {
+    let key = fold_path(path);
+    let owner = of(&key);
+    // A share can list a name in another spelling than it was saved with
+    // (see jobs/unicode_path.rs).
+    #[cfg(target_os = "macos")]
+    if owner.is_none() && !key.is_ascii() {
+        use unicode_normalization::UnicodeNormalization;
+        return of(&key.nfc().collect::<String>());
+    }
+    owner
+}
 
 pub struct Store {
     conn: Mutex<Connection>,
@@ -60,7 +75,16 @@ CREATE TABLE IF NOT EXISTS gone (hash TEXT PRIMARY KEY, at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS texts (post TEXT PRIMARY KEY, kinds TEXT NOT NULL) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS job_items (n INTEGER PRIMARY KEY AUTOINCREMENT, job TEXT NOT NULL, item TEXT NOT NULL, data TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS job_items_job ON job_items (job);
+CREATE TABLE IF NOT EXISTS outside (post TEXT NOT NULL, file TEXT NOT NULL, path TEXT NOT NULL, size INTEGER NOT NULL, at INTEGER NOT NULL, mark TEXT NOT NULL DEFAULT '', until INTEGER NOT NULL DEFAULT 0, link TEXT NOT NULL DEFAULT '', PRIMARY KEY (post, file)) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS outside_file ON outside (file);
+CREATE INDEX IF NOT EXISTS outside_path ON outside (path COLLATE NOCASE);
 ";
+
+/// So that whether a creator has files is not asked of every file: the window
+/// asks it for each creator picture.
+const INDEX: &str = "CREATE INDEX IF NOT EXISTS files_post ON files (post)";
+
+const HAS_FILES_OF: &str = "SELECT 1 FROM files WHERE post >= ?1 AND post < ?2 LIMIT 1";
 
 /// What can be saved with the files of a post.
 pub const TEXT_KINDS: [&str; 6] = ["text", "html", "metadata", "links", "comments", "outside"];
@@ -205,6 +229,7 @@ impl Store {
             "seen",
             "gone",
             "texts",
+            "outside",
         ] {
             take(table);
         }
@@ -223,6 +248,8 @@ impl Store {
         conn.pragma_update(None, "journal_mode", "WAL").ok();
         conn.pragma_update(None, "synchronous", "NORMAL")?;
         conn.execute_batch(SCHEMA)?;
+        // (Only for speed: a disk too full for it must not keep the app shut.)
+        let _ = conn.execute_batch(INDEX);
         Ok(Self {
             conn: Mutex::new(conn),
             index: crate::index::Index::in_memory(),
@@ -257,6 +284,27 @@ impl Store {
             .execute("INSERT INTO kv (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value", params![key, text])
             .map(|_| ())
             .map_err(err)
+    }
+
+    /// Reads a value, changes it and keeps it, with nobody in between. A
+    /// value that cannot be read is left as it is.
+    pub fn change<T: Serialize + DeserializeOwned + Default, R>(
+        &self,
+        key: &str,
+        change: impl FnOnce(&mut T) -> R,
+    ) -> Result<R> {
+        let conn = self.conn.lock();
+        let sql = "SELECT value FROM kv WHERE key = ?1";
+        let text = conn.query_row(sql, [key], |r| r.get::<_, String>(0));
+        let text = text.optional().map_err(err)?;
+        let value = text.map(|t| serde_json::from_str::<T>(&t).map_err(err));
+        let mut value = value.transpose()?.unwrap_or_default();
+        let result = change(&mut value);
+        let kept = serde_json::to_string(&value).map_err(err).and_then(|text| {
+            conn.execute("INSERT INTO kv (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value", params![key, text])
+                .map_err(err)
+        });
+        kept.map(|_| result)
     }
 
     // ----------------------------------------------------------------- jobs
@@ -448,14 +496,24 @@ impl Store {
 
     /// A copy goes by its new place once it was moved.
     pub fn move_copy(&self, from: &Path, to: &Path) -> Result<()> {
-        self.conn
-            .lock()
-            .execute(
-                "UPDATE OR REPLACE file_copies SET path = ?2 WHERE path = ?1",
-                [from, to].map(|p| native(&p.to_string_lossy())),
-            )
-            .map(|_| ())
-            .map_err(err)
+        let conn = self.conn.lock();
+        let paths = [from, to].map(|p| native(&p.to_string_lossy()));
+        let update = "UPDATE OR REPLACE file_copies SET path = ?2 WHERE path = ?1";
+        conn.execute(update, paths.clone()).map_err(err)?;
+        // An outside file may be noted in another spelling: where case does
+        // not tell files apart, that is this one too.
+        let [from, to] = paths;
+        let sql = "SELECT DISTINCT path FROM outside WHERE path = ?1 COLLATE NOCASE";
+        let noted = conn.prepare_cached(sql).and_then(|mut s| {
+            let rows = s.query_map([&from], |r| r.get::<_, String>(0));
+            rows.map(|rows| rows.filter_map(|r| r.ok()).collect::<Vec<_>>())
+        });
+        let same = |p: &&String| fold_path(Path::new(p)) == fold_path(Path::new(&from));
+        for noted in noted.map_err(err)?.iter().filter(same) {
+            let update = "UPDATE OR REPLACE outside SET path = ?2 WHERE path = ?1";
+            conn.execute(update, [noted, &to]).map_err(err)?;
+        }
+        Ok(())
     }
 
     /// Remembers that a site does not have a file any more (`file` names
@@ -520,7 +578,11 @@ impl Store {
     pub fn forget_files_at(&self, path: &Path) -> Result<()> {
         let conn = self.conn.lock();
         let path = path.to_string_lossy();
-        for table in ["files", "file_copies"] {
+        // (A link with a file that is not noted any more is not through.)
+        let links = "DELETE FROM outside WHERE (post, file) IN
+                     (SELECT post, link FROM outside WHERE path IN (?1, ?2))";
+        conn.execute(links, [&*path, &native(&path)]).map_err(err)?;
+        for table in ["files", "file_copies", "outside"] {
             let forget = format!("DELETE FROM {table} WHERE path IN (?1, ?2)");
             conn.execute(&forget, [&*path, &native(&path)])
                 .map_err(err)?;
@@ -543,21 +605,23 @@ impl Store {
     /// the file is still there is for the caller to see.
     pub fn owner_of(&self, path: &Path) -> Option<String> {
         let conn = self.conn.lock();
-        let of = |path: &str| {
+        owner(path, |path| {
             conn.prepare_cached("SELECT post FROM names WHERE path = ?1")
                 .and_then(|mut s| s.query_row([path], |r| r.get(0)))
                 .ok()
-        };
-        let key = fold_path(path);
-        let owner = of(&key);
-        // A share can list a name in another spelling than it was saved with
-        // (see jobs/unicode_path.rs).
-        #[cfg(target_os = "macos")]
-        if owner.is_none() && !key.is_ascii() {
-            use unicode_normalization::UnicodeNormalization;
-            return of(&key.nfc().collect::<String>());
+        })
+    }
+
+    /// `owner_of` for many files at once: the names are read once, as asking
+    /// for each of tens of thousands takes much longer.
+    pub fn owners(&self) -> impl Fn(&Path) -> Option<String> {
+        let mut names = HashMap::new();
+        let conn = self.conn.lock();
+        if let Ok(mut stmt) = conn.prepare("SELECT path, post FROM names") {
+            let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get(1)?)));
+            names.extend(rows.into_iter().flatten().flatten());
         }
-        owner
+        move |path: &Path| owner(path, |path| names.get(path).cloned())
     }
 
     /// Remembers that a file name belongs to a post now.
@@ -680,6 +744,7 @@ impl Store {
             ("posts", "key", "title, at"),
             ("seen", "key", "at"),
             ("texts", "post", "kinds"),
+            ("outside", "post", "file, path, size, at, mark, until, link"),
         ] {
             let copy = format!(
                 "INSERT OR IGNORE INTO {table} ({key}, {more})
@@ -747,6 +812,17 @@ impl Store {
         all
     }
 
+    /// Whether there are files of a creator here.
+    pub fn has_files_of(&self, service: &str, creator_id: &str) -> bool {
+        // (Their posts' keys, which begin so; `;` is the sign after `:`.)
+        let from = format!("{service}:{creator_id}:");
+        let to = format!("{service}:{creator_id};");
+        let conn = self.conn.lock();
+        conn.prepare_cached(HAS_FILES_OF)
+            .and_then(|mut s| s.exists([&from, &to]))
+            .unwrap_or(false)
+    }
+
     /// Where a remembered file was saved.
     pub fn path_of(&self, hash: &str) -> Option<String> {
         self.conn
@@ -773,7 +849,14 @@ impl Store {
     /// their creators counts as complete then.
     pub fn forget_files(&self, hashes: &[String], posts: &[String]) -> Result<()> {
         let hashes = hashes.iter().map(String::as_str);
-        self.forget(&["DELETE FROM files WHERE hash = ?1"], hashes, posts, false)
+        let what = ["DELETE FROM files WHERE hash = ?1"];
+        self.forget(&what, hashes, posts, false, true)
+    }
+
+    /// Takes back the "downloaded" mark of some posts (an Organize run was
+    /// undone). What is noted of their outside files still holds.
+    pub fn unmark_posts(&self, posts: &[String]) -> Result<()> {
+        self.forget(&[], [], posts, false, false)
     }
 
     /// The same for all that is saved at a path (as it was written down, maybe
@@ -786,7 +869,9 @@ impl Store {
         // (Texts are in an archive, but beside a file, where they stay.)
         let archive = |p: &String| p.ends_with(".zip") || p.ends_with(".cbz");
         let texts_stay = !paths.iter().any(archive);
-        self.forget(&all, paths.iter().map(String::as_str), posts, texts_stay)
+        // (One file of a post says nothing of those behind its links.)
+        let paths = paths.iter().map(String::as_str);
+        self.forget(&all, paths, posts, texts_stay, false)
     }
 
     /// All of it or nothing.
@@ -796,6 +881,7 @@ impl Store {
         of: impl IntoIterator<Item = &'a str>,
         posts: &[String],
         texts_stay: bool,
+        links_too: bool,
     ) -> Result<()> {
         let mut conn = self.conn.lock();
         let tx = conn.transaction().map_err(err)?;
@@ -832,6 +918,10 @@ impl Store {
                 .map_err(err)?;
             for k in posts {
                 marks.execute([k]).map_err(err)?;
+                if links_too {
+                    tx.execute("DELETE FROM outside WHERE post = ?1", [k])
+                        .map_err(err)?;
+                }
                 if let Some(p) = PostRef::from_key(k) {
                     let of = serde_json::json!([p.service, p.creator_id]).to_string();
                     let of = format!("whole:{},", of.trim_end_matches(']'));
@@ -846,7 +936,7 @@ impl Store {
         self.conn
             .lock()
             .execute_batch(
-                "DELETE FROM files; DELETE FROM file_copies; DELETE FROM posts; DELETE FROM names; DELETE FROM gone; DELETE FROM texts; DELETE FROM kv WHERE key LIKE 'whole:%';",
+                "DELETE FROM files; DELETE FROM file_copies; DELETE FROM posts; DELETE FROM names; DELETE FROM gone; DELETE FROM texts; DELETE FROM outside; DELETE FROM kv WHERE key LIKE 'whole:%';",
             )
             .map_err(err)?;
         self.index.clear()
@@ -1021,6 +1111,24 @@ impl Store {
             .unwrap_or_else(|| fav.clone()))
     }
 
+    /// Adds those of these favorites that are not there yet, all or none, and
+    /// says how many that were. The ones there are not touched.
+    pub fn add_favorites(&self, favorites: &[Favorite]) -> Result<usize> {
+        let mut conn = self.conn.lock();
+        let tx = conn.transaction().map_err(err)?;
+        let mut added = 0;
+        for fav in favorites {
+            let data = serde_json::to_string(fav).map_err(err)?;
+            added += tx.execute(
+                "INSERT INTO favorites (key, added_at, data) VALUES (?1, ?2, ?3) ON CONFLICT(key) DO NOTHING",
+                params![fav.key, fav.added_at, data],
+            )
+            .map_err(err)?;
+        }
+        tx.commit().map_err(err)?;
+        Ok(added)
+    }
+
     pub fn remove_favorites(&self, keys: &[String]) -> Result<()> {
         let conn = self.conn.lock();
         for key in keys {
@@ -1099,14 +1207,36 @@ mod tests {
     use super::*;
 
     #[test]
+    fn whether_a_creator_has_files_is_not_asked_of_every_file() {
+        let store = Store::in_memory();
+        let conn = store.conn.lock();
+        let sql = format!("EXPLAIN QUERY PLAN {HAS_FILES_OF}");
+        let plan: String = conn
+            .query_row(&sql, ["a", "b"], |r| r.get("detail"))
+            .unwrap();
+        assert!(plan.contains("USING COVERING INDEX files_post"), "{plan}");
+    }
+
+    #[test]
     #[cfg(target_os = "macos")]
     fn a_name_in_another_spelling_is_the_same_posts() {
         let store = Store::in_memory();
         store.own(Path::new("/d/が.zip"), "p:1:1").unwrap();
         let listed = Path::new("/d/か\u{3099}.zip");
         assert_eq!(store.owner_of(listed).as_deref(), Some("p:1:1"));
+        assert_eq!(store.owners()(listed).as_deref(), Some("p:1:1"));
         assert_eq!(store.owner_of(Path::new("/d/き.zip")), None);
     }
+    #[test]
+    fn a_name_that_cannot_be_read_leaves_the_others() {
+        let store = Store::in_memory();
+        store.own(Path::new("/d/a.zip"), "p:1:1").unwrap();
+        // Read first: rows that are not text.
+        store.sql("INSERT INTO names (path, post) VALUES ('', x'00'), (x'00', 'p')");
+        let owner = store.owners()(Path::new("/d/a.zip"));
+        assert_eq!(owner.as_deref(), Some("p:1:1"));
+    }
+
     impl Store {
         /// Runs SQL on the library, to damage it for a test.
         pub(crate) fn sql(&self, sql: &str) {
@@ -1132,6 +1262,17 @@ mod tests {
                 ),
                 false => format!("DROP TRIGGER full_{table}"),
             });
+        }
+
+        /// Refuses to change or delete the rows of `table`, not to add some.
+        pub(crate) fn refuse_updates(&self, table: &str) {
+            for what in ["UPDATE", "DELETE"] {
+                self.sql(&format!(
+                    "DROP TRIGGER IF EXISTS no_{what}_{table};
+                     CREATE TRIGGER no_{what}_{table} BEFORE {what} ON {table}
+                     BEGIN SELECT RAISE(ABORT, 'refused'); END"
+                ));
+            }
         }
 
         /// Refuses every change to `table`.
@@ -1792,6 +1933,8 @@ mod failure_tests {
             store.edit_favorite(&favorite.key, |_| {}).map(drop),
             "within a transaction",
         );
+        let new = [Favorite::creator("patreon", "2", "Dog", 6)];
+        failed(store.add_favorites(&new).map(drop), "within a transaction");
         store.sql("ROLLBACK");
 
         // A rule that is only looked at as the change is kept.
@@ -1800,8 +1943,10 @@ mod failure_tests {
              CREATE TABLE parent (id INTEGER PRIMARY KEY);
              CREATE TABLE child (of INTEGER REFERENCES parent DEFERRABLE INITIALLY DEFERRED);
              CREATE TRIGGER late_watch AFTER INSERT ON watch BEGIN INSERT INTO child VALUES (1); END;
-             CREATE TRIGGER late_favorite AFTER UPDATE ON favorites BEGIN INSERT INTO child VALUES (1); END;",
+             CREATE TRIGGER late_favorite AFTER UPDATE ON favorites BEGIN INSERT INTO child VALUES (1); END;
+             CREATE TRIGGER late_added AFTER INSERT ON favorites BEGIN INSERT INTO child VALUES (1); END;",
         );
+        failed(store.add_favorites(&new).map(drop), "FOREIGN KEY");
         failed(store.save_watch(&watched), "FOREIGN KEY");
         failed(
             store

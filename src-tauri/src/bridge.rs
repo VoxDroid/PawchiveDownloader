@@ -1,5 +1,6 @@
 //! The browser extension bridge (docs/BRIDGE.md): a small HTTP server on
-//! 127.0.0.1 that lets a paired browser extension hand downloads to the app.
+//! 127.0.0.1 that lets a paired browser extension hand downloads to the app,
+//! keep the watchlist in step and add favorites.
 //!
 //! Off by default. It answers only on the loopback address, only requests
 //! from browser-extension origins (so web pages cannot use it) with a Host of
@@ -22,6 +23,7 @@ use tokio_util::sync::CancellationToken;
 use crate::core::Core;
 use crate::jobs::engine::{now_ms, JobAction};
 use crate::jobs::model::JobRequest;
+use crate::store::records::{watch_key, Favorite};
 
 pub const PORTS: [u16; 3] = [49517, 49518, 49519];
 const PAIRING_KEY: &str = "bridge.pairings";
@@ -32,6 +34,10 @@ const CODE_LIFETIME_MS: i64 = 2 * 60 * 1000;
 const MAX_CODE_ATTEMPTS: u32 = 5;
 /// How often "last seen" is written for a browser that keeps calling.
 const SEEN_EVERY_MS: i64 = 30_000;
+/// What this app can do that an extension cannot tell from the version.
+const FEATURES: [&str; 2] = ["unwatch", "favorites"];
+/// Favorites taken in one call; the extension splits a longer list.
+const MAX_FAVORITES: usize = 500;
 
 /// Pairings are read, changed and written back by the window and by every
 /// bridge call; one at a time, so a browser removed in the window cannot be
@@ -298,16 +304,37 @@ async fn guard(
     response
 }
 
+/// Turns a call without a token away before anything it sent is read.
+async fn paired_only(
+    State(ctx): State<Ctx>,
+    headers: HeaderMap,
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> Response {
+    if !Bridge::check_token(&ctx.core, &headers) {
+        return error(StatusCode::UNAUTHORIZED, "not-paired");
+    }
+    next.run(request).await
+}
+
 fn router(bridge: Arc<Bridge>, core: Arc<Core>) -> Router {
+    let ctx = Ctx { bridge, core };
     Router::new()
-        .route("/v1/hello", get(hello))
-        .route("/v1/pair", post(pair))
-        .route("/v1/unpair", post(unpair))
         .route("/v1/jobs", get(list_jobs).post(create_job))
         .route("/v1/jobs/{id}/{action}", post(job_action))
         .route("/v1/watch", post(watch))
+        .route("/v1/unwatch", post(unwatch))
+        .route("/v1/favorites", post(add_favorites))
+        // For the routes above only.
+        .route_layer(axum::middleware::from_fn_with_state(
+            ctx.clone(),
+            paired_only,
+        ))
+        .route("/v1/hello", get(hello))
+        .route("/v1/pair", post(pair))
+        .route("/v1/unpair", post(unpair))
         .layer(axum::middleware::from_fn(guard))
-        .with_state(Ctx { bridge, core })
+        .with_state(ctx)
 }
 
 /// Any program could answer on these ports. So the extension asks with a
@@ -337,6 +364,7 @@ async fn hello(State(ctx): State<Ctx>, uri: Uri, headers: HeaderMap) -> Response
         "version": env!("CARGO_PKG_VERSION"),
         "paired": paired,
         "proofs": proofs,
+        "features": FEATURES,
     }))
     .into_response()
 }
@@ -393,24 +421,21 @@ async fn unpair(State(ctx): State<Ctx>, headers: HeaderMap) -> Response {
     Json(serde_json::json!({ "unpaired": true })).into_response()
 }
 
-async fn list_jobs(State(ctx): State<Ctx>, headers: HeaderMap) -> Response {
-    if !Bridge::check_token(&ctx.core, &headers) {
-        return error(StatusCode::UNAUTHORIZED, "not-paired");
-    }
+async fn list_jobs(State(ctx): State<Ctx>) -> Response {
     Json(ctx.core.engine.summaries()).into_response()
 }
 
-async fn create_job(
-    State(ctx): State<Ctx>,
-    headers: HeaderMap,
-    Json(mut request): Json<JobRequest>,
-) -> Response {
-    if !Bridge::check_token(&ctx.core, &headers) {
-        return error(StatusCode::UNAUTHORIZED, "not-paired");
-    }
+async fn create_job(State(ctx): State<Ctx>, Json(mut request): Json<JobRequest>) -> Response {
     // Files from the browser go to the folder in Settings only: a caller
     // must not be able to write into any folder (such as Startup).
     request.options_mut().download_dir = None;
+    // Nor may it say what a locked link gave: that could be any address.
+    request.options_mut().opened_link = None;
+    if let JobRequest::Link { url, .. } = &request {
+        if !crate::hosts::is_public_http_url(url) {
+            return error(StatusCode::BAD_REQUEST, "unsupported");
+        }
+    }
     if let JobRequest::Posts { posts, .. } = &mut request {
         for selected in posts.iter_mut() {
             only_public_targets(&mut selected.post);
@@ -434,8 +459,9 @@ fn only_public_targets(post: &mut crate::pawchive::types::Post) {
         post.links = crate::pawchive::links::file_host_links(&post.content_html);
         post.passwords = crate::pawchive::links::passwords(&post.content_html);
     }
-    post.links
-        .retain(|l| is_public_http_url(l) && detect(l).is_some());
+    // (One for the browser only is listed for the user, and never fetched.)
+    let shown = |l: &str| detect(l).is_some() || crate::pawchive::links::is_on_file_host(l);
+    post.links.retain(|l| is_public_http_url(l) && shown(l));
     // An embedded video is no part of the text. Its page counts as a link of
     // the post, as it does for posts the app reads itself.
     post.embed.take_if(|e| !is_public_http_url(&e.url));
@@ -457,12 +483,8 @@ fn only_public_targets(post: &mut crate::pawchive::types::Post) {
 
 async fn job_action(
     State(ctx): State<Ctx>,
-    headers: HeaderMap,
     UrlPath((id, action)): UrlPath<(String, String)>,
 ) -> Response {
-    if !Bridge::check_token(&ctx.core, &headers) {
-        return error(StatusCode::UNAUTHORIZED, "not-paired");
-    }
     let action = match action.as_str() {
         "pause" => JobAction::Pause,
         "resume" => JobAction::Resume,
@@ -484,47 +506,148 @@ struct WatchBody {
     tag: Option<String>,
     #[serde(default)]
     name: String,
+    /// When the person chose this in the extension, in ms since 1970. A newer
+    /// choice made in the app counts.
+    #[serde(default)]
+    at: Option<i64>,
 }
 
-async fn watch(
-    State(ctx): State<Ctx>,
-    headers: HeaderMap,
-    Json(body): Json<WatchBody>,
-) -> Response {
-    if !Bridge::check_token(&ctx.core, &headers) {
-        return error(StatusCode::UNAUTHORIZED, "not-paired");
-    }
-    // A creator is a short site name and id; anything else is not one, and
-    // would only sit in the watchlist unable to be checked.
-    let service = body.service.trim();
-    let creator_id = body.creator_id.trim();
+/// A creator is a short site name and id; anything else is not one. Also
+/// checks a post's id, which is as short and plain.
+fn site_and_id<'a>(service: &'a str, id: &'a str) -> Option<(&'a str, &'a str)> {
+    let (service, id) = (service.trim(), id.trim());
     let fits = |s: &str| !s.is_empty() && s.chars().count() <= 100;
-    if !fits(service)
-        || !fits(creator_id)
-        || !crate::pawchive::urls::valid_service_and_id(service, creator_id)
-    {
-        return error(StatusCode::BAD_REQUEST, "bad-creator");
-    }
+    (fits(service) && fits(id) && crate::pawchive::urls::valid_service_and_id(service, id))
+        .then_some((service, id))
+}
+
+/// The service, creator and tag a call about the watchlist names, or why it
+/// is not one.
+fn followed(body: &WatchBody) -> Result<(&str, &str, Option<&str>), &'static str> {
+    let (service, creator_id) =
+        site_and_id(&body.service, &body.creator_id).ok_or("bad-creator")?;
     // A tag cut short would be another tag.
     let tag = body.tag.as_deref().map(str::trim).filter(|t| !t.is_empty());
     if tag.is_some_and(|t| t.chars().count() > 200) {
-        return error(StatusCode::BAD_REQUEST, "bad-tag");
+        return Err("bad-tag");
     }
+    Ok((service, creator_id, tag))
+}
+
+async fn watch(State(ctx): State<Ctx>, Json(body): Json<WatchBody>) -> Response {
+    let (service, creator_id, tag) = match followed(&body) {
+        Ok(named) => named,
+        Err(why) => return error(StatusCode::BAD_REQUEST, why),
+    };
     let name: String = body.name.trim().chars().take(200).collect();
     let name = if name.is_empty() {
         creator_id.to_string()
     } else {
         name
     };
-    match ctx.core.watcher.add(service, creator_id, tag, &name) {
-        Ok(added) => Json(serde_json::json!({ "added": added })).into_response(),
+    let watcher = &ctx.core.watcher;
+    match watcher.add_chosen(service, creator_id, tag, &name, body.at) {
+        Ok(added) => {
+            ctx.core.lists_changed();
+            Json(serde_json::json!({ "added": added })).into_response()
+        }
         Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, &e),
+    }
+}
+
+/// Stops watching exactly what is named: the whole creator, or one tag of
+/// theirs. Nothing else goes: no files, no history, no favorites. As nobody
+/// was asked, its settings and posts are kept aside for when it is watched
+/// again.
+async fn unwatch(State(ctx): State<Ctx>, Json(body): Json<WatchBody>) -> Response {
+    let (service, creator_id, tag) = match followed(&body) {
+        Ok(named) => named,
+        Err(why) => return error(StatusCode::BAD_REQUEST, why),
+    };
+    let key = watch_key(service, creator_id, tag);
+    match ctx.core.watcher.set_aside(&key, body.at) {
+        Ok(removed) => {
+            ctx.core.lists_changed();
+            Json(serde_json::json!({ "removed": removed })).into_response()
+        }
+        Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, &e),
+    }
+}
+
+#[derive(Deserialize)]
+struct FavoritesBody {
+    /// Read one by one: one that cannot be read does not lose the others.
+    favorites: Vec<serde_json::Value>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct FavoriteBody {
+    service: String,
+    creator_id: String,
+    #[serde(default)]
+    post_id: Option<String>,
+    /// Of a creator: only the posts with this tag.
+    #[serde(default)]
+    tag: Option<String>,
+    #[serde(default)]
+    title: String,
+}
+
+/// The favorite an entry names; None when it is not one.
+fn favorite_of(entry: serde_json::Value, now: i64) -> Option<Favorite> {
+    let body: FavoriteBody = serde_json::from_value(entry).ok()?;
+    let (service, creator_id) = site_and_id(&body.service, &body.creator_id)?;
+    let post_id = match &body.post_id {
+        Some(id) => Some(site_and_id(service, id)?.1),
+        None => None,
+    };
+    let title: String = body.title.trim().chars().take(300).collect();
+    let title = match title.is_empty() {
+        true => post_id.unwrap_or(creator_id),
+        false => &title,
+    };
+    Some(match post_id {
+        Some(post_id) => Favorite::post(service, creator_id, post_id, title, None, now),
+        None => {
+            // A tag cut short would be another tag.
+            let tag = body.tag.as_deref().map(str::trim);
+            if tag.is_some_and(|t| t.chars().count() > 200) {
+                return None;
+            }
+            Favorite::creator(service, creator_id, title, now).tagged(tag)
+        }
+    })
+}
+
+/// Adds what is not a favorite yet; the ones there are stay as they are.
+/// `skipped` counts the entries that are none the app takes.
+async fn add_favorites(State(ctx): State<Ctx>, Json(body): Json<FavoritesBody>) -> Response {
+    // Taking only the first ones would leave the rest out without a word.
+    if body.favorites.len() > MAX_FAVORITES {
+        return error(StatusCode::PAYLOAD_TOO_LARGE, "too-many");
+    }
+    let now = now_ms();
+    let sent = body.favorites.len();
+    let found: Vec<Favorite> = body
+        .favorites
+        .into_iter()
+        .filter_map(|entry| favorite_of(entry, now))
+        .collect();
+    match ctx.core.store.add_favorites(&found) {
+        Ok(added) => {
+            ctx.core.lists_changed();
+            let skipped = sent - found.len();
+            Json(serde_json::json!({ "added": added, "skipped": skipped })).into_response()
+        }
+        Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::{json, Value};
 
     #[test]
     fn accepts_only_extensions_on_loopback() {
@@ -680,15 +803,402 @@ mod tests {
             "file:///etc/passwd.txt".into(),
             "https://twitter.com/someone".into(),
             "https://files.example.com/pack.zip".into(),
+            "https://gofile.io/d/abc".into(),
         ];
         only_public_targets(&mut bare);
-        assert_eq!(bare.links, ["https://files.example.com/pack.zip"]);
+        assert_eq!(
+            bare.links,
+            [
+                "https://files.example.com/pack.zip",
+                "https://gofile.io/d/abc"
+            ]
+        );
+    }
+
+    /// The app's routes on a port of their own, so the ports of the real
+    /// server stay free for its test. Calls come from an extension that is
+    /// paired.
+    struct Served {
+        core: Arc<Core>,
+        base: String,
+        client: reqwest::Client,
+        token: String,
+        /// How often the window was told that a list changed.
+        told: Arc<std::sync::atomic::AtomicUsize>,
+        _dir: tempfile::TempDir,
+    }
+
+    impl Served {
+        async fn new() -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            let core = crate::testing::core_in(dir.path(), "http://127.0.0.1:9");
+            let told = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let count = Arc::clone(&told);
+            core.set_on_lists(Arc::new(move || {
+                count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            }));
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let base = format!("http://{}/v1/", listener.local_addr().unwrap());
+            let app = router(Arc::clone(&core.bridge), Arc::clone(&core));
+            tokio::spawn(async move { axum::serve(listener, app).await });
+            let client = reqwest::Client::builder().no_proxy().build().unwrap();
+            let mut served = Self {
+                core,
+                base,
+                client,
+                token: String::new(),
+                told,
+                _dir: dir,
+            };
+            let (code, _) = served.core.bridge.start_pairing();
+            let (_, paired) = served.post("pair", &json!({ "code": code })).await;
+            served.token = paired["token"].as_str().unwrap().into();
+            served
+        }
+
+        async fn post(&self, path: &str, body: &Value) -> (u16, Value) {
+            let response = self
+                .client
+                .post(format!("{}{path}", self.base))
+                .header("origin", "chrome-extension://abc")
+                .bearer_auth(&self.token)
+                .json(body)
+                .send()
+                .await
+                .unwrap();
+            let status = response.status().as_u16();
+            (status, response.json().await.unwrap_or(Value::Null))
+        }
+
+        fn told(&self) -> usize {
+            self.told.swap(0, std::sync::atomic::Ordering::SeqCst)
+        }
+
+        fn break_table(&self, sql: &str) {
+            let db = rusqlite::Connection::open(self.core.data_dir.join("library.db")).unwrap();
+            db.execute_batch(sql).unwrap();
+        }
+    }
+
+    /// Nothing is read of a call without a token, and a web page gets nowhere.
+    #[tokio::test]
+    async fn the_token_is_asked_for_before_anything_else() {
+        let mut served = Served::new().await;
+        served.token = "nope".into();
+        for path in ["jobs", "watch", "unwatch", "favorites"] {
+            // What would not be understood is not even looked at.
+            let (status, body) = served.post(path, &json!("nonsense")).await;
+            assert_eq!(
+                (status, &body["error"]),
+                (401, &json!("not-paired")),
+                "{path}"
+            );
+        }
+        for path in ["unwatch", "favorites"] {
+            let web = served
+                .client
+                .post(format!("{}{path}", served.base))
+                .header("origin", "https://evil.example")
+                .json(&json!({}));
+            assert_eq!(web.send().await.unwrap().status(), 403, "{path}");
+        }
+        assert_eq!(served.told(), 0);
+        let hello = served.client.get(format!("{}hello", served.base));
+        let hello: Value = hello.send().await.unwrap().json().await.unwrap();
+        assert_eq!(hello["features"], json!(["unwatch", "favorites"]));
+    }
+
+    #[tokio::test]
+    async fn unwatching_removes_only_what_it_names() {
+        let served = Served::new().await;
+        let watcher = &served.core.watcher;
+        for (service, id, tag) in [
+            ("patreon", "7", None),
+            ("patreon", "7", Some("Fan Art")),
+            ("patreon", "7", Some("wip")),
+            ("patreon@kemono", "7", None),
+            ("patreon", "8", None),
+        ] {
+            watcher.add(service, id, tag, "Aster").unwrap();
+        }
+        let favorite = Favorite::creator("patreon", "7", "Aster", 1);
+        served.core.store.add_favorite(&favorite).unwrap();
+        let mut history = crate::store::records::HistoryEntry::sample("h", 1);
+        history.creator = Some(crate::jobs::model::CreatorInfo {
+            service: "patreon".into(),
+            id: "7".into(),
+            name: "Aster".into(),
+        });
+        served.core.store.add_history(&history).unwrap();
+        let file = served.core.settings().download_dir;
+        let file = std::path::Path::new(&file).join("Aster.png");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, b"kept").unwrap();
+        let keys = || -> Vec<String> { watcher.list().into_iter().map(|w| w.key).collect() };
+        let unwatch = |body: Value| {
+            let served = &served;
+            async move { served.post("unwatch", &body).await }
+        };
+
+        for (bad, why) in [
+            (json!({ "service": "", "creatorId": "7" }), "bad-creator"),
+            (
+                json!({ "service": "patreon", "creatorId": "../7" }),
+                "bad-creator",
+            ),
+            (
+                json!({ "service": "patreon", "creatorId": "7".repeat(101) }),
+                "bad-creator",
+            ),
+            (
+                json!({ "service": "patreon", "creatorId": "7", "tag": "t".repeat(201) }),
+                "bad-tag",
+            ),
+        ] {
+            let (status, body) = unwatch(bad).await;
+            assert_eq!((status, &body["error"]), (400, &json!(why)));
+        }
+        assert_eq!((keys().len(), served.told()), (5, 0));
+
+        // The tag, however it is written; the creator and the other tag stay.
+        let tagged = json!({ "service": "patreon", "creatorId": "7", "tag": " fAN ART " });
+        assert_eq!(unwatch(tagged.clone()).await.1, json!({ "removed": true }));
+        assert_eq!(served.told(), 1);
+        assert_eq!(unwatch(tagged).await.1, json!({ "removed": false }));
+        assert_eq!(
+            keys(),
+            [
+                "patreon:7",
+                "patreon:7?wip",
+                "patreon@kemono:7",
+                "patreon:8"
+            ]
+        );
+        // Without a tag the whole creator only, on this site only.
+        let creator = json!({ "service": "patreon", "creatorId": "7" });
+        assert_eq!(unwatch(creator.clone()).await.1["removed"], true);
+        assert_eq!(unwatch(creator.clone()).await.1["removed"], false);
+        assert_eq!(keys(), ["patreon:7?wip", "patreon@kemono:7", "patreon:8"]);
+
+        assert_eq!(served.core.store.list_favorites(), [favorite]);
+        assert_eq!(served.core.store.counts().history, 1);
+        assert_eq!(std::fs::read(&file).unwrap(), b"kept");
+
+        served.told();
+        served.break_table(
+            "CREATE TRIGGER no_watch BEFORE DELETE ON watch BEGIN SELECT RAISE(ABORT, 'full'); END",
+        );
+        let other = json!({ "service": "patreon", "creatorId": "8" });
+        assert_eq!(unwatch(other).await.0, 500);
+        assert_eq!((keys().len(), served.told()), (3, 0));
+    }
+
+    /// The extension's button asks nothing: pressed twice by mistake, it must
+    /// not cost a creator's settings and new posts.
+    #[tokio::test]
+    async fn watching_again_brings_back_what_unwatching_took() {
+        let served = Served::new().await;
+        let watcher = &served.core.watcher;
+        watcher.add("patreon", "7", None, "Aster").unwrap();
+        watcher
+            .update(|entries| {
+                let entry = &mut entries[0];
+                entry.added_at = 1;
+                entry.auto_download = true;
+                entry.options.download_dir = Some("Asters own folder".into());
+                entry.options.mode = Some(crate::settings::DownloadMode::Cbz);
+                entry.options.filter = Some(Default::default());
+                entry.seen_ids = vec!["1".into()];
+                entry.new_posts = vec![crate::store::records::NewPost {
+                    id: "2".into(),
+                    title: "Not downloaded yet".into(),
+                    published: None,
+                    files: 3,
+                }];
+                entry.last_checked_at = Some(5);
+                entry.good_at = Some(5);
+            })
+            .unwrap();
+        let before = watcher.list();
+        let named = json!({ "service": "patreon", "creatorId": "7", "name": "Aster" });
+
+        assert_eq!(served.post("unwatch", &named).await.1["removed"], true);
+        assert!(watcher.list().is_empty());
+        // (Nothing there to take away: what was kept is not lost.)
+        assert_eq!(served.post("unwatch", &named).await.1["removed"], false);
+        assert_eq!(served.post("watch", &named).await.1["added"], true);
+        let mut after = watcher.list();
+        // Only since when it counts as on the list is new.
+        assert!(after[0].added_at > 1);
+        after[0].added_at = 1;
+        assert_eq!(after, before);
+    }
+
+    /// A change that waited in the extension says when it was chosen.
+    #[tokio::test]
+    async fn a_change_that_waited_in_the_extension_loses_to_a_newer_choice() {
+        let served = Served::new().await;
+        let watcher = &served.core.watcher;
+        let waited = now_ms() - 60_000;
+        watcher.add("patreon", "7", None, "Aster").unwrap();
+        let named =
+            |at: i64| json!({ "service": "patreon", "creatorId": "7", "name": "Aster", "at": at });
+
+        let answer = served.post("unwatch", &named(waited)).await;
+        assert_eq!(answer, (200, json!({ "removed": false })));
+        assert_eq!(watcher.list().len(), 1);
+        let answer = served.post("unwatch", &named(now_ms())).await;
+        assert_eq!(answer.1["removed"], true);
+        let answer = served.post("watch", &named(waited)).await;
+        assert_eq!(answer, (200, json!({ "added": false })));
+        assert!(watcher.list().is_empty());
+        let answer = served.post("watch", &named(now_ms())).await;
+        assert_eq!(answer.1["added"], true);
+    }
+
+    #[test]
+    fn a_favorite_of_one_tag_stays_of_that_tag() {
+        let entry = |tag: String| {
+            let body =
+                json!({ "service": "patreon", "creatorId": "7", "title": "Cat", "tag": tag });
+            favorite_of(body, 1)
+        };
+        assert_eq!(entry("Art".into()).unwrap().key, "c:patreon:7?art");
+        // A tag cut short would be another tag.
+        assert!(entry("x".repeat(201)).is_none());
+    }
+
+    #[tokio::test]
+    async fn favorites_from_the_extension_are_added_and_those_there_stay() {
+        let served = Served::new().await;
+        let mine = Favorite {
+            note: "mine".into(),
+            ..Favorite::creator("patreon", "7", "My title", 1)
+        };
+        served.core.store.add_favorite(&mine).unwrap();
+        let add = |favorites: Vec<Value>| {
+            let served = &served;
+            async move {
+                served
+                    .post("favorites", &json!({ "favorites": favorites }))
+                    .await
+            }
+        };
+        let creator = |id: &str, title: &str| json!({ "service": "patreon", "creatorId": id, "postId": null, "title": title });
+        let post = json!({ "service": "fanbox@kemono", "creatorId": "9", "postId": "77", "title": "Post" });
+
+        let (status, body) = add(vec![
+            creator("7", "Another title"),
+            creator("8", " Bram "),
+            post.clone(),
+            // Twice in one call: once.
+            post.clone(),
+            creator("10", "  "),
+            json!({ "service": "patreon", "creatorId": "11", "postId": "12" }),
+            json!({ "service": "patreon", "creatorId": "13", "title": "x".repeat(400) }),
+            // None of these is one, and they stop none of the others.
+            creator("../7", "a"),
+            creator(&"7".repeat(101), "a"),
+            json!({ "service": "p", "creatorId": "7" }),
+            json!({ "service": "patreon", "creatorId": "14", "postId": "../1" }),
+            json!({ "service": "patreon", "creatorId": "14", "postId": "" }),
+            json!({ "service": "patreon", "creatorId": 14 }),
+            json!(null),
+        ])
+        .await;
+        assert_eq!((status, body), (200, json!({ "added": 5, "skipped": 7 })));
+        assert_eq!(served.told(), 1);
+
+        let list = served.core.store.list_favorites();
+        assert!(list.contains(&mine), "kept as it was: {list:?}");
+        let mut titles: Vec<(&str, &str)> = list
+            .iter()
+            .map(|f| (f.key.as_str(), f.title.as_str()))
+            .collect();
+        titles.sort_unstable();
+        let long = "x".repeat(300);
+        assert_eq!(
+            titles,
+            [
+                ("c:patreon:10", "10"),
+                ("c:patreon:13", long.as_str()),
+                ("c:patreon:7", "My title"),
+                ("c:patreon:8", "Bram"),
+                ("p:fanbox@kemono:9:77", "Post"),
+                ("p:patreon:11:12", "12"),
+            ]
+        );
+        let again = add(vec![post]).await.1;
+        assert_eq!(again, json!({ "added": 0, "skipped": 0 }));
+
+        // Too many, or too much, adds nothing.
+        let many: Vec<Value> = (0..501).map(|n| creator(&format!("m{n}"), "M")).collect();
+        let (status, body) = add(many.clone()).await;
+        assert_eq!((status, &body["error"]), (413, &json!("too-many")));
+        let heavy = creator("15", &"y".repeat(3_000_000));
+        // (Refused before it is all sent: the connection may break off first.)
+        let sent = served
+            .client
+            .post(format!("{}favorites", served.base))
+            .bearer_auth(&served.token)
+            .json(&json!({ "favorites": [heavy] }))
+            .send()
+            .await;
+        assert!(sent.map_or(true, |answer| answer.status() == 413));
+        assert_eq!(served.core.store.list_favorites().len(), 6);
+        assert_eq!(add(many[..500].to_vec()).await.1["added"], 500);
+
+        // What cannot be saved is reported, and none of the call is kept.
+        served.told();
+        served.break_table(
+            "CREATE TRIGGER no_fav BEFORE INSERT ON favorites WHEN NEW.key = 'c:patreon:17' \
+             BEGIN SELECT RAISE(ABORT, 'full'); END",
+        );
+        assert_eq!(
+            add(vec![creator("16", "a"), creator("17", "b")]).await.0,
+            500
+        );
+        assert_eq!(served.core.store.list_favorites().len(), 506);
+        assert_eq!(served.told(), 0);
+        // No names or ids in the log.
+        let logged = format!("{:?}", served.core.log.entries());
+        assert!(
+            !logged.contains("Bram") && !logged.contains("patreon"),
+            "{logged}"
+        );
+    }
+
+    /// Switched off, and on again at once, the server is never seen to stop:
+    /// the code must go with the switch all the same.
+    #[tokio::test]
+    async fn a_pairing_code_does_not_outlive_the_switch() {
+        let served = Served::new().await;
+        let switch = |on: bool| {
+            let mut next = served.core.settings();
+            next.bridge_enabled = on;
+            served.core.apply_settings(next).unwrap();
+        };
+        switch(true);
+        let (code, _) = served.core.bridge.start_pairing();
+        // Other settings leave it.
+        switch(true);
+        assert!(served.core.bridge.status(&served.core).code.is_some());
+        switch(false);
+        assert_eq!(served.core.bridge.status(&served.core).code, None);
+        switch(true);
+        assert_eq!(served.core.bridge.status(&served.core).code, None);
+        assert_eq!(served.post("pair", &json!({ "code": code })).await.0, 401);
+        // Nor does one asked for while it was off count once it is on.
+        switch(false);
+        let (code, _) = served.core.bridge.start_pairing();
+        switch(true);
+        assert_eq!(served.post("pair", &json!({ "code": code })).await.0, 401);
+        assert_eq!(Bridge::pairings(&served.core).len(), 1);
     }
 
     /// The server itself, over 127.0.0.1: who may call what.
     #[tokio::test]
     async fn only_a_paired_extension_can_use_the_server() {
-        use serde_json::{json, Value};
         let dir = tempfile::tempdir().unwrap();
         // A site that is slow to answer: a job stays in its lookup.
         let site = wiremock::MockServer::start().await;
@@ -862,6 +1372,10 @@ mod tests {
             } }],
         });
         assert_eq!(send(authed(post("jobs")).json(&posts)).await.0, 200);
+
+        // Nor can a shared link by itself.
+        let local = json!({ "kind": "link", "url": "http://192.168.1.1/a.zip" });
+        assert_eq!(send(authed(post("jobs")).json(&local)).await.0, 400);
 
         let status = || {
             core.engine

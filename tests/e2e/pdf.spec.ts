@@ -379,3 +379,79 @@ test('title pages take any title', async ({ page }) => {
     .poll(async () => (await asked(page)).documents.map((d) => d.name))
     .toEqual(['Aster - Post 2']);
 });
+
+test('blur covers its pictures, too, until they are pointed at', async ({ page }) => {
+  await answer(page, { get_settings: { patch: { blurPreviews: true } } });
+  await open(page, '/#library', 'Library');
+  const post = page.getByRole('article').filter({ hasText: 'Spring Sketchbook' });
+  await post.getByRole('button', { name: 'Make a PDF' }).click();
+  const picture = pictures(page).first().locator('img');
+  await page.mouse.move(0, 0);
+  await expect(picture).toHaveCSS('filter', /blur/);
+  await pictures(page).first().hover();
+  await expect(picture).toHaveCSS('filter', 'none');
+});
+
+test('the listing of the last time is there at once, and then corrected', async ({ page }) => {
+  await answer(page, { library_kept: { value: library(2) } });
+  await open(page, '/#help', 'Help');
+  // The look at the disk is still on its way: what was there last time shows.
+  const come = await late(page, 'library_media', { value: library(3) });
+  await page.evaluate(() => (location.hash = '#tools/pdf'));
+  const names = page.locator('ul.posts strong');
+  await expect(names).toHaveCount(2);
+  // Choices made meanwhile stay.
+  await box(page, 'Post 1').click();
+  await come();
+  await expect(names).toHaveCount(3);
+  await expect(box(page, 'Post 1')).not.toBeChecked();
+  await expect(box(page, 'Post 0')).toBeChecked();
+});
+
+test('a post come for that is not listed yet waits for the look at the disk', async ({ page }) => {
+  await open(page, '/#library', 'Library');
+  await page.getByRole('article').filter({ hasText: 'Spring Sketchbook' }).waitFor();
+  // Its creator goes before the look that follows: another one is chosen.
+  await answer(page, { library_media: { value: library(1) } });
+  await page
+    .getByRole('article')
+    .filter({ hasText: 'Spring Sketchbook' })
+    .getByRole('button', { name: 'Make a PDF' })
+    .click();
+  await expect(page.locator('ul.posts strong')).toHaveText(['Post 0']);
+});
+
+test('a look that changes nothing, or ends after the page was left, is quiet', async ({ page }) => {
+  await answer(page, { library_kept: { value: library(2) } });
+  await open(page, '/#help', 'Help');
+  await answer(page, { library_media: { value: null } });
+  await page.evaluate(() => (location.hash = '#tools/pdf'));
+  await expect(page.locator('ul.posts strong')).toHaveCount(2);
+  await page.evaluate(() => (location.hash = '#help'));
+  const come = await late(page, 'library_media', { value: library(3) });
+  await page.evaluate(() => (location.hash = '#tools/pdf'));
+  await expect(page.locator('ul.posts strong')).toHaveCount(2);
+  await page.evaluate(() => (location.hash = '#help'));
+  await expect(page).toHaveTitle(/^Help/);
+  await come();
+});
+
+test('left before anything is listed, nothing is remembered', async ({ page }) => {
+  await open(page, '/#help', 'Help');
+  const slow = await late(page, 'library_kept', { value: null });
+  await page.evaluate(() => (location.hash = '#tools/pdf'));
+  await expect(page).toHaveTitle(/^Tools|^Make a PDF/);
+  await page.evaluate(() => (location.hash = '#help'));
+  await expect(page).toHaveTitle(/^Help/);
+  await slow();
+});
+
+test('when the creator on show is gone, another one is chosen', async ({ page }) => {
+  await answer(page, { library_kept: { value: library(2) } });
+  await open(page, '/#help', 'Help');
+  const gone = await late(page, 'library_media', { value: { ...library(0), creators: [] } });
+  await page.evaluate(() => (location.hash = '#tools/pdf'));
+  await expect(page.locator('ul.posts strong')).toHaveCount(2);
+  await gone();
+  await expect(page.getByText('No pictures yet')).toBeVisible();
+});

@@ -103,6 +103,27 @@ test.describe('a dropdown', () => {
     await expect(list(page)).toHaveCount(0);
   });
 
+  test('is used with the mouse in a dialog too', async ({ page }) => {
+    await page.goto('/');
+    await open(page, 'https://pawchive.pw/posts');
+    await page.getByRole('button', { name: 'More options' }).click();
+    await page.locator('footer.bar').getByRole('button', { name: 'File filters' }).click();
+    const dialog = page.getByRole('dialog');
+    const largest = dialog.getByRole('combobox', { name: 'Largest file' });
+    await largest.click();
+    // (A click goes through only to what is on top.)
+    await page
+      .getByRole('listbox', { name: 'Largest file' })
+      .getByRole('option', { name: '500 MB' })
+      .click();
+    await expect(largest).toHaveValue('512000');
+    await expect(dialog).toBeVisible();
+    // Tips are over dialogs as well.
+    const layer = (selector: string) =>
+      page.locator(selector).evaluate((el) => Number(getComputedStyle(el).zIndex));
+    expect(await layer('[role="tooltip"]')).toBeGreaterThan(await layer('[role="dialog"]'));
+  });
+
   test("is the phone's own picker on a phone", async ({ page }) => {
     await page.setViewportSize({ width: 412, height: 892 });
     await answer(page, { storage_access: { value: true } });

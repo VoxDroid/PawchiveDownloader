@@ -1,5 +1,5 @@
 import { expect, test, type Page } from './test';
-import { answer, calls, emit } from './demo';
+import { answer, calls, emit, late, menu, usual } from './demo';
 
 const POST = 'https://pawchive.pw/patreon/user/48151623/post/175580008';
 const PNG = 'https://n1.pawchive.pw/data/a.svg';
@@ -54,6 +54,10 @@ const post = (patch: object = {}, around: object = {}) => ({
       creator: null,
       known: ['h1'],
       favorite: false,
+      // (As the app: what it has a way to download from.)
+      downloadable: ((patch as { links?: string[] }).links ?? []).filter((l) =>
+        /^https:.*(mega\.nz|db\.tt|drive\.google|\.zip$)/.test(l),
+      ),
       ...around,
     },
   },
@@ -192,9 +196,8 @@ test('outside links are copied, opened and downloaded', async ({ page }) => {
   await page.getByRole('button', { name: 'Copy all' }).click();
   await row('db.tt').getByRole('button', { name: 'Copy' }).click();
   await row('fox').getByRole('button', { name: 'Copy' }).click();
-  await row('/page')
-    .getByRole('button', { name: /^Open on/ })
-    .click();
+  await expect(row('/page')).toContainText('Needs a browser');
+  await row('/page').getByRole('button', { name: 'Open in your browser' }).click();
   expect(await copied(page)).toEqual([[...links, '', 'fox'].join('\n'), links[1], 'fox']);
   expect(await opened(page)).toEqual(['https://example.com/page']);
   await row('mega.nz').getByRole('button', { name: "Download into the post's folder" }).click();
@@ -204,8 +207,8 @@ test('outside links are copied, opened and downloaded', async ({ page }) => {
       request: {
         title: '175580008',
         creator: { name: 'Aster Vale' },
-        posts: [{ post: { links: [links[0]] }, fileIndexes: [] }],
-        options: { downloadLinks: true, saveContent: 'none' },
+        posts: [{ post: { links }, fileIndexes: [] }],
+        options: { onlyLinks: [links[0]], downloadLinks: true, saveContent: 'none' },
       },
     },
   ]);
@@ -675,4 +678,130 @@ test('a post that was never edited has no older versions to look at', async ({ p
   await show(page);
   await picked(page, 6);
   await expect(page.getByRole('radio', { name: 'Older versions' })).toHaveCount(0);
+});
+
+test('marks its files anew when a download ends and on coming back', async ({ page }) => {
+  const marks = (...known: string[]) => ({ value: { downloaded: [], seen: [], known } });
+  const ended = (id: string) => ({
+    id,
+    title: id,
+    status: 'done',
+    finishedAt: 1,
+    stats: { total: 1, done: 1, failed: 0, skipped: 0, cancelled: 0, active: 0 },
+    speed: 0,
+    current: [],
+  });
+  const asked = () => calls(page, 'post_marks');
+  const saved = (name: string) => tile(page, name).locator('.tag.ok');
+  const files = [...FILES.slice(0, 2), file(3, 'image', { hash: null })];
+  await show(page, { ...post({ files }), list_jobs: { value: [] }, post_marks: marks('h2') });
+  await expect(saved('image-1')).toBeVisible();
+  await expect(saved('image-2')).toHaveCount(0);
+  await emit(page, 'jobs', [ended('a')]);
+  await expect(saved('image-2')).toBeVisible();
+  await expect(saved('image-1')).toHaveCount(0);
+  expect((await asked()).at(-1)).toEqual({ keys: [], hashes: ['h1', 'h2'] });
+
+  // Hiding the saved ones stays in reach when none is saved any more.
+  const hide = page.locator('.filters').getByRole('button', { name: 'Hide saved' });
+  await hide.click();
+  await expect(page.getByRole('option')).toHaveCount(2);
+  await answer(page, { post_marks: marks() });
+  await emit(page, 'jobs', [ended('b')]);
+  await expect(page.getByRole('option')).toHaveCount(3);
+  await hide.click();
+  await expect(hide).toHaveCount(0);
+
+  // Another page of the app and back; without an answer they stay.
+  await answer(page, { post_marks: marks('h1') });
+  await menu(page, 'downloads');
+  await menu(page, 'browse');
+  await expect(saved('image-1')).toBeVisible();
+  await answer(page, { post_marks: { fail: 'gone' } });
+  await emit(page, 'jobs', [ended('c')]);
+  await expect.poll(async () => (await asked()).length).toBe(4);
+  await expect(saved('image-1')).toBeVisible();
+  // And the next answer counts again.
+  await answer(page, { post_marks: marks('h1', 'h2') });
+  await emit(page, 'jobs', [ended('d')]);
+  await expect(saved('image-2')).toBeVisible();
+  await expect(saved('image-1')).toBeVisible();
+});
+
+test('a post without files, or still on its way, has no marks to ask for', async ({ page }) => {
+  const ended = { id: 'a', title: 'a', status: 'done', finishedAt: 1, stats: {}, current: [] };
+  await show(page, { ...post({ files: [] }), list_jobs: { value: [] } });
+  await expect(page.getByText('This post has no files')).toBeVisible();
+  await emit(page, 'jobs', [ended]);
+  const come = await late(page, 'get_post', post().get_post);
+  await page.locator('.linkbar input').fill(POST.replace('175580008', '175580009'));
+  await page.locator('.linkbar input').press('Enter');
+  await menu(page, 'downloads');
+  await menu(page, 'browse');
+  await come();
+  await expect(page.getByRole('option')).toHaveCount(6);
+  expect(await calls(page, 'post_marks')).toEqual([]);
+});
+
+test('the files behind a link are picked before they are downloaded', async ({ page }) => {
+  const link = 'https://mega.nz/folder/a#k';
+  await show(page, post({ links: [link], passwords: ['fox'] }));
+  await page.getByText('2 links', { exact: true }).first().click();
+  const chooser = page.getByRole('dialog', { name: 'Choose files' });
+  const choose = page.getByRole('button', { name: 'Choose files' });
+  await choose.click();
+  await expect(chooser.getByText('4 of 5 selected')).toBeVisible();
+  const listed = (await calls(page, 'list_link')).at(-1);
+  expect(listed).toMatchObject({ url: link, password: null, passwords: ['fox'] });
+  await chooser.getByRole('button', { name: 'Cancel' }).click();
+  await expect(chooser).toHaveCount(0);
+  // Closed, the listing of this picker is ended.
+  await expect
+    .poll(async () => (await calls(page, 'cancel_listing')).at(-1))
+    .toEqual({ id: listed!.id });
+  expect(await calls(page, 'create_job')).toEqual([]);
+  await choose.click();
+  await chooser.getByRole('checkbox', { name: /cover/ }).click();
+  await chooser.getByRole('button', { name: 'Download 3 files' }).click();
+  await expect(chooser).toHaveCount(0);
+  expect((await calls(page, 'create_job')).at(-1)).toMatchObject({
+    request: { options: { onlyLinks: [link], linkFiles: ['f1', 'f2', 'f4'] } },
+  });
+});
+
+test('a locked link of a post is opened before it is downloaded', async ({ page }) => {
+  const link = 'https://mega.nz/#P!demo';
+  await show(page, post({ links: [link], passwords: ['forest2026'] }));
+  await page.getByText('2 links', { exact: true }).first().click();
+  // One of the post's passwords opens it.
+  await page.getByRole('button', { name: "Download into the post's folder" }).click();
+  const chooser = page.getByRole('dialog', { name: 'Choose files' });
+  await expect(chooser.getByText('4 of 5 selected')).toBeVisible();
+  // Already queued: the dialog stays.
+  await answer(page, { create_job: { value: { jobId: 'j', duplicate: true } } });
+  await chooser.getByRole('button', { name: 'Download 4 files' }).click();
+  await expect(toast(page, 'This download is already in the queue.')).toBeVisible();
+  await expect(chooser).toBeVisible();
+  await usual(page, 'create_job');
+  await chooser.getByRole('button', { name: 'Download 4 files' }).click();
+  await expect(chooser).toHaveCount(0);
+  expect((await calls(page, 'create_job')).at(-1)).toMatchObject({
+    request: { options: { onlyLinks: [link], openedLink: 'https://mega.nz/folder/demo#k' } },
+  });
+});
+
+test('the creator of a post can be watched, starred and hidden from there', async ({ page }) => {
+  await show(page);
+  // Watched and starred already in the demo's lists.
+  await page.getByRole('button', { name: 'Stop watching 48151623' }).click();
+  await page
+    .getByRole('dialog', { name: 'Stop watching 48151623?' })
+    .getByRole('button', { name: 'Remove' })
+    .click();
+  await page.getByRole('button', { name: 'Watch 48151623' }).click();
+  await expect(page.getByRole('button', { name: 'Stop watching 48151623' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Remove 48151623 from favorites' })).toBeVisible();
+  await page.getByRole('button', { name: 'Hide 48151623 from lists' }).click();
+  await page.getByRole('button', { name: 'Show 48151623 in lists again' }).click();
+  await expect(page.getByRole('button', { name: 'Hide 48151623 from lists' })).toBeVisible();
 });

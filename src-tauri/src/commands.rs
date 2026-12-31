@@ -1,10 +1,11 @@
 //! The commands the interface calls. Every one returns plain data or a short
 //! error message the UI can show.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use futures_util::future::join_all;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tauri::{AppHandle, Runtime, State};
@@ -12,26 +13,37 @@ use tokio_util::sync::CancellationToken;
 #[cfg(not(target_os = "android"))]
 use {tauri::Manager, tauri_plugin_opener::Opener};
 
+use crate::addons::AddonInfo;
 use crate::core::Core;
+use crate::hidden::{self, Hidden};
+use crate::hosts::share_links;
 use crate::inside::Media;
 use crate::jobs::engine::{now_ms, JobAction};
-use crate::jobs::model::{CreatorInfo, ItemView, JobOverrides, JobRequest, JobSummary, PostRef};
+use crate::jobs::model::{
+    CreatorInfo, ItemView, JobOptions, JobOverrides, JobRequest, JobSummary, PostRef,
+    SharedFileView,
+};
 use crate::logs::LogEntry;
 use crate::naming::template::{
     build_archive_path, build_file_path, validate_template, NameContext,
 };
 use crate::net::connection::{self, FoundProxy, Report};
-use crate::net::http::{user_agent, validate_proxy_url, ProxyMode, ProxySettings};
+use crate::net::http::{user_agent, validate_proxy_url, ProxyMode, ProxySettings, Route, ROUTE};
 use crate::net::system_proxy;
 use crate::pawchive::client::{interactive, ApiError, PostsPage};
+use crate::pawchive::directory::{search_in, Query};
 use crate::pawchive::types::{Creator, Older, Post};
-use crate::pawchive::urls::{all_links, extract_links, parse_page_url, PageRef, Site};
+use crate::pawchive::urls::{
+    all_links, extract_links, parse_page_url, split_service, PageRef, Site,
+};
 use crate::settings::{self, Settings};
 use crate::store::carry::{LeftOut, LibraryRows};
-use crate::store::records::{watch_key, Favorite, FavoriteKind, HistoryEntry, WatchEntry};
+use crate::store::records::{
+    creator_key, watch_key, Favorite, FavoriteKind, HistoryEntry, WatchEntry,
+};
 use crate::store::Counts;
 use crate::updates::{self, UpdateInfo};
-use crate::watch::CheckReport;
+use crate::watch::{CheckReport, Since};
 
 pub type Core_ = Arc<Core>;
 type R<T> = Result<T, String>;
@@ -63,6 +75,8 @@ pub struct AppInfo {
     setup_pending: bool,
     /// Where an unreadable library was moved when the app started.
     damaged_library: Option<String>,
+    /// Keeping awake, sleep and shut down can work on this system.
+    power_control: bool,
 }
 
 #[tauri::command(async)]
@@ -86,6 +100,7 @@ pub fn app_info(core: State<'_, Core_>) -> AppInfo {
         args: start_links(cfg!(mobile), std::env::args()),
         channel: crate::updates::channel(),
         last_crash: unseen_crash(&core),
+        power_control: crate::power::has_power_control(),
     }
 }
 
@@ -171,16 +186,7 @@ pub fn update_settings<Rt: Runtime>(
         check_folder(&next.download_dir)?;
     }
     let next = core.apply_settings(next)?;
-    #[cfg(desktop)]
-    {
-        if previous.launch_at_login != next.launch_at_login {
-            crate::app::set_autostart(&app, next.launch_at_login);
-        }
-        if previous.language != next.language {
-            crate::app::refresh_tray_menu(&app);
-        }
-    }
-    crate::app::emit(&app, "settings", &next);
+    crate::app::settings_changed(&app, &previous, &next);
     Ok(next)
 }
 
@@ -188,14 +194,16 @@ pub fn update_settings<Rt: Runtime>(
 pub fn reset_settings<Rt: Runtime>(app: AppHandle<Rt>, core: State<'_, Core_>) -> R<Settings> {
     let _edit = core.settings_edit.lock();
     let previous = core.settings();
-    // Keep the things a reset would be annoying to lose.
+    // Keep the things a reset would be annoying to lose, and Tor or the
+    // proxy: without it the next request would go out directly.
     let next = Settings {
-        download_dir: previous.download_dir,
+        download_dir: previous.download_dir.clone(),
+        proxy: previous.proxy.clone(),
         onboarded: true,
         ..Settings::default()
     };
     let next = core.apply_settings(next)?;
-    crate::app::emit(&app, "settings", &next);
+    crate::app::settings_changed(&app, &previous, &next);
     Ok(next)
 }
 
@@ -207,6 +215,15 @@ pub fn export_settings<Rt: Runtime>(
 ) -> R<()> {
     let text = serde_json::to_string_pretty(&core.settings()).map_err(|e| e.to_string())?;
     write_to(&app, &path, text.as_bytes())
+}
+
+/// Tor or a proxy set here stays when settings come from a file: without it the
+/// next request would go out directly, without a word. Nor does a file switch
+/// the system's proxy off.
+fn keep_proxy(next: &mut Settings, current: &Settings) {
+    if current.proxy != Default::default() || next.proxy.mode == ProxyMode::None {
+        next.proxy.clone_from(&current.proxy);
+    }
 }
 
 #[tauri::command(async)]
@@ -221,8 +238,9 @@ pub fn import_settings<Rt: Runtime>(
     let current = core.settings();
     let mut next = settings::merge(&current, &value);
     keep_usable_folder(&mut next, &current);
+    keep_proxy(&mut next, &current);
     let next = core.apply_settings(next)?;
-    crate::app::emit(&app, "settings", &next);
+    crate::app::settings_changed(&app, &current, &next);
     Ok(next)
 }
 
@@ -322,9 +340,14 @@ pub struct ParsedLink {
 
 #[tauri::command(async)]
 pub fn parse_links(text: String) -> Vec<ParsedLink> {
+    let shares = share_links(&text).into_iter();
     let mut links: Vec<ParsedLink> = all_links(&text)
         .into_iter()
         .map(|(url, page)| ParsedLink { url, page })
+        .chain(shares.map(|url| ParsedLink {
+            url,
+            page: PageRef::Share,
+        }))
         .collect();
     // (What leads nowhere comes last: it is only told.)
     links.sort_by_key(|l| l.page == PageRef::Other);
@@ -350,6 +373,8 @@ pub struct PostView {
     favorite: bool,
     /// Whether the site can have older versions of it.
     may_have_older: bool,
+    /// The outside links the app can download from.
+    downloadable: Vec<String>,
 }
 
 #[tauri::command]
@@ -385,7 +410,10 @@ pub async fn get_post(
         &format!("{}:{}:{}", post.service, post.creator_id, post.id),
         now_ms(),
     );
+    let links = post.links.iter();
+    let downloadable = links.filter(|l| crate::hosts::detect(l).is_some());
     Ok(PostView {
+        downloadable: downloadable.cloned().collect(),
         may_have_older: post.may_have_older(),
         post,
         creator,
@@ -543,11 +571,8 @@ pub async fn get_creator(
     let tag = channel.map(|c| c.name.clone()).or(tag);
     let key = watch_key(&service, &creator_id, tag.as_deref());
     let watched = core.store.list_watch().iter().any(|w| w.key == key);
-    let favorite = core
-        .store
-        .list_favorites()
-        .iter()
-        .any(|f| f.key == format!("c:{service}:{creator_id}"));
+    let key = creator_key(&service, &creator_id, tag.as_deref());
+    let favorite = core.store.list_favorites().iter().any(|f| f.key == key);
     Ok(CreatorView {
         creator,
         watched,
@@ -568,8 +593,10 @@ pub async fn get_linked_accounts(
         .map_err(api)
 }
 
-/// Searches every creator on Pawchive by name, id or public id. The first
-/// search of the day fetches the site's creator list.
+/// Searches every creator of a site, or of all, by name, id or public id.
+/// The first search of the day fetches the lists. Hidden creators are left
+/// out.
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub async fn search_creators(
     core: State<'_, Core_>,
@@ -577,21 +604,98 @@ pub async fn search_creators(
     service: Option<String>,
     sort: Option<crate::pawchive::directory::Sort>,
     limit: Option<u32>,
+    offset: Option<u32>,
     refresh: Option<bool>,
     site: Option<Site>,
+    all: Option<bool>,
+    ready: Option<bool>,
 ) -> R<crate::pawchive::directory::SearchResult> {
     let cancel = CancellationToken::new();
-    let directory = core.directory(site.unwrap_or_default());
-    interactive(directory.ensure(&core.client, now_ms(), refresh.unwrap_or(false), &cancel))
-        .await
-        .map_err(api)?;
+    let sites = match all.unwrap_or(false) {
+        true => Site::ALL.to_vec(),
+        false => vec![site.unwrap_or_default()],
+    };
+    let (core, cancel, now) = (&core, &cancel, now_ms());
+    let refresh = refresh.unwrap_or(false);
+    let (mut lists, mut failed, mut error) = (Vec::new(), Vec::new(), None);
+    let mut pending = Vec::new();
+    // Only what is there already: the page shows it while the rest is fetched.
+    if ready.unwrap_or(false) {
+        for site in sites {
+            let directory = core.directory(site);
+            let failure = directory.failure(now);
+            if directory.load_disk() {
+                lists.push(directory.as_ref());
+            } else if let Some(e) = failure {
+                failed.push(site);
+                error.get_or_insert(e);
+            }
+            if directory.due(now) {
+                pending.push(site);
+            }
+        }
+    } else {
+        let loads = sites.into_iter().map(|site| async move {
+            let directory = core.directory(site);
+            let loaded = directory.ensure(&core.client, now, refresh, cancel).await;
+            (site, loaded)
+        });
+        for (site, loaded) in interactive(join_all(loads)).await {
+            match loaded {
+                Ok(()) => lists.push(core.directory(site).as_ref()),
+                Err(e) => {
+                    failed.push(site);
+                    error.get_or_insert(e);
+                }
+            }
+        }
+    }
+    // One site that is down does not hide the creators of the others.
+    if let (true, Some(e)) = (lists.is_empty() && pending.is_empty(), error) {
+        return Err(api(e));
+    }
     let query: String = query.chars().take(200).collect();
-    Ok(directory.search(
-        &query,
-        service.as_deref().filter(|s| !s.is_empty()),
-        sort.unwrap_or_default(),
-        limit.unwrap_or(60) as usize,
-    ))
+    let hidden = hidden::keys(&core.store);
+    let mut result = search_in(
+        &lists,
+        &Query {
+            query: &query,
+            service: service.as_deref().filter(|s| !s.is_empty()),
+            sort: sort.unwrap_or_default(),
+            offset: offset.unwrap_or(0) as usize,
+            limit: limit.unwrap_or(60) as usize,
+            hidden: &hidden,
+        },
+    );
+    result.failed = failed;
+    result.pending = pending;
+    Ok(result)
+}
+
+#[tauri::command(async)]
+pub fn list_hidden(core: State<'_, Core_>) -> Vec<Hidden> {
+    hidden::list(&core.store)
+}
+
+#[tauri::command(async)]
+pub fn hide_creator(
+    core: State<'_, Core_>,
+    service: String,
+    creator_id: String,
+    name: String,
+) -> R<()> {
+    let creator = Hidden {
+        service,
+        creator_id,
+        name,
+        at: now_ms(),
+    };
+    hidden::hide(&core.store, &[creator]).map(drop)
+}
+
+#[tauri::command(async)]
+pub fn show_creator(core: State<'_, Core_>, service: String, creator_id: String) -> R<()> {
+    hidden::show(&core.store, &service, &creator_id)
 }
 
 #[tauri::command(async)]
@@ -603,47 +707,41 @@ pub fn library_stats(core: State<'_, Core_>) -> crate::library::Stats {
     )
 }
 
+/// The Library as it was listed the last time, without looking at the disk:
+/// there at once, to be corrected by `library_media`.
+#[tauri::command(async)]
+pub fn library_kept(core: State<'_, Core_>) -> Option<crate::gallery::Gallery> {
+    let mut gallery = core.listing.kept()?;
+    let mut index = core.media_index.write();
+    for (id, media) in std::mem::take(&mut gallery.found) {
+        index.entry(id).or_insert(media);
+    }
+    Some(gallery)
+}
+
 /// The Library: downloaded images and videos that are still on disk,
-/// grouped by post and creator.
+/// grouped by post and creator. After downloads (`jobs`) only the folders
+/// they saved in are looked at again. None when it is as the page has it
+/// (`have` is the revision of that one).
 #[tauri::command]
 pub async fn library_media<Rt: Runtime>(
     app: AppHandle<Rt>,
     core: State<'_, Core_>,
-) -> R<crate::gallery::Gallery> {
-    let files = core.store.list_known_files_with_time();
-    let history = core.store.list_history();
-    let known: Vec<(String, String, String)> = core
-        .store
-        .list_watch()
-        .into_iter()
-        .map(|w| (w.service, w.creator_id, w.name))
-        .collect();
-    // The download folder and the folders of past downloads (an earlier
-    // download folder, say) are scanned for what the library does not know.
-    let mut candidates = vec![PathBuf::from(core.settings().download_dir)];
-    candidates.extend(
-        history
-            .iter()
-            .filter(|h| !h.folder.is_empty())
-            .map(|h| PathBuf::from(&h.folder)),
-    );
+    jobs: Option<Vec<String>>,
+    have: Option<String>,
+) -> R<Option<crate::gallery::Gallery>> {
+    let saved = jobs.and_then(|jobs| saved_in(&core, &jobs));
     let store = core.inner().clone();
     let mut gallery = tauri::async_runtime::spawn_blocking(move || {
-        seam!("gallery", candidates[0].display());
-        let index = &store.store.index;
-        let mut look = crate::gallery::look(&crate::gallery::roots(candidates));
-        look.open_archives(index);
-        let sizes = crate::gallery::Sizes::of(&look);
-        look.own(&files, |path| store.store.owner_of(path));
-        let found = (&look.media[..], &look.texts[..]);
-        let mut gallery =
-            crate::gallery::build_with(&files, &history, &known, found, |p| sizes.get(p));
-        crate::gallery::name_posts(&mut gallery, &index.details());
+        let folder = store.settings().download_dir;
+        let gallery = store.listing.now(&store.store, &folder, saved);
+        crate::listing::prune_thumbnails(&store.data_dir.join("thumbs"), &gallery);
         gallery
     })
     .await
     .map_err(|e| e.to_string())?;
     *core.media_index.write() = std::mem::take(&mut gallery.found).into_iter().collect();
+    core.addons.kick();
     // Thumbnails the page will ask for, made ahead in the background.
     let images = gallery
         .posts
@@ -661,7 +759,41 @@ pub async fn library_media<Rt: Runtime>(
         .collect();
     crate::app::warm_thumbnails(Arc::clone(&core), images);
     crate::app::learn_words(app, Arc::clone(&core), std::mem::take(&mut gallery.texts));
-    Ok(gallery)
+    Ok((have.as_ref() != Some(&gallery.revision)).then_some(gallery))
+}
+
+/// The folders these downloads saved files in; None when one of them is not
+/// in the queue any more, and all has to be looked at.
+fn saved_in(core: &Core, jobs: &[String]) -> Option<Vec<PathBuf>> {
+    let mut folders = std::collections::BTreeSet::new();
+    for job in jobs {
+        let items = core.engine.items(job);
+        if items.is_empty() {
+            return None;
+        }
+        let files = items.into_iter().filter_map(|item| item.target);
+        folders.extend(files.filter_map(|file| Path::new(&file).parent().map(Path::to_path_buf)));
+    }
+    Some(folders.into_iter().collect())
+}
+
+/// The room the Library's thumbnails take.
+#[tauri::command(async)]
+pub fn thumbnails_size(core: State<'_, Core_>) -> u64 {
+    crate::listing::thumbnails_size(&core.data_dir.join("thumbs"))
+}
+
+#[tauri::command(async)]
+pub fn clear_thumbnails(core: State<'_, Core_>) {
+    crate::listing::clear_thumbnails(&core.data_dir.join("thumbs"));
+}
+
+/// What was made from the record of downloaded files goes with it: the
+/// listing, the thumbnails and the saved pictures of creators.
+fn forget_listing(core: &Core) {
+    core.listing.forget();
+    crate::listing::clear_thumbnails(&core.data_dir.join("thumbs"));
+    let _ = std::fs::remove_dir_all(core.data_dir.join("avatars"));
 }
 
 /// The posts of the Library that have the words of a question in their texts,
@@ -673,10 +805,27 @@ pub struct WordHits {
     posts: Vec<std::collections::HashSet<String>>,
 }
 
+/// `tags` are, for some of the words, the computer's tags they name: a post
+/// with such a picture has the word too.
 #[tauri::command(async)]
-pub fn library_search(core: State<'_, Core_>, query: String) -> WordHits {
+pub fn library_search(
+    core: State<'_, Core_>,
+    query: String,
+    tags: Option<HashMap<String, Vec<String>>>,
+) -> WordHits {
     let words = crate::words::asked(&query);
-    let posts = words.iter().map(|w| core.store.index.with_word(w));
+    let tags: HashMap<String, Vec<String>> = tags
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(word, ids)| (crate::words::fold(&word), ids))
+        .collect();
+    let posts = words.iter().map(|w| {
+        let mut posts = core.store.index.with_word(w);
+        if let Some(ids) = tags.get(w) {
+            posts.extend(core.addons.posts_with(ids));
+        }
+        posts
+    });
     WordHits {
         posts: posts.collect(),
         words,
@@ -689,6 +838,8 @@ pub fn library_search(core: State<'_, Core_>, query: String) -> WordHits {
 pub struct FoundIn {
     tags: Vec<String>,
     text: Option<String>,
+    /// The computer's tags asked for that the post has.
+    seen: Vec<String>,
 }
 
 /// For posts that are shown: their tags and the line of their text with the
@@ -698,10 +849,16 @@ pub fn library_found_in(
     core: State<'_, Core_>,
     query: String,
     posts: Vec<String>,
+    tags: Option<Vec<String>>,
 ) -> HashMap<String, FoundIn> {
     let words = crate::words::asked(&query);
+    let posts: Vec<String> = posts.into_iter().take(200).collect();
+    let mut seen = core.addons.of_posts(&posts, &tags.unwrap_or_default());
     let look = |post: String| {
-        let mut found = FoundIn::default();
+        let mut found = FoundIn {
+            seen: seen.remove(&post).unwrap_or_default(),
+            ..Default::default()
+        };
         for (tags, body) in core.store.index.of_post(&post) {
             for tag in tags {
                 let folded = crate::words::fold(&tag);
@@ -713,7 +870,7 @@ pub fn library_found_in(
         }
         (post, found)
     };
-    posts.into_iter().take(200).map(look).collect()
+    posts.into_iter().map(look).collect()
 }
 
 /// Opens a downloaded image or video in the program the system uses for
@@ -808,12 +965,13 @@ pub async fn organize_undo(core: State<'_, Core_>) -> R<()> {
 #[tauri::command]
 pub async fn check_library(core: State<'_, Core_>) -> R<crate::library::LibraryCheck> {
     let known = core.store.list_known_files();
+    let ours = crate::library::download_folders(&core.store, &core.settings().download_dir);
     tauri::async_runtime::spawn_blocking(move || {
         seam!(
             "library-check",
             known.iter().map(|k| &*k.path).collect::<String>()
         );
-        crate::library::check(&known)
+        crate::library::check(&known, &ours)
     })
     .await
     .map_err(|e| e.to_string())
@@ -827,18 +985,34 @@ pub fn repair_library(
     posts: Vec<crate::library::MissingPost>,
     redownload: bool,
 ) -> R<Option<String>> {
+    // (A drive can be back since the check: what is there again is kept.)
+    let asked = !posts.is_empty();
+    let mut posts = crate::library::still_missing(&core.store, posts);
+    if asked && posts.is_empty() {
+        return Err("files-back".into());
+    }
+    if redownload {
+        // Only what can be queued is forgotten for it.
+        posts.retain(|p| PostRef::from_key(&p.post).is_some());
+    }
     let again = crate::library::again(&core.store, &posts);
+    let jobs = again.jobs("Missing files");
+    // Before anything is forgotten: with a drive away, or access taken away,
+    // nothing could be saved, and the records must stay.
+    if redownload {
+        for job in &jobs {
+            check_folder(&folder_of(&core, job.options()))?;
+        }
+    }
     crate::library::forget(&core.store, &posts)?;
     core.log.info(format!(
         "Forgot {} missing files in {} posts",
         posts.iter().map(|p| p.hashes.len()).sum::<usize>(),
         posts.len()
     ));
-    let jobs = again.jobs("Missing files");
-    if !redownload || jobs.is_empty() {
+    if !redownload {
         return Ok(None);
     }
-    check_folder(&core.settings().download_dir)?;
     let ids = jobs.into_iter().map(|job| core.engine.create(job));
     Ok(ids.collect::<Vec<_>>().into_iter().next())
 }
@@ -877,6 +1051,8 @@ pub async fn move_creators(
 ) -> R<crate::moving::Moved> {
     let cancel = CancellationToken::new();
     let directory = core.directory(to);
+    // (Pressed by someone: a site that failed a while ago is asked again.)
+    directory.forget_failure();
     interactive(directory.ensure(&core.client, now_ms(), false, &cancel))
         .await
         .map_err(api)?;
@@ -956,6 +1132,7 @@ pub fn set_watch_options(
         download_dir: options.download_dir.filter(|d| Path::new(d).is_absolute()),
         mode: options.mode,
         filter: options.filter.map(|f| f.cleaned()),
+        categories: options.categories.filter(|c| !c.is_empty()),
     };
     core.watcher.update(|entries| {
         if let Some(e) = entries.iter_mut().find(|e| e.key == key) {
@@ -978,6 +1155,9 @@ pub struct Backup<'a> {
     favorites: Vec<Favorite>,
     #[serde(default)]
     history: Vec<HistoryEntry>,
+    /// Creators hidden from the lists.
+    #[serde(default)]
+    hidden: Vec<Hidden>,
     /// What was downloaded. Written row by row after the rest (see
     /// `export_backup`); older versions pass over it.
     #[serde(borrow, default, skip_serializing)]
@@ -1012,6 +1192,7 @@ pub fn export_backup<Rt: Runtime>(
         watch: core.store.list_watch(),
         favorites: core.store.list_favorites(),
         history: core.store.list_history(),
+        hidden: hidden::list(&core.store),
         library: None,
     };
     // (Nothing in it could fail to be written down.)
@@ -1028,6 +1209,30 @@ pub fn export_backup<Rt: Runtime>(
     Ok(left)
 }
 
+/// A file that is a backup of this app, read whole.
+fn read_backup<Rt: Runtime>(app: &AppHandle<Rt>, path: &str) -> R<String> {
+    read_file(app, path, MAX_BACKUP)
+}
+
+fn parse_backup(text: &str) -> R<Backup<'_>> {
+    serde_json::from_str(text).map_err(|_| "not-a-backup".to_string())
+}
+
+/// What a backup holds, to ask before it is restored. Nothing is changed.
+#[tauri::command(async)]
+pub fn peek_backup<Rt: Runtime>(app: AppHandle<Rt>, path: String) -> R<RestoreReport> {
+    let text = read_backup(&app, &path)?;
+    let backup = parse_backup(&text)?;
+    Ok(RestoreReport {
+        watch: backup.watch.len() as u32,
+        favorites: backup.favorites.len() as u32,
+        history: backup.history.len() as u32,
+        files: backup.library.map_or(0, |l| l.named() as u32),
+        found: 0,
+        posts: 0,
+    })
+}
+
 /// Restores a backup on top of what is here: settings are replaced, the
 /// watchlist, favorites, history and the record of downloads gain what they
 /// do not have yet.
@@ -1037,9 +1242,9 @@ pub fn import_backup<Rt: Runtime>(
     core: State<'_, Core_>,
     path: String,
 ) -> R<RestoreReport> {
-    let text = read_file(&app, &path, MAX_BACKUP)?;
-    let backup: Backup = serde_json::from_str(&text).map_err(|_| "not-a-backup".to_string())?;
-    let next = {
+    let text = read_backup(&app, &path)?;
+    let backup = parse_backup(&text)?;
+    let (previous, next) = {
         let _edit = core.settings_edit.lock();
         let current = core.settings();
         let mut next = settings::merge(&current, &backup.settings);
@@ -1054,14 +1259,11 @@ pub fn import_backup<Rt: Runtime>(
             next.download_dir.clone_from(&current.download_dir);
         }
         keep_usable_folder(&mut next, &current);
-        // Tor or a proxy set here stays: without it the next request would
-        // go out directly, without a word.
-        if current.proxy != Default::default() {
-            next.proxy = current.proxy;
-        }
-        core.apply_settings(next)?
+        keep_proxy(&mut next, &current);
+        let next = core.apply_settings(next)?;
+        (current, next)
     };
-    crate::app::emit(&app, "settings", &next);
+    crate::app::settings_changed(&app, &previous, &next);
     let mut report = RestoreReport {
         watch: 0,
         favorites: 0,
@@ -1080,6 +1282,9 @@ pub fn import_backup<Rt: Runtime>(
                 w.options.download_dir = None;
             }
             if !entries.iter().any(|e| e.key == w.key) {
+                // Put on the list now: a stop that waited in the browser
+                // since before the restore does not take it off again.
+                w.added_at = now_ms();
                 entries.push(w);
                 report.watch += 1;
             }
@@ -1114,6 +1319,7 @@ pub fn import_backup<Rt: Runtime>(
             report.history += 1;
         }
     }
+    hidden::hide(&core.store, &backup.hidden)?;
     // (Under the folder in use now, with the backup's settings taken.)
     if let Some(library) = &backup.library {
         let dir = core.settings().download_dir;
@@ -1152,13 +1358,18 @@ pub async fn check_media(core: State<'_, Core_>, url: String) -> R<MediaCheck> {
         .get(core.client.target(&url))
         .header("Range", "bytes=0-0")
         .timeout(std::time::Duration::from_secs(10));
-    match request.send().await {
-        Err(e) if e.is_connect() || e.is_timeout() => {
+    // Which media server the site sends it on to, as in the download.
+    let route = Route::avoiding(core.client.down_sites());
+    match ROUTE.scope(Arc::clone(&route), request.send()).await {
+        Err(e) if e.is_connect() || e.is_timeout() || route.stopped_before().is_some() => {
             // (Not when it is the connection that is lost.)
-            if core.client.site_answers(&url).await {
+            if route.stopped_before().is_none() && core.client.site_answers(&url).await {
+                let how_long = crate::jobs::transfer::MEDIA_DOWN_FOR;
                 core.client
-                    .mark_media_down(&url, crate::jobs::transfer::MEDIA_DOWN_FOR);
+                    .media_server_failed(&url, route.sent_to(), how_long);
             }
+            let sent_to = route.sent_to();
+            let host = sent_to.map_or(host, |to| crate::pawchive::client::host_key(to.as_str()));
             Ok(MediaCheck {
                 reachable: false,
                 host,
@@ -1271,6 +1482,31 @@ fn post_page(core: &Core, page: PostsPage) -> PostPage {
         total,
         names: HashMap::new(),
     }
+}
+
+/// What the library knows about posts and files a page shows already.
+#[derive(Serialize)]
+pub struct Marks {
+    /// Keys (`service:creator:post`) of the posts downloaded completely.
+    downloaded: Vec<String>,
+    /// Keys of the posts opened before.
+    seen: Vec<String>,
+    /// Hashes of the files downloaded and still there.
+    known: Vec<String>,
+}
+
+/// The marks as they are now, without asking a site for the posts again.
+#[tauri::command]
+pub async fn post_marks(
+    core: State<'_, Core_>,
+    keys: Vec<String>,
+    hashes: Vec<String>,
+) -> R<Marks> {
+    Ok(Marks {
+        downloaded: core.store.known_posts(&keys).into_iter().collect(),
+        seen: core.store.seen_posts(&keys).into_iter().collect(),
+        known: core.store.known_hashes(&hashes).into_iter().collect(),
+    })
 }
 
 #[tauri::command]
@@ -1485,6 +1721,15 @@ pub fn queue_links(
         };
         wanted.push((urls, request));
     }
+    // A share on an outside host is a download of its own.
+    for url in share_links(&text) {
+        let request = JobRequest::Link {
+            url: url.clone(),
+            title: None,
+            options: options.clone(),
+        };
+        wanted.push((vec![url], request));
+    }
     let (urls, requests): (Vec<_>, Vec<_>) = wanted.into_iter().unzip();
     let made = core.engine.create_all(requests);
     for (urls, (id, duplicate)) in urls.into_iter().zip(made) {
@@ -1528,6 +1773,256 @@ pub fn retry_item(core: State<'_, Core_>, job_id: String, item_id: String) {
     core.engine.retry_item(&job_id, &item_id);
 }
 
+// ------------------------------------------------------------- shared links
+
+/// A file behind a shared link, to pick from.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LinkFile {
+    id: String,
+    /// With its folders; empty when the host only says it with the file.
+    name: String,
+    size: Option<u64>,
+    /// Whether the file filters of the settings let it through.
+    wanted: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LinkListing {
+    host: &'static str,
+    title: Option<String>,
+    files: Vec<LinkFile>,
+    /// It has more than could be listed.
+    cut: bool,
+    /// A Dropbox folder comes as one ZIP: its files cannot be listed.
+    zipped: bool,
+    /// What a locked link gave when it was opened: the link with its key.
+    opened: Option<String>,
+}
+
+/// What is behind a shared link, without downloading any of it. A locked
+/// link is opened with the typed password, or one of the post's; the password
+/// is used here and not kept.
+#[tauri::command]
+pub async fn list_link(
+    core: State<'_, Core_>,
+    url: String,
+    password: Option<String>,
+    passwords: Vec<String>,
+    id: u64,
+) -> R<LinkListing> {
+    let host = crate::hosts::detect(&url).ok_or("unsupported")?;
+    let listings = &core.engine.listings;
+    // (Closing the picker ends this one.)
+    let cancel = listings.start(id);
+    let opened = if crate::hosts::mega::is_locked(&url) {
+        let typed = password.is_some();
+        let locked = url.clone();
+        let written = password.clone();
+        // (Deliberately slow to work out.)
+        let open = tokio::task::spawn_blocking(move || {
+            let mut tries = password.iter().chain(&passwords);
+            tries.find_map(|p| crate::hosts::mega::unlock(&locked, p))
+        });
+        let open = open.await.ok().flatten();
+        let why = if typed {
+            "password-wrong"
+        } else {
+            "password-needed"
+        };
+        let open = open.ok_or(why)?;
+        // (Its archives may be locked with it, too.)
+        if let Some(password) = written {
+            core.engine.remember_link_password(&open, &password);
+        }
+        Some(open)
+    } else {
+        None
+    };
+    let link = opened.as_deref().unwrap_or(&url);
+    let listing = match listings.kept(link) {
+        Some(listing) => listing,
+        None => {
+            let http = core.client.http();
+            let listed = crate::hosts::list(&http, link, &cancel).await;
+            let listed = listed.map_err(why_not_listed)?;
+            listings.keep(link, &listed);
+            listed
+        }
+    };
+    let options = JobOptions::from_settings(&core.settings(), &JobOverrides::default());
+    Ok(link_listing(host, listing, &options, opened))
+}
+
+/// The picker was closed: what it was listing stops.
+#[tauri::command(async)]
+pub fn cancel_listing(core: State<'_, Core_>, id: u64) {
+    core.engine.listings.cancel(id);
+}
+
+/// Why a share could not be listed, in the words the window knows.
+fn why_not_listed(error: crate::hosts::HostError) -> String {
+    match error {
+        crate::hosts::HostError::NotFound => "link-gone".into(),
+        other => other.to_string(),
+    }
+}
+
+/// What a share has, with what the file filters would take ticked.
+fn link_listing(
+    host: crate::hosts::Host,
+    listing: crate::hosts::Listing,
+    options: &JobOptions,
+    opened: Option<String>,
+) -> LinkListing {
+    let matcher = options.filter.matcher();
+    let sizes = options.filter.sizes();
+    let dropbox = host == crate::hosts::Host::Dropbox;
+    let zipped = dropbox && listing.files.iter().any(|f| f.guessed_name);
+    let files = listing.files.into_iter().map(|f| {
+        let named = !f.name.is_empty() && !zipped;
+        let fits = sizes.zip(f.size).is_none_or(|(s, bytes)| s.allow(bytes));
+        let wanted = fits && (!named || matcher.accepts_name(&f.name, &options.categories));
+        let name = if f.folder.is_empty() || f.name.is_empty() {
+            f.name
+        } else {
+            format!("{}/{}", f.folder, f.name)
+        };
+        LinkFile {
+            id: f.id,
+            name,
+            size: f.size,
+            wanted,
+        }
+    });
+    LinkListing {
+        host: host.name(),
+        title: listing.title,
+        files: files.collect(),
+        cut: listing.cut,
+        zipped,
+        opened,
+    }
+}
+
+#[tauri::command(async)]
+pub fn item_files(core: State<'_, Core_>, job_id: String, item_id: String) -> Vec<SharedFileView> {
+    core.engine.item_files(&job_id, &item_id)
+}
+
+#[tauri::command(async)]
+pub fn skip_file(core: State<'_, Core_>, job_id: String, item_id: String, file_id: String) {
+    core.engine.skip_file(&job_id, &item_id, &file_id);
+}
+
+#[tauri::command(async)]
+pub fn retry_file(core: State<'_, Core_>, job_id: String, item_id: String, file_id: String) {
+    core.engine.retry_file(&job_id, &item_id, &file_id);
+}
+
+#[tauri::command(async)]
+pub fn unlock_item(
+    core: State<'_, Core_>,
+    job_id: String,
+    item_id: String,
+    password: String,
+) -> R<()> {
+    core.engine.unlock_item(&job_id, &item_id, &password)
+}
+
+// ------------------------------------------------------------------ archives
+
+/// Unpacks again what is left packed of a download: with the typed password,
+/// which `remember` keeps when it fits, or with those that are known.
+#[tauri::command(async)]
+pub fn unpack_item(
+    core: State<'_, Core_>,
+    job_id: String,
+    item_id: String,
+    password: Option<String>,
+    remember: bool,
+) -> R<()> {
+    // (Files that are being moved must stay where they are.)
+    if core.organizer.moving() {
+        return Err("organizing".into());
+    }
+    core.engine
+        .unpack_again(&job_id, &item_id, password, remember)
+}
+
+#[tauri::command(async)]
+pub fn stop_unpacking(core: State<'_, Core_>, job_id: String, item_id: String) {
+    core.engine.stop_unpacking(&job_id, &item_id);
+}
+
+/// The passwords the user keeps for archives, to see and remove them.
+#[tauri::command(async)]
+pub fn archive_passwords(core: State<'_, Core_>) -> Vec<String> {
+    core.engine.saved_passwords()
+}
+
+#[tauri::command(async)]
+pub fn add_archive_password(core: State<'_, Core_>, password: String) -> R<()> {
+    core.engine.add_password(&password)
+}
+
+#[tauri::command(async)]
+pub fn remove_archive_password(core: State<'_, Core_>, password: String) -> R<()> {
+    core.engine.remove_password(&password)
+}
+
+/// Looks for archives in these folders and among these files; the status
+/// follows. Without any, in the download folder.
+#[tauri::command]
+pub async fn unpack_find(core: State<'_, Core_>, paths: Vec<String>) -> R<()> {
+    let mut paths: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
+    if paths.is_empty() {
+        paths.push(core.settings().download_dir.into());
+    }
+    if !paths.iter().any(|p| p.exists()) {
+        return Err("folder-missing".into());
+    }
+    if !core.unpack.begin_look() {
+        return Err("unpack-busy".into());
+    }
+    let core = Arc::clone(&core);
+    tauri::async_runtime::spawn_blocking(move || core.unpack.look(&paths));
+    Ok(())
+}
+
+#[tauri::command(async)]
+pub fn unpack_status(core: State<'_, Core_>) -> crate::unpack::Status {
+    core.unpack.status()
+}
+
+#[tauri::command]
+pub async fn unpack_start(
+    core: State<'_, Core_>,
+    ids: Vec<u32>,
+    password: Option<String>,
+    remember: bool,
+    recycle: bool,
+) -> R<()> {
+    // (Files that are being moved must stay where they are.)
+    if core.organizer.moving() {
+        return Err("organizing".into());
+    }
+    if !core.unpack.begin(&ids) {
+        return Err("unpack-busy".into());
+    }
+    let core = Arc::clone(&core);
+    tauri::async_runtime::spawn_blocking(move || {
+        core.unpack.run(&core, password, remember, recycle);
+    });
+    Ok(())
+}
+
+#[tauri::command(async)]
+pub fn unpack_stop(core: State<'_, Core_>) {
+    core.unpack.stop();
+}
+
 // ------------------------------------------------------------------ history
 
 #[tauri::command(async)]
@@ -1542,7 +2037,13 @@ pub fn remove_history(core: State<'_, Core_>, ids: Vec<String>) -> R<()> {
 
 #[tauri::command(async)]
 pub fn clear_history(core: State<'_, Core_>, also_known_files: bool) -> R<()> {
-    core.store.clear_history(also_known_files)
+    let cleared = core.store.clear_history(also_known_files);
+    // Only now: a round of tagging that starts here lists what is left.
+    if also_known_files {
+        forget_listing(&core);
+        core.addons.forget_places();
+    }
+    cleared
 }
 
 #[tauri::command(async)]
@@ -1550,7 +2051,17 @@ pub fn redownload(core: State<'_, Core_>, id: String) -> R<String> {
     let entry = core.store.get_history(&id).ok_or("not-found")?;
     check_folder(&folder_of(&core, &entry.asked))?;
     if entry.refs.is_empty() {
-        return Err("nothing-to-download".into());
+        // A shared link downloaded by itself is asked for as one again.
+        let link = entry.asked.only_links.as_ref().and_then(|l| l.first());
+        let url = link.ok_or("nothing-to-download")?.clone();
+        return Ok(core.engine.create(JobRequest::Link {
+            url,
+            title: Some(entry.title),
+            options: JobOverrides {
+                skip_downloaded: Some(false),
+                ..entry.asked
+            },
+        }));
     }
     Ok(core.engine.create(JobRequest::Refs {
         title: Some(entry.title),
@@ -1573,14 +2084,62 @@ pub fn library_counts(core: State<'_, Core_>) -> Counts {
 
 #[tauri::command(async)]
 pub fn forget_known(core: State<'_, Core_>) -> R<()> {
-    core.store.forget_known()
+    let forgotten = core.store.forget_known();
+    forget_listing(&core);
+    core.addons.forget_places();
+    forgotten
+}
+
+// ------------------------------------------------------------------ add-ons
+
+#[tauri::command(async)]
+pub fn addons_list(core: State<'_, Core_>) -> Vec<AddonInfo> {
+    core.addons.list()
+}
+
+/// Get, and also Resume, repair and update.
+#[tauri::command(async)]
+pub fn addon_get(core: State<'_, Core_>, id: String) -> R<()> {
+    core.addons.get(&id)
+}
+
+#[tauri::command(async)]
+pub fn addon_pause(core: State<'_, Core_>, id: String) -> R<()> {
+    core.addons.pause(&id)
+}
+
+#[tauri::command(async)]
+pub fn addon_set_on(core: State<'_, Core_>, id: String, on: bool) -> R<()> {
+    core.addons.set_on(&id, on)
+}
+
+/// Remove, and also Stop.
+#[tauri::command]
+pub async fn addon_remove(core: State<'_, Core_>, id: String) -> R<()> {
+    core.addons.remove(&id).await
+}
+
+#[tauri::command(async)]
+pub fn addon_work_pause(core: State<'_, Core_>, id: String, paused: bool) -> R<()> {
+    core.addons.work_pause(&id, paused)
+}
+
+/// The computer's tags of Library files, by their ids.
+#[tauri::command(async)]
+pub fn ai_tags(core: State<'_, Core_>, ids: Vec<String>) -> HashMap<String, Vec<String>> {
+    core.addons.of_files(&ids)
 }
 
 // ---------------------------------------------------------------- watchlist
 
 #[tauri::command(async)]
 pub fn list_watch(core: State<'_, Core_>) -> Vec<WatchEntry> {
-    core.watcher.list()
+    let mut entries = core.watcher.list();
+    // Nothing on a page shows them, and hundreds of creators have megabytes.
+    for entry in &mut entries {
+        entry.seen_ids = Vec::new();
+    }
+    entries
 }
 
 #[tauri::command(async)]
@@ -1597,8 +2156,7 @@ pub fn add_watch(
 
 #[tauri::command(async)]
 pub fn remove_watch(core: State<'_, Core_>, keys: Vec<String>) -> R<()> {
-    core.watcher
-        .update(|entries| entries.retain(|e| !keys.contains(&e.key)))
+    core.watcher.remove(&keys)
 }
 
 #[tauri::command(async)]
@@ -1626,6 +2184,27 @@ pub fn mark_watch_seen(
     })
 }
 
+/// Marks these posts of several creators as seen: by creator, the ids shown.
+#[tauri::command(async)]
+pub fn mark_watch_seen_all(core: State<'_, Core_>, seen: BTreeMap<String, Vec<String>>) -> R<()> {
+    core.watcher.mark_all_seen(&seen)
+}
+
+/// Queues the new posts of several creators: by creator, the ids shown. Says
+/// how many posts went in.
+#[tauri::command(async)]
+pub fn queue_watch_all(core: State<'_, Core_>, seen: BTreeMap<String, Vec<String>>) -> R<u32> {
+    check_folder(&core.settings().download_dir)?;
+    core.watcher.queue_all(&seen)
+}
+
+/// Takes a creator's posts from a day on as new again.
+#[tauri::command]
+pub async fn check_watch_since(core: State<'_, Core_>, key: String, day: String) -> R<Since> {
+    let cancel = core.cancel.child_token();
+    core.watcher.since(&key, &day, &cancel).await
+}
+
 #[tauri::command]
 pub async fn check_watch(core: State<'_, Core_>, keys: Option<Vec<String>>) -> R<CheckReport> {
     let cancel = core.cancel.child_token();
@@ -1640,6 +2219,7 @@ pub fn queue_watch_new(
     ids: Option<Vec<String>>,
 ) -> R<Option<String>> {
     check_folder(&core.settings().download_dir)?;
+    let picked = ids.is_some();
     // The posts are taken off the new ones in the same step they are read,
     // so two clicks, two windows or an automatic download queue them once.
     let (entry, ids) = core
@@ -1655,7 +2235,7 @@ pub fn queue_watch_new(
             Some((e.clone(), ids))
         })?
         .ok_or("not-found")?;
-    Ok(core.watcher.queue(&entry, ids))
+    Ok(core.watcher.queue(&entry, ids, picked))
 }
 
 // ---------------------------------------------------------------- favorites
@@ -1666,6 +2246,8 @@ pub struct FavoriteInput {
     service: String,
     creator_id: String,
     post_id: Option<String>,
+    /// Of a creator: only the posts with this tag.
+    tag: Option<String>,
     title: String,
     creator_name: Option<String>,
 }
@@ -1686,7 +2268,8 @@ pub fn add_favorite(core: State<'_, Core_>, input: FavoriteInput) -> R<Favorite>
             input.creator_name.as_deref(),
             now_ms(),
         ),
-        None => Favorite::creator(&input.service, &input.creator_id, &input.title, now_ms()),
+        None => Favorite::creator(&input.service, &input.creator_id, &input.title, now_ms())
+            .tagged(input.tag.as_deref()),
     };
     // Added once, also when two clicks arrive together.
     core.store.add_favorite(&fav)
@@ -1734,7 +2317,7 @@ pub fn queue_favorites(core: State<'_, Core_>, keys: Vec<String>) -> R<Vec<Strin
                 service: fav.service.clone(),
                 creator_id: fav.creator_id.clone(),
                 query: None,
-                tag: None,
+                tag: fav.tag.clone(),
                 post_ids: None,
                 since: None,
                 until: None,
@@ -1749,7 +2332,36 @@ pub fn queue_favorites(core: State<'_, Core_>, keys: Vec<String>) -> R<Vec<Strin
     Ok(jobs)
 }
 
-/// One link per line, with the title after a tab (KemonoDownloader's format).
+/// What starts the line with the note of the favorite above it. Other readers
+/// of such a list pass over it: it holds no link.
+const NOTE_LINE: &str = "#note\t";
+
+/// A note on one line, and back.
+fn escape_note(note: &str) -> String {
+    note.replace('\\', "\\\\")
+        .replace('\r', "")
+        .replace('\n', "\\n")
+        .replace('\t', "\\t")
+}
+
+fn unescape_note(line: &str) -> String {
+    let mut chars = line.chars();
+    let mut note = String::new();
+    while let Some(c) = chars.next() {
+        note.push(match c {
+            '\\' => match chars.next() {
+                Some('n') => '\n',
+                Some('t') => '\t',
+                other => other.unwrap_or('\\'),
+            },
+            c => c,
+        });
+    }
+    note
+}
+
+/// One link per line, with the title after a tab (KemonoDownloader's format),
+/// and under it the note, if there is one.
 #[tauri::command(async)]
 pub fn export_favorites<Rt: Runtime>(
     app: AppHandle<Rt>,
@@ -1759,14 +2371,21 @@ pub fn export_favorites<Rt: Runtime>(
     let favorites = core.store.list_favorites();
     let text: String = favorites
         .iter()
-        .map(|f| format!("{}\t{}\n", f.url(), f.title.replace(['\t', '\n'], " ")))
+        .map(|f| {
+            let title = f.title.replace(['\t', '\n'], " ");
+            let mut lines = format!("{}\t{title}\n", f.url());
+            if !f.note.is_empty() {
+                lines = format!("{lines}{NOTE_LINE}{}\n", escape_note(&f.note));
+            }
+            lines
+        })
         .collect();
     write_to(&app, &path, text.as_bytes())?;
     Ok(favorites.len() as u32)
 }
 
-#[tauri::command(async)]
-pub fn import_favorites<Rt: Runtime>(
+#[tauri::command]
+pub async fn import_favorites<Rt: Runtime>(
     app: AppHandle<Rt>,
     core: State<'_, Core_>,
     path: String,
@@ -1779,43 +2398,110 @@ pub fn import_favorites<Rt: Runtime>(
         .into_iter()
         .map(|f| f.key)
         .collect();
-    let mut added = 0;
+    let mut found: Vec<Favorite> = Vec::new();
+    // The one a note that follows is of.
+    let mut last = None;
     for line in text.lines() {
+        if let Some(note) = line.strip_prefix(NOTE_LINE) {
+            if let Some(at) = last.take() {
+                let fav: &mut Favorite = &mut found[at];
+                fav.note = unescape_note(note).chars().take(2000).collect();
+            }
+            continue;
+        }
+        last = None;
         let (link, title) = line.split_once('\t').unwrap_or((line, ""));
+        let title = title.trim();
         let fav = match parse_page_url(link) {
             PageRef::Post {
                 service,
                 creator_id,
                 post_id,
-            } => {
-                let title = if title.trim().is_empty() {
-                    post_id.clone()
-                } else {
-                    title.trim().to_string()
-                };
-                Favorite::post(&service, &creator_id, &post_id, &title, None, now_ms())
-            }
+            } => Favorite::post(&service, &creator_id, &post_id, title, None, now_ms()),
             PageRef::Creator {
                 service,
                 creator_id,
+                tag,
                 ..
-            } => {
-                let title = if title.trim().is_empty() {
-                    creator_id.clone()
-                } else {
-                    title.trim().to_string()
-                };
-                Favorite::creator(&service, &creator_id, &title, now_ms())
-            }
+            } => Favorite::creator(&service, &creator_id, title, now_ms()).tagged(tag.as_deref()),
             _ => continue,
         };
         if !existing.insert(fav.key.clone()) {
             continue;
         }
-        core.store.put_favorite(&fav)?;
-        added += 1;
+        last = Some(found.len());
+        found.push(fav);
     }
+    // Saved first, with what the file says: a site that is slow or down must
+    // not hold the import back, or lose it when the app is closed.
+    let mut unnamed = Vec::new();
+    for fav in &mut found {
+        if untitled(fav) || fav.kind == FavoriteKind::Post {
+            unnamed.push(fav.key.clone());
+        }
+        if fav.kind == FavoriteKind::Post {
+            if fav.title.is_empty() {
+                fav.title = fav.post_id.clone().unwrap_or_default();
+            }
+        } else if untitled(fav) {
+            fav.title = fav.creator_id.clone();
+            fav.creator_name = Some(fav.title.clone());
+        }
+    }
+    let added = core.store.add_favorites(&found);
+    let added = added.map_err(|e| e.to_string())? as u32;
+    found.retain(|f| unnamed.contains(&f.key));
+    tauri::async_runtime::spawn(name_favorites(Arc::clone(&core), found));
     Ok(added)
+}
+
+/// A creator favorite without a name of its own: nothing, or only the number.
+fn untitled(f: &Favorite) -> bool {
+    let number = match &f.tag {
+        Some(tag) => format!("{} #{tag}", f.creator_id),
+        None => f.creator_id.clone(),
+    };
+    f.kind == FavoriteKind::Creator
+        && (f.title.is_empty() || f.title == f.creator_id || f.title == number)
+}
+
+/// Gives imported favorites the creators' names, from the sites' creator
+/// lists (one request a site at most, none when the list is here).
+async fn name_favorites(core: Arc<Core>, favorites: Vec<Favorite>) {
+    let person = |f: &Favorite| format!("{}:{}", f.service, f.creator_id);
+    let wanted: HashSet<String> = favorites.iter().map(person).collect();
+    let mut names = HashMap::new();
+    let cancel = core.cancel.child_token();
+    for site in Site::ALL {
+        let asked = wanted.iter().any(|key| {
+            let service = key.split(':').next().unwrap_or_default();
+            split_service(service).0 == site
+        });
+        if !asked {
+            continue;
+        }
+        let directory = core.directory(site);
+        // (Without the list the numbers stand in.)
+        let _ = interactive(directory.ensure(&core.client, now_ms(), false, &cancel)).await;
+        names.extend(directory.names_of(&wanted));
+    }
+    for fav in &favorites {
+        let Some(name) = names.get(&person(fav)).filter(|n| !n.trim().is_empty()) else {
+            continue;
+        };
+        // As it is stored by now: one removed stays removed, and a name typed
+        // meanwhile stays.
+        let _ = core.store.edit_favorite(&fav.key, |stored| {
+            if stored.kind == FavoriteKind::Creator {
+                if stored.title != fav.title {
+                    return;
+                }
+                stored.title = name.clone();
+            }
+            stored.creator_name = Some(name.clone());
+        });
+    }
+    core.lists_changed();
 }
 
 // --------------------------------------------------------------------- logs
@@ -2065,23 +2751,29 @@ pub fn finish_setup(core: State<'_, Core_>) -> R<()> {
 #[tauri::command]
 pub async fn storage_access<Rt: Runtime>(app: AppHandle<Rt>) -> R<bool> {
     #[cfg(target_os = "android")]
-    return crate::android::storage_granted(shell_app(&app)?).await;
+    let granted = crate::android::storage_granted(shell_app(&app)?).await?;
     #[cfg(not(target_os = "android"))]
-    {
-        let _ = app;
-        Ok(true)
-    }
+    let granted = true;
+    storage_answered(&app, granted);
+    Ok(granted)
 }
 
 /// Asks Android for access to shared storage; true once it is granted.
 #[tauri::command]
 pub async fn request_storage_access<Rt: Runtime>(app: AppHandle<Rt>) -> R<bool> {
     #[cfg(target_os = "android")]
-    return crate::android::request_storage(shell_app(&app)?).await;
+    let granted = crate::android::request_storage(shell_app(&app)?).await?;
     #[cfg(not(target_os = "android"))]
-    {
-        let _ = app;
-        Ok(true)
+    let granted = true;
+    storage_answered(&app, granted);
+    Ok(granted)
+}
+
+/// The core keeps what it was last: files refused while access was missing go
+/// back in the queue once it is there.
+fn storage_answered<Rt: Runtime>(app: &AppHandle<Rt>, granted: bool) {
+    if let Some(core) = tauri::Manager::try_state::<Core_>(app) {
+        core.storage_seen(granted);
     }
 }
 
@@ -2170,8 +2862,14 @@ pub async fn set_immersive<Rt: Runtime>(app: AppHandle<Rt>, on: bool) -> R<()> {
 // ------------------------------------------------------------------ updates
 
 #[tauri::command]
-pub async fn check_updates(core: State<'_, Core_>) -> R<UpdateInfo> {
-    Ok(updates::check(&core.client.http()).await)
+pub async fn check_updates<Rt: Runtime>(
+    app: AppHandle<Rt>,
+    core: State<'_, Core_>,
+) -> R<UpdateInfo> {
+    let info = updates::check(&core.client.http()).await;
+    core.looked.note(&info);
+    crate::app::tell_update(&app, &core, &info);
+    Ok(info)
 }
 
 /// Every command by the name and with the argument names the interface sends
@@ -2186,6 +2884,7 @@ mod tests {
     use wiremock::{Mock, ResponseTemplate};
 
     use super::*;
+    use crate::jobs::engine::Hold;
     use crate::testing::*;
 
     fn text(path: &Path) -> String {
@@ -2316,12 +3015,62 @@ mod tests {
         );
         assert!(Path::new(&other).is_dir());
 
-        // A reset keeps the folder and does not ask to set up again.
+        // A reset keeps the folder, and Tor or the proxy, and does not ask to
+        // set up again.
+        let tor = json!({ "mode": "tor", "url": "" });
+        rig.ok("update_settings", json!({ "patch": { "proxy": tor } }));
         let reset = rig.ok("reset_settings", json!({}));
+        assert_eq!(reset["proxy"], tor);
         assert_eq!(reset["theme"], "midnight");
         assert_eq!(reset["downloadDir"], other);
         assert_eq!(reset["onboarded"], true);
         assert_eq!(announced.try_iter().last().unwrap(), reset);
+    }
+
+    /// Outside the library, the system keeps the entry for starting at
+    /// sign-in and the tray keeps its words: every change of settings, however
+    /// it comes, moves them along.
+    #[cfg(desktop)]
+    #[test]
+    fn a_reset_and_a_restore_take_the_system_along() {
+        let rig = rig();
+        let said = Arc::new(parking_lot::Mutex::new(Vec::new()));
+        let heard = |name: &'static str| {
+            let (said, mine) = (Arc::clone(&said), rig.dir.path().display());
+            crate::seam::testing::at(name, mine, move |line| {
+                let what = line.rsplit(' ').next().unwrap();
+                said.lock().push(format!("{name} {what}"));
+            })
+        };
+        let _heard = (heard("autostart"), heard("tray"));
+        let told = || std::mem::take(&mut *said.lock());
+
+        let file = text(&rig.dir.path().join("backup.json"));
+        let patch = json!({ "launchAtLogin": true, "language": "de" });
+        rig.ok("update_settings", json!({ "patch": patch }));
+        assert_eq!(told(), ["autostart true", "tray de"]);
+        rig.ok("export_backup", json!({ "path": &file }));
+
+        rig.ok("reset_settings", json!({}));
+        assert_eq!(told(), ["autostart false", "tray auto"]);
+        rig.ok("import_backup", json!({ "path": &file }));
+        assert_eq!(told(), ["autostart true", "tray de"]);
+        // Nothing to move: nothing is touched.
+        rig.ok("import_backup", json!({ "path": &file }));
+        assert_eq!(told(), [""; 0]);
+
+        // The window shows its content larger along with the setting.
+        rig.ok("update_settings", json!({ "patch": { "textSize": 150 } }));
+        assert_eq!(rig.core.settings().text_size, 150);
+        rig.ok("reset_settings", json!({}));
+        assert_eq!(rig.core.settings().text_size, 100);
+        rig.ok("import_backup", json!({ "path": &file }));
+        let _ = told();
+
+        let settings = text(&rig.dir.path().join("settings.json"));
+        std::fs::write(&settings, r#"{ "launchAtLogin": false }"#).unwrap();
+        rig.ok("import_settings", json!({ "path": settings }));
+        assert_eq!(told(), ["autostart false"]);
     }
 
     #[test]
@@ -2349,6 +3098,29 @@ mod tests {
             "invalid-file"
         );
         rig.fail("import_settings", json!({ "path": "no-such.json" }));
+    }
+
+    /// A file can set a proxy where there is none, never take one away.
+    #[test]
+    fn no_file_weakens_the_proxy_or_tor() {
+        let rig = rig();
+        let file = text(&rig.dir.path().join("settings.json"));
+        let import = |proxy: Value| {
+            std::fs::write(&file, json!({ "proxy": proxy }).to_string()).unwrap();
+            rig.ok("import_settings", json!({ "path": &file }))["proxy"].clone()
+        };
+        let set = |mode: &str| {
+            let patch = json!({ "proxy": { "mode": mode, "url": "" } });
+            rig.ok("update_settings", json!({ "patch": patch }));
+        };
+        set("tor");
+        for mode in ["system", "none", "custom"] {
+            assert_eq!(import(json!({ "mode": mode }))["mode"], "tor", "{mode}");
+        }
+        // The system's proxy is one, too.
+        set("system");
+        assert_eq!(import(json!({ "mode": "none" }))["mode"], "system");
+        assert_eq!(import(json!({ "mode": "tor" }))["mode"], "tor");
     }
 
     #[test]
@@ -2672,6 +3444,33 @@ mod tests {
     }
 
     #[test]
+    fn marks_are_told_again_for_what_a_page_shows() {
+        let rig = rig();
+        let saved = rig.dir.path().join("saved.bin");
+        std::fs::write(&saved, "x").unwrap();
+        let store = &rig.core.store;
+        let args = json!({
+            "keys": ["patreon:7:1", "patreon:7:2", "patreon:7:3"],
+            "hashes": ["h1", "h2"],
+        });
+        let none = json!({ "downloaded": [], "seen": [], "known": [] });
+        assert_eq!(rig.ok("post_marks", args.clone()), none);
+
+        store.record_post("patreon:7:1", "P1", 1).unwrap();
+        store.mark_seen("patreon:7:2", 1).unwrap();
+        store
+            .record_file("h1", "patreon:7:1", &text(&saved), 1)
+            .unwrap();
+        assert_eq!(
+            rig.ok("post_marks", args.clone()),
+            json!({ "downloaded": ["patreon:7:1"], "seen": ["patreon:7:2"], "known": ["h1"] })
+        );
+        // A file that is gone from the disk is not marked any more.
+        std::fs::remove_file(&saved).unwrap();
+        assert_eq!(rig.ok("post_marks", args)["known"], json!([]));
+    }
+
+    #[test]
     fn listings_mark_what_was_downloaded_and_opened() {
         let rig = rig();
         let posts = json!([short_post("1"), short_post("2"), short_post("3")]);
@@ -2805,10 +3604,11 @@ mod tests {
             (&moved["service"], &moved["autoDownload"]),
             (&json!("patreon"), &json!(true))
         );
-        assert_eq!(
-            (&moved["seenIds"], &moved["newPosts"][0]["id"]),
-            (&json!(["51", "50"]), &json!("51"))
-        );
+        // (The pages have no use for what was seen.)
+        assert_eq!(moved["seenIds"], json!([]));
+        let seen = &rig.core.store.list_watch()[1].seen_ids;
+        assert_eq!(seen, &["51", "50"]);
+        assert_eq!(moved["newPosts"][0]["id"], "51");
         assert_eq!(moved["lastCheckedAt"], 5);
         let favorites = rig.ok("list_favorites", json!({}));
         assert_eq!(
@@ -2841,7 +3641,13 @@ mod tests {
 
         block(rig.server.reset());
         let back = json!({ "from": "pawchive", "to": "kemono", "apply": false });
-        assert_eq!(rig.fail("move_creators", back), "not-found");
+        assert_eq!(rig.fail("move_creators", back.clone()), "not-found");
+        // Pressed again, the site is asked again.
+        rig.serve(
+            "/api/v1/creators",
+            json!([{ "id": "5", "name": "A", "service": "patreon" }]),
+        );
+        rig.ok("move_creators", back);
     }
 
     /// A full disk, say, in the middle of it: the move can be done again, and
@@ -2859,6 +3665,9 @@ mod tests {
             .unwrap();
         let args = json!({ "service": "patreon@kemono", "creatorId": "1", "name": "Aster" });
         rig.ok("add_watch", args);
+        let watcher = &rig.core.watcher;
+        watcher.update(|entries| entries[0].added_at = 1).unwrap();
+        let waited = Some(now_ms() - 1);
         let star = json!({ "service": "patreon@kemono", "creatorId": "1", "title": "Aster" });
         rig.ok("add_favorite", json!({ "input": star }));
         let library = rusqlite::Connection::open(rig.core.data_dir.join("library.db")).unwrap();
@@ -2884,6 +3693,12 @@ mod tests {
         }
         rig.ok("move_creators", go);
         assert_eq!(rig.ok("list_watch", json!({}))[0]["key"], "patreon:1");
+        // Neither a stop nor a watch that waited in the browser since before
+        // undoes the move.
+        assert_eq!(watcher.set_aside("patreon:1", waited), Ok(false));
+        let old = watcher.add_chosen("patreon@kemono", "1", None, "Aster", waited);
+        assert_eq!(old, Ok(false));
+        assert_eq!(len(&rig.ok("list_watch", json!({}))), 1);
     }
 
     #[test]
@@ -2926,6 +3741,295 @@ mod tests {
             rig.fail("search_creators", json!({ "query": "a", "site": "kemono" })),
             "not-found"
         );
+        // All sites: the ones without a list are named, the rest searched.
+        let all = rig.ok("search_creators", json!({ "query": "aster", "all": true }));
+        assert_eq!(all["total"], 2);
+        assert_eq!(all["failed"], json!(["kemono", "coomer"]));
+        // What is there is given at once, and no site is asked: a failed one
+        // is not asked again for a while, whoever searches.
+        let asked = || block(rig.server.received_requests()).unwrap().len();
+        let before = asked();
+        let ready = json!({ "query": "aster", "all": true, "ready": true });
+        let here = rig.ok("search_creators", ready.clone());
+        assert_eq!(
+            (here["total"].as_u64(), len(&here["pending"])),
+            (Some(2), 0)
+        );
+        assert_eq!(here["failed"], json!(["kemono", "coomer"]));
+        rig.ok("search_creators", json!({ "query": "aster", "all": true }));
+        assert_eq!(asked(), before);
+        for site in [Site::Pawchive, Site::Kemono, Site::Coomer] {
+            rig.core.directory(site).forget_failure();
+        }
+        let here = rig.ok("search_creators", ready);
+        assert_eq!(here["pending"], json!(["kemono", "coomer"]));
+        assert_eq!((here["total"].as_u64(), asked()), (Some(2), before));
+        rig.serve(
+            "/api/v1/creators",
+            json!([{ "id": "9", "name": "Aster Roe", "service": "onlyfans", "favorited": 7 }]),
+        );
+        let all = rig.ok(
+            "search_creators",
+            json!({ "query": "aster", "all": true, "sort": "favorited", "limit": 2 }),
+        );
+        assert_eq!((all["total"].as_u64(), len(&all["failed"])), (Some(4), 0));
+        assert_eq!(all["size"], 5);
+        let names = |found: &Value| -> Vec<String> {
+            let found = found["creators"].as_array().unwrap().iter();
+            found
+                .map(|c| c["service"].as_str().unwrap().into())
+                .collect()
+        };
+        assert_eq!(names(&all), ["fanbox", "onlyfans@kemono"]);
+        let next = rig.ok(
+            "search_creators",
+            json!({ "query": "aster", "all": true, "sort": "favorited", "limit": 2, "offset": 2 }),
+        );
+        assert_eq!(names(&next), ["onlyfans@coomer", "patreon"]);
+
+        // A hidden creator is in no result, and comes back when shown again.
+        let hidden = json!({ "service": "fanbox", "creatorId": "2", "name": "Aster Bloom" });
+        rig.ok("hide_creator", hidden);
+        assert_eq!(rig.ok("list_hidden", json!({}))[0]["name"], "Aster Bloom");
+        let found = rig.ok("search_creators", json!({ "query": "aster" }));
+        assert_eq!(
+            (found["total"].as_u64(), names(&found)),
+            (Some(1), vec!["patreon".into()])
+        );
+        rig.ok(
+            "show_creator",
+            json!({ "service": "fanbox", "creatorId": "2" }),
+        );
+        let found = rig.ok("search_creators", json!({ "query": "aster" }));
+        assert_eq!(found["total"], 2);
+    }
+
+    /// A star on a tag is of that tag only, and notes and names go along with
+    /// an exported list.
+    #[test]
+    fn a_favorite_keeps_its_tag_and_note() {
+        let rig = rig();
+        let creator =
+            |id: &str| json!({ "id": id, "user": id, "name": "Aster", "service": "patreon" });
+        rig.serve("/api/v1/patreon/user/7/profile", creator("7"));
+        let star = |tag: Option<&str>| {
+            let input =
+                json!({ "service": "patreon", "creatorId": "7", "tag": tag, "title": "Aster" });
+            rig.ok("add_favorite", json!({ "input": input }))
+        };
+        assert_eq!(star(Some("Fan Art"))["key"], "c:patreon:7?fan art");
+        let view = |tag: Option<&str>| {
+            let args = json!({ "service": "patreon", "creatorId": "7", "tag": tag });
+            rig.ok("get_creator", args)["favorite"].clone()
+        };
+        assert_eq!(
+            (view(Some("fan art")), view(None)),
+            (json!(true), json!(false))
+        );
+        star(None);
+        let note = "one\ttwo\r\nthree \\n";
+        rig.ok(
+            "update_favorite",
+            json!({ "key": "c:patreon:7?fan art", "title": "Aster", "note": note }),
+        );
+        let file = rig.dir.path().join("favorites.txt");
+        rig.ok("export_favorites", json!({ "path": text(&file) }));
+        let written = read(&file);
+        let line = "https://pawchive.pw/patreon/user/7?tag=Fan%20Art\tAster\n\
+                    #note\tone\\ttwo\\nthree \\\\n\n";
+        assert!(written.contains(line), "{written}");
+
+        // Another computer: the same favorites, with tag and note.
+        let new = self::rig();
+        std::fs::write(new.dir.path().join("list.txt"), &written).unwrap();
+        let list = text(&new.dir.path().join("list.txt"));
+        assert_eq!(new.ok("import_favorites", json!({ "path": list })), 2);
+        let tagged = new.core.store.list_favorites();
+        let tagged = tagged.iter().find(|f| f.tag.is_some()).unwrap();
+        assert_eq!(tagged.tag.as_deref(), Some("Fan Art"));
+        assert_eq!(tagged.note, "one\ttwo\nthree \\n");
+        // A note under a favorite that is there already changes nothing.
+        assert_eq!(new.ok("import_favorites", json!({ "path": list })), 0);
+
+        // Downloading it takes the posts of the tag.
+        rig.slow("/api/v1/patreon/user/7/posts");
+        let jobs = rig.ok(
+            "queue_favorites",
+            json!({ "keys": ["c:patreon:7?fan art"] }),
+        );
+        assert_eq!(len(&jobs), 1);
+        wait_until("the tag's posts", || {
+            let asked = block(rig.server.received_requests()).unwrap();
+            asked
+                .iter()
+                .any(|r| r.url.query().is_some_and(|q| q.contains("tag=Fan%20Art")))
+        });
+    }
+
+    /// The favorites are there as soon as they are imported, however long the
+    /// site takes; its names are filled in afterwards, and only where nothing
+    /// was done in the meantime.
+    #[test]
+    fn imported_favorites_are_saved_before_their_names_are_asked_for() {
+        let rig = rig();
+        let creators = json!([
+            { "id": "7", "name": "Aster Vale", "service": "patreon" },
+            { "id": "8", "name": "Birch", "service": "patreon" },
+            { "id": "9", "name": "Cedar", "service": "patreon" },
+        ]);
+        let answer = wiremock::ResponseTemplate::new(200)
+            .set_body_json(creators)
+            .set_delay(std::time::Duration::from_secs(5));
+        block(
+            wiremock::Mock::given(wiremock::matchers::path("/api/v1/creators"))
+                .respond_with(answer)
+                .mount(&rig.server),
+        );
+        let named = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let told = Arc::clone(&named);
+        rig.core.set_on_lists(Arc::new(move || {
+            told.store(true, std::sync::atomic::Ordering::Relaxed)
+        }));
+        let file = rig.dir.path().join("list.txt");
+        let lines = [7, 8, 9].map(|id| format!("https://pawchive.pw/patreon/user/{id}"));
+        std::fs::write(&file, lines.join("\n")).unwrap();
+        assert_eq!(
+            rig.ok("import_favorites", json!({ "path": text(&file) })),
+            3
+        );
+        let titles = || {
+            let all = rig.core.store.list_favorites();
+            let mut titles: Vec<String> = all.into_iter().map(|f| f.title).collect();
+            titles.sort();
+            titles
+        };
+        assert_eq!(titles(), ["7", "8", "9"]);
+        rig.ok(
+            "update_favorite",
+            json!({ "key": "c:patreon:8", "title": "Mine", "note": "" }),
+        );
+        rig.ok("remove_favorites", json!({ "keys": ["c:patreon:9"] }));
+        wait_until("the names", || {
+            named.load(std::sync::atomic::Ordering::Relaxed)
+        });
+        assert_eq!(titles(), ["Aster Vale", "Mine"]);
+    }
+
+    /// A list of bare links gets the creators' names from the site's list.
+    #[test]
+    fn imported_links_get_the_names_of_their_creators() {
+        let rig = rig();
+        rig.serve(
+            "/api/v1/creators",
+            json!([{ "id": "7", "name": "Aster Vale", "service": "patreon" }]),
+        );
+        let file = rig.dir.path().join("list.txt");
+        let lines = [
+            "https://pawchive.pw/patreon/user/7",
+            "https://pawchive.pw/patreon/user/7?tag=art\t7 #art",
+            "https://pawchive.pw/patreon/user/7/post/1",
+            "https://pawchive.pw/patreon/user/8\t8",
+            "https://pawchive.pw/patreon/user/7/post/2\tMine",
+        ];
+        std::fs::write(&file, lines.join("\n")).unwrap();
+        let named_now = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let told = Arc::clone(&named_now);
+        rig.core.set_on_lists(Arc::new(move || {
+            told.store(true, std::sync::atomic::Ordering::Relaxed)
+        }));
+        assert_eq!(
+            rig.ok("import_favorites", json!({ "path": text(&file) })),
+            5
+        );
+        wait_until("the names", || {
+            named_now.load(std::sync::atomic::Ordering::Relaxed)
+        });
+        let mut found: Vec<(String, Option<String>)> = rig
+            .core
+            .store
+            .list_favorites()
+            .into_iter()
+            .map(|f| (f.title, f.creator_name))
+            .collect();
+        found.sort();
+        let named = |title: &str, name: Option<&str>| (title.into(), name.map(String::from));
+        let vale = Some("Aster Vale");
+        assert_eq!(
+            found,
+            [
+                named("1", vale),
+                named("8", Some("8")),
+                named("Aster Vale", vale),
+                named("Aster Vale", vale),
+                named("Mine", vale),
+            ]
+        );
+    }
+
+    /// The watchlist's buttons for everything new, and posts from a day on.
+    #[test]
+    fn new_posts_are_taken_or_left_all_together() {
+        let rig = rig();
+        for id in ["7", "8"] {
+            let args = json!({ "service": "patreon", "creatorId": id, "name": "Aster" });
+            rig.ok("add_watch", args);
+        }
+        let watcher = &rig.core.watcher;
+        let new = |id: &str| crate::store::records::NewPost {
+            id: id.into(),
+            title: id.into(),
+            published: None,
+            files: 1,
+        };
+        watcher
+            .update(|entries| {
+                entries[0].new_posts = vec![new("1"), new("2")];
+                entries[1].new_posts = vec![new("3"), new("4")];
+            })
+            .unwrap();
+        let left = || -> Vec<String> {
+            let entries = watcher.list().into_iter();
+            entries.flat_map(|e| e.new_posts).map(|p| p.id).collect()
+        };
+        // Only what was shown goes: "4" was found meanwhile.
+        let seen = json!({ "seen": { "patreon:7": ["2"], "patreon:8": ["3"], "no:1": ["9"] } });
+        rig.ok("mark_watch_seen_all", seen);
+        assert_eq!(left(), ["1", "4"]);
+        watcher
+            .update(|entries| entries[0].new_posts.push(new("5")))
+            .unwrap();
+        let seen = json!({ "seen": { "patreon:7": ["1", "gone"], "patreon:8": ["4"] } });
+        assert_eq!(rig.ok("queue_watch_all", seen.clone()), 2);
+        assert_eq!(left(), ["5"]);
+        assert_eq!(len(&rig.ok("list_jobs", json!({}))), 2);
+        assert_eq!(rig.ok("queue_watch_all", seen.clone()), 0);
+        let good = rig.core.settings().download_dir;
+        rig.core.settings.write().download_dir = blocked_folder(&rig);
+        assert!(!rig.fail("queue_watch_all", seen).is_empty());
+        rig.core.settings.write().download_dir = good;
+
+        let since = json!({ "key": "nobody", "day": "2026-11-02" });
+        assert_eq!(rig.fail("check_watch_since", since), "not-found");
+        let dated = |id: &str, day: &str| {
+            json!({ "id": id, "user": "7", "service": "patreon", "title": id,
+                "published": format!("{day}T10:00:00") })
+        };
+        rig.serve(
+            "/api/v1/patreon/user/7/posts",
+            json!([
+                dated("30", "2026-11-03"),
+                dated("20", "2026-11-02"),
+                dated("10", "2026-11-01")
+            ]),
+        );
+        let since = json!({ "key": "patreon:7", "day": "2026-11-02" });
+        let found = rig.ok("check_watch_since", since.clone());
+        assert_eq!(found, json!({ "found": 2, "more": false }));
+        assert_eq!(left(), ["30", "20", "5"]);
+        let found = rig.ok("check_watch_since", since);
+        assert_eq!(found["found"], 0);
+        let broken = json!({ "key": "patreon:8", "day": "2026-11-02" });
+        assert_eq!(rig.fail("check_watch_since", broken), "not-found");
     }
 
     #[test]
@@ -3175,6 +4279,175 @@ mod tests {
         assert!(error.starts_with("folder-unwritable: "));
     }
 
+    /// A shared link: seen as one, listed, queued, its files read and changed,
+    /// and asked for again from the history.
+    #[test]
+    fn a_shared_link_is_listed_downloaded_and_asked_for_again() {
+        let rig = rig();
+        rig.start();
+        block(
+            Mock::given(path("/pack.zip"))
+                .respond_with(ResponseTemplate::new(200).set_body_bytes(b"zipped".to_vec()))
+                .mount(&rig.server),
+        );
+        let url = format!("{}/pack.zip", rig.server.uri());
+        let listed = rig.ok("list_link", json!({ "url": url, "passwords": [], "id": 1 }));
+        assert_eq!(listed["host"], "Direct");
+        assert_eq!(listed["files"][0]["name"], "pack.zip");
+        assert_eq!(listed["files"][0]["wanted"], true);
+        assert_eq!(listed["opened"], Value::Null);
+        // The filters of the settings say what is ticked.
+        rig.ok(
+            "update_settings",
+            json!({ "patch": { "filter": { "skipExtensions": ["zip"] } } }),
+        );
+        let listed = rig.ok("list_link", json!({ "url": url, "passwords": [], "id": 2 }));
+        assert_eq!(listed["files"][0]["wanted"], false);
+        // Kept a moment for the picker opened again and for the download; a
+        // listing at work ends when its picker is closed.
+        assert!(rig.core.engine.listings.kept(&url).is_some());
+        let at_work = rig.core.engine.listings.start(3);
+        rig.ok("cancel_listing", json!({ "id": 3 }));
+        assert!(at_work.is_cancelled());
+        rig.ok("update_settings", json!({ "patch": { "filter": {} } }));
+        let none = json!({ "url": "https://gofile.io/d/x", "passwords": [], "id": 1 });
+        assert_eq!(rig.fail("list_link", none), "unsupported");
+        // A key that opens nothing: said before anything is asked for.
+        let broken = json!({ "url": "https://mega.nz/file/a#AAAA", "passwords": [], "id": 1 });
+        assert_eq!(rig.fail("list_link", broken), "the link is not supported");
+
+        // A locked link asks for its password before anything is asked for.
+        let (shut, _) = crate::hosts::mega::locked_link(false, "hunter2", false);
+        let asked = json!({ "url": shut, "passwords": ["nope"], "id": 1 });
+        assert_eq!(rig.fail("list_link", asked), "password-needed");
+        let typed = json!({ "url": shut, "password": "nope", "passwords": [], "id": 1 });
+        assert_eq!(rig.fail("list_link", typed), "password-wrong");
+        // The right one is tried on the archives of the link, too.
+        let (shut, open) = crate::hosts::mega::locked_link(false, "hunter2", false);
+        let listing = crate::hosts::Listing::default();
+        rig.core.engine.listings.keep(&open, &listing);
+        let right = json!({ "url": shut, "password": "hunter2", "passwords": [], "id": 1 });
+        assert_eq!(rig.ok("list_link", right)["opened"], open.as_str());
+
+        let made = rig.ok(
+            "create_job",
+            json!({ "request": { "kind": "link", "url": url, "title": "Set" } }),
+        );
+        let id = made["jobId"].as_str().unwrap().to_string();
+        rig.wait_for_job(&id);
+        let items = rig.ok("job_items", json!({ "jobId": id }));
+        assert_eq!(items[0]["kind"], "link");
+        assert_eq!(items[0]["link"], url.as_str());
+        assert_eq!(items[0]["files"]["done"], 1);
+        let args = json!({ "jobId": id, "itemId": "link" });
+        let files = rig.ok("item_files", args.clone());
+        assert_eq!(files[0]["state"], "done");
+        assert_eq!(files[0]["skipped"], false);
+        // (A direct file is not called by its address, which can hold a key.)
+        assert_ne!(files[0]["id"], url.as_str());
+        let one = json!({ "jobId": id, "itemId": "link", "fileId": files[0]["id"] });
+        rig.ok("skip_file", one.clone());
+        assert_eq!(rig.ok("item_files", args.clone())[0]["skipped"], true);
+        rig.ok("retry_file", one);
+        rig.wait_for_job(&id);
+        assert_eq!(rig.ok("item_files", args)[0]["skipped"], false);
+        let unlock = json!({ "jobId": id, "itemId": "link", "password": "x" });
+        assert_eq!(rig.fail("unlock_item", unlock), "password-wrong");
+
+        wait_until("the history", || !rig.core.store.list_history().is_empty());
+        let entry = rig.core.store.list_history()[0].id.clone();
+        let again = rig.ok("redownload", json!({ "id": entry }));
+        rig.wait_for_job(again.as_str().unwrap());
+        let jobs = rig.ok("list_jobs", json!({}));
+        assert_eq!(jobs[1]["browseUrl"], url.as_str());
+    }
+
+    /// What the window is told of a share: names with their folders, and
+    /// what the filters would take.
+    #[test]
+    fn a_listing_says_what_the_filters_would_take() {
+        use crate::hosts::{Host, HostError, HostFile, Listing};
+        let file = |name: &str, folder: &str, size: Option<u64>| HostFile {
+            id: name.into(),
+            name: name.into(),
+            folder: folder.into(),
+            size,
+            guessed_name: name.ends_with(".zip"),
+            ..HostFile::default()
+        };
+        let mut settings = Settings::default();
+        settings.filter.skip_extensions = vec!["psd".into(), "zip".into()];
+        settings.filter.max_size_kb = 1;
+        let options = JobOptions::from_settings(&settings, &JobOverrides::default());
+        let files = vec![
+            file("a.png", "Sets", Some(10)),
+            file("b.psd", "", Some(10)),
+            file("c.png", "", Some(5000)),
+            file("", "Sets", None),
+        ];
+        let listing = Listing {
+            title: Some("T".into()),
+            files,
+            cut: true,
+        };
+        let told = link_listing(Host::Mega, listing, &options, None);
+        let told = serde_json::to_value(told).unwrap();
+        let of = |n: usize| {
+            let f = &told["files"][n];
+            (f["name"].clone(), f["wanted"].clone())
+        };
+        assert_eq!(of(0), (json!("Sets/a.png"), json!(true)));
+        assert_eq!(of(1), (json!("b.psd"), json!(false)));
+        assert_eq!(of(2), (json!("c.png"), json!(false)));
+        assert_eq!(of(3), (json!(""), json!(true)));
+        assert_eq!(
+            (&told["host"], &told["cut"], &told["zipped"]),
+            (&json!("Mega"), &json!(true), &json!(false))
+        );
+        // A Dropbox folder is one ZIP, which the kinds say nothing of.
+        let listing = Listing {
+            files: vec![file("folder.zip", "", None)],
+            ..Listing::default()
+        };
+        let told = link_listing(Host::Dropbox, listing, &options, None);
+        assert!(told.zipped && told.files[0].wanted);
+        assert_eq!(why_not_listed(HostError::NotFound), "link-gone");
+        assert_eq!(
+            why_not_listed(HostError::Private),
+            "Google Drive did not show the folder: it is private or empty"
+        );
+    }
+
+    /// Shared links pasted as text are known and queued like the sites' own.
+    #[test]
+    fn pasted_shared_links_are_queued() {
+        let rig = rig();
+        rig.creator();
+        rig.serve(
+            "/api/v1/patreon/user/7/post/1",
+            json!({ "post": { "id": "1", "user": "7", "service": "patreon", "title": "T",
+                "content": "<a href=\"https://mega.nz/file/a#k\">m</a> https://gofile.io/d/a" } }),
+        );
+        let args = json!({ "service": "patreon", "creatorId": "7", "postId": "1" });
+        let view = rig.ok("get_post", args);
+        assert_eq!(view["downloadable"], json!(["https://mega.nz/file/a#k"]));
+        // Nothing is fetched: only the queue is looked at.
+        rig.core.engine.set_hold(Some(Hold::Organizing));
+        let text = "see https://nothing.invalid/pack.zip and https://pawchive.pw/patreon/user/9";
+        let links = rig.ok("parse_links", json!({ "text": text }));
+        assert_eq!(links[0]["ref"]["kind"], "creator");
+        assert_eq!(links[1]["ref"]["kind"], "share");
+        assert_eq!(links[1]["url"], "https://nothing.invalid/pack.zip");
+        let results = rig.ok(
+            "queue_links",
+            json!({ "text": "https://nothing.invalid/pack.zip" }),
+        );
+        assert_eq!(len(&results), 1);
+        assert_eq!(results[0]["error"], Value::Null);
+        let jobs = rig.ok("list_jobs", json!({}));
+        assert_eq!(jobs[0]["subtitle"], "Direct");
+    }
+
     #[test]
     fn the_watchlist_finds_and_queues_new_posts_once() {
         let rig = rig();
@@ -3219,6 +4492,17 @@ mod tests {
             json!({ "key": "patreon:7", "options": { "mode": "zip", "filter": { "keywords": [" art ", ""] } } }),
         );
         assert_eq!(entry()["options"]["filter"]["keywords"], json!(["art"]));
+        let kinds = |categories: Value| {
+            let options = json!({ "categories": categories });
+            rig.ok(
+                "set_watch_options",
+                json!({ "key": "patreon:7", "options": options }),
+            );
+            entry()["options"]["categories"].clone()
+        };
+        assert_eq!(kinds(json!(["video"])), json!(["video"]));
+        // None chosen is as in Settings.
+        assert_eq!(kinds(json!([])), Value::Null);
         rig.ok(
             "set_watch_options",
             json!({ "key": "patreon:7", "options": { "mode": "zip" } }),
@@ -3382,6 +4666,8 @@ mod tests {
         let entry: crate::store::records::HistoryEntry =
             crate::store::records::HistoryEntry::sample("h1", 5);
         old.core.store.add_history(&entry).unwrap();
+        let hidden = json!({ "service": "patreon", "creatorId": "9", "name": "Birch" });
+        old.ok("hide_creator", hidden);
         // A long history makes a backup larger than other text files may be.
         let mut long = crate::store::records::HistoryEntry::sample("h2", 4);
         long.errors = vec!["x".repeat(MAX_TEXT_FILE as usize)];
@@ -3389,6 +4675,14 @@ mod tests {
         old.core.store.add_history(&long).unwrap();
         let file = old.dir.path().join("backup.json");
         old.ok("export_backup", json!({ "path": text(&file) }));
+
+        // What is in it, asked before it is restored: nothing changes.
+        let inside = old.ok("peek_backup", json!({ "path": text(&file) }));
+        assert_eq!(
+            (&inside["watch"], &inside["favorites"], &inside["history"]),
+            (&json!(1), &json!(1), &json!(2))
+        );
+        assert_eq!(inside["files"], 0);
 
         let new = rig();
         // Folders of the other computer that cannot be used here.
@@ -3398,6 +4692,7 @@ mod tests {
         let proxy = json!({ "mode": "custom", "url": "http://127.0.0.1:8123" });
         backup["settings"]["proxy"] = proxy.clone();
         backup["watch"][0]["options"]["downloadDir"] = json!(text(&new.dir.path().join("a-file")));
+        backup["watch"][0]["addedAt"] = json!(1);
         // An entry that is in it twice counts once.
         for list in ["favorites", "history"] {
             let first = backup[list][0].clone();
@@ -3408,6 +4703,7 @@ mod tests {
         // (The test rig itself connects directly.)
         new.core.settings.write().proxy = Default::default();
         let announced = events(&new.app, "settings");
+        let waited = Some(now_ms() - 1);
         let report = new.ok("import_backup", json!({ "path": text(&file) }));
         let counted = |watch: u32, favorites: u32, history: u32| {
             json!({ "watch": watch, "favorites": favorites, "history": history,
@@ -3417,7 +4713,18 @@ mod tests {
         assert_eq!(announced.try_recv().unwrap()["theme"], "plum");
         assert_eq!(new.core.settings().download_dir, text(&new.out()));
         assert_eq!(new.core.watcher.list()[0].options.download_dir, None);
+        // A stop that waited in the browser since before the restore.
+        let stopped = new.core.watcher.set_aside("patreon:7", waited);
+        assert_eq!(stopped, Ok(false));
         assert_eq!(new.core.store.list_favorites()[0].title, "Aster");
+        assert_eq!(crate::hidden::list(&new.core.store)[0].name, "Birch");
+        // A list of the hidden that cannot be read is not written over.
+        let broken = rig();
+        broken.core.store.set("creators.hidden", &0).unwrap();
+        broken.ok("list_hidden", json!({}));
+        assert!(broken
+            .invoke("import_backup", json!({ "path": text(&file) }))
+            .is_err());
         let history = new.core.store.list_history();
         assert_eq!(history[0].id, "h1");
         assert_eq!(history[1].asked.download_dir, None);
@@ -3436,11 +4743,19 @@ mod tests {
         let again = new.ok("import_backup", json!({ "path": text(&file) }));
         assert_eq!(proxy_now(), proxy);
         assert_eq!(again, counted(0, 0, 0));
+        // Nor did the backup before name any record of downloads.
+        let older = new.ok("peek_backup", json!({ "path": text(&file) }));
+        assert_eq!(older["files"], 0);
         std::fs::write(&file, "{}").unwrap();
         assert_eq!(
             new.fail("import_backup", json!({ "path": text(&file) })),
             "not-a-backup"
         );
+        assert_eq!(
+            new.fail("peek_backup", json!({ "path": text(&file) })),
+            "not-a-backup"
+        );
+        new.fail("peek_backup", json!({ "path": "backup.exe" }));
         new.fail("import_backup", json!({ "path": "backup.exe" }));
     }
 
@@ -3804,6 +5119,28 @@ mod tests {
         assert!(rig.core.client.media_down(down).is_some());
     }
 
+    /// Kemono and Coomer send a file's request on to one of their media
+    /// servers: the dead one is that server, never the site.
+    #[test]
+    fn a_dead_server_behind_a_redirect_is_named_not_the_site() {
+        let rig = rig();
+        let away = wiremock::ResponseTemplate::new(302)
+            .insert_header("Location", "http://127.0.0.1:1/x.jpg");
+        tauri::async_runtime::block_on(
+            wiremock::Mock::given(wiremock::matchers::path("/away.jpg"))
+                .respond_with(away)
+                .mount(&rig.server),
+        );
+        let url = format!("{}/away.jpg", rig.server.uri());
+        rig.core.client.note_site_ok(&url);
+        let expected = json!({ "reachable": false, "host": "127.0.0.1:1" });
+        // Once by trying it, then by what is remembered.
+        for _ in 0..2 {
+            assert_eq!(rig.ok("check_media", json!({ "url": url })), expected);
+        }
+        assert_eq!(rig.core.client.down_sites(), ["127.0.0.1:1"]);
+    }
+
     #[test]
     fn the_browser_extension_is_paired_and_removed_from_settings() {
         let rig = rig();
@@ -3880,6 +5217,8 @@ mod tests {
                 json!({ "service": "patreon", "creatorId": "7", "postId": 5 }),
             ),
             ("get_creator", "creatorId", creator("creatorId")),
+            ("post_marks", "keys", json!({ "keys": 5, "hashes": [] })),
+            ("post_marks", "hashes", json!({ "keys": [], "hashes": 5 })),
             ("get_linked_accounts", "creatorId", creator("creatorId")),
             (
                 "move_creators",
@@ -3987,6 +5326,196 @@ mod tests {
         assert!(info["error"].is_string());
     }
 
+    /// With the folder they would go to closed (a drive not plugged in, say),
+    /// nothing is forgotten: the records are all that is left of the files.
+    #[test]
+    fn nothing_is_forgotten_when_the_files_cannot_be_downloaded_again() {
+        let rig = rig();
+        let blocker = rig.dir.path().join("a file");
+        std::fs::write(&blocker, "x").unwrap();
+        // One file went to a folder chosen for its download, one to the usual.
+        let own = blocker.join("own");
+        let mut entry = crate::store::records::HistoryEntry::sample("h", 1);
+        entry.asked.download_dir = Some(text(&own));
+        rig.core.store.add_history(&entry).unwrap();
+        let gone = rig.dir.path().join("gone.png");
+        for (hash, path) in [("h1", gone), ("h2", own.join("x.png"))] {
+            let post = format!("patreon:7:{hash}");
+            let path = text(&path);
+            rig.core.store.record_file(hash, &post, &path, 1).unwrap();
+        }
+        let posts = rig.ok("check_library", json!({}))["posts"].clone();
+        let refused = |posts: &Value| {
+            let args = json!({ "posts": posts, "redownload": true });
+            let error = rig.fail("repair_library", args);
+            assert!(error.starts_with("folder-unwritable"), "{error}");
+            assert_eq!(rig.core.store.counts().files, 2);
+            assert_eq!(len(&rig.ok("list_jobs", json!({}))), 0);
+        };
+        // The own folder cannot take files.
+        refused(&posts);
+        // Nor can the download folder.
+        let folder = rig.core.settings().download_dir;
+        rig.core.settings.write().download_dir = text(&blocker.join("in"));
+        refused(&json!([posts[0]]));
+        rig.core.settings.write().download_dir = folder;
+        // What can be queued is, and only that is forgotten.
+        let odd = json!({ "post": "no-such-shape", "hashes": ["h2"] });
+        let args = json!({ "posts": [posts[0], odd], "redownload": true });
+        assert!(rig.ok("repair_library", args).is_string());
+        assert_eq!(rig.core.store.counts().files, 1);
+        assert!(rig.core.store.path_of("h2").is_some());
+    }
+
+    /// A drive plugged in again since the check: its files are kept.
+    #[test]
+    fn what_is_there_again_is_not_forgotten() {
+        let rig = rig();
+        let (back, gone) = (rig.dir.path().join("a.png"), rig.dir.path().join("b.png"));
+        for (hash, path) in [("h1", &back), ("h2", &gone)] {
+            rig.core
+                .store
+                .record_file(hash, "patreon:7:1", &text(path), 1)
+                .unwrap();
+        }
+        let posts = rig.ok("check_library", json!({}))["posts"].clone();
+        std::fs::write(&back, "x").unwrap();
+        let forget = json!({ "posts": posts, "redownload": false });
+        assert_eq!(rig.ok("repair_library", forget.clone()), Value::Null);
+        assert!(rig.core.store.path_of("h1").is_some());
+        assert!(rig.core.store.path_of("h2").is_none());
+        std::fs::write(&gone, "x").unwrap();
+        rig.core
+            .store
+            .record_file("h2", "patreon:7:1", &text(&gone), 1)
+            .unwrap();
+        assert_eq!(rig.fail("repair_library", forget), "files-back");
+        assert_eq!(rig.core.store.counts().files, 2);
+    }
+
+    #[test]
+    fn folders_that_cannot_be_reached_are_named() {
+        let rig = rig();
+        let away = rig.dir.path().join("away");
+        let mut entry = crate::store::records::HistoryEntry::sample("h", 1);
+        entry.asked.download_dir = Some(text(&away));
+        rig.core.store.add_history(&entry).unwrap();
+        rig.core
+            .store
+            .record_file("h1", "patreon:7:1", &text(&away.join("a.png")), 1)
+            .unwrap();
+        let check = rig.ok("check_library", json!({}));
+        assert_eq!(check["unreachable"], json!([text(&away)]));
+        let gallery = rig.ok("library_media", json!({}));
+        assert_eq!(gallery["unreachable"], json!([text(&away)]));
+        assert_eq!(gallery["missing"], 1);
+        // There, and the file only deleted: nothing is out of reach.
+        std::fs::create_dir_all(&away).unwrap();
+        let check = rig.ok("check_library", json!({}));
+        assert_eq!(check["unreachable"], json!([]));
+        assert_eq!(rig.ok("library_media", json!({}))["unreachable"], json!([]));
+    }
+
+    /// With a drive away, the thumbnails of what was on it stay, also when it
+    /// held only comics, which are no pictures the Library counts.
+    #[test]
+    fn thumbnails_stay_while_a_folder_with_comics_is_away() {
+        let rig = rig();
+        let away = rig.dir.path().join("away");
+        let mut entry = crate::store::records::HistoryEntry::sample("h", 1);
+        entry.asked.download_dir = Some(text(&away));
+        entry.folder = text(&away.join("A (patreon)"));
+        rig.core.store.add_history(&entry).unwrap();
+        rig.core
+            .store
+            .record_file("h1", "patreon:7:1", &text(&away.join("set.cbz")), 1)
+            .unwrap();
+        let thumbs = rig.core.data_dir.join("thumbs");
+        std::fs::create_dir_all(&thumbs).unwrap();
+        let thumb = thumbs.join(format!("{}.jpg", "a".repeat(64)));
+        std::fs::write(&thumb, "1").unwrap();
+        let gallery = rig.ok("library_media", json!({}));
+        assert_eq!(gallery["unreachable"], json!([text(&away)]));
+        assert!(thumb.exists());
+        // There again, and nothing in it: that picture is gone for good.
+        std::fs::create_dir_all(&away).unwrap();
+        rig.ok("library_media", json!({}));
+        assert!(!thumb.exists());
+    }
+
+    /// The listing is there at once the next time, with its pictures, and is
+    /// sent again only when it changed. Thumbnails go with their pictures and
+    /// with what was forgotten.
+    #[test]
+    fn the_library_is_kept_and_its_thumbnails_go_with_their_pictures() {
+        let rig = rig();
+        assert_eq!(rig.ok("library_kept", json!({})), Value::Null);
+        let folder = rig
+            .out()
+            .join("Pawchive/Aster (patreon)/2026-11-02 Lake [2]");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("a.png"), "a").unwrap();
+        let gallery = rig.ok("library_media", json!({}));
+        let id = gallery["posts"][0]["files"][0]["hash"].clone();
+        let have = json!({ "have": gallery["revision"] });
+        assert_eq!(rig.ok("library_media", have.clone()), Value::Null);
+        // As at the next start: the picture is served before any look.
+        rig.core.media_index.write().clear();
+        let kept = rig.ok("library_kept", json!({}));
+        assert_eq!(kept["revision"], gallery["revision"]);
+        assert!(rig.core.media_of(id.as_str().unwrap()).is_some());
+
+        let thumbs = rig.core.data_dir.join("thumbs");
+        std::fs::create_dir_all(&thumbs).unwrap();
+        let thumb = crate::gallery::thumb_path(&thumbs, id.as_str().unwrap());
+        let other = crate::gallery::thumb_path(&thumbs, &"f".repeat(64));
+        for file in [&thumb, &other] {
+            std::fs::write(file, "1234").unwrap();
+        }
+        assert_eq!(rig.ok("thumbnails_size", json!({})), 8);
+        // Of a picture that is not there.
+        rig.ok("library_media", have);
+        assert!(thumb.exists() && !other.exists());
+        rig.ok("clear_thumbnails", json!({}));
+        assert!(!thumb.exists());
+        for (command, args) in [
+            ("forget_known", json!({})),
+            ("clear_history", json!({ "alsoKnownFiles": true })),
+        ] {
+            rig.ok("library_media", json!({}));
+            std::fs::write(&thumb, "1234").unwrap();
+            let avatars = rig.core.data_dir.join("avatars");
+            std::fs::create_dir_all(&avatars).unwrap();
+            rig.ok(command, args);
+            assert!(!avatars.exists(), "{command}");
+            assert_eq!(rig.ok("library_kept", json!({})), Value::Null, "{command}");
+            assert!(!thumb.exists(), "{command}");
+        }
+    }
+
+    #[test]
+    fn a_finished_download_is_listed_from_its_folders() {
+        let rig = rig();
+        rig.creator();
+        let (_, hash) = rig.post("1");
+        rig.start();
+        rig.ok("library_media", json!({}));
+        let id = rig.ok("create_job", refs(&["1"]))["jobId"].clone();
+        rig.wait_for_job(id.as_str().unwrap());
+        let saved = PathBuf::from(rig.core.store.path_of(&hash).unwrap());
+        // Put beside it by hand: found, as its folder is looked at again.
+        std::fs::write(saved.with_file_name("beside.png"), "x").unwrap();
+        let names = |gallery: &Value| {
+            let files = gallery["posts"][0]["files"].as_array().unwrap();
+            files.iter().map(|f| f["name"].clone()).collect::<Vec<_>>()
+        };
+        let gallery = rig.ok("library_media", json!({ "jobs": [id] }));
+        assert!(names(&gallery).contains(&json!("beside.png")), "{gallery}");
+        // One that left the queue: all is looked at.
+        let gallery = rig.ok("library_media", json!({ "jobs": ["gone"] }));
+        assert!(names(&gallery).contains(&json!("beside.png")));
+    }
+
     #[test]
     fn missing_files_are_found_forgotten_and_fetched_again() {
         let rig = rig();
@@ -4022,6 +5551,60 @@ mod tests {
         let odd = json!([{ "post": "not-a-post", "hashes": [] }]);
         assert_eq!(repair(&odd, true), Value::Null);
         assert_eq!(len(&rig.ok("list_jobs", json!({}))), 1);
+    }
+
+    #[test]
+    fn archives_are_found_unpacked_and_their_passwords_kept() {
+        let rig = rig();
+        rig.start();
+        rig.ok("add_archive_password", json!({ "password": "secret" }));
+        assert_eq!(rig.ok("archive_passwords", json!({})), json!(["secret"]));
+        // Neither a backup nor the settings file takes it along.
+        let dir = tempfile::tempdir().unwrap();
+        for command in ["export_backup", "export_settings"] {
+            let file = dir.path().join(format!("{command}.json"));
+            rig.ok(command, json!({ "path": file.to_string_lossy() }));
+            let written = std::fs::read_to_string(&file).unwrap();
+            assert!(!written.contains("secret"), "{written}");
+        }
+        assert_eq!(
+            rig.fail("add_archive_password", json!({ "password": "" })),
+            "not-a-password"
+        );
+        rig.ok("remove_archive_password", json!({ "password": "secret" }));
+        assert_eq!(rig.ok("archive_passwords", json!({})), json!([]));
+        let gone = json!({ "jobId": "none", "itemId": "none", "remember": false });
+        assert_eq!(rig.fail("unpack_item", gone.clone()), "not-found");
+        rig.core.organizer.set_moving(true);
+        assert_eq!(rig.fail("unpack_item", gone.clone()), "organizing");
+        rig.core.organizer.set_moving(false);
+        rig.ok("stop_unpacking", gone);
+
+        let folder = PathBuf::from(&rig.core.settings().download_dir);
+        let missing = json!({ "paths": [] });
+        std::fs::remove_dir_all(&folder).ok();
+        assert_eq!(rig.fail("unpack_find", missing.clone()), "folder-missing");
+        std::fs::create_dir_all(&folder).unwrap();
+        let archive =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/archives/plain.7z");
+        std::fs::copy(archive, folder.join("a.7z")).unwrap();
+        let status = || rig.ok("unpack_status", json!({}));
+        assert_eq!(status()["phase"], "idle");
+        let start = json!({ "ids": [0], "remember": false, "recycle": false });
+        assert_eq!(rig.fail("unpack_start", start.clone()), "unpack-busy");
+        assert!(rig.core.unpack.begin_look());
+        assert_eq!(rig.fail("unpack_find", missing.clone()), "unpack-busy");
+        rig.core.unpack.look(&[]);
+        rig.ok("unpack_find", missing);
+        wait_until("the look", || status()["phase"] == "ready");
+        assert_eq!(status()["archives"][0]["name"], "a.7z");
+        // Not while files are being moved.
+        rig.core.organizer.set_moving(true);
+        assert_eq!(rig.fail("unpack_start", start.clone()), "organizing");
+        rig.core.organizer.set_moving(false);
+        rig.ok("unpack_start", start);
+        rig.ok("unpack_stop", json!({}));
+        wait_until("the run", || status()["phase"] == "ready");
     }
 
     #[test]
@@ -4159,10 +5742,16 @@ mod tests {
         let of = |post: &Value| found[post.as_str().unwrap()].clone();
         assert_eq!(
             of(&forest),
-            json!({ "tags": ["ink"], "text": "Pines at dawn" })
+            json!({ "tags": ["ink"], "text": "Pines at dawn", "seen": [] })
         );
-        assert_eq!(of(&lake), json!({ "tags": [], "text": "and PINES" }));
-        assert_eq!(found["none"], json!({ "tags": [], "text": null }));
+        assert_eq!(
+            of(&lake),
+            json!({ "tags": [], "text": "and PINES", "seen": [] })
+        );
+        assert_eq!(
+            found["none"],
+            json!({ "tags": [], "text": null, "seen": [] })
+        );
         // The archive is opened by the system, which tests lack.
         let hash = page["hash"].clone();
         assert_eq!(

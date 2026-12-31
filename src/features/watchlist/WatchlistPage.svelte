@@ -14,6 +14,7 @@
   import Avatar from '../../ui/components/Avatar.svelte';
   import Chip from '../../ui/components/Chip.svelte';
   import Button from '../../ui/components/Button.svelte';
+  import Checkbox from '../../ui/components/Checkbox.svelte';
   import Dialog from '../../ui/components/Dialog.svelte';
   import Empty from '../../ui/components/Empty.svelte';
   import IconButton from '../../ui/components/IconButton.svelte';
@@ -21,9 +22,11 @@
   import TextInput from '../../ui/components/TextInput.svelte';
   import PageHeader from '../../ui/layout/PageHeader.svelte';
   import WatchOptionsDialog from './WatchOptionsDialog.svelte';
+  import { confirmLarge } from '../../ui/state/largeJob.svelte';
 
   let entries = $state<WatchEntry[] | null>(null);
   let checking = $state<string | null>(null);
+  let checkingAll = $state(false);
   let link = $state('');
   let adding = $state(false);
   let importing = $state(false);
@@ -36,8 +39,7 @@
   let removing = $state<WatchEntry | null>(null);
   const title = (e: WatchEntry) => withTag(e.name, e.tag);
   const pageOf = (e: WatchEntry) => pageUrls.creator(e.service, e.creatorId, e.channel ?? e.tag);
-  const customized = (e: WatchEntry) =>
-    Boolean(e.options?.downloadDir || e.options?.mode || e.options?.filter);
+  const customized = (e: WatchEntry) => Object.values(e.options ?? {}).some(Boolean);
 
   const sorted = $derived(
     [...entries!].sort(
@@ -56,6 +58,99 @@
     );
   });
   const interval = $derived(app.settings.watchIntervalMinutes);
+
+  // Hundreds of creators are not all drawn at once: more as the end comes
+  // into view.
+  const BATCH = 50;
+  let limit = $state(BATCH);
+  const drawn = $derived(shown.slice(0, limit));
+  function nearEnd(node: HTMLElement) {
+    const io = new IntersectionObserver(
+      (seen) => {
+        if (seen.some((e) => e.isIntersecting)) limit += BATCH;
+      },
+      { root: node.closest('main'), rootMargin: '600px' },
+    );
+    io.observe(node);
+    return { destroy: () => io.disconnect() };
+  }
+
+  // Everything new of the creators listed, at once. What is asked about is
+  // what was there to see.
+  const waiting = $derived(shown.filter((e) => e.newPosts.length));
+  const waitingPosts = $derived(waiting.reduce((n, e) => n + e.newPosts.length, 0));
+  let asking = $state<{
+    what: 'download' | 'seen';
+    seen: Record<string, string[]>;
+    posts: number;
+    creators: number;
+  } | null>(null);
+  let working = $state(false);
+
+  function askAll(what: 'download' | 'seen') {
+    asking = {
+      what,
+      seen: Object.fromEntries(waiting.map((e) => [e.key, e.newPosts.map((p) => p.id)])),
+      posts: waitingPosts,
+      creators: waiting.length,
+    };
+  }
+
+  async function doAll({ what, seen }: NonNullable<typeof asking>) {
+    asking = null;
+    working = true;
+    try {
+      if (what === 'seen') await api.markWatchSeenAll(seen);
+      else {
+        const count = await api.queueWatchAll(seen);
+        if (count) toast(t('toast.queuedPosts', { count }), 'success');
+      }
+    } catch (e) {
+      toast(describeError(e), 'error');
+    }
+    working = false;
+    await load();
+  }
+
+  // New posts picked by hand, of the creator whose list is open.
+  let picked = $state(new Set<string>());
+  function expand(key: string) {
+    expanded = expanded === key ? null : key;
+    picked = new Set();
+  }
+  const pickedOf = (entry: WatchEntry) =>
+    entry.newPosts.filter((p) => picked.has(p.id)).map((p) => p.id);
+  function pick(id: string, on: boolean) {
+    const next = new Set(picked);
+    if (on) next.add(id);
+    else next.delete(id);
+    picked = next;
+  }
+
+  async function downloadPicked(entry: WatchEntry) {
+    const ids = pickedOf(entry);
+    queueing = new Set([...queueing, entry.key]);
+    try {
+      const result = await api.queueWatchNew(entry.key, ids);
+      if (result) toast(t('toast.queuedPosts', { count: ids.length }), 'success');
+      picked = new Set();
+    } catch (e) {
+      toast(t('toast.queueFailed', { error: describeError(e) }), 'error');
+    } finally {
+      queueing = new Set([...queueing].filter((k) => k !== entry.key));
+    }
+    await load();
+  }
+
+  async function dismissPicked(entry: WatchEntry) {
+    try {
+      await api.markWatchSeen(entry.key, pickedOf(entry));
+      picked = new Set();
+      await load();
+    } catch (e) {
+      showError(e);
+    }
+  }
 
   async function remove(entry: WatchEntry) {
     removing = null;
@@ -122,16 +217,20 @@
     return { added: added || !failed.length ? added : null, left };
   }
 
-  // Runs once on open, then whenever new posts are found.
+  // Runs once on open, then whenever new posts are found or the browser
+  // extension changes the list.
   $effect(() => {
     void app.watchNew;
+    void app.listsChanged;
     void load();
   });
 
   async function check(key?: string) {
-    // (All can be asked for while one is looked at.)
-    if (checking !== null) return;
-    checking = key ?? 'all';
+    // One at a time, but one creator can be looked at while all are: a check
+    // of all can take long while downloads run.
+    if (checking !== null || (!key && checkingAll)) return;
+    if (key) checking = key;
+    else checkingAll = true;
     try {
       const { found, failed } = await api.checkWatch(key ? [key] : undefined);
       if (found > 0) toast(t('watch.foundNew', { count: found }), 'success');
@@ -142,7 +241,8 @@
     } catch (e) {
       toast(describeError(e), 'error');
     } finally {
-      checking = null;
+      if (key) checking = null;
+      else checkingAll = false;
     }
   }
 
@@ -166,7 +266,12 @@
   }
 
   async function downloadNew(entry: WatchEntry) {
+    // Taken at once: a second press while the question shows does nothing.
     queueing = new Set([...queueing, entry.key]);
+    if (!(await confirmLarge({ posts: entry.newPosts.length }))) {
+      queueing = new Set([...queueing].filter((k) => k !== entry.key));
+      return;
+    }
     try {
       const result = await api.queueWatchNew(entry.key);
       if (result) toast(t('toast.queuedPosts', { count: entry.newPosts.length }), 'success');
@@ -217,7 +322,7 @@
     <Button
       variant="primary"
       icon="sync"
-      loading={checking === 'all' || app.watchChecking}
+      loading={checkingAll || app.watchChecking}
       disabled={!entries?.length}
       onclick={() => check()}
     >
@@ -274,8 +379,26 @@
     </div>
     {#if !shown.length}<Empty compact icon="filter" title={t('library.noMatch')} />{/if}
   {/if}
+  {#if waitingPosts}
+    <div class="all-new">
+      <span class="mono-num">
+        {t('watch.newInAll', { count: waitingPosts })}
+      </span>
+      <Button
+        variant="primary"
+        icon="download"
+        loading={working}
+        onclick={() => askAll('download')}
+      >
+        {t('watch.downloadAllNew')}
+      </Button>
+      <Button icon="check" disabled={working} onclick={() => askAll('seen')}>
+        {t('watch.markAllSeen')}
+      </Button>
+    </div>
+  {/if}
   <div class="grid">
-    {#each shown as entry (entry.key)}
+    {#each drawn as entry (entry.key)}
       <article
         class="card"
         class:fresh={entry.newPosts.length > 0}
@@ -307,11 +430,7 @@
           {#if entry.error}<p class="error">{describeError(entry.error)}</p>{/if}
 
           {#if entry.newPosts.length}
-            <button
-              type="button"
-              class="expander mono-num"
-              onclick={() => (expanded = expanded === entry.key ? null : entry.key)}
-            >
+            <button type="button" class="expander mono-num" onclick={() => expand(entry.key)}>
               {t('watch.newCount', { count: entry.newPosts.length })}, {expanded === entry.key
                 ? t('watch.hidePosts')
                 : t('watch.showPosts')}
@@ -371,31 +490,94 @@
           </label>
         </div>
         {#if expanded === entry.key}
-          <ul class="posts" transition:slide={{ duration: 200 }}>
-            {#each entry.newPosts as post, i (`${post.id}:${i}`)}
-              <li>
-                <a
-                  class="truncate"
-                  href={pageUrls.post(entry.service, entry.creatorId, post.id)}
-                  onclick={(e) => {
-                    e.preventDefault();
-                    openLink(pageUrls.post(entry.service, entry.creatorId, post.id));
-                  }}
-                >
-                  {post.title || post.id}
-                </a>
-                <span class="faint mono-num">{fmt.date(post.published)}</span>
-              </li>
-            {/each}
-          </ul>
+          {@const some = pickedOf(entry)}
+          <div class="picks" transition:slide={{ duration: 200 }}>
+            <div class="pick-bar">
+              <Button
+                size="sm"
+                variant="ghost"
+                onclick={() =>
+                  (picked = new Set(
+                    some.length === entry.newPosts.length ? [] : entry.newPosts.map((p) => p.id),
+                  ))}
+              >
+                {some.length === entry.newPosts.length
+                  ? t('common.selectNone')
+                  : t('common.selectAll')}
+              </Button>
+              <Button
+                size="sm"
+                icon="download"
+                disabled={!some.length || queueing.has(entry.key)}
+                onclick={() => downloadPicked(entry)}
+              >
+                {t('selection.download', { count: some.length })}
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                icon="check"
+                disabled={!some.length}
+                onclick={() => dismissPicked(entry)}
+              >
+                {t('watch.seenPicked')}
+              </Button>
+            </div>
+            <ul class="posts">
+              {#each entry.newPosts as post, i (`${post.id}:${i}`)}
+                <li>
+                  <Checkbox
+                    checked={picked.has(post.id)}
+                    label={t('watch.pick', { title: post.title || post.id })}
+                    onchange={(on) => pick(post.id, on)}
+                  />
+                  <a
+                    class="truncate"
+                    href={pageUrls.post(entry.service, entry.creatorId, post.id)}
+                    onclick={(e) => {
+                      e.preventDefault();
+                      openLink(pageUrls.post(entry.service, entry.creatorId, post.id));
+                    }}
+                  >
+                    {post.title || post.id}
+                  </a>
+                  <span class="faint mono-num">{fmt.date(post.published)}</span>
+                </li>
+              {/each}
+            </ul>
+          </div>
         {/if}
       </article>
     {/each}
   </div>
+  {#if shown.length > limit}
+    <!-- Made anew after every batch: still in view, it brings the next. -->
+    {#key limit}
+      <div class="rest" use:nearEnd>
+        <Button size="sm" icon="plus" onclick={() => (limit += BATCH)}>
+          {t('watch.showMore', { count: shown.length - limit })}
+        </Button>
+      </div>
+    {/key}
+  {/if}
 {/if}
+
+<Dialog
+  open={asking !== null}
+  title={asking?.what === 'seen'
+    ? t('watch.markAllTitle', { count: asking.posts })
+    : t('watch.downloadAllTitle', { count: Number(asking?.posts) })}
+  confirmLabel={asking?.what === 'seen' ? t('watch.markAllSeen') : t('watch.downloadAllNew')}
+  onconfirm={() => doAll(asking!)}
+  oncancel={() => (asking = null)}
+>
+  <p>{t('watch.allFrom', { count: Number(asking?.creators) })}</p>
+  <p>{asking?.what === 'seen' ? t('watch.markAllBody') : t('watch.downloadAllBody')}</p>
+</Dialog>
 
 <WatchOptionsDialog
   entry={optionsFor}
+  onchanged={load}
   onclose={(saved) => {
     optionsFor = null;
     if (saved) void load();
@@ -500,26 +682,56 @@
   .expander:hover {
     color: var(--text);
   }
+  .picks {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+    grid-column: 2 / -1;
+    padding: 0 0 16px;
+    min-width: 0;
+  }
+  .pick-bar,
+  .all-new {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 16px;
+  }
+  .all-new {
+    margin-bottom: 18px;
+  }
+  .all-new > span {
+    font-weight: 700;
+  }
+  .rest {
+    display: flex;
+    justify-content: center;
+    padding: 18px 0;
+  }
   .posts {
     list-style: none;
     margin: 0;
-    padding: 0 0 16px;
+    padding: 0;
     display: grid;
     gap: 6px;
-    grid-column: 2 / -1;
     max-height: 260px;
     overflow-y: auto;
   }
   .posts li {
     display: flex;
-    align-items: baseline;
+    align-items: center;
     gap: 16px;
     min-width: 0;
   }
+  .posts li > :global(.checkbox) {
+    flex: none;
+    padding: 4px;
+  }
   .posts a {
+    flex: 1;
     min-width: 0;
   }
-  .posts span {
+  .posts a + span {
     flex: none;
     white-space: nowrap;
   }
@@ -575,7 +787,7 @@
   }
   @media (max-width: 480px) {
     .card > .bottom,
-    .posts {
+    .picks {
       grid-column: 1 / -1;
     }
     .actions {

@@ -2,14 +2,17 @@
 //! tests can drive the real engine against a mock server.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
 use parking_lot::RwLock;
 use tokio_util::sync::CancellationToken;
 
+use crate::addons::{self, Addons};
 use crate::inside::Media;
 use crate::jobs::engine::{now_ms, Engine, Hold};
+use crate::jobs::model::{ItemStatus, JobStatus};
 use crate::logs::{Level, Logger};
 use crate::net::http::{blocked_client, build_client};
 use crate::net::limiter::{RateLimitPolicy, SiteLimiter};
@@ -51,6 +54,8 @@ pub struct Core {
     pub throttle: Arc<Throttle>,
     pub engine: Arc<Engine>,
     pub watcher: Arc<Watcher>,
+    /// Optional extras, and what they found.
+    pub addons: Arc<Addons>,
     /// Creator lists for search, one per site.
     directories: Vec<Arc<Directory>>,
     /// The local server a browser extension can talk to.
@@ -68,6 +73,8 @@ pub struct Core {
     /// Files the last Library scan found in the download folders, by the id
     /// the window asks for them with.
     pub media_index: parking_lot::RwLock<std::collections::HashMap<String, Media>>,
+    /// The Library's listing, as it was read last.
+    pub listing: crate::listing::Listing,
     /// Texts are being read for the search, and those to read after them.
     pub reading: parking_lot::Mutex<Reading>,
     /// The Tools page's file organizer and its current run.
@@ -75,14 +82,21 @@ pub struct Core {
     /// The check of the saved files, and what it found.
     pub health: crate::health::Health,
     pub pdf: crate::pdf::Maker,
+    pub unpack: crate::unpack::Unpack,
     pub cancel: CancellationToken,
     fast_timing: bool,
     pub awake: KeepAwake,
+    /// When a newer version was last looked for.
+    pub looked: crate::updates::Looked,
     after: parking_lot::Mutex<After>,
+    /// Access to shared storage was missing when last asked (Android).
+    storage_missing: AtomicBool,
     /// Told whenever the queue status changes (the app emits it).
     on_queue: RwLock<Option<OnQueue>>,
     /// Quits the app (for the when-done action).
     on_quit: RwLock<Option<OnQuit>>,
+    /// Told when the browser extension changed the watchlist or favorites.
+    on_lists: RwLock<Option<OnLists>>,
 }
 
 #[derive(Default)]
@@ -93,6 +107,7 @@ pub struct Reading {
 
 pub type OnQueue = Arc<dyn Fn(QueueStatus) + Send + Sync>;
 pub type OnQuit = Arc<dyn Fn() + Send + Sync>;
+pub type OnLists = Arc<dyn Fn() + Send + Sync>;
 
 /// What the queue is waiting for, and what happens when it is done.
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
@@ -122,24 +137,42 @@ const LAYOUT_KEY: &str = "migrated.layout";
 /// Set on a fresh install, until the first-run setup screen is finished.
 const SETUP_KEY: &str = "setupPending";
 
-/// The first of the folders downloads go to whose drive has less room than is
-/// to be kept free.
+/// The folders downloads go to whose drives have less room than is to be kept
+/// free. `folders` are those of the queue: what goes to other drives than the
+/// full ones goes on.
 fn full_disk(s: &Settings, folders: &[String]) -> Option<Hold> {
+    let free = |folder: &str| power::free_space(Path::new(folder));
+    full_among(s, folders, &free)
+}
+
+/// `full_disk`, with the free space asked of `free`.
+fn full_among(
+    s: &Settings,
+    folders: &[String],
+    free: &dyn Fn(&str) -> Option<u64>,
+) -> Option<Hold> {
     if s.min_free_space_mb == 0 {
         return None;
     }
     let need = u64::from(s.min_free_space_mb) * 1024 * 1024;
     let others = folders.iter().filter(|f| **f != s.download_dir);
-    std::iter::once(&s.download_dir)
+    let mut full = std::iter::once(&s.download_dir)
         .chain(others)
-        .find_map(|folder| {
-            let free = power::free_space(Path::new(folder))?;
-            (free < need).then(|| Hold::Disk {
-                free,
-                need,
-                folder: folder.clone(),
-            })
-        })
+        .filter_map(|folder| {
+            let left = free(folder).filter(|left| *left < need)?;
+            Some((folder.clone(), left))
+        });
+    let (folder, left) = full.next()?;
+    let full: Vec<String> = std::iter::once(folder.clone())
+        .chain(full.map(|(folder, _)| folder))
+        .collect();
+    Some(Hold::Disk {
+        free: left,
+        need,
+        folder,
+        others: folders.iter().any(|f| !full.contains(f)),
+        full,
+    })
 }
 
 /// When the download window opens next (epoch ms), or None while it is open.
@@ -325,7 +358,21 @@ impl Core {
             Arc::clone(&settings),
             Arc::clone(&log),
         );
-        Ok(Arc::new(Self {
+        let cancel = CancellationToken::new();
+        let addons = Addons::new(
+            &options.data_dir,
+            options.origin_override.clone(),
+            options.fast_timing,
+            addons::Shared {
+                store: Arc::clone(&store),
+                log: Arc::clone(&log),
+                client: Arc::clone(&client),
+                throttle: Arc::clone(&throttle),
+                settings: Arc::clone(&settings),
+                cancel: cancel.child_token(),
+            },
+        );
+        let core = Arc::new(Self {
             settings,
             store,
             log,
@@ -334,10 +381,12 @@ impl Core {
             throttle,
             engine,
             watcher,
+            addons,
             directories: crate::pawchive::urls::Site::ALL
                 .iter()
                 .map(|s| Arc::new(Directory::for_site(options.data_dir.clone(), *s)))
                 .collect(),
+            listing: crate::listing::Listing::new(&options.data_dir),
             data_dir: options.data_dir,
             settings_unread: unread.is_some(),
             settings_edit: parking_lot::Mutex::new(()),
@@ -347,14 +396,24 @@ impl Core {
             organizer: Default::default(),
             health: Default::default(),
             pdf: Default::default(),
-            cancel: CancellationToken::new(),
+            unpack: Default::default(),
+            cancel,
             fast_timing: options.fast_timing,
             awake: KeepAwake::default(),
+            looked: Default::default(),
             bridge: Arc::new(crate::bridge::Bridge::default()),
             after: Default::default(),
+            storage_missing: Default::default(),
             on_queue: RwLock::new(None),
             on_quit: RwLock::new(None),
-        }))
+            on_lists: RwLock::new(None),
+        });
+        // Not on phones: nothing of the add-ons runs there.
+        if !cfg!(target_os = "android") {
+            let tagger = addons::tags::Tagger::start(&core);
+            core.addons.attach(tagger);
+        }
+        Ok(core)
     }
 
     /// Restores the queue and starts the scheduler and the watchlist timer.
@@ -377,6 +436,32 @@ impl Core {
         tokio::spawn(Arc::clone(&self.engine).run());
         tokio::spawn(Arc::clone(&self.watcher).run(self.cancel.clone()));
         tokio::spawn(Arc::clone(self).guard(finished));
+        self.addons.start();
+    }
+
+    /// What Android answered about access to shared storage. The queue also
+    /// runs without it, and every file it writes is refused: those go back in
+    /// the queue as soon as the access is there again.
+    pub fn storage_seen(&self, granted: bool) {
+        if self.storage_missing.swap(!granted, Ordering::SeqCst) && granted {
+            self.retry_refused();
+        }
+    }
+
+    fn retry_refused(&self) {
+        for job in self.engine.summaries() {
+            // (What was cancelled stays so.)
+            if job.status == JobStatus::Cancelled || job.stats.failed == 0 {
+                continue;
+            }
+            for item in self.engine.items(&job.id) {
+                if item.status == ItemStatus::Failed
+                    && item.error.as_deref() == Some("permission denied")
+                {
+                    self.engine.retry_item(&job.id, &item.id);
+                }
+            }
+        }
     }
 
     pub fn set_on_queue(&self, f: OnQueue) {
@@ -385,6 +470,18 @@ impl Core {
 
     pub fn set_on_quit(&self, f: OnQuit) {
         *self.on_quit.write() = Some(f);
+    }
+
+    pub fn set_on_lists(&self, f: OnLists) {
+        *self.on_lists.write() = Some(f);
+    }
+
+    /// The watchlist or the favorites were changed from outside the window,
+    /// which may show them.
+    pub fn lists_changed(&self) {
+        if let Some(f) = self.on_lists.read().clone() {
+            f();
+        }
     }
 
     pub fn queue_status(&self) -> QueueStatus {
@@ -402,9 +499,14 @@ impl Core {
         }
     }
 
-    /// Whether files are being moved, checked or put in a PDF.
-    fn at_work(&self) -> bool {
-        self.organizer.moving() || self.pdf.at_work() || self.health.reading()
+    /// Whether files are being moved, checked, unpacked or put in a PDF.
+    pub(crate) fn at_work(&self) -> bool {
+        self.organizer.moving() || self.pdf.at_work() || self.health.reading() || self.unpacking()
+    }
+
+    /// Whether archives are unpacked outside of a download.
+    pub(crate) fn unpacking(&self) -> bool {
+        self.engine.is_unpacking() || self.unpack.busy()
     }
 
     fn queue_changed(&self) {
@@ -448,6 +550,8 @@ impl Core {
                 "Files are being organized; the action after the downloads waits for that"
             } else if self.pdf.at_work() {
                 "A PDF is being made; the action after the downloads waits for that"
+            } else if self.unpacking() {
+                "Archives are being unpacked; the action after the downloads waits for that"
             } else {
                 "New downloads started; the action after the downloads waits for them"
             });
@@ -535,6 +639,8 @@ impl Core {
             free: power::free_space(&self.data_dir).unwrap_or(0),
             need: LIBRARY_ROOM,
             folder: self.data_dir.to_string_lossy().into_owned(),
+            full: Vec::new(),
+            others: false,
         })
     }
 
@@ -617,12 +723,18 @@ impl Core {
                 } else {
                     i64::from(s.auto_retry_minutes) * 60_000
                 };
-                self.engine.auto_retry(after, 3);
+                self.engine
+                    .auto_retry(after, crate::jobs::engine::AUTO_RETRIES);
             }
             let busy = !folders.is_empty();
             let transferring = self.engine.active_count() > 0 || (busy && hold.is_none());
-            self.awake
-                .set(s.keep_awake && (transferring || self.pdf.at_work() || self.health.reading()));
+            self.awake.set(
+                s.keep_awake
+                    && (transferring
+                        || self.pdf.at_work()
+                        || self.health.reading()
+                        || self.unpacking()),
+            );
             // A job finished since the last check (even one too quick to be
             // seen running) and nothing is left: the queue is done.
             let finished = self.engine.finished_total();
@@ -690,6 +802,11 @@ impl Core {
         let previous = self.settings();
         self.store.set("settings", &next)?;
         *self.settings.write() = next.clone();
+        // A pairing code does not outlive the switch it was shown under. Off
+        // and on again at once, the server never stops and would still take it.
+        if previous.bridge_enabled != next.bridge_enabled {
+            self.bridge.cancel_pairing();
+        }
         let interval = if self.fast_timing {
             Duration::ZERO
         } else {
@@ -718,6 +835,7 @@ impl Core {
                 );
                 blocked_client()
             }));
+        self.addons.reconnect();
     }
 
     /// Reads the system's proxy again, when that is what the app uses.
@@ -732,6 +850,7 @@ impl Core {
         self.cancel.cancel();
         self.engine.shutdown();
         self.pdf.stop_and_wait();
+        self.addons.shutdown();
     }
 }
 
@@ -854,7 +973,7 @@ mod tests {
         }
     }
 
-    use crate::jobs::model::{JobRequest, PostRef};
+    use crate::jobs::model::{Job, JobOptions, JobRequest, PostRef};
     use crate::net::http::ProxyMode;
     use crate::testing::*;
     use serde_json::json;
@@ -901,6 +1020,50 @@ mod tests {
             fast_timing: true,
         })
         .unwrap()
+    }
+
+    #[test]
+    fn files_refused_for_want_of_access_go_back_once_it_is_there() {
+        let rig = rig();
+        let core = &rig.core;
+        let options = JobOptions::from_settings(&core.settings(), &Default::default());
+        let item = |id: &str, error: &str| {
+            json!({
+                "id": id, "label": id, "path": id, "status": "failed", "error": error,
+                "post": { "service": "patreon", "creatorId": "7", "postId": "1" },
+                "attempts": 1, "bytes": 0, "totalBytes": 0, "kind": "text", "text": "",
+            })
+        };
+        let job = |status: &str| -> Job {
+            serde_json::from_value(json!({
+                "id": status, "createdAt": 0, "finishedAt": 1, "title": status,
+                "subtitle": "", "creator": null, "status": status, "options": options,
+                "postCount": 1, "refs": [],
+                "items": [item("refused", "permission denied"), item("other", "HTTP 404")],
+            }))
+            .unwrap()
+        };
+        core.store
+            .save_jobs(&[job("failed"), job("paused"), job("cancelled")])
+            .unwrap();
+        core.engine.restore();
+        let items = |job: &str| -> Vec<ItemStatus> {
+            core.engine.items(job).iter().map(|i| i.status).collect()
+        };
+        let as_before = [ItemStatus::Failed, ItemStatus::Failed];
+        // Access that was never missing changes nothing, nor does its loss.
+        core.storage_seen(true);
+        core.storage_seen(false);
+        core.storage_seen(false);
+        assert_eq!(items("failed"), as_before);
+        core.storage_seen(true);
+        let one_back = [ItemStatus::Pending, ItemStatus::Failed];
+        assert_eq!(items("failed"), one_back);
+        assert_eq!(core.engine.job("failed").unwrap().status, JobStatus::Queued);
+        // A paused job stays paused, a cancelled one is left alone.
+        assert_eq!(items("paused"), one_back);
+        assert_eq!(core.engine.job("paused").unwrap().status, JobStatus::Paused);
+        assert_eq!(items("cancelled"), as_before);
     }
 
     #[test]
@@ -1120,6 +1283,34 @@ mod tests {
     }
 
     #[test]
+    fn only_what_goes_to_a_full_drive_waits() {
+        let mut s = Settings {
+            download_dir: "a".into(),
+            min_free_space_mb: 1,
+            ..Settings::default()
+        };
+        let free =
+            |f: &str| (f != "nowhere").then_some(if f.starts_with('b') { 1 << 30 } else { 1 });
+        let folders = |f: &[&str]| f.iter().map(|f| f.to_string()).collect::<Vec<_>>();
+        let told = |dirs: &[&str]| match full_among(&s, &folders(dirs), &free) {
+            Some(Hold::Disk {
+                full,
+                others,
+                folder,
+                ..
+            }) => (full, others, folder),
+            other => panic!("{other:?}"),
+        };
+        let none: &[&str] = &[];
+        assert_eq!(told(none), (folders(&["a"]), false, "a".into()));
+        assert_eq!(told(&["a", "c"]), (folders(&["a", "c"]), false, "a".into()));
+        assert_eq!(told(&["a", "b"]), (folders(&["a"]), true, "a".into()));
+        assert_eq!(told(&["nowhere"]), (folders(&["a"]), true, "a".into()));
+        s.download_dir = "b".into();
+        assert_eq!(full_among(&s, &folders(&["b2"]), &free), None);
+    }
+
+    #[test]
     fn nothing_downloads_while_files_are_being_moved() {
         let rig = rig();
         rig.creator();
@@ -1192,6 +1383,18 @@ mod tests {
             assert_eq!(core.queue_status().action_at, None);
             core.shutdown();
         }
+    }
+
+    #[test]
+    fn the_action_after_the_downloads_waits_for_unpacking() {
+        let (core, _dir, _server) = when_done(WhenDone::Sleep, |core| {
+            core.settings.write().keep_awake = true;
+            assert!(core.unpack.begin_look());
+        });
+        wait_until("the wait", || {
+            logged(&core, "Archives are being unpacked; the action")
+        });
+        core.shutdown();
     }
 
     #[test]

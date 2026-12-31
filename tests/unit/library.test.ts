@@ -10,7 +10,8 @@ const empty: Gallery = { creators: [], posts: [], images: 0, videos: 0, bytes: 0
 
 describe('Library', () => {
   it('reads the library again when a download finishes', async () => {
-    const calls = vi.fn(async (command: string) => (command === 'library_media' ? empty : null));
+    const answers: Record<string, unknown> = { library_media: empty, list_watch: [] };
+    const calls = vi.fn(async (command: string) => answers[command] ?? null);
     setBackend({ invoke: calls as never, listen: async () => () => undefined });
     // The page scrolls in the app's main area.
     const target = document.body.appendChild(document.createElement('main'));

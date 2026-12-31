@@ -13,7 +13,10 @@ use crate::naming::template::{
 use crate::net::http::{ProxyMode, ProxySettings};
 use crate::pawchive::types::FileCategory;
 
-pub const LOCALES: [&str; 9] = ["en", "ja", "ko", "zh_CN", "es", "pt_BR", "ru", "de", "fr"];
+pub const LOCALES: [&str; 15] = [
+    "en", "ja", "ko", "zh_CN", "zh_TW", "es", "pt_BR", "ru", "de", "fr", "it", "fil", "id", "vi",
+    "th",
+];
 pub const THEMES: [&str; 11] = [
     "midnight", "graphite", "plum", "forest", "ember", "ocean", "cherry", "pitch", "light",
     "paper", "mint",
@@ -37,6 +40,8 @@ pub const MIN_REQUEST_INTERVAL_MS: u32 = 1000;
 pub const WATCH_INTERVALS: [u32; 6] = [0, 60, 180, 360, 720, 1440];
 /// Choices for the free space the download drive must keep (MB; 0 is off).
 pub const FREE_SPACE_LIMITS: [u32; 6] = [0, 512, 1024, 2048, 5120, 10240];
+/// How large everything in the window can be shown (percent, computers).
+pub const TEXT_SIZES: [u32; 6] = [100, 115, 130, 150, 175, 200];
 /// Choices for retrying failed files automatically (minutes; 0 is off).
 pub const AUTO_RETRY_MINUTES: [u32; 5] = [0, 15, 30, 60, 180];
 
@@ -105,6 +110,10 @@ pub struct Settings {
     pub look: String,
     pub accent: String,
     pub reduce_motion: String,
+    /// The size of text and controls in percent (see `TEXT_SIZES`). Android
+    /// follows the text size of the system instead.
+    pub text_size: u32,
+    pub high_contrast: bool,
     // Layout. The presets in Settings are combinations of these four.
     /// The menu at the side; without it, pages open from the window bar.
     pub side_menu: bool,
@@ -267,6 +276,8 @@ impl Default for Settings {
             look: LOOKS[0].into(),
             accent: ACCENTS[0].into(),
             reduce_motion: "auto".into(),
+            text_size: TEXT_SIZES[0],
+            high_contrast: false,
             // The simplest layout: one small window.
             side_menu: false,
             details_panel: false,
@@ -438,6 +449,12 @@ fn coerce_or(input: &Value, d: Settings) -> Settings {
         look: one_of(g("look"), &LOOKS, &d.look),
         accent,
         reduce_motion: one_of(g("reduceMotion"), &["auto", "on", "off"], &d.reduce_motion),
+        text_size: g("textSize")
+            .and_then(Value::as_u64)
+            .map(|v| v as u32)
+            .filter(|v| TEXT_SIZES.contains(v))
+            .unwrap_or(d.text_size),
+        high_contrast: boolean(g("highContrast"), d.high_contrast),
         side_menu: boolean(g("sideMenu"), d.side_menu),
         details_panel: boolean(g("detailsPanel"), d.details_panel),
         download_list: boolean(g("downloadList"), d.download_list),
@@ -652,6 +669,17 @@ mod tests {
             ];
             let on: Vec<_> = off.iter().filter(|(_, on)| *on).map(|o| o.0).collect();
             assert_eq!(on, Vec::<&str>::new(), "on without being chosen");
+        }
+    }
+
+    #[test]
+    fn the_text_size_is_one_of_the_choices() {
+        for size in TEXT_SIZES {
+            let s = coerce(&json!({ "textSize": size, "highContrast": true }));
+            assert_eq!((s.text_size, s.high_contrast), (size, true));
+        }
+        for other in [json!(0), json!(101), json!(1000), json!("150"), json!(-1)] {
+            assert_eq!(coerce(&json!({ "textSize": other })).text_size, 100);
         }
     }
 

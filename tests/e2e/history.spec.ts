@@ -199,21 +199,38 @@ test('a folder that is gone is said to be, even if nothing opens', async ({ page
   await gone(page).getByRole('button', { name: 'Open downloads folder' }).click();
   await expect.poll(() => times(page, 'open_path')).toBe(1);
   await expect(gone(page)).toHaveCount(0);
-  await answer(page, { reveal_path: { fail: 'broken' } });
+  await answer(page, { reveal_path: { fail: 'missing' } });
   await show(page, 'partly').click();
   await expect(gone(page)).toBeVisible();
+  await gone(page).getByRole('button', { name: 'Close' }).click();
+  // Any other trouble says what it is, not that the files are gone.
+  await answer(page, { reveal_path: { fail: 'not-in-storage' } });
+  await show(page, 'partly').click();
+  await expect(toast(page, 'or on a memory card.')).toBeVisible();
+  await expect(gone(page)).toHaveCount(0);
 });
 
 test('one download is taken off the list, or kept when that fails', async ({ page }) => {
   await answer(page, { list_history: { value: PLAIN } });
   await open(page, '/#history', 'History');
-  const remove = row(page, 'partly').getByRole('button', { name: 'Remove' });
+  const button = row(page, 'partly').getByRole('button', { name: 'Remove' });
+  // It asks first: the row counts in the Statistics, and cannot be put back.
+  const asked = page.getByRole('dialog', { name: 'Remove this download from History?' });
+  const remove = async () => {
+    await button.click();
+    await expect(asked).toContainText('taken out of the totals and charts');
+    await asked.getByRole('button', { name: 'Remove' }).click();
+  };
+  await button.click();
+  await asked.getByRole('button', { name: 'Cancel' }).click();
+  await expect(asked).toHaveCount(0);
+  expect(await calls(page, 'remove_history')).toEqual([]);
   await answer(page, { remove_history: { fail: 'the disk is full' } });
-  await remove.click();
+  await remove();
   await expect(toast(page, 'The disk is full.')).toBeVisible();
   await expect(rows(page)).toHaveCount(4);
   await usual(page, 'remove_history');
-  await remove.click();
+  await remove();
   await expect(rows(page)).toHaveCount(3);
   expect(await last(page, 'remove_history')).toEqual({ ids: ['partly'] });
 });
@@ -229,23 +246,39 @@ test('the history is cleared after a question, with the files forgotten if ticke
 
   await clear(page).click();
   await dialog(page).getByRole('checkbox').click();
+  await page.evaluate(() => localStorage.setItem('pdl.library.videos', '[["hash",300]]'));
   await answer(page, { list_history: { value: [] } });
   await clickTwice(dialog(page).getByRole('button', { name: 'Clear history' }));
   await expect(toast(page, 'History cleared')).toBeVisible();
   await expect(page.getByRole('heading', { name: 'No history yet' })).toBeVisible();
   expect(await calls(page, 'clear_history')).toEqual([{ alsoKnownFiles: true }]);
+  // With the files go the places videos were left at.
+  expect(await page.evaluate(() => localStorage.getItem('pdl.library.videos'))).toBe('[]');
   await expect(dialog(page)).toHaveCount(0);
+});
+
+test('without the tick, clearing the history forgets nothing of the files', async ({ page }) => {
+  await open(page, '/#history', 'History');
+  await page.evaluate(() => localStorage.setItem('pdl.library.videos', '[["hash",300]]'));
+  await clear(page).click();
+  await answer(page, { list_history: { value: [] } });
+  await dialog(page).getByRole('button', { name: 'Clear history' }).click();
+  await expect(toast(page, 'History cleared')).toBeVisible();
+  expect(await calls(page, 'clear_history')).toEqual([{ alsoKnownFiles: false }]);
+  expect(await page.evaluate(() => localStorage.getItem('pdl.library.videos'))).toContain('300');
 });
 
 test('a history that cannot be cleared says why', async ({ page }) => {
   await open(page, '/#history', 'History');
   await answer(page, { clear_history: { fail: 'the disk is full' } });
+  await page.evaluate(() => localStorage.setItem('pdl.library.videos', '[["hash",300]]'));
   await clear(page).click();
   await dialog(page).getByRole('button', { name: 'Clear history' }).click();
   await expect(toast(page, 'The disk is full.')).toBeVisible();
   await expect(toast(page, 'History cleared')).toHaveCount(0);
   await expect(rows(page)).toHaveCount(8);
   expect(await last(page, 'clear_history')).toEqual({ alsoKnownFiles: false });
+  expect(await page.evaluate(() => localStorage.getItem('pdl.library.videos'))).toContain('300');
 });
 
 test('with nothing listed or remembered there is nothing to clear', async ({ page }) => {
@@ -329,3 +362,33 @@ for (const theme of LIGHT_THEMES) {
     expect(await contrast(does.locator('.label'))).toBeGreaterThanOrEqual(4.5);
   });
 }
+
+test('a download without a name is asked about as such', async ({ page }) => {
+  await answer(page, { list_history: { value: [{ ...PLAIN[0]!, title: '' }] } });
+  await open(page, '/#history', 'History');
+  await page.getByRole('button', { name: 'Remove' }).click();
+  const asked = page.getByRole('dialog', { name: 'Remove this download from History?' });
+  await expect(asked).toContainText('Untitled');
+  await page.keyboard.press('Escape');
+  await expect(asked).toHaveCount(0);
+});
+
+test('downloading a very large one again is asked about, with its size', async ({ page }) => {
+  const big = entry('huge', {
+    postCount: 3,
+    files: { done: 700, failed: 2, skipped: 0 },
+    bytes: 2 * 1024 ** 3,
+  });
+  await answer(page, { list_history: { value: [big] } });
+  await open(page, '/#history', 'History');
+  const again = page.getByRole('button', { name: 'Download again' });
+  const asked = page.getByRole('dialog', { name: 'A very large download' });
+  await again.click();
+  await expect(asked).toContainText('702 files');
+  await expect(asked).toContainText('About 2.00 GB altogether.');
+  await asked.getByRole('button', { name: 'Cancel' }).click();
+  expect(await calls(page, 'redownload')).toEqual([]);
+  await again.click();
+  await asked.getByRole('button', { name: 'Download' }).click();
+  await expect.poll(() => calls(page, 'redownload')).toEqual([{ id: 'huge' }]);
+});

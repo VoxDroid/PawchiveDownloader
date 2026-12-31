@@ -131,6 +131,14 @@ test.describe('the queue', () => {
     await expect.poll(() => last(page, 'set_when_done')).toEqual({ action: 'sleep' });
   });
 
+  test('a Linux that cannot sleep or shut down does not offer it', async ({ page }) => {
+    const when = page.getByRole('combobox', { name: 'When done' });
+    await expect(when.locator('option')).toHaveCount(4);
+    await answer(page, { app_info: { patch: { powerControl: false } } });
+    await page.reload();
+    await expect(when.locator('option')).toHaveText(['Do nothing', 'Quit the app']);
+  });
+
   test('the list shows all, the active or the finished ones', async ({ page }) => {
     await page.getByRole('radio', { name: 'Active' }).click();
     await expect(card(page, 'Night Market')).toHaveCount(0);
@@ -163,14 +171,20 @@ test.describe('the queue', () => {
 
   test('its folder opens, or says it is gone', async ({ page }) => {
     const folder = card(page, 'Night Market').getByRole('button', { name: 'Open folder' });
-    await answer(page, { open_path: { fail: 'gone' } });
+    await answer(page, { open_path: { fail: 'missing' } });
     await folder.click();
     await expect(toast(page, 'The files were moved or deleted.')).toBeVisible();
+    // Anything else says what it is: the files may well be there.
+    await answer(page, { open_path: { fail: 'not-in-storage' } });
+    await folder.click();
+    await expect(toast(page, 'or on a memory card.')).toBeVisible();
     await usual(page, 'open_path');
     // Not being able to create it does not stop the attempt to open it.
     await answer(page, { ensure_dir: { fail: 'permission denied' } });
     await folder.click();
-    await expect.poll(() => calls(page, 'open_path')).toEqual([{ path: DIR }, { path: DIR }]);
+    await expect
+      .poll(() => calls(page, 'open_path'))
+      .toEqual([{ path: DIR }, { path: DIR }, { path: DIR }]);
   });
 });
 
@@ -305,6 +319,20 @@ test.describe('a download', () => {
     await expect(card(page, 'Some there')).toContainText('1 skipped');
     await act(page, 'All there', 'Download again');
     expect(await last(page, 'job_action')).toEqual({ jobId: 'All there', action: 'redownload' });
+
+    // A very large one is asked about, with its size, which is known by now.
+    const big = { total: 900, done: 0, skipped: 900, already: 900, totalBytes: 3 * 1024 ** 3 };
+    // (The list is read anew after an action: it has to have it, too.)
+    await answer(page, { list_jobs: { value: [job('Huge', 'done', big)] } });
+    await emit(page, 'jobs', [job('Huge', 'done', big)]);
+    const asked = page.getByRole('dialog', { name: 'A very large download' });
+    const before = await times(page, 'job_action');
+    await act(page, 'Huge', 'Download again');
+    await expect(asked).toContainText('900 files');
+    await expect(asked).toContainText('About 3.00 GB altogether.');
+    await asked.getByRole('button', { name: 'Cancel' }).click();
+    await expect(asked).toHaveCount(0);
+    expect(await times(page, 'job_action')).toBe(before);
   });
 
   test('opens its files with its title, and its page in Browse', async ({ page }) => {
@@ -358,6 +386,10 @@ test.describe('the bar above the pages', () => {
     const disk = { kind: 'disk', free: 1024 ** 3, need: 5 * 1024 ** 3, folder: DIR };
     await emit(page, 'queue', status({ hold: disk }));
     await expect(bar(page)).toContainText(/only 1\.00 GB free .* \(keeping 5\.00 GB\)/);
+    // With other drives free, only what goes to this one waits.
+    await emit(page, 'queue', status({ hold: { ...disk, others: true } }));
+    await expect(bar(page)).toContainText(`Downloads to ${DIR} wait`);
+    await expect(bar(page)).toContainText('Others go on.');
     await bar(page).getByRole('button', { name: 'Change' }).click();
     await expect(page).toHaveURL(/#settings\/downloads$/);
     // Nothing waits: nothing to say.
@@ -482,14 +514,20 @@ test.describe('the files of a download', () => {
     // Found: nothing to say, also not once the next answers are there.
     await reveal('saved.png').click();
     await expect.poll(() => times(page, 'reveal_path')).toBe(1);
-    for (const answered of [{ value: false }, { fail: 'broken' }]) {
+    for (const answered of [{ value: false }, { fail: 'missing' }]) {
       await answer(page, { reveal_path: answered });
       await reveal('saved.png').click();
       await expect(gone).toBeVisible();
       await gone.getByRole('button', { name: 'Close' }).click();
       await expect(gone).toHaveCount(0);
     }
-    expect(await calls(page, 'reveal_path')).toEqual(Array(3).fill({ path: 'D:\\saved.png' }));
+    // A file that cannot be shown is not said to be gone.
+    await answer(page, { reveal_path: { fail: 'no-app' } });
+    await reveal('saved.png').click();
+    await expect(toast(page, 'No app on this device can open this.')).toBeVisible();
+    await expect(gone).toHaveCount(0);
+    await toast(page, 'No app on this device').getByRole('button', { name: 'Close' }).click();
+    expect(await calls(page, 'reveal_path')).toEqual(Array(4).fill({ path: 'D:\\saved.png' }));
     await expect(page.locator('.toast')).toHaveCount(0);
   });
 
@@ -709,4 +747,243 @@ test('on Android there is nothing to do when done', async ({ page }) => {
   await answer(page, { storage_access: { value: true } });
   await open(page, '/?platform=android#downloads', 'Downloads');
   await expect(page.getByRole('combobox', { name: 'When done' })).toHaveCount(0);
+});
+
+test.describe('outside links of a download', () => {
+  const locked = file('locked', 'failed', {
+    kind: 'link',
+    label: 'Mega: mega.nz/',
+    service: 'link',
+    link: 'https://mega.nz/#P!demo',
+    error: 'the link needs a password',
+  });
+  const folder = file('folder', 'failed', {
+    kind: 'link',
+    label: 'Mega: mega.nz/folder/a',
+    error: 'HTTP 404',
+    files: { total: 5, done: 2, failed: 1 },
+  });
+  const all = file('all', 'done', {
+    kind: 'link',
+    label: 'Pixeldrain: pixeldrain.com/l/a',
+    files: { total: 2, done: 2, failed: 0 },
+  });
+  const browser = file('browser', 'skipped', {
+    kind: 'browser',
+    label: 'gofile.io/d/a',
+    skipReason: 'browser',
+    link: 'https://gofile.io/d/a',
+  });
+  // A direct link that turned out to be a web page.
+  const webPage = file('web', 'skipped', {
+    kind: 'link',
+    label: 'Direct: example.org/File:Cat.jpg',
+    skipReason: 'browser',
+    link: 'https://example.org/wiki/File:Cat.jpg',
+  });
+  // One that failed without a word says nothing of a password.
+  const silent = file('silent', 'failed', {
+    kind: 'link',
+    label: 'Mega: mega.nz/file/s',
+    error: null,
+  });
+  const files = (page: Page) => page.getByRole('dialog', { name: 'Files' });
+  const row = (page: Page, name: string) => files(page).locator('.file').filter({ hasText: name });
+  const password = (page: Page) => page.getByRole('dialog', { name: 'Enter password' });
+
+  test.beforeEach(async ({ page }) => {
+    await page.addInitScript(() => {
+      const w = window as unknown as { opened: string[] };
+      w.opened = [];
+      window.open = (url) => (w.opened.push(String(url)), null);
+    });
+    await queue(
+      page,
+      [job('links', 'failed', { total: 4, failed: 2, skipped: 1, browser: 1 })],
+      [locked, folder, all, browser, webPage, silent],
+    );
+  });
+
+  test('say how many need a browser, and open them there', async ({ page }) => {
+    await expect(card(page, 'links')).toContainText('1 link needs a browser');
+    await expect(card(page, 'links')).not.toContainText('1 skipped');
+    await show(page, 'links').click();
+    await expect(item(page, 'gofile.io')).toContainText('Needs a web browser');
+    await expect(
+      item(page, 'mega.nz/file/s').getByRole('button', { name: 'Enter password' }),
+    ).toHaveCount(0);
+    await item(page, 'gofile.io').getByRole('button', { name: 'Open in your browser' }).click();
+    expect(await page.evaluate(() => (window as unknown as { opened: string[] }).opened)).toEqual([
+      'https://gofile.io/d/a',
+    ]);
+    await item(page, 'File:Cat').getByRole('button', { name: 'Open in your browser' }).click();
+    expect(await page.evaluate(() => (window as unknown as { opened: string[] }).opened)).toContain(
+      'https://example.org/wiki/File:Cat.jpg',
+    );
+    await expect(item(page, 'mega.nz/folder')).toContainText('2 of 5 files');
+    await expect(item(page, 'pixeldrain')).toContainText('2 of 2 files');
+    await expect(item(page, 'locked with a password')).toHaveCount(1);
+  });
+
+  test('list their files, each to skip or retry', async ({ page }) => {
+    await show(page, 'links').click();
+    const list = [
+      ['done', false],
+      ['active', false],
+      ['waiting', false],
+      ['left-out', false],
+      ['left-out', true],
+      ['saved', false],
+      ['exists', false],
+      ['failed', false],
+      ['not-tried', false],
+    ].map(([state, skipped], i) => ({
+      id: `f${i}`,
+      name: `${state}-${i}.png`,
+      size: i ? 1_048_576 : null,
+      state,
+      error: state === 'failed' ? 'HTTP 404' : null,
+      skipped,
+    }));
+    await answer(page, { item_files: { value: list } });
+    await item(page, 'mega.nz/folder').getByRole('button', { name: 'Files' }).click();
+    for (const [name, words] of [
+      ['done-0', 'Done'],
+      ['active-1', 'Downloading'],
+      ['waiting-2', 'Waiting'],
+      ['left-out-3', 'Left out'],
+      ['saved-5', 'Already downloaded'],
+      ['exists-6', 'A file with this name already exists'],
+      ['failed-7', 'Not on the server (HTTP 404)'],
+      ['not-tried-8', 'Not downloaded'],
+    ])
+      await expect(row(page, name!)).toContainText(words!);
+    await expect(row(page, 'done-0').getByRole('button')).toHaveCount(0);
+    await expect(row(page, 'left-out-3').getByRole('button')).toHaveCount(0);
+    await expect(row(page, 'not-tried-8').getByRole('button')).toHaveCount(2);
+    await row(page, 'active-1').getByRole('button', { name: 'Skip this file' }).click();
+    await expect
+      .poll(() => last(page, 'skip_file'))
+      .toEqual({ jobId: 'links', itemId: 'folder', fileId: 'f1' });
+    await row(page, 'left-out-4').getByRole('button', { name: 'Retry' }).click();
+    await expect.poll(async () => (await last(page, 'retry_file'))?.fileId).toBe('f4');
+    await answer(page, { retry_file: { fail: 'the disk is full' } });
+    await row(page, 'failed-7').getByRole('button', { name: 'Retry' }).click();
+    await expect(toast(page, 'The disk is full.')).toBeVisible();
+    // A list that cannot be read for a moment stays as it was.
+    await answer(page, { item_files: { fail: 'busy' } });
+    await page.waitForTimeout(900);
+    await expect(row(page, 'done-0')).toBeVisible();
+    await files(page).getByRole('button', { name: 'Close' }).click();
+    await expect(files(page)).toHaveCount(0);
+    await answer(page, { item_files: { value: [] } });
+    await item(page, 'pixeldrain').getByRole('button', { name: 'Files' }).click();
+    await expect(files(page)).toContainText('Loading');
+  });
+
+  test('a locked one is opened with a typed password', async ({ page }) => {
+    await show(page, 'links').click();
+    const ask = item(page, 'locked with').getByRole('button', { name: 'Enter password' });
+    await ask.click();
+    const field = password(page).getByLabel('Password', { exact: true });
+    const unlock = password(page).getByRole('button', { name: 'Unlock' });
+    await expect(field).toBeFocused();
+    await unlock.click();
+    expect(await times(page, 'unlock_item')).toBe(0);
+    await field.fill('wrong');
+    await unlock.click();
+    await expect(password(page).getByRole('alert')).toHaveText(
+      'That password does not open the link.',
+    );
+    await field.fill('forest2026');
+    await field.press('Enter');
+    await expect(password(page)).toHaveCount(0);
+    expect(await last(page, 'unlock_item')).toEqual({
+      jobId: 'links',
+      itemId: 'locked',
+      password: 'forest2026',
+    });
+    // Asked again, the field is empty; closed, nothing is sent.
+    await ask.click();
+    await expect(field).toHaveValue('');
+    await password(page).getByRole('button', { name: 'Cancel' }).click();
+    await expect(password(page)).toHaveCount(0);
+    expect(await times(page, 'unlock_item')).toBe(2);
+  });
+
+  test('a link by itself is listed by its address when it failed', async ({ page }) => {
+    const list = await saved(page, () => button(page, 'Export failed').click());
+    expect(list.text).toContain('https://mega.nz/#P!demo\tMega: mega.nz/\t');
+    expect(list.text).toContain('https://pawchive.pw/patreon/user/48151623/post/7\t');
+  });
+});
+
+test.describe('archives that are still packed', () => {
+  const left = (why: string, part?: string) => ({ path: `${DIR}\\${why}.zip`, why, part });
+  const locked = file('locked', 'done', { left: left('locked') });
+  const wrong = file('wrong', 'done', { left: left('wrongPassword') });
+  const missing = file('missing', 'done', { left: left('missing', 'set.part2.rar') });
+  const stopped = file('stopped', 'done', { left: left('stopped') });
+  const running = file('running', 'done', { unpacking: true, bytes: 40, totalBytes: 100 });
+  const password = (page: Page) => page.getByRole('dialog', { name: 'Enter password' });
+  const all = [locked, wrong, missing, stopped, running];
+
+  test.beforeEach(async ({ page }) => {
+    await queue(page, [job('set', 'done', { total: 5, done: 5, packed: 4 })], all);
+    await show(page, 'set').click();
+  });
+
+  test('say why, and are unpacked with a password or again', async ({ page }) => {
+    await expect(card(page, 'set')).toContainText('4 archives not unpacked');
+    await expect(item(page, 'locked')).toContainText('Archive locked: it needs a password');
+    await expect(item(page, 'wrong')).toContainText('That password did not open the archive');
+    await expect(item(page, 'missing')).toContainText('Not unpacked: set.part2.rar is missing');
+    await expect(item(page, 'stopped')).toContainText('Unpacking was stopped');
+
+    await item(page, 'locked').getByRole('button', { name: 'Enter password' }).click();
+    const field = password(page).getByLabel('Password', { exact: true });
+    await expect(field).toBeFocused();
+    await field.fill('kitty');
+    await password(page).getByRole('checkbox', { name: 'Remember this password' }).click();
+    await password(page).getByRole('button', { name: 'Unpack' }).click();
+    await expect(password(page)).toHaveCount(0);
+    expect(await last(page, 'unpack_item')).toEqual({
+      jobId: 'set',
+      itemId: 'locked',
+      password: 'kitty',
+      remember: true,
+    });
+    // One that did not open it can be typed again, unticked.
+    await item(page, 'wrong').getByRole('button', { name: 'Enter password' }).click();
+    await field.fill('other');
+    await field.press('Enter');
+    await expect.poll(async () => (await last(page, 'unpack_item'))?.remember).toBe(false);
+
+    await item(page, 'missing').getByRole('button', { name: 'Unpack again' }).click();
+    await expect
+      .poll(() => last(page, 'unpack_item'))
+      .toEqual({ jobId: 'set', itemId: 'missing', password: null, remember: false });
+    await answer(page, { unpack_item: { fail: 'not-found' } });
+    await item(page, 'stopped').getByRole('button', { name: 'Unpack again' }).click();
+    await expect(toast(page, 'The site does not have this page.')).toBeVisible();
+    await item(page, 'locked').getByRole('button', { name: 'Enter password' }).click();
+    await field.fill('kitty');
+    await field.press('Enter');
+    await expect(password(page).getByRole('alert')).toContainText('does not have this page');
+  });
+
+  test('show how far they are, and can be stopped', async ({ page }) => {
+    await expect(item(page, 'running')).toContainText('Unpacking');
+    await expect(item(page, 'running')).toContainText('40 B / 100 B');
+    // It is followed, although the download is over.
+    const before = await times(page, 'job_items');
+    await expect.poll(() => times(page, 'job_items')).toBeGreaterThan(before + 1);
+    await item(page, 'running').getByRole('button', { name: 'Stop unpacking' }).click();
+    await expect
+      .poll(() => last(page, 'stop_unpacking'))
+      .toEqual({ jobId: 'set', itemId: 'running' });
+    await answer(page, { stop_unpacking: { fail: 'the disk is full' } });
+    await item(page, 'running').getByRole('button', { name: 'Stop unpacking' }).click();
+    await expect(toast(page, 'The disk is full.')).toBeVisible();
+  });
 });

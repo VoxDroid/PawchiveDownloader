@@ -1,0 +1,7 @@
+<resources>
+    <string name="webview_title">Cập nhật %1$s</string>
+    <string name="webview_body">Pawchive Downloader hiển thị các trang bằng %1$s và cần phiên bản %2$d trở lên. Điện thoại này có phiên bản %3$s, nên một số phần của ứng dụng sẽ không hoạt động. Hãy cập nhật từ Play Store rồi mở lại ứng dụng.</string>
+    <string name="webview_too_old">Pawchive Downloader hiển thị các trang bằng %1$s và cần phiên bản %2$d trở lên. Điện thoại này có phiên bản %3$s nên không hiển thị được. Hãy cập nhật từ Play Store rồi mở lại ứng dụng.</string>
+    <string name="webview_update">Cập nhật</string>
+    <string name="webview_later">Để sau</string>
+</resources>

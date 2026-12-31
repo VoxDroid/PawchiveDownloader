@@ -159,10 +159,21 @@ export async function driveApp(exe, base, port) {
     ...base,
     PAWCHIVE_TEST_ORIGIN: origin,
   };
-  const app = spawn(exe, [], { env, stdio: 'inherit' });
-  const exited = new Promise((done) => app.on('exit', done));
+  let app;
+  let exited;
+  const start = () => {
+    app = spawn(exe, [], { env, stdio: 'inherit' });
+    exited = new Promise((done) => app.on('exit', done));
+    return connect(port, app);
+  };
+  const quit = async (invoke) => {
+    // (The answer may not arrive: the app is gone.)
+    invoke('quit_app').catch(() => {});
+    const code = await Promise.race([exited, sleep(30_000).then(() => 'still running')]);
+    expect(`quits when asked (${code})`, code === 0);
+  };
   try {
-    const { evaluate, invoke } = await connect(port, app);
+    const { evaluate, invoke } = await start();
     const info = await invoke('app_info');
     expect('runs in portable mode', info.portable && resolve(info.dataDir) === data);
 
@@ -202,6 +213,8 @@ export async function driveApp(exe, base, port) {
     };
     const saved = await invoke('update_settings', { patch });
     expect('the settings are saved', saved.downloadDir === patch.downloadDir);
+    // (Until then every start makes the window small again.)
+    await invoke('finish_setup');
 
     await invoke('fit_window', { small: false, animate: true });
     await until('the full window', async () => (await width()) > 760);
@@ -213,6 +226,13 @@ export async function driveApp(exe, base, port) {
     await until('the small window', async () => (await width()) < 760);
     await invoke('fit_window', { small: true, animate: false });
     expect('a window of the right size stays', (await width()) < 760);
+
+    // Larger text takes a larger window along, and gives it back.
+    const usual = await width();
+    await invoke('update_settings', { patch: { textSize: 130 } });
+    await until('the window growing with the text', async () => (await width()) > usual * 1.2);
+    await invoke('update_settings', { patch: { textSize: 100 } });
+    await until('the window as before', async () => (await width()) < usual * 1.1);
 
     // A download under way shows in the tray and on the task bar.
     await invoke('queue_links', {
@@ -232,14 +252,32 @@ export async function driveApp(exe, base, port) {
     await until('the link of a second start', () => evaluate(`window.__links.includes('${link}')`));
 
     await invoke('jobs_action_all', { action: 'pause' });
+
+    // Larger text leaves a maximized window maximized (Windows would take it
+    // out of that when the smallest size is set): it gets that size later.
+    await window('toggle_maximize');
+    await until('the window maximized', () => window('is_maximized'));
+    await invoke('update_settings', { patch: { textSize: 150 } });
+    await sleep(500);
+    expect('larger text leaves a maximized window one', await window('is_maximized'));
+    await window('toggle_maximize');
+    await until('the window normal again', async () => !(await window('is_maximized')));
+    await sleep(500);
+    await window('toggle_maximize');
+    await until('the window maximized', () => window('is_maximized'));
     // Closing keeps the app in the tray.
     await window('close');
     await until('the window hiding', async () => !(await window('is_visible')));
 
-    // (The answer may not arrive: the app is gone.)
-    invoke('quit_app').catch(() => {});
-    const code = await Promise.race([exited, sleep(30_000).then(() => 'still running')]);
-    expect(`quits when asked (${code})`, code === 0);
+    await quit(invoke);
+
+    // It opens as it was left: maximized, also with the larger text.
+    const again = await start();
+    const next = (name) => again.invoke(`plugin:window|${name}`, { label: 'main' });
+    await until('the window showing again', () => next('is_visible'));
+    await sleep(500);
+    expect('a window left maximized opens maximized', await next('is_maximized'));
+    await quit(again.invoke);
   } finally {
     // Only the process started here.
     if (app.exitCode === null) app.kill();

@@ -95,6 +95,20 @@ fn is_file_host(url: &Url) -> bool {
     name.is_some_and(|name| FILE_HOST_NAMES.contains(&name)) && crate::hosts::is_public_host(url)
 }
 
+/// A public link straight to a file, on any server: its address ends in the
+/// ending of a kind of file. (The sites' own files are the posts' already.)
+fn is_direct_file(url: &Url) -> bool {
+    crate::hosts::is_public_host(url)
+        && !url.host_str().is_some_and(super::urls::is_site_host)
+        && crate::hosts::ends_like_a_file(url.path())
+}
+
+/// Whether a link is one of a host that serves downloads, whether or not the
+/// app can take them from it.
+pub(crate) fn is_on_file_host(link: &str) -> bool {
+    Url::parse(link).is_ok_and(|url| is_file_host(&url))
+}
+
 fn clean(raw: &str) -> Option<Url> {
     let raw = raw
         .trim()
@@ -128,8 +142,19 @@ fn target(url: &Url) -> String {
     document.unwrap_or_else(|| url.to_string())
 }
 
-/// File-host links in a post's HTML, in order, without duplicates.
+/// Links to download in a post's HTML: to file hosts and straight to files,
+/// in order, without duplicates.
 pub fn file_host_links(content_html: &str) -> Vec<String> {
+    links_in(content_html, true)
+}
+
+/// The same for a comment, which anyone can write: file hosts only, so that
+/// nobody can have the app fetch from a server of their own.
+pub fn comment_links(content_html: &str) -> Vec<String> {
+    links_in(content_html, false)
+}
+
+fn links_in(content_html: &str, any_server: bool) -> Vec<String> {
     // (A word right after a link is not part of its address.)
     let text = html_to_text(&content_html.replace("</a>", "</a> "));
     let hrefs = HREF_RE
@@ -147,7 +172,7 @@ pub fn file_host_links(content_html: &str) -> Vec<String> {
     let mut out: Vec<Url> = Vec::new();
     for raw in hrefs.chain(written) {
         let Some(url) = clean(&raw) else { continue };
-        if !is_file_host(&url) {
+        if !is_file_host(&url) && !(any_server && is_direct_file(&url)) {
             continue;
         }
         // The words of a link can be its address, up to where one written in a
@@ -252,6 +277,25 @@ mod tests {
                 "https://mega.nz/folder/abc#key",
             ]
         );
+    }
+
+    /// A zip on a creator's own server is a link to download, too.
+    #[test]
+    fn takes_public_links_straight_to_a_file() {
+        let html = r#"<p><a href="https://files.example.com/sets/pack.zip">pack</a>
+            https://example.org/movie.MP4?key=1 https://example.org/page.html
+            https://example.org/about http://192.168.1.2/a.zip http://nas.local/a.zip
+            https://n1.pawchive.pw/data/aa/bb/c.png https://kemono.cr/data/a.zip</p>"#;
+        assert_eq!(
+            file_host_links(html),
+            [
+                "https://files.example.com/sets/pack.zip",
+                "https://example.org/movie.MP4?key=1",
+            ]
+        );
+        // Not from a comment, which anyone can write.
+        assert!(comment_links(html).is_empty());
+        assert_eq!(comment_links("https://mega.nz/folder/a#k").len(), 1);
     }
 
     #[test]

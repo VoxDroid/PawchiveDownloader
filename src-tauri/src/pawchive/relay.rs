@@ -1,7 +1,8 @@
 //! Preview-only files have no permanent URL. The post page instead links them
 //! to a signed relay (`https://t4.pawchive.pw/f/<id>/<name>?e=<expiry>&s=<sig>`)
-//! that serves the full file for a limited time. Only the HTML page carries
-//! these links, so they are scraped from it.
+//! that serves the full file for a limited time; a large video comes from
+//! `/d/<id>/<name>`, always from its beginning (`/v/` is only for watching it).
+//! The API does not always have these links, so they are scraped from the page.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
@@ -50,8 +51,13 @@ fn relay_url(url: &str) -> Option<Url> {
             .split('.')
             .next()
             .is_some_and(|label| label[1..].chars().all(|c| c.is_ascii_digit()))
-        && parsed.path().starts_with("/f/");
+        && ["/f/", "/d/"].iter().any(|p| parsed.path().starts_with(p));
     relay.then_some(parsed)
+}
+
+/// Whether this link gives the file only from its beginning.
+pub fn starts_over(url: &str) -> bool {
+    relay_url(url).is_some_and(|u| u.path().starts_with("/d/"))
 }
 
 fn expiry_of(url: &Url) -> Option<i64> {
@@ -193,6 +199,10 @@ mod tests {
     fn recognises_relay_hosts() {
         assert!(is_relay_url("https://t4.pawchive.pw/f/1/a"));
         assert!(is_relay_url("https://t.pawchive.pw/f/1/a"));
+        assert!(is_relay_url("https://t2.pawchive.pw/d/1/a.mp4"));
+        assert!(!is_relay_url("https://t2.pawchive.pw/v/1/master.m3u8"));
+        assert!(starts_over("https://t2.pawchive.pw/d/1/a.mp4?e=5"));
+        assert!(!starts_over("https://t2.pawchive.pw/f/1/a.mp4?e=5"));
         assert!(!is_relay_url("http://t4.pawchive.pw/f/1/a"));
         assert!(!is_relay_url("https://n4.pawchive.pw/f/1/a"));
         assert!(!is_relay_url("https://t4.pawchive.pw/data/1"));

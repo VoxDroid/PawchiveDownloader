@@ -46,6 +46,7 @@
     "demo": "Попробовать в браузере",
     "source": "Посмотреть код",
     "note": "Готовые установщики лежат на Ko-fi. Исходный код под лицензией MIT, так что собрать его может кто угодно и бесплатно.",
+    "sites": "На Kemono нет новых публикаций с апреля 2026 года, на Coomer с октября 2025 года, а их файловые серверы часто не отвечают. Загрузки с этих двух сайтов могут не получиться или дать только уменьшенные картинки (по состоянию на декабрь 2026 года).",
     "shotAlt": "Pawchive Downloader показывает посты автора"
   },
   "pitch": {
@@ -73,14 +74,14 @@
       },
       {
         "big": "SHA-256",
-        "small": "файлы с сайтов сверяются с их собственным хешем"
+        "small": "файлы с сайтов проверяются по хешу, если сайт его даёт"
       },
       {
         "big": "4",
         "small": "расположения: от небольшого окна до полной таблицы"
       },
       {
-        "big": "9",
+        "big": "15",
         "small": "языков, переключаются на лету"
       },
       {
@@ -239,9 +240,14 @@
             "body": "Файлы, которыми пост делится на Mega, Google Drive, Dropbox, Pixeldrain и MediaFire, скачиваются вместе с постом."
           },
           {
+            "icon": "external",
+            "title": "Общие ссылки и папки",
+            "body": "Ссылку Mega, Google Диска, Dropbox, Pixeldrain, MediaFire или прямую на файл можно вставить и саму по себе. В папках Mega, Диска и Pixeldrain сначала отметьте нужные файлы. Ссылка Mega с паролем открывается паролем из публикации или введённым вами."
+          },
+          {
             "icon": "folderZip",
             "title": "Распаковка",
-            "body": "Скачанные ZIP-архивы можно распаковывать рядом с ними, перебирая пароли из поста. За пределы папки ничего записать нельзя."
+            "body": "Скачанные архивы ZIP, 7z и RAR можно распаковывать рядом с ними, перебирая пароли из поста и те, что вы сохранили. За пределы папки ничего записать нельзя."
           },
           {
             "icon": "playlistPlus",
@@ -256,12 +262,12 @@
           {
             "icon": "retry",
             "title": "Докачка",
-            "body": "Файлы пишутся как `.part` и докачиваются запросами HTTP Range после паузы, обрыва связи или перезапуска."
+            "body": "Файлы пишутся как `.part` и докачиваются запросами HTTP Range после паузы, обрыва связи или перезапуска. Большие видео Pawchive, доступные только несколько недель, загружаются заново."
           },
           {
             "icon": "fileCheck",
             "title": "Контрольные суммы",
-            "body": "Каждый готовый файл с сайтов сверяется с SHA-256 из его адреса и скачивается заново, если не совпадает. У файлов с внешних сервисов такого адреса нет; файлы с Mega сверяются с собственным MAC Mega."
+            "body": "Готовый файл с сайта сверяется с SHA-256 из его адреса и скачивается заново, если не совпадает. У больших видео и архивов Pawchive, доступных только несколько недель, его нет, и они не проверяются. Файлы с внешних хостингов тоже, кроме Mega."
           },
           {
             "icon": "eyeOff",
@@ -332,7 +338,12 @@
           {
             "icon": "grid",
             "title": "Библиотека",
-            "body": "Офлайн-галерея всего, что лежит в папках загрузок, по авторам и постам, включая содержимое ZIP-архивов и комиксов: слайд-шоу, масштаб, полный экран, видео с перемоткой. Поиск смотрит в названиях, тегах и текстах постов, а новое отмечено. Без сети."
+            "body": "Офлайн-галерея всего, что лежит в папках загрузок, по авторам и постам, включая содержимое ZIP-архивов и комиксов: слайд-шоу, масштаб, полный экран, видео с перемоткой. Поиск смотрит в названиях, тегах и текстах постов, а новое отмечено. Без сети. Она помнит свой список и открывается сразу, когда вы возвращаетесь."
+          },
+          {
+            "icon": "image",
+            "title": "ИИ-теги (дополнение)",
+            "body": "По желанию и только на компьютерах: ваш компьютер даёт сохранённым картинкам простые теги, например цвет волос или пейзаж, по которым их ищет Библиотека. Картинки никуда не отправляются."
           },
           {
             "icon": "history",
@@ -412,8 +423,8 @@
         "items": [
           {
             "icon": "language",
-            "title": "Девять языков",
-            "body": "Английский, японский, корейский, упрощённый китайский, испанский, бразильский португальский, русский, немецкий и французский, переключаются на лету."
+            "title": "Пятнадцать языков",
+            "body": "Приложение говорит на английском, филиппинском, японском, корейском, упрощённом и традиционном китайском, испанском, бразильском португальском, русском, немецком, французском, итальянском, индонезийском, вьетнамском и тайском; язык меняется на ходу."
           },
           {
             "icon": "palette",
@@ -434,6 +445,11 @@
             "icon": "search",
             "title": "Поиск по настройкам",
             "body": "Нажмите Ctrl+F и начните печатать, чтобы найти любую настройку."
+          },
+          {
+            "icon": "eye",
+            "title": "Размер текста и контраст",
+            "body": "На компьютерах всё в окне можно увеличить до двух раз, есть и высокий контраст."
           },
           {
             "icon": "eyeOff",
@@ -606,7 +622,9 @@
       "app": "Приложение для ПК и Android",
       "desktop": "Приложение для ПК",
       "cli": "Командная строка",
-      "cliweb": "Командная строка и веб-интерфейс"
+      "cliweb": "Командная строка и веб-интерфейс",
+      "paid": "Сборки платные, код бесплатный",
+      "free": "Бесплатно"
     },
     "off": "Пока отключено",
     "rows": {
@@ -626,7 +644,8 @@
       "organize": "Упорядочивает уже скачанные файлы",
       "backup": "Портативный режим и полная резервная копия",
       "extension": "Расширение для браузера, передающее загрузки",
-      "languages": "Языки интерфейса"
+      "languages": "Языки интерфейса",
+      "price": "Цена"
     },
     "fullPage": "Все возможности рядом"
   },
@@ -634,7 +653,7 @@
     "title": "Приватно и бережно к сайтам",
     "body": [
       "Никаких учётных записей, аналитики и слежки. Настройки, история, отслеживание, избранное и журнал хранятся в папке приложения на вашем устройстве.",
-      "Приложение подключается только к сайтам, которыми вы пользуетесь, к файловым сервисам ссылок, которые вы решили скачать, и, если проверка обновлений включена, к GitHub. Ключи Mega используются на вашем устройстве и никуда не отправляются. «Откуда этот файл?» отправляет сайтам только отпечаток выбранного файла."
+      "Приложение подключается только к сайтам, которыми вы пользуетесь, к файловым сервисам ссылок, которые вы решили скачать, и, если проверка обновлений включена, к GitHub. Ключи Mega используются на вашем устройстве и никуда не отправляются. «Откуда этот файл?» отправляет сайтам только отпечаток выбранного файла. Дополнение ИИ-тегов загружается с huggingface.co, только когда вы нажимаете «Получить»."
     ],
     "politeTitle": "Бережно по замыслу",
     "polite": "Каждый сайт просит клиентов делать не больше пяти загрузок одновременно и не больше одного нового запроса в секунду. Приложение соблюдает оба правила для каждого сайта, честно представляется в user agent, а когда сайт отвечает 429, все запросы к нему ждут столько, сколько сайт скажет.",
@@ -708,7 +727,7 @@
       },
       {
         "q": "Оно распаковывает RAR или 7z?",
-        "a": "Нет, только ZIP. RAR и 7z, конвертацию изображений и теги для аудио намеренно не поддерживаются: они меняют ваши файлы или требуют больших дополнительных компонентов, а специальные программы справляются с этим лучше."
+        "a": "Да: ZIP, 7z и RAR, в том числе разделённые на части и с паролем. Конвертация изображений и теги для аудио намеренно не поддерживаются: они меняют ваши файлы, а специальные программы справляются с этим лучше."
       },
       {
         "q": "А сервисы, которым нужна учётная запись или капча?",
@@ -822,10 +841,8 @@
     "t": {
       "4": "4",
       "7": "7",
-      "9": "9",
       "10": "10",
       "14": "14",
-      "The tools:": "Инструменты:",
       "desktop app for Windows, macOS and Linux, and an Android app built from the same code.": "приложение для Windows, macOS и Linux и приложение для Android, собранное из того же кода.",
       "by whyamihere773: Python desktop app for Pawchive, Cum.st, Telegram and other hosts. Its README says Kemono and Coomer support is \"turned off for now\".": "от whyamihere773: приложение для ПК на Python для Pawchive, Cum.st, Telegram и других сервисов. В его README сказано, что поддержка Kemono и Coomer «пока отключена».",
       "command line tool with a web interface, a Python API and an MCP service.": "инструмент командной строки с веб-интерфейсом, API на Python и сервисом MCP.",
@@ -865,11 +882,9 @@
       "Kemono, Coomer, Pawchive, Bunkr, others": "Kemono, Coomer, Pawchive, Bunkr и другие",
       "Hundreds": "Сотни",
       "Latest release": "Последняя версия",
-      "2.6.0, 2026-12-29": "2.6.0, 2026-12-29",
       "1.1.0, 2026-11-30": "1.1.0, 2026-11-30",
       "10.01, 2026-10-12": "10.01, 2026-10-12",
       "License": "Лицензия",
-      "MIT (builds on Ko-fi)": "MIT (сборки на Ko-fi)",
       "BSD-3-Clause": "BSD-3-Clause",
       "MIT": "MIT",
       "GPL-2.0": "GPL-2.0",
@@ -926,7 +941,7 @@
       "Retry all failed, export failed list": "Повтор всех неудавшихся, экспорт их списка",
       "Rerun": "Перезапуск",
       "Notices dead media servers, falls back to thumbnails": "Замечает упавшие медиасерверы и берёт миниатюры",
-      "Unpacks ZIP archives with the post's passwords": "Распаковывает ZIP-архивы паролями из поста",
+      "Unpacks ZIP, 7z and RAR archives with the post's passwords": "Распаковывает архивы ZIP, 7z и RAR паролями из поста",
       "Yes (zip, rar, 7z)": "Да (zip, rar, 7z)",
       "Retries failed files later by itself": "Сам повторяет неудавшиеся файлы позже",
       "Keeping up and looking back": "Новое и уже скачанное",
@@ -940,7 +955,6 @@
       "History with download again and CSV": "История с повторной загрузкой и CSV",
       "Statistics": "Статистика",
       "Overview": "Обзор",
-      "Offline gallery of everything downloaded": "Офлайн-галерея всего скачанного",
       "Find deleted or moved files and get them back": "Находит удалённые или перемещённые файлы и возвращает их",
       "Sort files you already have, also from other downloaders": "Упорядочивает уже имеющиеся файлы, в том числе из других загрузчиков",
       "Crash-safe queue": "Очередь, которая переживает сбои",
@@ -949,7 +963,6 @@
       "Partly (portable)": "Частично (портативный)",
       "Browser extension hands downloads to the app": "Расширение для браузера передаёт загрузки в приложение",
       "The app itself": "Само приложение",
-      "Native app for Windows, macOS and Linux": "Нативное приложение для Windows, macOS и Linux",
       "Tray, start at sign-in, taskbar progress": "Трей, запуск при входе в систему, прогресс на панели задач",
       "Languages": "Языки",
       "English": "Английский",
@@ -957,12 +970,9 @@
       "n/a": "н/д",
       "Searchable help inside the app": "Справка с поиском прямо в приложении",
       "Docs site": "Сайт документации",
-      "**RAR and 7z archives, converting images, tagging audio, AI character recognition.** These change your files or need large extra components; dedicated tools do them better. ZIP archives are unpacked.": "**Архивы RAR и 7z, конвертация изображений, теги для аудио, распознавание персонажей с помощью ИИ.** Всё это меняет ваши файлы или требует больших дополнительных компонентов; специальные инструменты справляются лучше. ZIP-архивы распаковываются.",
       "**Hosts that need an account or a captcha** (Bunkr and similar). Their links are still listed and saved to `links.txt`.": "**Сервисы, которым нужен аккаунт или капча** (Bunkr и подобные). Их ссылки всё равно показываются и сохраняются в `links.txt`.",
       "**Signing in.** Everything the app does works without an account, and no password or cookie ever has to be handed to it.": "**Вход в аккаунт.** Всё, что умеет приложение, работает без учётной записи, и передавать ему пароль или cookie никогда не нужно.",
       "11, accents and 6 hand-drawn looks": "11, акцентные цвета и 6 рисованных стилей",
-      "A look at the other tools people use to download from Pawchive (and from Kemono, the site Pawchive is based on), made in November 2026 from each project's own documentation and releases, and checked again on 26 December 2026, this time against their source code too. It shows where Pawchive Downloader stands, where others are ahead, and what it deliberately leaves out.": "Обзор других инструментов, которыми качают с Pawchive (и с Kemono, на котором Pawchive основан). Составлен в ноябре 2026 года по документации и релизам самих проектов и ещё раз проверен 26 декабря 2026 года, на этот раз и по их исходному коду. Здесь видно, чем выделяется Pawchive Downloader, где другие впереди и что он намеренно не делает.",
-      "Legend: **Yes**, **Partly**, a short note, or **-** when neither the project's documentation nor its code showed it (it may still exist).": "Обозначения: **Да**, **Частично**, короткое пояснение или **-**, если этого не видно ни в документации, ни в коде проекта (возможность всё равно может быть).",
       "by Yuvi9587: Python desktop app made only for Pawchive, started in November 2026. In the tables it is \"Yuvi9587 Pawchive\".": "от Yuvi9587: приложение для ПК на Python только для Pawchive, начатое в ноябре 2026 года. В таблицах это «Yuvi9587 Pawchive».",
       "by Yuvi9587: Python desktop app for Kemono, Coomer, Pawchive and more, which also downloads from Mega, Google Drive, Dropbox and GoFile. In the tables it is \"Yuvi9587 Kemono\".": "от Yuvi9587: приложение для ПК на Python для Kemono, Coomer, Pawchive и других сайтов, которое качает и с Mega, Google Drive, Dropbox и GoFile. В таблицах это «Yuvi9587 Kemono».",
       "Rust command line tool. Its repository is now archived, so it gets no more updates and has left the tables.": "инструмент командной строки на Rust. Его репозиторий теперь в архиве, обновлений больше не будет, поэтому из таблиц он убран.",
@@ -988,7 +998,6 @@
       "Empty files": "Пустые файлы",
       "Make a PDF of saved pictures": "Создание PDF из сохранённых картинок",
       "Text only": "Только текст",
-      "6.7 MB zip (21 MB exe)": "zip 6,7 МБ (exe 21 МБ)",
       "392 MB zip": "zip 392 МБ",
       "44 MB zip": "zip 44 МБ",
       "18 MB exe + 131 MB `_internal.rar`": "exe 18 МБ + `_internal.rar` 131 МБ",
@@ -1029,7 +1038,34 @@
       "Server's date": "Дата с сервера",
       "Creators' direct messages": "Личные сообщения авторов",
       "Skip files by size": "Пропуск файлов по размеру",
-      "Smallest only": "Только минимум"
+      "Smallest only": "Только минимум",
+      "Kemono has had no new posts since April 2026 and Coomer none since October 2025, and their file servers often do not answer. This holds for every program that downloads from them.": "На Kemono нет новых публикаций с апреля 2026 года, на Coomer с октября 2025 года, а их файловые серверы часто не отвечают. Это касается любой программы, которая качает оттуда.",
+      "6.7 MB zip as 2.6.0": "6,7 МБ (zip, версия 2.6.0)",
+      "Price": "Цена",
+      "Builds sold on Ko-fi; free to build yourself": "Сборки продаются на Ko-fi; собрать самому бесплатно",
+      "Free": "Бесплатно",
+      "Large videos and archives Pawchive keeps only for some weeks": "Большие видео и архивы, которые Pawchive хранит лишь несколько недель",
+      "Yes, not checksummed": "Да, без контрольной суммы",
+      "Yes: Mega, Drive, Pixeldrain": "Да: Mega, Диск, Pixeldrain",
+      "Offline gallery of downloaded pictures and videos": "Офлайн-галерея скачанных картинок и видео",
+      "Delete files from inside the gallery": "Удаление файлов прямо из галереи",
+      "Star or rate single files": "Отметки или оценки файлов",
+      "Find duplicate or look-alike pictures": "Поиск повторов и похожих картинок",
+      "Groups look-alikes": "Группирует похожие",
+      "Tags or sorts pictures with AI on your computer": "Теги или сортировка картинок ИИ на вашем компьютере",
+      "Simple tags (computers)": "Простые теги (компьютеры)",
+      "Character names (extra install)": "Имена персонажей (доп. установка)",
+      "Characters and tags": "Персонажи и теги",
+      "On Android": "На Android",
+      "Two apps made mainly for browsing the sites, from their own pages and releases.": "Два приложения, сделанные в основном для просмотра сайтов, по их страницам и релизам.",
+      "Made mainly for": "В основном для",
+      "Browsing": "Просмотра",
+      "Also runs on computers": "Работает и на компьютерах",
+      "Sign in with your site account": "Вход с аккаунтом сайта",
+      "Not checked": "Не проверено",
+      "Keeps devices in step (encrypted sync)": "Синхронизация устройств (с шифрованием)",
+      "**Converting images and tagging audio.** These change your files; dedicated tools do them better.": "**Конвертация картинок и теги аудио.** Это меняет ваши файлы; отдельные программы делают это лучше.",
+      "**Naming characters or people in pictures.** The optional AI tags add-on only describes harmless things, such as hair color or scenery. It runs on your computer and gives no names, no ratings, and nothing about sex, body shape or age.": "**Называть персонажей или людей на картинках.** Необязательное дополнение ИИ-тегов описывает только безобидное, например цвет волос или пейзаж. Оно работает на вашем компьютере и не даёт ни имён, ни оценок, ни сведений о поле, фигуре или возрасте."
     }
   },
   "develop": {

@@ -1,9 +1,9 @@
 <script lang="ts">
   import { describeError } from '../../ui/state/errors';
   import { onMount } from 'svelte';
-  import { api, errorText, inTauri, pickFolder, pickFile, pickSavePath } from '../../lib/api';
+  import { api, inTauri, pickFolder, pickSavePath } from '../../lib/api';
   import { openTextFile, stamp } from '../../lib/files';
-  import { LANGUAGE_NAMES } from '../../lib/i18n';
+  import { BCP47, LANGUAGE_NAMES } from '../../lib/i18n';
   import {
     buildArchivePath,
     buildFilePath,
@@ -18,17 +18,18 @@
     FILE_CATEGORIES,
     LOCALES,
     LOOKS,
+    TEXT_SIZES,
     THEMES,
     WATCH_INTERVALS,
     type Counts,
     type ProxyMode,
-    type RestoreReport,
     type Settings,
   } from '../../lib/types';
   import {
     app,
     fmt,
     isAndroid,
+    isMac,
     replaceSettings,
     t,
     themeAccent,
@@ -40,8 +41,9 @@
     device,
     refreshDevice,
   } from '../../ui/state/device.svelte';
-  import { go, router } from '../../ui/state/router.svelte';
+  import { router } from '../../ui/state/router.svelte';
   import { isHandLook, LOOK_INFO } from '../../ui/looks/looks';
+  import { askRestore, restore } from '../../ui/state/restore.svelte';
   import { exportText } from '../../ui/state/save';
   import { toast } from '../../ui/state/toasts.svelte';
   import Button from '../../ui/components/Button.svelte';
@@ -55,11 +57,17 @@
   import Select from '../../ui/components/Select.svelte';
   import Switch from '../../ui/components/Switch.svelte';
   import TextInput from '../../ui/components/TextInput.svelte';
+  import TimeField from '../../ui/components/TimeField.svelte';
   import PageHeader from '../../ui/layout/PageHeader.svelte';
+  import { forgetListing } from '../library/listing';
   import SettingRow from '../../ui/layout/SettingRow.svelte';
   import SettingSection from '../../ui/layout/SettingSection.svelte';
+  import ThumbnailRow from './ThumbnailRow.svelte';
   import FilterEditor from '../../ui/layout/FilterEditor.svelte';
+  import AddonSettings from './AddonSettings.svelte';
+  import ArchivePasswords from './ArchivePasswords.svelte';
   import BridgeSettings from './BridgeSettings.svelte';
+  import HiddenCreators from './HiddenCreators.svelte';
   import ConnectionHelp from './ConnectionHelp.svelte';
   import LayoutSettings from './LayoutSettings.svelte';
   import TermsInput from '../../ui/components/TermsInput.svelte';
@@ -185,7 +193,7 @@
 
   async function askStorage() {
     try {
-      await allowStorage();
+      if (!(await allowStorage())) toast(t('android.storageDenied'), 'warning');
     } catch (e) {
       toast(describeError(e), 'error');
     }
@@ -201,8 +209,8 @@
     if (!proxyError) set('proxy', { mode: 'custom', url: proxyUrl.trim() });
   }
 
-  /** With a very large library, either takes a while. */
-  let backingUp = $state<'save' | 'restore' | null>(null);
+  /** With a very large library, a backup takes a while. */
+  let saving = $state(false);
 
   async function exportBackup() {
     const path = await pickSavePath(
@@ -211,7 +219,7 @@
       [{ name: 'JSON', extensions: ['json'] }],
     );
     if (!path) return;
-    backingUp = 'save';
+    saving = true;
     try {
       const { outside, gone } = await api.exportBackup(path);
       toast(t('settings.backupSaved'), 'success');
@@ -220,35 +228,7 @@
     } catch (e) {
       toast(describeError(e), 'error');
     } finally {
-      backingUp = null;
-    }
-  }
-
-  /** What the last restore found of the downloaded files. */
-  let restored = $state<RestoreReport | null>(null);
-  const someMissing = $derived(!!restored && restored.found < restored.files);
-
-  async function restoreBackup() {
-    const path = await pickFile(t('settings.backupRestore'), [
-      { name: 'JSON', extensions: ['json'] },
-    ]);
-    if (!path) return;
-    backingUp = 'restore';
-    try {
-      const r = await api.importBackup(path);
-      toast(t('settings.backupRestored', { ...r }), 'success');
-      if (r.files) restored = r;
-    } catch (e) {
-      const why = errorText(e);
-      const said =
-        why === 'not-a-backup'
-          ? t('settings.backupInvalid')
-          : why === 'too-large'
-            ? t('settings.backupTooLarge')
-            : describeError(e);
-      toast(said, 'error');
-    } finally {
-      backingUp = null;
+      saving = false;
     }
   }
 
@@ -275,6 +255,11 @@
       ) {
         throw new Error('invalid');
       }
+      // Tor or a proxy set here stays, as when a backup is restored: without it
+      // the next request would go out directly, without a word. Nor does a file
+      // switch the system's proxy off.
+      const { mode, url } = app.settings.proxy;
+      if (mode !== 'system' || url || parsed.proxy?.mode === 'none') delete parsed.proxy;
       // What the backend kept after checking the file, not the file itself:
       // an unknown language or a missing filter would break the page.
       replaceSettings(await api.updateSettings(parsed));
@@ -289,12 +274,13 @@
   async function reset() {
     replaceSettings(await api.resetSettings());
     resetOpen = false;
-    proxyUrl = '';
+    proxyUrl = app.settings.proxy.url;
     toast(t('settings.resetDone'), 'success');
   }
 
   async function forget() {
     await api.forgetKnown();
+    forgetListing();
     forgetOpen = false;
     counts = await api.counts();
     toast(t('settings.forgotten'), 'success');
@@ -311,12 +297,12 @@
     'background',
     'shortcuts',
     'bridge',
+    'addons',
     'data',
   ] as const;
-  // No browser extension or keyboard shortcuts on Android.
-  const sections = $derived(
-    ALL_SECTIONS.filter((id) => !(android && (id === 'bridge' || id === 'shortcuts'))),
-  );
+  // No browser extension, keyboard shortcuts or add-ons on Android.
+  const DESKTOP = new Set(['bridge', 'shortcuts', 'addons']);
+  const sections = $derived(ALL_SECTIONS.filter((id) => !(android && DESKTOP.has(id))));
 
   // The list on the left marks the part being read.
   let here = $state<string>('layout');
@@ -363,20 +349,39 @@
     nothing = words.length > 0 && shown === 0;
   });
 
-  const SHORTCUTS = [
-    ['Ctrl+L', 'shortcut.focusLink'],
-    ['Ctrl+V', 'shortcut.paste'],
-    ['Ctrl+Shift+B', 'shortcut.batch'],
-    ['Ctrl+B', 'shortcut.sidebar'],
-    ['Ctrl+1 ... 9', 'shortcut.pages'],
-    ['Ctrl+,', 'shortcut.settings'],
-    ['Ctrl+F', 'shortcut.search'],
-    ['Alt+Left / Right', 'shortcut.history'],
-    ['Ctrl+A', 'shortcut.selectAll'],
-    ['Shift+Click', 'shortcut.range'],
-    ['Up / Down', 'shortcut.extend'],
-    ['Enter', 'shortcut.openPost'],
+  /** Each key of a shortcut on a cap of its own. */
+  const mod = $derived(isMac() ? '⌘' : 'Ctrl');
+  const shortcuts = $derived([
+    [[mod, 'L'], 'shortcut.focusLink'],
+    [[mod, 'V'], 'shortcut.paste'],
+    [[mod, 'Shift', 'B'], 'shortcut.batch'],
+    [[mod, 'B'], 'shortcut.sidebar'],
+    [[mod, '1 ... 9'], 'shortcut.pages'],
+    [[mod, ','], 'shortcut.settings'],
+    [[mod, 'F'], 'shortcut.search'],
+    [[isMac() ? 'Option' : 'Alt', 'Left / Right'], 'shortcut.history'],
+    [[mod, 'A'], 'shortcut.selectAll'],
+    [['Shift', 'Click'], 'shortcut.range'],
+    [['Up / Down'], 'shortcut.extend'],
+    [['Enter'], 'shortcut.openPost'],
+  ] as const);
+  /** Those of the pictures and videos opened from a post or the Library. */
+  const VIEWER = [
+    [['Left / Right'], 'shortcut.viewStep'],
+    [['Space'], 'shortcut.viewSpace'],
+    [['+ / -'], 'shortcut.zoom'],
+    [['0'], 'shortcut.zoomFit'],
+    [['1'], 'shortcut.zoomActual'],
+    [['F'], 'shortcut.fullscreen'],
+    [['J / L'], 'shortcut.videoSkip'],
+    [['Up / Down'], 'shortcut.videoVolume'],
+    [['M'], 'shortcut.videoMute'],
+    [['Home'], 'shortcut.videoStart'],
+    [['Esc'], 'shortcut.closeViewer'],
   ] as const;
+
+  const percent = (n: number) =>
+    new Intl.NumberFormat(BCP47[app.locale], { style: 'percent' }).format(n / 100);
 </script>
 
 <PageHeader title={t('nav.settings')} />
@@ -432,6 +437,24 @@
         onchange={(v) => set('language', v)}
       />
     </SettingRow>
+    <!-- Android makes all text larger by itself, as its system settings say. -->
+    {#if !android}
+      <SettingRow label={t('settings.textSize')} description={t('settings.textSizeHint')}>
+        <Select
+          label={t('settings.textSize')}
+          value={s.textSize}
+          options={TEXT_SIZES.map((n) => ({ value: n as number, label: percent(n) }))}
+          onchange={(v) => set('textSize', v)}
+        />
+      </SettingRow>
+    {/if}
+    <SettingRow label={t('settings.highContrast')} description={t('settings.highContrastHint')}>
+      <Switch
+        label={t('settings.highContrast')}
+        checked={s.highContrast}
+        onchange={(v) => set('highContrast', v)}
+      />
+    </SettingRow>
     <SettingRow label={t('settings.blurPreviews')} description={t('settings.blurPreviewsHint')}>
       <Switch
         label={t('settings.blurPreviews')}
@@ -440,7 +463,7 @@
       />
     </SettingRow>
     <SettingRow label={t('settings.look')} description={t('settings.lookHint')} stacked>
-      <div class="themes looks">
+      <div class="themes looks" class:overridden={s.highContrast}>
         {#each LOOKS as look (look)}
           <button
             type="button"
@@ -463,12 +486,12 @@
     </SettingRow>
     <SettingRow
       label={t('settings.theme')}
-      description={isHandLook(s.look)
+      description={isHandLook(s.look) && !s.highContrast
         ? t('settings.lookOwnsColors', { look: t(`look.${s.look}`) })
         : undefined}
       stacked
     >
-      <div class="themes" class:overridden={isHandLook(s.look)}>
+      <div class="themes" class:overridden={isHandLook(s.look) && !s.highContrast}>
         {#each [...THEMES, 'system'] as theme (theme)}
           <button
             type="button"
@@ -497,7 +520,7 @@
       </div>
     </SettingRow>
     <SettingRow label={t('settings.accent')}>
-      <div class="accents" class:overridden={isHandLook(s.look)}>
+      <div class="accents" class:overridden={isHandLook(s.look) || s.highContrast}>
         {#each ACCENTS as color (color)}
           <button
             type="button"
@@ -576,6 +599,7 @@
           { value: 'zip', label: t('options.zip'), icon: 'folderZip' },
           { value: 'cbz', label: t('options.comic'), icon: 'image' },
           { value: 'thumbnails', label: t('options.thumbnails'), icon: 'thumbnails' },
+          { value: 'links', label: t('options.linkList'), icon: 'link' },
         ]}
       />
     </SettingRow>
@@ -584,6 +608,13 @@
         label={t('settings.fastMode')}
         checked={s.fastMode}
         onchange={(v) => set('fastMode', v)}
+      />
+    </SettingRow>
+    <SettingRow label={t('settings.confirmLarge')} description={t('settings.confirmLargeHint')}>
+      <Switch
+        label={t('settings.confirmLarge')}
+        checked={s.confirmLargeJobs}
+        onchange={(v) => set('confirmLargeJobs', v)}
       />
     </SettingRow>
     <SettingRow label={t('settings.concurrency')} description={t('settings.concurrencyHint')}>
@@ -617,18 +648,16 @@
     <SettingRow label={t('settings.schedule')} description={t('settings.scheduleHint')}>
       {#if s.scheduleEnabled}
         <span class="clock">
-          <TextInput
-            type="time"
+          <TimeField
             label={t('settings.scheduleStart')}
             value={s.scheduleStart}
-            onchange={(v) => v && set('scheduleStart', v)}
+            onchange={(v) => set('scheduleStart', v)}
           />
           <span class="faint">-</span>
-          <TextInput
-            type="time"
+          <TimeField
             label={t('settings.scheduleEnd')}
             value={s.scheduleEnd}
-            onchange={(v) => v && set('scheduleEnd', v)}
+            onchange={(v) => set('scheduleEnd', v)}
           />
         </span>
       {/if}
@@ -649,7 +678,12 @@
         }))}
       />
     </SettingRow>
-    <SettingRow label={t('settings.keepAwake')} description={t('settings.keepAwakeHint')}>
+    <SettingRow
+      label={t('settings.keepAwake')}
+      description={app.info?.powerControl === false
+        ? t('settings.noPowerControl')
+        : t('settings.keepAwakeHint')}
+    >
       <Switch
         label={t('settings.keepAwake')}
         checked={s.keepAwake}
@@ -760,6 +794,9 @@
           { value: 'delete', label: t('settings.extractDelete') },
         ]}
       />
+    </SettingRow>
+    <SettingRow label={t('settings.passwords')} description={t('settings.passwordsHint')} stacked>
+      <ArchivePasswords />
     </SettingRow>
     <SettingRow
       label={t('settings.thumbnailFallback')}
@@ -893,6 +930,8 @@
     </div>
   </SettingSection>
 
+  <HiddenCreators />
+
   <SettingSection id="s-zip" title={t('settings.zip')} description={t('settings.zipHint')}>
     <SettingRow label={t('settings.zipMax')} description={t('settings.zipMaxHint')}>
       <Select
@@ -918,7 +957,12 @@
     description={t('settings.networkHint')}
   >
     <div class="net-help"><ConnectionHelp /></div>
-    <SettingRow label={t('settings.proxy')} description={t('settings.proxyHint')}>
+    <SettingRow
+      label={t('settings.proxy')}
+      description={app.info?.platform === 'linux'
+        ? t('settings.proxyHintLinux')
+        : t('settings.proxyHint')}
+    >
       <Select
         label={t('settings.proxy')}
         value={s.proxy.mode}
@@ -1100,19 +1144,23 @@
     </SettingRow>
   </SettingSection>
 
+  {#snippet keyRow(keys: readonly string[], label: string)}
+    <SettingRow label={t(label)}>
+      <span class="keys">
+        {#each keys as key, i (i)}<kbd>{key}</kbd>{/each}
+      </span>
+    </SettingRow>
+  {/snippet}
+
   {#if !android}
     <SettingSection
       id="s-shortcuts"
       title={t('settings.shortcuts')}
       description={t('settings.shortcutsHint')}
     >
-      {#each SHORTCUTS as [keys, label] (label)}
-        <SettingRow label={t(label)}>
-          <span class="keys">
-            {#each keys.split('+') as key, i (i)}<kbd>{key}</kbd>{/each}
-          </span>
-        </SettingRow>
-      {/each}
+      {#each shortcuts as [keys, label] (label)}{@render keyRow(keys, label)}{/each}
+      <h3 class="viewers">{t('shortcut.viewers')}</h3>
+      {#each VIEWER as [keys, label] (label)}{@render keyRow(keys, label)}{/each}
     </SettingSection>
 
     <SettingSection
@@ -1122,6 +1170,8 @@
     >
       <BridgeSettings />
     </SettingSection>
+
+    <AddonSettings />
   {/if}
 
   <SettingSection id="s-data" title={t('settings.data')} words={t('settings.words.data')}>
@@ -1133,8 +1183,8 @@
       <Button
         size="sm"
         icon="export"
-        loading={backingUp === 'save'}
-        disabled={backingUp === 'restore'}
+        loading={saving}
+        disabled={restore.busy}
         onclick={exportBackup}
       >
         {t('settings.backupSave')}
@@ -1142,9 +1192,9 @@
       <Button
         size="sm"
         icon="import"
-        loading={backingUp === 'restore'}
-        disabled={backingUp === 'save'}
-        onclick={restoreBackup}
+        loading={restore.busy}
+        disabled={saving}
+        onclick={() => void askRestore()}
       >
         {t('settings.backupRestore')}
       </Button>
@@ -1179,6 +1229,7 @@
         {t('settings.forget')}
       </Button>
     </SettingRow>
+    <ThumbnailRow />
     <SettingRow label={t('settings.reset')} description={t('settings.resetHint')}>
       <Button size="sm" variant="danger" icon="restore" onclick={() => (resetOpen = true)}>
         {t('settings.reset')}
@@ -1206,36 +1257,6 @@
     oncancel={() => (forgetOpen = false)}
   >
     <p>{t('settings.forgetBody')}</p>
-  </Dialog>
-
-  <!-- What the backup named of the downloaded files, and what is here. -->
-  <Dialog
-    open={restored !== null}
-    title={t('settings.restoreTitle')}
-    cancelLabel={t('common.close')}
-    confirmLabel={t('settings.restoreOpenTools')}
-    onconfirm={someMissing
-      ? () => {
-          restored = null;
-          go('tools');
-        }
-      : undefined}
-    oncancel={() => (restored = null)}
-  >
-    {#if restored}
-      <p>{t('settings.restoreFound', { found: restored.found, count: restored.files })}</p>
-      {#if restored.posts}
-        <p>{t('organize.rememberedPosts', { count: restored.posts })}</p>
-      {/if}
-      {#if someMissing}
-        <p class="selectable">
-          {t('settings.restoreMissing', {
-            folder: app.settings.downloadDir,
-            tool: t('organize.title'),
-          })}
-        </p>
-      {/if}
-    {/if}
   </Dialog>
 
   <Dialog
@@ -1284,8 +1305,8 @@
     align-items: center;
     gap: 6px;
   }
-  .clock :global(.field) {
-    width: 110px;
+  .clock {
+    flex-wrap: wrap;
   }
   .filters {
     padding: 8px 0;
@@ -1563,6 +1584,11 @@
   .keys {
     display: inline-flex;
     gap: 4px;
+  }
+  .viewers {
+    margin: 24px 0 4px;
+    font-size: var(--fs-lg);
+    font-weight: 800;
   }
   kbd {
     font-family: var(--font);

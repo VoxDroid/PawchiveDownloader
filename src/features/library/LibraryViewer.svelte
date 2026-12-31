@@ -7,12 +7,26 @@
 </script>
 
 <script lang="ts">
-  import { untrack } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import { fade } from 'svelte/transition';
-  import { api } from '../../lib/api';
+  import { api, on } from '../../lib/api';
   import { mediaSrc, whileShown } from '../../lib/media';
+  import {
+    LONG_VIDEO,
+    SLIDE_SECONDS,
+    drawn,
+    noteComic,
+    notePlaying,
+    noteSlides,
+    noteVideo,
+    readPlaying,
+    readSlides,
+    videoPlace,
+  } from '../../lib/resume';
+  import { tagNames } from '../../lib/tags';
   import { pageUrls } from '../../lib/urls';
-  import { fmt, isAndroid, t } from '../../ui/state/app.svelte';
+  import { tagsShown } from '../../ui/state/addons.svelte';
+  import { app, fmt, isAndroid, t } from '../../ui/state/app.svelte';
   import { Viewing } from '../../ui/state/viewing.svelte';
   import { swipes } from '../../ui/actions/swipe';
   import { closeOnBack } from '../../ui/state/back';
@@ -25,6 +39,9 @@
   import Spinner from '../../ui/components/Spinner.svelte';
   import ZoomImage from '../../ui/components/ZoomImage.svelte';
   import FullscreenButton from '../../ui/components/FullscreenButton.svelte';
+  import Button from '../../ui/components/Button.svelte';
+  import Chip from '../../ui/components/Chip.svelte';
+  import Segmented from '../../ui/components/Segmented.svelte';
 
   interface Props {
     items: ViewerItem[];
@@ -35,7 +52,8 @@
 
   let { items, index, onindex }: Props = $props();
 
-  const SLIDE_MS = 4000;
+  /** What J and L skip. */
+  const SKIP = 10;
   const item = $derived(index === null ? null : items[index]!);
   const file = $derived(item?.file ?? null);
   const src = $derived(file ? mediaSrc(file) : '');
@@ -60,6 +78,80 @@
     while (same(to + 1)) to += 1;
     return items.slice(from, to + 1).map((i, n) => ({ ...i, at: from + n }));
   });
+
+  // How long a picture stays in the slideshow, and in which order they come.
+  let slides = $state(readSlides());
+  $effect(() => noteSlides(slides));
+  /** Those of the shuffled round that have not been on show. */
+  let bag: number[] = [];
+  const advance = () => {
+    if (slides.shuffle) onindex(drawn(bag, items.length, index!));
+    else step(1);
+  };
+
+  // A comic goes on where it was left (unless it is shuffled through).
+  $effect(() => {
+    if (!item || item.file.kind !== 'image' || (playing && slides.shuffle)) return;
+    const pictures = strip.filter((s) => s.file.kind === 'image');
+    const at = pictures.findIndex((s) => s.file.path === item.file.path);
+    noteComic(item.post.key, item.file.path, at, pictures.length);
+  });
+
+  // Videos: how loud and how fast, and where a long one was left.
+  function played(node: HTMLVideoElement) {
+    const { volume, muted, speed } = readPlaying();
+    Object.assign(node, { volume, muted, defaultPlaybackRate: speed, playbackRate: speed });
+  }
+  // (Of the video on show: what one that was taken off tells is not heard.)
+  const keepPlaying = () =>
+    notePlaying({ volume: video!.volume, muted: video!.muted, speed: video!.playbackRate });
+  /** The second the video on show went on from. */
+  let resumed = $state<number | null>(null);
+  /** The second last noted: not every one is written down. */
+  let noted = 0;
+  $effect(() => {
+    void src;
+    resumed = null;
+    noted = 0;
+  });
+  // (A closing viewer fades: its video still plays then, with no file.)
+  function known() {
+    if (!file) return;
+    const at = videoPlace(file.hash);
+    if (!at || !(video!.duration >= LONG_VIDEO) || at >= video!.duration) return;
+    video!.currentTime = noted = at;
+    resumed = at;
+  }
+  function progress() {
+    if (!file || Math.abs(video!.currentTime - noted) < 3) return;
+    noted = video!.currentTime;
+    noteVideo(file.hash, noted, video!.duration);
+  }
+  function startOver() {
+    video!.currentTime = 0;
+    resumed = null;
+  }
+  /** `1:02:03`, or `2:03`. */
+  const clock = (seconds: number) => {
+    const two = (n: number) => String(n).padStart(2, '0');
+    const [h, m, s] = [seconds / 3600, (seconds / 60) % 60, seconds % 60].map(Math.floor);
+    return h ? `${h}:${two(m!)}:${two(s!)}` : `${m}:${two(s!)}`;
+  };
+
+  /** A key for the video on show; false when it is none of these. */
+  function videoKey(e: KeyboardEvent, v: HTMLVideoElement): boolean {
+    const key = e.shiftKey && e.key.startsWith('Arrow') ? `Shift+${e.key}` : e.key.toLowerCase();
+    const skip = { j: -SKIP, l: SKIP, 'Shift+ArrowLeft': -SKIP, 'Shift+ArrowRight': SKIP }[key];
+    const louder = { arrowup: 0.1, arrowdown: -0.1 }[key];
+    if (skip) v.currentTime = Math.max(0, v.currentTime + skip);
+    else if (louder) {
+      v.volume = Math.min(1, Math.max(0, Math.round((v.volume + louder) * 10) / 10));
+      if (louder > 0) v.muted = false;
+    } else if (key === 'm') v.muted = !v.muted;
+    else if (key === 'home') v.currentTime = 0;
+    else return false;
+    return true;
+  }
 
   /** A swiped picture is followed by the next one from the same side. */
   let from = $state(0);
@@ -97,10 +189,36 @@
     }
   });
 
-  // Slideshow: images move on by themselves; videos play to their end.
+  // The tags the computer found in the picture on show and the ones beside it.
+  let tags = $state.raw<Record<string, string[]>>({});
+  onMount(() => {
+    // (The same event tells of new tags.)
+    const off = on('library-words', () => (tags = {}));
+    return () => void off.then((stop) => stop());
+  });
   $effect(() => {
-    if (!playing || !file || file.kind === 'video' || loading) return;
-    const timer = setTimeout(() => step(1), SLIDE_MS);
+    if (index === null || !tagsShown()) return;
+    const near = [index - 1, index, index + 1].map(
+      (i) => items[(i + items.length) % items.length]!.file,
+    );
+    const ids = [...new Set(near.filter((f) => f.kind === 'image').map((f) => f.hash))];
+    const asked = ids.filter((id) => !(id in tags));
+    if (!asked.length) return;
+    api.aiTags(asked).then(
+      (more) =>
+        (tags = { ...tags, ...Object.fromEntries(asked.map((id) => [id, more[id] ?? []])) }),
+      () => undefined,
+    );
+  });
+  const computer = $derived(
+    file?.kind === 'image' && tagsShown() ? tagNames(tags[file.hash] ?? [], app.locale) : [],
+  );
+
+  // Slideshow: images move on by themselves; videos play to their end, and
+  // one that cannot be played moves on like an image.
+  $effect(() => {
+    if (!playing || !file || loading || (file.kind === 'video' && !failed)) return;
+    const timer = setTimeout(advance, slides.seconds * 1000);
     return () => clearTimeout(timer);
   });
 
@@ -111,7 +229,8 @@
   const touch = { onswipe: (way: number) => step(way, way), ondown: close, ontap: view.toggle };
 
   function onkeydown(e: KeyboardEvent) {
-    if (!box?.checkVisibility() || e.altKey || e.ctrlKey || e.metaKey) return;
+    // (A control in the viewer that has used the arrows keeps them.)
+    if (!box?.checkVisibility() || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey) return;
     if (inOtherDialog(box, e)) return;
     if (e.key === 'Tab') {
       view.wake();
@@ -120,10 +239,12 @@
       return;
     }
     if (e.key === 'Escape') close();
+    else if (file?.kind === 'video' && video && !failed && videoKey(e, video)) view.wake();
     else if (e.key === 'ArrowRight') step(1);
     else if (e.key === 'ArrowLeft') step(-1);
     else if (e.key === ' ' && !onButton(e)) {
-      if (file?.kind === 'video' && video) {
+      // (One that cannot be played has only the slideshow to stop.)
+      if (file?.kind === 'video' && video && !failed) {
         if (video.paused) void video.play();
         else video.pause();
       } else playing = !playing;
@@ -172,7 +293,7 @@
         </span>
       </div>
       <span class="count mono-num">{index! + 1} / {items.length}</span>
-      {#if file.kind === 'image'}
+      {#if file.kind === 'image' || failed}
         <IconButton
           icon={playing ? 'pause' : 'play'}
           label={playing ? t('library.stopSlideshow') : t('library.slideshow')}
@@ -232,14 +353,22 @@
           <video
             bind:this={video}
             use:swipes={touch}
+            use:played
             {src}
             controls={!failed}
             autoplay
             playsinline
             class:hidden={loading}
             class:broken={failed}
+            onloadedmetadata={whileShown(known)}
             onloadeddata={whileShown(() => (loading = false))}
-            onended={whileShown(() => playing && step(1))}
+            ontimeupdate={whileShown(progress)}
+            onvolumechange={whileShown(keepPlaying)}
+            onratechange={whileShown(keepPlaying)}
+            onended={whileShown(() => {
+              noteVideo(file.hash, video!.duration, video!.duration);
+              if (playing) advance();
+            })}
             onerror={whileShown(() => {
               loading = false;
               failed = true;
@@ -264,6 +393,37 @@
     </div>
 
     <div class="under">
+      {#if resumed !== null && file.kind === 'video' && !failed}
+        <div class="resumed" role="status">
+          <span>{t('library.continuedAt', { time: clock(resumed) })}</span>
+          <Button size="sm" icon="restore" onclick={startOver}>{t('library.startOver')}</Button>
+        </div>
+      {/if}
+      {#if playing}
+        <div class="slides">
+          <Segmented
+            label={t('library.slideSpeed')}
+            size="sm"
+            value={slides.seconds}
+            onchange={(seconds) => (slides = { ...slides, seconds })}
+            options={SLIDE_SECONDS.map((s) => ({
+              value: s,
+              label: t('library.seconds', { count: s }),
+            }))}
+          />
+          <Chip
+            label={t('library.shuffle')}
+            active={slides.shuffle}
+            onclick={() => (slides = { ...slides, shuffle: !slides.shuffle })}
+          />
+        </div>
+      {/if}
+      {#if computer.length}
+        <div class="found" role="group" aria-labelledby="found-label">
+          <strong id="found-label">{t('library.foundByComputer')}</strong>
+          <span>{computer.join(', ')}</span>
+        </div>
+      {/if}
       {#if strip.length > 1}
         <div class="strip" role="group" aria-label={item.post.title}>
           {#each strip as s (s.file.path)}
@@ -294,7 +454,10 @@
           </button>
         </div>
       {/if}
-      <footer class="faint">{t('library.keys')}</footer>
+      <footer class="faint">
+        {t('library.keys')}
+        {#if file.kind === 'video'}<br />{t('library.videoKeys')}{/if}
+      </footer>
     </div>
   </div>
 {/if}
@@ -438,6 +601,33 @@
   .next {
     right: 12px;
   }
+  /* What the computer found: to read only. Many, or large letters, scroll. */
+  .found {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 2px 10px;
+    max-height: min(4.8em, 12vh);
+    overflow-y: auto;
+    padding: 8px 14px 0;
+    font-size: var(--fs-sm);
+    text-align: center;
+    overflow-wrap: anywhere;
+  }
+  .slides,
+  .resumed {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 8px 14px;
+    padding: 10px 14px 0;
+    font-size: var(--fs-sm);
+    text-align: center;
+  }
+  .slides :global(.segmented) {
+    min-width: min(240px, 100%);
+  }
   .strip {
     display: flex;
     gap: 6px;
@@ -485,6 +675,15 @@
     padding: 8px 14px 12px;
     text-align: center;
     font-size: var(--fs-xs);
+  }
+  /* A narrow window has not the height for both: the tags are about this
+     picture, the keys can be read in a wider one. */
+  @media (max-width: 640px) {
+    .found ~ footer,
+    .slides ~ footer,
+    .resumed ~ footer {
+      display: none;
+    }
   }
   /* The keys mean nothing on a touch screen. */
   @media (hover: none) {

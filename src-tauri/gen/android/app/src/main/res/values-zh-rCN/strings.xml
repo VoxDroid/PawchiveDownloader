@@ -3,6 +3,7 @@
     <!-- Asked when the web view is too old for the pages (MainActivity). -->
     <string name="webview_title">请更新 %1$s</string>
     <string name="webview_body">Pawchive Downloader 使用 %1$s 显示页面，需要 %2$d 或更高版本。此设备上的版本为 %3$s，应用的部分功能将无法使用。请在 Play 商店中更新后重新打开应用。</string>
+    <string name="webview_too_old">Pawchive Downloader 使用 %1$s 显示页面，需要版本 %2$d 或更高版本。这部手机的版本是 %3$s，无法显示这些页面。请在 Play 商店中更新，然后重新打开应用。</string>
     <string name="webview_update">更新</string>
     <string name="webview_later">以后再说</string>
 </resources>

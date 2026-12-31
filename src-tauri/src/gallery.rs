@@ -12,18 +12,20 @@
 //! never by a path, and only images and videos: a page cannot use it to read
 //! anything else on the computer.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::index::{Details, Index};
 use crate::inside::{self, Media, Piece};
+use crate::library::{download_folders, drive_of, unreachable};
 use crate::pawchive::urls::{qualify, split_service, Site};
 use crate::store::records::HistoryEntry;
-use crate::store::KnownFile;
+use crate::store::{KnownFile, Store};
 
 const IMAGES: &[&str] = &["png", "jpg", "jpeg", "jfif", "gif", "webp", "bmp", "avif"];
 const VIDEOS: &[&str] = &["mp4", "m4v", "webm", "mov", "mkv", "ogv"];
@@ -38,7 +40,7 @@ const CHUNK: u64 = 4 * 1024 * 1024;
 /// Thumbnails sit on the app's dark grey where an image is transparent.
 const BACKDROP: [u8; 3] = [24, 27, 34];
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum MediaKind {
     Image,
@@ -56,7 +58,7 @@ pub fn kind_of(path: &Path) -> Option<MediaKind> {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MediaFile {
     pub hash: String,
@@ -70,7 +72,7 @@ pub struct MediaFile {
     pub archive: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MediaPost {
     /// `service:creator:post`.
@@ -92,7 +94,7 @@ pub struct MediaPost {
     pub files: Vec<MediaFile>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MediaCreator {
     /// `service:creator`.
@@ -108,7 +110,7 @@ pub struct MediaCreator {
     pub at: i64,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Gallery {
     /// Most recently added first.
@@ -120,9 +122,21 @@ pub struct Gallery {
     pub bytes: u64,
     /// Recorded images and videos that are no longer on disk.
     pub missing: u32,
+    /// Folders of files that cannot be reached: a drive that is not there.
+    pub unreachable: Vec<String>,
+    /// The folders held more than the app looks through.
+    pub cut: bool,
+    /// Changes when anything else here does.
+    pub revision: String,
+    /// Where the missing files were.
+    #[serde(skip)]
+    pub lost: Vec<String>,
     /// Files found in the folders: their ids and where they are, for serving.
     #[serde(skip)]
     pub found: Vec<(String, Media)>,
+    /// What the look at the folders gave for each file.
+    #[serde(skip)]
+    pub sizes: Sizes,
     /// The texts of its posts, by the posts' keys, for the search.
     #[serde(skip)]
     pub texts: Vec<(String, Found)>,
@@ -190,11 +204,15 @@ const SCAN_DEPTH: usize = 12;
 const SCAN_ENTRIES: usize = 500_000;
 
 /// What the download folders hold.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct Look {
     pub media: Vec<Found>,
     pub archives: Vec<Found>,
     pub texts: Vec<Found>,
+    /// There was more than a look goes through.
+    pub cut: bool,
+    /// Folders that are there and could not be read.
+    pub unread: Vec<PathBuf>,
 }
 
 impl Look {
@@ -242,6 +260,35 @@ impl Look {
 }
 
 impl Look {
+    /// Looks again at these folders only, in place of what was found in them
+    /// before: where a download has saved. Blocking.
+    pub fn again(&mut self, folders: Vec<PathBuf>) {
+        let inside: HashSet<String> = folders.iter().map(|f| fold_path(f)).collect();
+        let below = |path: &Path| {
+            let path = fold_path(path);
+            let mut at = path.as_str();
+            while let Some((folder, _)) = at.rsplit_once('/') {
+                if inside.contains(folder) {
+                    return true;
+                }
+                at = folder;
+            }
+            false
+        };
+        let stays = |f: &Found| !below(&f.path);
+        self.media.retain(stays);
+        self.archives.retain(stays);
+        self.texts.retain(stays);
+        self.unread
+            .retain(|folder| !inside.contains(&fold_path(folder)) && !below(folder));
+        let new = look(&roots(folders));
+        self.unread.extend(new.unread);
+        self.media.extend(new.media);
+        self.archives.extend(new.archives);
+        self.texts.extend(new.texts);
+        self.cut |= new.cut;
+    }
+
     /// Whose the files are that the library has no record of, by their names.
     pub fn own(&mut self, files: &[(KnownFile, i64)], owner: impl Fn(&Path) -> Option<String>) {
         let recorded = files.iter().map(|(f, _)| fold_path(Path::new(&f.path)));
@@ -262,20 +309,30 @@ impl Look {
 /// Sizes of the files, as the look at the folders gave them: to ask for each
 /// again would take minutes in a large library. One from elsewhere is asked
 /// for; None when it is gone.
-pub struct Sizes(HashMap<String, u64>);
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Sizes(HashMap<String, (u64, i64)>);
 
 impl Sizes {
     pub fn of(look: &Look) -> Self {
         let files = look.media.iter().filter(|f| f.piece.is_none());
-        Self(files.map(|f| (fold_path(&f.path), f.size)).collect())
+        Self(
+            files
+                .map(|f| (fold_path(&f.path), (f.size, f.modified)))
+                .collect(),
+        )
     }
 
     pub fn get(&self, path: &Path) -> Option<u64> {
-        let known = self.0.get(&fold_path(path)).copied();
-        known.or_else(|| {
+        let known = self.0.get(&fold_path(path));
+        known.map(|(size, _)| *size).or_else(|| {
             let meta = std::fs::metadata(path).ok()?;
             meta.is_file().then_some(meta.len())
         })
+    }
+
+    /// The last change of a file in the folders, epoch ms.
+    pub fn changed(&self, path: &Path) -> Option<i64> {
+        self.0.get(&fold_path(path)).map(|(_, modified)| *modified)
     }
 }
 
@@ -300,11 +357,19 @@ fn look_within(roots: &[PathBuf], mut budget: usize) -> Look {
             if !visited.insert(fold_path(&dir)) {
                 continue;
             }
-            let Ok(entries) = std::fs::read_dir(&dir) else {
-                continue;
+            let entries = match std::fs::read_dir(&dir) {
+                Ok(entries) => entries,
+                Err(e) => {
+                    // (One deleted since it was listed holds nothing.)
+                    if e.kind() != std::io::ErrorKind::NotFound {
+                        out.unread.push(dir);
+                    }
+                    continue;
+                }
             };
             for entry in entries.flatten() {
                 if budget == 0 {
+                    out.cut = true;
                     return out;
                 }
                 budget -= 1;
@@ -315,7 +380,7 @@ fn look_within(roots: &[PathBuf], mut budget: usize) -> Look {
                 let kind = entry.file_type().ok();
                 let path = entry.path();
                 if kind.is_some_and(|k| k.is_dir()) {
-                    if depth < SCAN_DEPTH {
+                    if depth < SCAN_DEPTH && !of_the_system(&path) {
                         stack.push((path, depth + 1));
                     }
                 } else if kind.is_some_and(|k| k.is_file()) {
@@ -347,6 +412,19 @@ fn look_within(roots: &[PathBuf], mut budget: usize) -> Look {
         }
     }
     out
+}
+
+/// A folder of the system's own, which the app may not read and never saves
+/// in. A download folder that is a whole drive has some.
+fn of_the_system(folder: &Path) -> bool {
+    let name = name_of(folder).to_ascii_lowercase();
+    match name.as_str() {
+        "system volume information" | "$recycle.bin" | "lost+found" => true,
+        "data" | "obb" => folder
+            .parent()
+            .is_some_and(|p| name_of(p).eq_ignore_ascii_case("android")),
+        _ => false,
+    }
 }
 
 /// A path as a comparable string: one kind of slash, and any case where the
@@ -624,6 +702,7 @@ pub fn build_with(
         };
         let Some(size) = size_of(path) else {
             gallery.missing += 1;
+            gallery.lost.push(f.path.clone());
             continue;
         };
         let parent = path.parent();
@@ -876,7 +955,8 @@ pub fn build_with(
     let mut creators: BTreeMap<String, MediaCreator> = BTreeMap::new();
     let mut posts: Vec<MediaPost> = posts.into_values().collect();
     for post in &mut posts {
-        post.files.sort_by(|a, b| natural(&a.name, &b.name));
+        // (One key for each file: one for every comparison took long.)
+        post.files.sort_by_cached_key(|f| natural(&f.name));
         let c = creators
             .entry(post.creator_key.clone())
             .or_insert_with(|| MediaCreator {
@@ -909,6 +989,99 @@ pub fn build_with(
     gallery
 }
 
+/// The folders the Library looks in: the download folder, and the folders of
+/// past downloads (an earlier download folder, say), for what the library does
+/// not know.
+pub fn folders(history: &[HistoryEntry], download_dir: &str) -> Vec<PathBuf> {
+    let mut candidates = vec![PathBuf::from(download_dir)];
+    candidates.extend(
+        history
+            .iter()
+            .filter(|h| !h.folder.is_empty())
+            .map(|h| PathBuf::from(&h.folder)),
+    );
+    seam!("gallery", candidates[0].display());
+    roots(candidates)
+}
+
+/// What the Library holds: what is recorded and what is in the download
+/// folders, with the pictures in archives. Blocking.
+pub fn of_library(store: &Store, download_dir: String) -> Gallery {
+    let history = store.list_history();
+    let look = look(&folders(&history, &download_dir));
+    of_look(store, &download_dir, &history, look)
+}
+
+/// `of_library`, of a look at the folders that was taken already. Blocking.
+pub fn of_look(
+    store: &Store,
+    download_dir: &str,
+    history: &[HistoryEntry],
+    mut look: Look,
+) -> Gallery {
+    let files = store.list_known_files_with_time();
+    let known: Vec<(String, String, String)> = store
+        .list_watch()
+        .into_iter()
+        .map(|w| (w.service, w.creator_id, w.name))
+        .collect();
+    let archives = look.archives.iter().map(|a| fold_path(&a.path));
+    let archives: HashSet<String> = archives.collect();
+    look.open_archives(&store.index);
+    let sizes = Sizes::of(&look);
+    look.own(&files, store.owners());
+    let found = (&look.media[..], &look.texts[..]);
+    // (A file on a drive that is not there is not asked for: a share that is
+    // gone can take a long while to say so, each time.)
+    let drives: RefCell<HashMap<PathBuf, bool>> = Default::default();
+    let away = |path: &Path| {
+        drive_of(path).is_some_and(|drive| {
+            let mut drives = drives.borrow_mut();
+            let known = drives.entry(drive);
+            *known.or_insert_with_key(|d| std::fs::metadata(d).is_err())
+        })
+    };
+    let size_of = |p: &Path| {
+        sizes
+            .0
+            .get(&fold_path(p))
+            .map(|(size, _)| *size)
+            .or_else(|| if away(p) { None } else { sizes.get(p) })
+    };
+    let mut gallery = build_with(&files, history, &known, found, size_of);
+    name_posts(&mut gallery, &store.index.details());
+    let mut ours = download_folders(store, download_dir);
+    // (Each download into a chosen folder names it again.)
+    ours.sort();
+    ours.dedup();
+    let mut lost: BTreeSet<PathBuf> = gallery.lost.iter().map(PathBuf::from).collect();
+    // A comic or ZIP that is gone is not listed as lost: it is no picture.
+    let records = files.iter().map(|(f, _)| Path::new(&f.path));
+    let gone = records.filter(|p| inside::is_archive(p) && !archives.contains(&fold_path(p)));
+    lost.extend(gone.map(Path::to_path_buf));
+    // Folders that downloads saved in and that are not there now: what else
+    // was in them is not known. (One that was only deleted is not named: what
+    // it was in can still be read.)
+    let saved_in = history.iter().filter(|h| !h.folder.is_empty());
+    let saved_in: BTreeSet<&Path> = saved_in.map(|h| Path::new(&h.folder)).collect();
+    let not_there = saved_in.into_iter().filter(|f| away(f) || !f.is_dir());
+    lost.extend(not_there.map(|f| f.join("any")));
+    // (Of a drive that is not there nothing is known, so it is asked for too.)
+    let usual = Path::new(download_dir).join("any");
+    if away(&usual) {
+        lost.insert(usual);
+    }
+    gallery.unreachable = unreachable(lost.iter().map(PathBuf::as_path), &ours);
+    let unread = look.unread.iter();
+    let unread = unread.map(|f| f.to_string_lossy().into_owned());
+    gallery.unreachable.extend(unread);
+    gallery.unreachable.sort();
+    gallery.unreachable.dedup();
+    gallery.cut = look.cut;
+    gallery.sizes = sizes;
+    gallery
+}
+
 /// Gives posts the titles and days of the site, where they are known: a folder
 /// cannot be called everything a post is.
 pub fn name_posts(gallery: &mut Gallery, details: &HashMap<String, Details>) {
@@ -923,30 +1096,28 @@ pub fn name_posts(gallery: &mut Gallery, details: &HashMap<String, Details>) {
     }
 }
 
-/// "2.png" before "10.png", as people number files.
-fn natural(a: &str, b: &str) -> std::cmp::Ordering {
-    fn key(s: &str) -> Vec<(String, u64)> {
-        let mut out = vec![];
-        let mut text = String::new();
-        let mut digits = String::new();
-        for ch in s.to_lowercase().chars() {
-            if ch.is_ascii_digit() {
-                digits.push(ch);
-            } else {
-                if !digits.is_empty() {
-                    out.push((
-                        std::mem::take(&mut text),
-                        digits.parse().unwrap_or(u64::MAX),
-                    ));
-                    digits.clear();
-                }
-                text.push(ch);
+/// What names are sorted by, so that "2.png" comes before "10.png", as people
+/// number files.
+fn natural(name: &str) -> Vec<(String, u64)> {
+    let mut out = vec![];
+    let mut text = String::new();
+    let mut digits = String::new();
+    for ch in name.to_lowercase().chars() {
+        if ch.is_ascii_digit() {
+            digits.push(ch);
+        } else {
+            if !digits.is_empty() {
+                out.push((
+                    std::mem::take(&mut text),
+                    digits.parse().unwrap_or(u64::MAX),
+                ));
+                digits.clear();
             }
+            text.push(ch);
         }
-        out.push((text, digits.parse().unwrap_or(0)));
-        out
     }
-    key(a).cmp(&key(b))
+    out.push((text, digits.parse().unwrap_or(0)));
+    out
 }
 
 // ------------------------------------------------------------------ serving
@@ -1230,8 +1401,11 @@ pub fn make_thumbnail(src: &Media, dest: &Path) -> Result<(), String> {
     }
 }
 
-fn shrink(src: impl std::io::BufRead + Seek, dest: &Path) -> Result<(), String> {
-    use image::{metadata::Orientation, ImageDecoder};
+/// A decoder for a picture, within the memory a picture may take.
+pub(crate) fn decoder<'a>(
+    src: impl std::io::BufRead + Seek + 'a,
+) -> Result<impl image::ImageDecoder + 'a, String> {
+    use image::ImageDecoder;
     const MOST_MEMORY: u64 = 512 * 1024 * 1024;
     let mut reader = image::ImageReader::new(src)
         .with_guessed_format()
@@ -1242,14 +1416,27 @@ fn shrink(src: impl std::io::BufRead + Seek, dest: &Path) -> Result<(), String> 
     let mut limits = image::Limits::default();
     limits.max_alloc = Some(MOST_MEMORY);
     reader.limits(limits);
-    let mut decoder = reader.into_decoder().map_err(|e| e.to_string())?;
+    let decoder = reader.into_decoder().map_err(|e| e.to_string())?;
     if decoder.total_bytes() > MOST_MEMORY {
         return Err("too large".into());
     }
+    Ok(decoder)
+}
+
+/// The picture, standing as it was taken.
+pub(crate) fn upright(
+    mut decoder: impl image::ImageDecoder,
+) -> Result<image::DynamicImage, String> {
+    use image::metadata::Orientation;
     // A camera writes how it was held beside the picture.
     let way = decoder.orientation().unwrap_or(Orientation::NoTransforms);
     let mut image = image::DynamicImage::from_decoder(decoder).map_err(|e| e.to_string())?;
     image.apply_orientation(way);
+    Ok(image)
+}
+
+fn shrink(src: impl std::io::BufRead + Seek, dest: &Path) -> Result<(), String> {
+    let image = upright(decoder(src)?)?;
     let small = image.thumbnail(THUMB_SIZE, THUMB_SIZE).to_rgba8();
     let mut rgb = image::RgbImage::new(small.width(), small.height());
     for (x, y, p) in small.enumerate_pixels() {
@@ -1314,6 +1501,130 @@ pub mod tests {
             post: post.into(),
             path: path.to_string_lossy().into_owned(),
         }
+    }
+
+    #[test]
+    fn a_drive_that_is_not_there_is_named() {
+        let away = if cfg!(windows) {
+            let gone = |l: &char| std::fs::metadata(format!("{l}:\\")).is_err();
+            format!("{}:\\pdl", ('D'..='Z').rev().find(gone).unwrap())
+        } else {
+            "/mnt/pdl-not-there/pdl".to_string()
+        };
+        let store = Store::in_memory();
+        let file = Path::new(&away).join("a.png");
+        store
+            .record_file("h1", "patreon:7:1", &file.to_string_lossy(), 1)
+            .unwrap();
+        let gallery = of_library(&store, away.clone());
+        assert_eq!(gallery.missing, 1);
+        assert_eq!(gallery.unreachable, [away]);
+    }
+
+    #[test]
+    fn a_folder_that_is_gone_is_named_also_without_a_loose_file_in_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let usual = dir.path().join("dl");
+        std::fs::create_dir_all(&usual).unwrap();
+        let text = |p: &Path| p.to_string_lossy().into_owned();
+        // A folder chosen for a creator, and not there now.
+        let own = dir.path().join("comics");
+        let saved = |folder: &Path| {
+            let mut entry = HistoryEntry::sample("h", 1);
+            entry.asked.download_dir = Some(text(&own));
+            entry.folder = text(folder);
+            entry
+        };
+        let unreachable = |store: &Store| of_library(store, text(&usual)).unreachable;
+        // It held only a comic, which is no picture the Library counts.
+        let store = Store::in_memory();
+        store.add_history(&saved(&own.join("A (patreon)"))).unwrap();
+        let comic = own.join("A (patreon)/set.cbz");
+        store
+            .record_file("h1", "patreon:7:1", &text(&comic), 1)
+            .unwrap();
+        assert_eq!(unreachable(&store), [text(&own)]);
+        // Only files the library has no record of.
+        let store = Store::in_memory();
+        store.add_history(&saved(&own.join("A (patreon)"))).unwrap();
+        assert_eq!(unreachable(&store), [text(&own)]);
+        // There again, and the folder in it only deleted: nothing is out of reach.
+        std::fs::create_dir_all(&own).unwrap();
+        assert!(unreachable(&store).is_empty());
+        // The same for one deleted from the usual download folder.
+        let store = Store::in_memory();
+        let mut entry = saved(&usual.join("B (patreon)"));
+        entry.asked.download_dir = None;
+        store.add_history(&entry).unwrap();
+        assert!(unreachable(&store).is_empty());
+    }
+
+    #[test]
+    fn a_comic_on_a_drive_that_is_not_there_names_it() {
+        let away = if cfg!(windows) {
+            let gone = |l: &char| std::fs::metadata(format!("{l}:\\")).is_err();
+            format!("{}:\\", ('D'..='Z').rev().find(gone).unwrap())
+        } else {
+            "/mnt/pdl-not-there".to_string()
+        };
+        let dir = tempfile::tempdir().unwrap();
+        // No History says where downloads went: the record alone does.
+        let store = Store::in_memory();
+        let comic = Path::new(&away).join("comics/set.zip");
+        store
+            .record_file("h1", "patreon:7:1", &comic.to_string_lossy(), 1)
+            .unwrap();
+        let gallery = of_library(&store, dir.path().to_string_lossy().into_owned());
+        assert_eq!(gallery.unreachable.len(), 1);
+        assert_eq!(Path::new(&gallery.unreachable[0]), Path::new(&away));
+    }
+
+    #[test]
+    fn folders_that_cannot_be_read_are_noted_and_named() {
+        let dir = tempfile::tempdir().unwrap();
+        // (A file in place of a folder cannot be read as one, on every system;
+        // one that is not there at all holds nothing.)
+        let closed = dir.path().join("closed");
+        std::fs::write(&closed, "x").unwrap();
+        let mut seen = look(&[closed.clone(), dir.path().join("none")]);
+        assert_eq!(seen.unread, std::slice::from_ref(&closed));
+        // A download elsewhere leaves it noted; one in it, or in the folder it
+        // is in, looks again.
+        seen.again(vec![dir.path().join("other")]);
+        assert_eq!(seen.unread, std::slice::from_ref(&closed));
+        let gallery = of_look(&Store::in_memory(), "", &[], seen.clone());
+        assert_eq!(gallery.unreachable, [closed.to_string_lossy()]);
+        let mut under = seen.clone();
+        under.again(vec![dir.path().to_path_buf()]);
+        assert!(under.unread.is_empty());
+        std::fs::remove_file(&closed).unwrap();
+        std::fs::create_dir(&closed).unwrap();
+        seen.again(vec![closed]);
+        assert!(seen.unread.is_empty());
+    }
+
+    #[test]
+    fn the_systems_own_folders_are_not_looked_into() {
+        let dir = tempfile::tempdir().unwrap();
+        let own = [
+            "System Volume Information",
+            "$RECYCLE.BIN",
+            "lost+found",
+            "Android/data",
+            "Android/obb",
+        ];
+        for folder in own.iter().chain(&["data", "Android/media"]) {
+            let folder = dir.path().join(folder);
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(folder.join("a.png"), "a").unwrap();
+        }
+        let found = scan(&[dir.path().to_path_buf()]);
+        let mut found: Vec<&Path> = found
+            .iter()
+            .map(|f| f.path.parent().unwrap().strip_prefix(dir.path()).unwrap())
+            .collect();
+        found.sort();
+        assert_eq!(found, [Path::new("Android/media"), Path::new("data")]);
     }
 
     #[test]
@@ -2022,7 +2333,7 @@ pub mod tests {
             "99999999999999999999999.png",
             "3.png",
         ];
-        names.sort_by(|a, b| natural(a, b));
+        names.sort_by_cached_key(|name| natural(name));
         assert_eq!(
             names,
             [
@@ -2457,6 +2768,71 @@ mod timing {
                     std::fs::write(root.join("gallery.json"), text).unwrap();
                 }
             }
+        }
+    }
+
+    /// Not a test: what listing a library of 50,000 files costs, half of them
+    /// recorded. LIBRARY_AT is a folder for them, kept for the next time.
+    /// `cargo test --release --lib listing_speed -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn listing_speed() {
+        let root = PathBuf::from(std::env::var("LIBRARY_AT").unwrap());
+        let files = root.join("files");
+        let store = Store::open(&root.join("library.db")).unwrap();
+        let new = !files.exists();
+        for post in 0..2_500 {
+            let creator = post % 100;
+            let folder = files.join(format!(
+                "Pawchive/Creator {creator} (patreon)/2026-{:02}-{:02} Post number {post} [{post}]",
+                post % 12 + 1,
+                post % 28 + 1
+            ));
+            if !new {
+                continue;
+            }
+            std::fs::create_dir_all(&folder).unwrap();
+            for n in 0..20 {
+                let path = folder.join(format!("{n:02}_picture.jpg"));
+                std::fs::write(&path, b"x").unwrap();
+                if post % 2 == 0 {
+                    let hash = format!("{:064x}", post * 100 + n);
+                    let key = format!("patreon:{creator}:{post}");
+                    let at = 1_700_000_000_000;
+                    store
+                        .record_file(&hash, &key, &path.to_string_lossy(), at)
+                        .unwrap();
+                }
+            }
+        }
+        let listing = crate::listing::Listing::new(&root);
+        let folder = files.to_string_lossy().into_owned();
+        let one = files.join("Pawchive/Creator 1 (patreon)/2026-02-02 Post number 1 [1]");
+        for round in 0..3 {
+            let t = std::time::Instant::now();
+            let found = look(&roots(vec![files.clone()]));
+            println!("round {round}: look at the folders {:?}", t.elapsed());
+            drop(found);
+            let t = std::time::Instant::now();
+            let gallery = listing.now(&store, &folder, None);
+            println!(
+                "round {round}: the whole listing, and kept {:?}",
+                t.elapsed()
+            );
+            let t = std::time::Instant::now();
+            listing.now(&store, &folder, Some(vec![one.clone()]));
+            println!("round {round}: after a download {:?}", t.elapsed());
+            let t = std::time::Instant::now();
+            let kept = listing.kept().unwrap();
+            println!("round {round}: the kept one read {:?}", t.elapsed());
+            let t = std::time::Instant::now();
+            let text = serde_json::to_string(&kept).unwrap();
+            println!(
+                "round {round}: to the window {:?}, {} files, {} MB",
+                t.elapsed(),
+                gallery.images + gallery.videos,
+                text.len() / 1_000_000
+            );
         }
     }
 

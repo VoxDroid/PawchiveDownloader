@@ -1,12 +1,14 @@
 <script lang="ts">
   import FailedHelp from './FailedHelp.svelte';
-  import { describeError } from '../../ui/state/errors';
+  import FilesDialog from './FilesDialog.svelte';
+  import { describeError, describeUnshown } from '../../ui/state/errors';
   import { onMount } from 'svelte';
   import { flip } from 'svelte/animate';
   import { slide } from 'svelte/transition';
   import { cubicOut } from 'svelte/easing';
-  import { api } from '../../lib/api';
+  import { api, openUrl } from '../../lib/api';
   import { BIG_DOWNLOAD, SUPPORT_PROMPT_AFTER } from '../../lib/links';
+  import { failureKind } from '../../lib/failures';
   import type { ItemView, JobAction, WhenDone } from '../../lib/types';
   import { saveTextFile, stamp } from '../../lib/files';
   import { pageUrls } from '../../lib/urls';
@@ -15,6 +17,9 @@
   import { go } from '../../ui/state/router.svelte';
   import { toast } from '../../ui/state/toasts.svelte';
   import Button from '../../ui/components/Button.svelte';
+  import Checkbox from '../../ui/components/Checkbox.svelte';
+  import Dialog from '../../ui/components/Dialog.svelte';
+  import TextInput from '../../ui/components/TextInput.svelte';
   import Empty from '../../ui/components/Empty.svelte';
   import Icon from '../../ui/components/Icon.svelte';
   import IconButton from '../../ui/components/IconButton.svelte';
@@ -35,6 +40,14 @@
   let detailError = $state<string | null>(null);
   let exporting = $state(false);
   let clearing = $state(false);
+  /** The link whose files are on show. */
+  let filesOf = $state<{ jobId: string; itemId: string; label: string } | null>(null);
+  /** The locked link or archive a password is typed for. */
+  let locked = $state<{ jobId: string; itemId: string; archive: boolean } | null>(null);
+  let remember = $state(false);
+  let password = $state('');
+  let wrong = $state<string | null>(null);
+  let unlocking = $state(false);
   // Hundreds of jobs at once would make the page slow; the rest is one button away.
   let limit = $state(60);
 
@@ -79,14 +92,14 @@
     }
   }
 
-  // Refresh the open job's items while it runs.
+  // Refresh the open job's items while it runs, or one of them is unpacked.
   $effect(() => {
     const id = openId;
     if (!id) return;
     void loadItems(id);
     const timer = setInterval(() => {
       const job = app.jobs.find((j) => j.id === id);
-      if (job && isLive(job.status)) void loadItems(id);
+      if (job && (isLive(job.status) || detail?.some((i) => i.unpacking))) void loadItems(id);
     }, 700);
     return () => clearInterval(timer);
   });
@@ -124,6 +137,53 @@
     }
   }
 
+  function askPassword(jobId: string, itemId: string, archive = false) {
+    [password, wrong, remember] = ['', null, false];
+    locked = { jobId, itemId, archive };
+  }
+
+  async function unlock() {
+    if (!locked || !password) return;
+    unlocking = true;
+    try {
+      if (locked.archive) await unpack(locked.jobId, locked.itemId, password, remember);
+      else await api.unlockItem(locked.jobId, locked.itemId, password);
+      locked = null;
+      password = '';
+    } catch (e) {
+      wrong = describeError(e);
+    } finally {
+      unlocking = false;
+    }
+  }
+
+  /** Unpacks what is left packed; the list shows how far it is. */
+  async function unpack(jobId: string, itemId: string, typed: string | null, keep: boolean) {
+    await api.unpackItem(jobId, itemId, typed, keep);
+    await loadItems(jobId);
+  }
+
+  const unpackAgain = (jobId: string, itemId: string) =>
+    unpack(jobId, itemId, null, false).catch((e) => toast(describeError(e), 'error'));
+
+  const stopUnpacking = (jobId: string, itemId: string) =>
+    api.stopUnpacking(jobId, itemId).catch((e) => toast(describeError(e), 'error'));
+
+  const needsPassword = (item: ItemView) =>
+    item.left?.why === 'locked' || item.left?.why === 'wrongPassword';
+
+  /** What an item says under its name. */
+  function note(item: ItemView): string {
+    if (item.skipReason) return t(`skip.${item.skipReason}`);
+    if (item.left && !item.unpacking) {
+      return t(`left.${item.left.why}`, { part: item.left.part ?? '' });
+    }
+    const files = item.files
+      ? t('downloads.filesDone', { done: item.files.done, total: item.files.total })
+      : '';
+    return item.error ? [describeError(item.error), files].filter(Boolean).join(' / ') : files;
+  }
+
   /** Writes every failed item (post link, file, error) to a text file. */
   async function exportFailed() {
     exporting = true;
@@ -132,7 +192,11 @@
       for (const job of app.jobs.filter((j) => j.stats.failed > 0)) {
         const items = await api.jobItems(job.id);
         for (const item of items.filter((i) => i.status === 'failed')) {
-          const post = pageUrls.post(item.service, item.creatorId, item.postId);
+          // (A shared link downloaded by itself is of no post.)
+          const post =
+            item.service === 'link'
+              ? item.link
+              : pageUrls.post(item.service, item.creatorId, item.postId);
           lines.push([post, item.label, item.error ?? ''].join('\t'));
         }
       }
@@ -160,13 +224,19 @@
 
   async function showFile(path: string | null) {
     if (!path) return;
-    const found = await api.revealPath(path).catch(() => false);
-    if (!found) toast(t('downloads.fileMissing'), 'warning');
+    const lost = t('downloads.fileMissing');
+    try {
+      if (!(await api.revealPath(path))) toast(lost, 'warning');
+    } catch (e) {
+      toast(describeUnshown(e, lost), 'warning');
+    }
   }
 
   async function openFolder(path: string) {
     await api.ensureDir(path).catch(() => undefined);
-    await api.openPath(path).catch(() => toast(t('history.folderMissing'), 'warning'));
+    await api
+      .openPath(path)
+      .catch((e) => toast(describeUnshown(e, t('history.folderMissing')), 'warning'));
   }
 
   // One line of thanks, below the list, after a download that was really big
@@ -256,8 +326,13 @@
         options={[
           { value: 'nothing', label: t('whenDone.nothing') },
           { value: 'quit', label: t('whenDone.quit') },
-          { value: 'sleep', label: t('whenDone.sleep') },
-          { value: 'shutdown', label: t('whenDone.shutdown') },
+          // A Linux without systemd cannot do either.
+          ...(app.info?.powerControl === false
+            ? []
+            : [
+                { value: 'sleep' as const, label: t('whenDone.sleep') },
+                { value: 'shutdown' as const, label: t('whenDone.shutdown') },
+              ]),
         ]}
       />
     </label>
@@ -364,19 +439,17 @@
                   >
                     <VirtualList {items} rowHeight={48} key={(i) => i.id}>
                       {#snippet row(item)}
-                        <div class="item {item.status}">
+                        <div class="item {item.status}" class:packed={item.left && !item.unpacking}>
                           <Icon name={ITEM_ICON[item.status]} />
                           <div class="item-main">
                             <span class="truncate" data-tip={item.path}>{item.label}</span>
-                            {#if item.error || item.skipReason}
-                              <span class="item-note truncate" data-tip={item.error}>
-                                {item.skipReason
-                                  ? t(`skip.${item.skipReason}`)
-                                  : describeError(item.error)}
+                            {#if note(item)}
+                              <span class="item-note truncate" data-tip={note(item)}>
+                                {note(item)}
                               </span>
                             {/if}
                           </div>
-                          {#if item.status === 'active' && item.totalBytes > 0}
+                          {#if (item.status === 'active' || item.unpacking) && item.totalBytes > 0}
                             <span
                               class="item-bar"
                               style={`--p:${Math.min(1, item.bytes / item.totalBytes)}`}
@@ -386,7 +459,7 @@
                           {/if}
                           <span class="mono-num faint">
                             {item.bytes > 0
-                              ? item.status === 'active' && item.totalBytes > 0
+                              ? (item.status === 'active' || item.unpacking) && item.totalBytes > 0
                                 ? `${fmt.bytes(item.bytes)} / ${fmt.bytes(item.totalBytes)}`
                                 : fmt.bytes(item.bytes)
                               : ''}
@@ -394,13 +467,66 @@
                           {#if item.building}<span class="tag building">
                               {t('downloads.building')}
                             </span>{/if}
+                          {#if item.unpacking}
+                            <span class="tag building">{t('downloads.unpacking')}</span>
+                            <IconButton
+                              size="sm"
+                              icon="stop"
+                              label={t('downloads.stopUnpacking')}
+                              tipSide="left"
+                              onclick={() => stopUnpacking(job.id, item.id)}
+                            />
+                          {:else if needsPassword(item)}
+                            <IconButton
+                              size="sm"
+                              icon="lock"
+                              label={t('downloads.enterPassword')}
+                              tipSide="left"
+                              onclick={() => askPassword(job.id, item.id, true)}
+                            />
+                          {:else if item.left}
+                            <IconButton
+                              size="sm"
+                              icon="archive"
+                              label={t('downloads.unpack')}
+                              tipSide="left"
+                              onclick={() => unpackAgain(job.id, item.id)}
+                            />
+                          {/if}
                           {#if item.fallback}<span
                               class="tag"
                               data-tip={t('downloads.fallbackHint')}
                             >
                               {t('file.preview')}
                             </span>{/if}
-                          {#if item.status === 'done'}
+                          {#if item.files}
+                            <IconButton
+                              size="sm"
+                              icon="list"
+                              label={t('downloads.files')}
+                              tipSide="left"
+                              onclick={() =>
+                                (filesOf = { jobId: job.id, itemId: item.id, label: item.label })}
+                            />
+                          {/if}
+                          {#if item.status === 'failed' && failureKind(item.error ?? '') === 'password'}
+                            <IconButton
+                              size="sm"
+                              icon="lock"
+                              label={t('downloads.enterPassword')}
+                              tipSide="left"
+                              onclick={() => askPassword(job.id, item.id)}
+                            />
+                          {/if}
+                          {#if item.kind === 'browser' || item.skipReason === 'browser'}
+                            <IconButton
+                              size="sm"
+                              icon="external"
+                              label={t('link.openBrowser')}
+                              tipSide="left"
+                              onclick={() => openUrl(item.link!)}
+                            />
+                          {:else if item.status === 'done'}
                             <IconButton
                               size="sm"
                               icon="folderOpen"
@@ -453,6 +579,39 @@
     {/if}
   </div>
 {/if}
+
+<FilesDialog of={filesOf} onclose={() => (filesOf = null)} />
+
+<Dialog
+  open={locked !== null}
+  title={t('downloads.enterPassword')}
+  confirmLabel={t(locked?.archive ? 'downloads.unpackConfirm' : 'share.unlock')}
+  busy={unlocking}
+  onconfirm={unlock}
+  oncancel={() => (locked = null)}
+>
+  <form
+    onsubmit={(e) => {
+      e.preventDefault();
+      void unlock();
+    }}
+  >
+    <TextInput
+      type="password"
+      label={t('post.password')}
+      placeholder={t('post.password')}
+      focus
+      bind:value={password}
+    />
+  </form>
+  {#if wrong}<p class="wrong" role="alert">{wrong}</p>{/if}
+  {#if locked?.archive}
+    <p><Checkbox bind:checked={remember}>{t('downloads.rememberPassword')}</Checkbox></p>
+    <p class="muted">{t('downloads.passwordSaved')}</p>
+  {:else}
+    <p>{t('share.passwordKept')}</p>
+  {/if}
+</Dialog>
 
 {#if showSupport && big}
   <div class="support"><SupportCard files={big} ondismiss={dismissSupport} /></div>
@@ -545,6 +704,12 @@
     color: var(--text-faint);
   }
   .failed .item-note {
+    color: var(--danger);
+  }
+  .packed .item-note {
+    color: var(--warning);
+  }
+  .wrong {
     color: var(--danger);
   }
   .load-error {

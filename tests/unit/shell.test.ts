@@ -82,6 +82,9 @@ describe('starting the app', () => {
     tell('settings', { ...settings, language: 'de' });
     tell('queue', { hold: 'x' });
     tell('watch', { newCount: 9, checking: true });
+    tell('lists', null);
+    tell('lists', null);
+    expect(app.listsChanged).toBe(2);
     tell('log', { message: 'm' });
     tell('open-links', 'https://pawchive.pw/a');
     expect(app.jobs).toHaveLength(1);
@@ -561,5 +564,169 @@ describe('small pieces', () => {
     expect(watching.disconnect).toHaveBeenCalled();
     vi.stubGlobal('ResizeObserver', undefined);
     fitText(bar).destroy();
+  });
+});
+
+describe('new versions, Macs and high contrast', () => {
+  it('takes what the app found while it ran, and no failed look', async () => {
+    const { app } = await start();
+    heard.get('update')!({ latest: '9.0.0', available: true, error: null } as never);
+    expect(app.update).toMatchObject({ latest: '9.0.0' });
+    heard.get('update')!({ available: false, error: 'offline' } as never);
+    expect(app.update).toMatchObject({ latest: '9.0.0' });
+  });
+
+  it('speaks of the menu bar and Cmd on a Mac, and of Ctrl elsewhere', async () => {
+    const elsewhere = await start();
+    expect(elsewhere.shortcut('B')).toBe('Ctrl+B');
+    expect(elsewhere.t('settings.search')).toContain('Ctrl+F');
+    platform = 'macos';
+    const mac = await start();
+    expect(mac.isMac()).toBe(true);
+    expect(mac.shortcut('B')).toBe('⌘B');
+    expect(mac.t('settings.search')).toContain('⌘F');
+    expect(mac.t('settings.closeToTray')).toContain('menu bar');
+    expect(mac.t('common.retry')).toBe(elsewhere.t('common.retry'));
+    // German calls the key Strg.
+    mac.app.locale = 'de';
+    expect(mac.t('settings.search')).toContain('⌘F');
+  });
+
+  it('turns to black or white for high contrast, whatever look or theme', async () => {
+    const { app, themeAttributes, activeLook } = await start();
+    app.settings.highContrast = true;
+    app.settings.look = 'sketchbook';
+    expect(activeLook()).toBe('standard');
+    app.settings.theme = 'ocean' as never;
+    expect(themeAttributes()).toMatchObject({ theme: 'pitch', accent: '#ffd60a' });
+    app.settings.theme = 'paper' as never;
+    expect(themeAttributes()).toMatchObject({ theme: 'light', accent: '#0a2f8f' });
+  });
+
+  it('marks the page for high contrast', async () => {
+    const { app, themeDocument } = await start();
+    const { inEffect } = await import('./effect.svelte');
+    app.settings.highContrast = true;
+    inEffect(themeDocument);
+    expect(document.documentElement.dataset.contrast).toBe('high');
+    app.settings.highContrast = false;
+    inEffect(themeDocument);
+    expect(document.documentElement.dataset.contrast).toBe('normal');
+  });
+});
+
+describe('the question before a very large download', () => {
+  it('is described with every limit in every language', async () => {
+    const { LARGE } = await import('../../src/ui/state/largeJob.svelte');
+    const locales = import.meta.glob<{ default: Record<string, string> }>(
+      '../../src/lib/i18n/locales/*.json',
+      { eager: true },
+    );
+    const limits = [LARGE.files, LARGE.creators, LARGE.bytes / 1024 ** 3];
+    expect(Object.keys(locales)).toHaveLength(15);
+    for (const [file, { default: texts }] of Object.entries(locales)) {
+      for (const limit of limits) {
+        const alone = new RegExp(`(?<![0-9])${limit}(?![0-9])`);
+        expect(texts['settings.confirmLargeHint'], file).toMatch(alone);
+      }
+      // The look for a newer version also comes while the app runs.
+      expect(texts['settings.checkUpdatesHint'], file).toContain('12');
+    }
+  });
+
+  it('is asked from any one large number on, and not when switched off', async () => {
+    const { app } = await start();
+    const { confirmLarge, answerLarge, isLarge, largeJob, LARGE } =
+      await import('../../src/ui/state/largeJob.svelte');
+    for (const [name, limit] of Object.entries(LARGE)) {
+      expect(isLarge({ [name]: limit - 1 }), name).toBe(false);
+      expect(isLarge({ [name]: limit }), name).toBe(true);
+    }
+    expect(isLarge({ posts: undefined })).toBe(false);
+    await expect(confirmLarge({ files: 3 })).resolves.toBe(true);
+    expect(largeJob.size).toBeNull();
+
+    const first = confirmLarge({ files: 900 });
+    // Another one takes its place: the first is not started behind the back.
+    const second = confirmLarge({ posts: 900 });
+    await expect(first).resolves.toBe(false);
+    expect(largeJob.size).toEqual({ posts: 900 });
+    answerLarge(true);
+    await expect(second).resolves.toBe(true);
+    expect(largeJob.size).toBeNull();
+    answerLarge(false);
+
+    app.settings.confirmLargeJobs = false;
+    await expect(confirmLarge({ files: 900 })).resolves.toBe(true);
+  });
+});
+
+describe('restoring a backup', () => {
+  const inside = { watch: 1, favorites: 2, history: 3, files: 4, found: 0, posts: 0 };
+  const picks = (path: string | null) =>
+    Object.assign(window, { __demo: path === null ? {} : { pick: path } });
+  const open = async (more: Answers = {}) => {
+    await start({ peek_backup: () => inside, import_backup: () => inside, ...more });
+    const state = await import('../../src/ui/state/restore.svelte');
+    const { toasts } = await import('../../src/ui/state/toasts.svelte');
+    return { ...state, said: () => toasts.map((t) => t.message) };
+  };
+  afterEach(() => void Reflect.deleteProperty(window, '__demo'));
+
+  it('shows what is in the file and waits for a yes', async () => {
+    const { askRestore, confirmRestore, restore } = await open();
+    picks(null);
+    await askRestore();
+    expect(askedFor('peek_backup')).toEqual([]);
+    picks('C:/backup.json');
+    await askRestore();
+    expect(restore.asked).toEqual({ path: 'C:/backup.json', inside });
+    expect(askedFor('import_backup')).toEqual([]);
+    await confirmRestore();
+    expect(restore.asked).toBeNull();
+    expect(askedFor('import_backup')).toEqual([{ path: 'C:/backup.json' }]);
+    expect(restore.report).toEqual(inside);
+    expect(restore.busy).toBe(false);
+  });
+
+  it('says why a file cannot be restored', async () => {
+    for (const [why, words] of [
+      ['not-a-backup', 'not a Pawchive Downloader backup'],
+      ['too-large', 'too big to restore'],
+      ['the disk is full', 'disk is full'],
+    ] as const) {
+      const { askRestore, restore, said } = await open({
+        peek_backup: () => Promise.reject(why),
+      });
+      picks('C:/backup.json');
+      await askRestore();
+      expect(restore.asked).toBeNull();
+      expect(said().join(), why).toContain(words);
+    }
+  });
+
+  it('names the folder the backup brought on the first start', async () => {
+    const moved = await open({
+      import_backup: () => {
+        settings = { ...settings, downloadDir: 'D:\\Pawchive' };
+        return inside;
+      },
+    });
+    picks('C:/backup.json');
+    await moved.restoreFresh();
+    expect(moved.said().join()).toContain('Downloads now go to D:\\Pawchive, as in the backup.');
+  });
+
+  it('takes a backup at once where there is nothing to replace', async () => {
+    const fresh = await open({ import_backup: () => ({ ...inside, files: 0 }) });
+    picks(null);
+    await expect(fresh.restoreFresh()).resolves.toBe(false);
+    picks('C:/backup.json');
+    await expect(fresh.restoreFresh()).resolves.toBe(true);
+    // No downloaded files to tell of, and the folder is the one shown.
+    expect(fresh.restore.report).toBeNull();
+    expect(fresh.said().join()).not.toContain('Downloads now go to');
+    const failing = await open({ import_backup: () => Promise.reject('not-a-backup') });
+    await expect(failing.restoreFresh()).resolves.toBe(false);
   });
 });

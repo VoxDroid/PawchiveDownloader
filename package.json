@@ -1,7 +1,7 @@
 {
   "name": "pawchive-downloader",
   "description": "Desktop app for downloading posts, attachments and whole creators from Pawchive.",
-  "version": "2.6.0",
+  "version": "2.7.0",
   "private": true,
   "type": "module",
   "license": "MIT",
@@ -27,6 +27,8 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "lint:locales": "node scripts/check-locales.mjs",
+    "licenses": "node scripts/licenses.mjs",
+    "lint:licenses": "node scripts/licenses.mjs --check",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
@@ -34,7 +36,7 @@
     "test:e2e:coverage": "node scripts/run-ui-coverage.mjs",
     "test:rust": "cargo test --manifest-path src-tauri/Cargo.toml",
     "test:rust:coverage": "node scripts/rust-coverage.mjs",
-    "check": "pnpm run lint && pnpm run format:check && pnpm run typecheck && pnpm run lint:locales && pnpm run test",
+    "check": "pnpm run lint && pnpm run format:check && pnpm run typecheck && pnpm run lint:locales && pnpm run lint:licenses && pnpm run test",
     "screenshots": "node scripts/screenshots.mjs",
     "icons": "node scripts/render-icons.mjs"
   },

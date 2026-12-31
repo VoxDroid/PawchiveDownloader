@@ -18,6 +18,11 @@
     "why": "Needs a system without a folder for app data."
   },
   {
+    "file": "src/lib.rs",
+    "code": "app::sync_autostart(&handle, &core);",
+    "why": "Only a finished build may write the real entry for starting at sign-in; what it decides is tested by itself."
+  },
+  {
     "file": "src/app.rs",
     "function": "fn tray_menu<R: Runtime>",
     "only": "?",
@@ -28,6 +33,11 @@
     "function": "pub fn build_tray(",
     "only": "?",
     "why": "Needs a system that cannot make a menu or a tray icon."
+  },
+  {
+    "file": "src/app.rs",
+    "code": "notification.on_action(move |done| clicked(",
+    "why": "Needs a click on a real notification; what it does is tested by itself."
   },
   {
     "file": "src/app.rs",
@@ -159,10 +169,9 @@
     "why": "The size of a file that is already open: fails only with a failing drive."
   },
   {
-    "file": "src/jobs/extract.rs",
-    "code": "metadata()?.len()",
-    "only": "?",
-    "why": "The size of a file that is already open: fails only with a failing drive."
+    "file": "src/unpack.rs",
+    "code": "trash::delete(part)",
+    "why": "The real Recycle Bin, which a test must not fill: tests have one of their own."
   },
   {
     "file": "src/organize.rs",

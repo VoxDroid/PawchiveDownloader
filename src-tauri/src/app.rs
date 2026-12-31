@@ -3,6 +3,8 @@
 //! start at login, close to tray and the clipboard watcher are desktop only;
 //! Android has its own part in `android.rs`.
 
+#[cfg(desktop)]
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
@@ -19,7 +21,7 @@ use tauri::WindowEvent;
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 #[cfg(desktop)]
 use tauri_plugin_autostart::AutoLaunchManager;
-use tauri_plugin_notification::Notification;
+use tauri_plugin_notification::{Notification, NotificationBuilder};
 #[cfg(desktop)]
 use tauri_plugin_opener::Opener;
 
@@ -27,9 +29,14 @@ use crate::core::Core;
 use crate::inside::Media;
 use crate::jobs::engine::Hooks;
 use crate::jobs::model::{Job, JobStatus};
+use crate::net::remote;
+use crate::settings::Settings;
 use crate::store::records::HistoryEntry;
+use crate::updates::{self, UpdateInfo};
 
 pub const TRAY_ID: &str = "main";
+/// The newest version a notification named.
+const TOLD_KEY: &str = "update.told";
 #[cfg(desktop)]
 static TRAY_HINT_SHOWN: AtomicBool = AtomicBool::new(false);
 static QUITTING: AtomicBool = AtomicBool::new(false);
@@ -52,6 +59,10 @@ struct Words {
     new_posts: &'static str,
     tray_title: &'static str,
     tray_body: &'static str,
+    /// The same on a Mac, where the icon is in the menu bar.
+    tray_body_mac: &'static str,
+    update_title: &'static str,
+    update_body: &'static str,
     all_done: &'static str,
     batch_body: &'static str,
     batch_failed: &'static str,
@@ -74,6 +85,9 @@ fn words(lang: &str) -> Words {
             all_done: "すべてのダウンロードが完了",
             batch_body: "{jobs} 件のダウンロード、{files} 個のファイルを保存",
             batch_failed: "{failed} 個のファイルをダウンロードできませんでした",
+            tray_body_mac: "メニューバーのアイコンから再度開けます。",
+            update_title: "バージョン {version} が利用できます",
+            update_body: "公式ビルドは Ko-fi にあります。インストールは手動です。",
         },
         "ko" => Words {
             show: "창 표시",
@@ -90,6 +104,9 @@ fn words(lang: &str) -> Words {
             all_done: "모든 다운로드 완료",
             batch_body: "다운로드 {jobs}개, 파일 {files}개 저장",
             batch_failed: "파일 {failed}개를 다운로드하지 못했습니다",
+            tray_body_mac: "메뉴 막대 아이콘에서 다시 열 수 있습니다.",
+            update_title: "버전 {version}을 사용할 수 있습니다",
+            update_body: "공식 빌드는 Ko-fi에 있습니다. 설치는 직접 합니다.",
         },
         "zh_CN" => Words {
             show: "显示窗口",
@@ -106,6 +123,9 @@ fn words(lang: &str) -> Words {
             all_done: "全部下载完成",
             batch_body: "{jobs} 个下载，已保存 {files} 个文件",
             batch_failed: "{failed} 个文件无法下载",
+            tray_body_mac: "可从菜单栏图标重新打开。",
+            update_title: "版本 {version} 已发布",
+            update_body: "官方构建在 Ko-fi 上，需要手动安装。",
         },
         "es" => Words {
             show: "Mostrar ventana",
@@ -122,6 +142,9 @@ fn words(lang: &str) -> Words {
             all_done: "Todas las descargas terminaron",
             batch_body: "Descargas: {jobs}, archivos guardados: {files}",
             batch_failed: "Archivos que no se pudieron descargar: {failed}",
+            tray_body_mac: "Vuelve a abrirlo desde el icono de la barra de menús.",
+            update_title: "La versión {version} está disponible",
+            update_body: "Las compilaciones oficiales están en Ko-fi. La instalas tú.",
         },
         "pt_BR" => Words {
             show: "Mostrar janela",
@@ -138,6 +161,9 @@ fn words(lang: &str) -> Words {
             all_done: "Todos os downloads concluídos",
             batch_body: "Downloads: {jobs}, arquivos salvos: {files}",
             batch_failed: "Arquivos que não puderam ser baixados: {failed}",
+            tray_body_mac: "Abra de novo pelo ícone da barra de menus.",
+            update_title: "A versão {version} está disponível",
+            update_body: "As versões oficiais estão no Ko-fi. A instalação é manual.",
         },
         "ru" => Words {
             show: "Показать окно",
@@ -154,6 +180,9 @@ fn words(lang: &str) -> Words {
             all_done: "Все загрузки завершены",
             batch_body: "Загрузок: {jobs}, сохранено файлов: {files}",
             batch_failed: "Не удалось скачать файлов: {failed}",
+            tray_body_mac: "Откройте снова через значок в строке меню.",
+            update_title: "Доступна версия {version}",
+            update_body: "Официальные сборки есть на Ko-fi. Устанавливать нужно вручную.",
         },
         "de" => Words {
             show: "Fenster anzeigen",
@@ -170,6 +199,9 @@ fn words(lang: &str) -> Words {
             all_done: "Alle Downloads fertig",
             batch_body: "Downloads: {jobs}, gespeicherte Dateien: {files}",
             batch_failed: "Nicht geladene Dateien: {failed}",
+            tray_body_mac: "Über das Symbol in der Menüleiste wieder öffnen.",
+            update_title: "Version {version} ist verfügbar",
+            update_body: "Offizielle Builds gibt es auf Ko-fi. Die Installation machst du selbst.",
         },
         "fr" => Words {
             show: "Afficher la fenêtre",
@@ -186,6 +218,123 @@ fn words(lang: &str) -> Words {
             all_done: "Tous les téléchargements sont terminés",
             batch_body: "Téléchargements : {jobs}, fichiers enregistrés : {files}",
             batch_failed: "Fichiers non téléchargés : {failed}",
+            tray_body_mac: "Rouvrez-le depuis l'icône de la barre des menus.",
+            update_title: "La version {version} est disponible",
+            update_body: "Les versions officielles sont sur Ko-fi. L'installation reste manuelle.",
+        },
+        "zh_TW" => Words {
+            show: "顯示視窗",
+            pause: "全部暫停",
+            resume: "全部繼續",
+            check: "立即檢查追蹤清單",
+            folder: "開啟下載資料夾",
+            quit: "結束",
+            finished: "下載完成",
+            failed: "已完成，但有錯誤",
+            new_posts: "新貼文：{count}",
+            tray_title: "仍在背景執行",
+            tray_body: "可從系統匣圖示重新開啟。",
+            all_done: "所有下載已完成",
+            batch_body: "下載項目：{jobs}，已儲存檔案：{files}",
+            batch_failed: "無法下載的檔案：{failed}",
+            tray_body_mac: "可從選單列圖示重新開啟。",
+            update_title: "版本 {version} 已推出",
+            update_body: "官方版本在 Ko-fi 上，需要手動安裝。",
+        },
+        "it" => Words {
+            show: "Mostra finestra",
+            pause: "Metti tutto in pausa",
+            resume: "Riprendi tutto",
+            check: "Controlla ora i seguiti",
+            folder: "Apri la cartella dei download",
+            quit: "Esci",
+            finished: "Download terminato",
+            failed: "Terminato con errori",
+            new_posts: "Nuovi post: {count}",
+            tray_title: "L'app è ancora attiva in background",
+            tray_body: "Riaprila dall'icona nell'area di notifica.",
+            all_done: "Tutti i download sono terminati",
+            batch_body: "Download: {jobs}, file salvati: {files}",
+            batch_failed: "File che non è stato possibile scaricare: {failed}",
+            tray_body_mac: "Riaprila dall'icona nella barra dei menu.",
+            update_title: "È disponibile la versione {version}",
+            update_body: "Le build ufficiali sono su Ko-fi. L’installazione è manuale.",
+        },
+        "fil" => Words {
+            show: "Ipakita ang window",
+            pause: "I-pause lahat",
+            resume: "Ituloy lahat",
+            check: "I-check ang watchlist ngayon",
+            folder: "Buksan ang download folder",
+            quit: "Isara ang app",
+            finished: "Tapos na ang download",
+            failed: "Tapos na, pero may mga error",
+            new_posts: "Mga bagong post: {count}",
+            tray_title: "Tumatakbo pa rin sa background",
+            tray_body: "Buksan ulit mula sa icon sa tray.",
+            all_done: "Tapos na lahat ng download",
+            batch_body: "Mga download: {jobs}, mga na-save na file: {files}",
+            batch_failed: "Mga file na hindi na-download: {failed}",
+            tray_body_mac: "Buksan ulit mula sa icon sa menu bar.",
+            update_title: "May bersyong {version} na",
+            update_body: "Nasa Ko-fi ang mga official build. Ikaw ang mag-i-install.",
+        },
+        "id" => Words {
+            show: "Tampilkan jendela",
+            pause: "Jeda semua",
+            resume: "Lanjutkan semua",
+            check: "Periksa daftar pantauan sekarang",
+            folder: "Buka folder unduhan",
+            quit: "Keluar",
+            finished: "Unduhan selesai",
+            failed: "Selesai dengan kesalahan",
+            new_posts: "Postingan baru: {count}",
+            tray_title: "Masih berjalan di latar belakang",
+            tray_body: "Buka lagi lewat ikon di area notifikasi.",
+            all_done: "Semua unduhan selesai",
+            batch_body: "Unduhan: {jobs}, file tersimpan: {files}",
+            batch_failed: "File yang tidak bisa diunduh: {failed}",
+            tray_body_mac: "Buka lagi lewat ikon di bilah menu.",
+            update_title: "Versi {version} tersedia",
+            update_body: "Build resmi ada di Ko-fi. Pemasangan dilakukan sendiri.",
+        },
+        "vi" => Words {
+            show: "Hiện cửa sổ",
+            pause: "Tạm dừng tất cả",
+            resume: "Tiếp tục tất cả",
+            check: "Kiểm tra danh sách theo dõi ngay",
+            folder: "Mở thư mục tải xuống",
+            quit: "Thoát",
+            finished: "Đã tải xong",
+            failed: "Đã xong, có lỗi",
+            new_posts: "Bài đăng mới: {count}",
+            tray_title: "Vẫn đang chạy nền",
+            tray_body: "Mở lại từ biểu tượng ở khay hệ thống.",
+            all_done: "Mọi lượt tải đã xong",
+            batch_body: "Lượt tải: {jobs}, tệp đã lưu: {files}",
+            batch_failed: "Tệp không tải được: {failed}",
+            tray_body_mac: "Mở lại từ biểu tượng trên thanh menu.",
+            update_title: "Đã có phiên bản {version}",
+            update_body: "Bản dựng chính thức có trên Ko-fi. Bạn tự cài đặt.",
+        },
+        "th" => Words {
+            show: "แสดงหน้าต่าง",
+            pause: "หยุดชั่วคราวทั้งหมด",
+            resume: "ทำต่อทั้งหมด",
+            check: "ตรวจสอบรายการติดตามเลย",
+            folder: "เปิดโฟลเดอร์ดาวน์โหลด",
+            quit: "ออกจากแอป",
+            finished: "ดาวน์โหลดเสร็จแล้ว",
+            failed: "เสร็จแบบมีข้อผิดพลาด",
+            new_posts: "โพสต์ใหม่: {count}",
+            tray_title: "ยังทำงานอยู่เบื้องหลัง",
+            tray_body: "เปิดอีกครั้งได้จากไอคอนในถาดระบบ",
+            all_done: "ดาวน์โหลดเสร็จทั้งหมดแล้ว",
+            batch_body: "ดาวน์โหลด: {jobs}, ไฟล์ที่บันทึก: {files}",
+            batch_failed: "ไฟล์ที่ดาวน์โหลดไม่ได้: {failed}",
+            tray_body_mac: "เปิดอีกครั้งได้จากไอคอนในแถบเมนู",
+            update_title: "มีเวอร์ชัน {version} แล้ว",
+            update_body: "บิลด์ทางการอยู่บน Ko-fi คุณต้องติดตั้งเอง",
         },
         _ => Words {
             show: "Show window",
@@ -202,6 +351,9 @@ fn words(lang: &str) -> Words {
             all_done: "All downloads finished",
             batch_body: "Downloads: {jobs}, files saved: {files}",
             batch_failed: "Files that could not be downloaded: {failed}",
+            tray_body_mac: "Open it again from the menu bar icon.",
+            update_title: "Version {version} is available",
+            update_body: "Official builds are on Ko-fi. Installing is up to you.",
         },
     }
 }
@@ -229,6 +381,12 @@ pub fn service_words(lang: &str) -> ServiceWords {
             "Téléchargements",
             "Notifications",
         ),
+        "zh_TW" => ("下載中", "下載", "通知"),
+        "it" => ("Download in corso", "Download", "Notifiche"),
+        "fil" => ("Nagda-download", "Mga Download", "Mga Notification"),
+        "id" => ("Mengunduh", "Unduhan", "Notifikasi"),
+        "vi" => ("Đang tải", "Tải xuống", "Thông báo"),
+        "th" => ("กำลังดาวน์โหลด", "ดาวน์โหลด", "การแจ้งเตือน"),
         _ => ("Downloading", "Downloads", "Notifications"),
     };
     ServiceWords {
@@ -258,13 +416,20 @@ pub fn language(core: &Core) -> String {
 /// The language of the app closest to a system locale such as `pt-PT`.
 fn language_of(locale: &str) -> String {
     let sys = locale.to_lowercase().replace('-', "_");
-    if sys.starts_with("zh") {
-        return "zh_CN".into();
-    }
-    if sys.starts_with("pt") {
-        return "pt_BR".into();
-    }
-    let base = sys.split('_').next().unwrap_or("en").to_string();
+    let mut parts = sys.split(['_', '.', '@']);
+    let base = parts.next().unwrap_or("en").to_string();
+    let rest: Vec<&str> = parts.collect();
+    // (The script says more than the place: `zh_Hans_HK` is simplified.)
+    let traditional = rest.iter().any(|p| ["hant", "tw", "hk", "mo"].contains(p));
+    // (`tl` and `in` are older names of the same languages.)
+    let base = match base.as_str() {
+        "zh" if traditional && !rest.contains(&"hans") => "zh_TW".into(),
+        "zh" => "zh_CN".into(),
+        "pt" => "pt_BR".into(),
+        "tl" => "fil".into(),
+        "in" => "id".into(),
+        _ => base,
+    };
     if crate::settings::LOCALES.contains(&base.as_str()) {
         base
     } else {
@@ -312,10 +477,30 @@ fn culture_of(shell: &std::path::Path) -> String {
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
 
+/// The number of the notification about new posts, by which a click on it is
+/// told apart.
+const NEW_POSTS_ID: i32 = 7001;
+
 pub fn notify<R: Runtime>(app: &AppHandle<R>, title: &str, body: &str) {
+    show_notification(app, title, body, None);
+}
+
+/// Tells of new posts. On a computer, a click on it opens the watchlist.
+pub fn notify_new_posts<R: Runtime>(app: &AppHandle<R>, title: &str, body: &str) {
+    let id = new_posts_id(cfg!(target_os = "android"));
+    show_notification(app, title, body, id);
+}
+
+/// A phone has no click to tell apart, and would replace the news of the check
+/// before with a notification of the same number.
+fn new_posts_id(phone: bool) -> Option<i32> {
+    (!phone).then_some(NEW_POSTS_ID)
+}
+
+fn show_notification<R: Runtime>(app: &AppHandle<R>, title: &str, body: &str, id: Option<i32>) {
     // Not `app.notification()`, which panics without the plugin (tests).
     if let Some(notification) = app.try_state::<Notification<R>>() {
-        let message = notification.builder().title(title).body(body);
+        let message = numbered(notification.builder().title(title).body(body), id);
         #[cfg(target_os = "android")]
         let message = {
             use tauri_plugin_notification::Channel;
@@ -329,6 +514,36 @@ pub fn notify<R: Runtime>(app: &AppHandle<R>, title: &str, body: &str) {
     }
 }
 
+/// Gives a notification its number, where it has one of its own.
+fn numbered<R: Runtime>(
+    message: NotificationBuilder<R>,
+    id: Option<i32>,
+) -> NotificationBuilder<R> {
+    match id {
+        Some(id) => message.id(id),
+        None => message,
+    }
+}
+
+/// Brings up the watchlist when the notification about new posts is clicked.
+/// (Windows reports a click only while the notification is on screen.)
+#[cfg(desktop)]
+pub fn watch_notification_clicks<R: Runtime>(app: &AppHandle<R>) {
+    if let Some(notification) = app.try_state::<Notification<R>>() {
+        let app = app.clone();
+        let _ =
+            notification.on_action(move |done| clicked(&app, done.notification().map(|n| n.id())));
+    }
+}
+
+#[cfg(desktop)]
+fn clicked<R: Runtime>(app: &AppHandle<R>, id: Option<i32>) {
+    if id == Some(NEW_POSTS_ID) {
+        show_main(app);
+        emit(app, "open-watch", &());
+    }
+}
+
 #[cfg(desktop)]
 pub fn show_main<R: Runtime>(app: &AppHandle<R>) {
     if let Some(w) = app.get_webview_window("main") {
@@ -338,8 +553,123 @@ pub fn show_main<R: Runtime>(app: &AppHandle<R>) {
     }
 }
 
+/// Every change of settings ends here: what the system keeps beside them (the
+/// entry for starting at sign-in, the words of the tray, how large the window
+/// shows its content) moves along, and the window is told.
+pub fn settings_changed<R: Runtime>(app: &AppHandle<R>, previous: &Settings, next: &Settings) {
+    #[cfg(desktop)]
+    {
+        if previous.launch_at_login != next.launch_at_login {
+            set_autostart(app, next.launch_at_login);
+        }
+        if previous.language != next.language {
+            refresh_tray_menu(app);
+        }
+        if previous.text_size != next.text_size {
+            if let Some(window) = app.get_webview_window("main") {
+                crate::window::show_at(&window, previous.text_size, next.text_size);
+            }
+        }
+    }
+    #[cfg(mobile)]
+    let _ = previous;
+    emit(app, "settings", next);
+}
+
+/// Puts the entry for starting at sign-in in step with the setting when the
+/// app starts. It can be left over from before a reset, be missing on a new
+/// computer, or name a program that was moved or replaced since. An entry that
+/// is right is left alone, and so is one switched off in the system: writing
+/// it anew would switch it on again.
+#[cfg(desktop)]
+pub fn sync_autostart<R: Runtime>(app: &AppHandle<R>, core: &Core) {
+    // An AppImage is named by its own file, not by where it unpacked itself.
+    #[cfg(target_os = "linux")]
+    let image = std::env::var_os("APPIMAGE").map(PathBuf::from);
+    #[cfg(not(target_os = "linux"))]
+    let image = None::<PathBuf>;
+    let program = image.or_else(|| std::env::current_exe().ok());
+    // (A Mac's entry names the program by its real path.)
+    #[cfg(target_os = "macos")]
+    let program = program.map(|p| p.canonicalize().unwrap_or(p));
+    let name = &app.package_info().name;
+    let entry = autostart_entry(name);
+    let (wanted, off) = (core.settings().launch_at_login, switched_off(name));
+    let fix =
+        program.and_then(|p| autostart_fix(wanted, entry.as_deref(), &p.to_string_lossy(), off));
+    if let Some(on) = fix {
+        set_autostart(app, on);
+    }
+}
+
+/// Whether to write the entry anew or to remove it; None leaves it. Only an
+/// entry of this very program is removed: another copy keeps its own.
+#[cfg(desktop)]
+fn autostart_fix(wanted: bool, entry: Option<&str>, program: &str, off: bool) -> Option<bool> {
+    let ours = entry.is_some_and(|e| e.contains(program));
+    // (A Linux desktop writes into the entry that it is off.)
+    let off = off
+        || entry.is_some_and(|e| {
+            e.lines()
+                .any(|l| matches!(l.trim(), "Hidden=true" | "X-GNOME-Autostart-enabled=false"))
+        });
+    match (wanted, ours) {
+        (true, false) if !off => Some(true),
+        (false, true) => Some(false),
+        _ => None,
+    }
+}
+
+/// Whether Windows has the entry of `name` switched off (Task Manager, or
+/// Settings > Apps > Startup). It keeps that beside the entry.
+#[cfg(windows)]
+fn switched_off(name: &str) -> bool {
+    use windows_registry::{CURRENT_USER, LOCAL_MACHINE};
+    const NOTES: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
+    [CURRENT_USER, LOCAL_MACHINE].iter().any(|root| {
+        let note = root.open(NOTES).and_then(|key| key.get_value(name));
+        says_off(note.as_deref().unwrap_or_default())
+    })
+}
+
+/// Windows' note: it ends in the time the entry was switched off, or in zeros.
+#[cfg(windows)]
+fn says_off(note: &[u8]) -> bool {
+    note.len() >= 8 && note[note.len() - 8..].iter().any(|b| *b != 0)
+}
+
+#[cfg(all(desktop, not(windows)))]
+fn switched_off(_name: &str) -> bool {
+    false
+}
+
+/// The system's entry for starting `name` at sign-in, where there is one. Read
+/// only; the autostart plugin writes it.
+#[cfg(windows)]
+fn autostart_entry(name: &str) -> Option<String> {
+    use windows_registry::{CURRENT_USER, LOCAL_MACHINE};
+    const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+    [CURRENT_USER, LOCAL_MACHINE]
+        .iter()
+        .find_map(|root| root.open(RUN).and_then(|key| key.get_string(name)).ok())
+}
+
+#[cfg(all(desktop, not(windows)))]
+fn autostart_entry(name: &str) -> Option<String> {
+    let file = if cfg!(target_os = "macos") {
+        format!("Library/LaunchAgents/{name}.plist")
+    } else {
+        format!(".config/autostart/{name}.desktop")
+    };
+    std::fs::read_to_string(dirs::home_dir()?.join(file)).ok()
+}
+
 #[cfg(desktop)]
 pub fn set_autostart<R: Runtime>(app: &AppHandle<R>, on: bool) {
+    #[cfg(test)]
+    if let Some(core) = app.try_state::<Arc<Core>>() {
+        seam!("autostart", format!("{} {on}", core.data_dir.display()));
+    }
     let Some(launcher) = app.try_state::<AutoLaunchManager>() else {
         return;
     };
@@ -378,6 +708,10 @@ pub fn refresh_tray_menu<R: Runtime>(app: &AppHandle<R>) {
     let Some(core) = app.try_state::<Arc<Core>>() else {
         return;
     };
+    seam!(
+        "tray",
+        format!("{} {}", core.data_dir.display(), core.settings().language)
+    );
     let Some(tray) = app.tray_by_id(TRAY_ID) else {
         return;
     };
@@ -467,9 +801,17 @@ fn has_tray() -> bool {
     true
 }
 
+/// Whether an app started hidden stays so: without a tray its window could
+/// not be brought up.
+#[cfg(desktop)]
+pub fn waits_in_tray(start_hidden: bool) -> bool {
+    start_hidden && has_tray()
+}
+
 /// Keeps the window open in the tray when the user closes it, if asked to.
 #[cfg(desktop)]
 pub fn on_window_event<R: Runtime>(window: &tauri::Window<R>, event: &WindowEvent) {
+    crate::window::on_change(window, event);
     if let WindowEvent::CloseRequested { api, .. } = event {
         if QUITTING.load(Ordering::Relaxed) {
             return;
@@ -483,7 +825,9 @@ pub fn on_window_event<R: Runtime>(window: &tauri::Window<R>, event: &WindowEven
             let _ = window.hide();
             if !TRAY_HINT_SHOWN.swap(true, Ordering::Relaxed) && core.engine.busy_count() > 0 {
                 let w = words(&language(&core));
-                notify(app, w.tray_title, w.tray_body);
+                // (On a Mac the icon is in the menu bar.)
+                let body = [w.tray_body, w.tray_body_mac][usize::from(cfg!(target_os = "macos"))];
+                notify(app, w.tray_title, body);
             }
         } else {
             quit(app);
@@ -527,6 +871,13 @@ impl<R: Runtime> Hooks for AppHooks<R> {
         let Some(core) = self.app.try_state::<Arc<Core>>() else {
             return;
         };
+        let creators: std::collections::BTreeSet<(String, String)> = entry
+            .refs
+            .iter()
+            .map(|r| (r.service.clone(), r.creator_id.clone()))
+            .collect();
+        let creators = creators.into_iter().collect();
+        tauri::async_runtime::spawn(save_avatars(Arc::clone(core.inner()), creators));
         let Some((title, body)) = batch_notice(&core, &self.batch, job, entry, still_running)
         else {
             return;
@@ -590,6 +941,51 @@ fn batch_notice(
         (w.all_done.to_string(), body)
     };
     Some(notice)
+}
+
+/// Looks for a newer version now and then while the app runs (the window looks
+/// once when it opens). `tick` is how often it is asked whether a look is due.
+pub fn spawn_update_checks<R: Runtime>(app: AppHandle<R>, core: Arc<Core>, tick: Duration) {
+    tauri::async_runtime::spawn(async move {
+        updates::keep_looking(
+            &core.looked,
+            (tick, updates::EVERY),
+            &core.cancel,
+            || core.settings().check_updates,
+            || {
+                let http = core.client.http();
+                async move { updates::check(&http).await }
+            },
+            |info| tell_update(&app, &core, &info),
+        )
+        .await;
+    });
+}
+
+/// What a look for a newer version found: the window hears it, and each new
+/// version is said once in a notification. Installing stays by hand.
+pub fn tell_update<R: Runtime>(app: &AppHandle<R>, core: &Core, info: &UpdateInfo) {
+    emit(app, "update", info);
+    let Some(latest) = info.latest.as_ref().filter(|_| info.available) else {
+        return;
+    };
+    let told = core.store.get::<String>(TOLD_KEY);
+    // (Not a problem, so not with "Only problems"; About shows it anyway.)
+    if core.settings().notifications != "all" || told.as_ref() == Some(latest) {
+        return;
+    }
+    seam!(
+        "update-told",
+        format!("{} {latest}", core.data_dir.display())
+    );
+    let w = words(&language(core));
+    notify(
+        app,
+        &w.update_title.replace("{version}", latest),
+        w.update_body,
+    );
+    // (Not written down: said again at the next look, no worse.)
+    let _ = core.store.set(TOLD_KEY, latest);
 }
 
 /// Pushes the job list to the interface while anything changes, and mirrors
@@ -749,11 +1145,7 @@ async fn watch_clipboard<R: Runtime>(
             continue;
         }
         last = text.clone();
-        let links: Vec<String> = crate::pawchive::urls::extract_links(&text)
-            .into_iter()
-            .map(|(url, _)| url)
-            .take(200)
-            .collect();
+        let links = copied_links(&text);
         if !links.is_empty() {
             emit(
                 &app,
@@ -765,6 +1157,18 @@ async fn watch_clipboard<R: Runtime>(
             );
         }
     }
+}
+
+/// The links in copied text that the app offers to open: of the sites, and of
+/// shares on the hosts it knows. (A plain file address is copied too often to
+/// be worth a notice.)
+#[cfg(desktop)]
+fn copied_links(text: &str) -> Vec<String> {
+    let sites = crate::pawchive::urls::extract_links(text);
+    let sites = sites.into_iter().map(|(url, _)| url);
+    let shares = crate::hosts::share_links(text).into_iter();
+    let shares = shares.filter(|l| crate::hosts::detect(l) != Some(crate::hosts::Host::Direct));
+    sites.chain(shares).take(200).collect()
 }
 
 // ------------------------------------------------------------ library media
@@ -955,7 +1359,33 @@ pub async fn site_response<R: Runtime>(
     };
     let range = request.headers().get("range").and_then(|v| v.to_str().ok());
     let query = request.uri().query();
-    answer(core.media.serve(&core.client, query, range).await)
+    let avatars = core.data_dir.join("avatars");
+    if remote::only_saved(query) {
+        return answer(remote::saved(&avatars, query));
+    }
+    let served = core.media.serve(&core.client, query, range).await;
+    // Looked at while their files are here: their picture is saved.
+    if let Some((service, id)) = remote::creator_of_icon(query) {
+        if core.store.has_files_of(&service, &id) {
+            remote::save(&avatars, &service, &id, &served);
+        }
+    }
+    answer(served)
+}
+
+/// Fetches and saves the pictures of these creators, where their files are
+/// here and no picture is saved yet: after a download, with the connection it
+/// used.
+async fn save_avatars(core: Arc<Core>, creators: Vec<(String, String)>) {
+    let avatars = core.data_dir.join("avatars");
+    for (service, id) in creators {
+        if remote::has_saved(&avatars, &service, &id) || !core.store.has_files_of(&service, &id) {
+            continue;
+        }
+        let query = remote::icon_query(&service, &id);
+        let served = core.media.serve(&core.client, Some(&query), None).await;
+        remote::save(&avatars, &service, &id, &served);
+    }
 }
 
 async fn serve_media(
@@ -1079,10 +1509,13 @@ mod tests {
                 w.failed,
                 w.tray_title,
                 w.tray_body,
+                w.tray_body_mac,
+                w.update_body,
                 w.all_done,
             ];
             assert!(all.iter().all(|s| !s.is_empty()), "{lang}");
             assert!(w.new_posts.contains("{count}"), "{lang}");
+            assert!(w.update_title.contains("{version}"), "{lang}");
             assert!(w.batch_body.contains("{jobs}"), "{lang}");
             assert!(w.batch_body.contains("{files}"), "{lang}");
             assert!(w.batch_failed.contains("{failed}"), "{lang}");
@@ -1097,11 +1530,148 @@ mod tests {
     }
 
     #[test]
+    fn a_newer_version_is_said_once() {
+        use crate::updates::{evaluate, UpdateInfo};
+        let rig = rig();
+        let app = rig.app.handle();
+        let heard = events(&rig.app, "update");
+        let told = Arc::new(parking_lot::Mutex::new(Vec::new()));
+        let _listening = {
+            let told = Arc::clone(&told);
+            let mine = rig.dir.path().display();
+            crate::seam::testing::at("update-told", mine, move |line| {
+                told.lock()
+                    .push(line.rsplit(' ').next().unwrap().to_string());
+            })
+        };
+        let found = |tag: &str| evaluate("1.0.0", &format!(r#"[{{"tag_name":"{tag}"}}]"#));
+        let tell = |info: &UpdateInfo| tell_update(app, &rig.core, info);
+
+        tell(&found("v1.0.0"));
+        assert_eq!(heard.try_recv().unwrap()["available"], false);
+        tell(&found("v2.0.0"));
+        tell(&found("v2.0.0"));
+        assert_eq!(heard.try_iter().count(), 2, "the window hears every look");
+        tell(&found("v2.1.0"));
+        assert_eq!(*told.lock(), ["2.0.0", "2.1.0"]);
+        // With notifications off or only for problems nothing is said, and it is
+        // not held as told.
+        for quiet in ["none", "errors"] {
+            set(&rig.core, |s| s.notifications = quiet.into());
+            tell(&found("v3.0.0"));
+        }
+        assert_eq!(*told.lock(), ["2.0.0", "2.1.0"]);
+        set(&rig.core, |s| s.notifications = "all".into());
+        tell(&found("v3.0.0"));
+        assert_eq!(*told.lock(), ["2.0.0", "2.1.0", "3.0.0"]);
+    }
+
+    #[test]
+    fn the_app_looks_for_a_newer_version_while_it_runs() {
+        let rig = rig();
+        // Nothing leaves this computer.
+        rig.core.client.set_http(crate::net::http::blocked_client());
+        let heard = events(&rig.app, "update");
+        let tick = Duration::from_millis(5);
+        spawn_update_checks(rig.app.handle().clone(), Arc::clone(&rig.core), tick);
+        let info = heard.recv_timeout(Duration::from_secs(30)).unwrap();
+        assert!(info["error"].is_string(), "{info}");
+    }
+
+    #[cfg(desktop)]
+    #[test]
+    fn the_sign_in_entry_is_put_in_step_at_start() {
+        let with =
+            |wanted, entry: Option<&str>, off| autostart_fix(wanted, entry, "/apps/new/pdl", off);
+        let fix = |wanted, entry| with(wanted, entry, false);
+        let ours = Some("Exec=/apps/new/pdl --minimized");
+        let other = Some("Exec=/apps/old/pdl --minimized");
+        // Right as it is: left alone, also when the system has it switched off.
+        assert_eq!(fix(true, ours), None);
+        assert_eq!(fix(false, None), None);
+        // Missing, or of a program that was moved or replaced.
+        assert_eq!(fix(true, None), Some(true));
+        assert_eq!(fix(true, other), Some(true));
+        // Left over from before a reset; another copy keeps its own.
+        assert_eq!(fix(false, ours), Some(false));
+        assert_eq!(fix(false, other), None);
+        // Switched off in the system: not written anew, which would switch it
+        // on again. Removing our own goes on.
+        assert_eq!(with(true, other, true), None);
+        assert_eq!(with(true, None, true), None);
+        assert_eq!(with(false, ours, true), Some(false));
+        for line in ["Hidden=true", "X-GNOME-Autostart-enabled=false"] {
+            let off = format!("[Desktop Entry]\nExec=/apps/old/pdl\n{line}\n");
+            let fixed = autostart_fix(true, Some(&off), "/apps/new/pdl", false);
+            assert_eq!(fixed, None, "{line}");
+        }
+
+        // No entry of the test app is on any computer: it is written when
+        // wanted, which the mock app can only say.
+        let rig = rig();
+        let said = Arc::new(parking_lot::Mutex::new(Vec::new()));
+        let _listening = {
+            let said = Arc::clone(&said);
+            let mine = rig.dir.path().display();
+            crate::seam::testing::at("autostart", mine, move |line| {
+                said.lock().push(line.ends_with("true"));
+            })
+        };
+        sync_autostart(rig.app.handle(), &rig.core);
+        assert_eq!(*said.lock(), [false; 0]);
+        set(&rig.core, |s| s.launch_at_login = true);
+        sync_autostart(rig.app.handle(), &rig.core);
+        assert_eq!(*said.lock(), [true]);
+    }
+
+    #[cfg(desktop)]
+    #[test]
+    fn an_app_stays_hidden_only_where_there_is_a_tray() {
+        assert!(waits_in_tray(true));
+        assert!(!waits_in_tray(false));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_missing_entry_is_no_entry() {
+        assert_eq!(autostart_entry("Pawchive Downloader test entry"), None);
+        assert!(!switched_off("Pawchive Downloader test entry"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_notes_beside_an_entry_when_it_was_switched_off() {
+        assert!(!says_off(&[]));
+        assert!(!says_off(&[2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]));
+        assert!(says_off(&[
+            3, 0, 0, 0, 0x5e, 0x1a, 0x44, 0x9c, 0x0b, 0x5a, 0xdc, 1
+        ]));
+    }
+
+    #[cfg(desktop)]
+    #[test]
+    fn a_change_of_size_leaves_a_window_without_a_screen_be() {
+        let rig = rig();
+        let window = rig.app.get_webview_window("main").unwrap();
+        let window = window.as_ref().window();
+        // (A change of scaling cannot be made here: Tauri keeps that event to
+        // itself.)
+        let event = WindowEvent::Resized(tauri::PhysicalSize::new(800, 600));
+        on_window_event(&window, &event);
+    }
+
+    #[test]
     fn the_language_follows_the_system_when_set_to_auto() {
         for (locale, language) in [
             ("ja-JP", "ja"),
             ("ko_KR.UTF-8", "ko"),
-            ("zh-TW", "zh_CN"),
+            ("zh-TW", "zh_TW"),
+            ("zh-Hant-HK", "zh_TW"),
+            ("zh_TW.UTF-8", "zh_TW"),
+            ("zh-Hans-HK", "zh_CN"),
+            ("zh-CN", "zh_CN"),
+            ("tl_PH", "fil"),
+            ("in-ID", "id"),
             ("pt-PT", "pt_BR"),
             ("de_DE", "de"),
             ("sv-SE", "en"),
@@ -1330,6 +1900,52 @@ mod tests {
         assert!(left.is_err(), "the mock runtime cannot exit");
         assert!(rig.core.cancel.is_cancelled());
         QUITTING.store(false, Ordering::Relaxed);
+    }
+
+    #[cfg(desktop)]
+    #[test]
+    fn a_click_on_the_new_posts_notification_opens_the_watchlist() {
+        use tauri::test::{mock_builder, mock_context, noop_assets};
+        let app = mock_builder()
+            .plugin(tauri_plugin_notification::init())
+            .build(mock_context(noop_assets()))
+            .unwrap();
+        let handle = app.handle();
+        let window = window(&app);
+        let opened = events(&app, "open-watch");
+        watch_notification_clicks(handle);
+        // (Made, not shown.)
+        let builder = || {
+            app.state::<Notification<tauri::test::MockRuntime>>()
+                .builder()
+        };
+        let _ = numbered(builder(), Some(NEW_POSTS_ID));
+        let _ = numbered(builder(), None);
+        // Another notification says nothing about new posts.
+        for other in [None, Some(NEW_POSTS_ID + 1)] {
+            clicked(handle, other);
+        }
+        assert!(opened.try_recv().is_err());
+        clicked(handle, Some(NEW_POSTS_ID));
+        assert!(opened
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .is_ok());
+        drop(window);
+    }
+
+    #[test]
+    fn a_phone_keeps_the_news_of_the_check_before() {
+        assert_eq!(new_posts_id(true), None);
+        assert_eq!(new_posts_id(false), Some(NEW_POSTS_ID));
+    }
+
+    /// Without the plugin, as here, telling of new posts does nothing.
+    #[cfg(desktop)]
+    #[test]
+    fn new_posts_are_told_of_only_with_a_notification_plugin() {
+        let app = app();
+        notify_new_posts(app.handle(), "title", "body");
+        watch_notification_clicks(app.handle());
     }
 
     #[cfg(desktop)]
@@ -1574,6 +2190,13 @@ mod tests {
         copy("no links here");
         ticks().await;
         assert!(links.try_recv().is_err());
+        // Shares on the hosts the app knows count, a plain picture does not.
+        copy("https://mega.nz/folder/a#k https://example.com/cat.jpg");
+        ticks().await;
+        assert_eq!(
+            links.try_recv().unwrap(),
+            json!("https://mega.nz/folder/a#k")
+        );
 
         core.shutdown();
         watch.await.unwrap();
@@ -1683,6 +2306,60 @@ mod tests {
         assert_eq!(ok.status(), 200);
         assert_eq!(ok.body(), &png());
         assert_eq!(ask("https%3A%2F%2Fexample.com%2Ft.png").status(), 403);
+    }
+
+    /// Saved when they are looked at or downloaded, for creators whose files
+    /// are here, and given without asking the site again.
+    #[test]
+    fn pictures_of_creators_are_saved_for_the_library() {
+        let rig = rig();
+        block(
+            wiremock::Mock::given(wiremock::matchers::path_regex("^/icons/"))
+                .respond_with(wiremock::ResponseTemplate::new(200).set_body_raw(png(), "image/png"))
+                .mount(&rig.server),
+        );
+        let ask = |query: String| {
+            let request = get(format!("pdl-site://localhost/?{query}"), None);
+            block(site_response(rig.app.handle(), &request)).status()
+        };
+        let icon = |id: &str| remote::icon_query("patreon", id);
+        let kept = |id: &str| format!("{}&kept=1", icon(id));
+        // Only looked at, with no files of theirs: nothing is saved.
+        assert_eq!(ask(icon("7")), 200);
+        assert_eq!(ask(kept("7")), 404);
+        record(&rig.core, rig.dir.path(), "a.png", &png());
+        assert_eq!(ask(icon("7")), 200);
+        assert_eq!(ask(kept("7")), 200);
+
+        // A download saves them itself.
+        let hash = "c".repeat(64);
+        let store = &rig.core.store;
+        store
+            .record_file(&hash, "patreon:9:1", "/x.png", 1)
+            .unwrap();
+        let mut done = entry(1, 0, 0);
+        done.refs = ["9", "11"]
+            .map(|creator| PostRef {
+                service: "patreon".into(),
+                creator_id: creator.into(),
+                post_id: "1".into(),
+            })
+            .to_vec();
+        let hooks = AppHooks::new(rig.app.handle().clone());
+        hooks.job_finished(&job(&rig.core, "Spring", "done"), &done, 0);
+        let avatars = rig.core.data_dir.join("avatars");
+        wait_until("the picture", || {
+            remote::has_saved(&avatars, "patreon", "9")
+        });
+        assert!(!remote::has_saved(&avatars, "patreon", "11"));
+        // Once saved, it is not fetched again by a later download.
+        block(save_avatars(
+            Arc::clone(&rig.core),
+            vec![("patreon".into(), "9".into())],
+        ));
+        let asked = block(rig.server.received_requests()).unwrap();
+        let of_9 = asked.iter().filter(|r| r.url.path().ends_with("/9"));
+        assert_eq!(of_9.count(), 1);
     }
 
     #[test]

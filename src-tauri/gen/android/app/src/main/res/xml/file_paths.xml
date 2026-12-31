@@ -1,7 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- What ShellPlugin.openFile may hand to other apps: downloads in shared
-     storage, and copies of the app's own files in the cache. -->
+     storage or on a memory card (/storage/<card>/, which has no narrower kind
+     of root), and copies of the app's own files in the cache. -->
 <paths xmlns:android="http://schemas.android.com/apk/res/android">
   <external-path name="storage" path="." />
+  <root-path name="cards" path="storage/" />
   <cache-path name="open" path="open/" />
 </paths>

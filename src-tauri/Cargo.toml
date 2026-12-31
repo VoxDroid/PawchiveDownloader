@@ -1,12 +1,12 @@
 [package]
 name = "pawchive-downloader"
-version = "2.6.0"
-description = "Desktop app for downloading from Pawchive"
+version = "2.7.0"
+description = "Download from Pawchive, Kemono and Coomer"
 authors = ["VoxDroid"]
 license = "MIT"
 repository = "https://github.com/VoxDroid/PawchiveDownloader"
 edition = "2021"
-rust-version = "1.88"
+rust-version = "1.93"
 
 [lib]
 name = "pawchive_downloader_lib"
@@ -34,6 +34,10 @@ reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"
 rusqlite = { version = "0.37", features = ["bundled"] }
 zip = { version = "9.7.3", default-features = false, features = ["deflate", "aes-crypto"] }
 encoding_rs = "0.8"
+# 7z and RAR archives, only read: both are Rust code without a build script.
+# Pinned, so that a new release is looked at before it reads files from strangers.
+sevenz-rust2 = { version = "=0.30.0", default-features = false, features = ["aes256", "bzip2", "deflate", "ppmd"] }
+rars = { version = "=0.13.6", default-features = false, features = ["encryption"] }
 aes = "0.8"
 ctr = "0.9"
 cbc = "0.1"
@@ -54,6 +58,8 @@ semver = "1"
 rand = "0.9"
 dirs = "6"
 parking_lot = "0.12"
+# The threads the AI tags are worked out on.
+rayon = "1"
 
 [target.'cfg(windows)'.dependencies]
 windows-registry = "0.6"
@@ -61,11 +67,20 @@ windows-registry = "0.6"
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
-# Desktop only: these plugins have no Android or iOS side.
+# Reads the proxy of the Network settings; already in the app through reqwest.
+[target.'cfg(target_os = "macos")'.dependencies]
+system-configuration = "0.7"
+
+# Desktop only: these plugins have no Android or iOS side, and neither has the
+# add-on of AI tags, whose matrices gemm multiplies.
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+gemm = { version = "0.18", default-features = false, features = ["std", "rayon"] }
 tauri-plugin-single-instance = "2"
 tauri-plugin-autostart = "2"
 tauri-plugin-window-state = "2"
+# The Recycle Bin, for an unpacked archive the user wants out of the way. It
+# only recycles: where there is no bin it fails instead of deleting.
+trash = "=5.4.2"
 
 [dev-dependencies]
 tauri = { version = "2", features = ["test"] }
@@ -80,6 +95,21 @@ opt-level = "s"
 # Unwind, so a bug in one download task is caught instead of closing the app.
 panic = "unwind"
 strip = true
+
+# The AI tags multiply large matrices: in a debug build a picture would take
+# minutes, and at the size optimization of the release far too long as well.
+[profile.dev.package.gemm]
+opt-level = 3
+[profile.dev.package.gemm-common]
+opt-level = 3
+[profile.dev.package.gemm-f32]
+opt-level = 3
+[profile.release.package.gemm]
+opt-level = 3
+[profile.release.package.gemm-common]
+opt-level = 3
+[profile.release.package.gemm-f32]
+opt-level = 3
 
 # Library thumbnails decode big images: their decoders run at full speed in
 # every build (in a debug build they were 15 to 60 times slower), while the

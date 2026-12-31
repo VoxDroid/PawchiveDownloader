@@ -2,12 +2,18 @@ import type { Locale } from '../types';
 import de from './locales/de.json';
 import en from './locales/en.json';
 import es from './locales/es.json';
+import fil from './locales/fil.json';
 import fr from './locales/fr.json';
+import id from './locales/id.json';
+import it from './locales/it.json';
 import ja from './locales/ja.json';
 import ko from './locales/ko.json';
 import ptBR from './locales/pt_BR.json';
 import ru from './locales/ru.json';
+import th from './locales/th.json';
+import vi from './locales/vi.json';
 import zhCN from './locales/zh_CN.json';
+import zhTW from './locales/zh_TW.json';
 
 /**
  * Runtime translations. The browser's own chrome.i18n cannot switch language
@@ -35,6 +41,12 @@ export const DICTIONARIES: Record<Locale, Dictionary> = {
   ru,
   de,
   fr,
+  it,
+  fil,
+  id,
+  vi,
+  th,
+  zh_TW: zhTW,
 };
 
 /** Names of the languages in their own language, for the picker. */
@@ -48,6 +60,12 @@ export const LANGUAGE_NAMES: Record<Locale, string> = {
   ru: 'Русский',
   de: 'Deutsch',
   fr: 'Français',
+  it: 'Italiano',
+  fil: 'Filipino',
+  id: 'Bahasa Indonesia',
+  vi: 'Tiếng Việt',
+  th: 'ไทย',
+  zh_TW: '繁體中文',
 };
 
 /** BCP 47 tags for Intl formatting. */
@@ -61,7 +79,19 @@ export const BCP47: Record<Locale, string> = {
   ru: 'ru',
   de: 'de',
   fr: 'fr',
+  it: 'it',
+  fil: 'fil',
+  id: 'id',
+  vi: 'vi',
+  // (With the years of the calendar the sites use, and not the Buddhist one.)
+  th: 'th-u-ca-gregory',
+  zh_TW: 'zh-TW',
 };
+
+/** The ids of the tags an add-on can find: the `aiTag.<id>` messages. */
+export const TAG_IDS: readonly string[] = Object.keys(en)
+  .filter((key) => key.startsWith('aiTag.'))
+  .map((key) => key.slice('aiTag.'.length));
 
 /** Whether English has the message (a plain one or its plural forms). */
 export function hasMessage(key: string): boolean {

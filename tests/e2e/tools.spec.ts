@@ -343,7 +343,9 @@ test('the plan lists each move, and can be filtered', async ({ page }) => {
     },
   });
   await expect(tiles(page)).toHaveText(['2', '5', '1', '1']);
-  await expect(tool(page)).toContainText('Could not read Moss: HTTP 503');
+  await expect(tool(page)).toContainText(
+    'Could not read Moss: The server had a problem (HTTP 503)',
+  );
   await expect(tool(page)).not.toContainText('Could not read Aster Vale');
   await expect(moves(page)).toHaveCount(2);
   await expect(moves(page).first().locator('.from .dir')).toHaveText('D:\\old\\');
@@ -704,5 +706,193 @@ test.describe('moving to another site', () => {
     await come();
     await expect(look(page)).toBeEnabled();
     await expect(tool(page).getByText('Late')).toHaveCount(0);
+  });
+});
+
+test.describe('unpacking archives', () => {
+  const box = (page: Page) => page.getByRole('region', { name: 'Unpack archives' });
+  const rows = (page: Page) => box(page).locator('li');
+  const row = (page: Page, name: string) => rows(page).filter({ hasText: name });
+  const start = (page: Page) => box(page).getByRole('button', { name: /^Unpack \d+ archives?$/ });
+  const press = (page: Page, name: string) =>
+    box(page).getByRole('button', { name, exact: true }).click();
+  const found = (id: number, name: string, more: object = {}) => ({
+    id,
+    name,
+    path: `D:\\packs\\${name}`,
+    size: 1_048_576,
+    parts: 1,
+    locked: false,
+    damaged: false,
+    unpacked: false,
+    missing: null,
+    step: 'listed',
+    why: null,
+    kept: false,
+    ...more,
+  });
+  const state = (phase: string, archives: object[] = [], more: object = {}) => ({
+    phase,
+    archives,
+    done: 0,
+    total: 0,
+    more: false,
+    ...more,
+  });
+
+  test('the download folder is looked through and the chosen ones unpacked', async ({ page }) => {
+    await open(page, '/#tools', 'Tools');
+    await press(page, 'Look in the download folder');
+    await expect(rows(page)).toHaveCount(5);
+    expect(await last(page, 'unpack_find')).toEqual({ paths: [] });
+    await expect(row(page, 'sketch-pack')).toContainText('3 parts');
+    await expect(row(page, 'sketch-pack')).toContainText('Locked');
+    await expect(row(page, 'brushes')).toContainText('brushes.7z.003 is missing');
+    await expect(row(page, 'torn')).toContainText('Damaged');
+    await expect(row(page, 'old-set')).toContainText('Unpacked before');
+    // Nothing is chosen yet, and what cannot be unpacked cannot be chosen.
+    await expect(start(page)).toBeDisabled();
+    await expect(row(page, 'torn').getByRole('checkbox')).toHaveCount(0);
+    await expect(row(page, 'brushes').getByRole('checkbox')).toHaveCount(0);
+    await press(page, 'Select all ready ones');
+    await expect(start(page)).toHaveText('Unpack 2 archives');
+    await press(page, 'Select none');
+    await expect(start(page)).toBeDisabled();
+    await row(page, 'forest').getByRole('checkbox').click();
+    await row(page, 'sketch-pack').getByRole('checkbox').press('Space');
+    await row(page, 'old-set').getByRole('checkbox').click();
+    await row(page, 'old-set').getByRole('checkbox').click();
+    await box(page).getByLabel('Password for locked archives').fill('forest2026');
+    await box(page).getByRole('checkbox', { name: 'Remember this password' }).click();
+    await box(page).getByRole('radio', { name: 'Move to the Recycle Bin' }).click();
+    await start(page).click();
+    await expect(row(page, 'forest')).toContainText('Unpacked', { timeout: 10_000 });
+    await expect(row(page, 'sketch-pack')).toContainText('Unpacked', { timeout: 10_000 });
+    expect(await last(page, 'unpack_start')).toEqual({
+      ids: [0, 1],
+      password: 'forest2026',
+      remember: true,
+      recycle: true,
+    });
+    // Done, they are not chosen any more.
+    await expect(start(page)).toBeDisabled();
+  });
+
+  test('a folder or files are chosen, and the run can be stopped', async ({ page }) => {
+    await open(page, '/#tools', 'Tools');
+    await pick(page, null);
+    await press(page, 'Choose folder');
+    await press(page, 'Choose files');
+    expect(await times(page, 'unpack_find')).toBe(0);
+    await pick(page, 'D:\\packs');
+    await press(page, 'Choose folder');
+    await expect.poll(() => last(page, 'unpack_find')).toEqual({ paths: ['D:\\packs'] });
+    await pick(page, 'D:\\packs\\a.zip|D:\\packs\\b.zip');
+    await press(page, 'Choose files');
+    await expect
+      .poll(() => last(page, 'unpack_find'))
+      .toEqual({ paths: ['D:\\packs\\a.zip', 'D:\\packs\\b.zip'] });
+    // Chosen files are ticked at once.
+    await expect(start(page)).toHaveText('Unpack 2 archives');
+    const running = state(
+      'working',
+      [
+        found(0, 'a.zip', { step: 'unpacking' }),
+        found(1, 'b.zip', { step: 'waiting' }),
+        found(2, 'c.zip', { step: 'done', kept: true }),
+        found(3, 'd.zip', { step: 'failed', why: 'noRoom' }),
+        found(4, 'e.zip', { step: 'failed', why: 'missing', missing: 'e.z01' }),
+      ],
+      { done: 1, total: 4, more: true },
+    );
+    await answer(page, { unpack_start: { value: null }, unpack_status: { value: running } });
+    await start(page).click();
+    await expect(row(page, 'a.zip')).toContainText('Unpacking');
+    await expect(row(page, 'a.zip').getByRole('progressbar')).toHaveAttribute(
+      'aria-valuenow',
+      '25',
+    );
+    await expect(row(page, 'b.zip')).toContainText('Waiting');
+    await expect(row(page, 'c.zip')).toContainText('could not go to the Recycle Bin');
+    await expect(row(page, 'd.zip')).toContainText('not enough room');
+    await expect(row(page, 'e.zip')).toContainText('e.z01 is missing');
+    await expect(box(page)).toContainText('There are more.');
+    await expect(box(page).getByRole('button', { name: 'Select none' })).toHaveCount(0);
+    await press(page, 'Stop');
+    await expect.poll(() => times(page, 'unpack_stop')).toBe(1);
+    await usual(page, 'unpack_status');
+  });
+
+  test('looking, finding nothing and failures are said', async ({ page }) => {
+    await answer(page, { unpack_status: { value: state('looking') } });
+    await open(page, '/#tools', 'Tools');
+    await expect(box(page)).toContainText('Looking for archives');
+    await expect(box(page).getByRole('button', { name: 'Choose folder' })).toBeDisabled();
+    await answer(page, { unpack_status: { value: state('ready') } });
+    await expect(box(page)).toContainText('No archives found.');
+    await answer(page, { unpack_find: { fail: 'folder-missing' } });
+    await press(page, 'Look in the download folder');
+    await expect(toast(page, 'That folder cannot be reached.')).toBeVisible();
+    await answer(page, { unpack_find: { fail: 'unpack-busy' } });
+    await press(page, 'Look in the download folder');
+    await expect(toast(page, 'Archives are being looked for')).toBeVisible();
+  });
+
+  test('a status that cannot be read is asked for again while it works', async ({ page }) => {
+    const working = state('working', [found(0, 'a.zip', { step: 'unpacking' })]);
+    await answer(page, { unpack_status: { value: working } });
+    await open(page, '/#tools', 'Tools');
+    await expect(row(page, 'a.zip')).toContainText('Unpacking');
+    await answer(page, { unpack_status: { fail: 'the disk is full' } });
+    await expect(toast(page, 'The disk is full.').first()).toBeVisible();
+    await answer(page, {
+      unpack_status: { value: state('ready', [found(0, 'a.zip', { step: 'done' })]) },
+    });
+    await expect(row(page, 'a.zip')).toContainText('Unpacked');
+    // Leaving the page ends the following.
+    await answer(page, { unpack_status: { value: working } });
+    await press(page, 'Look in the download folder');
+    await expect(row(page, 'a.zip')).toContainText('Unpacking');
+    await menu(page, 'downloads');
+    const asked = await times(page, 'unpack_status');
+    await page.waitForTimeout(900);
+    expect(await times(page, 'unpack_status')).toBeLessThanOrEqual(asked + 1);
+  });
+
+  test('leaving while the status is on its way ends it, too', async ({ page }) => {
+    const working = state('working', [found(0, 'a.zip', { step: 'unpacking' })]);
+    await answer(page, { unpack_status: { value: working } });
+    await open(page, '/#tools', 'Tools');
+    await expect(row(page, 'a.zip')).toContainText('Unpacking');
+    const come = await late(page, 'unpack_status', { value: working });
+    await page.waitForTimeout(600);
+    await menu(page, 'downloads');
+    const asked = await times(page, 'unpack_status');
+    await come();
+    await page.waitForTimeout(900);
+    expect(await times(page, 'unpack_status')).toBe(asked);
+  });
+
+  test('on Android a folder is typed, and nothing goes to a Recycle Bin', async ({ page }) => {
+    await answer(page, { storage_access: { value: true } });
+    await open(page, '/?platform=android#tools', 'Tools');
+    await expect(box(page).getByRole('button', { name: 'Choose files' })).toHaveCount(0);
+    await press(page, 'Another folder');
+    const dialog = page.getByRole('dialog', { name: 'Another folder' });
+    const field = dialog.getByRole('textbox', { name: 'Another folder' });
+    await field.fill('/storage/emulated/0/Packs');
+    await field.press('Enter');
+    await expect
+      .poll(() => last(page, 'unpack_find'))
+      .toEqual({ paths: ['/storage/emulated/0/Packs'] });
+    await expect(rows(page)).toHaveCount(5);
+    await expect(box(page).getByRole('radio')).toHaveCount(0);
+    await press(page, 'Another folder');
+    await field.fill('  ');
+    await dialog.getByRole('button', { name: 'Choose folder' }).click();
+    await press(page, 'Another folder');
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(dialog).toHaveCount(0);
+    expect(await times(page, 'unpack_find')).toBe(1);
   });
 });

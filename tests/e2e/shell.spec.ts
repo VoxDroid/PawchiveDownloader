@@ -47,6 +47,18 @@ test.describe('starting', () => {
       .poll(async () => (await calls(page, 'reveal_path')).map((a) => a.path))
       .toEqual(['C:\\crash.txt', 'C:\\library.db.damaged']);
   });
+
+  test('Android offers no way to a damaged library, which nothing can show', async ({ page }) => {
+    await answer(page, {
+      app_info: { patch: { damagedLibrary: '/data/library.db.damaged' } },
+      storage_access: { value: true },
+      link_access: { value: true },
+    });
+    await page.goto('/?platform=android');
+    const told = page.locator('.toast', { hasText: 'library' });
+    await expect(told).toBeVisible();
+    await expect(told.getByRole('button', { name: 'Show in folder' })).toHaveCount(0);
+  });
 });
 
 test.describe('links from outside', () => {
@@ -60,6 +72,10 @@ test.describe('links from outside', () => {
     await expect(batch(page)).toHaveValue(`${CREATOR} ${OTHER}`);
     await page.keyboard.press('Escape');
     await emit(page, 'open-links', CREATOR);
+    await expect(aster(page)).toBeVisible();
+    // Android hands over nothing when what was shared has no link to open.
+    await emit(page, 'open-links', '');
+    await expect(page.getByText('That is not a link the app can open.')).toBeVisible();
     await expect(aster(page)).toBeVisible();
   });
 
@@ -102,6 +118,12 @@ test.describe('links from outside', () => {
     expect(await drop({})).toBe(true);
     expect(await drop({ text: 'no links here' })).toBe(true);
     await expect(home(page)).toBeVisible();
+    // Plain words are no link; an address of another site is said to be one.
+    const unsupported = page.getByText('That is not a link the app can open.');
+    await expect(unsupported).toHaveCount(0);
+    await drop({ text: 'https://example.com/post/1' });
+    await expect(unsupported).toBeVisible();
+    await expect(home(page)).toBeVisible();
     // What has no links in it is a file to find the post of, and what a
     // picture says about itself is no link.
     const source = page.getByRole('region', { name: 'Where is this from?' });
@@ -109,6 +131,7 @@ test.describe('links from outside', () => {
       { file: 'nothing', type: 'application/zip' },
       { file: CREATOR, type: 'image/png' },
       { file: CREATOR, big: true },
+      { file: 'x', type: 'image/png', text: 'https://example.com/cat.jpg' },
     ]) {
       expect(await drop(file)).toBe(true);
       await expect(source.getByText('In 2 posts on Pawchive')).toBeVisible();
@@ -120,6 +143,9 @@ test.describe('links from outside', () => {
     await page.keyboard.press('Escape');
     await drop({ text: CREATOR });
     await expect(aster(page)).toBeVisible();
+    // A link straight to a file, on any server, opens as a shared link.
+    await drop({ text: 'https://example.com/sets/pack.zip' });
+    await expect(page.getByRole('heading', { name: 'Forest layers' })).toBeVisible();
   });
 
   test('the drop hint shows while something is over the window', async ({ page }) => {
@@ -415,4 +441,55 @@ test('the menu of the small window works with the keys, and Browse leads home', 
   await button.click();
   await link('Browse').click();
   await expect(page.getByRole('heading', { name: 'Drop a link on me' })).toBeVisible();
+});
+
+test('a newer version found while running is marked, also for screen readers', async ({ page }) => {
+  await page.goto('/?layout=standard');
+  const nav = page.locator('nav').first();
+  await expect(nav.locator('.badge.ok')).toHaveCount(0);
+  await emit(page, 'update', { latest: '9.0.0', available: true, error: null });
+  await nav.getByRole('button', { name: 'More' }).click();
+  await expect(
+    nav.getByRole('link', { name: /About.*Version 9\.0\.0 is available/ }),
+  ).toBeVisible();
+});
+
+test('a Mac names Cmd in the tips of the menu', async ({ page }) => {
+  await page.goto('/?platform=macos&layout=standard');
+  await expect(page.getByRole('button', { name: 'Collapse sidebar' })).toHaveAttribute(
+    'data-tip',
+    /⌘B/,
+  );
+});
+
+test('with letters twice the size no word of the side menu is cut', async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 700 });
+  await answer(page, { storage_access: { value: true }, link_access: { value: true } });
+  await page.goto('/?platform=android&lang=de');
+  const nav = page.locator('.layout > nav');
+  await expect(nav.locator('.label').first()).toBeVisible();
+  const narrow = (await nav.boundingBox())!.width;
+  // As Android's text size does it: every text grows, and nothing else.
+  await page.evaluate(() => {
+    for (const el of document.querySelectorAll<HTMLElement>(
+      '.layout, .layout > nav :is(a, button)',
+    ))
+      el.style.setProperty('font-size', '30px', 'important');
+  });
+  await expect.poll(async () => (await nav.boundingBox())!.width).toBeGreaterThan(narrow);
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const range = document.createRange();
+        const menu = document.querySelector('.layout > nav')!.getBoundingClientRect();
+        return [...document.querySelectorAll<HTMLElement>('.layout > nav .label')]
+          .filter((label) => {
+            range.selectNodeContents(label);
+            const words = range.getBoundingClientRect();
+            return words.width > 0 && words.right > menu.right + 0.5;
+          })
+          .map((label) => label.textContent);
+      }),
+    )
+    .toEqual([]);
 });

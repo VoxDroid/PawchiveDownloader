@@ -1,6 +1,7 @@
 //! Drives the real download engine against a mock Pawchive server.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -16,7 +17,7 @@ use pawchive_downloader_lib::settings::{
 };
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use wiremock::matchers::{header, method, path, query_param, query_param_is_missing};
+use wiremock::matchers::{header, method, path, path_regex, query_param, query_param_is_missing};
 use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
 
 fn sha(bytes: &[u8]) -> String {
@@ -476,6 +477,135 @@ async fn fetches_preview_only_files_through_relay_links() {
         assert_eq!(of_old.len(), 1, "{names:?}");
         assert!(of_old[0].ends_with("/versions.txt"));
     }
+}
+
+/// Only looking for a link is limited to one at a time. Once it is found the
+/// download counts as one that is soon gone, however long it takes, and the
+/// next lookup starts beside it, also for archives.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_long_download_of_a_found_link_does_not_hold_up_the_next_lookup() {
+    for mode in [DownloadMode::Individual, DownloadMode::Zip] {
+        let env = env().await;
+        env.core.settings.write().concurrency = 3;
+        let long: Vec<_> = (0..2)
+            .map(|n| Fixture::new(&format!("long{n}.mp4"), 64, n))
+            .collect();
+        let ready: Vec<_> = (0..40)
+            .map(|n| Fixture::new(&format!("{n}.png"), 64, 100 + n))
+            .collect();
+        let slowly = |file: &Fixture, ms: u64| {
+            ResponseTemplate::new(200)
+                .set_body_bytes(file.bytes.clone())
+                .set_delay(Duration::from_millis(ms))
+        };
+        let mut posts = Vec::new();
+        for (n, file) in long.iter().enumerate() {
+            let at = format!("/f/{n}/{}", file.name);
+            let link = format!("https://t4.pawchive.pw{at}?e=9999999999&amp;s=x");
+            let page = format!("<a href=\"{link}\" download=\"{}\">x</a>", file.name);
+            Mock::given(path(format!("/patreon/user/7/post/{n}")))
+                .respond_with(ResponseTemplate::new(200).set_body_string(page))
+                .mount(&env.server)
+                .await;
+            Mock::given(path(at))
+                .respond_with(slowly(file, 60_000))
+                .mount(&env.server)
+                .await;
+            posts.push(json!({
+                "id": n.to_string(), "user": "7", "service": "patreon", "title": file.name,
+                "attachments": [{ "name": file.name, "path": file.path(), "preview_only": true }],
+            }));
+        }
+        for (n, file) in ready.iter().enumerate() {
+            Mock::given(path(file.data_path()))
+                .respond_with(slowly(file, 100))
+                .mount(&env.server)
+                .await;
+            posts.push(post(&format!("{}", 100 + n), &file.name, &[file]));
+        }
+        // (The ready ones come first: they have the places when it begins.)
+        posts.reverse();
+        env.mount_creator(posts).await;
+        let id = env.core.engine.create(creator_request(JobOverrides {
+            mode: Some(mode),
+            ..no_text()
+        }));
+        let both = async {
+            loop {
+                let items = env.core.engine.items(&id);
+                let is = |status: ItemStatus| items.iter().filter(|i| i.status == status).count();
+                let requests = env.server.received_requests().await.unwrap();
+                let begun = |n: usize| {
+                    let start = format!("/f/{n}/");
+                    requests.iter().any(|r| r.url.path().starts_with(&start))
+                };
+                if begun(0) && begun(1) {
+                    return is(ItemStatus::Pending);
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        };
+        let waiting = tokio::time::timeout(Duration::from_secs(20), both).await;
+        let waiting = waiting.expect("both are being downloaded");
+        assert!(waiting > 0, "while other files still wait");
+        env.core.shutdown();
+    }
+}
+
+/// Two post-page lookups used to take both slots, delaying the direct file
+/// until at least one lookup came back. Keep the page waiting for this test.
+#[tokio::test(flavor = "multi_thread")]
+async fn fair_queue_finishes_a_file_during_a_slow_relay_lookup() {
+    let env = env().await;
+    {
+        let mut s = env.core.settings.write();
+        s.concurrency = 2;
+        s.preview_only = PreviewOnlyAction::Relay;
+        s.verify_hashes = true;
+    }
+    let a = Fixture::new("a.mp4", 512, 4);
+    let b = Fixture::new("b.mp4", 512, 5);
+    let direct = Fixture::new("ready.png", 1024, 6);
+    env.mount_creator(vec![json!({
+        "id": "105", "user": "7", "service": "patreon", "title": "Mixed",
+        "attachments": [
+            { "name": a.name, "path": a.path(), "preview_only": true },
+            { "name": b.name, "path": b.path(), "preview_only": true },
+            direct.api()
+        ]
+    })])
+    .await;
+    let page = "/patreon/user/7/post/105";
+    Mock::given(path(page))
+        .respond_with(ResponseTemplate::new(200).set_delay(Duration::from_secs(90)))
+        .mount(&env.server)
+        .await;
+    env.serve(&direct).await;
+    let engine = &env.core.engine;
+    let id = engine.create(refs_request("105", no_text()));
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let requests = env.server.received_requests().await.unwrap();
+            let looking = requests.iter().any(|r| r.url.path() == page);
+            let items = engine.items(&id);
+            // With the direct file saved, both slots now belong to the
+            // outstanding lookups. The scheduler may need a turn to refill.
+            let active = items
+                .iter()
+                .filter(|i| i.status == ItemStatus::Active)
+                .count();
+            if looking && active == 2 && items.iter().any(|i| i.status == ItemStatus::Done) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("direct transfer completed while a lookup was waiting");
+    let files = files_under(&env.out());
+    assert_eq!(files.len(), 1);
+    assert_eq!(std::fs::read(&files[0]).unwrap(), direct.bytes);
+    env.core.shutdown();
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1375,7 +1505,7 @@ async fn finds_and_restores_deleted_files() {
         .find(|p| p.to_string_lossy().ends_with("lost.png"))
         .unwrap();
     std::fs::remove_file(&lost).unwrap();
-    let report = library::check(&env.core.store.list_known_files());
+    let report = library::check(&env.core.store.list_known_files(), &[]);
     assert_eq!((report.checked, report.missing_files), (2, 1));
     assert_eq!(report.posts[0].post, "patreon:7:601");
     library::forget(&env.core.store, &report.posts).unwrap();
@@ -1389,7 +1519,7 @@ async fn finds_and_restores_deleted_files() {
     );
     assert!(lost.exists());
     assert_eq!(
-        library::check(&env.core.store.list_known_files()).missing_files,
+        library::check(&env.core.store.list_known_files(), &[]).missing_files,
         0
     );
 }
@@ -3863,14 +3993,26 @@ async fn the_watchlist_finds_posts_the_site_added_late() {
     let entry = || env.core.watcher.list().remove(0);
     let asked = || async { env.server.received_requests().await.unwrap().len() };
     env.core.watcher.add("patreon", "7", None, "Aster").unwrap();
+    // The site is asked about late posts once a day.
+    let a_day_later = || {
+        env.core
+            .watcher
+            .update(|e| e[0].asked_at = Some(1))
+            .unwrap()
+    };
 
     // The first look only notes when the site last had news.
     mount(Some("2026-02-01T00:00:00"), vec![ok(posts(100..150, old))]).await;
     assert_eq!(check().await.found, 0);
     assert_eq!(entry().updated_seen.as_deref(), Some("2026-02-01T00:00:00"));
-    // No news since: no older page is read.
+    // Asked lately: only the newest page is read.
     assert_eq!(check().await.found, 0);
-    assert_eq!(asked().await, 4);
+    assert_eq!(asked().await, 3);
+    // No news since: no older page is read.
+    a_day_later();
+    assert_eq!(check().await.found, 0);
+    assert_eq!(asked().await, 5);
+    a_day_later();
 
     // News, but none on the first page. The site fails on the way: what the
     // look goes by stays, so the next one does it again.
@@ -3907,6 +4049,7 @@ async fn the_watchlist_finds_posts_the_site_added_late() {
         .watcher
         .update(|e| e[0].late_checked_at = Some(1))
         .unwrap();
+    a_day_later();
     assert_eq!(check().await.found, 1);
 
     // A site that does not say when it had news, or not a full page.
@@ -3920,6 +4063,7 @@ async fn the_watchlist_finds_posts_the_site_added_late() {
         .watcher
         .update(|e| e[0].late_checked_at = None)
         .unwrap();
+    a_day_later();
     let first = [ok(posts(100..150, old))].into_iter();
     let pages = first.chain((1..7).map(|n| ok(posts(1000 + n * 50..1050 + n * 50, old))));
     mount(Some("2027-01-01T00:00:00"), pages.collect()).await;
@@ -4001,7 +4145,7 @@ async fn the_watchlist_follows_a_tag() {
 
     // The download is named after the tag, its folder after the creator.
     let entry = watcher.list().remove(0);
-    let id = watcher.queue(&entry, vec!["2".into()]).unwrap();
+    let id = watcher.queue(&entry, vec!["2".into()], false).unwrap();
     let job = env.wait(&id).await;
     assert_eq!(job.title, "Aster #Fan Art (1 new)");
 }
@@ -4045,6 +4189,7 @@ async fn a_whole_back_catalogue_is_not_downloaded_unasked() {
                 e[0].last_checked_at = Some(1);
                 e[0].updated_seen = Some("2026-01-01T00:00:00".into());
                 e[0].late_checked_at = None;
+                e[0].asked_at = None;
                 e[0].auto_download = true;
             })
             .unwrap();
@@ -4117,6 +4262,7 @@ async fn ext_contract() {
         json!({
             "jobs": jobs, "files": saved_names(&env), "texts": texts,
             "watched": env.core.watcher.list().iter().map(|w| w.title()).collect::<Vec<_>>(),
+            "favorites": env.core.store.list_favorites(),
             "pairings": pairings,
         }),
     );
@@ -4427,6 +4573,178 @@ async fn a_gone_file_is_left_alone_for_a_week_and_no_longer() {
     assert_eq!(run().await, 0);
     said(WEEK_MS + 60_000);
     assert_eq!(run().await, 1);
+}
+
+/// The site is in trouble with one post: the others are downloaded, the job
+/// says that something is missing, and trying again brings it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_post_that_cannot_be_read_now_is_asked_for_again() {
+    let env = env().await;
+    let files: Vec<_> = (0..3)
+        .map(|n| Fixture::new(&format!("{n}.png"), 60, n))
+        .collect();
+    for file in &files {
+        env.serve(file).await;
+    }
+    let ids = ["51", "52", "53"];
+    let posts: Vec<_> = (0..3)
+        .map(|n| post(ids[n], &format!("P{n}"), &[&files[n]]))
+        .collect();
+    env.mount_creator(posts.clone()).await;
+    Mock::given(path("/api/v1/posts"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(posts.clone()))
+        .mount(&env.server)
+        .await;
+    let trouble = Arc::new(AtomicBool::new(true));
+    let (now, whole) = (Arc::clone(&trouble), posts[1].clone());
+    Mock::given(path("/api/v1/patreon/user/7/post/52"))
+        .respond_with(move |_: &Request| match now.load(Ordering::SeqCst) {
+            true => ResponseTemplate::new(500),
+            false => ResponseTemplate::new(200).set_body_json(whole.clone()),
+        })
+        .with_priority(1)
+        .mount(&env.server)
+        .await;
+    let mut list = refs_request("51", no_text());
+    if let JobRequest::Refs { refs, .. } = &mut list {
+        for id in &ids[1..] {
+            let mut next = refs[0].clone();
+            next.post_id = (*id).into();
+            refs.push(next);
+        }
+    }
+    let with_text = JobOverrides {
+        skip_downloaded: Some(false),
+        ..Default::default()
+    };
+    let engine = &env.core.engine;
+    let jobs = [
+        engine.create(list),
+        engine.create(creator_request(with_text.clone())),
+        engine.create(JobRequest::Search {
+            site: Site::Pawchive,
+            query: "P".into(),
+            limit: 60,
+            options: with_text,
+        }),
+    ];
+    for id in &jobs {
+        let job = env.wait(id).await;
+        assert_eq!(job.status, JobStatus::Failed);
+        assert!(job.error.is_some());
+        assert_eq!((job.post_count, job.stats.failed), (2, 0));
+        // (One of the jobs has a file, the others find it there.)
+        assert!(job.stats.done + job.stats.skipped >= 2, "{:?}", job.stats);
+    }
+    trouble.store(false, Ordering::SeqCst);
+    for id in &jobs {
+        let before = env.wait(id).await.stats.total;
+        engine.act(id, JobAction::Retry);
+        let job = env.wait(id).await;
+        assert_eq!((job.status, job.error), (JobStatus::Done, None));
+        assert_eq!(job.post_count, 3);
+        assert!(job.stats.total > before);
+    }
+    let saved = files_under(&env.out());
+    for file in &files {
+        assert!(saved
+            .iter()
+            .any(|p| std::fs::read(p).unwrap() == file.bytes));
+    }
+}
+
+/// So many posts one after another that cannot be read are the site's trouble:
+/// the rest is not asked for in vain.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_site_in_trouble_is_not_asked_for_every_post_of_a_list() {
+    let env = env().await;
+    Mock::given(path_regex("/post/"))
+        .respond_with(ResponseTemplate::new(500))
+        .mount(&env.server)
+        .await;
+    let mut list = refs_request("1", no_text());
+    if let JobRequest::Refs { refs, .. } = &mut list {
+        for id in 2..30 {
+            let mut next = refs[0].clone();
+            next.post_id = id.to_string();
+            refs.push(next);
+        }
+    }
+    let id = env.core.engine.create(list);
+    let job = env.wait(&id).await;
+    assert_eq!(job.status, JobStatus::Failed);
+    let asked = env.server.received_requests().await.unwrap();
+    let posts: std::collections::HashSet<_> = asked
+        .iter()
+        .filter(|r| r.url.path().contains("/post/"))
+        .map(|r| r.url.path().to_string())
+        .collect();
+    assert_eq!(posts.len(), 5);
+}
+
+/// Large videos and archives have no place on Pawchive: a listing only names
+/// them, the post has a link for some weeks, and then they are gone.
+#[tokio::test(flavor = "multi_thread")]
+async fn files_the_site_has_for_some_weeks_are_downloaded_while_they_are_there() {
+    let env = env().await;
+    let still = Fixture::new("still.png", 60, 1);
+    env.serve(&still).await;
+    let named = |name: &str| json!({ "name": name, "deferred": true });
+    let mut listed = post("41", "Weeks", &[&still]);
+    listed["attachments"] = json!([named("clip.mp4"), named("pack.zip"), named("late.mp4")]);
+    let mut full = listed.clone();
+    let link = |path: &str| format!("https://t2.pawchive.pw{path}?e=9999999999&s=x");
+    full["attachments"][0]["temp_url"] = json!(link("/v/1/master.m3u8"));
+    full["attachments"][0]["temp_download_url"] = json!(link("/d/1/clip.mp4"));
+    full["attachments"][1]["temp_url"] = json!(link("/f/2/pack.zip"));
+    env.mount_creator(vec![listed]).await;
+    Mock::given(path("/api/v1/patreon/user/7/post/41"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(full))
+        .with_priority(1)
+        .mount(&env.server)
+        .await;
+    Mock::given(path("/patreon/user/7/post/41"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw("<html>post 41</html>", "text/html"))
+        .mount(&env.server)
+        .await;
+    let (clip, pack) = (vec![7u8; 5000], vec![8u8; 3000]);
+    let video = clip.clone();
+    Mock::given(path("/d/1/clip.mp4"))
+        .respond_with(move |r: &Request| match r.headers.contains_key("range") {
+            true => ResponseTemplate::new(416),
+            false => ResponseTemplate::new(200).set_body_bytes(video.clone()),
+        })
+        .mount(&env.server)
+        .await;
+    Mock::given(path("/f/2/pack.zip"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(pack.clone()))
+        .mount(&env.server)
+        .await;
+    let run = async || {
+        let id = env.core.engine.create(creator_request(no_text()));
+        let job = env.wait(&id).await;
+        (job.stats.done, job.stats.skipped, job.stats.failed)
+    };
+    // (The start of the video is there from a try that broke off.)
+    let folder = env
+        .out()
+        .join("Pawchive/Aster Vale (patreon)/2026-05-01 Weeks [41]");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("02_clip.mp4.part"), b"half").unwrap();
+    assert_eq!(run().await, (3, 1, 0));
+    assert_eq!(std::fs::read(folder.join("02_clip.mp4")).unwrap(), clip);
+    assert_eq!(std::fs::read(folder.join("03_pack.zip")).unwrap(), pack);
+    assert!(!folder.join("04_late.mp4").exists());
+
+    // What is there is not fetched again.
+    let asked = async || {
+        let all = env.server.received_requests().await.unwrap();
+        let of = |r: &&Request| ["/d/", "/f/"].iter().any(|p| r.url.path().starts_with(p));
+        all.iter().filter(of).count()
+    };
+    assert_eq!(asked().await, 2);
+    assert_eq!(run().await, (0, 4, 0));
+    assert_eq!(asked().await, 2);
 }
 
 #[tokio::test(flavor = "multi_thread")]
