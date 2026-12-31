@@ -15,6 +15,7 @@ folder (Settings > Data > App data folder):
 | History                                                                                                                         | `library.db`                                      | The History page; can be turned off and cleared      |
 | Downloaded file hashes and post ids                                                                                             | `library.db`                                      | Skipping files you already have; can be cleared      |
 | Which files of shared links were saved, and where                                                                               | `library.db`                                      | Fetching a shared folder once; can be cleared        |
+| Archive passwords you keep                                                                                                      | `library.db`                                      | Tried on locked archives; see and remove in Settings |
 | Watchlist and favorites                                                                                                         | `library.db`                                      | The pages of the same name                           |
 | Activity log                                                                                                                    | `pawchive-downloader.log` in the app's log folder | Troubleshooting; at most about 10 MB                 |
 | Recently opened links                                                                                                           | the interface's local storage                     | The start page                                       |
@@ -57,7 +58,8 @@ Your downloads go to the folder you choose.
 A backup or an exported settings file has everything in it as it is set, also
 the address of a proxy with its password. A backup also says what you
 downloaded and opened: post titles, file names and their folders under the
-download folder. Keep it to yourself.
+download folder. Keep it to yourself. The archive passwords you keep are in neither:
+they are stored as they are in `library.db`, and never written to the log.
 
 The history and backups hold the shared links you downloaded, with the key that
 is part of them.

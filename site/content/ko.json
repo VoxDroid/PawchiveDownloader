@@ -247,7 +247,7 @@
           {
             "icon": "folderZip",
             "title": "압축 풀기",
-            "body": "받은 ZIP 압축 파일을 게시물에 적힌 비밀번호로 시도하며 바로 옆에 풀 수 있습니다. 폴더 밖에는 아무것도 쓰지 않습니다."
+            "body": "받은 ZIP, 7z, RAR 압축 파일을 게시물에 적힌 비밀번호와 저장해 둔 비밀번호로 시도하며 바로 옆에 풀 수 있습니다. 폴더 밖에는 아무것도 쓰지 않습니다."
           },
           {
             "icon": "playlistPlus",
@@ -727,7 +727,7 @@
       },
       {
         "q": "RAR이나 7z 압축도 풀 수 있나요?",
-        "a": "아니요, ZIP만 됩니다. RAR과 7z, 이미지 변환, 오디오 태그 편집은 일부러 넣지 않았습니다. 파일을 바꾸거나 큰 추가 구성 요소가 필요하고, 전용 도구가 더 잘하기 때문입니다."
+        "a": "네. ZIP, 7z, RAR을 지원하고, 분할된 파일과 비밀번호가 걸린 파일도 풀 수 있습니다. 이미지 변환과 오디오 태그 편집은 일부러 넣지 않았습니다. 파일을 바꾸고, 전용 도구가 더 잘하기 때문입니다."
       },
       {
         "q": "계정이나 캡차가 필요한 호스트는요?",
@@ -941,7 +941,7 @@
       "Retry all failed, export failed list": "실패한 항목 모두 재시도, 실패 목록 내보내기",
       "Rerun": "다시 실행",
       "Notices dead media servers, falls back to thumbnails": "죽은 미디어 서버를 알아채고 썸네일로 대체",
-      "Unpacks ZIP archives with the post's passwords": "게시물의 비밀번호로 ZIP 압축 풀기",
+      "Unpacks ZIP, 7z and RAR archives with the post's passwords": "게시물의 비밀번호로 ZIP, 7z, RAR 압축 풀기",
       "Yes (zip, rar, 7z)": "지원(zip, rar, 7z)",
       "Retries failed files later by itself": "실패한 파일을 나중에 자동으로 재시도",
       "Keeping up and looking back": "따라가기와 돌아보기",

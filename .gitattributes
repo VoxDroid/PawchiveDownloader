@@ -5,3 +5,5 @@
 *.woff2 binary
 *.bat text eol=crlf
 *.jar binary
+src-tauri/tests/fixtures/archives/** binary
+src-tauri/tests/fixtures/archives/*.md text eol=lf

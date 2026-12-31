@@ -1819,6 +1819,7 @@ pub async fn list_link(
     let opened = if crate::hosts::mega::is_locked(&url) {
         let typed = password.is_some();
         let locked = url.clone();
+        let written = password.clone();
         // (Deliberately slow to work out.)
         let open = tokio::task::spawn_blocking(move || {
             let mut tries = password.iter().chain(&passwords);
@@ -1830,7 +1831,12 @@ pub async fn list_link(
         } else {
             "password-needed"
         };
-        Some(open.ok_or(why)?)
+        let open = open.ok_or(why)?;
+        // (Its archives may be locked with it, too.)
+        if let Some(password) = written {
+            core.engine.remember_link_password(&open, &password);
+        }
+        Some(open)
     } else {
         None
     };
@@ -1923,6 +1929,98 @@ pub fn unlock_item(
     password: String,
 ) -> R<()> {
     core.engine.unlock_item(&job_id, &item_id, &password)
+}
+
+// ------------------------------------------------------------------ archives
+
+/// Unpacks again what is left packed of a download: with the typed password,
+/// which `remember` keeps when it fits, or with those that are known.
+#[tauri::command(async)]
+pub fn unpack_item(
+    core: State<'_, Core_>,
+    job_id: String,
+    item_id: String,
+    password: Option<String>,
+    remember: bool,
+) -> R<()> {
+    // (Files that are being moved must stay where they are.)
+    if core.organizer.moving() {
+        return Err("organizing".into());
+    }
+    core.engine
+        .unpack_again(&job_id, &item_id, password, remember)
+}
+
+#[tauri::command(async)]
+pub fn stop_unpacking(core: State<'_, Core_>, job_id: String, item_id: String) {
+    core.engine.stop_unpacking(&job_id, &item_id);
+}
+
+/// The passwords the user keeps for archives, to see and remove them.
+#[tauri::command(async)]
+pub fn archive_passwords(core: State<'_, Core_>) -> Vec<String> {
+    core.engine.saved_passwords()
+}
+
+#[tauri::command(async)]
+pub fn add_archive_password(core: State<'_, Core_>, password: String) -> R<()> {
+    core.engine.add_password(&password)
+}
+
+#[tauri::command(async)]
+pub fn remove_archive_password(core: State<'_, Core_>, password: String) -> R<()> {
+    core.engine.remove_password(&password)
+}
+
+/// Looks for archives in these folders and among these files; the status
+/// follows. Without any, in the download folder.
+#[tauri::command]
+pub async fn unpack_find(core: State<'_, Core_>, paths: Vec<String>) -> R<()> {
+    let mut paths: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
+    if paths.is_empty() {
+        paths.push(core.settings().download_dir.into());
+    }
+    if !paths.iter().any(|p| p.exists()) {
+        return Err("folder-missing".into());
+    }
+    if !core.unpack.begin_look() {
+        return Err("unpack-busy".into());
+    }
+    let core = Arc::clone(&core);
+    tauri::async_runtime::spawn_blocking(move || core.unpack.look(&paths));
+    Ok(())
+}
+
+#[tauri::command(async)]
+pub fn unpack_status(core: State<'_, Core_>) -> crate::unpack::Status {
+    core.unpack.status()
+}
+
+#[tauri::command]
+pub async fn unpack_start(
+    core: State<'_, Core_>,
+    ids: Vec<u32>,
+    password: Option<String>,
+    remember: bool,
+    recycle: bool,
+) -> R<()> {
+    // (Files that are being moved must stay where they are.)
+    if core.organizer.moving() {
+        return Err("organizing".into());
+    }
+    if !core.unpack.begin(&ids) {
+        return Err("unpack-busy".into());
+    }
+    let core = Arc::clone(&core);
+    tauri::async_runtime::spawn_blocking(move || {
+        core.unpack.run(&core, password, remember, recycle);
+    });
+    Ok(())
+}
+
+#[tauri::command(async)]
+pub fn unpack_stop(core: State<'_, Core_>) {
+    core.unpack.stop();
 }
 
 // ------------------------------------------------------------------ history
@@ -4224,6 +4322,12 @@ mod tests {
         assert_eq!(rig.fail("list_link", asked), "password-needed");
         let typed = json!({ "url": shut, "password": "nope", "passwords": [], "id": 1 });
         assert_eq!(rig.fail("list_link", typed), "password-wrong");
+        // The right one is tried on the archives of the link, too.
+        let (shut, open) = crate::hosts::mega::locked_link(false, "hunter2", false);
+        let listing = crate::hosts::Listing::default();
+        rig.core.engine.listings.keep(&open, &listing);
+        let right = json!({ "url": shut, "password": "hunter2", "passwords": [], "id": 1 });
+        assert_eq!(rig.ok("list_link", right)["opened"], open.as_str());
 
         let made = rig.ok(
             "create_job",
@@ -5447,6 +5551,60 @@ mod tests {
         let odd = json!([{ "post": "not-a-post", "hashes": [] }]);
         assert_eq!(repair(&odd, true), Value::Null);
         assert_eq!(len(&rig.ok("list_jobs", json!({}))), 1);
+    }
+
+    #[test]
+    fn archives_are_found_unpacked_and_their_passwords_kept() {
+        let rig = rig();
+        rig.start();
+        rig.ok("add_archive_password", json!({ "password": "secret" }));
+        assert_eq!(rig.ok("archive_passwords", json!({})), json!(["secret"]));
+        // Neither a backup nor the settings file takes it along.
+        let dir = tempfile::tempdir().unwrap();
+        for command in ["export_backup", "export_settings"] {
+            let file = dir.path().join(format!("{command}.json"));
+            rig.ok(command, json!({ "path": file.to_string_lossy() }));
+            let written = std::fs::read_to_string(&file).unwrap();
+            assert!(!written.contains("secret"), "{written}");
+        }
+        assert_eq!(
+            rig.fail("add_archive_password", json!({ "password": "" })),
+            "not-a-password"
+        );
+        rig.ok("remove_archive_password", json!({ "password": "secret" }));
+        assert_eq!(rig.ok("archive_passwords", json!({})), json!([]));
+        let gone = json!({ "jobId": "none", "itemId": "none", "remember": false });
+        assert_eq!(rig.fail("unpack_item", gone.clone()), "not-found");
+        rig.core.organizer.set_moving(true);
+        assert_eq!(rig.fail("unpack_item", gone.clone()), "organizing");
+        rig.core.organizer.set_moving(false);
+        rig.ok("stop_unpacking", gone);
+
+        let folder = PathBuf::from(&rig.core.settings().download_dir);
+        let missing = json!({ "paths": [] });
+        std::fs::remove_dir_all(&folder).ok();
+        assert_eq!(rig.fail("unpack_find", missing.clone()), "folder-missing");
+        std::fs::create_dir_all(&folder).unwrap();
+        let archive =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/archives/plain.7z");
+        std::fs::copy(archive, folder.join("a.7z")).unwrap();
+        let status = || rig.ok("unpack_status", json!({}));
+        assert_eq!(status()["phase"], "idle");
+        let start = json!({ "ids": [0], "remember": false, "recycle": false });
+        assert_eq!(rig.fail("unpack_start", start.clone()), "unpack-busy");
+        assert!(rig.core.unpack.begin_look());
+        assert_eq!(rig.fail("unpack_find", missing.clone()), "unpack-busy");
+        rig.core.unpack.look(&[]);
+        rig.ok("unpack_find", missing);
+        wait_until("the look", || status()["phase"] == "ready");
+        assert_eq!(status()["archives"][0]["name"], "a.7z");
+        // Not while files are being moved.
+        rig.core.organizer.set_moving(true);
+        assert_eq!(rig.fail("unpack_start", start.clone()), "organizing");
+        rig.core.organizer.set_moving(false);
+        rig.ok("unpack_start", start);
+        rig.ok("unpack_stop", json!({}));
+        wait_until("the run", || status()["phase"] == "ready");
     }
 
     #[test]

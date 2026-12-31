@@ -50,6 +50,7 @@ import type {
   WordHits,
   WatchOptions,
   WhenDone,
+  UnpackStatus,
 } from './types';
 import type { SiteId } from './urls';
 
@@ -244,6 +245,19 @@ export const api = {
     call<void>('retry_file', { jobId, itemId, fileId }),
   unlockItem: (jobId: string, itemId: string, password: string) =>
     call<void>('unlock_item', { jobId, itemId, password }),
+  /** Unpacks again what is left packed, with a typed password or those known. */
+  unpackItem: (jobId: string, itemId: string, password: string | null, remember: boolean) =>
+    call<void>('unpack_item', { jobId, itemId, password, remember }),
+  stopUnpacking: (jobId: string, itemId: string) => call<void>('stop_unpacking', { jobId, itemId }),
+  archivePasswords: () => call<string[]>('archive_passwords'),
+  addArchivePassword: (password: string) => call<void>('add_archive_password', { password }),
+  removeArchivePassword: (password: string) => call<void>('remove_archive_password', { password }),
+  /** Looks for archives; without paths, in the download folder. */
+  unpackFind: (paths: string[]) => call<void>('unpack_find', { paths }),
+  unpackStatus: () => call<UnpackStatus>('unpack_status'),
+  unpackStart: (ids: number[], password: string | null, remember: boolean, recycle: boolean) =>
+    call<void>('unpack_start', { ids, password, remember, recycle }),
+  unpackStop: () => call<void>('unpack_stop'),
 
   listHistory: () => call<HistoryEntry[]>('list_history'),
   removeHistory: (ids: string[]) => call<void>('remove_history', { ids }),
@@ -368,6 +382,17 @@ export async function pickFolder(title: string, defaultPath?: string): Promise<s
   const { open } = await import('@tauri-apps/plugin-dialog');
   const result = await open({ directory: true, multiple: false, title, defaultPath });
   return typeof result === 'string' ? result : null;
+}
+
+/** Several files at once. */
+export async function pickFiles(
+  title: string,
+  filters: Array<{ name: string; extensions: string[] }>,
+): Promise<string[]> {
+  if (!inTauri) return demoPick()?.split('|') ?? [];
+  const { open } = await import('@tauri-apps/plugin-dialog');
+  const result = await open({ multiple: true, directory: false, title, filters });
+  return Array.isArray(result) ? result : [];
 }
 
 export async function pickFile(

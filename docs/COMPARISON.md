@@ -115,27 +115,27 @@ Sizes are the Windows download of each project's latest release, checked on
 
 ## Downloading
 
-| Feature                                              | This app             | whyamihere773           | KToolBox      | Yuvi9587 Pawchive   | Yuvi9587 Kemono     | gallery-dl      |
-| ---------------------------------------------------- | -------------------- | ----------------------- | ------------- | ------------------- | ------------------- | --------------- |
-| Resume after pause, network loss or restart          | Yes                  | Yes                     | Yes           | Yes                 | Yes                 | Yes             |
-| SHA-256 check of files from the sites                | Yes                  | Partly                  | -             | Partly              | Partly              | -               |
-| One ZIP per post (ZIP64, split parts)                | Yes                  | By hand, in its gallery | -             | -                   | -                   | Post-processor  |
-| Comic book files (CBZ) with title, artist and date   | **Yes**              | -                       | -             | -                   | -                   | CBZ, no details |
-| Polite limits and 429 cooldowns                      | Yes                  | Yes                     | Yes           | Yes                 | Partly              | Yes             |
-| Proxy and Tor                                        | Yes, with setup help | Yes                     | Yes           | Yes                 | Yes                 | Yes             |
-| Speed limit                                          | Yes                  | Yes                     | -             | -                   | -                   | Yes             |
-| Waits for the network instead of failing             | Yes                  | -                       | -             | Partly              | -                   | -               |
-| Waits instead of failing when the disk is full       | Yes                  | Yes                     | -             | -                   | -                   | -               |
-| Download window (for example at night)               | Yes                  | Yes                     | Cron plans    | -                   | -                   | -               |
-| Keeps the computer awake                             | Yes                  | Yes                     | -             | -                   | -                   | -               |
-| Quit, sleep or shut down when done                   | Yes                  | Yes                     | -             | -                   | Yes                 | -               |
-| Queue with pause, reorder and retry per file         | Yes                  | Partly                  | Yes           | Yes                 | -                   | -               |
-| Retry all failed, export failed list                 | Yes                  | Yes                     | Rerun         | Yes                 | Yes                 | Partly          |
-| Notices dead media servers, falls back to thumbnails | Yes                  | Partly                  | -             | Tries other hosts   | -                   | -               |
-| Unpacks ZIP archives with the post's passwords       | Yes                  | Yes (zip, rar, 7z)      | -             | -                   | -                   | -               |
-| Retries failed files later by itself                 | Yes                  | Yes                     | -             | At the end of a run | At the end of a run | -               |
-| Temporary files first, before they expire            | Yes                  | Yes                     | -             | -                   | -                   | -               |
-| File dates set to the post's date                    | Yes                  | Yes                     | Server's date | -                   | -                   | Yes             |
+| Feature                                                    | This app             | whyamihere773           | KToolBox      | Yuvi9587 Pawchive   | Yuvi9587 Kemono     | gallery-dl      |
+| ---------------------------------------------------------- | -------------------- | ----------------------- | ------------- | ------------------- | ------------------- | --------------- |
+| Resume after pause, network loss or restart                | Yes                  | Yes                     | Yes           | Yes                 | Yes                 | Yes             |
+| SHA-256 check of files from the sites                      | Yes                  | Partly                  | -             | Partly              | Partly              | -               |
+| One ZIP per post (ZIP64, split parts)                      | Yes                  | By hand, in its gallery | -             | -                   | -                   | Post-processor  |
+| Comic book files (CBZ) with title, artist and date         | **Yes**              | -                       | -             | -                   | -                   | CBZ, no details |
+| Polite limits and 429 cooldowns                            | Yes                  | Yes                     | Yes           | Yes                 | Partly              | Yes             |
+| Proxy and Tor                                              | Yes, with setup help | Yes                     | Yes           | Yes                 | Yes                 | Yes             |
+| Speed limit                                                | Yes                  | Yes                     | -             | -                   | -                   | Yes             |
+| Waits for the network instead of failing                   | Yes                  | -                       | -             | Partly              | -                   | -               |
+| Waits instead of failing when the disk is full             | Yes                  | Yes                     | -             | -                   | -                   | -               |
+| Download window (for example at night)                     | Yes                  | Yes                     | Cron plans    | -                   | -                   | -               |
+| Keeps the computer awake                                   | Yes                  | Yes                     | -             | -                   | -                   | -               |
+| Quit, sleep or shut down when done                         | Yes                  | Yes                     | -             | -                   | Yes                 | -               |
+| Queue with pause, reorder and retry per file               | Yes                  | Partly                  | Yes           | Yes                 | -                   | -               |
+| Retry all failed, export failed list                       | Yes                  | Yes                     | Rerun         | Yes                 | Yes                 | Partly          |
+| Notices dead media servers, falls back to thumbnails       | Yes                  | Partly                  | -             | Tries other hosts   | -                   | -               |
+| Unpacks ZIP, 7z and RAR archives with the post's passwords | Yes                  | Yes (zip, rar, 7z)      | -             | -                   | -                   | -               |
+| Retries failed files later by itself                       | Yes                  | Yes                     | -             | At the end of a run | At the end of a run | -               |
+| Temporary files first, before they expire                  | Yes                  | Yes                     | -             | -                   | -                   | -               |
+| File dates set to the post's date                          | Yes                  | Yes                     | Server's date | -                   | -                   | Yes             |
 
 ## Keeping up and looking back
 

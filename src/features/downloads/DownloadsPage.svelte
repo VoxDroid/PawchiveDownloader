@@ -17,6 +17,7 @@
   import { go } from '../../ui/state/router.svelte';
   import { toast } from '../../ui/state/toasts.svelte';
   import Button from '../../ui/components/Button.svelte';
+  import Checkbox from '../../ui/components/Checkbox.svelte';
   import Dialog from '../../ui/components/Dialog.svelte';
   import TextInput from '../../ui/components/TextInput.svelte';
   import Empty from '../../ui/components/Empty.svelte';
@@ -41,8 +42,9 @@
   let clearing = $state(false);
   /** The link whose files are on show. */
   let filesOf = $state<{ jobId: string; itemId: string; label: string } | null>(null);
-  /** The locked link a password is typed for. */
-  let locked = $state<{ jobId: string; itemId: string } | null>(null);
+  /** The locked link or archive a password is typed for. */
+  let locked = $state<{ jobId: string; itemId: string; archive: boolean } | null>(null);
+  let remember = $state(false);
   let password = $state('');
   let wrong = $state<string | null>(null);
   let unlocking = $state(false);
@@ -90,14 +92,14 @@
     }
   }
 
-  // Refresh the open job's items while it runs.
+  // Refresh the open job's items while it runs, or one of them is unpacked.
   $effect(() => {
     const id = openId;
     if (!id) return;
     void loadItems(id);
     const timer = setInterval(() => {
       const job = app.jobs.find((j) => j.id === id);
-      if (job && isLive(job.status)) void loadItems(id);
+      if (job && (isLive(job.status) || detail?.some((i) => i.unpacking))) void loadItems(id);
     }, 700);
     return () => clearInterval(timer);
   });
@@ -135,16 +137,17 @@
     }
   }
 
-  function askPassword(jobId: string, itemId: string) {
-    [password, wrong] = ['', null];
-    locked = { jobId, itemId };
+  function askPassword(jobId: string, itemId: string, archive = false) {
+    [password, wrong, remember] = ['', null, false];
+    locked = { jobId, itemId, archive };
   }
 
   async function unlock() {
     if (!locked || !password) return;
     unlocking = true;
     try {
-      await api.unlockItem(locked.jobId, locked.itemId, password);
+      if (locked.archive) await unpack(locked.jobId, locked.itemId, password, remember);
+      else await api.unlockItem(locked.jobId, locked.itemId, password);
       locked = null;
       password = '';
     } catch (e) {
@@ -154,9 +157,27 @@
     }
   }
 
+  /** Unpacks what is left packed; the list shows how far it is. */
+  async function unpack(jobId: string, itemId: string, typed: string | null, keep: boolean) {
+    await api.unpackItem(jobId, itemId, typed, keep);
+    await loadItems(jobId);
+  }
+
+  const unpackAgain = (jobId: string, itemId: string) =>
+    unpack(jobId, itemId, null, false).catch((e) => toast(describeError(e), 'error'));
+
+  const stopUnpacking = (jobId: string, itemId: string) =>
+    api.stopUnpacking(jobId, itemId).catch((e) => toast(describeError(e), 'error'));
+
+  const needsPassword = (item: ItemView) =>
+    item.left?.why === 'locked' || item.left?.why === 'wrongPassword';
+
   /** What an item says under its name. */
   function note(item: ItemView): string {
     if (item.skipReason) return t(`skip.${item.skipReason}`);
+    if (item.left && !item.unpacking) {
+      return t(`left.${item.left.why}`, { part: item.left.part ?? '' });
+    }
     const files = item.files
       ? t('downloads.filesDone', { done: item.files.done, total: item.files.total })
       : '';
@@ -418,7 +439,7 @@
                   >
                     <VirtualList {items} rowHeight={48} key={(i) => i.id}>
                       {#snippet row(item)}
-                        <div class="item {item.status}">
+                        <div class="item {item.status}" class:packed={item.left && !item.unpacking}>
                           <Icon name={ITEM_ICON[item.status]} />
                           <div class="item-main">
                             <span class="truncate" data-tip={item.path}>{item.label}</span>
@@ -428,7 +449,7 @@
                               </span>
                             {/if}
                           </div>
-                          {#if item.status === 'active' && item.totalBytes > 0}
+                          {#if (item.status === 'active' || item.unpacking) && item.totalBytes > 0}
                             <span
                               class="item-bar"
                               style={`--p:${Math.min(1, item.bytes / item.totalBytes)}`}
@@ -438,7 +459,7 @@
                           {/if}
                           <span class="mono-num faint">
                             {item.bytes > 0
-                              ? item.status === 'active' && item.totalBytes > 0
+                              ? (item.status === 'active' || item.unpacking) && item.totalBytes > 0
                                 ? `${fmt.bytes(item.bytes)} / ${fmt.bytes(item.totalBytes)}`
                                 : fmt.bytes(item.bytes)
                               : ''}
@@ -446,6 +467,32 @@
                           {#if item.building}<span class="tag building">
                               {t('downloads.building')}
                             </span>{/if}
+                          {#if item.unpacking}
+                            <span class="tag building">{t('downloads.unpacking')}</span>
+                            <IconButton
+                              size="sm"
+                              icon="stop"
+                              label={t('downloads.stopUnpacking')}
+                              tipSide="left"
+                              onclick={() => stopUnpacking(job.id, item.id)}
+                            />
+                          {:else if needsPassword(item)}
+                            <IconButton
+                              size="sm"
+                              icon="lock"
+                              label={t('downloads.enterPassword')}
+                              tipSide="left"
+                              onclick={() => askPassword(job.id, item.id, true)}
+                            />
+                          {:else if item.left}
+                            <IconButton
+                              size="sm"
+                              icon="archive"
+                              label={t('downloads.unpack')}
+                              tipSide="left"
+                              onclick={() => unpackAgain(job.id, item.id)}
+                            />
+                          {/if}
                           {#if item.fallback}<span
                               class="tag"
                               data-tip={t('downloads.fallbackHint')}
@@ -538,7 +585,7 @@
 <Dialog
   open={locked !== null}
   title={t('downloads.enterPassword')}
-  confirmLabel={t('share.unlock')}
+  confirmLabel={t(locked?.archive ? 'downloads.unpackConfirm' : 'share.unlock')}
   busy={unlocking}
   onconfirm={unlock}
   oncancel={() => (locked = null)}
@@ -552,7 +599,12 @@
     <TextInput type="password" label={t('post.password')} focus bind:value={password} />
   </form>
   {#if wrong}<p class="wrong" role="alert">{wrong}</p>{/if}
-  <p>{t('share.passwordKept')}</p>
+  {#if locked?.archive}
+    <p><Checkbox bind:checked={remember}>{t('downloads.rememberPassword')}</Checkbox></p>
+    <p class="muted">{t('downloads.passwordSaved')}</p>
+  {:else}
+    <p>{t('share.passwordKept')}</p>
+  {/if}
 </Dialog>
 
 {#if showSupport && big}
@@ -647,6 +699,9 @@
   }
   .failed .item-note {
     color: var(--danger);
+  }
+  .packed .item-note {
+    color: var(--warning);
   }
   .wrong {
     color: var(--danger);

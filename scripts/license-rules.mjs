@@ -16,6 +16,7 @@ export const FITTING = [
   'CC0-1.0',
   'Unlicense',
   'BSL-1.0',
+  'bzip2-1.0.6',
   'CDLA-Permissive-2.0',
   'MPL-2.0',
   'OFL-1.1',

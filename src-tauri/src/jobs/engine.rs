@@ -47,12 +47,17 @@ pub enum Hold {
     /// Outside the download window; it opens at this time (epoch ms).
     #[serde(rename_all = "camelCase")]
     Schedule { opens_at: i64 },
-    /// The download drive is nearly full.
+    /// A drive downloads go to is nearly full.
     #[serde(rename_all = "camelCase")]
     Disk {
         free: u64,
         need: u64,
         folder: String,
+        /// The download folders on full drives.
+        #[serde(skip)]
+        full: Vec<String>,
+        /// Downloads to other drives go on.
+        others: bool,
     },
     /// Downloaded files are being organized (or put back).
     Organizing,
@@ -693,6 +698,7 @@ pub struct Engine {
     finished_total: AtomicU64,
     /// What the file picker listed last.
     pub listings: crate::hosts::Listings,
+    unpacking: unpacking::Unpacking,
 }
 
 /// The message of a caught panic, for the log and the item's error.
@@ -734,6 +740,7 @@ impl Engine {
             hold: RwLock::new(None),
             finished_total: AtomicU64::new(0),
             listings: Default::default(),
+            unpacking: Default::default(),
         })
     }
 
@@ -1227,11 +1234,18 @@ impl Engine {
         job.items
             .iter()
             .map(|item| {
-                let (bytes, total_bytes) = state
-                    .active
-                    .get(&key(job_id, &item.id))
-                    .map(|a| a.progress.get())
-                    .unwrap_or((item.bytes, item.total_bytes));
+                let me = key(job_id, &item.id);
+                let active = state.active.get(&me).map(|a| Arc::clone(&a.progress));
+                let (mut bytes, mut total_bytes) = active
+                    .as_ref()
+                    .map_or((item.bytes, item.total_bytes), |p| p.get());
+                // While it is unpacked, its bar is about that.
+                let unpack = active.or_else(|| self.unpacking.progress_of(&me));
+                let unpack = unpack.filter(|p| p.unpacking.load(Ordering::Relaxed));
+                if let Some(p) = &unpack {
+                    bytes = p.unpacked.load(Ordering::Relaxed);
+                    total_bytes = p.unpack_total.load(Ordering::Relaxed);
+                }
                 ItemView {
                     id: item.id.clone(),
                     kind: item.kind_name(),
@@ -1259,6 +1273,8 @@ impl Engine {
                         _ => None,
                     },
                     files: item.shared.tally(),
+                    unpacking: unpack.is_some(),
+                    left: item.unpack.first().cloned(),
                 }
             })
             .collect()
@@ -2276,13 +2292,23 @@ impl Engine {
 
     /// Starts as many pending items as the concurrency setting allows.
     pub fn pump(self: &Arc<Self>) {
-        if self.shutdown.is_cancelled() || self.hold.read().is_some() {
+        if self.shutdown.is_cancelled() {
             return;
         }
+        // Where only some drives are full, only what goes there waits.
+        let full = match &*self.hold.read() {
+            None => Vec::new(),
+            Some(Hold::Disk {
+                full, others: true, ..
+            }) => full.clone(),
+            Some(_) => return,
+        };
         let concurrency = self.settings.read().concurrency.max(1) as usize;
         let mut guard = self.state.lock();
         let state = &mut *guard;
-        let mut running = state.active.len();
+        // (What only waits for its turn to unpack leaves its place to others.)
+        let working = |a: &&Active| !a.progress.queued.load(Ordering::Relaxed);
+        let mut running = state.active.values().filter(working).count();
         if running >= concurrency {
             return;
         }
@@ -2306,7 +2332,10 @@ impl Engine {
         // calls. Reserve one place for regular work, give live links the
         // remaining places, and let one lookup run beside regular work.
         // When no regular work is eligible, fill even the last slot.
-        let busy = |lane| state.active.values().any(|a| a.work.lane == lane);
+        let busy = |lane| {
+            let mut all = state.active.values().filter(working);
+            all.any(|a| a.work.lane == lane)
+        };
         let reserve = if concurrency == 1 {
             state.prefer_regular
         } else {
@@ -2327,7 +2356,8 @@ impl Engine {
                 continue;
             }
             let stop_at = (running + limit).min(concurrency);
-            'jobs: for job in state.jobs.iter_mut().filter(|j| runnable(j)) {
+            let room = |j: &&mut Job| runnable(j) && !full.contains(&j.options.download_dir);
+            'jobs: for job in state.jobs.iter_mut().filter(room) {
                 let looking = job.request.is_some() && !broke_off(job);
                 // run_older needs the results of this post's relay downloads
                 // to avoid fetching the same file again from a revision.
@@ -2938,6 +2968,15 @@ impl Engine {
         cancel: &CancellationToken,
         progress: &Arc<Progress>,
     ) -> Result<Outcome, FetchError> {
+        // Saved already and only to be unpacked, as before a pause.
+        if let Some(target) = item.to_unpack.as_ref().map(PathBuf::from) {
+            if target.is_file() {
+                let bytes = std::fs::metadata(&target).map_or(0, |m| m.len());
+                return self
+                    .saved_file(job_id, target, bytes, item, options, cancel, progress)
+                    .await;
+            }
+        }
         // Another job may have saved the same file since this one was planned.
         let mut elsewhere = None;
         let known = options.skip_downloaded && !item.fallback && !item.force;
@@ -2968,8 +3007,9 @@ impl Engine {
         if let Some(target) = self.saved_before(item, options).await {
             self.drop_part(job_id, item, options);
             let bytes = std::fs::metadata(&target).map_or(0, |m| m.len());
-            self.maybe_extract(&target, item, options).await;
-            return Ok(Outcome::Done { target, bytes });
+            return self
+                .saved_file(job_id, target, bytes, item, options, cancel, progress)
+                .await;
         }
         let Some(target) = self.ensure_target(job_id, item, options).await else {
             // A file of that name is there already. When it is this very
@@ -3003,8 +3043,9 @@ impl Engine {
             };
             if same {
                 let bytes = std::fs::metadata(&target).map(|m| m.len()).unwrap_or(0);
-                self.maybe_extract(&target, item, options).await;
-                return Ok(Outcome::Done { target, bytes });
+                return self
+                    .saved_file(job_id, target, bytes, item, options, cancel, progress)
+                    .await;
             }
             self.drop_target(job_id, &item.id, &target);
             let mut fresh = item.clone();
@@ -3030,12 +3071,13 @@ impl Engine {
                     return Err(FetchError::Size);
                 }
                 finish(&part, &target).await?;
-                self.maybe_extract(&target, item, options).await;
-                return Ok(Outcome::Done { target, bytes });
+                return self
+                    .saved_file(job_id, target, bytes, item, options, cancel, progress)
+                    .await;
             }
         }
         let mut source = source.clone();
-        let (bytes, _permit) = loop {
+        let (bytes, permit) = loop {
             let Some(url) = self.source_url(&item.post, &source, cancel).await? else {
                 return Ok(Outcome::Skipped(SkipReason::NoRelay));
             };
@@ -3072,7 +3114,32 @@ impl Engine {
             return Ok(Outcome::Skipped(SkipReason::Exists));
         }
         finish(&part, &target).await?;
-        self.maybe_extract(&target, item, options).await;
+        // (Unpacking needs no connection.)
+        drop(permit);
+        self.saved_file(job_id, target, bytes, item, options, cancel, progress)
+            .await
+    }
+
+    /// A file that is saved: unpacked when that is asked for, and done.
+    #[allow(clippy::too_many_arguments)]
+    async fn saved_file(
+        &self,
+        job_id: &str,
+        target: PathBuf,
+        bytes: u64,
+        item: &Item,
+        options: &JobOptions,
+        cancel: &CancellationToken,
+        progress: &Arc<Progress>,
+    ) -> Result<Outcome, FetchError> {
+        let unpacked = self
+            .maybe_extract(job_id, &target, item, options, cancel, progress)
+            .await;
+        let waits = unpacked
+            .is_err()
+            .then(|| target.to_string_lossy().into_owned());
+        self.with_item(job_id, &item.id, |i| i.to_unpack = waits);
+        unpacked?;
         Ok(Outcome::Done { target, bytes })
     }
 
@@ -3199,48 +3266,6 @@ impl Engine {
     /// did not work, and its page may have a newer one.
     fn other_link(&self, source: &mut FileSource, error: &FetchError) -> bool {
         source.relay && error.missing() && source.url.take().is_some()
-    }
-
-    /// Unpacks a downloaded ZIP when the settings say so.
-    async fn maybe_extract(&self, target: &Path, item: &Item, options: &JobOptions) {
-        if options.extract_archives == "off"
-            || !target
-                .extension()
-                .is_some_and(|e| e.eq_ignore_ascii_case("zip"))
-        {
-            return;
-        }
-        let archive = target.to_path_buf();
-        let passwords = item.passwords.clone();
-        let result = tokio::task::spawn_blocking(move || {
-            seam!("extract", archive.display());
-            super::extract::extract_zip(&archive, &passwords)
-        })
-        .await;
-        let name = target
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        match result {
-            Ok(Ok(super::extract::Extracted::Done(folder))) => {
-                self.log
-                    .info(format!("Unpacked {name} into {}", folder.display()));
-                self.hooks.read().saved(&folder);
-                if options.extract_archives == "delete" {
-                    let _ = tokio::fs::remove_file(target).await;
-                }
-            }
-            Ok(Ok(super::extract::Extracted::NeedsPassword)) => self.log.warn(
-                format!("{name} needs a password that the post does not give"),
-                None,
-            ),
-            Ok(Err(e)) => self
-                .log
-                .warn(format!("Could not unpack {name}"), Some(e.to_string())),
-            Err(e) => self
-                .log
-                .warn(format!("Could not unpack {name}"), Some(e.to_string())),
-        }
     }
 
     /// Finds the files behind an outside link (Mega, Drive...) and downloads
@@ -3467,6 +3492,8 @@ impl Engine {
                 done += p.size;
                 self.note_outside(&post, link, ident.as_deref(), path, p.size, p.at);
                 self.tell_file(me, i, FileState::Saved, None);
+                self.extract_left(me, path, item, options, cancel, progress)
+                    .await?;
                 continue;
             }
             let other = places
@@ -3583,6 +3610,8 @@ impl Engine {
                 done += bytes;
                 self.note_outside(&post, link, ident.as_deref(), &target, bytes, now_ms());
                 self.tell_file(me, i, FileState::Saved, None);
+                self.extract_left(me, &target, item, options, cancel, progress)
+                    .await?;
                 continue;
             }
             // Too many failed in a row: the rest waits for another try. (What
@@ -3806,7 +3835,8 @@ impl Engine {
                 .insert(fold(&target));
             self.note_outside(&post, link, ident.as_deref(), &target, bytes, now_ms());
             self.tell_file(me, i, FileState::Done, None);
-            self.maybe_extract(&target, item, options).await;
+            self.extract_shared(me, &target, item, options, cancel, progress)
+                .await?;
             done += bytes;
             (failing, refusals) = (0, 0);
         }
@@ -4052,6 +4082,7 @@ impl Engine {
             }
         };
         let open = crate::hosts::mega::unlock(&link, password).ok_or("password-wrong")?;
+        self.remember_link_password(&open, password);
         let mut state = self.state.lock();
         if let Some(item) = find_item_mut(&mut state, job_id, item_id) {
             item.shared.unlocked = Some(open);
@@ -4216,7 +4247,10 @@ impl Engine {
                 reason = Some(e);
             }
         };
-        for (i, entry) in entries.iter().enumerate() {
+        // (Where a thumbnail takes the place of a file, its entry is that.)
+        let mut entries = entries.to_vec();
+        for i in 0..entries.len() {
+            let entry = &entries[i].clone();
             let Some(source) = &entry.source else {
                 continue;
             };
@@ -4254,11 +4288,14 @@ impl Engine {
                     continue;
                 }
             }
-            if entry
-                .hash
+            // Its thumbnail can stand in, where one is wanted.
+            let smaller = source
+                .thumbnail
                 .as_ref()
-                .is_some_and(|h| !item.force && self.gone(&item.post, h))
-            {
+                .filter(|_| options.thumbnail_fallback && !entry.preview);
+            let gone =
+                (entry.hash.as_ref()).is_some_and(|h| !item.force && self.gone(&item.post, h));
+            if gone && smaller.is_none() {
                 // Found out by this very download, it is one that failed.
                 if item.auto_retries > 0 {
                     because(FetchError::Status(404));
@@ -4277,26 +4314,23 @@ impl Engine {
             let mut source = source.clone();
             progress.base.store(fetched_bytes, Ordering::Relaxed);
             let mut attempt = 0;
-            let ok = loop {
+            let got = loop {
+                if gone {
+                    break Err(FetchError::Status(404));
+                }
                 let url = match self.source_url(&item.post, &source, cancel).await {
                     Ok(Some(u)) => {
                         self.link_found(job_id, &item.id);
                         u
                     }
-                    Ok(None) => {
-                        because(FetchError::Status(404));
-                        break false;
-                    }
+                    Ok(None) => break Err(FetchError::Status(404)),
                     Err(FetchError::Cancelled) => return Err(FetchError::Cancelled),
                     Err(e) if e.retryable() && attempt < max_retries => {
                         attempt += 1;
                         sleep_cancel(self.client.limiter.backoff(attempt), cancel).await?;
                         continue;
                     }
-                    Err(e) => {
-                        because(e);
-                        break false;
-                    }
+                    Err(e) => break Err(e),
                 };
                 if permit.is_none() {
                     permit = Some(self.client.limiter.acquire(&url, cancel).await?);
@@ -4320,12 +4354,12 @@ impl Engine {
                 match result {
                     Ok(size) => {
                         fetched_bytes += size;
-                        break true;
+                        break Ok(());
                     }
                     Err(FetchError::Cancelled) => return Err(FetchError::Cancelled),
                     Err(FetchError::Size) => {
                         unwanted.insert(i);
-                        break true;
+                        break Ok(());
                     }
                     // It waits in the queue like any other, where it is in
                     // nobody's way. What is here already stays.
@@ -4341,22 +4375,55 @@ impl Engine {
                     }
                     Err(e) => {
                         self.note_gone(&item.post, &source, entry.hash.as_deref(), &e);
-                        self.log.warn(
-                            format!("Left {} out of {}", entry.name, item.label),
-                            Some(e.to_string()),
-                        );
-                        because(e);
-                        break false;
+                        break Err(e);
                     }
                 }
             };
+            let mut ok = got.is_ok();
+            if let Err(e) = got {
+                let thumbnail = smaller.filter(|_| e.missing() || e.retryable());
+                let instead = match thumbnail {
+                    Some(url) => {
+                        self.thumbnail_entry(entry, url, &staging, progress, cancel)
+                            .await?
+                    }
+                    None => None,
+                };
+                if let Some((instead, size)) = instead {
+                    self.log.warn(
+                        format!("Saving the thumbnail of {} instead", entry.name),
+                        Some(e.to_string()),
+                    );
+                    entries[i] = instead;
+                    fetched_bytes += size;
+                    ok = true;
+                } else if gone && item.auto_retries == 0 {
+                    // (As one without a thumbnail: saved without it.)
+                    self.log.info(format!(
+                        "{} is not on the site any more: {} is saved without it",
+                        entry.name, item.label
+                    ));
+                    unwanted.insert(i);
+                    why = SkipReason::Gone;
+                    ok = true;
+                } else {
+                    self.log.warn(
+                        format!("Left {} out of {}", entry.name, item.label),
+                        Some(e.to_string()),
+                    );
+                    because(e);
+                }
+            }
             status[i] = (ok, !ok);
+            let now = &entries[i];
             self.with_item(job_id, &item.id, |it| {
                 if let ItemKind::Zip { entries, .. } = &mut it.kind {
                     if let Some(e) = entries.get_mut(i) {
+                        e.clone_from(now);
                         e.fetched = ok;
                         e.failed = !ok;
                     }
+                    it.fallback |= now.preview && !entry.preview;
                 }
             });
             self.version.fetch_add(1, Ordering::Relaxed);
@@ -4508,6 +4575,41 @@ impl Engine {
             None if left_out => Outcome::Skipped(why),
             None => Outcome::Skipped(SkipReason::Exists),
         })
+    }
+
+    /// The thumbnail of a file of an archive, fetched to stand in for it: its
+    /// entry and size, or None when that fails too.
+    async fn thumbnail_entry(
+        &self,
+        entry: &ZipEntry,
+        url: &str,
+        staging: &Path,
+        progress: &Arc<Progress>,
+        cancel: &CancellationToken,
+    ) -> Result<Option<(ZipEntry, u64)>, FetchError> {
+        let mut instead = entry.clone();
+        instead.name = preview_path(&entry.name);
+        instead.hash = None;
+        instead.preview = true;
+        if let Some(source) = &mut instead.source {
+            source.url = source.thumbnail.take();
+            source.relay = false;
+        }
+        let part = staged(staging, &instead, "part");
+        self.client.limiter.pace(url, cancel).await?;
+        let name = preview_path(&entry.name);
+        let fetched = self
+            .fetcher
+            .fetch_sized(url, &part, &name, None, progress, cancel)
+            .await;
+        match fetched {
+            Ok(size) => {
+                finish(&part, &staged(staging, &instead, "bin")).await?;
+                Ok(Some((instead, size)))
+            }
+            Err(FetchError::Cancelled) => Err(FetchError::Cancelled),
+            Err(_) => Ok(None),
+        }
     }
 
     /// The archive of this item, where it was made right before the app was
@@ -5526,6 +5628,8 @@ async fn sleep_cancel(d: Duration, cancel: &CancellationToken) -> Result<(), Fet
     }
 }
 
+mod unpacking;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -5622,6 +5726,8 @@ mod tests {
             date: None,
             sizes: None,
             shared: Shared::default(),
+            unpack: Vec::new(),
+            to_unpack: None,
             kind,
         }
     }
@@ -7643,6 +7749,14 @@ mod tests {
         assert_eq!(pages, 2);
     }
 
+    async fn unpack_saved(core: &Core, target: &Path, item: &Item, options: &JobOptions) {
+        let (cancel, progress) = (CancellationToken::new(), Progress::new());
+        core.engine
+            .maybe_extract("j", target, item, options, &cancel, &progress)
+            .await
+            .unwrap();
+    }
+
     #[tokio::test]
     async fn a_downloaded_archive_is_unpacked_only_when_it_can_be() {
         let dir = tempfile::tempdir().unwrap();
@@ -7668,16 +7782,16 @@ mod tests {
         options.extract_archives = "keep".into();
         let i = file("a.zip", None);
         for target in [&locked, &broken, &plain] {
-            core.engine.maybe_extract(target, &i, &options).await;
+            unpack_saved(&core, target, &i, &options).await;
             assert!(target.exists(), "{target:?}");
         }
         assert!(!dir.path().join("locked").exists());
         assert!(dir.path().join("plain/in.txt").exists());
         let warned: Vec<String> = core.log.entries().into_iter().map(|e| e.message).collect();
-        assert!(warned
-            .iter()
-            .any(|m| m.contains("locked.zip needs a password")));
-        assert!(warned.iter().any(|m| m == "Could not unpack broken.zip"));
+        for name in ["locked.zip", "broken.zip"] {
+            let said = format!("Could not unpack {name}");
+            assert!(warned.contains(&said), "{warned:?}");
+        }
     }
 
     #[tokio::test]
@@ -12937,6 +13051,8 @@ mod tests {
         crate::seam::testing::at(name, out, move |_| panic!("broke: {name}"))
     }
 
+    mod unpacking;
+
     fn logged(core: &Core, message: &str) -> bool {
         core.log.entries().iter().any(|e| e.message == message)
     }
@@ -12989,10 +13105,7 @@ mod tests {
         let mut options = options_of(&rig.core);
         options.extract_archives = "delete".into();
         let _fault = fault(&rig, "extract");
-        rig.core
-            .engine
-            .maybe_extract(&target, &file("pack.zip", None), &options)
-            .await;
+        unpack_saved(&rig.core, &target, &file("pack.zip", None), &options).await;
         assert!(logged(&rig.core, "Could not unpack pack.zip"));
         assert_eq!(std::fs::read(&target).unwrap(), b"an archive");
     }

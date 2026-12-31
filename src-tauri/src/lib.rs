@@ -30,6 +30,7 @@ pub mod pdf;
 pub mod power;
 pub mod settings;
 pub mod store;
+pub mod unpack;
 pub mod updates;
 pub mod watch;
 pub mod window;
@@ -328,6 +329,15 @@ fn handler<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync
         commands::skip_file,
         commands::retry_file,
         commands::unlock_item,
+        commands::unpack_item,
+        commands::stop_unpacking,
+        commands::archive_passwords,
+        commands::add_archive_password,
+        commands::remove_archive_password,
+        commands::unpack_find,
+        commands::unpack_status,
+        commands::unpack_start,
+        commands::unpack_stop,
         commands::cancel_listing,
         commands::list_history,
         commands::remove_history,
@@ -557,7 +567,8 @@ fn install_crash_reporter(dir: std::path::PathBuf) {
         );
         let _ = std::fs::create_dir_all(&dir);
         let _ = std::fs::write(
-            dir.join(format!("crash-{}.txt", now.format("%Y%m%d-%H%M%S"))),
+            // (To the millisecond: two tasks can fail at once.)
+            dir.join(format!("crash-{}.txt", now.format("%Y%m%d-%H%M%S-%3f"))),
             text,
         );
         default_hook(info);

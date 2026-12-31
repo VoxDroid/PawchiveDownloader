@@ -247,7 +247,7 @@
           {
             "icon": "folderZip",
             "title": "Décompression",
-            "body": "Les archives ZIP téléchargées peuvent être décompressées sur place, en essayant les mots de passe indiqués dans la publication. Rien ne peut être écrit hors du dossier."
+            "body": "Les archives ZIP, 7z et RAR téléchargées peuvent être décompressées sur place, en essayant les mots de passe indiqués dans la publication et ceux que vous gardez. Rien ne peut être écrit hors du dossier."
           },
           {
             "icon": "playlistPlus",
@@ -732,7 +732,7 @@
       },
       {
         "q": "Peut-elle décompresser les archives RAR ou 7z ?",
-        "a": "Non, seulement les ZIP. RAR et 7z, la conversion d’images et le marquage des fichiers audio sont laissés de côté exprès : ils modifient vos fichiers ou demandent de gros composants supplémentaires, et des outils dédiés le font mieux."
+        "a": "Oui : ZIP, 7z et RAR, même en plusieurs parties et avec mot de passe. La conversion d’images et le marquage des fichiers audio sont laissés de côté exprès : ils modifient vos fichiers, et des outils dédiés le font mieux."
       },
       {
         "q": "Et les hébergeurs qui exigent un compte ou un captcha ?",
@@ -946,7 +946,7 @@
       "Retry all failed, export failed list": "Relancer tous les échecs, exporter la liste des échecs",
       "Rerun": "Relance",
       "Notices dead media servers, falls back to thumbnails": "Repère les serveurs de médias en panne, se rabat sur les miniatures",
-      "Unpacks ZIP archives with the post's passwords": "Décompresse les archives ZIP avec les mots de passe de la publication",
+      "Unpacks ZIP, 7z and RAR archives with the post's passwords": "Décompresse les archives ZIP, 7z et RAR avec les mots de passe de la publication",
       "Yes (zip, rar, 7z)": "Oui (zip, rar, 7z)",
       "Retries failed files later by itself": "Relance plus tard, toute seule, les fichiers en échec",
       "Keeping up and looking back": "Rester à jour et garder une trace",

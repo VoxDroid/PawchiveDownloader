@@ -87,6 +87,10 @@ export function describeError(error: unknown): string {
   if (raw.startsWith('the undo log could not be written')) return t('organize.why.log');
   const mega = /^Mega error (-?\d+)$/.exec(raw);
   if (mega) return t('error.megaCode', { code: mega[1]! });
+  if (raw === 'unpack-busy') return t('error.unpackBusy');
+  if (raw === 'organizing') return t('error.unpackOrganizing');
+  if (raw === 'folder-missing') return t('error.folderMissing');
+  if (raw === 'too-many-passwords') return t('error.tooManyPasswords');
   if (raw.startsWith('internal error')) return t('error.internal');
   if (raw === 'timed out') return t('error.timeout');
   if (raw === 'could not connect') return t('error.unreachable');

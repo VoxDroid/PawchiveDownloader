@@ -247,7 +247,7 @@
           {
             "icon": "folderZip",
             "title": "展開",
-            "body": "ダウンロードした ZIP 書庫は、投稿に書かれたパスワードを試しながら、すぐ隣に展開できます。フォルダーの外には何も書き込まれません。"
+            "body": "ダウンロードした ZIP、7z、RAR の書庫は、投稿に書かれたパスワードと保存しておいたパスワードを試しながら、すぐ隣に展開できます。フォルダーの外には何も書き込まれません。"
           },
           {
             "icon": "playlistPlus",
@@ -727,7 +727,7 @@
       },
       {
         "q": "RAR や 7z の書庫は展開できますか?",
-        "a": "いいえ、ZIP だけです。RAR と 7z、画像の変換、音声のタグ付けはあえて入れていません。ファイルを書き換えたり大きな追加部品が必要になったりするうえ、専用のツールのほうが上手にこなせるからです。"
+        "a": "はい。ZIP、7z、RAR に対応し、分割されたものやパスワード付きのものも展開できます。画像の変換と音声のタグ付けはあえて入れていません。ファイルを書き換えるうえ、専用のツールのほうが上手にこなせるからです。"
       },
       {
         "q": "アカウントや CAPTCHA が必要なホストは?",
@@ -941,7 +941,7 @@
       "Retry all failed, export failed list": "失敗したものをまとめて再試行、失敗リストの書き出し",
       "Rerun": "再実行",
       "Notices dead media servers, falls back to thumbnails": "落ちたメディアサーバーに気づき、サムネイルで代用",
-      "Unpacks ZIP archives with the post's passwords": "投稿のパスワードで ZIP 書庫を展開",
+      "Unpacks ZIP, 7z and RAR archives with the post's passwords": "投稿のパスワードで ZIP、7z、RAR の書庫を展開",
       "Yes (zip, rar, 7z)": "対応 (zip、rar、7z)",
       "Retries failed files later by itself": "失敗したファイルをあとで自動的に再試行",
       "Keeping up and looking back": "追いかける、振り返る",

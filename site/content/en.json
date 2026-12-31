@@ -247,7 +247,7 @@
           {
             "icon": "folderZip",
             "title": "Unpacking",
-            "body": "Downloaded ZIP archives can be unpacked next to themselves, trying the passwords the post mentions. Nothing can be written outside the folder."
+            "body": "Downloaded ZIP, 7z and RAR archives can be unpacked next to themselves, trying the passwords the post mentions and those you keep. Nothing can be written outside the folder."
           },
           {
             "icon": "playlistPlus",
@@ -489,7 +489,7 @@
         "body": "Links straight to a file on hosts such as catbox.moe."
       }
     ],
-    "passwords": "Passwords a post mentions are saved in `links.txt` and tried when a ZIP is unpacked."
+    "passwords": "Passwords a post mentions are saved in `links.txt` and tried when an archive is unpacked."
   },
   "demo": {
     "title": "Try it right here",
@@ -727,7 +727,7 @@
       },
       {
         "q": "Can it unpack RAR or 7z archives?",
-        "a": "No, only ZIP. RAR and 7z, converting images and tagging audio are left out on purpose: they change your files or need large extra parts, and dedicated tools do them better."
+        "a": "Yes: ZIP, 7z and RAR, also split into parts and locked with a password. Converting images and tagging audio are left out on purpose: they change your files, and dedicated tools do them better."
       },
       {
         "q": "Hosts that need an account or a captcha?",

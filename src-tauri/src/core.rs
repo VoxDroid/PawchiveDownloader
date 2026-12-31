@@ -82,6 +82,7 @@ pub struct Core {
     /// The check of the saved files, and what it found.
     pub health: crate::health::Health,
     pub pdf: crate::pdf::Maker,
+    pub unpack: crate::unpack::Unpack,
     pub cancel: CancellationToken,
     fast_timing: bool,
     pub awake: KeepAwake,
@@ -136,24 +137,42 @@ const LAYOUT_KEY: &str = "migrated.layout";
 /// Set on a fresh install, until the first-run setup screen is finished.
 const SETUP_KEY: &str = "setupPending";
 
-/// The first of the folders downloads go to whose drive has less room than is
-/// to be kept free.
+/// The folders downloads go to whose drives have less room than is to be kept
+/// free. `folders` are those of the queue: what goes to other drives than the
+/// full ones goes on.
 fn full_disk(s: &Settings, folders: &[String]) -> Option<Hold> {
+    let free = |folder: &str| power::free_space(Path::new(folder));
+    full_among(s, folders, &free)
+}
+
+/// `full_disk`, with the free space asked of `free`.
+fn full_among(
+    s: &Settings,
+    folders: &[String],
+    free: &dyn Fn(&str) -> Option<u64>,
+) -> Option<Hold> {
     if s.min_free_space_mb == 0 {
         return None;
     }
     let need = u64::from(s.min_free_space_mb) * 1024 * 1024;
     let others = folders.iter().filter(|f| **f != s.download_dir);
-    std::iter::once(&s.download_dir)
+    let mut full = std::iter::once(&s.download_dir)
         .chain(others)
-        .find_map(|folder| {
-            let free = power::free_space(Path::new(folder))?;
-            (free < need).then(|| Hold::Disk {
-                free,
-                need,
-                folder: folder.clone(),
-            })
-        })
+        .filter_map(|folder| {
+            let left = free(folder).filter(|left| *left < need)?;
+            Some((folder.clone(), left))
+        });
+    let (folder, left) = full.next()?;
+    let full: Vec<String> = std::iter::once(folder.clone())
+        .chain(full.map(|(folder, _)| folder))
+        .collect();
+    Some(Hold::Disk {
+        free: left,
+        need,
+        folder,
+        others: folders.iter().any(|f| !full.contains(f)),
+        full,
+    })
 }
 
 /// When the download window opens next (epoch ms), or None while it is open.
@@ -377,6 +396,7 @@ impl Core {
             organizer: Default::default(),
             health: Default::default(),
             pdf: Default::default(),
+            unpack: Default::default(),
             cancel,
             fast_timing: options.fast_timing,
             awake: KeepAwake::default(),
@@ -479,9 +499,14 @@ impl Core {
         }
     }
 
-    /// Whether files are being moved, checked or put in a PDF.
+    /// Whether files are being moved, checked, unpacked or put in a PDF.
     pub(crate) fn at_work(&self) -> bool {
-        self.organizer.moving() || self.pdf.at_work() || self.health.reading()
+        self.organizer.moving() || self.pdf.at_work() || self.health.reading() || self.unpacking()
+    }
+
+    /// Whether archives are unpacked outside of a download.
+    pub(crate) fn unpacking(&self) -> bool {
+        self.engine.is_unpacking() || self.unpack.busy()
     }
 
     fn queue_changed(&self) {
@@ -525,6 +550,8 @@ impl Core {
                 "Files are being organized; the action after the downloads waits for that"
             } else if self.pdf.at_work() {
                 "A PDF is being made; the action after the downloads waits for that"
+            } else if self.unpacking() {
+                "Archives are being unpacked; the action after the downloads waits for that"
             } else {
                 "New downloads started; the action after the downloads waits for them"
             });
@@ -612,6 +639,8 @@ impl Core {
             free: power::free_space(&self.data_dir).unwrap_or(0),
             need: LIBRARY_ROOM,
             folder: self.data_dir.to_string_lossy().into_owned(),
+            full: Vec::new(),
+            others: false,
         })
     }
 
@@ -699,8 +728,13 @@ impl Core {
             }
             let busy = !folders.is_empty();
             let transferring = self.engine.active_count() > 0 || (busy && hold.is_none());
-            self.awake
-                .set(s.keep_awake && (transferring || self.pdf.at_work() || self.health.reading()));
+            self.awake.set(
+                s.keep_awake
+                    && (transferring
+                        || self.pdf.at_work()
+                        || self.health.reading()
+                        || self.unpacking()),
+            );
             // A job finished since the last check (even one too quick to be
             // seen running) and nothing is left: the queue is done.
             let finished = self.engine.finished_total();
@@ -1249,6 +1283,34 @@ mod tests {
     }
 
     #[test]
+    fn only_what_goes_to_a_full_drive_waits() {
+        let mut s = Settings {
+            download_dir: "a".into(),
+            min_free_space_mb: 1,
+            ..Settings::default()
+        };
+        let free =
+            |f: &str| (f != "nowhere").then_some(if f.starts_with('b') { 1 << 30 } else { 1 });
+        let folders = |f: &[&str]| f.iter().map(|f| f.to_string()).collect::<Vec<_>>();
+        let told = |dirs: &[&str]| match full_among(&s, &folders(dirs), &free) {
+            Some(Hold::Disk {
+                full,
+                others,
+                folder,
+                ..
+            }) => (full, others, folder),
+            other => panic!("{other:?}"),
+        };
+        let none: &[&str] = &[];
+        assert_eq!(told(none), (folders(&["a"]), false, "a".into()));
+        assert_eq!(told(&["a", "c"]), (folders(&["a", "c"]), false, "a".into()));
+        assert_eq!(told(&["a", "b"]), (folders(&["a"]), true, "a".into()));
+        assert_eq!(told(&["nowhere"]), (folders(&["a"]), true, "a".into()));
+        s.download_dir = "b".into();
+        assert_eq!(full_among(&s, &folders(&["b2"]), &free), None);
+    }
+
+    #[test]
     fn nothing_downloads_while_files_are_being_moved() {
         let rig = rig();
         rig.creator();
@@ -1321,6 +1383,18 @@ mod tests {
             assert_eq!(core.queue_status().action_at, None);
             core.shutdown();
         }
+    }
+
+    #[test]
+    fn the_action_after_the_downloads_waits_for_unpacking() {
+        let (core, _dir, _server) = when_done(WhenDone::Sleep, |core| {
+            core.settings.write().keep_awake = true;
+            assert!(core.unpack.begin_look());
+        });
+        wait_until("the wait", || {
+            logged(&core, "Archives are being unpacked; the action")
+        });
+        core.shutdown();
     }
 
     #[test]

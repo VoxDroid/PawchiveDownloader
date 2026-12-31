@@ -247,7 +247,7 @@
           {
             "icon": "folderZip",
             "title": "Entpacken",
-            "body": "Heruntergeladene ZIP-Archive lassen sich direkt daneben entpacken, mit den Passwörtern, die im Beitrag stehen. Außerhalb des Ordners wird nichts geschrieben."
+            "body": "Heruntergeladene ZIP-, 7z- und RAR-Archive lassen sich direkt daneben entpacken, mit den Passwörtern aus dem Beitrag und deinen eigenen. Außerhalb des Ordners wird nichts geschrieben."
           },
           {
             "icon": "playlistPlus",
@@ -727,7 +727,7 @@
       },
       {
         "q": "Kann sie RAR- oder 7z-Archive entpacken?",
-        "a": "Nein, nur ZIP. RAR und 7z, Bilder umwandeln und Audio taggen fehlen mit Absicht: Das verändert deine Dateien oder braucht große zusätzliche Komponenten, und spezialisierte Werkzeuge können es besser."
+        "a": "Ja: ZIP, 7z und RAR, auch in Teilen und mit Passwort. Bilder umwandeln und Audio taggen fehlen mit Absicht: Das verändert deine Dateien, und spezialisierte Werkzeuge können es besser."
       },
       {
         "q": "Und Hoster, die ein Konto oder ein Captcha verlangen?",
@@ -941,7 +941,7 @@
       "Retry all failed, export failed list": "Alle fehlgeschlagenen wiederholen, Fehlerliste exportieren",
       "Rerun": "Erneut ausführen",
       "Notices dead media servers, falls back to thumbnails": "Erkennt ausgefallene Medienserver, nimmt dann Vorschaubilder",
-      "Unpacks ZIP archives with the post's passwords": "Entpackt ZIP-Archive mit den Passwörtern aus dem Beitrag",
+      "Unpacks ZIP, 7z and RAR archives with the post's passwords": "Entpackt ZIP-, 7z- und RAR-Archive mit den Passwörtern aus dem Beitrag",
       "Yes (zip, rar, 7z)": "Ja (zip, rar, 7z)",
       "Retries failed files later by itself": "Wiederholt fehlgeschlagene Dateien später von selbst",
       "Keeping up and looking back": "Dranbleiben und zurückblicken",

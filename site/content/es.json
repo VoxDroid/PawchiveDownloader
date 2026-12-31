@@ -247,7 +247,7 @@
           {
             "icon": "folderZip",
             "title": "Descomprimir",
-            "body": "Los archivos ZIP descargados se pueden descomprimir junto a ellos, probando las contraseñas que menciona la publicación. No se puede escribir nada fuera de la carpeta."
+            "body": "Los archivos ZIP, 7z y RAR descargados se pueden descomprimir junto a ellos, probando las contraseñas que menciona la publicación y las que tú guardas. No se puede escribir nada fuera de la carpeta."
           },
           {
             "icon": "playlistPlus",
@@ -732,7 +732,7 @@
       },
       {
         "q": "¿Puede descomprimir archivos RAR o 7z?",
-        "a": "No, solo ZIP. RAR y 7z, convertir imágenes y etiquetar audio se dejan fuera a propósito: cambian tus archivos o necesitan componentes grandes, y las herramientas dedicadas lo hacen mejor."
+        "a": "Sí: ZIP, 7z y RAR, también en partes y con contraseña. Convertir imágenes y etiquetar audio se dejan fuera a propósito: cambian tus archivos, y las herramientas dedicadas lo hacen mejor."
       },
       {
         "q": "¿Y los servicios que piden una cuenta o un captcha?",
@@ -946,7 +946,7 @@
       "Retry all failed, export failed list": "Reintentar todos los fallidos, exportar la lista de fallidos",
       "Rerun": "Volver a ejecutar",
       "Notices dead media servers, falls back to thumbnails": "Detecta servidores de medios caídos y recurre a las miniaturas",
-      "Unpacks ZIP archives with the post's passwords": "Descomprime los ZIP con las contraseñas de la publicación",
+      "Unpacks ZIP, 7z and RAR archives with the post's passwords": "Descomprime los ZIP, 7z y RAR con las contraseñas de la publicación",
       "Yes (zip, rar, 7z)": "Sí (zip, rar, 7z)",
       "Retries failed files later by itself": "Reintenta más tarde y por sí sola los archivos fallidos",
       "Keeping up and looking back": "Estar al día y mirar atrás",

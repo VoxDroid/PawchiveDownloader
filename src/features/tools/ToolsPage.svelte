@@ -9,6 +9,7 @@
   import MoveTool from './MoveTool.svelte';
   import OrganizeTool from './OrganizeTool.svelte';
   import SourceTool from './SourceTool.svelte';
+  import UnpackTool from './UnpackTool.svelte';
 </script>
 
 <PageHeader title={t('nav.tools')} />
@@ -22,6 +23,7 @@
 </section>
 
 <div class="box"><SourceTool /></div>
+<div class="box"><UnpackTool /></div>
 <div class="box"><ConnectionHelp /></div>
 
 <div class="box"><HealthTool /></div>

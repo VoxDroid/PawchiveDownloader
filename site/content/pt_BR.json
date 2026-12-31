@@ -247,7 +247,7 @@
           {
             "icon": "folderZip",
             "title": "Extração",
-            "body": "Arquivos ZIP baixados podem ser extraídos ao lado deles, tentando as senhas que a publicação menciona. Nada pode ser gravado fora da pasta."
+            "body": "Arquivos ZIP, 7z e RAR baixados podem ser extraídos ao lado deles, tentando as senhas que a publicação menciona e as que você guarda. Nada pode ser gravado fora da pasta."
           },
           {
             "icon": "playlistPlus",
@@ -727,7 +727,7 @@
       },
       {
         "q": "Ele extrai arquivos RAR ou 7z?",
-        "a": "Não, só ZIP. RAR e 7z, converter imagens e editar tags de áudio ficaram de fora de propósito: alteram seus arquivos ou precisam de componentes extras grandes, e ferramentas dedicadas fazem isso melhor."
+        "a": "Sim: ZIP, 7z e RAR, também em partes e com senha. Converter imagens e editar tags de áudio ficaram de fora de propósito: alteram seus arquivos, e ferramentas dedicadas fazem isso melhor."
       },
       {
         "q": "E serviços que pedem conta ou captcha?",
@@ -941,7 +941,7 @@
       "Retry all failed, export failed list": "Tentar de novo todos os que falharam, exportar a lista",
       "Rerun": "Rodar de novo",
       "Notices dead media servers, falls back to thumbnails": "Percebe servidores de mídia fora do ar e usa as miniaturas",
-      "Unpacks ZIP archives with the post's passwords": "Extrai arquivos ZIP com as senhas da publicação",
+      "Unpacks ZIP, 7z and RAR archives with the post's passwords": "Extrai arquivos ZIP, 7z e RAR com as senhas da publicação",
       "Yes (zip, rar, 7z)": "Sim (zip, rar, 7z)",
       "Retries failed files later by itself": "Tenta de novo sozinho, mais tarde, os arquivos com falha",
       "Keeping up and looking back": "Acompanhar e rever",

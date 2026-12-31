@@ -247,7 +247,7 @@
           {
             "icon": "folderZip",
             "title": "解压",
-            "body": "下载的 ZIP 压缩包可以解压到旁边，并尝试帖子中提到的密码。任何内容都不会写到文件夹之外。"
+            "body": "下载的 ZIP、7z 和 RAR 压缩包可以解压到旁边，并尝试帖子中提到的密码和你保存的密码。任何内容都不会写到文件夹之外。"
           },
           {
             "icon": "playlistPlus",
@@ -727,7 +727,7 @@
       },
       {
         "q": "能解压 RAR 或 7z 吗？",
-        "a": "不能，只支持 ZIP。RAR 和 7z、图片格式转换、音频标签都是有意不做的：它们会改动你的文件或需要很大的额外组件，专门的工具做得更好。"
+        "a": "能：支持 ZIP、7z 和 RAR，包括分卷和带密码的压缩包。图片格式转换和音频标签是有意不做的：它们会改动你的文件，专门的工具做得更好。"
       },
       {
         "q": "需要账户或验证码的网盘呢？",
@@ -941,7 +941,7 @@
       "Retry all failed, export failed list": "重试全部失败项，导出失败列表",
       "Rerun": "重新运行",
       "Notices dead media servers, falls back to thumbnails": "发现失效的媒体服务器，改用缩略图",
-      "Unpacks ZIP archives with the post's passwords": "用帖子里的密码解压 ZIP 压缩包",
+      "Unpacks ZIP, 7z and RAR archives with the post's passwords": "用帖子里的密码解压 ZIP、7z 和 RAR 压缩包",
       "Yes (zip, rar, 7z)": "支持（zip、rar、7z）",
       "Retries failed files later by itself": "稍后自动重试失败的文件",
       "Keeping up and looking back": "跟进新内容，回顾旧内容",

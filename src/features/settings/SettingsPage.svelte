@@ -65,6 +65,7 @@
   import ThumbnailRow from './ThumbnailRow.svelte';
   import FilterEditor from '../../ui/layout/FilterEditor.svelte';
   import AddonSettings from './AddonSettings.svelte';
+  import ArchivePasswords from './ArchivePasswords.svelte';
   import BridgeSettings from './BridgeSettings.svelte';
   import HiddenCreators from './HiddenCreators.svelte';
   import ConnectionHelp from './ConnectionHelp.svelte';
@@ -793,6 +794,9 @@
           { value: 'delete', label: t('settings.extractDelete') },
         ]}
       />
+    </SettingRow>
+    <SettingRow label={t('settings.passwords')} description={t('settings.passwordsHint')} stacked>
+      <ArchivePasswords />
     </SettingRow>
     <SettingRow
       label={t('settings.thumbnailFallback')}
