@@ -848,6 +848,12 @@ async fn a_download_again_is_not_fetched_twice_because_of_a_pause() {
     assert_eq!(rig.server.received_requests().await.unwrap().len(), asked);
     assert!(rig.out().join("A/set/in.txt").exists());
     assert_eq!(item_of(&rig.core, "j", "set.zip").to_unpack, None);
+    // Deleted while it waited, it is fetched again.
+    let gone = rig.out().join("A/gone.zip").to_string_lossy().into_owned();
+    rig.core.engine.state.lock().jobs[0].items[0].to_unpack = Some(gone);
+    let done = run(&rig.core, "j", "set.zip").await;
+    assert!(done.starts_with("done"), "{done}");
+    assert!(rig.server.received_requests().await.unwrap().len() > asked);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

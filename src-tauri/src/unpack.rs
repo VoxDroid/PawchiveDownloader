@@ -598,6 +598,18 @@ mod tests {
     }
 
     #[test]
+    fn a_folder_that_cannot_be_written_is_said_as_that() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_at(dir.path());
+        let archive = dir.path().join("out/a.7z");
+        fixture("plain.7z", &archive);
+        fs::write(dir.path().join("out/a"), "a file in the way").unwrap();
+        look_at(&core, &[archive]);
+        run(&core, &[0], None, false, false);
+        assert_eq!(steps(&core), [(Step::Failed, Some(LeftWhy::NotWritten))]);
+    }
+
+    #[test]
     fn a_locked_one_takes_a_kept_password_and_a_typed_one_that_is_wrong_is_no_harm() {
         let dir = tempfile::tempdir().unwrap();
         let core = core_at(dir.path());

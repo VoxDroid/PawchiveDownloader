@@ -1173,3 +1173,12 @@ fn the_dictionaries_of_a_block_count_together() {
         assert_eq!(unpack_within(&set, &Want::default(), limits), too_much);
     }
 }
+
+/// Where the reader itself finds that a file goes on in a part that is not there.
+#[test]
+fn a_part_the_reader_misses_is_named() {
+    let dir = with(&["split.part1.rar"]);
+    let set = set_of(&dir.path().join("split.part1.rar")).unwrap();
+    let why = rar::why(&set, &rars::Error::MissingVolume);
+    assert_eq!(why, Why::Missing("split.part2.rar".into()));
+}
