@@ -52,6 +52,8 @@ All notable changes to Pawchive Downloader. The format follows
 - **7z and RAR archives are unpacked, too**, built in on computers and phones, also
   split into parts (`.part1.rar`, `.r00`, `.7z.001`, `.zip.001`, `.z01`), once all
   parts are there. A part that is missing is named.
+  If you chose to delete archives after unpacking, 7z and RAR files are now
+  deleted, too.
 - A locked archive says so in Downloads and asks for its password, which you can
   have remembered. Settings lists those you keep; they stay on your device and are
   not in backups.
