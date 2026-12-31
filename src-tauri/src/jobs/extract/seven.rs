@@ -58,8 +58,8 @@ fn dictionaries(archive: &Archive) -> u64 {
     let size = |coder: &Coder| {
         let properties = coder.properties();
         let long = |at: usize| {
-            let bytes = properties.get(at..at + 4)?;
-            Some(u64::from(u32::from_le_bytes(bytes.try_into().ok()?)))
+            let bytes = properties.get(at..at + 4);
+            bytes.map(|b| b.iter().rev().fold(0, |n, b| n << 8 | u64::from(*b)))
         };
         match coder.encoder_method_id() {
             // LZMA and PPMd write it out, LZMA2 as a power of two.

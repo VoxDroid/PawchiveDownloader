@@ -444,8 +444,8 @@ impl Engine {
             }
             let target = self.present_place(item, Path::new(&left.path));
             let set = target.as_deref().and_then(|at| {
-                let set = self.set_of_item(job_id, item, at)?;
-                Some((at, set))
+                let set = self.set_of_item(job_id, item, at);
+                set.map(|set| (at, set))
             });
             let Some((target, set)) = set else {
                 // Deleted or moved since: said once, and forgotten when asked

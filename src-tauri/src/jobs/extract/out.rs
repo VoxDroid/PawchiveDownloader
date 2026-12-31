@@ -403,11 +403,14 @@ impl Out {
             let why = "a file it holds only as a copy of another cannot be made";
             return Err(self.room.borrow_mut().fail(Why::Damaged(why.into())));
         };
-        let Some(mut sink) = self.file(name, date)? else {
-            return Ok(());
-        };
-        let from = fs::File::open(from).map_err(|e| self.fail(e))?;
-        io::copy(&mut { from }, &mut sink).map(|_| ())
+        match self.file(name, date) {
+            Ok(Some(mut sink)) => {
+                let copied = fs::File::open(from).and_then(|mut f| io::copy(&mut f, &mut sink));
+                // (A reason the sink gave itself stays.)
+                copied.map(|_| ()).map_err(|e| self.fail(e))
+            }
+            other => other.map(|_| ()),
+        }
     }
 
     /// A new file under the first free name: two entries can have one name.

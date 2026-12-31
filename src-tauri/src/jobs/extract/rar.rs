@@ -76,7 +76,8 @@ fn next_missing(set: &Set) -> Why {
 }
 
 pub(super) fn unpack(set: &Set, password: Option<&str>, out: &mut Out) -> Result<(), Why> {
-    let archives = open(set, password).map_err(|e| why(set, &e))?;
+    let said = |e: Error| why(set, &e);
+    let archives = open(set, password).map_err(said)?;
     if password.is_none() && locked(&archives) {
         return Err(Why::Locked);
     }
@@ -85,9 +86,10 @@ pub(super) fn unpack(set: &Set, password: Option<&str>, out: &mut Out) -> Result
     if archives.last().and_then(Archive::has_next_volume) == Some(true) {
         return Err(next_missing(set));
     }
-    let files = members(&archives).map_err(|e| why(set, &e))?;
-    let sizes = files.iter().map(|f| f.meta.unpacked_size);
-    out.declare(sizes.fold(0, u64::saturating_add), files.len())?;
+    members(&archives).map_err(said).and_then(|files| {
+        let sizes = files.iter().map(|f| f.meta.unpacked_size);
+        out.declare(sizes.fold(0, u64::saturating_add), files.len())
+    })?;
     let at = |meta: &rars::ExtractedEntryMeta| {
         let at = meta.modified.map(|t| t.unix_seconds().saturating_mul(1000));
         (entry_name(meta.name_bytes(), None), at)
@@ -109,12 +111,15 @@ pub(super) fn unpack(set: &Set, password: Option<&str>, out: &mut Out) -> Result
     // A symbolic link is never made. A copy or a hard link holds no data of
     // its own: it is made from the file it repeats.
     let link = |meta: &rars::ExtractedEntryMeta, link: ExtractedLink<'_>| -> rars::Result<()> {
-        if !link.is_symlink() {
-            let (name, at) = at(meta);
-            let of = entry_name(link.target(), None);
-            shared.borrow_mut().copy(&name, at, &of)?;
+        if link.is_symlink() {
+            return Ok(());
         }
-        Ok(())
+        let (name, at) = at(meta);
+        let of = entry_name(link.target(), None);
+        shared
+            .borrow_mut()
+            .copy(&name, at, &of)
+            .map_err(Error::from)
     };
     let options = options(password);
     let read = match archives.as_slice() {

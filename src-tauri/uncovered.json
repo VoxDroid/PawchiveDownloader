@@ -169,10 +169,9 @@
     "why": "The size of a file that is already open: fails only with a failing drive."
   },
   {
-    "file": "src/jobs/extract.rs",
-    "code": "metadata()?.len()",
-    "only": "?",
-    "why": "The size of a file that is already open: fails only with a failing drive."
+    "file": "src/unpack.rs",
+    "code": "trash::delete(part)",
+    "why": "The real Recycle Bin, which a test must not fill: tests have one of their own."
   },
   {
     "file": "src/organize.rs",

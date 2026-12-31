@@ -364,6 +364,8 @@ async fn one_archive_is_unpacked_at_a_time_and_waiting_can_be_stopped() {
     engine.state.lock().jobs[0].items[0] = left;
     engine.unpack_again("j", "set.zip", None, false).unwrap();
     assert!(engine.is_unpacking() && engine.items("j")[0].unpacking);
+    // (By then it waits for its turn.)
+    tokio::time::sleep(Duration::from_millis(200)).await;
     engine.stop_unpacking("j", "set.zip");
     through(&rig).await;
     assert_eq!(left_of(&rig, "set.zip"), [(LeftWhy::Stopped, None)]);
@@ -491,6 +493,10 @@ fn unpacking_again_needs_the_app_running() {
     let asked = core.engine.unpack_again("j", "set.zip", None, false);
     assert_eq!(asked, Err("could not start".into()));
     assert!(!core.engine.is_unpacking());
+    // Nor does anything start while the app closes.
+    core.engine.shutdown.cancel();
+    core.engine.pump();
+    assert!(core.engine.state.lock().active.is_empty());
 }
 
 /// An entry of a ZIP with a thumbnail beside it.

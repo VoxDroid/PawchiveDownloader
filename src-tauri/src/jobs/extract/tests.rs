@@ -1094,6 +1094,12 @@ fn copies_and_hard_links_in_a_rar_become_files_of_their_own() {
     };
     let failed = unpack_within(&set, &Want::default(), limits);
     assert!(matches!(failed, Err(Why::Damaged(_))), "{failed:?}");
+    let limits = out::Limits {
+        total: HELLO.len() as u64 + 1,
+        ..Default::default()
+    };
+    let failed = unpack_within(&set, &Want::default(), limits);
+    assert!(matches!(failed, Err(Why::Damaged(_))), "{failed:?}");
 }
 
 /// With locked names, and a file ending where its part does, nothing but the
