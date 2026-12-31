@@ -596,7 +596,13 @@
       void unlock();
     }}
   >
-    <TextInput type="password" label={t('post.password')} focus bind:value={password} />
+    <TextInput
+      type="password"
+      label={t('post.password')}
+      placeholder={t('post.password')}
+      focus
+      bind:value={password}
+    />
   </form>
   {#if wrong}<p class="wrong" role="alert">{wrong}</p>{/if}
   {#if locked?.archive}

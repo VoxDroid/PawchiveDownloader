@@ -238,7 +238,12 @@
         {#if !looking}
           {#if picked.some((a) => a.locked) && !working}
             <div class="password">
-              <TextInput type="password" label={t('unpack.password')} bind:value={password} />
+              <TextInput
+                type="password"
+                label={t('unpack.password')}
+                placeholder={t('unpack.password')}
+                bind:value={password}
+              />
               <Checkbox bind:checked={remember}>{t('downloads.rememberPassword')}</Checkbox>
             </div>
           {/if}

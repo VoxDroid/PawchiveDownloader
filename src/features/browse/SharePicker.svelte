@@ -137,7 +137,12 @@
       }}
     >
       <p><Icon name="lock" />{t('share.locked')}</p>
-      <TextInput type="password" label={t('post.password')} bind:value={password} />
+      <TextInput
+        type="password"
+        label={t('post.password')}
+        placeholder={t('post.password')}
+        bind:value={password}
+      />
       {#if locked.wrong}<p class="wrong" role="alert">{locked.wrong}</p>{/if}
       <p class="hint">{t('share.passwordKept')}</p>
       <Button variant="primary" type="submit" {loading} disabled={!password}>
