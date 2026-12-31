@@ -1,7 +1,7 @@
 use super::*;
 use std::fs;
 use std::io::{self, Write};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use zip::write::SimpleFileOptions;
 
 /// The files the test archives hold, with their words.
@@ -1094,12 +1094,25 @@ fn copies_and_hard_links_in_a_rar_become_files_of_their_own() {
     };
     let failed = unpack_within(&set, &Want::default(), limits);
     assert!(matches!(failed, Err(Why::Damaged(_))), "{failed:?}");
-    let limits = out::Limits {
-        total: HELLO.len() as u64 + 1,
-        ..Default::default()
-    };
-    let failed = unpack_within(&set, &Want::default(), limits);
-    assert!(matches!(failed, Err(Why::Damaged(_))), "{failed:?}");
+    // Stopped anywhere, also while a copy is written, nothing is left half done.
+    let mut stopped = 0;
+    for turns in 0..40 {
+        let left = AtomicUsize::new(turns);
+        let want = Want {
+            stop: Arc::new(move || {
+                let over = left.load(Ordering::SeqCst) == 0;
+                left.fetch_sub(usize::from(!over), Ordering::SeqCst);
+                over
+            }),
+            ..Want::default()
+        };
+        match unpack_within(&set, &want, out::Limits::default()) {
+            Err(why) => assert_eq!(why, Why::Stopped),
+            Ok(_) => break,
+        }
+        stopped += 1;
+    }
+    assert!((3..40).contains(&stopped), "{stopped}");
 }
 
 /// With locked names, and a file ending where its part does, nothing but the

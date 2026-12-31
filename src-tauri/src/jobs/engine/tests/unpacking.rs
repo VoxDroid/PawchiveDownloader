@@ -369,6 +369,11 @@ async fn one_archive_is_unpacked_at_a_time_and_waiting_can_be_stopped() {
     engine.stop_unpacking("j", "set.zip");
     through(&rig).await;
     assert_eq!(left_of(&rig, "set.zip"), [(LeftWhy::Stopped, None)]);
+    // Stopped before it so much as looked at the archive.
+    engine.unpack_again("j", "set.zip", None, false).unwrap();
+    engine.stop_unpacking("j", "set.zip");
+    through(&rig).await;
+    assert_eq!(left_of(&rig, "set.zip"), [(LeftWhy::Stopped, None)]);
     drop(held);
     engine.unpack_again("j", "set.zip", None, false).unwrap();
     through(&rig).await;
@@ -476,6 +481,25 @@ async fn an_archive_unpacked_once_is_not_asked_for_again() {
     std::fs::remove_dir_all(rig.out().join("A/set")).unwrap();
     let again = engine.unpack_in_turn(&set, want(), &Progress::new()).await;
     assert!(matches!(again, Some(Err(_))), "{again:?}");
+}
+
+/// A text saved in the very millisecond another download of it was queued was
+/// saved since: it is not written a second time.
+#[tokio::test]
+async fn a_text_saved_as_its_second_download_is_queued_is_there() {
+    let rig = rig().await;
+    let text = item("t.txt", ItemKind::Text { text: "t".into() });
+    let at = rig.out().join("A/t.txt");
+    put(&at, b"t");
+    unpacking_job(&rig, vec![text.clone()], "off");
+    let engine = &rig.core.engine;
+    let job = engine.job("j").unwrap();
+    let work = same_work(&job.options, &text).unwrap();
+    for (since, there) in [(0, true), (-1, false)] {
+        let place = (job.created_at + since, at.clone());
+        engine.state.lock().done.insert(work.clone(), place);
+        assert_eq!(engine.is_there_by_now("j", &text, &job.options), there);
+    }
 }
 
 /// Without the app's runtime nothing can run: it says so.

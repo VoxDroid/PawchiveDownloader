@@ -2602,7 +2602,10 @@ impl Engine {
         let state = self.state.lock();
         let job = state.jobs.iter().find(|j| j.id == job_id);
         let saved = same_work(options, item).and_then(|work| state.done.get(&work));
-        let since = job.zip(saved).filter(|(job, (at, _))| *at > job.created_at);
+        // (In the same millisecond is since, too.)
+        let since = job
+            .zip(saved)
+            .filter(|(job, (at, _))| *at >= job.created_at);
         since.is_some_and(|(_, (_, place))| super::extract::is_there(place))
     }
 
