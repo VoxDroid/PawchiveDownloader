@@ -535,6 +535,10 @@ pub struct Item {
     /// unpacked.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unpack: Vec<Left>,
+    /// A file that is saved while its unpacking still waits (paused, or the
+    /// app closed): it is not fetched again, whatever else was asked for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to_unpack: Option<String>,
     #[serde(flatten)]
     pub kind: ItemKind,
 }
@@ -561,6 +565,10 @@ pub enum LeftWhy {
     Damaged,
     NoRoom,
     Stopped,
+    /// It could not be written where it was to go.
+    NotWritten,
+    /// The archive is not where it was saved any more.
+    Gone,
 }
 
 impl Item {

@@ -902,6 +902,8 @@
   "left.wrongPassword": "Ce mot de passe n’ouvre pas l’archive",
   "left.missing": "Non décompressée : {part} manque",
   "left.damaged": "Non décompressée : l’archive est illisible",
+  "left.notWritten": "Non décompressée : impossible d’écrire dans le dossier",
+  "left.gone": "Non décompressée : l’archive n’est plus là",
   "left.noRoom": "Non décompressée : pas assez de place sur le disque",
   "left.stopped": "Décompression arrêtée",
   "jobs.packed_one": "{count} archive non décompressée",

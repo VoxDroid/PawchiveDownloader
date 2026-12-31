@@ -839,6 +839,8 @@
   "left.wrongPassword": "Kata sandi itu tidak membuka arsip",
   "left.missing": "Belum diekstrak: {part} tidak ada",
   "left.damaged": "Belum diekstrak: arsip tidak bisa dibaca",
+  "left.notWritten": "Tidak diekstrak: tidak bisa menulis ke folder",
+  "left.gone": "Tidak diekstrak: arsipnya sudah tidak ada",
   "left.noRoom": "Belum diekstrak: ruang drive tidak cukup",
   "left.stopped": "Ekstraksi dihentikan",
   "jobs.packed_other": "{count} arsip belum diekstrak",

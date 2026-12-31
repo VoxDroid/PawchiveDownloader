@@ -344,6 +344,8 @@
   "left.wrongPassword": "That password did not open the archive",
   "left.missing": "Not unpacked: {part} is missing",
   "left.damaged": "Not unpacked: the archive cannot be read",
+  "left.notWritten": "Not unpacked: could not write to the folder",
+  "left.gone": "Not unpacked: the archive is not there any more",
   "left.noRoom": "Not unpacked: not enough room on the drive",
   "left.stopped": "Unpacking was stopped",
   "jobs.packed": ["{count} archive not unpacked", "{count} archives not unpacked"],

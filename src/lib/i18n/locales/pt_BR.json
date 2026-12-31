@@ -902,6 +902,8 @@
   "left.wrongPassword": "Essa senha não abre o arquivo",
   "left.missing": "Não extraído: falta {part}",
   "left.damaged": "Não extraído: o arquivo não pode ser lido",
+  "left.notWritten": "Não extraído: não foi possível gravar na pasta",
+  "left.gone": "Não extraído: o arquivo compactado não está mais lá",
   "left.noRoom": "Não extraído: falta espaço no disco",
   "left.stopped": "A extração foi interrompida",
   "jobs.packed_one": "{count} arquivo não extraído",

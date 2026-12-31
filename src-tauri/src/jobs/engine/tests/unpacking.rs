@@ -381,6 +381,12 @@ async fn what_is_left_packed_forgets_an_archive_that_is_gone() {
         .unpack_again("j", "x.part2.rar", None, false)
         .unwrap();
     through(&rig).await;
+    // Deleted since: said once, forgotten when asked again.
+    assert_eq!(left_of(&rig, "x.part2.rar"), [(LeftWhy::Gone, None)]);
+    engine
+        .unpack_again("j", "x.part2.rar", None, false)
+        .unwrap();
+    through(&rig).await;
     assert!(left_of(&rig, "x.part2.rar").is_empty());
 }
 
@@ -437,14 +443,17 @@ async fn an_archive_unpacked_once_is_not_asked_for_again() {
     let set = crate::jobs::extract::set_of(&target).unwrap();
     let engine = &rig.core.engine;
     let want = crate::jobs::extract::Want::default;
-    let first = engine.unpack_in_turn(&set, want()).await;
+    let first = engine.unpack_in_turn(&set, want(), &Progress::new()).await;
     assert!(matches!(first, Some(Ok(_))), "{first:?}");
     // Its parts can be gone by the time the other asks.
     std::fs::remove_file(&target).unwrap();
-    assert_eq!(engine.unpack_in_turn(&set, want()).await, None);
+    assert_eq!(
+        engine.unpack_in_turn(&set, want(), &Progress::new()).await,
+        None
+    );
     // Without its folder it is unpacked anew (and fails: it is gone).
     std::fs::remove_dir_all(rig.out().join("A/set")).unwrap();
-    let again = engine.unpack_in_turn(&set, want()).await;
+    let again = engine.unpack_in_turn(&set, want(), &Progress::new()).await;
     assert!(matches!(again, Some(Err(_))), "{again:?}");
 }
 
@@ -690,7 +699,11 @@ async fn the_password_list_and_notes_of_left_archives_keep_up() {
     unpacking_job(&rig, vec![i], "keep");
     let set = crate::jobs::extract::set_of(&target).unwrap();
     let want = crate::jobs::extract::Want::default();
-    engine.unpack_in_turn(&set, want).await.unwrap().unwrap();
+    engine
+        .unpack_in_turn(&set, want, &Progress::new())
+        .await
+        .unwrap()
+        .unwrap();
     engine.unpack_again("j", "set.zip", None, false).unwrap();
     through(&rig).await;
     assert!(left_of(&rig, "set.zip").is_empty());
@@ -763,4 +776,110 @@ async fn a_thumbnail_that_cannot_be_put_down_is_a_failure() {
         )
         .await;
     assert!(matches!(asked, Err(FetchError::Disk(_))), "{asked:?}");
+}
+
+#[tokio::test]
+async fn an_archive_the_organizer_moved_is_still_unpacked() {
+    let rig = rig().await;
+    let old = rig.out().join("A/set.zip");
+    let now = rig.out().join("B/set.zip");
+    put(&now, &zip_bytes(Some("secret")));
+    let mut i = file("set.zip", Some("abc"));
+    i.status = ItemStatus::Done;
+    let locked = Left {
+        path: old.to_string_lossy().into_owned(),
+        why: LeftWhy::Locked,
+        part: None,
+    };
+    i.unpack = vec![locked];
+    let post = i.post.key();
+    unpacking_job(&rig, vec![i], "keep");
+    let engine = &rig.core.engine;
+    let again = |password: &str| {
+        engine
+            .unpack_again("j", "set.zip", Some(password.into()), true)
+            .unwrap();
+    };
+    // Nobody knows where it is: said, not forgotten.
+    again("secret");
+    through(&rig).await;
+    assert_eq!(left_of(&rig, "set.zip"), [(LeftWhy::Gone, None)]);
+    let store = &rig.core.store;
+    store
+        .record_file("abc", &post, &now.to_string_lossy(), now_ms())
+        .unwrap();
+    again("wrong");
+    through(&rig).await;
+    assert_eq!(left_of(&rig, "set.zip"), [(LeftWhy::WrongPassword, None)]);
+    again("secret");
+    through(&rig).await;
+    assert!(left_of(&rig, "set.zip").is_empty());
+    assert!(rig.out().join("B/set/in.txt").exists());
+    assert_eq!(engine.saved_passwords(), ["secret"]);
+}
+
+#[tokio::test]
+async fn a_folder_that_cannot_be_written_is_not_the_archives_fault() {
+    let rig = rig().await;
+    put(&rig.out().join("A/set"), b"a file in the way");
+    let i = served(&rig, "set.zip", &zip_bytes(None)).await;
+    unpacking_job(&rig, vec![i], "keep");
+    fetch(&rig, "set.zip").await;
+    assert_eq!(left_of(&rig, "set.zip"), [(LeftWhy::NotWritten, None)]);
+}
+
+/// A pause while it unpacks keeps the download, also one that was to be
+/// fetched whatever is there.
+#[tokio::test]
+async fn a_download_again_is_not_fetched_twice_because_of_a_pause() {
+    let rig = rig().await;
+    let mut i = served(&rig, "set.zip", &zip_bytes(None)).await;
+    i.force = true;
+    unpacking_job(&rig, vec![i], "keep");
+    let token = CancellationToken::new();
+    {
+        let _step = paused_when_unpacking(&rig, &token);
+        let done = run_with(&rig.core, "j", "set.zip", &token).await;
+        assert!(!done.starts_with("done"), "{done}");
+    }
+    let asked = rig.server.received_requests().await.unwrap().len();
+    let done = run(&rig.core, "j", "set.zip").await;
+    assert!(done.starts_with("done"), "{done}");
+    assert_eq!(rig.server.received_requests().await.unwrap().len(), asked);
+    assert!(rig.out().join("A/set/in.txt").exists());
+    assert_eq!(item_of(&rig.core, "j", "set.zip").to_unpack, None);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn waiting_to_unpack_holds_up_no_download() {
+    let rig = rig().await;
+    let first = served(&rig, "set.zip", &zip_bytes(None)).await;
+    let second = served(&rig, "other.zip", &zip_bytes(None)).await;
+    unpacking_job(&rig, vec![first, second], "keep");
+    rig.core.settings.write().concurrency = 1;
+    let engine = &rig.core.engine;
+    let turn = engine.unpack_turn();
+    let held = turn.lock().await;
+    let until = |done: &dyn Fn() -> bool| {
+        let started = Instant::now();
+        while !done() {
+            assert!(started.elapsed() < Duration::from_secs(30));
+            engine.pump();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    tokio::task::block_in_place(|| {
+        // Both are saved and wait, though one download at a time is allowed.
+        until(&|| {
+            let state = engine.state.lock();
+            let waits = |a: &&Active| a.progress.queued.load(Ordering::Relaxed);
+            state.active.values().filter(waits).count() == 2
+        });
+    });
+    // Nor do they keep a connection.
+    assert_eq!(engine.client.limiter.active_count(), 0);
+    drop(held);
+    tokio::task::block_in_place(|| until(&|| engine.active_count() == 0));
+    assert!(rig.out().join("A/set/in.txt").exists());
+    assert!(rig.out().join("A/other/in.txt").exists());
 }

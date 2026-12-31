@@ -902,6 +902,8 @@
   "left.wrongPassword": "Esa contraseña no abre el archivo",
   "left.missing": "Sin descomprimir: falta {part}",
   "left.damaged": "Sin descomprimir: el archivo no se puede leer",
+  "left.notWritten": "Sin descomprimir: no se pudo escribir en la carpeta",
+  "left.gone": "Sin descomprimir: el archivo comprimido ya no está",
   "left.noRoom": "Sin descomprimir: no hay espacio en la unidad",
   "left.stopped": "Se detuvo la descompresión",
   "jobs.packed_one": "{count} archivo sin descomprimir",

@@ -118,6 +118,8 @@ pub struct Progress {
     pub unpacking: std::sync::atomic::AtomicBool,
     pub unpacked: AtomicU64,
     pub unpack_total: AtomicU64,
+    /// It only waits for its turn to unpack: it takes no place then.
+    pub queued: std::sync::atomic::AtomicBool,
     /// The user stopped the unpacking.
     pub stop_unpack: std::sync::atomic::AtomicBool,
 }

@@ -813,7 +813,8 @@ export interface ItemView {
 }
 
 /** Why an archive is still packed. */
-export type LeftWhy = 'locked' | 'wrongPassword' | 'missing' | 'damaged' | 'noRoom' | 'stopped';
+export type LeftWhy =
+  'locked' | 'wrongPassword' | 'missing' | 'damaged' | 'noRoom' | 'stopped' | 'notWritten' | 'gone';
 
 export interface Left {
   path: string;

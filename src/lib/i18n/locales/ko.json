@@ -838,6 +838,8 @@
   "left.wrongPassword": "그 비밀번호로는 열리지 않습니다",
   "left.missing": "압축을 풀지 않음: {part} 없음",
   "left.damaged": "압축을 풀지 않음: 파일을 읽을 수 없음",
+  "left.notWritten": "압축을 풀지 못함: 폴더에 쓸 수 없습니다",
+  "left.gone": "압축을 풀지 못함: 압축 파일이 더 이상 없습니다",
   "left.noRoom": "압축을 풀지 않음: 드라이브 공간 부족",
   "left.stopped": "압축 풀기를 중지했습니다",
   "jobs.packed_other": "압축을 풀지 않은 파일 {count}개",

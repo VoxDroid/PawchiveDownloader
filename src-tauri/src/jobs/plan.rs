@@ -324,6 +324,7 @@ fn new_item(post: PostRef, id: String, label: String, path: String, kind: ItemKi
         sizes: None,
         shared: Shared::default(),
         unpack: Vec::new(),
+        to_unpack: None,
         kind,
     }
 }
@@ -1121,6 +1122,7 @@ pub fn announcements_item(options: &JobOptions, creator: &CreatorInfo, now_ms: i
         sizes: None,
         shared: Shared::default(),
         unpack: Vec::new(),
+        to_unpack: None,
         kind: ItemKind::Announcements {
             name: creator.name.clone(),
         },

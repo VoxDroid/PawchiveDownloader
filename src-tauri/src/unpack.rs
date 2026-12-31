@@ -298,6 +298,7 @@ impl Unpack {
                             Why::Locked => (Some(LeftWhy::Locked), None),
                             Why::Missing(part) => (Some(LeftWhy::Missing), Some(part.clone())),
                             Why::NoRoom { .. } => (Some(LeftWhy::NoRoom), None),
+                            Why::Disk(_) => (Some(LeftWhy::NotWritten), None),
                             _ => (Some(LeftWhy::Damaged), None),
                         };
                         if a.why == Some(LeftWhy::Locked) && typed.is_some() {

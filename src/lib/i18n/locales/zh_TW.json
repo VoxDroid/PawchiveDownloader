@@ -838,6 +838,8 @@
   "left.wrongPassword": "該密碼無法開啟壓縮檔",
   "left.missing": "未解壓縮：缺少 {part}",
   "left.damaged": "未解壓縮：無法讀取壓縮檔",
+  "left.notWritten": "未解壓縮：無法寫入資料夾",
+  "left.gone": "未解壓縮：壓縮檔已不在原處",
   "left.noRoom": "未解壓縮：磁碟空間不足",
   "left.stopped": "已停止解壓縮",
   "jobs.packed_other": "{count} 個壓縮檔未解壓縮",

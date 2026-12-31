@@ -866,6 +866,8 @@
   "left.wrongPassword": "Quella password non apre l’archivio",
   "left.missing": "Non estratto: manca {part}",
   "left.damaged": "Non estratto: l’archivio non si può leggere",
+  "left.notWritten": "Non estratto: impossibile scrivere nella cartella",
+  "left.gone": "Non estratto: l’archivio non c’è più",
   "left.noRoom": "Non estratto: spazio insufficiente sul disco",
   "left.stopped": "Estrazione interrotta",
   "jobs.packed": ["{count} archivio non estratto", "{count} archivi non estratti"],

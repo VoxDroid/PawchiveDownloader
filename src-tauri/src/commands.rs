@@ -1831,6 +1831,10 @@ pub fn unpack_item(
     password: Option<String>,
     remember: bool,
 ) -> R<()> {
+    // (Files that are being moved must stay where they are.)
+    if core.organizer.moving() {
+        return Err("organizing".into());
+    }
     core.engine
         .unpack_again(&job_id, &item_id, password, remember)
 }
@@ -4935,6 +4939,9 @@ mod tests {
         assert_eq!(rig.ok("archive_passwords", json!({})), json!([]));
         let gone = json!({ "jobId": "none", "itemId": "none", "remember": false });
         assert_eq!(rig.fail("unpack_item", gone.clone()), "not-found");
+        rig.core.organizer.set_moving(true);
+        assert_eq!(rig.fail("unpack_item", gone.clone()), "organizing");
+        rig.core.organizer.set_moving(false);
         rig.ok("stop_unpacking", gone);
 
         let folder = PathBuf::from(&rig.core.settings().download_dir);

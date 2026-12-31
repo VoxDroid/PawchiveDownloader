@@ -838,6 +838,8 @@
   "left.wrongPassword": "Mật khẩu đó không mở được tệp nén",
   "left.missing": "Chưa giải nén: thiếu {part}",
   "left.damaged": "Chưa giải nén: không đọc được tệp nén",
+  "left.notWritten": "Chưa giải nén: không ghi được vào thư mục",
+  "left.gone": "Chưa giải nén: tệp nén không còn nữa",
   "left.noRoom": "Chưa giải nén: ổ đĩa không đủ chỗ",
   "left.stopped": "Đã dừng giải nén",
   "jobs.packed_other": "{count} tệp nén chưa giải nén",

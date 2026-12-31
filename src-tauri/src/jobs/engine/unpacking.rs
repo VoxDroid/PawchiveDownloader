@@ -62,7 +62,8 @@ fn left(path: &Path, why: &Why) -> Left {
         Why::Missing(part) => (LeftWhy::Missing, Some(part.clone())),
         Why::NoRoom { .. } => (LeftWhy::NoRoom, None),
         Why::Stopped => (LeftWhy::Stopped, None),
-        Why::Damaged(_) | Why::Disk(_) => (LeftWhy::Damaged, None),
+        Why::Damaged(_) => (LeftWhy::Damaged, None),
+        Why::Disk(_) => (LeftWhy::NotWritten, None),
     };
     Left {
         path: path.to_string_lossy().into_owned(),
@@ -183,15 +184,27 @@ impl Engine {
         &self,
         set: &Set,
         want: Want,
+        progress: &Progress,
     ) -> Option<Result<PathBuf, Why>> {
-        let stopped = async {
-            while !(want.stop)() {
+        let stop = Arc::clone(&want.stop);
+        let stopped = async move {
+            while !stop() {
                 tokio::time::sleep(Duration::from_millis(50)).await;
             }
         };
-        let turn = tokio::select! {
-            turn = self.unpacking.turn.lock() => Some(turn),
-            _ = stopped => None,
+        let turn = match self.unpacking.turn.try_lock() {
+            Ok(turn) => Some(turn),
+            Err(_) => {
+                // Its place in the queue is free while it waits.
+                progress.queued.store(true, Ordering::Relaxed);
+                self.changed();
+                let turn = tokio::select! {
+                    turn = self.unpacking.turn.lock() => Some(turn),
+                    _ = stopped => None,
+                };
+                progress.queued.store(false, Ordering::Relaxed);
+                turn
+            }
         };
         let Some(_turn) = turn else {
             return Some(Err(Why::Stopped));
@@ -284,7 +297,7 @@ impl Engine {
             Err(Why::Missing(missing.clone()))
         } else {
             progress.unpacking.store(true, Ordering::Relaxed);
-            let result = self.unpack_in_turn(&set, want).await;
+            let result = self.unpack_in_turn(&set, want, progress).await;
             progress.unpacking.store(false, Ordering::Relaxed);
             let by_hand = progress.stop_unpack.load(Ordering::Relaxed);
             let Some(result) = result else {
@@ -400,6 +413,17 @@ impl Engine {
         Ok(())
     }
 
+    /// Where an archive that was left packed is now: the organizer can have
+    /// moved it, and then the library knows it by its content.
+    fn present_place(&self, item: &Item, left: &Path) -> Option<PathBuf> {
+        if left.is_file() {
+            return Some(left.to_path_buf());
+        }
+        let (post, at, _) = self.store.file_record(item.hash()?)?;
+        let at = PathBuf::from(at);
+        (post == item.post.key() && at.is_file()).then_some(at)
+    }
+
     async fn unpack_left(
         &self,
         job_id: &str,
@@ -413,14 +437,23 @@ impl Engine {
             if progress.stop_unpack.load(Ordering::Relaxed) {
                 break;
             }
-            let target = PathBuf::from(&left.path);
-            // (Deleted or moved since, there is nothing to say of it.)
-            let Some(set) = self
-                .set_of_item(job_id, item, &target)
-                .filter(|_| target.is_file())
-            else {
+            let target = self.present_place(item, Path::new(&left.path));
+            let set = target.as_deref().and_then(|at| {
+                let set = self.set_of_item(job_id, item, at)?;
+                Some((at, set))
+            });
+            let Some((target, set)) = set else {
+                // Deleted or moved since: said once, and forgotten when asked
+                // again. (One saved without the ending of an archive is left
+                // as it is.)
+                let say = target.is_none() && left.why != LeftWhy::Gone;
                 self.with_item(job_id, &item.id, |i| {
-                    i.unpack.retain(|l| l.path != left.path);
+                    if say {
+                        let same = i.unpack.iter_mut().filter(|l| l.path == left.path);
+                        same.for_each(|l| (l.why, l.part) = (LeftWhy::Gone, None));
+                    } else {
+                        i.unpack.retain(|l| l.path != left.path);
+                    }
                 });
                 self.state.lock().dirty.insert(job_id.to_string());
                 continue;
@@ -432,7 +465,7 @@ impl Engine {
             let want = self.want(item, passwords, progress, &self.shutdown);
             let result = match &set.missing {
                 Some(missing) => Some(Err(Why::Missing(missing.clone()))),
-                None => self.unpack_in_turn(&set, want).await,
+                None => self.unpack_in_turn(&set, want, progress).await,
             };
             let Some(result) = result else {
                 self.with_item(job_id, &item.id, |i| {
@@ -440,7 +473,11 @@ impl Engine {
                 });
                 continue;
             };
-            self.unpacked(job_id, &item.id, &set, &target, &result, options);
+            // (The note on where it was before goes, too.)
+            self.with_item(job_id, &item.id, |i| {
+                i.unpack.retain(|l| l.path != left.path);
+            });
+            self.unpacked(job_id, &item.id, &set, target, &result, options);
             match (&password, &result) {
                 (Some(typed), Ok(_)) if remember => {
                     if let Err(e) = self.add_password(typed) {
@@ -448,7 +485,8 @@ impl Engine {
                     }
                 }
                 (Some(_), Err(Why::Locked)) => self.with_item(job_id, &item.id, |i| {
-                    let wrong = i.unpack.iter_mut().find(|l| l.path == left.path);
+                    let at = target.to_string_lossy();
+                    let wrong = i.unpack.iter_mut().find(|l| l.path == at);
                     wrong
                         .into_iter()
                         .for_each(|l| l.why = LeftWhy::WrongPassword);

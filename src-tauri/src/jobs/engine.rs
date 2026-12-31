@@ -2301,7 +2301,9 @@ impl Engine {
         let concurrency = self.settings.read().concurrency.max(1) as usize;
         let mut guard = self.state.lock();
         let state = &mut *guard;
-        let mut running = state.active.len();
+        // (What only waits for its turn to unpack leaves its place to others.)
+        let working = |a: &&Active| !a.progress.queued.load(Ordering::Relaxed);
+        let mut running = state.active.values().filter(working).count();
         if running >= concurrency {
             return;
         }
@@ -2325,7 +2327,10 @@ impl Engine {
         // calls. Reserve one place for regular work, give live links the
         // remaining places, and let one lookup run beside regular work.
         // When no regular work is eligible, fill even the last slot.
-        let busy = |lane| state.active.values().any(|a| a.work.lane == lane);
+        let busy = |lane| {
+            let mut all = state.active.values().filter(working);
+            all.any(|a| a.work.lane == lane)
+        };
         let reserve = if concurrency == 1 {
             state.prefer_regular
         } else {
@@ -2958,6 +2963,15 @@ impl Engine {
         cancel: &CancellationToken,
         progress: &Arc<Progress>,
     ) -> Result<Outcome, FetchError> {
+        // Saved already and only to be unpacked, as before a pause.
+        if let Some(target) = item.to_unpack.as_ref().map(PathBuf::from) {
+            if target.is_file() {
+                let bytes = std::fs::metadata(&target).map_or(0, |m| m.len());
+                return self
+                    .saved_file(job_id, target, bytes, item, options, cancel, progress)
+                    .await;
+            }
+        }
         // Another job may have saved the same file since this one was planned.
         let mut elsewhere = None;
         let known = options.skip_downloaded && !item.fallback && !item.force;
@@ -3058,7 +3072,7 @@ impl Engine {
             }
         }
         let mut source = source.clone();
-        let (bytes, _permit) = loop {
+        let (bytes, permit) = loop {
             let Some(url) = self.source_url(&item.post, &source, cancel).await? else {
                 return Ok(Outcome::Skipped(SkipReason::NoRelay));
             };
@@ -3095,6 +3109,8 @@ impl Engine {
             return Ok(Outcome::Skipped(SkipReason::Exists));
         }
         finish(&part, &target).await?;
+        // (Unpacking needs no connection.)
+        drop(permit);
         self.saved_file(job_id, target, bytes, item, options, cancel, progress)
             .await
     }
@@ -3111,8 +3127,14 @@ impl Engine {
         cancel: &CancellationToken,
         progress: &Arc<Progress>,
     ) -> Result<Outcome, FetchError> {
-        self.maybe_extract(job_id, &target, item, options, cancel, progress)
-            .await?;
+        let unpacked = self
+            .maybe_extract(job_id, &target, item, options, cancel, progress)
+            .await;
+        let waits = unpacked
+            .is_err()
+            .then(|| target.to_string_lossy().into_owned());
+        self.with_item(job_id, &item.id, |i| i.to_unpack = waits);
+        unpacked?;
         Ok(Outcome::Done { target, bytes })
     }
 
@@ -5647,6 +5669,7 @@ mod tests {
             sizes: None,
             shared: Shared::default(),
             unpack: Vec::new(),
+            to_unpack: None,
             kind,
         }
     }

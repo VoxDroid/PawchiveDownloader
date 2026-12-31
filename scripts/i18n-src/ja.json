@@ -338,6 +338,8 @@
   "left.wrongPassword": "そのパスワードではアーカイブを開けませんでした",
   "left.missing": "未展開: {part} がありません",
   "left.damaged": "未展開: アーカイブを読み込めません",
+  "left.notWritten": "展開できません: フォルダーに書き込めませんでした",
+  "left.gone": "展開できません: アーカイブがもうありません",
   "left.noRoom": "未展開: ドライブの空きが足りません",
   "left.stopped": "展開を中止しました",
   "jobs.packed": "未展開のアーカイブ {count} 件",

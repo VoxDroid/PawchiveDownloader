@@ -845,6 +845,8 @@
   "left.wrongPassword": "Hindi nabuksan ng password na iyon ang archive",
   "left.missing": "Hindi na-unzip: kulang ang {part}",
   "left.damaged": "Hindi na-unzip: hindi mabasa ang archive",
+  "left.notWritten": "Hindi na-unpack: hindi masulatan ang folder",
+  "left.gone": "Hindi na-unpack: wala na ang archive",
   "left.noRoom": "Hindi na-unzip: kulang ang espasyo sa drive",
   "left.stopped": "Itinigil ang pag-unzip",
   "jobs.packed": ["{count} archive ang hindi na-unzip", "{count} archive ang hindi na-unzip"],

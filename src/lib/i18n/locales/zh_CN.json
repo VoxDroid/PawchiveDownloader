@@ -838,6 +838,8 @@
   "left.wrongPassword": "该密码无法打开压缩包",
   "left.missing": "未解压：缺少 {part}",
   "left.damaged": "未解压：无法读取压缩包",
+  "left.notWritten": "未解压：无法写入文件夹",
+  "left.gone": "未解压：压缩包已不在原处",
   "left.noRoom": "未解压：磁盘空间不足",
   "left.stopped": "已停止解压",
   "jobs.packed_other": "{count} 个压缩包未解压",

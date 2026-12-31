@@ -353,6 +353,8 @@
   "left.wrongPassword": "Dieses Passwort öffnet das Archiv nicht",
   "left.missing": "Nicht entpackt: {part} fehlt",
   "left.damaged": "Nicht entpackt: Das Archiv ist nicht lesbar",
+  "left.notWritten": "Nicht entpackt: Der Ordner ließ sich nicht beschreiben",
+  "left.gone": "Nicht entpackt: Das Archiv ist nicht mehr da",
   "left.noRoom": "Nicht entpackt: zu wenig Platz auf dem Laufwerk",
   "left.stopped": "Entpacken wurde gestoppt",
   "jobs.packed": ["{count} Archiv nicht entpackt", "{count} Archive nicht entpackt"],
